@@ -1915,6 +1915,7 @@
                 "sparge_water_reserve_volume": { "type": "number" },
                 "recipe_scale": { "type": "number" },
                 "expected_recipe_revision": { "type": "integer" },
+                "expected_kettle_residual_volume": { "$ref": "#/$defs/ExpectedKettleResidualUpdate" },
                 "mineralization": { "$ref": "#/$defs/WaterPlanUpdate" }
               },
               "required": ["batch_id", "expected_revision", "mash_water_volume", "sparge_water_volume", "sparge_water_reserve_volume"],
@@ -2700,6 +2701,8 @@
         "bjcp_style": { "$ref": "#/$defs/RecipeBjcpStyle" },
         "recipe_name": { "type": "string" },
         "original_water_volumes": { "$ref": "#/$defs/OriginalWaterVolumes" },
+        "fermenter_target_l": {"type": "number"},
+        "planned_kettle_post_boil_l": {"type": "number"},
         "scaling_outdated": { "type": "boolean" },
         "water_targets": { "$ref": "#/$defs/WaterTargetValues" },
         "effective_recipe": { "$ref": "recipe.json" },
@@ -2727,6 +2730,11 @@
       },
       "required": ["batch", "revision"],
       "additionalProperties": false
+    },
+    "ExpectedKettleResidualUpdate": {
+      "type": ["number", "null"],
+      "minimum": 0,
+      "maximum": 1.7976931348623157e+308
     },
     "OriginalWaterVolumes": {
       "title": "OriginalWaterVolumes",

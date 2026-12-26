@@ -8,6 +8,35 @@ import { planningReviewFixture } from "../fixtures/batch-planning";
 
 installBreweryCardFixture();
 
+it.each([3, 1])(
+  "reconciles an unacknowledged kettle residue using the saved value %s",
+  async (stored) => {
+    const submitted = Promise.withResolvers<never>();
+    const plan = planningReviewFixture("kettle-reconnect", "kettle-reconnect", 15, () => {
+      plan.state.savedResidual = stored;
+      plan.state.batchRevision++;
+      return submitted.promise;
+    });
+    plan.state.kettleResidualEnabled = true;
+    await plan.open();
+    const field = 'input[id$="-expected_kettle_residual_volume"]';
+    await vi.waitFor(() => expect(plan.input(field)?.value).toBe(""));
+    plan.enter(field, "3");
+    plan.confirm().click();
+    await vi.waitFor(() => expect(plan.writes()).toHaveLength(1));
+    submitted.reject(new Error("Lost ACK"));
+    if (stored === 3) {
+      await vi.waitFor(() => expect(plan.input(field)).toBeNull());
+    } else {
+      await vi.waitFor(() => expect(plan.confirm().disabled).toBe(false));
+      expect(plan.input(field).value).toBe("3");
+    }
+    expect(plan.writes()).toEqual([
+      expect.objectContaining({ expected_kettle_residual_volume: 3 }),
+    ]);
+  },
+);
+
 it.each([
   [15.2, 12, "0.8"],
   [16, 12.63, "0.842"],

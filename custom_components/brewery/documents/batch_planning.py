@@ -7,6 +7,7 @@ from enum import StrEnum
 from functools import cached_property
 from hashlib import sha256
 from json import dumps
+from math import isfinite
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 from uuid import uuid4
@@ -672,6 +673,8 @@ class BatchPlanning:
         recipe_scale: float | None = None,
         mineralization: WaterPlanAcceptance | None = None,
         clear_mineralization: bool = False,
+        expected_kettle_residual_volume: float | None = None,
+        clear_kettle_residual: bool = False,
     ) -> StoredDocument[Batch]:
         """Save volumes, scale and reviewed preparation in a single update."""
         plan = _water_plan(
@@ -698,6 +701,24 @@ class BatchPlanning:
                 previous.get(field) != value for field, value in plan.items()
             ):
                 batch["water_plan"] = plan
+            if expected_kettle_residual_volume is not None:
+                if (
+                    not isfinite(expected_kettle_residual_volume)
+                    or expected_kettle_residual_volume < 0
+                ):
+                    raise ValueError(
+                        "Expected kettle residual must be finite and nonnegative"
+                    )
+                batch.setdefault("clarifications", {})[
+                    "expected_kettle_residual_volume"
+                ] = {
+                    "volume": {"value": expected_kettle_residual_volume, "unit": "l"},
+                    "temperature": {"value": 20, "unit": "C"},
+                }
+            elif clear_kettle_residual:
+                batch.get("clarifications", {}).pop(
+                    "expected_kettle_residual_volume", None
+                )
             return self._update(batch, expected_revision)
 
     def start(

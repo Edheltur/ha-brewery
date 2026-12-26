@@ -1388,6 +1388,9 @@ def _command_schemas() -> dict[str, VolDictType]:
         ("$ref", "#/$defs/WaterPlanAcceptance"): definition_validator(
             "WaterPlanAcceptance", "Expected a water calculation with confirmation"
         ),
+        ("$ref", "#/$defs/ExpectedKettleResidualUpdate"): probatio.Any(
+            int, float, None
+        ),
         ("$ref", "#/$defs/WaterPlanUpdate"): definition_validator(
             "WaterPlanUpdate", "Expected a water calculation with confirmation"
         ),

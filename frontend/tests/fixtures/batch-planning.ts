@@ -97,6 +97,8 @@ export function planningReviewFixture(
     savedMash: 23 as number | undefined,
     savedSparge: originalSparge,
     savedScale: undefined as number | undefined,
+    kettleResidualEnabled: false,
+    savedResidual: undefined as number | undefined,
     language: "en",
     layout: "panel",
   };
@@ -135,9 +137,21 @@ export function planningReviewFixture(
           };
         const editForm = {
           ...form,
-          schema: form.schema.filter(
-            (field) => state.scaleAvailable || (field as { name: string }).name !== "scale_recipe",
-          ),
+          schema: [
+            ...form.schema.filter(
+              (field) =>
+                state.scaleAvailable || (field as { name: string }).name !== "scale_recipe",
+            ),
+            ...(state.kettleResidualEnabled
+              ? [
+                  {
+                    name: "expected_kettle_residual_volume",
+                    label_key: "ui.planning.expected_kettle_residual_volume",
+                    selector: { number: { mode: "box", min: 0, step: "any" } },
+                  },
+                ]
+              : []),
+          ],
           data: {
             ...Object.fromEntries(
               Object.entries(form.data).filter(
@@ -147,6 +161,9 @@ export function planningReviewFixture(
             mash_water_volume: state.savedMash,
             sparge_water_volume: state.savedSparge,
             scale_recipe: state.savedScale !== undefined,
+            ...(state.savedResidual !== undefined && {
+              expected_kettle_residual_volume: state.savedResidual,
+            }),
           },
         };
         return {
@@ -157,6 +174,14 @@ export function planningReviewFixture(
               ...(state.legacySalts && { recipe_id: "stout" }),
             },
             recipe_scale: state.savedScale,
+            ...(state.savedResidual !== undefined && {
+              clarifications: {
+                expected_kettle_residual_volume: {
+                  volume: { value: state.savedResidual, unit: "l" },
+                  temperature: { value: 20, unit: "C" },
+                },
+              },
+            }),
             ...(state.legacySalts
               ? {
                   water_plan: {

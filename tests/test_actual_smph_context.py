@@ -15,6 +15,7 @@ from custom_components.brewery.documents.actual_smph_context import (
     Source,
     build_actual_smph_context,
 )
+from custom_components.brewery.documents.factual_ibu import _context
 from custom_components.brewery.domain.calculations.hot_wort_profile import CoolingSource
 from custom_components.brewery.domain.efsm.pre_boil_context import KettlePlan
 
@@ -71,6 +72,56 @@ def _brew(*entries):
 
 
 class ActualSmphContextTest(TestCase):
+    def test_planned_residue_adjusts_only_the_evaporation_fallback(self):
+        for entries, expected, source in (
+            ((), 25, Source.TRANSFERS_ONLY),
+            ((_volume(157, "transfer", 1),), 26, Source.TRANSFERS_AND_RESIDUAL),
+            (
+                (_volume(157, "transfer", 1), _volume(132, "boil", 27)),
+                27,
+                Source.KETTLE,
+            ),
+        ):
+            with self.subTest(source=source):
+                brew = _brew(_transfer(155, 12), _transfer(156, 13), *entries)
+                brew["journal"].sort(
+                    key=lambda entry: (
+                        entry["occurred_at"],
+                        entry["type"] == "transition",
+                    )
+                )
+                beer = brew["recipe"]["beerjson"]
+                beer["batch_size"] = quantity(25, "l")
+                beer["boil"] = {
+                    "pre_boil_size": quantity(31.5, "l"),
+                    "boil_time": quantity(60, "min"),
+                }
+                batch = {
+                    "brew": brew,
+                    "clarifications": {
+                        "expected_kettle_residual_volume": tempered_volume_at(3, 20)
+                    },
+                }
+                context = _context(batch, brew, prepare_profile=False)
+                self.assertEqual(context.post_boil_volume.value, expected)
+                self.assertEqual(context.post_boil_volume.source, source)
+                self.assertEqual(context.evaporation.value, 3.5)
+                self.assertEqual(context.evaporation.source, Source.PLAN)
+                beer["ingredients"]["fermentable_additions"].append(
+                    {
+                        "name": "Lactose",
+                        "type": "sugar",
+                        "amount": quantity(1, "kg"),
+                        "yield": {"fine_grind": quantity(80, "%")},
+                        "timing": {"use": "add_to_boil", "time": quantity(10, "min")},
+                    }
+                )
+                late_extract = _context(batch, brew, prepare_profile=False)
+                self.assertEqual(
+                    late_extract.post_boil_volume, context.post_boil_volume
+                )
+                self.assertIsNone(late_extract.evaporation.value)
+
     def test_strict_volume_priority_and_sources(self):
         for residual, expected, source in (
             (1.5, 29.5, Source.TRANSFERS_AND_RESIDUAL),

@@ -447,6 +447,53 @@ module.exports = {
       ),
     },
   },
+  "kettle-residual": {
+    async open(page, url, language, dark) {
+      const card = await openWaterPlanning(page, url, language, dark, {
+        waterPlanning: "legacy",
+        kettleResidual: "",
+      });
+      const isRu = language === "ru";
+      const field = card.getByRole("textbox", {
+        name: isRu ? "Ожидаемый остаток в котле" : "Expected kettle residue",
+      });
+      const save = card.getByText(isRu ? "Сохранить водоподготовку" : "Save water preparation", {
+        exact: true,
+      });
+      return {
+        card,
+        async check() {
+          await within(card.locator("#batch-panel-technology form"));
+          assert.equal(await field.inputValue(), "");
+          await field.fill("3");
+          assert.equal(await field.evaluate((input) => input.matches(":focus")), true);
+          await save.click();
+          const edit = card.getByRole("button", {
+            name: isRu ? "Изменить водоподготовку" : "Edit water preparation",
+            exact: true,
+          });
+          await edit.waitFor();
+          await card.getByText(isRu ? "28 л" : "28 L", { exact: true }).waitFor();
+          await edit.click();
+          assert.equal(await field.inputValue(), "3");
+          await field.fill("1");
+          await card
+            .getByText(isRu ? "Отменить изменения" : "Discard changes", { exact: true })
+            .click();
+          await edit.waitFor();
+          await edit.click();
+          assert.equal(await field.inputValue(), "3");
+          const writes = await page.evaluate(() =>
+            calls.filter(({ type }) => type === "brewery/batches/set_water_volumes"),
+          );
+          assert.equal(writes.length, 1);
+          assert.equal(writes[0].expected_kettle_residual_volume, 3);
+        },
+      };
+    },
+    behavior: layout,
+    targets: {},
+  },
   "kettle-volumes": {
     async open(page, url, language, dark) {
       const card = await open(page, url, language, dark, { brew: "" });

@@ -1314,6 +1314,8 @@ class PlanningWebSocketTest(WebSocketTestCase):
         grain_snapshot = started_read.pop("grain_snapshot")
         self.assertEqual(started_read.pop("diagnostics"), [])
         self.assertTrue(grain_snapshot["grain"]["has_grain"])
+        self.assertEqual(started_read.pop("fermenter_target_l"), 20)
+        self.assertEqual(started_read.pop("planned_kettle_post_boil_l"), 20)
         self.assertEqual(started_read, success)
 
     async def test_mash_ph_plan_is_revisioned_and_pinned(self) -> None:

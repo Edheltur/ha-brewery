@@ -17,6 +17,7 @@ export function useWaterPlanning({
   currentQuote,
   removeLegacySalts,
   technologyFailure,
+  reconcileTechnology,
   technologyReview,
   marker,
   clearOnConfirmation,
@@ -31,6 +32,7 @@ export function useWaterPlanning({
   currentQuote: Quote["currentQuote"];
   removeLegacySalts: Readonly<Ref<boolean>>;
   technologyFailure: ReturnType<typeof useTechnologyWrites>["technologyFailure"];
+  reconcileTechnology: ReturnType<typeof useTechnologyWrites>["reconcileTechnology"];
   technologyReview: () => boolean | undefined;
   marker: () => ((id: string, state: "pending" | "uncertain" | "confirmed") => void) | undefined;
   clearOnConfirmation: (id: string) => (() => void) | undefined;
@@ -70,25 +72,57 @@ export function useWaterPlanning({
           ? { mineralization: null }
           : {};
       if (technologyFailure.value?.group === "volumes" || technologyReview()) return;
+      const expectedRecipeRevision =
+        reviewed?.recipeRevision ?? scaling.value?.recipe_revision ?? current.recipe_revision;
       const water = waterVolumes(values);
       if (!water) return;
+      const residual =
+        typeof values.expected_kettle_residual_volume === "number"
+          ? values.expected_kettle_residual_volume
+          : null;
+      const previousResidual =
+        current.batch.clarifications?.expected_kettle_residual_volume?.volume.value ?? null;
+      const residualChanged = residual !== previousResidual;
       const clearConfirmed = clearOnConfirmation(current.batch.id);
       const mark = marker();
+      const confirm = () => {
+        clearConfirmed?.();
+        mark?.(current.batch.id, "confirmed");
+        resetDraft();
+      };
       saving(true);
       mark?.(current.batch.id, "pending");
+      let timeout: ReturnType<typeof setTimeout> | undefined;
       try {
-        await callBreweryWS(client, {
+        const write = callBreweryWS(client, {
           type: "brewery/batches/set_water_volumes",
           batch_id: current.batch.id,
           expected_revision: current.revision,
           ...water,
-          expected_recipe_revision: current.recipe_revision,
+          ...(residualChanged ? { expected_kettle_residual_volume: residual } : {}),
+          expected_recipe_revision: expectedRecipeRevision,
           ...scalingFields,
           ...acceptedFields,
         });
-        clearConfirmed?.();
-        mark?.(current.batch.id, "confirmed");
-        if (!session.disposed) resetDraft();
+        if (residualChanged) {
+          await Promise.race([
+            write,
+            new Promise<never>((_, reject) => {
+              timeout = setTimeout(
+                () => reject(new Error("Water save response timed out")),
+                15_000,
+              );
+            }),
+          ]);
+        } else await write;
+        if (session.disposed) {
+          clearConfirmed?.();
+          mark?.(current.batch.id, "confirmed");
+          return;
+        }
+        if (residualChanged && epoch !== session.connectionEpoch)
+          throw new Error("Water save connection changed");
+        confirm();
       } catch (error) {
         const code = wsErrorCode(error);
         const uncertain =
@@ -105,11 +139,43 @@ export function useWaterPlanning({
           if (!session.disposed) {
             technologyFailure.value = { group: "volumes", uncertain: true };
             reloadRequired.value = true;
+            if (residualChanged) {
+              reconcileTechnology.value = () => {
+                const latest = batch.value;
+                if (!latest || latest.batch.id !== current.batch.id || reloadRequired.value) return;
+                reconcileTechnology.value = undefined;
+                const latestResidual =
+                  latest.batch.clarifications?.expected_kettle_residual_volume?.volume.value ??
+                  null;
+                const expectedScale =
+                  "recipe_scale" in scalingFields ? scalingFields.recipe_scale : 1;
+                const confirmed =
+                  latest.revision === current.revision + 1 &&
+                  latest.recipe_revision === expectedRecipeRevision &&
+                  latestResidual === residual &&
+                  (latest.batch.recipe_scale ?? 1) === expectedScale &&
+                  Object.entries(water).every(
+                    ([name, value]) => latest.edit_form?.data[name] === value,
+                  ) &&
+                  (reviewed
+                    ? false
+                    : acceptedFields.mineralization === null
+                      ? !latest.batch.water_plan?.salt_additions
+                      : true);
+                if (confirmed) {
+                  confirm();
+                  finish();
+                } else mark?.(current.batch.id, "confirmed");
+                technologyFailure.value = undefined;
+              };
+              session.refreshWhenIdle();
+            }
           }
           return;
         }
         throw error;
       } finally {
+        clearTimeout(timeout);
         saving(false);
       }
 

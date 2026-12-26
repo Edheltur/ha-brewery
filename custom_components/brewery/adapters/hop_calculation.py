@@ -18,6 +18,7 @@ from ..domain.calculations.hot_wort_profile import (
     ProfileUnavailable,
     build_hot_profile,
 )
+from ..domain.calculations.kettle_volume import planned_post_boil_l
 from ..domain.calculations.recipe_scaling import scale_recipe
 from ..domain.calculations.smph_forecast import (
     BatchForecast,
@@ -172,7 +173,10 @@ def calculate_hop_draft(draft: HopPlanDraft, search: bool) -> HopCalculation:
         # unquantified extract contribution during that interval.
         return result
     minutes = duration_seconds(boil["boil_time"]) / 60
-    volume = Volume(recipe["batch_size"]).magnitude_in("l")
+    volume = planned_post_boil_l(
+        recipe["batch_size"],
+        plan["basis"]["conditions"].get("expected_kettle_residual_volume"),
+    )
     evaporation = Volume(pre).magnitude_in("l") - volume
     rows = tuple(
         _recipe_portion(recipe, row, minutes)

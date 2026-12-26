@@ -177,6 +177,31 @@ const {
           <dd>{{ scaleLabel(batch.batch.recipe_scale ?? 1) }}</dd>
         </div>
       </dl>
+      <dl v-if="id && batch.fermenter_target_l !== undefined" class="water-metrics">
+        <div v-if="entry !== 'volumes'">
+          <dt>{{ i18n.t("ui.planning.expected_kettle_residual_volume") }}</dt>
+          <dd>
+            {{ liters(batch.batch.clarifications?.expected_kettle_residual_volume?.volume.value) }}
+          </dd>
+        </div>
+        <div>
+          <dt>{{ i18n.t("ui.planning.fermenter_target") }}</dt>
+          <dd>{{ liters(batch.fermenter_target_l) }}</dd>
+        </div>
+        <div>
+          <dt>{{ i18n.t("ui.planning.kettle_post_boil") }}</dt>
+          <dd>{{ liters(batch.planned_kettle_post_boil_l) }}</dd>
+        </div>
+      </dl>
+      <p
+        v-if="
+          id &&
+          batch.fermenter_target_l !== undefined &&
+          !batch.batch.clarifications?.expected_kettle_residual_volume
+        "
+      >
+        {{ i18n.t("ui.planning.kettle_residual_unknown") }}
+      </p>
       <ContextMessage v-if="batch?.scaling_outdated" severity="warning">
         {{ i18n.t("ui.planning.scaling_outdated") }}
       </ContextMessage>
@@ -246,6 +271,9 @@ const {
         </template>
         <template #before-actions>
           <div class="planning-group water-editor">
+            <p v-if="form.schema.some(({ name }) => name === 'expected_kettle_residual_volume')">
+              {{ i18n.t("ui.planning.kettle_residual_hint") }}
+            </p>
             <p v-if="scaleError && !scaleWaiting" role="alert">
               {{ scaleError.message ?? i18n.t("ui.planning.scaling_error") }}
             </p>

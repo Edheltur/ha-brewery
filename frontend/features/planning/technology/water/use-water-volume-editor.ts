@@ -138,8 +138,11 @@ export function useWaterVolumeEditor({
     const view = formView.value;
     if (!form.value || !view) return false;
     const confirmed = collectValues(form.value.schema, form.value.data).values;
-    const changedVolume = volumes.some((name) => scaledDraft.value[name] !== confirmed[name]);
-    const invalidVolume = volumes.some(
+    const editableVolumes = [...volumes, "expected_kettle_residual_volume"];
+    const changedVolume = editableVolumes.some(
+      (name) => scaledDraft.value[name] !== confirmed[name],
+    );
+    const invalidVolume = editableVolumes.some(
       (name) => scaledDraft.value[name] === undefined && view.hasNumberText(name),
     );
     const changedScale =

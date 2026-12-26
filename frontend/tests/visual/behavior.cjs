@@ -35,6 +35,29 @@ async function behavior(browser, { url, manifest }, inputs, names = []) {
         "kettle-volumes",
       ]) {
     console.log(manifest.sha, name);
+    if (name === "kettle-residual") {
+      for (const [width, language] of [
+        [320, "en"],
+        [360, "ru"],
+        [768, "en"],
+      ]) {
+        await withPage(
+          { viewport: { width: width + 24, height: 900 } },
+          async (page) => {
+            const scenario = scenarios[name];
+            const state = await scenario.open(page, url, language, false);
+            assert.equal(
+              await state.card.evaluate((node) => node.getBoundingClientRect().width),
+              width,
+            );
+            await state.check();
+            console.log(name, width, language, "passed");
+          },
+          language,
+        );
+      }
+      continue;
+    }
     if (name === "recipe-notes") {
       const run = require("./recipe-notes.cjs");
       for (const options of [

@@ -585,6 +585,7 @@ const saveWaterVolumes = useWaterPlanning({
   currentQuote,
   removeLegacySalts,
   technologyFailure,
+  reconcileTechnology,
   technologyReview: () => props.technologyReview,
   marker: () => props.markTechnology,
   clearOnConfirmation: (id) => props.drafts?.clearOnConfirmation(props.recipeId, id),
