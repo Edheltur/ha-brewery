@@ -15,7 +15,7 @@ it.each([
   const scale = mash / 19;
   const sparge = 15 * scale;
   const id = `precision-${mash}`;
-  const plan = planningReviewFixture(id, id, 15, undefined, (request) => {
+  const plan = planningReviewFixture(id, id, 15, (request) => {
     plan.state.savedMash = request.mash_water_volume as number;
     plan.state.savedSparge = request.sparge_water_volume as number;
     plan.state.savedScale = request.recipe_scale as number;
@@ -106,13 +106,7 @@ it("tracks invalid raw water input in Masonry without a navigation session", asy
 
 it("compares restored raw water input with the latest confirmed plan", async () => {
   const save = Promise.withResolvers<never>();
-  const plan = planningReviewFixture(
-    "water-dirty",
-    "water-dirty",
-    15,
-    undefined,
-    () => save.promise,
-  );
+  const plan = planningReviewFixture("water-dirty", "water-dirty", 15, () => save.promise);
   plan.state.savedMash = undefined;
   plan.state.language = "ru";
   plan.replace();
@@ -341,92 +335,85 @@ it.each(["correction", "restore"] as const)(
 );
 
 it.each(
-  ["review-water"].flatMap((batchId) =>
-    [false, true].flatMap((restore) =>
-      [false, true].map((refused) => ({
-        batchId,
-        restore,
-        refused,
-        scenario: `${batchId ? "water edit" : "creation"}, ${restore ? "original volumes" : "manual preview"}, ${refused ? "refused" : "pending"}`,
-      })),
-    ),
+  [false, true].flatMap((restore) =>
+    [false, true].map((refused) => ({
+      restore,
+      refused,
+      scenario: `water edit, ${restore ? "original volumes" : "manual preview"}, ${refused ? "refused" : "pending"}`,
+    })),
   ),
-)(
-  "restores the preview requirement for $scenario",
-  async ({ batchId, restore, refused, scenario }) => {
-    const plan = planningReviewFixture(scenario, batchId);
-    const reply = (revision: number, withVolumes: boolean) => ({
-      recipe_revision: revision,
-      recipe_scale: 1,
-      ...(withVolumes ? { volumes: { mash: 23, sparge: 15 } } : {}),
-      original: stout.recipe,
-      effective: stout.recipe,
-    });
-    const restoreLabel = "Restore original water volumes";
-    const error = "This recipe or water input cannot be scaled";
-    await plan.open();
-    await vi.waitFor(() => expect(plan.confirm()?.disabled).toBe(false));
-    const reserve = 'input[id$="-sparge_water_reserve_volume"]';
-    const sparge = 'input[id$="-sparge_water_volume"]';
-    plan.enter(reserve, "2,125470");
-    if (restore) {
-      plan.button(restoreLabel)!.click();
-    } else {
-      plan.scaling(true);
-      await vi.waitFor(() => expect(plan.previews).toHaveLength(1));
-      plan.previews[0].resolve(reply(1, true));
-      await vi.waitFor(() => expect(plan.confirm().disabled).toBe(false));
-      plan.enter(sparge, "15,000");
-      plan.scaling(false);
-    }
-    const oldCount = restore ? 1 : 2;
-    await vi.waitFor(() => expect(plan.previews).toHaveLength(oldCount));
-    if (refused) {
-      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-      onTestFinished(() => warn.mockRestore());
-      plan.previews.at(-1)!.reject(new Error("refused"));
-      await vi.waitFor(() => expect(plan.root().textContent).toContain(error));
-    }
-    plan.state.revision = 2;
-    plan.state.batchRevision = 11;
-    plan.replace();
-    await vi.waitFor(() => expect(plan.confirm()?.disabled).toBe(true));
-    if (refused) {
-      await vi.waitFor(() => expect(plan.root().textContent).toContain(error));
-      expect(plan.previews).toHaveLength(oldCount);
-      plan.reconnect();
-      await vi.waitFor(() =>
-        expect(
-          plan.requests(batchId ? "brewery/batches/get" : "brewery/batches/create_form"),
-        ).toHaveLength(3),
-      );
-      expect(plan.previews).toHaveLength(oldCount);
-      plan.button(restore ? restoreLabel : "Retry")!.click();
-    }
-    await vi.waitFor(() => expect(plan.previews).toHaveLength(oldCount + 1));
-    expect(plan.requests("brewery/batches/preview_scaling").at(-1)).toMatchObject({
-      enabled: false,
-      anchor: restore ? "restore" : "manual",
-      expected_recipe_revision: 2,
-      ...(batchId ? { batch_id: batchId, expected_revision: 11 } : {}),
-    });
-    expect(plan.confirm().disabled).toBe(true);
-    expect(plan.writes()).toHaveLength(0);
-    plan.previews.at(-1)!.resolve(reply(2, restore));
+)("restores the preview requirement for $scenario", async ({ restore, refused, scenario }) => {
+  const batchId = "review-water";
+  const plan = planningReviewFixture(scenario, batchId);
+  const reply = (revision: number, withVolumes: boolean) => ({
+    recipe_revision: revision,
+    recipe_scale: 1,
+    ...(withVolumes ? { volumes: { mash: 23, sparge: 15 } } : {}),
+    original: stout.recipe,
+    effective: stout.recipe,
+  });
+  const restoreLabel = "Restore original water volumes";
+  const error = "This recipe or water input cannot be scaled";
+  await plan.open();
+  await vi.waitFor(() => expect(plan.confirm()?.disabled).toBe(false));
+  const reserve = 'input[id$="-sparge_water_reserve_volume"]';
+  const sparge = 'input[id$="-sparge_water_volume"]';
+  plan.enter(reserve, "2,125470");
+  if (restore) {
+    plan.button(restoreLabel)!.click();
+  } else {
+    plan.scaling(true);
+    await vi.waitFor(() => expect(plan.previews).toHaveLength(1));
+    plan.previews[0].resolve(reply(1, true));
     await vi.waitFor(() => expect(plan.confirm().disabled).toBe(false));
-    expect(plan.input(reserve).value).toBe("2,125470");
-    if (!restore) expect(plan.input(sparge).value).toBe("15,000");
-    expect(plan.writes()).toHaveLength(0);
-    plan.confirm().click();
-    expect(plan.writes()).toEqual([
-      expect.objectContaining({
-        expected_recipe_revision: 2,
-        sparge_water_reserve_volume: 2.12547,
-        ...(batchId ? { batch_id: batchId, expected_revision: 11 } : {}),
-      }),
-    ]);
-  },
-);
+    plan.enter(sparge, "15,000");
+    plan.scaling(false);
+  }
+  const oldCount = restore ? 1 : 2;
+  await vi.waitFor(() => expect(plan.previews).toHaveLength(oldCount));
+  if (refused) {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    onTestFinished(() => warn.mockRestore());
+    plan.previews.at(-1)!.reject(new Error("refused"));
+    await vi.waitFor(() => expect(plan.root().textContent).toContain(error));
+  }
+  plan.state.revision = 2;
+  plan.state.batchRevision = 11;
+  plan.replace();
+  await vi.waitFor(() => expect(plan.confirm()?.disabled).toBe(true));
+  if (refused) {
+    await vi.waitFor(() => expect(plan.root().textContent).toContain(error));
+    expect(plan.previews).toHaveLength(oldCount);
+    plan.reconnect();
+    await vi.waitFor(() => expect(plan.requests("brewery/batches/get")).toHaveLength(3));
+    expect(plan.previews).toHaveLength(oldCount);
+    plan.button(restore ? restoreLabel : "Retry")!.click();
+  }
+  await vi.waitFor(() => expect(plan.previews).toHaveLength(oldCount + 1));
+  expect(plan.requests("brewery/batches/preview_scaling").at(-1)).toMatchObject({
+    enabled: false,
+    anchor: restore ? "restore" : "manual",
+    expected_recipe_revision: 2,
+    batch_id: batchId,
+    expected_revision: 11,
+  });
+  expect(plan.confirm().disabled).toBe(true);
+  expect(plan.writes()).toHaveLength(0);
+  plan.previews.at(-1)!.resolve(reply(2, restore));
+  await vi.waitFor(() => expect(plan.confirm().disabled).toBe(false));
+  expect(plan.input(reserve).value).toBe("2,125470");
+  if (!restore) expect(plan.input(sparge).value).toBe("15,000");
+  expect(plan.writes()).toHaveLength(0);
+  plan.confirm().click();
+  expect(plan.writes()).toEqual([
+    expect.objectContaining({
+      expected_recipe_revision: 2,
+      sparge_water_reserve_volume: 2.12547,
+      batch_id: batchId,
+      expected_revision: 11,
+    }),
+  ]);
+});
 
 it("keeps the water form during replacement and ignores a late refresh failure", async () => {
   const plan = planningReviewFixture("handoff-water", "saved-batch");
@@ -466,7 +453,7 @@ it.each([
 ])("clears only the submitted volume draft on successful ACK across %s", async (scenario) => {
   const submitted = Promise.withResolvers<null>();
   const user = `volume-ack-${scenario}`;
-  const plan = planningReviewFixture(user, "saved-batch", 15, undefined, () => submitted.promise);
+  const plan = planningReviewFixture(user, "saved-batch", 15, () => submitted.promise);
   const mash = 'input[id$="-mash_water_volume"]';
   const storedDraftKey = () =>
     Object.keys(sessionStorage).find(
@@ -549,7 +536,7 @@ it.each(["derived focus", "competing edit"] as const)(
     sessionStorage.setItem(key, legacy);
     onTestFinished(() => sessionStorage.removeItem(key));
 
-    const plan = planningReviewFixture(user, batch, 15, undefined, () => submitted.promise);
+    const plan = planningReviewFixture(user, batch, 15, () => submitted.promise);
     const mash = 'input[id$="-mash_water_volume"]';
     await plan.open(false);
     await vi.waitFor(() => {

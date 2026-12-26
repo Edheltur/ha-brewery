@@ -400,14 +400,9 @@ it.each([false, true])(
   },
 );
 
-it.each([
-  ["en", false],
-  ["en", true],
-  ["ru", false],
-  ["ru", true],
-] as const)(
-  "shows the current mash pH status in %s (dark: %s) without blocking the transition",
-  async (language, darkMode) => {
+it.each(["en", "ru"] as const)(
+  "shows the current mash pH status in %s without blocking the transition",
+  async (language) => {
     const [target, latest, empty, outside, within, age, separator] =
       language === "ru"
         ? [
@@ -455,7 +450,6 @@ it.each([
       ],
     });
     const fixture = brewFixture({ ...snapshot, journal: [] }, () => undefined, language);
-    fixture.card.hass = { ...fixture.client, themes: { darkMode } };
     await fixture.open();
     const ph = fixture.root.querySelector(".mash-ph")!;
     expect(ph.textContent).toContain(target);

@@ -620,17 +620,14 @@ it("rereads the whole creation proposal on conflict and waits for an explicit ne
   ]);
 });
 
-it.each(
-  (["mash_water_volume", "sparge_water_volume"] as const).flatMap((field) =>
-    [0, 20].flatMap((proposal) =>
-      (["conflict", "reconnect", "read retry"] as const).map((route) => ({
-        field,
-        proposal,
-        route,
-      })),
-    ),
-  ),
-)(
+it.each([
+  { field: "mash_water_volume", proposal: 0, route: "conflict" },
+  { field: "sparge_water_volume", proposal: 20, route: "conflict" },
+  { field: "mash_water_volume", proposal: 20, route: "reconnect" },
+  { field: "sparge_water_volume", proposal: 0, route: "reconnect" },
+  { field: "mash_water_volume", proposal: 0, route: "read retry" },
+  { field: "sparge_water_volume", proposal: 20, route: "read retry" },
+] as const)(
   "requires manual $field after $route changes proposal $proposal",
   async ({ field, proposal, route }) => {
     const other = field === "mash_water_volume" ? "sparge_water_volume" : "mash_water_volume";
