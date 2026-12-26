@@ -2,6 +2,7 @@
 import { computed, nextTick, useTemplateRef } from "vue";
 import { useRecipeScreenUi } from "../../../shared/components/recipe-screen-ui";
 import { formatDateTime } from "../../../shared/formatting/date-time-format";
+import { decimalFormatter } from "../../../shared/forms/form-values";
 import type { Commands } from "../../../websocket/models.jsonschema";
 import RecipeIngredients from "../../recipe/recipe-ingredients.vue";
 import RecipeDiagnostics from "../../recipe/recipe-diagnostics.vue";
@@ -25,6 +26,19 @@ function restoreOverviewFocus() {
     if (!props.focusHeading()) overview.value?.focus({ preventScroll: true });
   });
 }
+
+const acceptedIbu = computed(() => {
+  const { batch, hop_plan_outdated } = props.batch;
+  const forecast = batch.hop_plan?.forecast;
+  if (
+    !forecast ||
+    hop_plan_outdated ||
+    ("recipe" in batch.brew && batch.hop_plan_at_start !== "plan")
+  )
+    return undefined;
+  const format = decimalFormatter(hass.value?.language ?? "en", hass.value?.locale?.number_format);
+  return format(Math.round(forecast.baseline_ibu * 10) / 10);
+});
 
 const historicalDates = computed(() => {
   const current = props.batch.batch.brew;
@@ -53,6 +67,9 @@ const historicalDates = computed(() => {
       :number-format="hass.locale?.number_format"
       :i18n="i18n"
     />
+    <p v-if="acceptedIbu !== undefined">
+      {{ i18n.t("hop_plan.saved_forecast") }} · {{ acceptedIbu }} IBU
+    </p>
     <RecipeDiagnostics
       v-if="hass"
       :key="batch.batch.id"

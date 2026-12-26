@@ -1,7 +1,9 @@
 """Calculate transient SMPH planning results from a detached manual draft."""
 
 # ruff: noqa: TID252
+from dataclasses import dataclass
 from math import isfinite
+from time import monotonic
 from typing import TYPE_CHECKING, cast
 
 from ..documents.hop_plan import catalog_acid_ranges
@@ -38,6 +40,8 @@ from ..domain.efsm.brew_report import extract_phase
 from ..domain.quantities import Mass, Volume, is_mass
 
 if TYPE_CHECKING:
+    from homeassistant.auth.models import User
+
     from ..documents.batch_planning import HopPlanDraft
     from ..domain.calculations.hop_recommendation import Column, Forecast
     from ..models.generated.hop_plan import HopPlanPackage
@@ -246,3 +250,43 @@ def calculate_hop_draft(draft: HopPlanDraft, search: bool) -> HopCalculation:
             context.manual(rows, packages, tuple(row.grams for row in rows)).forecast
         )
     return result
+
+
+class HopConfirmationStaleError(ValueError):
+    """The preview is expired or differs from the submitted plan."""
+
+
+@dataclass
+class HopConfirmation:
+    """One exact result, scoped to the originating WS session."""
+
+    id: str
+    expires: float
+    draft: HopPlanDraft
+    result: HopCalculation
+    user: User
+    refresh_token_id: object
+    time_zone: str
+    storage: object
+    disconnected: bool = False
+
+    def __call__(self) -> None:
+        """Invalidate a confirmation that may be waiting for storage."""
+        self.disconnected = True
+
+    def check(self, draft: HopPlanDraft) -> tuple[float, str, float | None]:
+        """Verify the exact validated inputs before committing the forecast."""
+        forecast = self.result["current"]
+        if (
+            self.disconnected
+            or not self.user.is_active
+            or monotonic() >= self.expires
+            or draft != self.draft
+            or forecast["status"] != "available"
+        ):
+            raise HopConfirmationStaleError
+        return (
+            forecast["ibu_42"],
+            self.result["model"],
+            self.result["target"].get("ibu_42"),
+        )

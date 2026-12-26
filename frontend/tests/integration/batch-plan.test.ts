@@ -66,6 +66,7 @@ it("requires an explicit recipe choice before starting with a stale hop plan", a
 it.each([
   "other plan",
   "same plan",
+  "exact forecast after lost ACK",
   "lost read",
   "different pinned aging after lost ACK",
   "same pinned aging after lost ACK",
@@ -74,6 +75,8 @@ it.each([
   "unpreviewed first pin on the same day after lost ACK",
   "previewed first pin on the HA day after lost ACK",
 ] as const)("reconciles a manual hop plan against %s", async (scenario) => {
+  const exact = scenario === "exact forecast after lost ACK";
+  let releaseSearch: (() => void) | undefined;
   const firstPin = scenario.includes("first pin");
   const withPreview = scenario === "previewed first pin on the HA day after lost ACK";
   const planned_at = firstPin ? "2026-07-12T21:30:00Z" : "2026-12-10T12:15:00Z";
@@ -101,13 +104,20 @@ it.each([
   };
   const brew = { recipe_id: "stout", planned_at };
   const batch = { id: "hop-batch", brew };
+  const basis = { scale: 1 };
+  const forecast = { baseline_ibu: 22.8, model_version: "smph-1", input_basis: "a".repeat(64) };
   let saved: { additions: (typeof dose)[]; packages: object } | undefined = lostAck
     ? { additions: [dose], packages: { [id]: pinned } }
     : undefined;
   let revision = 1;
   let failRead = false;
   const callWS = vi.fn(
-    async (request: { type: string; additions?: (typeof dose)[]; refresh_aging?: boolean }) => {
+    async (request: {
+      type: string;
+      additions?: (typeof dose)[];
+      refresh_aging?: boolean;
+      confirmation_id?: string;
+    }) => {
       switch (request.type) {
         case "brewery/recipes/list":
           return [recipeEntry(stout)];
@@ -123,6 +133,32 @@ it.each([
           ];
         case "brewery/hop_packages/list":
           return [{ package: passport, revision: 1 }];
+        case "brewery/batches/preview_hop_calculation":
+        case "brewery/batches/search_hop_calculation": {
+          if (!exact) return;
+          const result = {
+            batch_id: batch.id,
+            batch_revision: revision,
+            recipe_revision: 1,
+            confirmation_id: String(request.additions?.[0]?.grams),
+            model: "smph-1",
+            target: { status: "available", ibu_42: 26.4 },
+            original: { status: "available", ibu_42: 21.3 },
+            current: { status: "available", ibu_42: 22.8 },
+            draft: { basis, packages: { [id]: pinned }, additions: request.additions },
+            post_boil_l: 28,
+            evaporation_l: 3.5,
+          };
+          if (request.type === "brewery/batches/preview_hop_calculation") return result;
+          await new Promise<void>((resolve) => (releaseSearch = resolve));
+          const label = {
+            status: "confirmed",
+            grams: [30],
+            forecast: result.current,
+            scenario_forecast: result.target,
+          };
+          return { ...result, label, aged: { ...label, status: "budget" } };
+        }
         case "brewery/batches/preview_hop_aging":
           expect(withPreview).toBe(true);
           return { packages: { [id]: evaluated } };
@@ -172,7 +208,12 @@ it.each([
           } else {
             expect(request).toMatchObject({ package_revisions: {} });
           }
-          const confirmed = { additions: request.additions!, packages: saved?.packages ?? {} };
+          const confirmed = {
+            additions: request.additions!,
+            packages: saved?.packages ?? {},
+            ...(exact && { basis, forecast, target_ibu: 26.4 }),
+          };
+          if (exact) expect(request.confirmation_id).toBe("31.5");
           if (lostAck) {
             saved =
               scenario === "different pinned aging after lost ACK"
@@ -257,6 +298,20 @@ it.each([
   await vi.waitFor(() => expect(button("Edit hop plan")).toBeTruthy());
   button("Edit hop plan")!.click();
   await vi.waitFor(() => expect(grams()).toBeTruthy());
+  if (exact) {
+    await vi.waitFor(() => expect(hops()?.textContent).toContain("21.3 IBU"));
+    expect(button("Apply doses")).toBeUndefined();
+    expect(callWS.mock.calls.filter(([r]) => r.type.includes("search_hop"))).toHaveLength(0);
+    button("Find hop doses")!.click();
+    await vi.waitFor(() => expect(releaseSearch).toBeDefined());
+    expect(button("Find hop doses")).toHaveProperty("disabled", true);
+    releaseSearch!();
+    await vi.waitFor(() => expect(button("Apply doses")).toBeDefined());
+    expect(hops()?.textContent).toContain("Calculation budget exhausted");
+    button("Apply doses")!.click();
+    await nextTick();
+    expect(grams()?.value).toBe("30");
+  }
   grams()!.value = "31,5";
   grams()!.dispatchEvent(new Event("input", { bubbles: true }));
   await nextTick();
@@ -269,6 +324,11 @@ it.each([
   if (withPreview) {
     button("Refresh aging estimate")!.click();
     await vi.waitFor(() => expect(hops()?.textContent).toContain("Aging estimated on 2026-07-13"));
+  }
+  if (exact) {
+    await vi.waitFor(() => expect(hops()?.textContent).toContain("22.8 IBU"));
+    expect(callWS.mock.calls.filter(([r]) => r.type.includes("search_hop"))).toHaveLength(1);
+    expect(callWS.mock.calls.filter(([r]) => r.type.includes("save_hop"))).toHaveLength(0);
   }
   button("Save")!.click();
   if (liveSelection || lostAck || firstPin) {

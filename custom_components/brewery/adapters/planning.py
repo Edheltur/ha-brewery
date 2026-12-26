@@ -42,6 +42,7 @@ from ..domain.tempered_volumes import (
     REFERENCE_TEMPERATURE_C,
     TemperedVolume,
 )
+from .hop_calculation import HopConfirmationStaleError
 from .instruments import instrument_field
 from .recipe_diagnostics import (
     recipe_diagnostics,
@@ -79,6 +80,7 @@ if TYPE_CHECKING:
         VesselMineralization,
         WaterPlanPreview,
     )
+    from .hop_calculation import HopConfirmation
 
 
 class BatchNotFoundError(LookupError):
@@ -706,6 +708,7 @@ def run_planning_command(
     bjcp_catalog: Callable[[], BjcpCatalog],
     glassware: Callable[[], dict[str, BeerGlass]],
     recipe_heading: Callable[[str, int, Recipe], RecipeListEntry],
+    confirmation: HopConfirmation | None = None,
 ) -> object:
     """Execute a validated planning request on the storage worker."""
     planning = BatchPlanning(store, loader)
@@ -754,7 +757,15 @@ def run_planning_command(
                 package_revisions=msg["package_revisions"],
                 time_zone=ZoneInfo(time_zone),
             )
-            return draft.plan if preview else _result(planning.accept_hop_plan(draft))
+            if preview:
+                return draft.plan
+            if confirmation is not None:
+                return _result(
+                    planning.accept_hop_plan(draft, confirm=confirmation.check)
+                )
+            if msg.get("confirmation_id") is not None:
+                raise HopConfirmationStaleError
+            return _result(planning.accept_hop_plan(draft))
         case "brewery/batches/create":
             return _create(planning, msg)
 

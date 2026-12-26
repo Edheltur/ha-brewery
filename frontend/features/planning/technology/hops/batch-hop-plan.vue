@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, shallowRef, useTemplateRef, watch } from "vue";
+import { computed, nextTick, onScopeDispose, ref, shallowRef, useTemplateRef, watch } from "vue";
 import HopPassportPicker from "../../../hops/hop-passport-picker.vue";
 import {
   hopAgingReason,
@@ -17,6 +17,8 @@ import type { Commands } from "../../../../websocket/models.jsonschema";
 import type { useBatchSession } from "../../session/use-batch-session";
 
 type Batch = Commands["brewery/batches/get"]["result"];
+type Calculation = Commands["brewery/batches/preview_hop_calculation"]["result"];
+type Column = NonNullable<Calculation["label"]>;
 type Plan = Commands["brewery/batches/preview_hop_aging"]["result"];
 type Dose = Plan["additions"][number];
 type PackageSnapshot = Plan["packages"][string];
@@ -51,8 +53,10 @@ const base = shallowRef<Batch>();
 const status = ref<"busy" | "uncertain" | "rejected" | "conflict">();
 const attempted = shallowRef<{
   additions: Dose[];
+  batchId: string;
   revision: number;
   packages: { id: string; evaluatedOn?: string; snapshot?: PackageSnapshot }[];
+  calculation?: Calculation;
   acknowledged?: { revision: number; plan: Plan | undefined };
 }>();
 const writable = computed(() => props.editable && Boolean(hass.value?.user));
@@ -118,6 +122,8 @@ function close(focus = true) {
   conflictedPackage.value = undefined;
   picker.value = undefined;
   aging.value = undefined;
+  refreshAging.value = false;
+  calculationError.value = undefined;
   base.value = undefined;
   if (!attempted.value) status.value = undefined;
   if (focus)
@@ -227,16 +233,200 @@ const additions = computed(() => {
   return doses;
 });
 
+const calculation = shallowRef<Calculation>();
+const calculationError = ref<"expired" | "failed">();
+const searchResult = ref(false);
+const saveButton = useTemplateRef<HTMLElement>("saveButton");
+const calculationPending = ref<"preview" | "search">();
+const refreshAging = ref(false);
+const calculationRequest = computed(() => {
+  const snapshot = base.value;
+  if (
+    !snapshot ||
+    snapshot.recipe_revision === undefined ||
+    !additions.value ||
+    basisChanged.value ||
+    assignmentChanged.value ||
+    conflictedPackage.value ||
+    !writable.value ||
+    !onlineContext.value ||
+    props.session.reloadRequired.value
+  )
+    return undefined;
+  return {
+    batch_id: snapshot.batch.id,
+    expected_revision: snapshot.revision,
+    expected_recipe_revision: snapshot.recipe_revision,
+    additions: additions.value,
+    refresh_aging: refreshAging.value,
+    package_revisions: Object.fromEntries(
+      (rows.value ?? []).flatMap(({ passport, passportRevision }) =>
+        passport && passportRevision !== undefined ? [[passport.id, passportRevision]] : [],
+      ),
+    ),
+  };
+});
+const calculationKey = computed(() => {
+  if (!calculationRequest.value) return undefined;
+  return JSON.stringify([calculationRequest.value, hass.value?.user?.id]);
+});
+let presentedKey: string | undefined;
+let expiry: ReturnType<typeof setTimeout> | undefined;
+let previewTimer: ReturnType<typeof setTimeout> | undefined;
+let generation = 0;
+let disposed = false;
+watch(
+  [calculationKey, () => hass.value?.connection, base],
+  () => {
+    generation++;
+    presentedKey = undefined;
+    calculation.value = undefined;
+    searchResult.value = false;
+    calculationError.value = undefined;
+    clearTimeout(expiry);
+    schedulePreview();
+  },
+  { flush: "sync" },
+);
+watch(
+  () => props.batch.batch.id,
+  () => close(false),
+  { flush: "sync" },
+);
+watch(
+  () => props.editable,
+  (editable) => {
+    if (!editable) close(false);
+  },
+  { flush: "sync" },
+);
+
+watch(blocked, (isBlocked) => {
+  if (!isBlocked) schedulePreview();
+});
+onScopeDispose(() => {
+  disposed = true;
+  generation++;
+  clearTimeout(previewTimer);
+  clearTimeout(expiry);
+});
+
+function schedulePreview() {
+  clearTimeout(previewTimer);
+  if (disposed || !calculationKey.value || presentedKey === calculationKey.value || attempted.value)
+    return;
+  previewTimer = setTimeout(() => void calculate(false), 180);
+}
+
+async function calculate(search: boolean) {
+  const client = hass.value;
+  const request = calculationRequest.value;
+  const key = calculationKey.value;
+  if (!client || !request || !key || calculationPending.value || attempted.value || blocked.value)
+    return;
+  if (!search && presentedKey === key) return;
+  presentedKey = key;
+  const editorGeneration = generation;
+  const epoch = props.session.connectionEpoch;
+  const current = () =>
+    !disposed &&
+    !props.session.disposed &&
+    epoch === props.session.connectionEpoch &&
+    editorGeneration === generation &&
+    key === calculationKey.value;
+  calculationPending.value = search ? "search" : "preview";
+  calculationError.value = undefined;
+  try {
+    const response = await readPassportDeadline(
+      callBreweryWS(client, {
+        type: search
+          ? "brewery/batches/search_hop_calculation"
+          : "brewery/batches/preview_hop_calculation",
+        ...request,
+      }),
+    );
+    if (
+      !current() ||
+      !response ||
+      response.batch_id !== request.batch_id ||
+      response.batch_revision !== request.expected_revision ||
+      response.recipe_revision !== request.expected_recipe_revision
+    )
+      return;
+    clearTimeout(expiry);
+    calculation.value = response;
+    searchResult.value = search;
+    aging.value = response.draft;
+    expiry = setTimeout(() => {
+      if (!current() || calculation.value !== response) return;
+      calculation.value = undefined;
+      calculationError.value = "expired";
+    }, 15_000);
+  } catch (error) {
+    if (!current()) return;
+    const code = wsErrorCode(error);
+    if (code === "planning_conflict") {
+      props.session.reloadRequired.value = true;
+      status.value = "uncertain";
+    } else {
+      calculationError.value = code === "hop_calculation_stale" ? "expired" : "failed";
+    }
+  } finally {
+    calculationPending.value = undefined;
+    schedulePreview();
+  }
+}
+
+function applyColumn(column: Column) {
+  const draft = rows.value;
+  if (!draft || blocked.value || !applicable(column)) return;
+  saveButton.value?.focus({ preventScroll: true });
+  for (const [index, row] of draft.entries()) {
+    const grams = column.grams[index];
+    if (grams != null && !row.dose.unsupported_amount) row.grams = format.value(grams);
+  }
+}
+
+function applicable(column: Column) {
+  return (
+    column.status === "confirmed" &&
+    column.grams.length === rows.value?.length &&
+    rows.value.every((row, index) => row.dose.unsupported_amount || column.grams[index] != null)
+  );
+}
+
+function forecastText(forecast?: Calculation["current"]) {
+  return forecast?.ibu_42 === undefined
+    ? t(
+        `hop_plan.${forecast?.status === "available" ? "missing_input" : (forecast?.status ?? "missing_input")}`,
+      )
+    : ibuText(forecast.ibu_42);
+}
+
+function ibuText(ibu: number) {
+  return `${format.value(Math.round(ibu * 10) / 10)} IBU`;
+}
+
 function reconcile(snapshot: Batch, before: typeof attempted.value) {
+  if (!before) {
+    status.value = "conflict";
+    return;
+  }
+  if (snapshot.batch.id !== before.batchId) return;
   const plan = snapshot.batch.hop_plan;
   const ack = before?.acknowledged;
   if (ack && snapshot.revision < ack.revision) return;
   const confirmed =
-    before &&
     snapshot.revision > before.revision &&
     (ack
       ? samePassportValue(plan, ack.plan)
       : samePassportValue(plan?.additions, before.additions) &&
+        (before.calculation
+          ? plan?.forecast?.baseline_ibu === before.calculation.current.ibu_42 &&
+            plan?.forecast?.model_version === before.calculation.model &&
+            plan?.target_ibu === before.calculation.target.ibu_42 &&
+            samePassportValue(plan?.basis, before.calculation.draft.basis)
+          : !plan?.forecast) &&
         // The same passport and date alone cannot establish the evaluated snapshot.
         before.packages.every(({ id, evaluatedOn, snapshot: expected }) => {
           const actual = plan?.packages[id];
@@ -299,8 +489,10 @@ const refused = new Set([
 function submit(preview: boolean) {
   const draft = additions.value;
   const snapshot = base.value;
+  const confirmed = calculation.value?.confirmation_id ? calculation.value : undefined;
   if (
     blocked.value ||
+    Boolean(!preview && confirmed && calculationPending.value) ||
     conflictedPackage.value ||
     assignmentChanged.value ||
     basisChanged.value ||
@@ -335,11 +527,13 @@ function submit(preview: boolean) {
       const plannedDay = typeof plannedAt === "string" ? plannedAt.slice(0, 10) : undefined;
       attempted.value = {
         additions: draft,
+        batchId: snapshot.batch.id,
+        calculation: confirmed,
         revision: snapshot.revision,
         packages: (rows.value ?? []).flatMap((row) => {
           const id = row.dose.package_id;
           if (!id) return [];
-          const expected = aging.value?.packages[id] ?? row.pinned;
+          const expected = confirmed?.draft.packages[id] ?? aging.value?.packages[id] ?? row.pinned;
           return [
             {
               id,
@@ -358,14 +552,18 @@ function submit(preview: boolean) {
             ...request,
           }),
         );
-        if (current() && writable.value && base.value === snapshot) aging.value = response;
+        if (current() && writable.value && base.value === snapshot) {
+          aging.value = response;
+          refreshAging.value = true;
+        }
         return;
       }
       const ack = await readPassportDeadline(
         callBreweryWS(client, {
           type: "brewery/batches/save_hop_plan",
           ...request,
-          refresh_aging: Boolean(aging.value),
+          refresh_aging: refreshAging.value,
+          ...(confirmed && { confirmation_id: confirmed.confirmation_id }),
         }),
       );
       if (!current() || !writable.value || !attempted.value) return;
@@ -379,7 +577,12 @@ function submit(preview: boolean) {
       const code = wsErrorCode(error);
       const conflict = error as { translation_placeholders?: { package_id?: unknown } };
       const packageId = conflict?.translation_placeholders?.package_id;
-      if (
+      if (!attempted.value?.acknowledged && code === "hop_confirmation_stale") {
+        attempted.value = undefined;
+        calculation.value = undefined;
+        calculationError.value = "expired";
+        status.value = undefined;
+      } else if (
         !attempted.value?.acknowledged &&
         code === "hop_plan_passport_conflict" &&
         typeof packageId === "string"
@@ -458,6 +661,9 @@ function unavailableAging(row: Row) {
         </li>
       </ul>
       <template v-if="saved">
+        <p v-if="saved.forecast">
+          {{ t("hop_plan.saved_forecast") }} · {{ ibuText(saved.forecast.baseline_ibu) }}
+        </p>
         <p v-if="referenceOnly">{{ t("hop_plan.reference") }}</p>
         <ul v-if="referenceOnly" class="summary">
           <li v-for="dose in saved.additions" :key="dose.recipe_addition_index">
@@ -580,6 +786,21 @@ function unavailableAging(row: Row) {
           <ha-button
             type="button"
             appearance="outlined"
+            :disabled.prop="blocked || Boolean(calculationPending) || !calculationRequest"
+            @click="calculate(true)"
+            >{{ t("hop_plan.search") }}</ha-button
+          >
+          <small v-if="calculationPending === 'search'" role="status">
+            {{ t("hop_plan.searching") }}
+          </small>
+          <small v-if="calculationError" role="status">
+            {{ t(`hop_plan.${calculationError}`) }}
+          </small>
+        </div>
+        <div class="actions">
+          <ha-button
+            type="button"
+            appearance="outlined"
             :disabled.prop="
               blocked ||
               Boolean(conflictedPackage) ||
@@ -592,9 +813,11 @@ function unavailableAging(row: Row) {
             >{{ t("hop_plan.refresh") }}</ha-button
           >
           <ha-button
+            ref="saveButton"
             type="button"
             :disabled.prop="
               blocked ||
+              Boolean(calculationPending && calculation?.confirmation_id) ||
               Boolean(conflictedPackage) ||
               assignmentChanged ||
               !additions ||
@@ -610,6 +833,79 @@ function unavailableAging(row: Row) {
             @click="close()"
             >{{ t("ui.actions.cancel") }}</ha-button
           >
+        </div>
+        <div v-if="calculation" class="calculation">
+          <h4>{{ t("hop_plan.day_42") }}</h4>
+          <p>{{ t("hop_plan.target") }} · {{ forecastText(calculation.target) }}</p>
+          <p v-if="calculation.draft.author_ibu?.value">
+            {{ t("hop_plan.author") }} · {{ quantity(calculation.draft.author_ibu.value) }}
+          </p>
+          <div class="forecasts">
+            <section>
+              <strong>{{ t("hop_plan.original_comparison") }}</strong>
+              <ul class="summary">
+                <li v-for="row in rows" :key="row.dose.recipe_addition_index">
+                  {{ row.source.original.name }} · {{ quantity(row.source.original.amount) }}
+                </li>
+              </ul>
+              <p>{{ forecastText(calculation.original) }}</p>
+            </section>
+            <section v-for="kind in ['label', 'aged'] as const" :key="kind">
+              <strong>{{ t(`hop_plan.${kind}`) }}</strong>
+              <template v-if="calculation[kind]">
+                <p>{{ t(`hop_plan.${calculation[kind].status}`) }}</p>
+                <p v-if="kind === 'label'">
+                  {{ t("hop_plan.conditional") }} ·
+                  {{ forecastText(calculation[kind].scenario_forecast) }}
+                </p>
+                <ul class="summary">
+                  <li v-for="(grams, index) in calculation[kind].grams" :key="index">
+                    {{ rows[index]?.dose.variety }} ·
+                    {{ grams == null ? "—" : quantity({ unit: "g", value: grams }) }}
+                  </li>
+                </ul>
+                <p>
+                  {{ t("hop_plan.real_forecast") }} · {{ forecastText(calculation[kind].forecast) }}
+                </p>
+                <ha-button
+                  v-if="applicable(calculation[kind])"
+                  type="button"
+                  appearance="outlined"
+                  :disabled.prop="blocked"
+                  @click="applyColumn(calculation[kind])"
+                  >{{ t("hop_plan.apply") }}</ha-button
+                >
+              </template>
+              <p v-else>
+                {{ t(searchResult ? "hop_plan.column_unavailable" : "hop_plan.search_required") }}
+              </p>
+            </section>
+            <section>
+              <strong>{{ t("hop_plan.current_comparison") }}</strong>
+              <ul class="summary">
+                <li v-for="row in rows" :key="row.dose.recipe_addition_index">
+                  {{ row.dose.variety }} · {{ row.grams || "—" }} {{ quantityUnitLabel(i18n, "g") }}
+                </li>
+              </ul>
+              <p>{{ forecastText(calculation.current) }}</p>
+            </section>
+          </div>
+          <p v-if="calculation.direction === 'neutral'">{{ t("hop_plan.neutral") }}</p>
+          <details>
+            <summary>{{ t("hop_plan.basis") }}</summary>
+            <p>{{ calculation.model }}</p>
+            <p v-if="calculation.post_boil_l !== undefined">
+              {{ t("hop_plan.kettle_volume") }} ·
+              {{ quantity({ unit: "l", value: calculation.post_boil_l }) }}
+            </p>
+            <p v-if="calculation.evaporation_l !== undefined">
+              {{ t("hop_plan.evaporation") }} ·
+              {{ quantity({ unit: "l", value: calculation.evaporation_l }) }}
+            </p>
+            <p v-if="rows.some((row) => !estimate(row)?.aging)">
+              {{ t("hop_plan.unknown_factor") }}
+            </p>
+          </details>
         </div>
       </div>
       <HopPassportPicker
@@ -658,6 +954,7 @@ section {
   overflow-wrap: anywhere;
   container-type: inline-size;
 }
+.forecasts,
 .rows,
 .package,
 .dose {
@@ -695,6 +992,9 @@ ha-checkbox.correction::part(label) {
   white-space: normal;
 }
 @container (min-width: 34rem) {
+  .forecasts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
   .dose {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }

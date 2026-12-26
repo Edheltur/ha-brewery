@@ -111,6 +111,7 @@
         "model": {
           "const": "smph-1"
         },
+        "confirmation_id": {"type": "string"},
         "post_boil_l": {"type": "number", "exclusiveMinimum": 0},
         "evaporation_l": {"type": "number", "minimum": 0},
         "target": {
@@ -1878,6 +1879,7 @@
                 "additions": {
                   "$ref": "#/$defs/ManualHopAdditions"
                 },
+                "confirmation_id": {"type": "string"},
                 "refresh_aging": {
                   "type": "boolean"
                 }

@@ -192,6 +192,49 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
         stale = await self._batch_command("preview_hop_calculation", **request)
         self.assertEqual(stale["error"]["code"], "planning_conflict")
 
+    async def test_exact_confirmation_is_session_scoped_and_never_recalculates(self):
+        request, _ = await self._draft(pre_boil_l=31.5)
+        self.client = self._connect(admin=False)
+        preview = await self._batch_command("preview_hop_calculation", **request)
+        self.assertTrue(preview["success"], preview)
+        result = preview["result"]
+        confirmation = {"confirmation_id": result["confirmation_id"]}
+        original_connection = self.client
+        original_replies = self.replies
+        self.client = self._connect(admin=False)
+        wrong_session = await self._batch_command(
+            "save_hop_plan", **request, **confirmation
+        )
+        self.assertEqual(wrong_session["error"]["code"], "hop_confirmation_stale")
+        self.client = original_connection
+        self.replies = original_replies
+
+        changed = {**request, "additions": [{**request["additions"][0], "grams": 32}]}
+        with patch.object(websocket, "calculate_hop_draft", side_effect=AssertionError):
+            mismatched = await self._batch_command(
+                "save_hop_plan", **changed, **confirmation
+            )
+            self.assertEqual(mismatched["error"]["code"], "hop_confirmation_stale")
+            with patch(
+                "custom_components.brewery.adapters.hop_calculation.monotonic",
+                return_value=float("inf"),
+            ):
+                expired = await self._batch_command(
+                    "save_hop_plan", **request, **confirmation
+                )
+            self.assertEqual(expired["error"]["code"], "hop_confirmation_stale")
+            saved = await self._batch_command(
+                "save_hop_plan", **request, **confirmation
+            )
+        self.assertTrue(saved["success"], saved)
+        self.assertEqual(saved["result"]["revision"], request["expected_revision"] + 1)
+        plan = saved["result"]["batch"]["hop_plan"]
+        self.assertEqual(plan["forecast"]["baseline_ibu"], result["current"]["ibu_42"])
+        self.assertEqual(plan["target_ibu"], result["target"]["ibu_42"])
+        self.assertNotIn("range", plan["forecast"])
+        replay = await self._batch_command("save_hop_plan", **request, **confirmation)
+        self.assertEqual(replay["error"]["code"], "planning_conflict")
+
     async def test_kettle_residual_converges_on_the_preview_and_invalidates_the_plan(
         self,
     ):
