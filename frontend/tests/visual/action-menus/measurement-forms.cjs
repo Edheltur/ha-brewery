@@ -140,7 +140,8 @@ async function scenario(page, width) {
   assert.equal(await volume.inputValue(), "");
   assert.equal(await temperature.inputValue(), "");
   await volume.fill("20");
-  await confirm.click();
+  await confirm.waitFor({ state: "visible" });
+  assert.ok(await confirm.isDisabled());
   await form.waitFor();
   assert.deepEqual(await writes(), [sampleWrite]);
   await cancel();

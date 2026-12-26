@@ -1,0 +1,883 @@
+from typing import Any
+
+from ws_support import _START_MASH, WebSocketTestCase
+
+from custom_components.brewery.adapters.websocket import STORAGE
+from custom_components.brewery.documents.catalog_projection import (
+    batch_summary,
+)
+from custom_components.brewery.domain.storage.sqlite import (
+    DocumentStore,
+    StoredDocument,
+)
+from custom_components.brewery.domain.tempered_volumes import recalculate_volume_l
+
+
+class MeasurementWebSocketTest(WebSocketTestCase):
+    async def test_sample_form_writes_and_extends_one_atomic_fact(self) -> None:
+        recipe = {
+            name: value for name, value in self.original.items() if name != "mash"
+        }
+        recipe["original_gravity"] = {"unit": "sg", "value": 1.05}
+        imported = await self._command(
+            "import", document=self._document(recipe), position=0
+        )
+        started = await self._start_brew_for_ws(
+            recipe_id=imported["result"]["recipe"]["id"],
+            instruments=(
+                "hydrometer_sg_20c",
+                "stevenson_reeves_s1500",
+                "as3_0_25",
+                "refractometer_brix_atc_32",
+                "ph818",
+            ),
+        )
+        batch_id = started["batch"]["id"]
+        revision = started["revision"]
+
+        async def command(name: str, **fields: object) -> dict[str, Any]:
+            return await self._command(
+                name, namespace="brews", batch_id=batch_id, **fields
+            )
+
+        async def execute(
+            name: str, values: dict | None = None, *, confirm: bool = True
+        ) -> dict:
+            return await command(
+                "execute",
+                action=name,
+                expected_revision=revision,
+                values=values or {},
+                confirm_skips=confirm,
+            )
+
+        def sample_entries(state: dict) -> list[dict]:
+            return [
+                row
+                for stage in state["journal"]
+                for row in stage["entries"]
+                if row["entry"]["type"] == "sample"
+            ]
+
+        for action in (*_START_MASH, "finish_mashing"):
+            state = (await execute(action))["result"]["state"]
+            revision = state["revision"]
+
+        pre_boil_actions = {"measure_pre_boil_sample", "measure_start_volume"}
+        self.assertTrue(
+            pre_boil_actions <= {item["name"] for item in state["commands"]}
+        )
+        warning = (await execute("finish_lautering", confirm=False))["result"]
+        self.assertTrue(pre_boil_actions <= set(warning["skipped_actions"]))
+        [start_volume] = [
+            item["form"]
+            for item in state["commands"]
+            if item["name"] == "measure_start_volume"
+        ]
+        self.assertEqual(
+            [field["name"] for field in start_volume["schema"]],
+            ["value", "temperature"],
+        )
+        self.assertEqual(
+            start_volume["schema"][0]["label_key"], "brew.journal.fields.volume"
+        )
+        self.assertEqual(start_volume["rows"], [["value", "temperature"]])
+        for action in ("finish_lautering", "start_boil"):
+            state = (await execute(action))["result"]["state"]
+            revision = state["revision"]
+            self.assertIsNone(state["sparge"])
+            self.assertTrue(
+                pre_boil_actions.isdisjoint(item["name"] for item in state["commands"])
+            )
+
+        [offered] = [
+            item["form"]
+            for item in state["commands"]
+            if item["name"] == "measure_end_sample"
+        ]
+
+        hydrometer = next(
+            field for field in offered["schema"] if field["name"] == "hydrometer"
+        )
+        self.assertEqual(
+            {
+                option["value"]: option["field"]["helper_key"]
+                for option in hydrometer["alternatives"]
+            },
+            {
+                "hydrometer_sg_20c": "instruments.hydrometer_sg_20c.description",
+                "stevenson_reeves_s1500": "instruments.stevenson_reeves_s1500.description",
+                "as3_0_25": "instruments.as3_0_25.description",
+            },
+        )
+
+        def reading_units(form: dict) -> list[tuple[str, str]]:
+            def scale(field: dict) -> tuple[str, str]:
+                number = field["selector"]["number"]
+                return number["unit_of_measurement"], number["unit_label_key"]
+
+            fields = {field["name"]: field for field in form["schema"]}
+            hydrometers = {
+                item["value"]: scale(item["field"])
+                for item in fields["hydrometer"]["alternatives"]
+            }
+            return [
+                hydrometers["as3_0_25"],
+                hydrometers["hydrometer_sg_20c"],
+                scale(fields["refractometer"]),
+                scale(fields["ph"]),
+            ]
+
+        expected_scales = [
+            ("brix", "units.sugar_mass_fraction"),
+            ("sg", "units.recipe_target.sg"),
+            ("brix", "units.recipe_target.brix"),
+            ("pH", "units.acidity.pH"),
+        ]
+        self.assertEqual(reading_units(offered), expected_scales)
+        self.assertEqual(offered["data"], {})
+        self.assertEqual(offered["rows"], [["hydrometer", "hydrometer_temperature"]])
+        self.assertNotIn(
+            "ph_instrument", [field["name"] for field in offered["schema"]]
+        )
+
+        hydro = {"hydrometer": 1.05, "hydrometer_instrument": "hydrometer_sg_20c"}
+        for values, expected_path in (
+            ({}, "base"),
+            ({"hydrometer_temperature": 20}, "base"),
+            (hydro, "hydrometer_temperature"),
+        ):
+            failure = await execute("measure_end_sample", values)
+            self.assertEqual(
+                failure["error"]["translation_placeholders"]["path"], expected_path
+            )
+        state = (await command("get"))["result"]
+        self.assertEqual(state["revision"], revision)
+        self.assertEqual(sample_entries(state), [])
+
+        state = (await execute("measure_end_sample", {"ph": 5.3}))["result"]["state"]
+        revision = state["revision"]
+        [ph_only] = sample_entries(state)
+        self.assertNotIn("density", ph_only)
+        warning = (await execute("finish_boil", confirm=False))["result"]
+        self.assertIn("measure_end_sample", warning["skipped_actions"])
+
+        state = (
+            await execute("measure_end_sample", {**hydro, "hydrometer_temperature": 20})
+        )["result"]["state"]
+        revision = state["revision"]
+        original = sample_entries(state)[-1]["entry"]
+        self.assertEqual(sample_entries(state)[-1]["density"], {"sg": 1.05})
+        edit = {"entry_id": original["id"], "expected_revision": revision}
+        rejected = await command(
+            "correct_entry", **edit, values={"ph": 15, "refractometer": 12.6}
+        )
+        self.assertEqual(rejected["error"]["code"], "invalid_brew_input")
+        state = (await command("get"))["result"]
+        self.assertEqual(state["revision"], revision)
+        self.assertEqual(sample_entries(state)[-1]["entry"], original)
+        rejected = await command(
+            "correct_entry",
+            **edit,
+            values={
+                **hydro,
+                "hydrometer_instrument": "as2_0_10",
+                "hydrometer_temperature": 20,
+                "ph": 5.4,
+            },
+        )
+        self.assertEqual(rejected["error"]["code"], "invalid_brew_input")
+
+        state = (
+            await command(
+                "correct_entry", **edit, values={"ph": 5.4, "refractometer": 12.6}
+            )
+        )["result"]["state"]
+        revision = state["revision"]
+        self.assertEqual(revision, edit["expected_revision"] + 1)
+        self.assertEqual(len(sample_entries(state)), 2)
+        row = sample_entries(state)[-1]
+        entry = row["entry"]
+        self.assertEqual(
+            entry,
+            {
+                **original,
+                "ph": {"instrument": "ph818", "value": {"unit": "pH", "value": 5.4}},
+                "refractometer": {
+                    "instrument": "refractometer_brix_atc_32",
+                    "value": {"unit": "brix", "value": 12.6},
+                },
+            },
+        )
+        self.assertEqual(row["density"], {"sg": 1.05})
+        before = (await self._batch_command("get", batch_id=batch_id))["result"]
+        historical = {
+            "stage": "boil",
+            "action": "measure_end_sample",
+            "occurred_at": state["stage_started_at"],
+        }
+        rejected = await command(
+            "add_historical",
+            **historical,
+            expected_revision=revision,
+            values={
+                **hydro,
+                "hydrometer_instrument": "as2_0_10",
+                "hydrometer_temperature": 20,
+                "ph": 5.4,
+            },
+        )
+        self.assertEqual(rejected["error"]["code"], "invalid_brew_input")
+        missing_temperature = await command(
+            "add_historical", **historical, expected_revision=revision, values=hydro
+        )
+        self.assertEqual(
+            missing_temperature["error"]["translation_placeholders"]["path"],
+            "hydrometer_temperature",
+        )
+        stale = await command(
+            "add_historical",
+            **historical,
+            expected_revision=edit["expected_revision"],
+            values={**hydro, "hydrometer_temperature": 20, "ph": 5.1},
+        )
+        self.assertEqual(stale["result"]["outcome"], "revision_conflict")
+        after = (await self._batch_command("get", batch_id=batch_id))["result"]
+        self.assertEqual(after["revision"], before["revision"])
+        self.assertEqual(
+            after["batch"]["brew"]["journal"], before["batch"]["brew"]["journal"]
+        )
+        stale = await command(
+            "correct_entry", **edit, values={"ph": 5.1, "refractometer": 13.2}
+        )
+        self.assertEqual(stale["result"]["outcome"], "revision_conflict")
+        after = (await self._batch_command("get", batch_id=batch_id))["result"]
+        self.assertEqual(after["revision"], before["revision"])
+        self.assertEqual(
+            after["batch"]["brew"]["journal"], before["batch"]["brew"]["journal"]
+        )
+        report = (await command("report"))["result"]
+        self.assertEqual([point["ph"] for point in report["ph"]], [5.3, 5.4])
+        self.assertEqual(report["wcf"][0]["applied_wcf"], 1.04)
+        first_wcf = report["wcf"][0]["average"]
+        edit["expected_revision"] = revision
+        state = (
+            await command(
+                "correct_entry",
+                **edit,
+                values={**hydro, "hydrometer": 1.052, "hydrometer_temperature": 20},
+            )
+        )["result"]["state"]
+        revision = state["revision"]
+        corrected_report = (await command("report"))["result"]
+        self.assertLess(corrected_report["wcf"][0]["average"], first_wcf)
+        self.assertEqual(corrected_report["wcf"][0]["applied_wcf"], 1.04)
+        edit["expected_revision"] = revision
+        switched = {
+            "hydrometer": 1.05,
+            "hydrometer_instrument": "stevenson_reeves_s1500",
+            "hydrometer_temperature": 20,
+        }
+        state = (await command("correct_entry", **edit, values=switched))["result"][
+            "state"
+        ]
+        revision = state["revision"]
+        self.assertEqual((await command("report"))["result"]["wcf"], [])
+        self.assertEqual(
+            sample_entries(state)[-1]["entry"]["refractometer"], entry["refractometer"]
+        )
+
+        state = (await execute("add_top_up_water", {"volume": 1, "temperature": 20}))[
+            "result"
+        ]["state"]
+        revision = state["revision"]
+        empty_kettle = next(
+            action["parameters"]["kettle"]
+            for action in state["commands"]
+            if action["name"] == "add_top_up_water"
+        )
+        self.assertIsNone(empty_kettle["volume_l"])
+        state = (
+            await execute(
+                "measure_sample",
+                {**hydro, "hydrometer_temperature": 21, "refractometer": 18, "ph": 5.2},
+            )
+        )["result"]["state"]
+        revision = state["revision"]
+        fallback = sample_entries(state)[-1]
+        self.assertGreater(fallback["density"]["sg"], 1.06)
+        self.assertEqual(
+            set(fallback["entry"]) & {"hydrometer", "refractometer", "ph"},
+            {"hydrometer", "refractometer", "ph"},
+        )
+        state = (await execute("observe_wort", {"value": 20, "temperature": 100}))[
+            "result"
+        ]["state"]
+        revision = state["revision"]
+
+        def recommendation(state: dict) -> dict | None:
+            return next(
+                action["parameters"].get("recommended_top_up_volume")
+                for action in state["commands"]
+                if action["name"] == "add_top_up_water"
+            )
+
+        async def record(name: str, **values: object) -> dict:
+            nonlocal revision
+            reply = await execute(name, values)
+            self.assertTrue(reply["success"], reply)
+            state = reply["result"]["state"]
+            revision = state["revision"]
+            return state
+
+        async def kettle_density() -> dict | None:
+            report = (await command("report"))["result"]
+            return report["extract"]["boil_end"]["density"]
+
+        suggested = recommendation(state)
+        self.assertIsNotNone(suggested)
+        self.assertEqual(
+            recommendation(await record("measure_sample", ph=5.1)), suggested
+        )
+        invalid_density = {**hydro, "hydrometer": 1.07, "hydrometer_temperature": 21}
+        self.assertIsNone(
+            recommendation(await record("measure_sample", **invalid_density))
+        )
+        restored = recommendation(await record("measure_sample", refractometer=18))
+        assert restored is not None
+        self.assertGreater(restored["volume"]["value"], 0)
+
+        def kettle(state: dict) -> dict:
+            return next(
+                action["parameters"]["kettle"]
+                for action in state["commands"]
+                if action["name"] == "add_top_up_water"
+            )
+
+        def top_up(state: dict) -> dict:
+            return next(
+                action
+                for action in state["commands"]
+                if action["name"] == "add_top_up_water"
+            )
+
+        await record("observe_wort", value=20, temperature=20)
+        tiny = top_up(
+            await record(
+                "measure_sample",
+                **{**hydro, "hydrometer": 1.0501, "hydrometer_temperature": 20},
+            )
+        )
+        self.assertAlmostEqual(
+            tiny["parameters"]["top_up_below_step"]["volume"]["value"], 0.04
+        )
+        self.assertNotIn("recommended_top_up_volume", tiny["parameters"])
+        self.assertNotIn("volume", tiny["form"]["data"])
+
+        state = await record(
+            "measure_sample",
+            **{**hydro, "hydrometer": 1.05574, "hydrometer_temperature": 20},
+        )
+        proposal = top_up(state)
+        self.assertEqual(
+            proposal["parameters"]["recommended_top_up_volume"]["volume"]["value"], 2.3
+        )
+        self.assertEqual(proposal["form"]["data"], {"volume": 2.3, "temperature": 20})
+        initial = kettle(state)["volume_l"]
+        diluted = await record("add_top_up_water", **proposal["form"]["data"])
+        self.assertEqual(
+            diluted["journal"][-1]["entries"][-1]["entry"]["volume"]["volume"]["value"],
+            2.3,
+        )
+        self.assertIsNone(recommendation(diluted))
+        self.assertTrue(kettle(diluted)["density_stale"])
+        self.assertTrue(kettle(diluted)["volume_estimated"])
+        self.assertAlmostEqual(kettle(diluted)["volume_l"], initial + 2.3)
+        diluted_again = await record("add_top_up_water", volume=1, temperature=20)
+        self.assertAlmostEqual(kettle(diluted_again)["volume_l"], initial + 3.3)
+        addition = diluted_again["journal"][-1]["entries"][-1]["entry"]
+        corrected = await command(
+            "correct_entry",
+            entry_id=addition["id"],
+            expected_revision=revision,
+            values={
+                "volume": 0.5,
+                "volume_unit": "l",
+                "temperature": 20,
+                "temperature_unit": "C",
+            },
+        )
+        self.assertTrue(corrected["success"], corrected)
+        diluted_again = corrected["result"]["state"]
+        revision = diluted_again["revision"]
+        self.assertAlmostEqual(kettle(diluted_again)["volume_l"], initial + 2.8)
+        self.assertIsNone((await command("report"))["result"]["volumes"]["boil_end_l"])
+        temperature_only = await record("observe_wort", temperature=99)
+        self.assertEqual(kettle(temperature_only), kettle(diluted_again))
+        fresh_volume = await record("observe_wort", value=22, temperature=100)
+        self.assertTrue(kettle(fresh_volume)["density_stale"])
+        self.assertFalse(kettle(fresh_volume)["volume_estimated"])
+        self.assertIsNone(recommendation(fresh_volume))
+        self.assertIsNotNone(
+            recommendation(await record("measure_sample", refractometer=18))
+        )
+
+        await record("add_top_up_water", volume=1, temperature=20)
+        fresh_density = await record("measure_sample", refractometer=18)
+        self.assertFalse(kettle(fresh_density)["density_stale"])
+        self.assertTrue(kettle(fresh_density)["volume_estimated"])
+        self.assertIsNone(recommendation(fresh_density))
+        self.assertIsNotNone(
+            recommendation(await record("observe_wort", value=23, temperature=100))
+        )
+
+        await record("measure_end_volume", value=22, temperature=100)
+        await record(
+            "measure_end_sample",
+            **{**hydro, "hydrometer": 1.06, "hydrometer_temperature": 20},
+        )
+        self.assertEqual((await kettle_density())["sg"], 1.06)
+        await record("measure_end_sample", ph=5.1)
+        self.assertEqual((await kettle_density())["sg"], 1.06)
+        await record("measure_end_sample", **invalid_density)
+        self.assertIsNone(await kettle_density())
+        warning = (await execute("finish_boil", confirm=False))["result"]
+        self.assertIn("measure_end_sample", warning["skipped_actions"])
+
+        before_retry = (await command("get"))["result"]
+        refused = await execute(
+            "measure_sample", {"refractometer": 12.6, "refractometer_temperature": 20}
+        )
+        self.assertEqual(refused["error"]["code"], "invalid_brew_input")
+        retry = await command(
+            "add_historical",
+            **historical,
+            expected_revision=revision,
+            values={**hydro, "hydrometer_temperature": 20},
+        )
+        self.assertEqual(retry["result"]["outcome"], "applied")
+        retried = retry["result"]["state"]
+        self.assertEqual(retried["revision"], revision + 1)
+        self.assertEqual(
+            len(sample_entries(retried)), len(sample_entries(before_retry)) + 1
+        )
+        [added] = [
+            row["entry"]
+            for row in sample_entries(retried)
+            if row["entry"]["occurred_at"] == historical["occurred_at"]
+        ]
+        self.assertEqual(added["hydrometer"]["value"], {"unit": "sg", "value": 1.05})
+
+        revision = retried["revision"]
+        mixed = await record(
+            "measure_sample",
+            hydrometer_instrument="as3_0_25",
+            hydrometer=12.345,
+            hydrometer_temperature=20,
+            refractometer=13.987,
+            ph=5.4,
+        )
+        reopened = (await command("get"))["result"]
+        row = sample_entries(reopened)[-1]
+        self.assertEqual(row["entry"], sample_entries(mixed)[-1]["entry"])
+        self.assertEqual(reading_units(row["form"]), expected_scales)
+        self.assertEqual(row["form"]["data"]["hydrometer"], 12.345)
+        self.assertEqual(row["form"]["data"]["refractometer"], 13.987)
+        self.assertEqual(
+            row["entry"]["hydrometer"]["value"], {"value": 12.345, "unit": "brix"}
+        )
+        self.assertEqual(
+            row["entry"]["refractometer"]["value"], {"value": 13.987, "unit": "brix"}
+        )
+        corrected = await command(
+            "correct_entry",
+            entry_id=row["entry"]["id"],
+            expected_revision=reopened["revision"],
+            values={
+                **{
+                    key: value
+                    for key, value in row["form"]["data"].items()
+                    if key != "occurred_at"
+                },
+                "hydrometer": 12.456,
+            },
+        )
+        self.assertTrue(corrected["success"], corrected)
+        self.assertEqual(corrected["result"]["outcome"], "applied")
+        read_again = (await command("get"))["result"]
+        [saved] = [
+            item["entry"]
+            for item in sample_entries(read_again)
+            if item["entry"]["id"] == row["entry"]["id"]
+        ]
+        self.assertEqual(
+            saved,
+            {
+                **row["entry"],
+                "hydrometer": {
+                    **row["entry"]["hydrometer"],
+                    "value": {"value": 12.456, "unit": "brix"},
+                },
+            },
+        )
+
+    async def test_saved_density_forms_resolve_the_pinned_instrument(self) -> None:
+        hydrometer, refractometer = "as2_10_20", "kegland_kl25072"
+        started = await self._start_brew_for_ws(instruments=(hydrometer, refractometer))
+        batch = started["batch"]
+        brew = batch["brew"]
+        stage = brew["process"]["initial_stage"]
+        initial_stage = next(
+            item for item in brew["process"]["stages"] if item["name"] == stage
+        )
+        initial_stage["commands"].append(
+            {
+                "name": "measure_density",
+                "type": "measurement",
+                "parameters": {"metric": "density"},
+                "on_stage_exit": "allow",
+            }
+        )
+        originals = [
+            {
+                "id": instrument,
+                "type": "measurement",
+                "metric": "density",
+                "stage": stage,
+                "occurred_at": brew["started_at"],
+                "instrument": instrument,
+                "value": {"unit": "brix", "value": value},
+                "temperature": {"unit": "C", "value": 20},
+            }
+            for instrument, value in ((hydrometer, 12.345), (refractometer, 13.987))
+        ]
+        brew["journal"].extend(originals)
+
+        def seed_legacy_batch(store: DocumentStore) -> StoredDocument[dict]:
+            with store.transaction():
+                return store.update(
+                    "batch",
+                    batch["id"],
+                    batch,
+                    summary=batch_summary(batch),
+                    expected_revision=started["revision"],
+                )
+
+        saved = await self.hass.data[STORAGE].async_run(seed_legacy_batch)
+        reply = await self._command("get", namespace="brews", batch_id=batch["id"])
+        self.assertTrue(reply["success"], reply)
+        state = reply["result"]
+        self.assertEqual(state["revision"], saved.revision)
+        rows = {
+            row["entry"]["id"]: row
+            for stage in state["journal"]
+            for row in stage["entries"]
+        }
+        revision = state["revision"]
+        for original in originals:
+            instrument = original["instrument"]
+            with self.subTest(instrument=instrument):
+                row = rows[instrument]
+                self.assertEqual(row["entry"], original)
+                form = row["form"]
+                self.assertEqual(form["data"]["instrument"], instrument)
+                self.assertEqual(form["data"]["value"], original["value"]["value"])
+                value_control = next(
+                    field for field in form["schema"] if field["name"] == "value"
+                )
+                self.assertEqual(value_control["depends_on"], "instrument")
+                self.assertEqual(
+                    {
+                        item["value"]: (
+                            item["field"]["selector"]["number"]["unit_of_measurement"],
+                            item["field"]["selector"]["number"]["unit_label_key"],
+                        )
+                        for item in value_control["alternatives"]
+                    },
+                    {
+                        hydrometer: ("brix", "units.sugar_mass_fraction"),
+                        refractometer: ("brix", "units.recipe_target.brix"),
+                    },
+                )
+                corrected_value = original["value"]["value"] + 0.125
+                correction = await self._command(
+                    "correct_entry",
+                    namespace="brews",
+                    batch_id=batch["id"],
+                    entry_id=instrument,
+                    expected_revision=revision,
+                    values={
+                        **{
+                            key: value
+                            for key, value in form["data"].items()
+                            if key != "occurred_at"
+                        },
+                        "value": corrected_value,
+                    },
+                )
+                self.assertTrue(correction["success"], correction)
+                result = correction["result"]
+                self.assertEqual(result["outcome"], "applied")
+                revision = result["state"]["revision"]
+                [updated] = [
+                    item["entry"]
+                    for period in result["state"]["journal"]
+                    for item in period["entries"]
+                    if item["entry"]["id"] == instrument
+                ]
+                self.assertEqual(
+                    updated,
+                    {
+                        **original,
+                        "value": {"unit": "brix", "value": corrected_value},
+                    },
+                )
+
+    async def test_empty_instrument_set_disables_sample_but_keeps_exit_warning(
+        self,
+    ) -> None:
+        started = await self._start_brew_for_ws(instruments=())
+        self.assertEqual(started["batch"]["brew"]["instruments"], [])
+        batch_id, revision = started["batch"]["id"], started["revision"]
+
+        async def command(name: str, **fields: object) -> dict[str, Any]:
+            return await self._command(
+                name, namespace="brews", batch_id=batch_id, **fields
+            )
+
+        for action in (
+            *_START_MASH,
+            "finish_mashing",
+            "finish_lautering",
+            "start_boil",
+        ):
+            state = (
+                await command(
+                    "execute",
+                    action=action,
+                    expected_revision=revision,
+                    confirm_skips=True,
+                )
+            )["result"]["state"]
+            revision = state["revision"]
+
+        [density] = [
+            item for item in state["commands"] if item["name"] == "measure_end_sample"
+        ]
+        self.assertEqual(
+            density["parameters"]["unavailable_reason"], "no_sample_instruments"
+        )
+        self.assertEqual(density["form"]["schema"], [])
+        values = {"hydrometer": 1.05, "hydrometer_temperature": 20}
+        for name, fields in (
+            ("execute", {}),
+            (
+                "add_historical",
+                {"stage": "boil", "occurred_at": state["stage_started_at"]},
+            ),
+        ):
+            with self.subTest(name=name):
+                result = await command(
+                    name,
+                    action="measure_end_sample",
+                    expected_revision=revision,
+                    values=values,
+                    **fields,
+                )
+                self.assertEqual(
+                    result["error"]["code"],
+                    "brew_action_unavailable"
+                    if name == "execute"
+                    else "invalid_brew_input",
+                )
+        after = (await command("get"))["result"]
+        self.assertEqual(after["revision"], revision)
+        self.assertEqual(
+            [stage["entries"] for stage in after["journal"]],
+            [stage["entries"] for stage in state["journal"]],
+        )
+        exit_result = (
+            await command("execute", action="finish_boil", expected_revision=revision)
+        )["result"]
+        self.assertEqual(exit_result["outcome"], "confirmation_required")
+        self.assertIn("measure_end_sample", exit_result["skipped_actions"])
+
+    async def test_mash_water_source_through_core_and_sqlite(self) -> None:
+        await self._check_mash_water_snapshot(legacy=False)
+
+    async def test_skip_mash_water_measurement_on_core(self) -> None:
+        await self._check_mash_water_snapshot(legacy=False, skip=True)
+
+    async def test_legacy_mash_water_snapshot_in_current_sqlite(self) -> None:
+        await self._check_mash_water_snapshot(legacy=True)
+
+    async def _check_mash_water_snapshot(
+        self, *, legacy: bool, skip: bool = False
+    ) -> None:
+        started = await self._start_brew_for_ws(mash=40)
+        batch_id = started["batch"]["id"]
+        revision = started["revision"]
+
+        if legacy:
+
+            def pin_old_process(store: DocumentStore) -> StoredDocument:
+                with store.transaction():
+                    stored = store.read("batch", batch_id)
+                    payload = stored.payload
+                    stages = {
+                        stage["name"]: stage
+                        for stage in payload["brew"]["process"]["stages"]
+                    }
+                    heating = stages["mash_water_heating"]["commands"]
+                    [action] = [
+                        item for item in heating if item["name"] == "confirm_mash_water"
+                    ]
+                    heating.remove(action)
+                    stages["mashing"]["commands"].insert(0, action)
+                    return store.update(
+                        "batch",
+                        batch_id,
+                        payload,
+                        summary=batch_summary(payload),
+                        expected_revision=stored.revision,
+                    )
+
+            revision = (
+                await self.hass.data[STORAGE].async_run(pin_old_process)
+            ).revision
+
+        async def command(name: str, **fields: object) -> dict:
+            response = await self._command(
+                name, namespace="brews", batch_id=batch_id, **fields
+            )
+            self.assertTrue(response["success"], response)
+            return response["result"]
+
+        async def execute(name: str, **values: object) -> dict:
+            nonlocal revision
+            state = (
+                await command(
+                    "execute", action=name, expected_revision=revision, values=values
+                )
+            )["state"]
+            revision = state["revision"]
+            return state
+
+        async def check_report(liters: float | None, source: str | None) -> None:
+            report = await command("report")
+            self.assertEqual(report["volumes"]["mash_water_l"], liters)
+            if source is None:
+                self.assertNotIn("mash_water_source", report["volumes"])
+            else:
+                self.assertEqual(report["volumes"]["mash_water_source"], source)
+
+        for action in _START_MASH[:-1]:
+            heating = await execute(action)
+        clarify = "confirm_mash_water"
+        offers = [action for action in heating["commands"] if action["name"] == clarify]
+        if legacy:
+            self.assertEqual(offers, [])
+            state = await execute("start_mashing")
+            self.assertIn(clarify, {action["name"] for action in state["commands"]})
+            self.assertNotIn("mash_water_source", state["stage_program"])
+            await check_report(None, None)
+            await execute(clarify, volume=39, temperature=20)
+            await check_report(39, None)
+            return
+
+        [offer] = offers
+        self.assertEqual(offer["form"]["data"], {"volume": 40, "temperature": 20})
+        await check_report(None, None)
+        if skip:
+            state = await execute("start_mashing")
+            self.assertEqual(state["stage_program"]["mash_water_source"], "plan")
+            self.assertEqual(state["stage_program"]["mash_water"]["value"], 40)
+            self.assertFalse(
+                any(
+                    row["entry"].get("metric") == "mash_water_volume"
+                    for group in state["journal"]
+                    for row in group["entries"]
+                )
+            )
+            await check_report(40, "plan")
+            return
+        recorded = await execute(clarify, volume=39, temperature=20)
+        [fact] = [
+            row["entry"]
+            for row in recorded["journal"][-1]["entries"]
+            if row["entry"].get("metric") == "mash_water_volume"
+        ]
+        state = await execute("start_mashing")
+        self.assertNotIn(clarify, {action["name"] for action in state["commands"]})
+        self.assertEqual(state["stage_program"]["mash_water_source"], "recorded")
+        await check_report(39, "recorded")
+
+        def store_unusable_reading(store: DocumentStore) -> StoredDocument:
+            with store.transaction():
+                stored = store.read("batch", batch_id)
+                payload = stored.payload
+                entry = next(
+                    item
+                    for item in payload["brew"]["journal"]
+                    if item["id"] == fact["id"]
+                )
+                entry["value"]["volume"] = {"value": 1e308, "unit": "gal"}
+                return store.update(
+                    "batch",
+                    batch_id,
+                    payload,
+                    summary=batch_summary(payload),
+                    expected_revision=stored.revision,
+                )
+
+        revision = (
+            await self.hass.data[STORAGE].async_run(store_unusable_reading)
+        ).revision
+        state = await command("get")
+        [row] = [
+            row
+            for group in state["journal"]
+            for row in group["entries"]
+            if row["entry"]["id"] == fact["id"]
+        ]
+        self.assertEqual(
+            row["entry"]["value"]["volume"], {"value": 1e308, "unit": "gal"}
+        )
+        self.assertNotIn("volume_at_20_c_l", row)
+        self.assertNotIn("mash_water_source", state["stage_program"])
+        await check_report(None, None)
+
+        for amount, temperature in ((40, 65), (0, 20)):
+            state = (
+                await command(
+                    "correct_entry",
+                    expected_revision=revision,
+                    entry_id=fact["id"],
+                    occurred_at=fact["occurred_at"],
+                    values={"value": amount, "temperature": temperature},
+                )
+            )["state"]
+            revision = state["revision"]
+            normalized = recalculate_volume_l(amount, temperature, 20)
+            self.assertAlmostEqual(
+                state["stage_program"]["mash_water"]["value"], normalized
+            )
+            await check_report(normalized, "recorded")
+
+        state = (
+            await command(
+                "delete_entry", expected_revision=revision, entry_id=fact["id"]
+            )
+        )["state"]
+        self.assertEqual(
+            state["stage_program"]["mash_water"], {"value": 40, "unit": "l"}
+        )
+        self.assertEqual(state["stage_program"]["mash_water_source"], "plan")
+        self.assertFalse(
+            any(
+                row["entry"].get("metric") == "mash_water_volume"
+                for group in state["journal"]
+                for row in group["entries"]
+            )
+        )
+        await check_report(40, "plan")
