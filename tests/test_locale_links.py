@@ -209,14 +209,42 @@ class LocaleCatalogTest(unittest.TestCase):
 
 class ShippedLocaleTest(unittest.TestCase):
     def test_preparation_template_preserves_recipe_name(self) -> None:
-        name = "Porter {A} ' # <b>"
-        for language, prefix in (
-            ("en", "Freeze ice for the pre-chiller"),
-            ("ru", "Заморозить лёд для предохладителя"),
-        ):
-            with self.subTest(language=language):
-                locale = read_json(DATA / "locales" / f"{language}.json")
-                template = locale["tasks"]["preparation"]["freeze_prechiller_ice"]
-                self.assertEqual(
-                    template.format_map({"recipe_name": name}), f"{prefix} · {name}"
-                )
+        name = """Портер {A} ' " # <b>&"""
+        expectations = {
+            "en": {
+                "freeze_prechiller_ice": (
+                    r"\b(?:freeze|make|prepare)\b",
+                    r"\bice\b",
+                    r"\bfor\s+(?:the\s+)?pre[-\s]?chiller\b",
+                ),
+                "collect_ro_water": (
+                    r"\b(?:collect|draw|gather|fill up with)\b",
+                    r"\b(?:ro|reverse[-\s]osmosis)\s+(?:water|permeate)\b"
+                    r"|\b(?:water|permeate)\s+from\s+(?:the\s+)?(?:ro|reverse[-\s]osmosis)\b",
+                ),
+            },
+            "ru": {
+                "freeze_prechiller_ice": (
+                    r"\b(?:замороз\w+|подготов\w+|заготов\w+|сдела\w+)\b",
+                    r"\b(?:л[её]д|льд\w+)\b",
+                    r"\bдля\s+предохладителя\b",
+                ),
+                "collect_ro_water": (
+                    r"\b(?:набра\w+|набер\w+|собра\w+|собер\w+|запас\w+)\b",
+                    r"\bосмотическ\w+\s+вод\w+\b"
+                    r"|\b(?:вод\w+|пермеат\w*)\s+обратного\s+осмоса\b",
+                ),
+            },
+        }
+        for language, tasks in expectations.items():
+            locale = read_json(DATA / "locales" / f"{language}.json")
+            templates = locale["tasks"]["preparation"]
+            for kind, markers in tasks.items():
+                with self.subTest(language=language, kind=kind):
+                    # An unknown field raises KeyError. Count the complete, raw name
+                    # so missing, duplicate or escaped/truncated insertions fail.
+                    title = templates[kind].format_map({"recipe_name": name})
+                    self.assertEqual(title.count(name), 1)
+                    wording = title.replace(name, "").casefold()
+                    for marker in markers:
+                        self.assertRegex(wording, marker)
