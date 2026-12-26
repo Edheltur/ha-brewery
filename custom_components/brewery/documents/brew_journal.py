@@ -2,7 +2,7 @@
 
 # Relative imports work in both the source tree and release ZIP.
 # ruff: noqa: TID252
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 from copy import deepcopy
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, cast
@@ -36,11 +36,11 @@ from ..domain.efsm.transfer import TransferHandler, transfers
 from ..domain.quantities import temperature_c
 from ..domain.storage.sqlite import RevisionConflictError, StoredDocument
 from .catalog_projection import batch_summary
+from .factual_ibu import calculate_factual_ibu, completed_ibu_update
 from .hop_projection import project_brew, project_started_batch
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping
-    from contextlib import AbstractContextManager
 
     from ..domain.efsm import ActionHandler, CommandAvailability
     from ..domain.storage.sqlite import DocumentStore
@@ -165,25 +165,20 @@ class BrewJournal:
                     for entry in brew["journal"]
                 ],
                 document.revision,
+                fermentation_link_only=True,
             )
             return brew, updated
 
     @contextmanager
     def command_input(self, batch_id: str) -> Iterator[StoredDocument[Batch]]:
         """Read the input used for both command preparation and mutation."""
-        with self._store.transaction():
-            current = self.read(batch_id)
-            self._command_input = (batch_id, current)
-            self._input_used = False
-            try:
-                yield current
-            finally:
-                self._command_input = None
-
-    def _command_transaction(self) -> AbstractContextManager[None]:
-        return (
-            self._store.transaction() if self._command_input is None else nullcontext()
-        )
+        current = self.read(batch_id)
+        self._command_input = (batch_id, current)
+        self._input_used = False
+        try:
+            yield current
+        finally:
+            self._command_input = None
 
     def commands(
         self, batch: Batch, *, observed_at: datetime
@@ -261,69 +256,66 @@ class BrewJournal:
         confirm_skips: bool = False,
     ) -> StoredDocument[Batch]:
         """Accept one command at the expected revision and persist its result."""
-        with self._command_transaction():
-            batch, brew = self._read_for_update(batch_id, expected_revision)
+        batch, brew = self._read_for_update(batch_id, expected_revision)
 
-            state = restore_stage(brew)
-            executor = ProcessExecutor(brew["process"], self._handlers)
-            execution = executor.execute(
-                state,
-                deepcopy(project_started_batch(batch, brew)),
-                name,
-                payload,
-                occurred_at=occurred_at,
-                facts=build_brew_context(batch),
-                confirmed=confirmed_operations(brew, state.stage),
-                confirm_skips=confirm_skips,
-            )
-            fields = execution.action_result
-            if execution.confirmed_action is not None:
-                fields = {
-                    "type": "operation_completed",
-                    "action": execution.confirmed_action,
-                }
-            elif fields is None:
-                fields = {"type": "transition", "to": execution.state.stage}
-            elif fields.get("type") in ("transition", "operation_completed"):
-                raise ValueError(
-                    "A handler cannot produce a transition or confirmation"
-                )
-
-            if fields.get("type") == "transfer_yeast":
-                entry_id = cast("str", fields["entry_id"])
-                journal: list[Mapping[str, object]] = list(brew["journal"])
-                index = self._entry_index(journal, entry_id)
-                journal[index] = corrected_entry(
-                    journal[index],
-                    {
-                        "yeast_index": fields["yeast_index"],
-                        "yeast_occurred_at": fields.get("yeast_occurred_at"),
-                    },
-                    occurred_at=None,
-                )
-                validate_timeline(brew, journal, observed_at=occurred_at)
-                return self._save(batch, brew, journal, expected_revision)
-
-            entry = {
-                **fields,
-                "id": str(uuid4()),
-                "stage": state.stage,
-                "occurred_at": occurred_at.isoformat(),
+        state = restore_stage(brew)
+        executor = ProcessExecutor(brew["process"], self._handlers)
+        execution = executor.execute(
+            state,
+            deepcopy(project_started_batch(batch, brew)),
+            name,
+            payload,
+            occurred_at=occurred_at,
+            facts=build_brew_context(batch),
+            confirmed=confirmed_operations(brew, state.stage),
+            confirm_skips=confirm_skips,
+        )
+        fields = execution.action_result
+        if execution.confirmed_action is not None:
+            fields = {
+                "type": "operation_completed",
+                "action": execution.confirmed_action,
             }
-            journal = [*brew["journal"], entry]
-            if fields.get("type") == "transition" and fields.get("to") == "cooling":
-                journal.append(
-                    {
-                        "id": str(uuid4()),
-                        "stage": "cooling",
-                        "occurred_at": occurred_at.isoformat(),
-                        "type": "measurement",
-                        "metric": "temperature",
-                        "automatic": True,
-                        "value": {"value": BOIL_TEMPERATURE_C, "unit": "C"},
-                    }
-                )
+        elif fields is None:
+            fields = {"type": "transition", "to": execution.state.stage}
+        elif fields.get("type") in ("transition", "operation_completed"):
+            raise ValueError("A handler cannot produce a transition or confirmation")
+
+        if fields.get("type") == "transfer_yeast":
+            entry_id = cast("str", fields["entry_id"])
+            journal: list[Mapping[str, object]] = list(brew["journal"])
+            index = self._entry_index(journal, entry_id)
+            journal[index] = corrected_entry(
+                journal[index],
+                {
+                    "yeast_index": fields["yeast_index"],
+                    "yeast_occurred_at": fields.get("yeast_occurred_at"),
+                },
+                occurred_at=None,
+            )
+            validate_timeline(brew, journal, observed_at=occurred_at)
             return self._save(batch, brew, journal, expected_revision)
+
+        entry = {
+            **fields,
+            "id": str(uuid4()),
+            "stage": state.stage,
+            "occurred_at": occurred_at.isoformat(),
+        }
+        journal = [*brew["journal"], entry]
+        if fields.get("type") == "transition" and fields.get("to") == "cooling":
+            journal.append(
+                {
+                    "id": str(uuid4()),
+                    "stage": "cooling",
+                    "occurred_at": occurred_at.isoformat(),
+                    "type": "measurement",
+                    "metric": "temperature",
+                    "automatic": True,
+                    "value": {"value": BOIL_TEMPERATURE_C, "unit": "C"},
+                }
+            )
+        return self._save(batch, brew, journal, expected_revision)
 
     def correct_entry(
         self,
@@ -478,14 +470,13 @@ class BrewJournal:
         observed_at: datetime,
         change: Callable[[Batch, StartedBrew, list[Mapping[str, object]]], None],
     ) -> StoredDocument[Batch]:
-        with self._command_transaction():
-            batch, brew = self._read_for_update(batch_id, expected_revision)
-            journal: list[Mapping[str, object]] = list(brew["journal"])
-            change(batch, brew, journal)
-            validate_timeline(brew, journal, observed_at=observed_at)
-            return self._save(
-                batch, brew, journal, expected_revision, preserve_transitions=True
-            )
+        batch, brew = self._read_for_update(batch_id, expected_revision)
+        journal: list[Mapping[str, object]] = list(brew["journal"])
+        change(batch, brew, journal)
+        validate_timeline(brew, journal, observed_at=observed_at)
+        return self._save(
+            batch, brew, journal, expected_revision, preserve_transitions=True
+        )
 
     def _validate_accepted_exits(self, batch: Batch, brew: StartedBrew) -> None:
         executor = ProcessExecutor(brew["process"], self._handlers)
@@ -544,15 +535,44 @@ class BrewJournal:
         expected_revision: int,
         *,
         preserve_transitions: bool = False,
+        fermentation_link_only: bool = False,
     ) -> StoredDocument[Batch]:
         updated = self._loader.batch_payload(
             {**batch, "brew": {**brew, "journal": journal}}
         )
+        if fermentation_link_only:
+            # The fermentation reservation already holds a write transaction.
+            return self._replace(updated, expected_revision)
         if preserve_transitions:
             self._validate_accepted_exits(updated, self._started_brew(updated))
+        factual = completed_ibu_update(updated, brew, self._started_brew(updated))
+        if factual is not None:
+            updated = self._loader.batch_payload({**updated, "factual_ibu": factual})
+        return self._commit(updated, expected_revision)
+
+    def calculate_factual_ibu(
+        self, batch_id: str, *, expected_revision: int
+    ) -> StoredDocument[Batch]:
+        """Run the explicit first calculation or retry for a completed batch."""
+        batch, brew = self._read_for_update(batch_id, expected_revision)
+        previous = batch.get("factual_ibu")
+        if restore_stage(brew).stage != "completed":
+            raise CommandUnavailable("brew_not_completed")
+        if previous is not None and previous["status"] != "retryable":
+            raise CommandUnavailable(previous.get("reason", "already_calculated"))
+
+        factual = calculate_factual_ibu(batch, brew, explicit=True)
+        updated = self._loader.batch_payload({**batch, "factual_ibu": factual})
+        return self._commit(updated, expected_revision)
+
+    def _commit(self, updated: Batch, expected_revision: int) -> StoredDocument[Batch]:
+        with self._store.transaction():
+            return self._replace(updated, expected_revision)
+
+    def _replace(self, updated: Batch, expected_revision: int) -> StoredDocument[Batch]:
         revision = self._store.replace(
             _BATCH,
-            batch["id"],
+            updated["id"],
             updated,
             summary=batch_summary(updated),
             expected_revision=expected_revision,
