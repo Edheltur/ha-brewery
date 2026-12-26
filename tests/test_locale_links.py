@@ -210,21 +210,41 @@ class LocaleCatalogTest(unittest.TestCase):
 class ShippedLocaleTest(unittest.TestCase):
     def test_preparation_template_preserves_recipe_name(self) -> None:
         name = """Портер {A} ' " # <b>&"""
-        for language, ice, water in (
-            ("en", r"\bice\b", r"\bwater\b"),
-            ("ru", r"\bл[её]д\w*|\bльд\w*", r"\bвод[ауыое]\w*"),
-        ):
+        expectations = {
+            "en": {
+                "freeze_prechiller_ice": (
+                    r"\b(?:freeze|make|prepare)\b",
+                    r"\bice\b",
+                    r"\bfor\s+(?:the\s+)?pre[-\s]?chiller\b",
+                ),
+                "collect_ro_water": (
+                    r"\b(?:collect|draw|gather|fill up with)\b",
+                    r"\b(?:ro|reverse[-\s]osmosis)\s+(?:water|permeate)\b"
+                    r"|\b(?:water|permeate)\s+from\s+(?:the\s+)?(?:ro|reverse[-\s]osmosis)\b",
+                ),
+            },
+            "ru": {
+                "freeze_prechiller_ice": (
+                    r"\b(?:замороз\w+|подготов\w+|заготов\w+|сдела\w+)\b",
+                    r"\b(?:л[её]д|льд\w+)\b",
+                    r"\bдля\s+предохладителя\b",
+                ),
+                "collect_ro_water": (
+                    r"\b(?:набра\w+|набер\w+|собра\w+|собер\w+|запас\w+)\b",
+                    r"\bосмотическ\w+\s+вод\w+\b"
+                    r"|\b(?:вод\w+|пермеат\w*)\s+обратного\s+осмоса\b",
+                ),
+            },
+        }
+        for language, tasks in expectations.items():
             locale = read_json(DATA / "locales" / f"{language}.json")
             templates = locale["tasks"]["preparation"]
-            for kind, purpose, other_purpose in (
-                ("freeze_prechiller_ice", ice, water),
-                ("collect_ro_water", water, ice),
-            ):
+            for kind, markers in tasks.items():
                 with self.subTest(language=language, kind=kind):
                     # An unknown field raises KeyError. Count the complete, raw name
                     # so missing, duplicate or escaped/truncated insertions fail.
                     title = templates[kind].format_map({"recipe_name": name})
                     self.assertEqual(title.count(name), 1)
                     wording = title.replace(name, "").casefold()
-                    self.assertRegex(wording, purpose)
-                    self.assertNotRegex(wording, other_purpose)
+                    for marker in markers:
+                        self.assertRegex(wording, marker)
