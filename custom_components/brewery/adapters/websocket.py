@@ -26,6 +26,7 @@ from jsonschema import Draft202012Validator  # type: ignore[import-untyped]
 from ..documents.batch_planning import (
     BatchPlanning,
     BatchStartedError,
+    HopPlanDraft,
     HopPlanPassportConflictError,
     MillingSelectionOutdatedError,
     WaterPlanOutdatedError,
@@ -75,6 +76,7 @@ from ..serialization.strict_json import dumps
 from .brew_commands import run_brew_command
 from .catalog_events import CATALOG_SIGNAL
 from .fermentation import async_transfer_flow
+from .hop_calculation import calculate_hop_draft
 from .instruments import SampleFormError
 from .planning import BatchNotFoundError, active_brews, run_planning_command
 from .preparation import async_send_preparation, selected_preparation
@@ -101,6 +103,7 @@ if TYPE_CHECKING:
         BeerJsonExport,
         CatalogEvent,
         CatalogWaterProfileOption,
+        HopCalculation,
         HopPackageResult,
         RecipeBjcpStyle,
         RecipeListEntry,
@@ -700,6 +703,107 @@ _PLANNING_ERRORS: dict[type[Exception], tuple[str, str]] = {
 }
 
 
+_HOP_SEARCH = HassKey["asyncio.Future[HopCalculation]"]("brewery_hop_search")
+_HOP_CALCULATION_SESSION = object()
+_HOP_CALCULATION_TTL = 15.0
+_HOP_CALCULATION_COMMANDS = {
+    "brewery/batches/preview_hop_calculation",
+    "brewery/batches/search_hop_calculation",
+}
+
+
+class HopCalculationBusyError(ValueError):
+    """A calculation is already running and requests are never queued."""
+
+
+class HopCalculationStaleError(ValueError):
+    """The calculation can no longer be delivered to the originating session."""
+
+
+async def _async_hop_calculation(
+    hass: HomeAssistant,
+    storage: BreweryStorage,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+    time_zone: str,
+) -> HopCalculation:
+    search = msg["type"] == "brewery/batches/search_hop_calculation"
+    if (search and _HOP_SEARCH in hass.data) or (
+        _HOP_CALCULATION_SESSION in connection.subscriptions
+    ):
+        raise HopCalculationBusyError
+
+    def snapshot(store: DocumentStore) -> HopPlanDraft:
+        loader = _loader()
+        return BatchPlanning(store, loader).draft_hop_plan(
+            msg["batch_id"],
+            loader.manual_hop_additions(msg["additions"]),
+            expected_revision=msg["expected_revision"],
+            expected_recipe_revision=msg["expected_recipe_revision"],
+            refresh_aging=msg["refresh_aging"],
+            package_revisions=msg["package_revisions"],
+            time_zone=ZoneInfo(time_zone),
+        )
+
+    active = True
+    user = connection.user
+    refresh_token_id = connection.refresh_token_id
+    clock = asyncio.get_running_loop().time
+    expires = clock() + _HOP_CALCULATION_TTL
+
+    def disconnected() -> None:
+        nonlocal active
+        active = False
+
+    def require_current_session() -> None:
+        if not active:
+            raise asyncio.CancelledError
+        if (
+            hass.data.get(STORAGE) is not storage
+            or connection.user is not user
+            or connection.refresh_token_id != refresh_token_id
+            or not user.is_active
+            or hass.config.time_zone != time_zone
+            or clock() >= expires
+        ):
+            raise HopCalculationStaleError
+
+    def release(job: asyncio.Future[HopCalculation]) -> None:
+        if hass.data.get(_HOP_SEARCH) is job:
+            del hass.data[_HOP_SEARCH]
+        if not job.cancelled():
+            job.exception()
+
+    connection.subscriptions[_HOP_CALCULATION_SESSION] = disconnected
+    deadline = asyncio.timeout_at(expires)
+    try:
+        async with deadline:
+            require_current_session()
+            draft = await storage.async_run(snapshot)
+            require_current_session()
+            if search and _HOP_SEARCH in hass.data:
+                raise HopCalculationBusyError
+            job = hass.async_add_executor_job(calculate_hop_draft, draft, search)
+            if search:
+                hass.data[_HOP_SEARCH] = job
+            job.add_done_callback(release)
+            result = await asyncio.shield(job)
+            require_current_session()
+            await storage.async_run(
+                lambda store: BatchPlanning(store, _loader()).check_hop_plan_draft(
+                    draft
+                )
+            )
+            require_current_session()
+            return result
+    except TimeoutError as error:
+        if not deadline.expired():
+            raise
+        raise HopCalculationStaleError from error
+    finally:
+        connection.subscriptions.pop(_HOP_CALCULATION_SESSION, None)
+
+
 @websocket_api.async_response
 async def _async_planning(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
@@ -714,17 +818,34 @@ async def _async_planning(
         return
     time_zone = hass.config.time_zone
     try:
-        result = await storage.async_run(
-            lambda store: run_planning_command(
-                store,
-                _loader(),
-                msg,
-                time_zone,
-                _bjcp_catalog,
-                _glassware,
-                _create_recipe_heading,
+        if msg["type"] in _HOP_CALCULATION_COMMANDS:
+            result: object = await _async_hop_calculation(
+                hass, storage, connection, msg, time_zone
             )
+        else:
+            result = await storage.async_run(
+                lambda store: run_planning_command(
+                    store,
+                    _loader(),
+                    msg,
+                    time_zone,
+                    _bjcp_catalog,
+                    _glassware,
+                    _create_recipe_heading,
+                )
+            )
+    except HopCalculationBusyError:
+        connection.send_error(
+            msg["id"], "hop_calculation_busy", "Hop calculation is busy"
         )
+        return
+    except HopCalculationStaleError:
+        connection.send_error(
+            msg["id"],
+            "hop_calculation_stale",
+            "Refresh the batch before calculating again",
+        )
+        return
     except UnscalableIngredientError as error:
         _send_error(
             connection,
@@ -1345,6 +1466,8 @@ async def async_register_commands(hass: HomeAssistant) -> None:
         "brewery/batches/reschedule": _async_planning,
         "brewery/batches/save_hop_plan": _async_planning,
         "brewery/batches/preview_hop_aging": _async_planning,
+        "brewery/batches/preview_hop_calculation": _async_planning,
+        "brewery/batches/search_hop_calculation": _async_planning,
         "brewery/batches/set_water_volumes": _async_planning,
         "brewery/batches/preview_grain": _async_planning,
         "brewery/batches/send_preparation": _async_preparation,

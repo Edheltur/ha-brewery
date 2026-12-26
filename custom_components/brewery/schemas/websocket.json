@@ -2,6 +2,159 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/Edheltur/ha-brewery/master/custom_components/brewery/schemas/websocket.json",
   "$defs": {
+    "HopCalculationForecast": {
+      "title": "HopCalculationForecast",
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "available",
+            "missing_input",
+            "unsupported_addition",
+            "outside_model",
+            "ambiguous_gravity",
+            "budget"
+          ]
+        },
+        "ibu_42": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "status": {
+            "const": "available"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "ibu_42"
+        ]
+      },
+      "else": {
+        "not": {
+          "required": [
+            "ibu_42"
+          ]
+        }
+      }
+    },
+    "HopCalculationColumnStatus": {
+      "type": "string",
+      "enum": [
+        "confirmed",
+        "unreachable",
+        "unconfirmed",
+        "missing_input",
+        "outside_model",
+        "unsupported_addition",
+        "ambiguous_gravity",
+        "budget"
+      ]
+    },
+    "HopCalculationColumn": {
+      "title": "HopCalculationColumn",
+      "type": "object",
+      "properties": {
+        "status": {"$ref": "#/$defs/HopCalculationColumnStatus"},
+        "factor": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "grams": {
+          "type": "array",
+          "items": {
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "forecast": {
+          "$ref": "#/$defs/HopCalculationForecast"
+        },
+        "scenario_forecast": {
+          "$ref": "#/$defs/HopCalculationForecast"
+        }
+      },
+      "required": [
+        "status",
+        "factor",
+        "grams",
+        "forecast",
+        "scenario_forecast"
+      ],
+      "additionalProperties": false
+    },
+    "HopCalculation": {
+      "title": "HopCalculation",
+      "type": "object",
+      "properties": {
+        "draft": {
+          "$ref": "hop-plan.json"
+        },
+        "batch_id": {"type": "string"},
+        "batch_revision": {
+          "type": "integer"
+        },
+        "recipe_revision": {
+          "type": "integer"
+        },
+        "model": {
+          "const": "smph-1"
+        },
+        "post_boil_l": {"type": "number", "exclusiveMinimum": 0},
+        "evaporation_l": {"type": "number", "minimum": 0},
+        "target": {
+          "$ref": "#/$defs/HopCalculationForecast"
+        },
+        "current": {
+          "$ref": "#/$defs/HopCalculationForecast"
+        },
+        "original": {
+          "$ref": "#/$defs/HopCalculationForecast"
+        },
+        "label": {
+          "$ref": "#/$defs/HopCalculationColumn"
+        },
+        "aged": {
+          "$ref": "#/$defs/HopCalculationColumn"
+        },
+        "direction": {
+          "type": "string",
+          "enum": [
+            "increase",
+            "decrease",
+            "neutral"
+          ]
+        },
+        "limit_grams": {
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "draft",
+        "batch_id",
+        "batch_revision",
+        "recipe_revision",
+        "model",
+        "target",
+        "current",
+        "original"
+      ],
+      "additionalProperties": false
+    },
     "ManualHopAdditions": {
       "type": "array",
       "items": {"$ref": "hop-plan.json#/$defs/HopPlanAddition"}
@@ -1577,6 +1730,96 @@
           "required": ["request", "result"],
           "additionalProperties": false
         },
+        "brewery/batches/preview_hop_calculation": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "object",
+              "properties": {
+                "batch_id": {
+                  "type": "string"
+                },
+                "expected_revision": {
+                  "type": "integer"
+                },
+                "expected_recipe_revision": {
+                  "type": "integer"
+                },
+                "package_revisions": {
+                  "$ref": "#/$defs/HopPlanPackageRevisions"
+                },
+                "additions": {
+                  "$ref": "#/$defs/ManualHopAdditions"
+                },
+                "refresh_aging": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "batch_id",
+                "expected_revision",
+                "expected_recipe_revision",
+                "package_revisions",
+                "additions",
+                "refresh_aging"
+              ],
+              "additionalProperties": false
+            },
+            "result": {
+              "$ref": "#/$defs/HopCalculation"
+            }
+          },
+          "required": [
+            "request",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "brewery/batches/search_hop_calculation": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "object",
+              "properties": {
+                "batch_id": {
+                  "type": "string"
+                },
+                "expected_revision": {
+                  "type": "integer"
+                },
+                "expected_recipe_revision": {
+                  "type": "integer"
+                },
+                "package_revisions": {
+                  "$ref": "#/$defs/HopPlanPackageRevisions"
+                },
+                "additions": {
+                  "$ref": "#/$defs/ManualHopAdditions"
+                },
+                "refresh_aging": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "batch_id",
+                "expected_revision",
+                "expected_recipe_revision",
+                "package_revisions",
+                "additions",
+                "refresh_aging"
+              ],
+              "additionalProperties": false
+            },
+            "result": {
+              "$ref": "#/$defs/HopCalculation"
+            }
+          },
+          "required": [
+            "request",
+            "result"
+          ],
+          "additionalProperties": false
+        },
         "brewery/batches/preview_hop_aging": {
           "type": "object",
           "properties": {
@@ -1948,6 +2191,8 @@
         "brewery/batches/get", "brewery/batches/delete",
         "brewery/batches/create",
         "brewery/batches/reschedule",
+        "brewery/batches/preview_hop_calculation",
+        "brewery/batches/search_hop_calculation",
         "brewery/batches/preview_hop_aging",
         "brewery/batches/save_hop_plan",
         "brewery/batches/set_water_volumes",

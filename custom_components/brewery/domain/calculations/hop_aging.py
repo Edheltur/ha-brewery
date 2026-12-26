@@ -251,6 +251,17 @@ def _packing_factor(packaging: Packaging | None) -> float:
     return 1.0 if packaging == Packaging.AIR else 0.5
 
 
+def acid_choices(
+    catalog_ba: CatalogRange | None,
+    catalog_loss: CatalogRange | None,
+) -> tuple[AcidChoices, AcidChoices]:
+    """Resolve the shared chemistry defaults if catalog inputs are unavailable."""
+    return (
+        _acid_choices(catalog_ba, (0.0475, (0.02, 0.09)), is_loss=False),
+        _acid_choices(catalog_loss, (0.25, (0.35, 0.40)), is_loss=True),
+    )
+
+
 def estimate_aging(
     facts: PackageDates,
     brew: date,
@@ -266,8 +277,7 @@ def estimate_aging(
         return timeline
     if aa0 is not None and not 0 <= aa0 <= 1:
         raise ValueError("Invalid label AA fraction")
-    ba = _acid_choices(catalog_ba, (0.0475, (0.02, 0.09)), is_loss=False)
-    loss = _acid_choices(catalog_loss, (0.25, (0.35, 0.40)), is_loss=True)
+    ba, loss = acid_choices(catalog_ba, catalog_loss)
     industrial, retail, home = timeline.durations()
     fixed = (
         StoragePeriod(industrial, 2, 0.05),

@@ -28,6 +28,7 @@ if TYPE_CHECKING:
     from ..models.generated.batch import Batch
     from ..models.generated.hop_package import (
         HopPackage,
+        HopPackageCardSnapshot,
         HopPackageDate,
         HopRetailDate,
         HopSnapshotMeasurement,
@@ -161,6 +162,21 @@ def _catalog_range(
     return CatalogRange(low / 100, high / 100, source, version)
 
 
+def catalog_acid_ranges(
+    catalog: HopPackageCardSnapshot | None,
+) -> tuple[CatalogRange | None, CatalogRange | None]:
+    """Resolve the same catalog fractions for planning and dated snapshots."""
+    ba = loss = None
+    if catalog is not None:
+        card, key = catalog["card"], catalog["key"]
+        ba = _catalog_range(card["ba_pct"], key["source"], key["version"])
+        if card["storage"]["applicability"] == "approximate":
+            loss = _catalog_range(
+                card["storage"]["loss_pct"], key["source"], key["version"]
+            )
+    return ba, loss
+
+
 def _reported_date(
     reported: HopPackageDate | HopRetailDate | None,
 ) -> RetailDate | None:
@@ -239,15 +255,7 @@ def snapshot_package(passport: HopPackage, evaluated_on: date) -> HopPlanPackage
         )
         return snapshot
 
-    ba = loss = None
-    catalog = passport.get("catalog")
-    if catalog is not None:
-        card, key = catalog["card"], catalog["key"]
-        ba = _catalog_range(card["ba_pct"], key["source"], key["version"])
-        if card["storage"]["applicability"] == "approximate":
-            loss = _catalog_range(
-                card["storage"]["loss_pct"], key["source"], key["version"]
-            )
+    ba, loss = catalog_acid_ranges(passport.get("catalog"))
     retail, home = facts.get("retail_storage", {}), facts.get("home_storage", {})
     aa = facts.get("declared_aa_pct")
     hemisphere = facts.get("growing_origin", {}).get("hemisphere")
