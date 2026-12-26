@@ -1,0 +1,317 @@
+"""Build and assess unpublished batch hop plans from pinned inputs."""
+
+# Relative imports also work in the release ZIP.
+# ruff: noqa: TID252
+from collections import Counter
+from copy import deepcopy
+from datetime import date
+from enum import StrEnum
+from hashlib import sha256
+from json import dumps
+from typing import TYPE_CHECKING
+
+from ..domain.calculations.hop_aging import (
+    ASSUMPTIONS_VERSION,
+    CatalogRange,
+    DateIssue,
+    PackageDates,
+    Packaging,
+    RetailDate,
+    StorageConditions,
+    estimate_aging,
+)
+from ..domain.quantities import is_mass
+
+if TYPE_CHECKING:
+    from ..domain.calculations.hop_aging import AcidChoices
+    from ..models.generated.batch import Batch
+    from ..models.generated.hop_package import (
+        HopPackage,
+        HopPackageDate,
+        HopRetailDate,
+        HopSnapshotMeasurement,
+    )
+    from ..models.generated.hop_plan import (
+        HopPlan,
+        HopPlanAcidChoices,
+        HopPlanBasis,
+        HopPlanConditions,
+        HopPlanPackage,
+    )
+    from ..models.generated.recipe import Recipe
+    from ..models.generated.vendor.beerjson.hop import HopAdditionType
+
+
+class HopPlanStatus(StrEnum):
+    """Whether an existing plan can be reviewed using the current inputs."""
+
+    ABSENT = "absent"
+    CURRENT = "current"
+    HISTORICAL = "historical"
+    RECONFIRM = "reconfirm"
+    REASSIGN = "reassign"
+
+
+class HopPlanOutdatedError(ValueError):
+    """The reviewed basis no longer matches the batch or recipe."""
+
+
+def _digest(value: object) -> str:
+    return sha256(dumps(value, sort_keys=True, allow_nan=False).encode()).hexdigest()
+
+
+def hop_plan_basis(batch: Batch, recipe: Recipe) -> HopPlanBasis:
+    """Capture relevant inputs from the unscaled recipe and the batch settings."""
+    beer = recipe["beerjson"]
+    cooling = batch.get("clarifications", {})
+    water = batch.get("water_plan", {})
+    # Keep display fields and accepted salt doses out of the hot-side basis.
+    conditions: HopPlanConditions = {"batch_size": beer["batch_size"]}
+    if "original_gravity" in beer:
+        conditions["original_gravity"] = beer["original_gravity"]
+    if (boil := beer.get("boil")) is not None:
+        conditions["boil_time"] = boil["boil_time"]
+        if "pre_boil_size" in boil:
+            conditions["pre_boil_size"] = boil["pre_boil_size"]
+    if "chiller_type" in cooling:
+        conditions["chiller_type"] = cooling["chiller_type"]
+    if "mash_water_volume" in water:
+        conditions["mash_water_volume"] = water["mash_water_volume"]
+    if "sparge_water_volume" in water:
+        conditions["sparge_water_volume"] = water["sparge_water_volume"]
+    return {
+        "recipe_id": recipe["id"],
+        "additions": deepcopy(beer["ingredients"].get("hop_additions", [])),
+        "scale": batch.get("recipe_scale", 1),
+        "conditions": deepcopy(conditions),
+        "version": "1",
+    }
+
+
+def _identity(addition: HopAdditionType) -> str:
+    return _digest(
+        (
+            addition["name"],
+            addition.get("origin"),
+            addition.get("producer"),
+            addition.get("product_id"),
+            addition.get("year"),
+        )
+    )
+
+
+def calculation_basis(basis: HopPlanBasis) -> HopPlanBasis:
+    """Compare older drafts using only the inputs consumed by the model."""
+    conditions = basis["conditions"].copy()
+    conditions.pop("author_ibu", None)
+    conditions.pop("use_prechiller", None)
+    return {**basis, "conditions": conditions}
+
+
+def hop_plan_status(batch: Batch, recipe: Recipe) -> HopPlanStatus:
+    """Classify the plan without changing the saved assignments or quantities."""
+    plan = batch.get("hop_plan")
+    if plan is None:
+        return HopPlanStatus.ABSENT
+    saved, current = calculation_basis(plan["basis"]), hop_plan_basis(batch, recipe)
+    if saved == current:
+        return HopPlanStatus.CURRENT
+    old, new = saved["additions"], current["additions"]
+    identities = list(map(_identity, old))
+    if saved["recipe_id"] != current["recipe_id"] or identities != list(
+        map(_identity, new)
+    ):
+        return HopPlanStatus.REASSIGN
+    counts = Counter(identities)
+    slots = [
+        (key, _digest(item["timing"]))
+        for key, item in zip(identities, old, strict=True)
+    ]
+    slot_counts = Counter(slots)
+    if any(
+        before != after
+        and counts[slot[0]] > 1
+        and (before["timing"] != after["timing"] or slot_counts[slot] > 1)
+        for slot, before, after in zip(slots, old, new, strict=True)
+    ):
+        return HopPlanStatus.REASSIGN
+    return HopPlanStatus.RECONFIRM
+
+
+def _choices(value: AcidChoices) -> HopPlanAcidChoices:
+    return {
+        "base": value.base,
+        "alternatives": list(value.alternatives),
+        "from_catalog": value.catalog is not None,
+        "reference_conditions_unconfirmed": value.reference_conditions_unconfirmed,
+    }
+
+
+def _catalog_range(
+    value: HopSnapshotMeasurement, source: str, version: str
+) -> CatalogRange | None:
+    if value["kind"] == "unknown":
+        return None
+    low, high = (
+        (value["value"], value["value"])
+        if value["kind"] == "point"
+        else (value["min"], value["max"])
+    )
+    return CatalogRange(low / 100, high / 100, source, version)
+
+
+def _reported_date(
+    reported: HopPackageDate | HopRetailDate | None,
+) -> RetailDate | None:
+    if reported is None:
+        return None
+    year, month, *days = reported["value"].split("-")
+    return RetailDate(
+        int(year),
+        int(month),
+        int(days[0]) if days else None,
+        from_manufacture_label=reported["source"] == "retail_manufacture_assumption",
+    )
+
+
+def _earliest(reported: RetailDate) -> date:
+    return date(reported.year, reported.month, reported.day or 1)
+
+
+def _imprecise_date_issue(
+    purchase: RetailDate | None,
+    industrial: RetailDate | None,
+    retail: RetailDate | None,
+    observed: date,
+    harvest_year: int | None,
+    evaluated_on: date,
+) -> DateIssue | None:
+    """Check that the ranges admit an ordering without choosing actual days."""
+    limit = min(purchase.latest(), observed) if purchase else observed
+    if retail is not None:
+        if _earliest(retail) > limit:
+            return DateIssue.RETAIL_AFTER_LIMIT
+        limit = min(limit, retail.latest())
+    if industrial is not None and _earliest(industrial) > limit:
+        return DateIssue.INDUSTRIAL_AFTER_LIMIT
+    harvest = date(harvest_year, 1, 1) if harvest_year is not None else date.min
+    if limit < harvest or (industrial is not None and industrial.latest() < harvest):
+        return DateIssue.BEFORE_HARVEST_YEAR
+    if purchase is None:
+        return DateIssue.MISSING_PURCHASE
+    first_possible_purchase = max(
+        harvest,
+        _earliest(purchase),
+        _earliest(industrial) if industrial else date.min,
+        _earliest(retail) if retail else date.min,
+    )
+    if evaluated_on < first_possible_purchase:
+        return DateIssue.BREW_BEFORE_PURCHASE
+    return None
+
+
+def snapshot_package(passport: HopPackage, evaluated_on: date) -> HopPlanPackage:
+    """Evaluate Garetz using only the supplied passport and explicit date."""
+    facts = passport["facts"]
+    snapshot: HopPlanPackage = {
+        "passport": deepcopy(passport),
+        "evaluated_on": evaluated_on.isoformat(),
+        "aging_version": ASSUMPTIONS_VERSION,
+    }
+    purchase, industrial = facts.get("purchased"), facts.get("industrial_packed")
+    observed = date.fromisoformat(facts["observed_on"])
+    harvest_year = facts["harvest_year"]["value"] if "harvest_year" in facts else None
+    retail_date = _reported_date(facts.get("retail_repacked"))
+    if (purchase and purchase["precision"] == "month") or (
+        industrial and industrial["precision"] == "month"
+    ):
+        issue = _imprecise_date_issue(
+            _reported_date(purchase),
+            _reported_date(industrial),
+            retail_date,
+            observed,
+            harvest_year,
+            evaluated_on,
+        )
+        snapshot["unavailable_reason"] = (
+            issue.value if issue else "day_required_for_purchase_or_industrial"
+        )
+        return snapshot
+
+    ba = loss = None
+    catalog = passport.get("catalog")
+    if catalog is not None:
+        card, key = catalog["card"], catalog["key"]
+        ba = _catalog_range(card["ba_pct"], key["source"], key["version"])
+        if card["storage"]["applicability"] == "approximate":
+            loss = _catalog_range(
+                card["storage"]["loss_pct"], key["source"], key["version"]
+            )
+    retail, home = facts.get("retail_storage", {}), facts.get("home_storage", {})
+    aa = facts.get("declared_aa_pct")
+    result = estimate_aging(
+        PackageDates(
+            observed=observed,
+            purchase=date.fromisoformat(purchase["value"]) if purchase else None,
+            industrial=date.fromisoformat(industrial["value"]) if industrial else None,
+            retail=retail_date,
+            harvest_year=harvest_year,
+        ),
+        evaluated_on,
+        aa0=aa / 100 if aa is not None else None,
+        catalog_ba=ba,
+        catalog_loss=loss,
+        conditions=StorageConditions(
+            retail_c=retail.get("temperature_c"),
+            home_c=home.get("temperature_c"),
+            retail_packaging=Packaging(retail["packaging"])
+            if "packaging" in retail
+            else None,
+            home_packaging=Packaging(home["packaging"])
+            if "packaging" in home
+            else None,
+        ),
+    )
+    if isinstance(result, DateIssue):
+        snapshot["unavailable_reason"] = result.value
+        return snapshot
+    timeline = result.timeline
+    snapshot["aging"] = {
+        "start": timeline.start.isoformat(),
+        "retail": timeline.retail.isoformat() if timeline.retail is not None else None,
+        "start_source": timeline.start_source,
+        "calendar_hemisphere": timeline.calendar_hemisphere.value
+        if timeline.calendar_hemisphere is not None
+        else None,
+        "period_days": list(timeline.durations()),
+        "factor": result.factor,
+        "remaining_aa": result.remaining_aa,
+        "ba": _choices(result.ba),
+        "loss": _choices(result.loss),
+        "exposures": [
+            {"days": exp.days, "retail_c": exp.retail_c} for exp in result.exposures
+        ],
+    }
+    return snapshot
+
+
+def validate_hop_plan_links(plan: HopPlan) -> None:
+    """Validate cross-references that JSON Schema cannot express."""
+    additions = plan["additions"]
+    basis = plan["basis"]["additions"]
+    if [item["recipe_addition_index"] for item in additions] != list(range(len(basis))):
+        raise ValueError("Hop plan must cover every original hop addition in order")
+    packages = plan["packages"]
+    if {
+        item["package_id"] for item in additions if "package_id" in item
+    } != packages.keys():
+        raise ValueError("Hop plan packages must exactly cover its assignments")
+    if any(key != snapshot["passport"]["id"] for key, snapshot in packages.items()):
+        raise ValueError("Hop plan package UUID differs from its passport")
+    for item, original in zip(additions, basis, strict=True):
+        amount = original["amount"]
+        if "unsupported_amount" in item:
+            if item["unsupported_amount"] != amount or item["in_correction_group"]:
+                raise ValueError("Unsupported hop dose must preserve the recipe amount")
+        elif not is_mass(amount):
+            raise ValueError("Volume hop doses cannot be replaced with grams")

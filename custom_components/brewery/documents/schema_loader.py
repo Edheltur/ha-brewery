@@ -22,6 +22,7 @@ from ..domain.samples import validate_sample
 from ..serialization import strict_json
 from ..serialization.numbers import FractionalToken
 from ..serialization.strict_json import JsonValue
+from .hop_plan import validate_hop_plan_links
 
 if TYPE_CHECKING:
     from ..models.generated.batch import Batch
@@ -213,6 +214,8 @@ class DocumentLoader:
         self._validate_instrument_snapshots(batch["brew"])
         validate_transfers(batch["brew"])
         validate_extract_additions(batch["brew"])
+        if "hop_plan" in batch:
+            validate_hop_plan_links(batch["hop_plan"])
         return batch
 
     @staticmethod
@@ -265,6 +268,8 @@ class DocumentLoader:
         self._validate_instrument_snapshots(batch["brew"])
         validate_transfers(batch["brew"])
         validate_extract_additions(batch["brew"])
+        if "hop_plan" in batch:
+            validate_hop_plan_links(batch["hop_plan"])
         return batch
 
     def brew(self, document: str) -> Brew:

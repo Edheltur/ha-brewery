@@ -1,0 +1,421 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/Edheltur/ha-brewery/master/custom_components/brewery/schemas/hop-plan.json",
+  "title": "HopPlan",
+  "type": "object",
+  "properties": {
+    "basis": {
+      "$ref": "#/$defs/HopPlanBasis"
+    },
+    "packages": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "hop-package.json#/$defs/HopPackageId"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/HopPlanPackage"
+      }
+    },
+    "additions": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/HopPlanAddition"
+      }
+    },
+    "author_ibu": {
+      "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/hop.json#/$defs/IBUEstimateType"
+    },
+    "target_ibu": {
+      "type": "number",
+      "minimum": 0
+    },
+    "forecast": {
+      "$ref": "#/$defs/HopPlanForecast"
+    },
+    "unavailable_reason": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "required": [
+    "basis",
+    "packages",
+    "additions"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "HopPlanConditions": {
+      "title": "HopPlanConditions",
+      "type": "object",
+      "properties": {
+        "batch_size": {
+          "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/VolumeType"
+        },
+        "original_gravity": {
+          "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/GravityType"
+        },
+        "author_ibu": {
+          "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/hop.json#/$defs/IBUEstimateType"
+        },
+        "boil_time": {
+          "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/TimeType"
+        },
+        "pre_boil_size": {
+          "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/VolumeType"
+        },
+        "chiller_type": {
+          "type": "string",
+          "enum": [
+            "immersion",
+            "counterflow",
+            "plate",
+            "none"
+          ]
+        },
+        "use_prechiller": {
+          "type": "boolean"
+        },
+        "mash_water_volume": {
+          "$ref": "tempered_volume.json"
+        },
+        "sparge_water_volume": {
+          "$ref": "tempered_volume.json"
+        }
+      },
+      "required": [
+        "batch_size"
+      ],
+      "additionalProperties": false
+    },
+    "HopPlanBasis": {
+      "title": "HopPlanBasis",
+      "type": "object",
+      "properties": {
+        "recipe_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "additions": {
+          "type": "array",
+          "items": {
+            "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/hop.json#/$defs/HopAdditionType"
+          }
+        },
+        "scale": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "conditions": {
+          "$ref": "#/$defs/HopPlanConditions"
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "recipe_id",
+        "additions",
+        "scale",
+        "conditions",
+        "version"
+      ],
+      "additionalProperties": false
+    },
+    "HopPlanAddition": {
+      "title": "HopPlanAddition",
+      "type": "object",
+      "properties": {
+        "recipe_addition_index": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "variety": {
+          "type": "string",
+          "minLength": 1
+        },
+        "package_id": {
+          "$ref": "hop-package.json#/$defs/HopPackageId"
+        },
+        "grams": {
+          "type": "number",
+          "minimum": 0
+        },
+        "unsupported_amount": {
+          "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/VolumeType"
+        },
+        "in_correction_group": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "recipe_addition_index",
+        "variety",
+        "in_correction_group"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "oneOf": [
+            {
+              "required": [
+                "grams"
+              ]
+            },
+            {
+              "required": [
+                "unsupported_amount"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "HopPlanAcidChoices": {
+      "title": "HopPlanAcidChoices",
+      "type": "object",
+      "properties": {
+        "base": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "alternatives": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          }
+        },
+        "from_catalog": {
+          "type": "boolean"
+        },
+        "reference_conditions_unconfirmed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "base",
+        "alternatives",
+        "from_catalog",
+        "reference_conditions_unconfirmed"
+      ],
+      "additionalProperties": false
+    },
+    "HopPlanExposure": {
+      "title": "HopPlanExposure",
+      "type": "object",
+      "properties": {
+        "days": {
+          "type": "number",
+          "minimum": 0
+        },
+        "retail_c": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "days",
+        "retail_c"
+      ],
+      "additionalProperties": false
+    },
+    "HopPlanAgingResult": {
+      "title": "HopPlanAgingResult",
+      "type": "object",
+      "properties": {
+        "start": {
+          "type": "string",
+          "format": "date"
+        },
+        "retail": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date"
+        },
+        "start_source": {
+          "type": "string",
+          "enum": [
+            "industrial_date",
+            "harvest_calendar",
+            "limited_calendar"
+          ]
+        },
+        "calendar_hemisphere": {
+          "enum": [
+            "north",
+            "south",
+            null
+          ]
+        },
+        "period_days": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "factor": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "remaining_aa": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 1
+        },
+        "ba": {
+          "$ref": "#/$defs/HopPlanAcidChoices"
+        },
+        "loss": {
+          "$ref": "#/$defs/HopPlanAcidChoices"
+        },
+        "exposures": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/HopPlanExposure"
+          },
+          "minItems": 1
+        }
+      },
+      "required": [
+        "start",
+        "retail",
+        "start_source",
+        "calendar_hemisphere",
+        "period_days",
+        "factor",
+        "remaining_aa",
+        "ba",
+        "loss",
+        "exposures"
+      ],
+      "additionalProperties": false
+    },
+    "HopPlanPackage": {
+      "title": "HopPlanPackage",
+      "type": "object",
+      "properties": {
+        "passport": {
+          "$ref": "hop-package.json"
+        },
+        "evaluated_on": {
+          "type": "string",
+          "format": "date"
+        },
+        "aging_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "aging": {
+          "$ref": "#/$defs/HopPlanAgingResult"
+        },
+        "unavailable_reason": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "passport",
+        "evaluated_on",
+        "aging_version"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "oneOf": [
+            {
+              "required": [
+                "aging"
+              ]
+            },
+            {
+              "required": [
+                "unavailable_reason"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "HopPlanRange": {
+      "title": "HopPlanRange",
+      "type": "object",
+      "properties": {
+        "lower_ibu": {
+          "type": "number",
+          "minimum": 0
+        },
+        "upper_ibu": {
+          "type": "number",
+          "minimum": 0
+        },
+        "coverage": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "lower_ibu",
+        "upper_ibu",
+        "coverage"
+      ],
+      "additionalProperties": false
+    },
+    "HopPlanForecast": {
+      "title": "HopPlanForecast",
+      "type": "object",
+      "properties": {
+        "baseline_ibu": {
+          "type": "number",
+          "minimum": 0
+        },
+        "range": {
+          "$ref": "#/$defs/HopPlanRange"
+        },
+        "model_version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "input_basis": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "required": [
+        "baseline_ibu",
+        "model_version",
+        "input_basis"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "allOf": [
+    {
+      "oneOf": [
+        {
+          "required": [
+            "forecast"
+          ]
+        },
+        {
+          "required": [
+            "unavailable_reason"
+          ]
+        }
+      ]
+    }
+  ]
+}

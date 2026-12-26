@@ -38,6 +38,15 @@ from ..domain.tempered_volumes import (
 )
 from .beerjson_import import require_yeast
 from .catalog_projection import batch_summary
+from .hop_packages import HopPackages
+from .hop_plan import (
+    HopPlanOutdatedError,
+    HopPlanStatus,
+    calculation_basis,
+    hop_plan_basis,
+    hop_plan_status,
+    snapshot_package,
+)
 from .instruments import select_instruments
 from .recipe_catalog import RecipeCatalog, RecipeNotFoundError
 from .recipe_water import recipe_targets_mg_l
@@ -57,6 +66,7 @@ if TYPE_CHECKING:
         WaterPlan,
     )
     from ..models.generated.brew import PlannedBrew, StartedBrew
+    from ..models.generated.hop_plan import HopPlan, HopPlanAddition
     from ..models.generated.recipe import Recipe
     from ..models.generated.salts import SaltCatalog
     from .schema_loader import DocumentLoader
@@ -141,6 +151,14 @@ class WaterPlanAcceptance(NamedTuple):
 
     calculation: WaterCalculation
     confirmation: str
+
+
+class HopPlanDraft(NamedTuple):
+    """An internal candidate tied to the batch revision that produced it."""
+
+    batch_id: str
+    revision: int
+    plan: HopPlan
 
 
 class ScalingPreview(NamedTuple):
@@ -433,6 +451,105 @@ class BatchPlanning:
             self._loader.batch_payload(document.payload)
             for document in self._store.list_documents(_BATCH)
         ]
+
+    def read_hop_plan(
+        self, batch_id: str
+    ) -> tuple[StoredDocument[Batch], HopPlanStatus] | None:
+        """Read the saved plan and current status from one consistent view."""
+        with self._store.read_transaction():
+            document = self.read(batch_id)
+            if document is None:
+                return None
+            batch = document.payload
+            if "hop_plan" not in batch:
+                return document, HopPlanStatus.ABSENT
+            if "recipe" in batch["brew"]:
+                return document, HopPlanStatus.HISTORICAL
+            return document, hop_plan_status(batch, self.original_recipe(batch))
+
+    def draft_hop_plan(
+        self,
+        batch_id: str,
+        additions: Sequence[HopPlanAddition],
+        *,
+        expected_revision: int,
+    ) -> HopPlanDraft:
+        """Prepare explicitly assigned doses, preserving any already pinned package."""
+        with self._store.read_transaction():
+            batch, brew = self._planned(batch_id, expected_revision)
+            recipe = self._recipe(brew["recipe_id"])
+            plan: HopPlan = {
+                "basis": hop_plan_basis(batch, recipe),
+                "packages": {},
+                "additions": list(additions),
+                "unavailable_reason": "manual_plan",
+            }
+            if "ibu_estimate" in recipe["beerjson"]:
+                plan["author_ibu"] = recipe["beerjson"]["ibu_estimate"]
+            saved = batch.get("hop_plan")
+            pinned = saved["packages"] if saved is not None else {}
+            evaluated_on = datetime.fromisoformat(brew["planned_at"]).date()
+            packages = HopPackages(self._store, self._loader)
+            for package_id in dict.fromkeys(
+                item["package_id"] for item in additions if "package_id" in item
+            ):
+                if package_id in pinned:
+                    snapshot = pinned[package_id]
+                else:
+                    snapshot = snapshot_package(
+                        packages.get(package_id).payload, evaluated_on
+                    )
+                plan["packages"][package_id] = snapshot
+            batch["hop_plan"] = plan
+            validated = self._loader.batch_payload(batch)["hop_plan"]
+            return HopPlanDraft(batch_id, expected_revision, validated)
+
+    def refresh_hop_plan_aging(
+        self, batch_id: str, *, expected_revision: int
+    ) -> HopPlanDraft:
+        """Refresh only pinned snapshots in a draft for explicit confirmation."""
+        with self._store.read_transaction():
+            batch, brew = self._planned(batch_id, expected_revision)
+            plan = batch.get("hop_plan")
+            if plan is None:
+                raise ValueError("No saved hop plan to refresh")
+            recipe = self._recipe(brew["recipe_id"])
+            if hop_plan_status(batch, recipe) is HopPlanStatus.REASSIGN:
+                raise HopPlanOutdatedError(batch_id)
+            evaluated_on = datetime.fromisoformat(brew["planned_at"]).date()
+            plan["basis"] = hop_plan_basis(batch, recipe)
+            for key, snapshot in plan["packages"].items():
+                plan["packages"][key] = snapshot_package(
+                    snapshot["passport"], evaluated_on
+                )
+            plan.pop("forecast", None)
+            plan.pop("target_ibu", None)
+            plan["unavailable_reason"] = "aging_refreshed"
+            if "ibu_estimate" in recipe["beerjson"]:
+                plan["author_ibu"] = recipe["beerjson"]["ibu_estimate"]
+            else:
+                plan.pop("author_ibu", None)
+            validated = self._loader.batch_payload(batch)["hop_plan"]
+            return HopPlanDraft(batch_id, expected_revision, validated)
+
+    def accept_hop_plan(self, draft: HopPlanDraft) -> StoredDocument[Batch]:
+        """Store an internal draft using CAS and the reviewed recipe basis."""
+        with self._store.transaction():
+            batch, brew = self._planned(draft.batch_id, draft.revision)
+            recipe = self._recipe(brew["recipe_id"])
+            if calculation_basis(draft.plan["basis"]) != hop_plan_basis(batch, recipe):
+                raise HopPlanOutdatedError(draft.batch_id)
+            if (
+                "forecast" in draft.plan
+                or "target_ibu" in draft.plan
+                or draft.plan.get("unavailable_reason")
+                not in {"manual_plan", "aging_refreshed"}
+            ):
+                raise ValueError(
+                    "Only manual hop plans with an explicit reason can be accepted"
+                )
+            batch["hop_plan"] = draft.plan
+            return self._update(batch, draft.revision)
 
     def recipe(self, batch: Batch) -> Recipe:
         """Resolve the current recipe before start and the snapshot afterward."""
