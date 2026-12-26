@@ -28,6 +28,7 @@ if TYPE_CHECKING:
     from ..models.generated.beer_glassware import BeerGlass, BeerGlassware
     from ..models.generated.bjcp import BjcpCatalog
     from ..models.generated.brew import Brew
+    from ..models.generated.hops import Hops
     from ..models.generated.instruments import (
         InstrumentCatalog,
         InstrumentProfile,
@@ -303,6 +304,10 @@ class DocumentLoader:
     def bjcp(self, document: str) -> BjcpCatalog:
         """Read the bundled BJCP catalog."""
         return cast("BjcpCatalog", self._load(document, "bjcp.json"))
+
+    def hops(self, document: str) -> Hops:
+        """Read the bundled hop catalog."""
+        return cast("Hops", self._load(document, "hops.json"))
 
     def recipe_summary_validator(self) -> Draft202012Validator:
         """Validate compact recipe projections against the original amount contracts."""
