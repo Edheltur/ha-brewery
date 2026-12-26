@@ -17,6 +17,9 @@ from brew_fixtures import (
 )
 
 from custom_components.brewery.adapters.brew_report import report_result
+from custom_components.brewery.adapters.websocket import _export_command
+from custom_components.brewery.documents.beerjson_export import export_batch
+from custom_components.brewery.documents.beerjson_import import import_recipe
 from custom_components.brewery.documents.brew_journal import BrewJournal
 from custom_components.brewery.documents.catalog_projection import batch_summary
 from custom_components.brewery.documents.factual_ibu import (
@@ -236,6 +239,162 @@ class FactualIbuTest(TestCase):
             ).read_text(encoding="utf-8")
         )
         return transfer, second
+
+    def test_export_distinguishes_historical_complete_partial_stale_and_unknown(self):
+        self._prepare_calendar_batch()
+        self._insert()
+        batch = self.journal.read(self.batch_id).payload
+
+        def export(current):
+            return export_batch(
+                current, None, profiles=None, observed_at=self.now, loader=self.loader
+            ).document["beerjson"]["recipes"][0]
+
+        with (
+            patch(_MODEL_VERSION, "next"),
+            patch(_KINETICS, side_effect=AssertionError("archive read only")),
+        ):
+            complete = export(batch)
+            self.assertEqual(
+                complete["ibu_estimate"],
+                {
+                    "method": "Other",
+                    "value": {"unit": "IBUs", "value": batch["factual_ibu"]["ibu_42"]},
+                },
+            )
+            self.assertIn("estimated remaining AA", complete["notes"])
+
+            author = batch["brew"]["recipe"]["beerjson"].get("ibu_estimate")
+            stale = deepcopy(batch)
+            stale["factual_ibu"]["input_basis"] = "0" * 64
+            output = export(stale)
+            self.assertEqual(output.get("ibu_estimate"), author)
+            self.assertIn("saved factual forecast is stale", output["notes"])
+
+            unknown = deepcopy(batch)
+            archived = unknown["factual_ibu"]
+            for field in ("ibu_42", "age_a", "age_b", "malt_ibu", "contributions"):
+                del archived[field]
+            archived.update(status="unavailable", reason="outside_model")
+            output = export(self.loader.batch_payload(unknown))
+            self.assertEqual(output.get("ibu_estimate"), author)
+            self.assertIn("outside_model", output["notes"])
+        self.assertEqual(self.journal.read(self.batch_id).payload, batch)
+
+    def _add_export_hop(self, *, stage, grams):
+        brew = self.batch["brew"]
+        recipe = brew["recipe"]
+        additions = recipe["beerjson"]["ingredients"]["hop_additions"]
+        additions.append(
+            {
+                **deepcopy(additions[0]),
+                "name": "Hallertau",
+                "amount": {"unit": "g", "value": 12},
+                "timing": {
+                    "use": "add_to_boil",
+                    "time": {"unit": "min", "value": 0 if stage == "cooling" else 20},
+                },
+            }
+        )
+        plan = self.batch["hop_plan"]
+        passport = deepcopy(next(iter(plan["packages"].values()))["passport"])
+        passport["id"] = "14223a2b-845b-49e1-9ae9-91e994807d3f"
+        passport["facts"]["name"] = "Hallertau"
+        package_id = passport["id"]
+        plan["packages"][package_id] = snapshot_package(passport, date(2026, 12, 9))
+        plan["additions"].append(
+            {
+                "recipe_addition_index": 1,
+                "package_id": package_id,
+                "grams": 12,
+                "variety": "Hallertau",
+                "in_correction_group": False,
+            }
+        )
+        plan["basis"] = hop_plan_basis(self.batch, recipe)
+        brew["journal"].insert(
+            -1,
+            journal_entry(
+                135 if stage == "cooling" else 112,
+                stage,
+                "ingredient_added",
+                id="adjacent",
+                ingredient_kind="hop",
+                recipe_addition_index=1,
+                amount={"unit": "g", "value": grams},
+            ),
+        )
+        return package_id
+
+    def test_both_exports_document_model_assumptions_and_only_contributing_packages(
+        self,
+    ):
+        self._pin_saaz()
+        unused = self._add_export_hop(stage="boil", grams=0)
+        self._insert()
+        saved = self.journal.calculate_factual_ibu(self.batch_id, expected_revision=1)
+        actual = saved.payload["factual_ibu"]
+        self.assertEqual(actual["status"], "complete")
+        self.assertEqual([hop["index"] for hop in actual["contributions"]], [0])
+        modeled = saved.payload["hop_plan"]["additions"][0]["package_id"]
+        command = {"type": "brewery/batches/export", "batch_id": self.batch_id}
+        with patch(_KINETICS, side_effect=AssertionError("archive read only")) as model:
+            document = _export_command(self.store, command)["document"]
+            self.assertEqual(_export_command(self.store, command)["document"], document)
+            created = _export_command(
+                self.store,
+                {**command, "type": "brewery/batches/create_recipe", "name": "Factual"},
+            )
+        model.assert_not_called()
+        exported = import_recipe(document, 0, loader=self.loader)
+        self.assertEqual(created["recipe"]["beerjson"], {**exported, "name": "Factual"})
+        self.assertEqual(exported["ibu_estimate"]["value"]["value"], actual["ibu_42"])
+        notes = exported["notes"]
+        self.assertIn("42 days after yeast pitching", notes)
+        self.assertIn("room-temperature beer storage", notes)
+        self.assertIn(
+            "Modeled hop #1: package form unknown. SMPH assumes pellets.", notes
+        )
+        self.assertIn(f"Modeled hop #1 Saaz, pinned package {modeled}", notes)
+        self.assertEqual(notes.count("AA retention factor"), 1)
+        self.assertNotIn(unused, notes)
+        self.assertEqual(self.journal.read(self.batch_id), saved)
+
+    def test_cooling_addition_preserves_author_estimate_or_absence(self):
+        self._pin_saaz()
+        self._add_export_hop(stage="cooling", grams=12)
+        author = {"method": "Tinseth", "value": {"unit": "IBUs", "value": 27}}
+        for estimate in (author, None):
+            with self.subTest(estimate=estimate):
+                batch = deepcopy(self.batch)
+                brew = batch["brew"]
+                beer = brew["recipe"]["beerjson"]
+                if estimate is None:
+                    beer.pop("ibu_estimate", None)
+                else:
+                    beer["ibu_estimate"] = estimate
+                batch = self.loader.batch_payload(batch)
+                actual = calculate_factual_ibu(batch, batch["brew"])
+                self.assertEqual(actual["status"], "partial")
+                self.assertEqual(actual["issues"], ["hop_use"])
+                self.assertEqual([hop["index"] for hop in actual["contributions"]], [0])
+                batch = self.loader.batch_payload({**batch, "factual_ibu": actual})
+                with patch(
+                    _KINETICS, side_effect=AssertionError("archive read only")
+                ) as model:
+                    [output] = export_batch(
+                        batch,
+                        None,
+                        profiles=None,
+                        observed_at=self.now,
+                        loader=self.loader,
+                    ).document["beerjson"]["recipes"]
+                model.assert_not_called()
+                self.assertEqual(output.get("ibu_estimate"), estimate)
+                self.assertIn(
+                    "Hop additions during cooling and other unsupported uses are outside the model.",
+                    output["notes"],
+                )
 
     def test_correcting_only_pitch_time_keeps_the_archived_calculation(self):
         transfer, second = self._prepare_calendar_batch()

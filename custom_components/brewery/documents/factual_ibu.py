@@ -110,13 +110,8 @@ def _structural_rejection(batch: Batch, brew: StartedBrew) -> str | None:
         return "insufficient_inputs"
 
 
-def calculate_factual_ibu(
-    batch: Batch, brew: StartedBrew, *, explicit: bool = False
-) -> dict[str, Any]:
-    """Return a versioned result, rejecting incomplete inputs of explicit commands."""
-    if explicit and (reason := _structural_rejection(batch, brew)):
-        raise CommandUnavailable(reason)
-
+def factual_input_basis(batch: Batch, brew: StartedBrew) -> str:
+    """Fingerprint the archived v1 inputs without preparing the model."""
     basis = {
         "facts": _facts(brew),
         "recipe": brew["recipe"],
@@ -125,11 +120,19 @@ def calculate_factual_ibu(
         "plan": effective_plan(batch, brew["recipe"]),
         "chiller": batch.get("clarifications", {}).get("chiller_type"),
     }
+    return sha256(dumps(basis, sort_keys=True, allow_nan=False).encode()).hexdigest()
+
+
+def calculate_factual_ibu(
+    batch: Batch, brew: StartedBrew, *, explicit: bool = False
+) -> dict[str, Any]:
+    """Return a versioned result, rejecting incomplete inputs of explicit commands."""
+    if explicit and (reason := _structural_rejection(batch, brew)):
+        raise CommandUnavailable(reason)
+
     result: dict[str, Any] = {
         "basis_version": 1,
-        "input_basis": sha256(
-            dumps(basis, sort_keys=True, allow_nan=False).encode()
-        ).hexdigest(),
+        "input_basis": factual_input_basis(batch, brew),
         "model_version": MODEL_VERSION,
         "age_days": 42,
     }
