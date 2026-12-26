@@ -1,4 +1,5 @@
 import { expect, vi } from "vitest";
+import { nextTick } from "vue";
 import type { HomeAssistant } from "../../websocket/home-assistant";
 import { createBreweryCard } from "./brewery-card";
 
@@ -75,4 +76,70 @@ export function mockHistory(onTestFinished: (cleanup: () => void) => void) {
     window.dispatchEvent(new PopStateEvent("popstate", { state }));
   };
   return { previous, pop };
+}
+
+export const coolingSchema = [
+  {
+    name: "chiller_type",
+    label_key: "batch.fields.chiller_type",
+    selector: {
+      select: {
+        options: [
+          { value: "unspecified", label_key: "ui.planning.chiller_unspecified" },
+          ...["immersion", "counterflow", "plate", "none"].map((kind) => ({
+            value: kind,
+            label_key: `batch.chiller_types.${kind}.title`,
+          })),
+        ],
+      },
+    },
+  },
+  {
+    name: "use_prechiller",
+    label_key: "batch.fields.use_prechiller",
+    selector: { boolean: {} },
+  },
+];
+
+export function batchCreateForm(form: { schema: readonly unknown[]; data: object }) {
+  return {
+    form: {
+      schema: [...form.schema, ...coolingSchema],
+      data: { chiller_type: "unspecified", use_prechiller: false, ...form.data },
+    },
+    recipe_name: stout.recipe.beerjson.name,
+    recipe_heading: recipeEntry(stout),
+    batch_size: { value: 19, unit: "l" },
+    recipe_revision: stout.revision,
+    water_targets: {},
+  };
+}
+
+export function waterEditor(root: ShadowRoot) {
+  function action(label: string) {
+    return [...root.querySelectorAll<HTMLButtonElement>("ha-button, button, ha-icon-button")].find(
+      (button) => (button.getAttribute("label") ?? button.textContent?.trim()) === label,
+    )!;
+  }
+  async function click(label: string) {
+    await vi.waitFor(() => expect(action(label)?.disabled).toBe(false));
+    action(label).click();
+    await nextTick();
+  }
+  function input(name: string) {
+    return root.querySelector<HTMLInputElement>(`input[id$="-${name}"]`)!;
+  }
+  function enter(name: string, value: string) {
+    input(name).value = value;
+    input(name).dispatchEvent(new Event("input"));
+  }
+  return { action, click, input, enter };
+}
+
+export function selectMenuItem(item: HTMLElement) {
+  item
+    .closest("ha-dropdown")!
+    .dispatchEvent(
+      new CustomEvent("wa-select", { detail: { item: { value: item.getAttribute("value") } } }),
+    );
 }
