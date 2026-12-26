@@ -176,6 +176,8 @@ class _Search:
         width = P(box.high) - P(box.low)
         if (width * self.scaled_grams).high > _LIMIT:
             return None
+        if box.low != box.high and self.certify_applicability(box) is not True:
+            return None
         self.budget.spend()
         nominal = self.nominal(factor)
         if (
@@ -196,7 +198,7 @@ class _Search:
     def best_distance(self) -> Fraction | None:
         return min((box.distances(self.anchor)[1] for box in self.roots), default=None)
 
-    def exclude(self, box: _Box) -> bool | EnclosureFailure:
+    def certify_applicability(self, box: _Box) -> bool | EnclosureFailure:
         if self.applicable is None:
             return True
         self.budget.spend()
@@ -207,7 +209,7 @@ class _Search:
     ) -> bool | _Box | EnclosureFailure:
         sign = _sign(whole.ibu)
         if sign in (-1, 1):
-            return self.exclude(box)
+            return self.certify_applicability(box)
         if sign == 0:
             self.point_root(min(box.high, max(box.low, self.anchor)), whole)
             return True
@@ -220,7 +222,7 @@ class _Search:
         forward = left.ibu + whole.slope * width
         backward = right.ibu - whole.slope * width
         if max(forward.low, backward.low) > 0 or min(forward.high, backward.high) < 0:
-            return self.exclude(box)
+            return self.certify_applicability(box)
         monotone = whole.slope.low >= 0 or whole.slope.high <= 0
         if monotone and a == b:
             if a == 0:
@@ -228,7 +230,7 @@ class _Search:
                 self.point_root(factor, Enclosure(P(0), P(0)))
                 return True
             if a in (-1, 1):
-                return self.exclude(box)
+                return self.certify_applicability(box)
         strict = whole.slope.low > 0 or whole.slope.high < 0
         if monotone and (a == 0 or b == 0):
             factor, exact = (box.low, left) if a == 0 else (box.high, right)

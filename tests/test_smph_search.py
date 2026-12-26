@@ -779,3 +779,83 @@ class SearchTest(unittest.TestCase):
                 assert isinstance(result, Root)
                 self.assertEqual(result.factor, 1)
                 self.assertEqual(result.residual, P(0))
+
+    def test_candidate_inside_domain_cannot_certify_a_root_outside_it(self):
+        limit = 0.75 + 4 / 16384
+        root = 0.75 + 5 / 16384
+        checks = []
+
+        def applicable(box):
+            checks.append(box)
+            return box.high <= Decimal(limit)
+
+        result = self.search(
+            lambda k: Enclosure(k - P(root), P(1)),
+            lambda k: k - root if k <= limit else None,
+            applicable=applicable,
+            anchor=0,
+            budget=200,
+        )
+        self.assertIn(result, (SearchUnavailable.UNCONFIRMED, SearchUnavailable.BUDGET))
+        self.assertTrue(any(box.low <= Decimal(limit) < box.high for box in checks))
+        exact = self.search(
+            lambda k: Enclosure(k - P(limit), P(1)),
+            lambda k: k - limit if k <= limit else None,
+            applicable=applicable,
+            anchor=limit,
+            budget=2,
+        )
+        assert isinstance(exact, Root)
+        self.assertEqual(exact.factor, limit)
+        from custom_components.brewery.domain.calculations._smph_model import WorkBudget
+
+        calls = []
+        allowance = WorkBudget(200)
+
+        def enclose(box):
+            calls.append("enclosure")
+            return Enclosure(box - P(root), P(1))
+
+        def nominal(k):
+            calls.append("nominal")
+            return k - root
+
+        def certified(box):
+            calls.append("applicability")
+            return True
+
+        proved = self.search(
+            enclose, nominal, applicable=certified, anchor=0, budget=allowance
+        )
+        assert isinstance(proved, Root)
+        self.assertIn("applicability", calls)
+        self.assertEqual(200 - allowance.remaining, len(calls))
+
+    def test_saturated_applicability_enclosure_excludes_the_whole_valid_range(self):
+        from custom_components.brewery.domain.calculations.hot_wort_profile import (
+            build_hot_profile,
+        )
+
+        tiny = 1e-15
+        profile = build_hot_profile(
+            boil_minutes=60,
+            boiling_c=100,
+            post_boil_l=25,
+            evaporation_l_hour=0,
+            method=CoolingMethod.IMMERSION,
+            event_minutes=(tiny,),
+        )
+        fixed = replace(_HOPS, grams=60, alpha=0.125, retention=1)
+        variable = replace(fixed, grams=20)
+        late = replace(fixed, minute=tiny, alpha=0, beta=0)
+        result = find_closest_hop_scale(
+            profile,
+            (fixed, variable, late),
+            (False, True, False),
+            og=1.05,
+            target=0,
+            anchor=1,
+            upper=2,
+            budget=3,
+        )
+        self.assertEqual(result, SearchUnavailable.UNREACHABLE)

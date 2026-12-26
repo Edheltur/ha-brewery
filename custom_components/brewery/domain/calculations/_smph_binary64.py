@@ -1,8 +1,32 @@
 """Bounds on the rounded operations of the nominal SMPH forecast."""
 
 from dataclasses import dataclass
+from decimal import ROUND_CEILING, ROUND_FLOOR, Context, Decimal
 from math import fsum, isfinite
 from typing import Self
+
+
+def saturation_fraction(exposure: float) -> float:
+    """Round 1 − exp(−exposure) to nearest binary64, including cancellation."""
+    if exposure == 0:
+        return 0.0
+    if exposure >= 54:
+        # e > 2, so exp(-54) < 2**-54, the half-ulp below one.
+        return 1.0
+    argument = Decimal.from_float(-exposure)
+    precision = 34 + max(0, -argument.adjusted())
+    while True:
+        down = Context(prec=precision, rounding=ROUND_FLOOR)
+        up = Context(prec=precision, rounding=ROUND_CEILING)
+        # Decimal.exp rounds to nearest. Neighbors enclose the exact value.
+        exp_value = down.exp(argument)
+        low = float(down.subtract(Decimal(1), up.next_plus(exp_value)))
+        high = float(up.subtract(Decimal(1), down.next_minus(exp_value)))
+        if low == high:
+            return low
+        # For a nonzero binary64 argument the real result is transcendental,
+        # so it cannot coincide with a binary64 rounding midpoint.
+        precision *= 2
 
 
 @dataclass(frozen=True, slots=True)
@@ -26,6 +50,9 @@ class Binary64:
         return Binary64(self.low + other.low, self.high + other.high)
 
     __radd__ = __add__
+
+    def __sub__(self, other: Binary64) -> Binary64:
+        return Binary64(self.low - other.high, self.high - other.low)
 
     def __mul__(self, value: float | Binary64) -> Binary64:
         other = value if isinstance(value, Binary64) else Binary64.point(value)

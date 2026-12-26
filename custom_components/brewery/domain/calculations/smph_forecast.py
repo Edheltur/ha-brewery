@@ -6,7 +6,7 @@ from itertools import groupby
 from math import exp, expm1, fsum, isfinite, log1p
 from typing import TYPE_CHECKING
 
-from ._smph_binary64 import Binary64
+from ._smph_binary64 import Binary64, saturation_fraction
 from ._smph_model import IBU_NORMALIZER, SATURATION_LIMIT, SATURATION_LINEAR
 from .hot_wort_profile import apply_volume_changes
 
@@ -131,12 +131,14 @@ def _age_factor(days: float) -> float:
 def _dissolved_growth(previous: float, load: float) -> float:
     """SMPH 03 in concentration units, evaluated without subtracting near equals."""
     if previous >= SATURATION_LINEAR:
-        return (SATURATION_LIMIT - previous) * -expm1(-_SATURATION_RATE * load)
+        return (SATURATION_LIMIT - previous) * saturation_fraction(
+            _SATURATION_RATE * load
+        )
     linear = SATURATION_LINEAR - previous
     if load <= linear:
         return load
-    return linear + (SATURATION_LIMIT - SATURATION_LINEAR) * -expm1(
-        -_SATURATION_RATE * (load - linear)
+    return linear + (SATURATION_LIMIT - SATURATION_LINEAR) * saturation_fraction(
+        _SATURATION_RATE * (load - linear)
     )
 
 

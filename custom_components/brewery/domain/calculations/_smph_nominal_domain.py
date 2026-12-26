@@ -2,14 +2,16 @@
 
 from dataclasses import dataclass, replace
 from itertools import groupby
+from math import nextafter
 
-from ._smph_binary64 import Binary64
+from ._smph_binary64 import Binary64, saturation_fraction
 from ._smph_ibu_bounds import EnclosureFailure
 from ._smph_interval import Interval
 from ._smph_model import SATURATION_LIMIT, SATURATION_LINEAR
 from .hot_wort_profile import HotProfile, apply_volume_changes
 from .smph_forecast import (
     _CONVERSION,
+    _SATURATION_RATE,
     Flocculation,
     ForecastUnavailable,
     HopPortion,
@@ -40,18 +42,36 @@ def _growth_and_fraction(
         growth = _dissolved_growth(previous.low, load.low)
         return B(growth), B(growth / load.low)
 
-    # In a saturated branch the nominal negative expm1 multiplier lies
-    # in [0,1]. Use that full range without an accuracy assumption on libm.
-    # An ambiguous branch is enclosed by the hull, including its endpoint.
-    bound = 0.0
+    branches = []
     if previous.low < SATURATION_LINEAR:
-        bound = (SATURATION_LINEAR - previous.low) + (
-            SATURATION_LIMIT - SATURATION_LINEAR
+        # Restrict to the machine values that can take the lower branch.
+        below = Binary64(
+            previous.low,
+            min(previous.high, nextafter(SATURATION_LINEAR, 0.0)),
         )
+        linear = B(SATURATION_LINEAR) - below
+        if load.low <= linear.high:
+            branches.append(Binary64(load.low, min(load.high, linear.high)))
+        if load.high > linear.low:
+            tail = load - linear
+            fraction = _fraction_range(Binary64(max(0.0, tail.low), tail.high))
+            branches.append(linear + (SATURATION_LIMIT - SATURATION_LINEAR) * fraction)
     if previous.high >= SATURATION_LINEAR:
-        bound = max(bound, SATURATION_LIMIT - max(previous.low, SATURATION_LINEAR))
-    growth_bounds = Binary64(0.0, bound)
+        above = Binary64(max(previous.low, SATURATION_LINEAR), previous.high)
+        branches.append((B(SATURATION_LIMIT) - above) * _fraction_range(load))
+    growth_bounds = Binary64(
+        min(branch.low for branch in branches), max(branch.high for branch in branches)
+    )
     return growth_bounds, growth_bounds / load
+
+
+def _fraction_range(load: Binary64) -> Binary64:
+    # Each endpoint uses the same correctly rounded monotone operation
+    # as the nominal forecast, after the same multiplication in binary64.
+    exposure = _SATURATION_RATE * load
+    return Binary64(
+        saturation_fraction(exposure.low), saturation_fraction(exposure.high)
+    )
 
 
 @dataclass(frozen=True, slots=True)
