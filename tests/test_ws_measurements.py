@@ -43,9 +43,9 @@ class MeasurementWebSocketTest(WebSocketTestCase):
         async def execute(
             name: str, values: dict | None = None, *, confirm: bool = True
         ) -> dict:
-            return await command(
-                "execute",
-                action=name,
+            return await self._execute_brew(
+                batch_id,
+                name,
                 expected_revision=revision,
                 values=values or {},
                 confirm_skips=confirm,

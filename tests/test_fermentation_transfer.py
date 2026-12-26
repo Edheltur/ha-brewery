@@ -7,10 +7,10 @@ from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, Mock, patch
 
+from brew_fixtures import completed_brew_batch
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.loader import IntegrationNotFound
-from test_brew_report import _batch
 
 from custom_components.brewery.adapters.fermentation import (
     _proposals,
@@ -28,7 +28,7 @@ from custom_components.brewery.domain.storage.sqlite import DocumentStore
 
 class FermentationTransferTest(IsolatedAsyncioTestCase):
     def test_default_and_distinct_transfer_names(self) -> None:
-        brew = DocumentLoader().batch_payload(_batch())["brew"]
+        brew = DocumentLoader().batch_payload(completed_brew_batch())["brew"]
         assert "journal" in brew
         name = brew["recipe"]["beerjson"]["name"]
         self.assertEqual(_proposals(brew, name)["name"], name)
@@ -40,7 +40,7 @@ class FermentationTransferTest(IsolatedAsyncioTestCase):
         self.addAsyncCleanup(hass.async_stop, force=True)
         storage = BreweryStorage(hass, directory / "brewery.sqlite")
         await storage.async_initialize()
-        batch = DocumentLoader().batch_payload(_batch())
+        batch = DocumentLoader().batch_payload(completed_brew_batch())
         brew = batch["brew"]
         assert "journal" in brew
         transfer = next(

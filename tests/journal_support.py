@@ -7,6 +7,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 
+from brew_fixtures import measurement_process
+from schema_support import stock_example
+
 from custom_components.brewery.documents.brew_journal import BrewJournal
 from custom_components.brewery.documents.schema_loader import (
     DocumentLoader,
@@ -77,12 +80,12 @@ class JournalTestCase(TestCase):
 
     def setUp(self) -> None:
         self.path = Path(self.enterContext(TemporaryDirectory())) / "brewery.db"
-        batch = json.loads((SCHEMAS / "batch.json").read_text())["examples"][0]
+        batch = stock_example("batch.json")
         self.batch_id = batch["id"]
         batch["brew"] = {
             "planned_at": _START.isoformat(),
             "started_at": _START.isoformat(),
-            "recipe": json.loads((SCHEMAS / "recipe.json").read_text())["examples"][0],
+            "recipe": stock_example("recipe.json"),
             "process": {
                 "initial_stage": "preparation",
                 "stages": [
@@ -125,13 +128,7 @@ class JournalTestCase(TestCase):
                 }
             ],
         }
-        catalog = json.loads(
-            (
-                Path(__file__).parent
-                / "fixtures"
-                / "process-with-separate-measurements.json"
-            ).read_text()
-        )
+        catalog = measurement_process()
         stages = {stage["name"]: stage for stage in catalog["stages"]}
         process = batch["brew"]["process"]
         process["stages"][1]["commands"].extend(

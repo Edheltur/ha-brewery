@@ -112,11 +112,9 @@ class ExportReportWebSocketTest(WebSocketTestCase):
 
         async def execute(action: str, **values: object) -> None:
             nonlocal revision
-            reply = await self._command(
-                "execute",
-                namespace="brews",
-                batch_id=batch_id,
-                action=action,
+            reply = await self._execute_brew(
+                batch_id,
+                action,
                 expected_revision=revision,
                 confirm_skips=True,
                 values=values,
@@ -536,9 +534,9 @@ class ExportReportWebSocketTest(WebSocketTestCase):
         async def execute(action: str, **values: object) -> dict[str, Any]:
             nonlocal revision
             state = (
-                await command(
-                    "execute",
-                    action=action,
+                await self._execute_brew(
+                    batch_id,
+                    action,
                     expected_revision=revision,
                     values=values,
                     confirm_skips=True,

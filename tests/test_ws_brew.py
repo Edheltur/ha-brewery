@@ -576,9 +576,9 @@ class BrewWebSocketTest(WebSocketTestCase):
 
         async def execute(action: str, **values: object) -> dict[str, Any]:
             return (
-                await command(
-                    "execute",
-                    action=action,
+                await self._execute_brew(
+                    batch_id,
+                    action,
                     expected_revision=revision,
                     values=values,
                     confirm_skips=True,
@@ -773,9 +773,9 @@ class BrewWebSocketTest(WebSocketTestCase):
         async def execute(action: str, **values: object) -> dict[str, Any]:
             nonlocal revision
             state = (
-                await command(
-                    "execute",
-                    action=action,
+                await self._execute_brew(
+                    batch_id,
+                    action,
                     expected_revision=revision,
                     values=values,
                     confirm_skips=True,
@@ -1071,9 +1071,9 @@ class BrewWebSocketTest(WebSocketTestCase):
         async def request(
             action: str, *, confirm: bool = False, **values: object
         ) -> dict:
-            return await command(
-                "execute",
-                action=action,
+            return await self._execute_brew(
+                batch_id,
+                action,
                 expected_revision=revision,
                 confirm_skips=confirm,
                 values=values,

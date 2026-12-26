@@ -5,15 +5,25 @@ from copy import deepcopy
 from datetime import timedelta
 from unittest import TestCase
 
-from test_brew_report import (
-    _START,
-    _batch,
-    _batch_with_mash_water_on_heating,
-    _entry,
-    _example,
-    _quantity,
-    _volume,
+from brew_fixtures import (
+    BREW_START as _START,
 )
+from brew_fixtures import (
+    completed_brew_batch as _batch,
+)
+from brew_fixtures import (
+    completed_brew_with_mash_water_on_heating as _batch_with_mash_water_on_heating,
+)
+from brew_fixtures import (
+    journal_entry as _entry,
+)
+from brew_fixtures import (
+    quantity as _quantity,
+)
+from brew_fixtures import (
+    tempered_volume_at as _volume,
+)
+from schema_support import stock_example
 
 from custom_components.brewery.documents.beerjson_export import (
     RecipeExport,
@@ -72,7 +82,7 @@ class BeerJsonExportTest(TestCase):
     def _batch_recipe(self, raw: dict, **profiles: dict) -> RecipeExport:
         return export_batch(
             self.loader.batch_payload(raw),
-            self.loader.recipe_payload(_example("recipe")),
+            self.loader.recipe_payload(stock_example("recipe.json")),
             profiles=profiles or None,
             observed_at=_OBSERVED,
             loader=self.loader,
@@ -81,7 +91,7 @@ class BeerJsonExportTest(TestCase):
     def test_planned_export_uses_effective_recipe_and_resolves_each_vessel(
         self,
     ) -> None:
-        raw = _example("recipe")
+        raw = stock_example("recipe.json")
         raw["target_ions"]["values"] = {"calcium": 80, "sulfate": 100, "bicarbonate": 0}
         recipe = raw["beerjson"]
         recipe["notes"] = "Original note."
@@ -164,7 +174,7 @@ class BeerJsonExportTest(TestCase):
     def test_incomplete_targets_keep_imported_water_without_an_accepted_profile(
         self,
     ) -> None:
-        raw = _example("recipe")
+        raw = stock_example("recipe.json")
         raw["beerjson"]["ingredients"]["water_additions"] = [
             {
                 "name": "Original",
@@ -819,7 +829,7 @@ class BeerJsonExportTest(TestCase):
                 )
 
     def test_export_copy_is_independent_of_source_and_sibling_export(self) -> None:
-        source = self.loader.recipe_payload(_example("recipe"))
+        source = self.loader.recipe_payload(stock_example("recipe.json"))
         first = export_recipe(source, loader=self.loader)
         second = export_recipe(source, loader=self.loader)
         first_size = first.document["beerjson"]["recipes"][0]["batch_size"]
@@ -835,7 +845,7 @@ class BeerJsonExportTest(TestCase):
     def test_export_version_and_ibu_are_present_in_the_serialized_document(
         self,
     ) -> None:
-        raw = _example("recipe")
+        raw = stock_example("recipe.json")
         estimate = {"method": "Tinseth", "value": _quantity(35, "IBUs")}
         raw["beerjson"]["ibu_estimate"] = estimate
         source = self.loader.recipe_payload(raw)
@@ -883,7 +893,7 @@ class BeerJsonExportTest(TestCase):
                 self.assertIn(f"{name}: 2 ml (plan)", output["notes"])
 
     def test_catalog_target_preserves_the_original_water_amount(self) -> None:
-        raw = _example("recipe")
+        raw = stock_example("recipe.json")
         target = {
             "calcium": 80,
             "magnesium": 5,
