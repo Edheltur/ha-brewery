@@ -3603,6 +3603,18 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         active = (await self._batch_command("get", batch_id=batch_id))["result"]
         self.assertEqual(active["diagnostics"], [diagnostics["bjcp"]])
 
+        cancelled = await self._command(
+            "execute",
+            namespace="brews",
+            batch_id=batch_id,
+            action="cancel_brew",
+            expected_revision=state["revision"],
+        )
+        self.assertTrue(cancelled["success"], cancelled)
+        self.assertEqual(cancelled["result"]["state"]["stage"], "cancelled")
+        historical = (await self._batch_command("get", batch_id=batch_id))["result"]
+        self.assertEqual(historical["diagnostics"], [diagnostics["bjcp"]])
+
     async def test_recipe_notes_survive_scale_start_export_and_catalog_reimport(
         self,
     ) -> None:
