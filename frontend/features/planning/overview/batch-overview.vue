@@ -40,9 +40,11 @@ const acceptedRange = computed(() => {
   const format = decimalFormatter(hass.value?.language ?? "en", hass.value?.locale?.number_format);
   const lower = format(Math.round(range.lower_ibu * 10) / 10);
   const upper = format(Math.round(range.upper_ibu * 10) / 10);
+  const [covered, total] = range.coverage.split("/");
   return {
     value: `${lower === upper ? lower : `${lower}–${upper}`} IBU`,
     coverage: range.coverage,
+    partial: covered !== total,
   };
 });
 

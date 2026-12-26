@@ -38,6 +38,7 @@ async function open(page, url, language, dark) {
     await edit.and(card.locator(":focus-within")).waitFor();
     await card.locator("#batch-tab-overview").click();
     await result.waitFor();
+    assert.match(await result.innerText(), ru ? /Неполный охват/ : /Partial coverage/);
     assert.equal(await expandedCalls(), 1);
   }
 
