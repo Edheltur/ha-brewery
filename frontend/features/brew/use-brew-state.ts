@@ -11,7 +11,13 @@ import {
 import { missingBatchRoute } from "./card-navigation-context";
 
 export type BrewMutation = Commands["brewery/brews/execute"]["result"];
-type MutationName = "execute" | "correct_entry" | "delete_entry" | "add_historical";
+type MutationName =
+  | "execute"
+  | "correct_entry"
+  | "delete_entry"
+  | "add_historical"
+  | "apply_hop_refinement"
+  | "reset_hop_refinement";
 export type BrewRequest = {
   [Name in MutationName]: {
     type: `brewery/brews/${Name}`;

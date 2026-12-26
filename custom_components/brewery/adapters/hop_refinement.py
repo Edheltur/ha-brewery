@@ -22,6 +22,7 @@ from ..domain.quantities import Volume
 from .hop_calculation import _chemistry, _forecast, _recipe_portion
 
 if TYPE_CHECKING:
+    from ..domain.efsm.pre_boil_context import PreBoilContext
     from ..domain.storage.sqlite import StoredDocument
     from ..models.generated.batch import Batch, HopCorrection, HopRefinementBasis
     from ..models.generated.brew import StartedBrew
@@ -50,15 +51,10 @@ def refinement_snapshot(
     return HopRefinementSnapshot(document, brew, plan, observed_at)
 
 
-def calculate_refinement(
-    snapshot: HopRefinementSnapshot,
-) -> tuple[HopRefinementResult, HopCorrection | None]:
-    """Run the bounded search once and prepare a server-owned correction."""
-    document, brew, plan = snapshot.document, snapshot.brew, snapshot.plan
+def _context(brew: StartedBrew, plan: HopPlan) -> PreBoilContext:
     beer = brew["recipe"]["beerjson"]
     conditions = plan["basis"]["conditions"]
     boil = beer.get("boil")
-    minutes = duration_seconds(boil["boil_time"]) / 60 if boil else 0
     pre_boil = boil.get("pre_boil_size") if boil else None
     og = beer.get("original_gravity")
     kettle = KettlePlan(
@@ -69,27 +65,11 @@ def calculate_refinement(
         post_boil_sg=gravity_sg(og["value"], og["unit"]) if og else None,
         chiller=conditions.get("chiller_type"),
     )
-    context = build_pre_boil_context(brew, kettle)
-    source = beer["ingredients"].get("hop_additions", [])
-    rows = plan["additions"]
-    portions = tuple(
-        replace(
-            _chemistry(plan["packages"].get(row.get("package_id", ""))).portion(
-                _recipe_portion(beer, source[row["recipe_addition_index"]], minutes)
-            ),
-            grams=row.get("grams"),
-        )
-        for row in rows
-    )
-    selected = tuple(row["in_correction_group"] for row in rows)
-    correction = document.payload.get("hop_correction")
-    previous = correction["grams"] if correction is not None else {}
-    current = tuple(
-        previous.get(str(row["recipe_addition_index"]), row.get("grams"))
-        for row in rows
-    )
-    target = plan["forecast"]["baseline_ibu"]
-    basis = cast(
+    return build_pre_boil_context(brew, kettle)
+
+
+def _basis(context: PreBoilContext) -> HopRefinementBasis:
+    return cast(
         "HopRefinementBasis",
         {
             key: value
@@ -114,6 +94,98 @@ def calculate_refinement(
             if value is not None
         },
     )
+
+
+def project_refinement(
+    batch: Batch, brew: StartedBrew, observed_at: datetime
+) -> dict[str, object] | None:
+    """Resolve the control basis without running the hot profile or search."""
+    try:
+        deadline = require_refinement_window(brew, observed_at)
+    except CommandUnavailable:
+        return None
+    plan = start_plan(batch)
+    if plan is None or "forecast" not in plan:
+        return {
+            "reason": "no_accepted_forecast",
+            **({"deadline": deadline.isoformat()} if deadline is not None else {}),
+        }
+    context = _context(brew, plan)
+    correction = batch.get("hop_correction")
+    previous = correction["grams"] if correction is not None else {}
+    rows = plan["additions"]
+    hops = brew["recipe"]["beerjson"]["ingredients"].get("hop_additions", [])
+    result: dict[str, object] = {
+        "basis": _basis(context),
+        **({"deadline": deadline.isoformat()} if deadline is not None else {}),
+        "target_ibu_42": plan["forecast"]["baseline_ibu"],
+        "rows": [
+            {
+                "index": row["recipe_addition_index"],
+                "name": row["variety"],
+                "timing": hops[row["recipe_addition_index"]]["timing"],
+                "grams": previous.get(
+                    str(row["recipe_addition_index"]), row.get("grams")
+                ),
+            }
+            for row in rows
+        ],
+    }
+    if not any(row["in_correction_group"] for row in rows):
+        result["reason"] = "no_adjustable_hops"
+    elif context.chiller is None:
+        result["reason"] = "missing_chiller"
+    elif context.boil_minutes is None:
+        result["reason"] = "missing_boil_time"
+    elif context.evaporation_l is None:
+        result["reason"] = "missing_evaporation"
+    elif any(
+        estimate.value is None
+        for estimate in (
+            context.post_boil_volume,
+            context.post_boil_density,
+            context.post_boil_ph,
+        )
+    ):
+        result["reason"] = "missing_input"
+    elif not (
+        context.post_boil_volume.source == "balance"
+        or context.post_boil_density.source == "balance"
+        or context.post_boil_ph.source == "sample"
+    ):
+        result["reason"] = "no_control"
+    return result
+
+
+def calculate_refinement(
+    snapshot: HopRefinementSnapshot,
+) -> tuple[HopRefinementResult, HopCorrection | None]:
+    """Run the bounded search once and prepare a server-owned correction."""
+    document, brew, plan = snapshot.document, snapshot.brew, snapshot.plan
+    beer = brew["recipe"]["beerjson"]
+    context = _context(brew, plan)
+    boil = beer.get("boil")
+    minutes = duration_seconds(boil["boil_time"]) / 60 if boil else 0
+    source = beer["ingredients"].get("hop_additions", [])
+    rows = plan["additions"]
+    portions = tuple(
+        replace(
+            _chemistry(plan["packages"].get(row.get("package_id", ""))).portion(
+                _recipe_portion(beer, source[row["recipe_addition_index"]], minutes)
+            ),
+            grams=row.get("grams"),
+        )
+        for row in rows
+    )
+    selected = tuple(row["in_correction_group"] for row in rows)
+    correction = document.payload.get("hop_correction")
+    previous = correction["grams"] if correction is not None else {}
+    current = tuple(
+        previous.get(str(row["recipe_addition_index"]), row.get("grams"))
+        for row in rows
+    )
+    target = plan["forecast"]["baseline_ibu"]
+    basis = _basis(context)
     result = refine_pre_boil_hops(
         context, portions, selected, current, target_ibu_42=target
     )

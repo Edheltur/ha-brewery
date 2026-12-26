@@ -195,14 +195,22 @@ class PreBoilContextTest(TestCase):
         self.assert_extract(context, 31)
 
     def test_latest_attempts_win_even_when_unusable(self):
-        context = self.context(_sample(72, "bad", temperature=21), _sample(), _volume())
-        self.assertEqual(context.density_id, "bad")
-        self.assertIsNone(context.pre_boil_sg)
-        self.assertEqual(context.density_issue, DensityUnavailable.TEMPERATURE)
-        self.assertEqual(context.post_boil_density.value, 1.060)
-        self.assertEqual(
-            context.post_boil_density.issue, DensityUnavailable.TEMPERATURE
-        )
+        for with_ph in (False, True):
+            with self.subTest(with_ph=with_ph):
+                bad = _sample(72, "bad", temperature=21)
+                if with_ph:
+                    bad["ph"] = _ph()["ph"]
+                context = self.context(bad, _sample(), _volume())
+                self.assertEqual(context.density_id, "bad")
+                self.assertIsNone(context.pre_boil_sg)
+                self.assertEqual(context.density_issue, DensityUnavailable.TEMPERATURE)
+                self.assertEqual(context.post_boil_density.value, 1.060)
+                self.assertEqual(
+                    context.post_boil_density.issue, DensityUnavailable.TEMPERATURE
+                )
+                self.assertEqual(
+                    context.post_boil_ph.source, "sample" if with_ph else "default"
+                )
 
         context = self.context(_volume(72, 0, "empty"), _volume(), _sample())
         self.assertEqual(context.volume_id, "empty")

@@ -298,6 +298,41 @@
     "brew": {
       "type": "object",
       "properties": {
+        "hop_refinement": {
+          "type": "object",
+          "properties": {
+            "title": {"$ref": "#/$defs/message"},
+            "volume": {"$ref": "#/$defs/message"},
+            "density": {"$ref": "#/$defs/message"},
+            "ph": {"$ref": "#/$defs/message"},
+            "plan": {"$ref": "#/$defs/message"},
+            "balance": {"$ref": "#/$defs/message"},
+            "sample": {"$ref": "#/$defs/message"},
+            "default": {"$ref": "#/$defs/message"},
+            "hop": {"$ref": "#/$defs/message"},
+            "current": {"$ref": "#/$defs/message"},
+            "proposed": {"$ref": "#/$defs/message"},
+            "target": {"$ref": "#/$defs/message"},
+            "current_forecast": {"$ref": "#/$defs/message"},
+            "saved_forecast": {"$ref": "#/$defs/message"},
+            "proposed_forecast": {"$ref": "#/$defs/message"},
+            "calculate": {"$ref": "#/$defs/message"},
+            "save": {"$ref": "#/$defs/message"},
+            "unknown": {"$ref": "#/$defs/message"},
+            "search": {"$ref": "#/$defs/message"},
+            "apply": {"$ref": "#/$defs/message"},
+            "leave": {"$ref": "#/$defs/message"},
+            "reset": {"$ref": "#/$defs/message"},
+            "stop_waiting": {"$ref": "#/$defs/message"},
+            "abandoned": {"$ref": "#/$defs/message"},
+            "check": {"$ref": "#/$defs/message"},
+            "cooling": {"$ref": "#/$defs/message"},
+            "failed": {"$ref": "#/$defs/message"},
+            "reasons": {"$ref": "#/$defs/message_map", "required": ["no_accepted_forecast", "no_adjustable_hops", "no_control", "missing_chiller", "missing_boil_time", "missing_evaporation", "missing_input", "invalid_volume", "invalid_density", "temperature_outside_correction", "reading_outside_table", "invalid_corrected_density", "invalid_ph", "different_composition", "plan_pre_boil_volume", "missing_plan", "unknown_volume_change", "unknown_extract_change", "outside_balance", "outside_model", "unsupported_addition", "ambiguous_gravity", "unreachable", "unconfirmed", "budget", "hop_calculation_busy", "hop_calculation_stale", "hop_refinement_closed", "revision_conflict", "unauthorized", "failed"]}
+          },
+          "required": ["title", "volume", "density", "ph", "plan", "balance", "sample", "default", "hop", "current", "proposed", "target", "current_forecast", "saved_forecast", "proposed_forecast", "calculate", "save", "unknown", "search", "apply", "leave", "reset", "stop_waiting", "abandoned", "check", "cooling", "failed", "reasons"],
+          "additionalProperties": false
+        },
         "fermentation": {"$ref": "#/$defs/message_map", "required": ["title", "create", "cancel", "created", "device", "name_first", "failed", "no_data", "unlinked", "no_start", "waiting", "active", "ended", "extract", "delta", "days", "hours", "minutes", "next_step", "final_extract", "recover", "continue", "reopen", "awaiting_link", "unknown", "unavailable", "checking", "offline", "status_failed", "working"], "maxProperties": 30},
         "preparation": {"type": "object", "required": ["ready", "weighing", "weighing_milling", "total_grain", "milling_mass", "conditioning", "mash_water", "sparge_water", "brewery_hint", "heating_temperature", "rests", "boil", "from_start", "to_end", "instrument_hint", "common_instruments", "initial_grain", "chiller_installed", "automatic_temperature", "heating_hint", "incomplete_additions", "milling_selected", "additions", "confirm_readiness", "clear_readiness", "manual_step", "manual_duration", "manual_continuous", "manual_timing", "manual_unknown_phase", "manual_operation", "manual_grain", "manual_at_boil_end", "manual_before_boil_end"], "maxProperties": 34, "additionalProperties": {"$ref": "#/$defs/message"}},
         "report": {
@@ -722,7 +757,7 @@
           "additionalProperties": { "$ref": "#/$defs/message" }
         }
       },
-      "required": ["report", "title", "fermentation", "measurement_actions"],
+      "required": ["report", "title", "fermentation", "measurement_actions", "hop_refinement"],
       "minProperties": 11,
       "additionalProperties": false
     },

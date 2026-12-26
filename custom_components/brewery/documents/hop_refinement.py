@@ -101,7 +101,9 @@ def refine_pre_boil_hops(
     )
 
 
-def require_refinement_window(brew: StartedBrew, observed_at: datetime) -> None:
+def require_refinement_window(
+    brew: StartedBrew, observed_at: datetime
+) -> datetime | None:
     """Admit changes only during heating or before the first due boil addition."""
     stage = restore_stage(brew)
     if stage.stage not in {"pre_boil", "boil"} or any(
@@ -112,6 +114,7 @@ def require_refinement_window(brew: StartedBrew, observed_at: datetime) -> None:
     exited = {
         entry["stage"] for entry in brew["journal"] if entry["type"] == "transition"
     }
+    deadline = None
     for row in build_action_time_plan(brew):
         if row.addition is None or row.addition.kind != "hop":
             continue
@@ -120,6 +123,8 @@ def require_refinement_window(brew: StartedBrew, observed_at: datetime) -> None:
         if (
             row.stage == stage.stage
             and (due := row.due_at(stage.entered_at)) is not None
-            and observed_at > due
         ):
-            raise CommandUnavailable("hop_refinement_closed")
+            if observed_at > due:
+                raise CommandUnavailable("hop_refinement_closed")
+            deadline = due if deadline is None else min(deadline, due)
+    return deadline

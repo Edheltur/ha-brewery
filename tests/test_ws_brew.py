@@ -1343,6 +1343,8 @@ class BrewWebSocketTest(WebSocketTestCase):
         for cooling in (
             {"use_prechiller": True},
             {"chiller_type": "plate", "use_prechiller": True},
+            {"chiller_type": "counterflow"},
+            {"chiller_type": "none"},
             {"chiller_type": "immersion", "use_prechiller": False},
         ):
             with self.subTest(cooling=cooling):
@@ -1391,6 +1393,34 @@ class BrewWebSocketTest(WebSocketTestCase):
                     "insert_chiller" in commands["finish_boil"]["skipped_actions"],
                     immersion,
                 )
+
+                for action in ("finish_boil", "prepare_fermenter", "finish_cooling"):
+                    response = await self._execute_brew(
+                        batch_id,
+                        action,
+                        expected_revision=revision,
+                        confirm_skips=True,
+                        values={},
+                    )
+                    self.assertTrue(response["success"], response)
+                    state = response["result"]["state"]
+                    revision = state["revision"]
+                    if action == "finish_boil":
+                        self.assertEqual(
+                            state.get("kettle_cooling", False),
+                            cooling.get("chiller_type") in {"immersion", "none"},
+                        )
+                        cooling_stage = state["journal"][-1]
+                        self.assertEqual(cooling_stage["stage"], "cooling")
+                        self.assertFalse(
+                            any(
+                                item["entry"]["type"] == "measurement"
+                                and not item["entry"].get("automatic")
+                                for item in cooling_stage["entries"]
+                            )
+                        )
+                self.assertEqual(state["stage"], "transfer")
+                self.assertNotIn("kettle_cooling", state)
 
     async def test_saved_legacy_transfer_respects_the_actual_stage(self) -> None:
         for policy in ("warn", "block"):

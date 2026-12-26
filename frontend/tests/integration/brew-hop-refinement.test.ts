@@ -1,0 +1,377 @@
+// @vitest-environment happy-dom
+import { expect, it, vi } from "vitest";
+import type { BrewState, Commands } from "../../websocket/models.jsonschema";
+import { brewFixture } from "../fixtures/active-brew";
+import { installBreweryCardFixture } from "../fixtures/brewery-card";
+import { brewSnapshot } from "../fixtures/brew-snapshots";
+
+installBreweryCardFixture();
+
+const basis = {
+  post_boil_l: 28,
+  volume_source: "plan",
+  post_boil_sg: 1.047,
+  density_source: "plan",
+  post_boil_ph: 5.2,
+  ph_source: "sample",
+};
+const context = {
+  basis,
+  target_ibu_42: 26.1,
+  rows: [
+    {
+      index: 0,
+      name: "East Kent Golding",
+      grams: 31.5,
+      timing: { use: "add_to_boil", time: { value: 60, unit: "min" } },
+    },
+    {
+      index: 1,
+      name: "Saaz",
+      grams: 12.34,
+      timing: { use: "add_to_boil", time: { value: 10, unit: "min" } },
+    },
+    { index: 2, name: "Zero", grams: 0, timing: { use: "add_to_boil" } },
+    { index: 3, name: "Unknown", grams: null, timing: { use: "add_to_boil" } },
+  ],
+} satisfies NonNullable<BrewState["hop_refinement"]>;
+const heating = brewSnapshot({
+  stage: "pre_boil",
+  hop_refinement: context,
+  commands: [
+    {
+      kind: "transition",
+      name: "start_boil",
+      to: "boil",
+      skipped_actions: [],
+      blocking_actions: [],
+    },
+  ],
+});
+const proposal: Commands["brewery/brews/calculate_hop_refinement"]["result"] = {
+  batch_id: heating.batch_id,
+  revision: heating.revision,
+  basis,
+  current: { status: "available", ibu_42: 25.3 },
+  current_grams: [31.5, 12.34, 0, null],
+  target_ibu_42: 26.1,
+  proposal_id: "proposal-one",
+  proposed_grams: [35, 12.34, 0, null],
+  proposed_ibu_42: 26.1,
+};
+const corrected = brewSnapshot({
+  ...heating,
+  revision: 2,
+  hop_refinement: {
+    ...context,
+    rows: [{ ...context.rows[0], grams: 35 }, ...context.rows.slice(1)],
+  },
+  hop_correction: {
+    proposal_id: "proposal-one",
+    grams: { "0": 35 },
+    forecast: { baseline_ibu: 26.1, model_version: "smph-1", input_basis: "pinned" },
+    basis,
+    calculated_at: heating.observed_at,
+  },
+});
+const calculate = "brewery/brews/calculate_hop_refinement";
+const apply = "brewery/brews/apply_hop_refinement";
+const reset = "brewery/brews/reset_hop_refinement";
+
+it("shows pH-only context and discards an offer locally without blocking boil", async () => {
+  const fixture = brewFixture(heating, (request) => {
+    if (request.type === calculate) return proposal;
+    throw new Error(String(request.type));
+  });
+  const commands = () => fixture.callWS.mock.calls.map(([r]) => r.type);
+  await fixture.open();
+  const section = fixture.root.querySelector(".refinement")!;
+  expect(section.textContent).toMatch(/5\.2\s+· from sample/);
+  expect(section.textContent).toContain("31.5");
+  expect(section.textContent).toMatch(/60\s+min before the end of the boil/);
+  expect(commands()).not.toContain(calculate);
+  await fixture.click("Refine hop doses");
+  expect(section.textContent).toContain("25.3");
+  expect([...section.querySelectorAll("tbody td")].map((cell) => cell.textContent)).toEqual([
+    "31.5",
+    "35",
+    "12.34",
+    "12.34",
+    "0",
+    "0",
+    "—",
+    "—",
+  ]);
+  expect(section.textContent).toContain("35");
+  expect(fixture.root.querySelector(".transition ha-button")).not.toHaveProperty("disabled", true);
+  await fixture.click("Keep current doses");
+  expect(fixture.button("Apply")).toBeUndefined();
+  expect(section.textContent).toContain("31.5");
+  expect(commands()).not.toContain(apply);
+  expect(commands()).not.toContain(reset);
+});
+
+it("discards a late proposal after a newer fact and resets accepted doses after losing the last reading", async () => {
+  const delayed = Promise.withResolvers<typeof proposal>();
+  const noControl: BrewState = {
+    ...corrected,
+    hop_refinement: { ...corrected.hop_refinement, reason: "no_control" },
+  };
+  const fixture = brewFixture(heating, (request) => {
+    if (request.type === calculate) return delayed.promise;
+    if (request.type === reset)
+      return {
+        outcome: "applied",
+        state: {
+          ...noControl,
+          revision: 3,
+          hop_correction: undefined,
+          hop_refinement: { ...context, reason: "no_control" },
+        },
+      };
+    throw new Error(String(request.type));
+  });
+  await fixture.open();
+  await fixture.click("Refine hop doses");
+  fixture.push(noControl);
+  delayed.resolve(proposal);
+  await vi.waitFor(() =>
+    expect(fixture.button("Refine hop doses")).toHaveProperty("disabled", true),
+  );
+  expect(fixture.button("Apply")).toBeUndefined();
+  await fixture.click("Restore start-plan doses");
+  await vi.waitFor(() => expect(fixture.button("Restore start-plan doses")).toBeUndefined());
+  expect(fixture.root.querySelector(".refinement")?.textContent).toContain("31.5");
+  expect(fixture.callWS.mock.calls.filter(([r]) => r.type === reset)).toEqual([
+    [{ type: reset, batch_id: heating.batch_id, expected_revision: 2 }],
+  ]);
+  expect(fixture.callWS.mock.calls.filter(([r]) => r.type === calculate)).toHaveLength(1);
+});
+
+it("reconciles an apply with lost acknowledgement from live revision and proposal identity", async () => {
+  const fixture = brewFixture(heating, (request) => {
+    if (request.type === calculate) return proposal;
+    if (request.type === apply) throw new Error("Connection lost");
+    throw new Error(String(request.type));
+  });
+  await fixture.open();
+  await fixture.click("Refine hop doses");
+  await fixture.click("Apply");
+  await vi.waitFor(() => expect(fixture.button("Check saved doses")).toBeDefined());
+  expect(fixture.button("Refine hop doses")).toHaveProperty("disabled", true);
+  fixture.disconnect();
+  await fixture.readyWithoutSnapshot();
+  expect(fixture.button("Refine hop doses")).toHaveProperty("disabled", true);
+  fixture.push(corrected);
+  await vi.waitFor(() => expect(fixture.button("Check saved doses")).toBeUndefined());
+  expect(fixture.root.querySelector(".refinement")?.textContent).toContain("35");
+  expect(fixture.callWS.mock.calls.filter(([r]) => r.type === apply)).toEqual([
+    [
+      {
+        type: apply,
+        batch_id: heating.batch_id,
+        expected_revision: 1,
+        proposal_id: "proposal-one",
+      },
+    ],
+  ]);
+  fixture.push({ ...corrected, revision: 3, stage: "boil", hop_refinement: undefined });
+  await vi.waitFor(() => expect(fixture.root.querySelector(".refinement")).toBeNull());
+});
+
+it.each(["apply", "reset"] as const)(
+  "allows a deliberate new %s after transport failure and a same-revision read",
+  async (kind) => {
+    const initial = kind === "apply" ? heating : corrected;
+    const command = kind === "apply" ? apply : reset;
+    const fixture = brewFixture(initial, (request) => {
+      if (request.type === calculate) return { ...proposal, proposal_id: "new-proposal" };
+      if (request.type === command) throw new Error("Request did not reach server");
+      throw new Error(String(request.type));
+    });
+    const writes = () =>
+      fixture.callWS.mock.calls.flatMap(([r]) => (r.type === command ? [r] : []));
+    const label = kind === "apply" ? "Apply" : "Restore start-plan doses";
+    async function attempt() {
+      if (kind === "apply") await fixture.click("Refine hop doses");
+      await fixture.click(label);
+    }
+    await fixture.open();
+    await attempt();
+    await vi.waitFor(() => expect(fixture.button("Stop waiting")).toBeDefined());
+    expect(writes()).toHaveLength(1);
+    expect(fixture.root.querySelector('[role="status"]')?.textContent).toContain("waiting");
+    fixture.disconnect();
+    await fixture.readyWithoutSnapshot();
+    fixture.push(initial);
+    await vi.waitFor(() => expect(fixture.button("Stop waiting")).toBeUndefined());
+    await fixture.click("Check saved doses");
+    await fixture.click("Stop waiting");
+    expect(fixture.root.querySelector(".refinement")?.textContent).toContain("still unconfirmed");
+    expect(writes()).toHaveLength(1);
+    expect(fixture.root.querySelector(".transition ha-button")).not.toHaveProperty(
+      "disabled",
+      true,
+    );
+    await attempt();
+    expect(writes().map((r) => r.expected_revision)).toEqual([initial.revision, initial.revision]);
+  },
+);
+
+it("ignores an abandoned ACK, then accepts the later authoritative revision during a new search", async () => {
+  const oldWrite = Promise.withResolvers<{ outcome: "applied"; state: BrewState }>();
+  const newSearch = Promise.withResolvers<typeof proposal>();
+  let searches = 0;
+  const fixture = brewFixture(heating, (request) => {
+    if (request.type === calculate) return ++searches === 1 ? proposal : newSearch.promise;
+    if (request.type === apply) return oldWrite.promise;
+    throw new Error(String(request.type));
+  });
+  await fixture.open();
+  await fixture.click("Refine hop doses");
+  const applyButton = fixture.button("Apply")!;
+  applyButton.tabIndex = 0;
+  applyButton.focus();
+  await fixture.click("Apply");
+  const heading = fixture.root.querySelector(".refinement h3");
+  expect(fixture.root.activeElement).toBe(heading);
+  await fixture.click("Check saved doses");
+  await fixture.click("Stop waiting");
+  await fixture.click("Refine hop doses");
+  oldWrite.resolve({ outcome: "applied", state: corrected });
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  expect(fixture.root.querySelector(".refinement")?.textContent).toContain("31.5");
+  expect(fixture.root.querySelector(".refinement")?.textContent).toContain("Finding hop doses");
+  fixture.push(corrected);
+  newSearch.resolve({ ...proposal, proposal_id: "new-proposal" });
+  await vi.waitFor(() =>
+    expect(fixture.root.querySelector(".refinement")?.textContent).toContain("35"),
+  );
+  expect(fixture.button("Apply")).toBeUndefined();
+  expect(fixture.callWS.mock.calls.filter(([r]) => r.type === apply)).toHaveLength(1);
+});
+
+it.each([
+  [
+    "en",
+    "temperature_outside_correction",
+    true,
+    "The sample temperature is outside the correction range",
+    "Refine hop doses",
+  ],
+  [
+    "ru",
+    "reading_outside_table",
+    false,
+    "Показание плотности вне таблицы поправок",
+    "Уточнить навески",
+  ],
+  [
+    "en",
+    "invalid_corrected_density",
+    false,
+    "The corrected density is outside the physical range",
+    "Refine hop doses",
+  ],
+] as const)(
+  "explains %s density issue %s with pH=%s",
+  async (language, issue, ph, reason, label) => {
+    const fixture = brewFixture(
+      {
+        ...heating,
+        hop_refinement: {
+          ...context,
+          reason: ph ? undefined : "no_control",
+          basis: {
+            ...basis,
+            density_issue: issue,
+            post_boil_ph: ph ? 5.2 : 5.25,
+            ph_source: ph ? "sample" : "default",
+          },
+        },
+      },
+      (request) => {
+        throw new Error(String(request.type));
+      },
+      language,
+    );
+    await fixture.open();
+    const panel = fixture.root.querySelector(".refinement")!;
+    expect(panel.textContent).toContain(reason);
+    expect(panel.textContent).toMatch(/1[.,]047/);
+    expect(Boolean((fixture.button(label) as HTMLButtonElement).disabled)).toBe(!ph);
+    expect(fixture.callWS.mock.calls.some(([r]) => r.type === calculate)).toBe(false);
+  },
+);
+
+it.each(["apply", "reset"] as const)(
+  "returns %s focus to the boil heading when a concurrent addition closes refinement",
+  async (kind) => {
+    const initial = { ...(kind === "apply" ? heating : corrected), stage: "boil" };
+    const pending = Promise.withResolvers<{ outcome: "revision_conflict"; state: BrewState }>();
+    const fixture = brewFixture(initial, (request) => {
+      if (request.type === calculate) return proposal;
+      if (request.type === (kind === "apply" ? apply : reset)) return pending.promise;
+      throw new Error(String(request.type));
+    });
+    await fixture.open();
+    if (kind === "apply") await fixture.click("Refine hop doses");
+    const control = fixture.button(kind === "apply" ? "Apply" : "Restore start-plan doses")!;
+    control.tabIndex = 0;
+    control.focus();
+    await fixture.click(control.textContent!.trim());
+    expect(fixture.root.activeElement).toBe(fixture.root.querySelector(".refinement h3"));
+
+    const afterAddition = {
+      ...initial,
+      revision: initial.revision + 1,
+      hop_refinement: undefined,
+    };
+    fixture.push(afterAddition);
+    await vi.waitFor(() => expect(fixture.root.querySelector(".refinement")).toBeNull());
+    const stage = fixture.root.querySelector(".stage h3");
+    expect(fixture.root.activeElement).toBe(stage);
+
+    pending.resolve({ outcome: "revision_conflict", state: afterAddition });
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    expect(fixture.root.activeElement).toBe(stage);
+  },
+);
+
+it.each(["Apply", "Keep current doses", "outside"] as const)(
+  "preserves keyboard position when a new reading invalidates the offer with focus on %s",
+  async (focus) => {
+    const fixture = brewFixture(heating, (request) => {
+      if (request.type === calculate) return proposal;
+      throw new Error(String(request.type));
+    });
+    await fixture.open();
+    await fixture.click("Refine hop doses");
+    const heading = fixture.root.querySelector(".refinement h3");
+    const applyButton = fixture.button("Apply")!;
+    applyButton.tabIndex = 0;
+    applyButton.focus();
+    const outside = document.createElement("button");
+    document.body.append(outside);
+    try {
+      if (focus === "outside") outside.focus();
+      else {
+        const control = fixture.button(focus)!;
+        control.tabIndex = 0;
+        control.focus();
+      }
+      fixture.push({
+        ...heating,
+        revision: heating.revision + 1,
+        hop_refinement: { ...context, basis: { ...basis, post_boil_ph: 5.3 } },
+      });
+      await vi.waitFor(() => expect(fixture.button("Apply")).toBeUndefined());
+      expect(fixture.root.querySelector(".refinement h3")).toBe(heading);
+      if (focus === "outside") expect(document.activeElement).toBe(outside);
+      else expect(fixture.root.activeElement).toBe(heading);
+      expect(fixture.callWS.mock.calls.filter(([r]) => r.type === calculate)).toHaveLength(1);
+    } finally {
+      outside.remove();
+    }
+  },
+);

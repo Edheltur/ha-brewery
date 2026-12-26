@@ -188,6 +188,7 @@ async function recipe(page, url, language, dark) {
 
 module.exports = {
   "report-hops": require("./report-hops.cjs"),
+  "brew-hop-refinement": require("./brew-hop-refinement.cjs"),
   "report-refinement": require("./report-hops.cjs").refinement,
   "report-calendar": require("./report-hops.cjs").calendar,
   ...require("./spacing-scenarios.cjs"),
