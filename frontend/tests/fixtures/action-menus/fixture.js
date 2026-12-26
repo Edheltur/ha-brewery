@@ -283,6 +283,8 @@ const reportHopAdditions = [
   },
 ];
 let reportHopCalculated = params.has("hopCalendar");
+let reportObservedAt = date;
+let holdCalendarRead = false;
 let reportFermenters = [
   { id: "first", name: "Cornelius A", today_ibu: 28.1, in_30_days_ibu: 24.7 },
   { id: "second", name: "Cornelius B", today_ibu: 22.8 },
@@ -324,6 +326,13 @@ window.fixture = {
     connection.dispatchEvent(new Event("disconnected"));
     connection.connected = true;
     connection.dispatchEvent(new Event("ready"));
+  },
+  holdCalendarReport(observedAt, rows) {
+    reportObservedAt = observedAt;
+    reportFermenters = rows;
+    holdCalendarRead = true;
+    delete this.releaseCalendarReport;
+    this.reconnect();
   },
   refreshFermenters(rows) {
     reportFermenters = rows;
@@ -937,9 +946,10 @@ const callWS = async (msg) => {
         potential_kg: null,
         efficiency_pct: null,
       };
-      return {
+      const report = {
         batch_id: hopReport ? msg.batch_id : state.batch_id,
         revision: state.revision,
+        observed_at: reportObservedAt,
         stage: state.stage,
         elapsed_seconds: 0,
         stages: [],
@@ -982,6 +992,13 @@ const callWS = async (msg) => {
           fermenters_estimate: unknownExtract,
         },
       };
+      if (hopReport && msg.batch_id === "batch-1" && holdCalendarRead) {
+        holdCalendarRead = false;
+        return new Promise((resolve) => {
+          window.fixture.releaseCalendarReport = () => resolve(report);
+        });
+      }
+      return report;
     }
     case "brewery/batches/preview_grain":
       if (technologyInline)

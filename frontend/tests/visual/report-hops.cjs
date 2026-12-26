@@ -91,18 +91,56 @@ async function behavior(page, state) {
     [{ type: "brewery/brews/calculate_factual_ibu", batch_id: "batch-1", expected_revision: 5 }],
   );
   await page.evaluate(() =>
-    fixture.refreshFermenters([{ id: "first", name: "Cornelius A", today_ibu: 22.8 }]),
+    fixture.refreshFermenters([
+      { id: "first", name: "Cornelius A", today_ibu: 22.8, in_30_days_ibu: 21.3 },
+    ]),
   );
   await forecasts.nth(1).waitFor({ state: "detached" });
-  assert.equal(await forecasts.first().locator("dd").count(), 1);
-  assert.match(await forecasts.first().locator("dd").innerText(), /22[,.]8/);
+  assert.equal(await forecasts.first().locator("dd").count(), 2);
+  assert.match(await forecasts.first().locator("dd").first().innerText(), /22[,.]8/);
   await details.click();
   assert.equal(
     await section.locator("ha-expansion-panel").evaluate((node) => node.expanded),
     false,
   );
   await details.click();
-  assert.match(await forecasts.first().locator("dd").innerText(), /22[,.]8/);
+  assert.match(await forecasts.first().locator("dd").first().innerText(), /22[,.]8/);
+  const traceStart = await page.evaluate(() => calls.length);
+  const observation = section.locator("time");
+  const originalObservation = await observation.getAttribute("datetime");
+  assert.equal(originalObservation, "2026-10-25T02:00:00Z");
+  const oldLabel = await observation.innerText();
+  const observationLabel = await page.evaluate(() =>
+    fixture.message("brew.report.hops.at_observation"),
+  );
+  await page.clock.setFixedTime(new Date("2026-10-26T02:05:00Z"));
+  await page.evaluate(() =>
+    fixture.holdCalendarReport("2026-10-26T02:00:00Z", [
+      { id: "first", name: "Cornelius A", today_ibu: 21.3 },
+    ]),
+  );
+  await page.waitForFunction(() => typeof fixture.releaseCalendarReport === "function");
+  assert.equal(await observation.getAttribute("datetime"), originalObservation);
+  assert.equal(await observation.innerText(), oldLabel);
+  assert.equal(await forecasts.first().locator("dt").first().innerText(), observationLabel);
+  assert.match(await forecasts.first().locator("dd").first().innerText(), /22[,.]8/);
+  assert.equal(await forecasts.first().locator("dd").count(), 2);
+  assert.equal(await section.locator("ha-expansion-panel").evaluate((node) => node.expanded), true);
+
+  await page.evaluate(() => fixture.releaseCalendarReport());
+  await section.locator('time[datetime="2026-10-26T02:00:00Z"]').waitFor();
+  assert.notEqual(await observation.innerText(), oldLabel);
+  assert.match(await forecasts.first().locator("dd").innerText(), /21[,.]3/);
+  assert.match(await forecasts.first().locator("dt").innerText(), /105/);
+  assert.equal(await section.locator("ha-expansion-panel").evaluate((node) => node.expanded), true);
+
+  await page.clock.setFixedTime(new Date("2026-10-27T02:05:00Z"));
+  await page.evaluate(() =>
+    fixture.holdCalendarReport("2026-10-27T02:00:00Z", [
+      { id: "late", name: "Late fermenter", today_ibu: 19 },
+    ]),
+  );
+  await page.waitForFunction(() => typeof fixture.releaseCalendarReport === "function");
   await state.card.locator(".navigation ha-button").first().click();
   await state.card.locator(".navigation ha-button").first().click();
   await state.card.locator(".batches ha-list-item-button").nth(1).click();
@@ -116,6 +154,31 @@ async function behavior(page, state) {
   await forecasts.getByText("Other fermenter", { exact: true }).waitFor();
   assert.deepEqual(await forecasts.locator("strong").allTextContents(), ["Other fermenter"]);
   assert.equal(await forecasts.locator("dd").count(), 0);
+  await page.evaluate(async () => {
+    fixture.releaseCalendarReport();
+    await new Promise(requestAnimationFrame);
+  });
+  assert.deepEqual(await forecasts.locator("strong").allTextContents(), ["Other fermenter"]);
+  assert.deepEqual(
+    await page.evaluate(
+      (from) =>
+        [...new Set(calls.slice(from).map(({ type }) => type))].filter(
+          (type) =>
+            ![
+              "brewery/batches/list",
+              "brewery/batches/get",
+              "brewery/brews/get",
+              "brewery/brews/report",
+              "brewery/recipes/list",
+              "brewery/recipes/get",
+              "brewery/recipes/water",
+              "brewery/brews/subscribe",
+            ].includes(type),
+        ),
+      traceStart,
+    ),
+    [],
+  );
 }
 
 module.exports = {

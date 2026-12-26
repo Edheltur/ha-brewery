@@ -38,6 +38,19 @@ const issueLabel = (code: string) =>
 const display = computed(() =>
   journalDisplay(i18n.value, formatting.value, props.snapshot.state.time_zone),
 );
+const observation = computed(() =>
+  new Intl.DateTimeFormat(language.value, {
+    timeZone: props.snapshot.state.time_zone,
+    dateStyle: "medium",
+    timeStyle: "short",
+    hour12:
+      formatting.value.timeFormat === "12"
+        ? true
+        : formatting.value.timeFormat === "24"
+          ? false
+          : undefined,
+  }).format(new Date(props.snapshot.report.observed_at)),
+);
 const projection = computed(() => props.snapshot.report.factual_ibu);
 const actual = computed(() => projection.value?.actual);
 const accepted = computed(() => projection.value?.accepted);
@@ -238,6 +251,10 @@ function calculate() {
       </dl>
       <template v-if="projection?.fermenters?.length">
         <h4>{{ t("fermenter_forecast") }}</h4>
+        <p class="hint">
+          {{ t("observed_at") }}
+          <time :datetime="snapshot.report.observed_at">{{ observation }}</time>
+        </p>
         <p class="hint">{{ t("storage_assumption") }}</p>
         <div
           v-for="(fermenter, index) in projection.fermenters"
@@ -248,7 +265,7 @@ function calculate() {
           <p v-if="fermenter.today_ibu === undefined" class="hint">{{ t("age_unavailable") }}</p>
           <dl v-else>
             <template v-if="fermenter.in_30_days_ibu !== undefined">
-              <dt>{{ t("today") }}</dt>
+              <dt>{{ t("at_observation") }}</dt>
               <dd>{{ ibu(fermenter.today_ibu) }}</dd>
               <dt>{{ t("in_30_days") }}</dt>
               <dd>{{ ibu(fermenter.in_30_days_ibu) }}</dd>

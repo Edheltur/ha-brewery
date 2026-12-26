@@ -1,11 +1,13 @@
 """Factual IBU archive, explicit calculation and revision isolation."""
 
+import json
 from copy import deepcopy
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
+from uuid import UUID
 
 from brew_fixtures import (
     BREW_START,
@@ -14,6 +16,7 @@ from brew_fixtures import (
     tempered_volume_at,
 )
 
+from custom_components.brewery.adapters.brew_report import report_result
 from custom_components.brewery.documents.brew_journal import BrewJournal
 from custom_components.brewery.documents.catalog_projection import batch_summary
 from custom_components.brewery.documents.factual_ibu import (
@@ -29,11 +32,11 @@ from custom_components.brewery.documents.schema_loader import DocumentLoader
 from custom_components.brewery.domain.calculations._smph_model import BudgetExhausted
 from custom_components.brewery.domain.calculations.smph_forecast import (
     ForecastUnavailable,
-    smph_1_ibu_at_age,
 )
 from custom_components.brewery.domain.efsm import CommandUnavailable
 from custom_components.brewery.domain.storage.sqlite import (
     RevisionConflictError,
+    StoredDocument,
     open_document_store,
 )
 
@@ -112,64 +115,89 @@ class FactualIbuTest(TestCase):
     def test_calendar_forecasts_use_each_pitch_and_only_compatible_archived_coefficients(
         self,
     ):
+        transfer, second = self._prepare_calendar_batch()
         self._insert()
-        batch = self.journal.calculate_factual_ibu(
-            self.batch_id, expected_revision=1
-        ).payload
-        actual = batch["factual_ibu"]
-        actual.update(age_a=28, age_b=4, ibu_42=smph_1_ibu_at_age(28, 4, 42))
-        brew = batch["brew"]
-        transfer = next(
-            entry for entry in brew["journal"] if entry["type"] == "transfer"
-        )
-        transfer["yeast_occurred_at"] = (self.now - timedelta(days=42)).isoformat()
-        brew["journal"].extend(
-            [
-                {
-                    **transfer,
-                    "id": "second",
-                    "name": "Second",
-                    "yeast_occurred_at": (self.now - timedelta(days=105)).isoformat(),
-                },
-                {
-                    **transfer,
-                    "id": "future",
-                    "yeast_occurred_at": (self.now + timedelta(seconds=1)).isoformat(),
-                },
-                {"id": "legacy", "type": "transfer", "stage": "transfer"},
-            ]
-        )
+        stored = self.journal.read(self.batch_id)
+        pitched_at = datetime.fromisoformat(transfer["yeast_occurred_at"])
+        # 17:36 at UTC+05 is the same instant as 12:36 UTC.
+        offset_pitch = pitched_at.astimezone(timezone(timedelta(hours=5)))
+        batch = deepcopy(stored.payload)
+        for entry in batch["brew"]["journal"]:
+            if entry["id"] == transfer["id"]:
+                entry["yeast_occurred_at"] = offset_pitch.isoformat()
+        stored = StoredDocument(batch, stored.revision)
 
-        def read(at):
-            return project_factual_ibu(batch, brew, "completed", observed_at=at)
+        def read(at, current=stored):
+            return report_result(current, at)["factual_ibu"]
 
         with patch(_KINETICS) as kinetics, patch(_MODEL_VERSION, "next"):
-            projection = read(self.now)
-            first, second, future, legacy = projection["fermenters"]
-            self.assertEqual(first["today_ibu"], actual["ibu_42"])
+            [first, other] = read(pitched_at + timedelta(days=42))["fermenters"]
+            self.assertEqual(first["today_ibu"], batch["factual_ibu"]["ibu_42"])
             self.assertLess(first["in_30_days_ibu"], first["today_ibu"])
-            self.assertEqual(
-                second,
-                {
-                    "id": "second",
-                    "name": "Second",
-                    "today_ibu": smph_1_ibu_at_age(28, 4, 105),
-                },
+            self.assertGreater(other["today_ibu"], first["today_ibu"])
+            observed_at = pitched_at + timedelta(days=42)
+            future_batch = deepcopy(batch)
+            future_pitch = next(
+                entry
+                for entry in future_batch["brew"]["journal"]
+                if entry["id"] == second["id"]
             )
-            self.assertEqual(future, {"id": "future"})
-            self.assertEqual(legacy, {"id": "legacy"})
-            self.assertEqual(
-                read(self.now + timedelta(days=10))["fermenters"][1], second
+            future_pitch["yeast_occurred_at"] = (
+                (observed_at + timedelta(seconds=1))
+                .astimezone(timezone(timedelta(hours=-5)))
+                .isoformat()
             )
-            actual["status"] = "partial"
-            partial = read(self.now)
-            self.assertEqual(partial["actual"]["status"], "partial")
-            self.assertEqual(partial["fermenters"][0], first)
-            actual["model_version"] = "unknown"
-            self.assertEqual(read(self.now)["fermenters"][0], {"id": transfer["id"]})
+            future = read(observed_at, StoredDocument(future_batch, stored.revision))
+            self.assertEqual(
+                future["fermenters"][1], {"id": second["id"], "name": second["name"]}
+            )
+            # One second before the absolute threshold still has two calendar points.
+            plateau = pitched_at + timedelta(days=105)
+            self.assertIn(
+                "in_30_days_ibu",
+                read(plateau - timedelta(seconds=1))["fermenters"][0],
+            )
+            at_limit = {
+                "id": transfer["id"],
+                "name": transfer["name"],
+                "today_ibu": 8.365702949206401,
+            }
+            self.assertEqual(read(plateau)["fermenters"][0], at_limit)
+            self.assertEqual(
+                read(plateau + timedelta(days=10))["fermenters"][0], at_limit
+            )
+
+            partial_batch = deepcopy(batch)
+            partial_batch["factual_ibu"]["status"] = "partial"
+            unknown = next(
+                entry
+                for entry in partial_batch["brew"]["journal"]
+                if entry["id"] == second["id"]
+            )
+            unknown["yeast_index"] = None
+            del unknown["yeast_occurred_at"]
+            partial = StoredDocument(partial_batch, stored.revision)
+            projected = read(observed_at, partial)
+            self.assertEqual(projected["actual"]["status"], "partial")
+            self.assertEqual(
+                projected["fermenters"],
+                [first, {"id": second["id"], "name": second["name"]}],
+            )
+            partial_batch["factual_ibu"]["model_version"] = "unknown"
+            unknown_version = read(observed_at, partial)
+            self.assertEqual(unknown_version["actual"]["ibu_42"], first["today_ibu"])
+            self.assertEqual(
+                unknown_version["fermenters"][0],
+                {"id": transfer["id"], "name": transfer["name"]},
+            )
             kinetics.assert_not_called()
 
-    def test_correcting_only_pitch_time_keeps_the_archived_calculation(self):
+    def _prepare_calendar_batch(self):
+        with patch(
+            "custom_components.brewery.documents.hop_packages.uuid4",
+            return_value=UUID("3cfa9c09-e396-46cc-8b5f-62f64203926a"),
+        ):
+            self._pin_saaz()
         brew = self.batch["brew"]
         stage = next(
             stage for stage in brew["process"]["stages"] if stage["name"] == "transfer"
@@ -191,42 +219,82 @@ class FactualIbuTest(TestCase):
             yeast_index=0,
             yeast_occurred_at=transfer["occurred_at"],
         )
-        self._insert()
-        original = self.journal.calculate_factual_ibu(
-            self.batch_id, expected_revision=1
+        second_pitch = (BREW_START + timedelta(minutes=158)).isoformat()
+        second = {
+            **transfer,
+            "id": "second",
+            "name": "Second",
+            "measured_volume": {"unit": "l", "value": 2},
+            "occurred_at": second_pitch,
+            "yeast_occurred_at": second_pitch,
+        }
+        brew["journal"].insert(-1, second)
+        # Captured via BrewJournal.calculate_factual_ibu on master 4f9452a28ab17a40113052d2314fc4d8e08096e6.
+        self.batch["factual_ibu"] = json.loads(
+            (
+                Path(__file__).parent / "fixtures" / "factual-ibu-smph-1-archive.json"
+            ).read_text(encoding="utf-8")
         )
-        pitched_at = (BREW_START + timedelta(minutes=157)).isoformat()
-        with patch(_MODEL_VERSION, "next"), patch(_KINETICS) as kinetics:
+        return transfer, second
+
+    def test_correcting_only_pitch_time_keeps_the_archived_calculation(self):
+        transfer, second = self._prepare_calendar_batch()
+        self._insert()
+        original = self.journal.read(self.batch_id)
+        original_pitch = datetime.fromisoformat(transfer["yeast_occurred_at"])
+        observed_at = original_pitch + timedelta(days=42)
+        corrected_pitch = (
+            (original_pitch + timedelta(minutes=1))
+            .astimezone(timezone(timedelta(hours=5)))
+            .isoformat()
+        )
+
+        with (
+            patch(_MODEL_VERSION, "next"),
+            patch(_CALCULATE) as calculate,
+            patch(_HOT_PROFILE) as profile,
+            patch(_KINETICS) as kinetics,
+            patch(_FORECAST) as forecast,
+        ):
+            before = report_result(original, observed_at)
             corrected = self.journal.correct_entry(
                 self.batch_id,
                 transfer["id"],
-                {"yeast_occurred_at": pitched_at},
-                expected_revision=2,
-                observed_at=self.now,
+                {"yeast_occurred_at": corrected_pitch},
+                expected_revision=original.revision,
+                observed_at=observed_at,
             )
-            after = project_factual_ibu(
-                corrected.payload,
-                corrected.payload["brew"],
-                "completed",
-                observed_at=self.now,
-            )
-            kinetics.assert_not_called()
-        self.assertEqual(corrected.revision, 3)
-        self.assertEqual(
-            corrected.payload["factual_ibu"], original.payload["factual_ibu"]
+            after = report_result(corrected, observed_at)
+            for smph in (calculate, profile, kinetics, forecast):
+                smph.assert_not_called()
+
+        archived = self.batch["factual_ibu"]
+        pinned = original.payload["hop_plan"]
+        self.assertGreater(archived["age_a"], 0)
+        self.assertTrue(pinned["packages"])
+        self.assertEqual(self.journal.read(self.batch_id), corrected)
+        self.assertEqual(corrected.revision, original.revision + 1)
+        expected = deepcopy(original.payload)
+        entry = next(
+            item for item in expected["brew"]["journal"] if item["id"] == transfer["id"]
         )
-        self.assertEqual(
-            corrected.payload.get("hop_plan"), original.payload.get("hop_plan")
-        )
-        corrected_transfer = next(
-            entry
-            for entry in corrected.payload["brew"]["journal"]
-            if entry["id"] == transfer["id"]
-        )
-        self.assertEqual(
-            corrected_transfer, {**transfer, "yeast_occurred_at": pitched_at}
-        )
-        self.assertIsNotNone(after["fermenters"][0].get("today_ibu"))
+        entry["yeast_occurred_at"] = corrected_pitch
+        self.assertEqual(corrected.payload, expected)
+        self.assertEqual(before["observed_at"], observed_at.isoformat())
+        self.assertEqual(after["observed_at"], before["observed_at"])
+        old, new = before["factual_ibu"], after["factual_ibu"]
+        self.assertEqual(old["actual"], archived)
+        self.assertEqual(new["actual"], archived)
+        self.assertEqual(old["accepted"], pinned["forecast"])
+        self.assertEqual(new["accepted"], pinned["forecast"])
+        first, control = old["fermenters"]
+        updated, unchanged = new["fermenters"]
+        self.assertEqual(first["today_ibu"], archived["ibu_42"])
+        self.assertEqual(updated["id"], transfer["id"])
+        self.assertGreater(updated["today_ibu"], first["today_ibu"])
+        self.assertGreater(updated["in_30_days_ibu"], first["in_30_days_ibu"])
+        self.assertEqual(control["id"], second["id"])
+        self.assertEqual(unchanged, control)
 
     def test_budget_retry_and_late_result(self):
         self._insert()
@@ -476,9 +544,7 @@ class FactualIbuTest(TestCase):
         self.assertEqual(stored.revision, 1)
         self.assertNotIn("factual_ibu", stored.payload)
 
-    def test_pinned_contribution_and_historical_plan_stay_separate_across_versions(
-        self,
-    ):
+    def _pin_saaz(self):
         brew = self.batch["brew"]
         recipe = brew["recipe"]
         recipe["beerjson"]["ingredients"]["hop_additions"] = [
@@ -546,6 +612,13 @@ class FactualIbuTest(TestCase):
                 "forecast": original,
             },
         )
+        return original
+
+    def test_pinned_contribution_and_historical_plan_stay_separate_across_versions(
+        self,
+    ):
+        original = self._pin_saaz()
+        recipe = self.batch["brew"]["recipe"]
         without_forecast = deepcopy(self.batch)
         del without_forecast["hop_plan"]["forecast"]
         without_forecast["hop_plan"]["unavailable_reason"] = "manual_plan"
