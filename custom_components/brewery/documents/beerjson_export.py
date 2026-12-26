@@ -12,6 +12,7 @@ from ..domain.efsm.addition_timing import is_cooling_addition
 from ..domain.efsm.brew_report import calculate_brew_report
 from ..domain.efsm.journal import restore_stage
 from ..domain.quantities import is_mass
+from .actual_smph_context import Issue
 from .export_water import ingredient_key, is_preparation_salt, project_water
 from .factual_ibu import factual_input_basis
 from .hop_projection import effective_hops, effective_plan, same_variety
@@ -190,13 +191,24 @@ def _apply_ibu(
                             f"declared AA {hop['aa_pct']:g}%, estimated remaining AA "
                             f"{hop['remaining_aa_pct']:g}%."
                         )
-                    _note_plan_aging(plan, notes)
+                    _note_plan_aging(
+                        plan,
+                        notes,
+                        contribution_indices={
+                            hop["index"] for hop in stored["contributions"]
+                        },
+                    )
                     return
                 reason = stored.get("reason", stored["status"])
                 if stored["status"] == "complete":
                     reason = "invalid saved IBU"
                 if issues := stored.get("issues"):
                     reason += f" ({', '.join(issues)})"
+                    if Issue.HOP_USE in issues:
+                        notes.append(
+                            "SMPH covers supported boil additions. Hop additions during "
+                            "cooling and other unsupported uses are outside the model."
+                        )
     elif plan is not None:
         forecast = plan.get("forecast")
         if forecast is not None and _exportable_ibu(value := forecast["baseline_ibu"]):
@@ -232,19 +244,30 @@ def _set_smph_ibu(recipe: RecipeType, value: float, notes: list[str]) -> None:
         "value": {"value": value, "unit": "IBUs"},
     }
     notes.append(
-        "Baseline model estimate of bitterness. Hop aging depends on the pinned storage assumptions."
+        "Baseline model estimate at 42 days after yeast pitching, assuming "
+        "room-temperature beer storage. Hop aging depends on the pinned package "
+        "storage assumptions."
     )
 
 
-def _note_plan_aging(plan: HopPlan | None, notes: list[str]) -> None:
+def _note_plan_aging(
+    plan: HopPlan | None,
+    notes: list[str],
+    *,
+    contribution_indices: set[int] | None = None,
+) -> None:
     if plan is None:
         return
+    context = "Planned hop" if contribution_indices is None else "Modeled hop"
     for item in plan["additions"]:
+        index = item["recipe_addition_index"]
+        if contribution_indices is not None and index not in contribution_indices:
+            continue
         if (package_id := item.get("package_id")) is None:
             continue
         package = plan["packages"][package_id]
         label = (
-            f"Hop #{item['recipe_addition_index'] + 1} {item['variety']}, pinned "
+            f"{context} #{index + 1} {item['variety']}, pinned "
             f"package {package_id}, aging {package['aging_version']} "
             f"as of {package['evaluated_on']}"
         )
@@ -254,6 +277,10 @@ def _note_plan_aging(plan: HopPlan | None, notes: list[str]) -> None:
             notes.append(
                 f"{label}: AA retention factor {aging['factor']:g}, "
                 f"date basis {aging['start_source']}."
+            )
+        if "form" not in package["passport"]["facts"]:
+            notes.append(
+                f"{context} #{index + 1}: package form unknown. SMPH assumes pellets."
             )
 
 
