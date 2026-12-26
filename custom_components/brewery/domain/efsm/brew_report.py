@@ -22,7 +22,7 @@ from .addition_timing import (
     is_cooling_addition,
     supports_fermentable_additions,
 )
-from .extract_yield import extract_potential_kg
+from .extract_yield import extract_potential_kg, wort_extract_kg
 from .journal import current_end_volume
 from .journal_corrections import stage_intervals
 from .report_availability import report_issues
@@ -113,7 +113,7 @@ def _measurement_mass(volume: float | None, density: Density | None) -> float | 
         return 0.0
     if volume is None or density is None:
         return None
-    return volume * density.sg * WATER_DENSITY_AT_20_C * density.plato / 100
+    return wort_extract_kg(volume, density.sg, density.plato)
 
 
 def _liters(volume: TemperedVolume | None) -> float | None:
