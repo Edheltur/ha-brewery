@@ -20,6 +20,7 @@ CATALOG_SCHEMAS = {
     "salts.json": "salts.json",
     "instruments.json": "instruments.json",
     "process.json": "process.json",
+    "hops.json": "hops.json",
 }
 
 

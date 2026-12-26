@@ -77,3 +77,18 @@ of the project license.
 | `edinburgh.webp` | [Edinburgh Castle from Prince's Street](https://commons.wikimedia.org/wiki/File:Edinburgh_Castle_from_Prince%27s_Street.jpg) | Jdforrester (James D. Forrester) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | — |
 | `dortmund_historic.webp` | [Old Port Authority, Dortmund](https://commons.wikimedia.org/wiki/File:Dortmund_-_Altes_Hafenamt_-_Flickr_-_Rutger_van_der_Maar.jpg) | Rutger van der Maar | [CC BY 2.0](https://creativecommons.org/licenses/by/2.0/) | — |
 | `vienna.webp` | [Karlskirche, Vienna](https://commons.wikimedia.org/wiki/File:Karlskirche_Wien_September_2016.jpg) | Felix König | [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) | [Vienna](https://en.wikipedia.org/wiki/Vienna) |
+
+## Hop variety catalog
+
+`data/hops.json` contains adapted data from **Listehoublon.fr / HOPSTOCK**,
+licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+The [official JSON resource](https://www.data.gouv.fr/api/1/datasets/r/74e8a983-b002-4072-8549-e94bb695bf1f)
+is published by [Listehoublon.fr](https://listehoublon.fr/). The bundled export
+was produced on 2026-12-26T04:10:00+00:00. Its content was last updated on
+2026-11-19T12:30:00Z.
+
+The adaptation selects and sorts fields, classifies acid measurements, and
+converts explicit alpha-acid retention to loss. Codes and selected aliases
+were checked against IHGC 2026 for identity. Source warnings and storage
+descriptions are retained. The catalog records the exact input hashes and URLs.

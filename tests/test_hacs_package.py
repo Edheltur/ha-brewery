@@ -49,6 +49,15 @@ class HacsPackageTest(TestCase):
         )
         locale = "custom_components/brewery/data/locales/en.json"
         self._write(root / locale, "{}")
+        attribution = {
+            "attribution": "Listehoublon.fr / HOPSTOCK",
+            "resource_url": "https://example.test/hops.json",
+            "license": "CC BY 4.0",
+            "license_url": "https://creativecommons.org/licenses/by/4.0/",
+            "produced_at": "2026-12-26T04:10:00+00:00",
+        }
+        self._write(component / "data/hops.json", json.dumps({"source": attribution}))
+        self._write(component / "THIRD_PARTY.md", "\n".join(attribution.values()))
 
         manifest = {
             "frontend/brewery-card.ts": {
@@ -108,4 +117,15 @@ class HacsPackageTest(TestCase):
                     target.writestr(name, source.read(name))
 
         with self.assertRaisesRegex(SystemExit, r"missing: frontend/shared\.js"):
+            check_package.check_package(broken)
+
+    def test_rejects_packaged_notice_without_catalog_attribution(self) -> None:
+        build.main()
+        broken = self.archive.with_name("missing-attribution.zip")
+        with ZipFile(self.archive) as source, ZipFile(broken, "w") as target:
+            for name in source.namelist():
+                content = b"" if name == "THIRD_PARTY.md" else source.read(name)
+                target.writestr(name, content)
+
+        with self.assertRaisesRegex(SystemExit, "attribution missing"):
             check_package.check_package(broken)
