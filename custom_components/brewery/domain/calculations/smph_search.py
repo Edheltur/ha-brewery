@@ -455,11 +455,11 @@ def find_closest_hop_scale(
     target: float,
     anchor: float,
     upper: float,
-    budget: int,
+    budget: int | WorkBudget,
     anchor_bounds: Interval | None = None,
     expand: bool = False,
     cells_per_minute: int = 32,
-    cell_budget: int = 100_000,
+    cell_budget: int | WorkBudget = 100_000,
     refine_cells_per_minute: tuple[int, ...] = (),
     post_boil_ph: float | None = None,
     pre_boil_ph: float | None = None,
@@ -489,8 +489,8 @@ def find_closest_hop_scale(
         return SearchUnavailable.MISSING_INPUT
     if not profile.spans:
         return SearchUnavailable.OUTSIDE_MODEL
-    cells = WorkBudget(cell_budget)
-    evaluations = WorkBudget(budget)
+    cells = WorkBudget(cell_budget) if isinstance(cell_budget, int) else cell_budget
+    evaluations = WorkBudget(budget) if isinstance(budget, int) else budget
     if evaluations.remaining == 0:
         return SearchUnavailable.BUDGET
     domain = NominalDomain(

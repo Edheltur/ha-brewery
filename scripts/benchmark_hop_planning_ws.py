@@ -31,8 +31,8 @@ async def _request(
     return (perf_counter() - start) * 1000, result
 
 
-async def _measure(url: str, cases: list[dict], repeats: int) -> None:
-    token = os.environ["BREW_BENCH_HA_TOKEN"]
+async def measure(url: str, cases: list[dict], repeats: int, token: str) -> None:
+    """Measure live request latency and ping responsiveness on another connection."""
     async with (
         ClientSession() as session,
         session.ws_connect(url) as socket,
@@ -41,6 +41,7 @@ async def _measure(url: str, cases: list[dict], repeats: int) -> None:
         await _authenticate(socket, token)
         await _authenticate(probe, token)
         msg_id = 1
+        probe_id = 1
         for case in cases:
             for operation in ("preview", "search"):
                 samples = []
@@ -51,17 +52,30 @@ async def _measure(url: str, cases: list[dict], repeats: int) -> None:
                         request = tasks.create_task(
                             _request(socket, msg_id, case[operation])
                         )
-                        await asyncio.sleep(0.02)
-                        if not request.done():
-                            ping, _ = await _request(probe, msg_id, {"type": "ping"})
+                        while not request.done():
+                            await asyncio.wait((request,), timeout=0.02)
+                            if request.done():
+                                break
+                            ping, pong = await _request(
+                                probe, probe_id, {"type": "ping"}
+                            )
+                            if pong.get("type") != "pong":
+                                raise RuntimeError("Expected Home Assistant pong")
                             probes.append(ping)
+                            probe_id += 1
                         elapsed, response = await request
                     samples.append(elapsed)
-                    outcomes.append(
-                        "ok"
-                        if response.get("success")
-                        else response.get("error", {}).get("code")
-                    )
+                    if response.get("success"):
+                        payload = response["result"]
+                        outcomes.append(
+                            {
+                                field: payload[field]["status"]
+                                for field in ("current", "target", "label", "aged")
+                                if field in payload
+                            }
+                        )
+                    else:
+                        outcomes.append(response.get("error", {}).get("code"))
                     msg_id += 1
                 print(
                     json.dumps(
@@ -91,7 +105,12 @@ def main() -> None:
     if options.repeats < 1:
         parser.error("repeats must be positive")
     asyncio.run(
-        _measure(options.url, json.loads(options.fixture.read_text()), options.repeats)
+        measure(
+            options.url,
+            json.loads(options.fixture.read_text()),
+            options.repeats,
+            os.environ["BREW_BENCH_HA_TOKEN"],
+        )
     )
 
 

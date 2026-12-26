@@ -18,6 +18,7 @@ from .smph_forecast import (
 from .smph_search import Root, SearchUnavailable, find_closest_hop_scale
 
 if TYPE_CHECKING:
+    from ._smph_model import WorkBudget
     from .hop_aging import AgingEstimate
     from .hot_wort_profile import HotProfile
     from .smph_forecast import Flocculation, HopForm
@@ -303,7 +304,8 @@ class _Comparison:
     actual: tuple[HopPortion, ...]
     dosing: _Dosing
     target: float
-    budget: int
+    budget: int | WorkBudget
+    cell_budget: int | WorkBudget
 
     def column(
         self, rows: tuple[HopPortion, ...], anchor: _Scale, fallback: Dose
@@ -333,6 +335,7 @@ class _Comparison:
             anchor_bounds=anchor.bracket,
             upper=upper,
             budget=self.budget,
+            cell_budget=self.cell_budget,
             refine_cells_per_minute=self.context.refine_cells_per_minute,
             flocculation=self.context.flocculation,
             volume_changes_l=self.context.volume_changes_l,
@@ -377,7 +380,8 @@ def recommend_hop_doses(
     recipe: tuple[HopPortion, ...],
     packages: tuple[PackageChemistry, ...],
     *,
-    budget: int,
+    budget: int | WorkBudget,
+    cell_budget: int | WorkBudget = 100_000,
     author_ibu: float | None = None,
     selected: tuple[bool, ...] | None = None,
 ) -> Recommendation:
@@ -407,6 +411,7 @@ def recommend_hop_doses(
         _Dosing(recipe, selection, limit, limit / weight),
         target.ibu_42,
         budget,
+        cell_budget,
     )
     label_rows = _package_rows(recipe, packages, as_labeled=True)
     recipe_anchor = _Scale.point(Fraction(1))

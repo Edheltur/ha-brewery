@@ -171,6 +171,7 @@ class HopPlanDraft(NamedTuple):
     plan: HopPlan
     recipe_revision: int | None = None
     package_revisions: Mapping[str, int] | None = None
+    original_recipe: Recipe | None = None
 
 
 class ScalingPreview(NamedTuple):
@@ -556,6 +557,7 @@ class BatchPlanning:
                 validated,
                 expected_recipe_revision,
                 checked_revisions,
+                recipe,
             )
 
     @staticmethod
@@ -598,16 +600,25 @@ class BatchPlanning:
             validated = self._loader.batch_payload(batch)["hop_plan"]
             return HopPlanDraft(batch_id, expected_revision, validated)
 
+    def _checked_hop_plan_batch(self, draft: HopPlanDraft) -> Batch:
+        batch, brew = self._planned(draft.batch_id, draft.revision)
+        recipe = self._current_recipe(brew["recipe_id"], draft.recipe_revision)
+        packages = HopPackages(self._store, self._loader)
+        for package_id, revision in (draft.package_revisions or {}).items():
+            self._hop_plan_passport(packages, package_id, revision)
+        if calculation_basis(draft.plan["basis"]) != hop_plan_basis(batch, recipe):
+            raise HopPlanOutdatedError(draft.batch_id)
+        return batch
+
+    def check_hop_plan_draft(self, draft: HopPlanDraft) -> None:
+        """Check the batch, basis and live passport revisions without writing."""
+        with self._store.read_transaction():
+            self._checked_hop_plan_batch(draft)
+
     def accept_hop_plan(self, draft: HopPlanDraft) -> StoredDocument[Batch]:
         """Store an internal draft using CAS and the reviewed recipe basis."""
         with self._store.transaction():
-            batch, brew = self._planned(draft.batch_id, draft.revision)
-            recipe = self._current_recipe(brew["recipe_id"], draft.recipe_revision)
-            packages = HopPackages(self._store, self._loader)
-            for package_id, revision in (draft.package_revisions or {}).items():
-                self._hop_plan_passport(packages, package_id, revision)
-            if calculation_basis(draft.plan["basis"]) != hop_plan_basis(batch, recipe):
-                raise HopPlanOutdatedError(draft.batch_id)
+            batch = self._checked_hop_plan_batch(draft)
             if (
                 "forecast" in draft.plan
                 or "target_ibu" in draft.plan
