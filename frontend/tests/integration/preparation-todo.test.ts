@@ -1,11 +1,12 @@
 // @vitest-environment happy-dom
 import { expect, it, onTestFinished, vi } from "vitest";
 import { nextTick } from "vue";
+import { sessionKey } from "../../app/navigation/navigation-session";
 import type { HomeAssistant } from "../../websocket/home-assistant";
 import {
+  createBreweryCard,
   installBreweryCardFixture,
   type HaCheckbox,
-  type CardElement,
   type ExpansionPanel,
 } from "../fixtures/brewery-card";
 import {
@@ -140,6 +141,10 @@ it.each([
 ] as const)(
   "restores preparation safely after a detached role change (%s, %s)",
   async (mode, scenario) => {
+    const sessionUser = `preparation-role-${mode}-${scenario}`;
+    const persisted = window.sessionStorage;
+    const key = sessionKey(sessionUser, location.pathname, "brewery-card", sessionUser);
+    const previous = persisted.getItem(key);
     const storage = vi.spyOn(window, "sessionStorage", "get");
     onTestFinished(() => storage.mockRestore());
     if (mode === "fallback")
@@ -161,7 +166,11 @@ it.each([
         return Promise.resolve({ added: ["collect_ro_water"], failed: [], uncertain: [] });
       });
     const { card, client, root, panel, findPanel, request, refresh, ice, water } =
-      await openPreparation(calls, false, `preparation-role-${mode}-${scenario}`, mode);
+      await openPreparation(calls, false, sessionUser, mode);
+    if (mode === "keyed") {
+      expect(persisted.getItem(key)).not.toBe(previous);
+      onTestFinished(() => expect(persisted.getItem(key)).toBe(previous));
+    }
     panel.querySelector("ha-button")!.click();
     expect(items).toEqual([ice]);
     expect(calls.mock.calls).toEqual([[{ ...request, selected: [ice, water] }]]);
@@ -253,9 +262,26 @@ it.each(["unkeyed", "fallback"] as const)(
     panel.querySelector("ha-button")!.click();
     expect(calls).toHaveBeenCalledOnce();
     const mount = card.shadowRoot!.firstElementChild;
-    card.remove();
+    if (mode === "unkeyed") {
+      const schedule = vi.spyOn(window, "setTimeout");
+      const cancel = vi.spyOn(window, "clearTimeout");
+      card.remove();
+      const timer =
+        schedule.mock.results[schedule.mock.calls.findIndex(([, delay]) => delay === 300_000)]
+          ?.value;
+      schedule.mockRestore();
+      onTestFinished(() => {
+        const cancelled = cancel.mock.calls.some(([id]) => id === timer);
+        cancel.mockRestore();
+        expect(mount?.parentNode).toBeNull();
+        expect(cancelled).toBe(true);
+      });
+      expect(timer).toBeDefined();
+    } else {
+      card.remove();
+    }
 
-    const next = document.createElement("brewery-card") as CardElement;
+    const next = createBreweryCard();
     next.layout = undefined;
     next.preview = false;
     next.setConfig({

@@ -17,6 +17,7 @@ import { provideRecipeScreenUi } from "../../shared/components/recipe-screen-ui"
 import type { BrewReport } from "../../features/report/use-brew-report";
 
 import {
+  createBreweryCard,
   installBreweryCardFixture,
   HaButton,
   type HaCheckbox,
@@ -74,8 +75,8 @@ it("resolves versioned CSS beside the entry module", () => {
 });
 
 it("loads CSS once and shares the sheet across separate shadow roots", async () => {
-  const first = document.createElement("brewery-card");
-  const second = document.createElement("brewery-card");
+  const first = createBreweryCard();
+  const second = createBreweryCard();
   document.body.append(first, second);
 
   const firstRoot = first.shadowRoot!;
@@ -548,7 +549,7 @@ it("recovers a refused subscription once and hands off to the failing list after
       ? Promise.reject(new Error("recipes unavailable"))
       : firstBatches.promise,
   );
-  const card = document.createElement("brewery-card") as CardElement;
+  const card = createBreweryCard();
   card.preview = false;
   card.hass = {
     language: "en",
@@ -606,7 +607,7 @@ it.each([
       if (type === "brewery/recipes/get") return Promise.resolve(stout);
       return Promise.resolve([]);
     });
-    const card = document.createElement("brewery-card") as CardElement;
+    const card = createBreweryCard();
     card.preview = false;
     card.hass = {
       language: "en",
@@ -690,7 +691,7 @@ it.each(["recipes", "batches"] as const)(
     });
     onTestFinished(() => spy.mockRestore());
 
-    const card = document.createElement("brewery-card") as CardElement;
+    const card = createBreweryCard();
     card.preview = false;
     card.hass = {
       language: "en",
@@ -770,7 +771,7 @@ it.each([
     const callWS = vi.fn(async ({ type }: { type: string }) =>
       type === "brewery/recipes/list" ? recipes : [],
     );
-    const card = document.createElement("brewery-card") as CardElement;
+    const card = createBreweryCard();
     card.preview = false;
     card.hass = {
       language: "en",
@@ -851,7 +852,7 @@ it("renders catalog status, pinned stages and HA dates in both languages", async
   const callWS = vi.fn(async ({ type }: { type: string }) =>
     type === "brewery/batches/list" ? entries : [],
   ) as HomeAssistant["callWS"];
-  const card = document.createElement("brewery-card") as CardElement;
+  const card = createBreweryCard();
   const catalogListeners: ((event: { catalogs: ["batches"] }) => void)[] = [];
   const connection = Object.assign(new EventTarget(), {
     connected: true,
@@ -936,7 +937,7 @@ it("catches up catalog events, retries with the focused row intact and ignores t
     if (type === "brewery/recipes/get") return Promise.resolve(stout);
     throw new Error(type);
   }) as HomeAssistant["callWS"];
-  const card = document.createElement("brewery-card") as CardElement;
+  const card = createBreweryCard();
   card.layout = undefined;
   card.preview = false;
   const hass = {
@@ -1046,7 +1047,7 @@ it.each(["panel", "masonry"])(
     const callWS = vi.fn(async ({ type }: { type: string }) =>
       type === "brewery/recipes/list" ? recipes() : batches(),
     );
-    const card = document.createElement("brewery-card") as CardElement;
+    const card = createBreweryCard();
     card.layout = layout;
     card.preview = false;
     card.setConfig({});
@@ -1146,7 +1147,7 @@ it.each([
       })
       .mockReturnValueOnce(first.promise);
     const connection = Object.assign(new EventTarget(), { connected: true, subscribeMessage });
-    const card = document.createElement(type) as CardElement;
+    const card = createBreweryCard(type);
     card.layout = layout;
     card.preview = preview;
     card.setConfig({});
@@ -1327,7 +1328,7 @@ it.each(["success", "missing", "manual retry"] as const)(
         return Promise.resolve(type === "brewery/batches/list" ? [planned] : []);
       }) as HomeAssistant["callWS"],
     });
-    const card = document.createElement("brewery-card") as CardElement;
+    const card = createBreweryCard();
     card.hass = client(getA);
     document.body.append(card);
     const root = card.shadowRoot!;
@@ -1560,7 +1561,7 @@ it("reads from updated hass on reconnect without refreshing on replacement alone
     subscribeMessage: async () => async () => {},
   });
   const connection = socket as HomeAssistant["connection"];
-  const card = document.createElement("brewery-card") as CardElement;
+  const card = createBreweryCard();
   card.preview = false;
   card.hass = { language: "en", callWS: first as HomeAssistant["callWS"], connection };
   document.body.append(card);
@@ -2267,7 +2268,7 @@ it.each(["same host", "late ACK", "lost ACK"])(
       }
     });
     function mount() {
-      const card = document.createElement("brewery-card") as CardElement;
+      const card = createBreweryCard();
       card.layout = "panel";
       card.preview = false;
       card.setConfig({ navigation_history: false });
@@ -2702,7 +2703,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     locale: { number_format: "language", time_format: "24" },
   });
   const mountStartCatalog = (isAdmin = true) => {
-    const card = document.createElement("brewery-card") as CardElement;
+    const card = createBreweryCard();
     card.layout = "panel";
     card.preview = false;
     card.setConfig({ navigation_history: false });
@@ -3932,7 +3933,7 @@ it("hands browser History to the new host with one Back and one active listener"
         : [],
   ) as HomeAssistant["callWS"];
   function mount() {
-    const card = document.createElement("brewery-card") as CardElement;
+    const card = createBreweryCard();
     card.layout = "panel";
     card.preview = false;
     card.setConfig({ navigation_history: true });
@@ -9470,7 +9471,7 @@ function currentFixture(initial: BrewState[], active: ActiveBrewEntry[]) {
     },
   );
   function mount(historyEnabled = false, session?: { user: string; language: string }) {
-    const card = document.createElement("brewery-current-brew-card") as CardElement;
+    const card = createBreweryCard("brewery-current-brew-card");
     card.layout = session ? "panel" : undefined;
     card.preview = false;
     card.setConfig({ navigation_history: historyEnabled });
@@ -11615,7 +11616,7 @@ it("restores creation only for the same user and discards it on Cancel", async (
   original.remove();
   const user = "planning-draft-owner";
   const mount = (id: string) => {
-    const card = document.createElement("brewery-card") as CardElement;
+    const card = createBreweryCard();
     card.layout = "panel";
     card.preview = false;
     card.setConfig({ navigation_history: false });
@@ -11819,7 +11820,7 @@ function planningReviewFixture(
       subscribeMessage: async () => async () => {},
     });
     connection = socket;
-    card = document.createElement("brewery-card") as CardElement;
+    card = createBreweryCard();
     card.layout = state.layout;
     card.preview = false;
     card.setConfig({ navigation_history: false });
@@ -12772,7 +12773,7 @@ it.each([
       type === "brewery/recipes/list" ? recipes() : Promise.resolve([]),
     );
     function create() {
-      const card = document.createElement("brewery-card") as CardElement;
+      const card = createBreweryCard();
       card.layout = layout;
       card.preview = false;
       card.setConfig({
@@ -12928,9 +12929,9 @@ it.each(["key", "collision", "preview", "unkeyed masonry", "type", "rights"] as 
           : [],
     ) as HomeAssistant["callWS"];
     function create(second: boolean) {
-      const card = document.createElement(
+      const card = createBreweryCard(
         second && change === "type" ? "brewery-current-brew-card" : "brewery-card",
-      ) as CardElement;
+      );
       card.layout = change === "unkeyed masonry" ? "masonry" : "panel";
       card.preview = second && change === "preview";
       const key =
@@ -13024,7 +13025,7 @@ it.each(["user", "rights", "view", "config", "another owner"])(
       }) as HomeAssistant["callWS"],
     };
     const create = () => {
-      const element = document.createElement("brewery-card") as CardElement;
+      const element = createBreweryCard();
       element.layout = "panel";
       element.preview = false;
       element.setConfig({ navigation_history: false });

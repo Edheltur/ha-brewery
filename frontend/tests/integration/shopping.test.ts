@@ -3,10 +3,10 @@ import { expect, it, vi } from "vitest";
 import { nextTick } from "vue";
 import type { HomeAssistant } from "../../websocket/home-assistant";
 import {
+  createBreweryCard,
   installBreweryCardFixture,
   type HaCheckbox,
   type ExpansionPanel,
-  type CardElement,
 } from "../fixtures/brewery-card";
 import {
   expectDestination,
@@ -170,7 +170,7 @@ function mountShopping(
   const client = callWS as HomeAssistant["callWS"];
   function mount() {
     if (!session) return mountCatalog(client);
-    const card = document.createElement("brewery-card") as CardElement;
+    const card = createBreweryCard();
     card.layout = "panel";
     card.preview = false;
     card.setConfig({ navigation_history: false });

@@ -1,6 +1,6 @@
 import { expect, vi } from "vitest";
 import type { HomeAssistant } from "../../websocket/home-assistant";
-import type { CardElement } from "./brewery-card";
+import { createBreweryCard } from "./brewery-card";
 
 export const stout = {
   revision: 1,
@@ -35,7 +35,7 @@ export function mountCatalog(
   loadBackendTranslation?: HomeAssistant["loadBackendTranslation"],
   connection?: HomeAssistant["connection"],
 ) {
-  const card = document.createElement("brewery-card") as CardElement;
+  const card = createBreweryCard();
   card.layout = undefined;
   card.preview = false;
   card.hass = {
