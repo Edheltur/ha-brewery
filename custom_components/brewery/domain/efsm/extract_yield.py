@@ -1,12 +1,13 @@
-"""Translate declared BeerJSON fermentable yield into extract mass."""
+"""Calculate wort extract and translate declared fermentable yields."""
 
 # ruff: noqa: TID252
 
 from math import isfinite
 from typing import TYPE_CHECKING
 
-from ..density import gravity_sg
+from ..density import extract_from_sg, gravity_sg
 from ..quantities import Mass, is_mass
+from ..tempered_volumes import WATER_DENSITY_AT_20_C
 
 if TYPE_CHECKING:
     from ...models.generated.vendor.beerjson.fermentable import (
@@ -44,3 +45,27 @@ def extract_potential_kg(addition: FermentableAdditionType) -> float | None:
         return None
     result = Mass(amount).magnitude_in("kg") * fraction
     return result if isfinite(result) else None
+
+
+def wort_extract_kg(volume_l: float, sg: float, plato: float) -> float:
+    """Calculate total extract in wort with volume and density referred to 20 °C."""
+    return volume_l * sg * WATER_DENSITY_AT_20_C * plato / 100
+
+
+def wort_sg(volume_l: float, extract_kg: float) -> float | None:
+    """Invert the wort extract balance on the supported SG scale."""
+    if not (isfinite(volume_l) and volume_l > 0 and isfinite(extract_kg)):
+        return None
+    if extract_kg == 0:
+        return 1.0
+    low, high = 1.0, 1.5
+    concentration = extract_kg / volume_l
+    if not 0 < concentration <= wort_extract_kg(1, high, extract_from_sg(high)):
+        return None
+    for _ in range(52):
+        middle = (low + high) / 2
+        if wort_extract_kg(1, middle, extract_from_sg(middle)) < concentration:
+            low = middle
+        else:
+            high = middle
+    return (low + high) / 2
