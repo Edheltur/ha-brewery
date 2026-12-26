@@ -90,6 +90,26 @@ async function behavior(browser, { url, manifest }, inputs, names = []) {
       }
       continue;
     }
+    if (name === "hop-range") {
+      for (const width of [320, 360, 768]) {
+        for (const language of ["en", "ru"]) {
+          await withPage(
+            { viewport: { width: width + 24, height: 900 } },
+            async (page) => {
+              const state = await scenarios[name].open(page, url, language, language === "ru");
+              assert.equal(
+                await state.card.evaluate((node) => node.getBoundingClientRect().width),
+                width,
+              );
+              await state.save();
+              console.log(name, width, language, "passed");
+            },
+            language,
+          );
+        }
+      }
+      continue;
+    }
     if (name === "report-hops") {
       const scenario = scenarios[name];
       for (const [width, language, dark, fontSize] of [

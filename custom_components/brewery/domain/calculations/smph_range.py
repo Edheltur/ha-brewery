@@ -4,7 +4,7 @@ from dataclasses import dataclass, replace
 from enum import StrEnum
 from itertools import product
 from math import fsum, inf, nextafter, prod
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
 from ._smph_model import BudgetExhausted, WorkBudget
 from .hop_aging import retention
@@ -20,7 +20,7 @@ from .smph_forecast import (
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
 
-    from .hop_aging import AgingEstimate
+    from .hop_aging import AcidChoices, Exposure
     from .hot_wort_profile import HotProfile
     from .smph_forecast import Flocculation, HopForm, HopUse, PortionContribution
     from .smph_kinetics import HotKinetics
@@ -55,14 +55,34 @@ class IbuRange:
     incomplete: RangeIncomplete | ForecastUnavailable | None
 
 
+class ScenarioPackage(Protocol):
+    """The chemistry and exposure axes required by the range forecast."""
+
+    @property
+    def aa0(self) -> float | None:
+        """Declared alpha-acid fraction."""
+
+    @property
+    def ba(self) -> AcidChoices:
+        """Beta-acid scenario axis."""
+
+    @property
+    def loss(self) -> AcidChoices:
+        """Reference-loss scenario axis."""
+
+    @property
+    def exposures(self) -> tuple[Exposure, ...]:
+        """Applicable storage exposure scenarios."""
+
+
 @dataclass(frozen=True, slots=True)
 class _Package:
-    estimate: AgingEstimate
+    estimate: ScenarioPackage
     beta: tuple[float, ...]
     aging: tuple[tuple[float, float], ...]
 
     @classmethod
-    def from_estimate(cls, estimate: AgingEstimate, *, as_labeled: bool) -> _Package:
+    def from_estimate(cls, estimate: ScenarioPackage, *, as_labeled: bool) -> _Package:
         beta = tuple(dict.fromkeys((estimate.ba.base, *estimate.ba.alternatives)))
         losses = tuple(dict.fromkeys((estimate.loss.base, *estimate.loss.alternatives)))
         exposures: dict[int | None, float] = {}
@@ -362,7 +382,7 @@ def forecast_ibu_range(
     profile: HotProfile | None,
     kinetics: HotKinetics | None,
     portions: Sequence[FixedHopPortion],
-    packages: Mapping[str, AgingEstimate],
+    packages: Mapping[str, ScenarioPackage],
     *,
     og: float | None,
     post_boil_ph: float | None = None,

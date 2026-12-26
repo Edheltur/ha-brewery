@@ -720,6 +720,7 @@ _HOP_CALCULATION_TTL = 15.0
 _HOP_CALCULATION_COMMANDS = {
     "brewery/batches/preview_hop_calculation",
     "brewery/batches/search_hop_calculation",
+    "brewery/batches/range_hop_calculation",
 }
 
 
@@ -806,6 +807,8 @@ async def _async_hop_calculation(
     time_zone: str,
 ) -> HopCalculation:
     search = msg["type"] == "brewery/batches/search_hop_calculation"
+    range_requested = msg["type"] == "brewery/batches/range_hop_calculation"
+    heavy = search or range_requested
 
     def snapshot(store: DocumentStore) -> HopPlanDraft:
         loader = _loader()
@@ -819,7 +822,7 @@ async def _async_hop_calculation(
             time_zone=ZoneInfo(time_zone),
         )
 
-    with _hop_calculation_session(hass, storage, connection, time_zone, search) as (
+    with _hop_calculation_session(hass, storage, connection, time_zone, heavy) as (
         require_current_session,
         deadline,
     ):
@@ -827,9 +830,19 @@ async def _async_hop_calculation(
             require_current_session()
             draft = await storage.async_run(snapshot)
             require_current_session()
-            result = await _async_hop_worker(
-                hass, search, partial(calculate_hop_draft, draft, search)
+            compare_ticket = (
+                _range_comparison(connection, draft, msg["comparison_id"])
+                if range_requested and "comparison_id" in msg
+                else None
             )
+            calculate = partial(calculate_hop_draft, draft, search)
+            if range_requested:
+                calculate = partial(
+                    calculate,
+                    range_requested=True,
+                    comparison=compare_ticket.result if compare_ticket else None,
+                )
+            result = await _async_hop_worker(hass, heavy, calculate)
             require_current_session()
             await storage.async_run(
                 lambda store: BatchPlanning(store, _loader()).check_hop_plan_draft(
@@ -837,8 +850,26 @@ async def _async_hop_calculation(
                 )
             )
             require_current_session()
+            if compare_ticket is not None and not compare_ticket.is_current():
+                raise HopConfirmationStaleError
             _cache_hop_confirmation(hass, connection, storage, time_zone, draft, result)
             return result
+
+
+def _range_comparison(
+    connection: websocket_api.ActiveConnection,
+    draft: HopPlanDraft,
+    comparison_id: str,
+) -> HopConfirmation:
+    ticket = connection.subscriptions.get(_HOP_CONFIRMATION_SESSION)
+    if (
+        not isinstance(ticket, HopConfirmation)
+        or ticket.id != comparison_id
+        or not ticket.is_current()
+        or ticket.draft != draft
+    ):
+        raise HopConfirmationStaleError
+    return ticket
 
 
 def _cache_hop_confirmation(
@@ -849,7 +880,9 @@ def _cache_hop_confirmation(
     draft: HopPlanDraft,
     result: HopCalculation,
 ) -> None:
-    if result["current"]["status"] != "available":
+    if result["current"]["status"] != "available" and not (
+        "label" in result or "aged" in result
+    ):
         return
     user = connection.user
     refresh_token_id = connection.refresh_token_id
@@ -869,7 +902,10 @@ def _cache_hop_confirmation(
         str(uuid4()), monotonic() + _HOP_CALCULATION_TTL, draft, result, session_current
     )
     connection.subscriptions[_HOP_CONFIRMATION_SESSION] = ticket
-    result["confirmation_id"] = ticket.id
+    if result["current"]["status"] == "available":
+        result["confirmation_id"] = ticket.id
+    if "label" in result or "aged" in result:
+        result["comparison_id"] = ticket.id
 
     def expire_ticket() -> None:
         if connection.subscriptions.get(_HOP_CONFIRMATION_SESSION) is ticket:
@@ -1774,6 +1810,7 @@ async def async_register_commands(hass: HomeAssistant) -> None:
         "brewery/batches/preview_hop_aging": _async_planning,
         "brewery/batches/preview_hop_calculation": _async_planning,
         "brewery/batches/search_hop_calculation": _async_planning,
+        "brewery/batches/range_hop_calculation": _async_planning,
         "brewery/batches/set_water_volumes": _async_planning,
         "brewery/batches/preview_grain": _async_planning,
         "brewery/batches/send_preparation": _async_preparation,

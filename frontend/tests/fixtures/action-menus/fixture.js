@@ -64,6 +64,23 @@ const recipe = {
     },
   },
 };
+const hopRange = params.has("hopRange");
+const rangeHop = {
+  name: "Cascade",
+  amount: { unit: "g", value: 31.5 },
+  alpha_acid: { value: 5.7 },
+  timing: { use: "add_to_boil", time: { unit: "min", value: 60 } },
+};
+const rangeDose = {
+  recipe_addition_index: 0,
+  variety: "Cascade",
+  grams: 31.5,
+  in_correction_group: true,
+};
+const rangeBounds = { lower_ibu: 21.3, upper_ibu: 22.8, coverage: "3/27" };
+const rangeBasis = { scale: 1, conditions: { chiller_type: "plate" } };
+let savedRangePlan;
+if (hopRange) recipe.beerjson.ingredients.hop_additions = [rangeHop];
 const notesMode = params.get("recipeNotes");
 if (notesMode) {
   recipe.beerjson = await fetch("./recipe-notes.json").then((response) => response.json());
@@ -883,6 +900,42 @@ const callWS = async (msg) => {
       for (const field of Object.keys(liters)) liters[field] = msg[field];
       waterRevision++;
       return waterBatch();
+    case "brewery/batches/preview_hop_calculation":
+    case "brewery/batches/range_hop_calculation": {
+      if (!hopRange) throw Error(msg.type);
+      const expanded = msg.type === "brewery/batches/range_hop_calculation";
+      if (expanded) {
+        await new Promise((resolve) => (window.fixture.finishRange = resolve));
+      }
+      const result = { status: "available", ibu_42: 22.8 };
+      return {
+        batch_id: msg.batch_id,
+        batch_revision: 5,
+        recipe_revision: 1,
+        model: "smph-1",
+        confirmation_id: expanded ? "expanded" : "basic",
+        draft: { basis: rangeBasis, additions: msg.additions, packages: {} },
+        target: result,
+        current: result,
+        original: result,
+        ...(expanded && {
+          scenario_ranges: {
+            current: { bounds: rangeBounds, coverage: "3/27", reason: "budget" },
+            original: { coverage: "0/27", reason: "budget" },
+          },
+        }),
+      };
+    }
+    case "brewery/batches/save_hop_plan":
+      if (!hopRange || msg.confirmation_id !== "expanded") throw Error(msg.type);
+      savedRangePlan = {
+        additions: msg.additions,
+        packages: {},
+        basis: rangeBasis,
+        target_ibu: 22.8,
+        forecast: { baseline_ibu: 22.8, range: rangeBounds, model_version: "smph-1" },
+      };
+      return { batch: { id: "batch-1", hop_plan: savedRangePlan }, revision: 6 };
     case "brewery/batches/get":
       if (waterPlanning) return waterBatch();
       if (failBatchRead) {
@@ -892,6 +945,7 @@ const callWS = async (msg) => {
       return {
         batch: {
           id: hopReport ? msg.batch_id : "batch-1",
+          ...(savedRangePlan && { hop_plan: savedRangePlan }),
           ...(notesMode && params.has("scale") && { recipe_scale: Number(params.get("scale")) }),
           ...(hopRefinementReport && {
             hop_plan_at_start: "plan",
@@ -923,7 +977,14 @@ const callWS = async (msg) => {
                       : [],
                 },
         },
-        revision: 5,
+        revision: savedRangePlan ? 6 : 5,
+        ...(hopRange && {
+          effective_recipe: recipe,
+          recipe_revision: 1,
+          hop_editor_rows: [{ original: rangeHop, dose: rangeDose, correctable: true }],
+          hop_plan_status: savedRangePlan ? "current" : "recipe",
+          ...(savedRangePlan && { effective_hop_ibu: 22.8, effective_hop_range: rangeBounds }),
+        }),
         recipe_name: recipe.beerjson.name,
         completed_brew: batchStatus === "completed",
         ...(notesBeforeStart &&

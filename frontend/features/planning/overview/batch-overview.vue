@@ -34,6 +34,18 @@ const acceptedIbu = computed(() => {
   return format(Math.round(ibu * 10) / 10);
 });
 
+const acceptedRange = computed(() => {
+  const range = props.batch.effective_hop_range;
+  if (!range) return undefined;
+  const format = decimalFormatter(hass.value?.language ?? "en", hass.value?.locale?.number_format);
+  const lower = format(Math.round(range.lower_ibu * 10) / 10);
+  const upper = format(Math.round(range.upper_ibu * 10) / 10);
+  return {
+    value: `${lower === upper ? lower : `${lower}–${upper}`} IBU`,
+    coverage: range.coverage,
+  };
+});
+
 const historicalDates = computed(() => {
   const current = props.batch.batch.brew;
   if (!current || !("started_at" in current)) return [];
@@ -64,6 +76,7 @@ const historicalDates = computed(() => {
     <p v-if="acceptedIbu !== undefined">
       {{ i18n.t("hop_plan.saved_forecast") }} · {{ acceptedIbu }} IBU
     </p>
+    <p v-if="acceptedRange">{{ i18n.t("hop_plan.range_result", acceptedRange) }}</p>
     <RecipeDiagnostics
       v-if="hass"
       :key="batch.batch.id"

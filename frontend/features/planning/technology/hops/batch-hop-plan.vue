@@ -18,6 +18,7 @@ import type { useBatchSession } from "../../session/use-batch-session";
 
 type Batch = Commands["brewery/batches/get"]["result"];
 type Calculation = Commands["brewery/batches/preview_hop_calculation"]["result"];
+type ScenarioRange = NonNullable<Calculation["scenario_ranges"]>["current"];
 type Column = NonNullable<Calculation["label"]>;
 type Plan = Commands["brewery/batches/preview_hop_aging"]["result"];
 type Dose = Plan["additions"][number];
@@ -48,6 +49,7 @@ const picker = shallowRef<{ index: number; returnTo: HTMLElement }>();
 const passportPicker = useTemplateRef<InstanceType<typeof HopPassportPicker>>("passportPicker");
 const conflictedPackage = ref<string>();
 const editButton = shallowRef<HTMLElement>();
+const restoreEditFocus = ref(false);
 const aging = shallowRef<Plan>();
 const base = shallowRef<Batch>();
 const status = ref<"busy" | "uncertain" | "rejected" | "conflict">();
@@ -105,6 +107,7 @@ watch(
 );
 function open(event: Event) {
   if (blocked.value || !props.batch.hop_editor_rows?.length) return;
+  restoreEditFocus.value = false;
   editButton.value = event.currentTarget as HTMLElement;
   base.value = props.batch;
   rows.value = props.batch.hop_editor_rows.map((source) => ({
@@ -126,11 +129,19 @@ function close(focus = true) {
   calculationError.value = undefined;
   base.value = undefined;
   if (!attempted.value) status.value = undefined;
-  if (focus)
-    void nextTick(() => {
-      if (editButton.value) void restoreDeletionFocus(editButton.value, () => !editing.value);
-    });
+  restoreEditFocus.value = focus;
 }
+watch(
+  [blocked, restoreEditFocus],
+  ([isBlocked, restore]) => {
+    const trigger = editButton.value;
+    if (isBlocked || !restore || !trigger) return;
+    restoreEditFocus.value = false;
+    void restoreDeletionFocus(trigger, () => !editing.value && !blocked.value);
+  },
+  { flush: "post" },
+);
+
 function back() {
   if (picker.value) passportPicker.value?.back();
   else if (editing.value && !attempted.value) close();
@@ -237,7 +248,7 @@ const calculation = shallowRef<Calculation>();
 const calculationError = ref<"expired" | "failed">();
 const searchResult = ref(false);
 const saveButton = useTemplateRef<HTMLElement>("saveButton");
-const calculationPending = ref<"preview" | "search">();
+const calculationPending = ref<"preview" | "search" | "range">();
 const refreshAging = ref(false);
 const calculationRequest = computed(() => {
   const snapshot = base.value;
@@ -318,13 +329,13 @@ function schedulePreview() {
   previewTimer = setTimeout(() => void calculate(false), 180);
 }
 
-async function calculate(search: boolean) {
+async function calculate(search: boolean, range = false) {
   const client = hass.value;
   const request = calculationRequest.value;
   const key = calculationKey.value;
   if (!client || !request || !key || calculationPending.value || attempted.value || blocked.value)
     return;
-  if (!search && presentedKey === key) return;
+  if (!search && !range && presentedKey === key) return;
   presentedKey = key;
   const editorGeneration = generation;
   const epoch = props.session.connectionEpoch;
@@ -334,16 +345,23 @@ async function calculate(search: boolean) {
     epoch === props.session.connectionEpoch &&
     editorGeneration === generation &&
     key === calculationKey.value;
-  calculationPending.value = search ? "search" : "preview";
+  calculationPending.value = range ? "range" : search ? "search" : "preview";
+  const previous = calculation.value;
   calculationError.value = undefined;
   try {
     const response = await readPassportDeadline(
-      callBreweryWS(client, {
-        type: search
-          ? "brewery/batches/search_hop_calculation"
-          : "brewery/batches/preview_hop_calculation",
-        ...request,
-      }),
+      range
+        ? callBreweryWS(client, {
+            type: "brewery/batches/range_hop_calculation",
+            ...request,
+            ...(previous?.comparison_id && { comparison_id: previous.comparison_id }),
+          })
+        : callBreweryWS(client, {
+            type: search
+              ? "brewery/batches/search_hop_calculation"
+              : "brewery/batches/preview_hop_calculation",
+            ...request,
+          }),
     );
     if (
       !current() ||
@@ -355,7 +373,7 @@ async function calculate(search: boolean) {
       return;
     clearTimeout(expiry);
     calculation.value = response;
-    searchResult.value = search;
+    if (!range) searchResult.value = search;
     aging.value = response.draft;
     expiry = setTimeout(() => {
       if (!current() || calculation.value !== response) return;
@@ -426,6 +444,17 @@ function ibuText(ibu: number) {
   return `${format.value(Math.round(ibu * 10) / 10)} IBU`;
 }
 
+function rangeText(range: ScenarioRange) {
+  const { bounds, coverage, reason } = range;
+  const value = bounds
+    ? bounds.lower_ibu === bounds.upper_ibu
+      ? ibuText(bounds.lower_ibu)
+      : `${ibuText(bounds.lower_ibu)} – ${ibuText(bounds.upper_ibu)}`
+    : (t("hop_plan.range_unavailable") ?? "");
+  const label = t("hop_plan.range_result", { value, coverage: coverage ?? "0/?" });
+  return reason ? `${label} · ${t(`hop_plan.${reason}`)}` : label;
+}
+
 function reconcile(snapshot: Batch, before: typeof attempted.value) {
   if (!before) {
     status.value = "conflict";
@@ -443,6 +472,10 @@ function reconcile(snapshot: Batch, before: typeof attempted.value) {
         (before.calculation
           ? plan?.forecast?.baseline_ibu === before.calculation.current.ibu_42 &&
             plan?.forecast?.model_version === before.calculation.model &&
+            samePassportValue(
+              plan?.forecast?.range,
+              before.calculation.scenario_ranges?.current.bounds,
+            ) &&
             plan?.target_ibu === before.calculation.target.ibu_42 &&
             samePassportValue(plan?.basis, before.calculation.draft.basis)
           : !plan?.forecast) &&
@@ -683,6 +716,9 @@ function unavailableAging(row: Row) {
         <p v-if="saved.forecast">
           {{ t("hop_plan.saved_forecast") }} · {{ ibuText(saved.forecast.baseline_ibu) }}
         </p>
+        <p v-if="saved.forecast?.range">
+          {{ rangeText({ bounds: saved.forecast.range, coverage: saved.forecast.range.coverage }) }}
+        </p>
         <p v-if="referenceOnly">{{ t("hop_plan.reference") }}</p>
         <ul v-if="referenceOnly" class="summary">
           <li v-for="dose in saved.additions" :key="dose.recipe_addition_index">
@@ -809,6 +845,16 @@ function unavailableAging(row: Row) {
             @click="calculate(true)"
             >{{ t("hop_plan.search") }}</ha-button
           >
+          <ha-button
+            type="button"
+            appearance="outlined"
+            :disabled.prop="blocked || Boolean(calculationPending) || !calculationRequest"
+            @click="calculate(false, true)"
+            >{{ t("hop_plan.range_action") }}</ha-button
+          >
+          <small v-if="calculationPending === 'range'" role="status">
+            {{ t("hop_plan.range_pending") }}
+          </small>
           <small v-if="calculationPending === 'search'" role="status">
             {{ t("hop_plan.searching") }}
           </small>
@@ -868,6 +914,9 @@ function unavailableAging(row: Row) {
                 </li>
               </ul>
               <p>{{ forecastText(calculation.original) }}</p>
+              <p v-if="calculation.scenario_ranges?.original">
+                {{ rangeText(calculation.scenario_ranges.original) }}
+              </p>
             </section>
             <section v-for="kind in ['label', 'aged'] as const" :key="kind">
               <strong>{{ t(`hop_plan.${kind}`) }}</strong>
@@ -888,6 +937,9 @@ function unavailableAging(row: Row) {
                 </ul>
                 <p>
                   {{ t("hop_plan.real_forecast") }} · {{ forecastText(calculation[kind].forecast) }}
+                </p>
+                <p v-if="calculation.scenario_ranges?.[kind]">
+                  {{ rangeText(calculation.scenario_ranges[kind]!) }}
                 </p>
                 <ha-button
                   v-if="applicable(kind, calculation[kind])"
@@ -910,8 +962,12 @@ function unavailableAging(row: Row) {
                 </li>
               </ul>
               <p>{{ forecastText(calculation.current) }}</p>
+              <p v-if="calculation.scenario_ranges?.current">
+                {{ rangeText(calculation.scenario_ranges.current) }}
+              </p>
             </section>
           </div>
+          <p v-if="calculation.scenario_ranges">{{ t("hop_plan.range_explanation") }}</p>
           <p v-if="calculation.direction === 'neutral'">{{ t("hop_plan.neutral") }}</p>
           <details>
             <summary>{{ t("hop_plan.basis") }}</summary>

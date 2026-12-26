@@ -785,13 +785,21 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
                 expected_revision=revision,
             )
 
-        def search():
-            return self._batch_command("search_hop_calculation", **prestart)
+        for command, poststart_first in (
+            ("search_hop_calculation", True),
+            ("search_hop_calculation", False),
+            ("range_hop_calculation", True),
+            ("range_hop_calculation", False),
+        ):
+            with self.subTest(command=command, poststart_first=poststart_first):
 
-        for poststart_first in (True, False):
-            with self.subTest(poststart_first=poststart_first):
+                def prestart_command(command=command):
+                    return self._batch_command(command, **prestart)
+
                 first, second = (
-                    (poststart, search) if poststart_first else (search, poststart)
+                    (poststart, prestart_command)
+                    if poststart_first
+                    else (prestart_command, poststart)
                 )
                 entered, release = asyncio.Event(), Event()
                 deadlines = []
@@ -801,14 +809,14 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
                     deadlines.append(deadline)
                     return deadline
 
-                def worker(*args, entered=entered, release=release):
+                def worker(*args, entered=entered, release=release, **kwargs):
                     loop.call_soon_threadsafe(entered.set)
                     if not release.wait(5):
                         raise AssertionError("Search was not released")
                     return (
                         self._refinement_proposal(args[0])
                         if len(args) == 1
-                        else calculate_hop_draft(*args)
+                        else calculate_hop_draft(*args, **kwargs)
                     )
 
                 with (
@@ -962,6 +970,49 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
         self.assertNotIn("forecast", plan)
         stale = await self._batch_command("preview_hop_calculation", **request)
         self.assertEqual(stale["error"]["code"], "planning_conflict")
+
+    async def test_scenario_range_is_explicit_partial_and_bound_to_the_saved_doses(
+        self,
+    ):
+        request, _ = await self._draft(pre_boil_l=31.5)
+        self.client = self._connect(admin=False)
+        preview = await self._batch_command("preview_hop_calculation", **request)
+        self.assertTrue(preview["success"], preview)
+        self.assertNotIn("scenario_ranges", preview["result"])
+        with patch(
+            "custom_components.brewery.adapters.hop_calculation._SEARCH_EVALUATIONS", 3
+        ):
+            expanded = await self._batch_command("range_hop_calculation", **request)
+        self.assertTrue(expanded["success"], expanded)
+        result = expanded["result"]
+        scenarios = result["scenario_ranges"]
+        self.assertEqual(result["current"], preview["result"]["current"])
+        current = scenarios["current"]
+        self.assertEqual(current["reason"], "budget")
+        bounds = current["bounds"]
+        self.assertEqual(bounds["lower_ibu"], bounds["upper_ibu"])
+        covered, total = map(int, current["coverage"].split("/"))
+        self.assertEqual(covered, 1)
+        self.assertGreater(total, covered)
+        self.assertEqual(scenarios["original"]["coverage"], f"0/{total}")
+        self.assertNotIn("bounds", scenarios["original"])
+
+        confirmation = {"confirmation_id": result["confirmation_id"]}
+        changed = {**request, "additions": [{**request["additions"][0], "grams": 32}]}
+        with patch.object(websocket, "calculate_hop_draft", side_effect=AssertionError):
+            mismatch = await self._batch_command(
+                "save_hop_plan", **changed, **confirmation
+            )
+            self.assertEqual(mismatch["error"]["code"], "hop_confirmation_stale")
+            saved = await self._batch_command(
+                "save_hop_plan", **request, **confirmation
+            )
+        self.assertTrue(saved["success"], saved)
+        self.assertEqual(
+            saved["result"]["batch"]["hop_plan"]["forecast"]["range"], bounds
+        )
+        overview = await self._batch_command("get", batch_id=request["batch_id"])
+        self.assertEqual(overview["result"]["effective_hop_range"], bounds)
 
     async def test_exact_confirmation_is_session_scoped_and_never_recalculates(self):
         request, _ = await self._draft(pre_boil_l=31.5)
