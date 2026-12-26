@@ -713,3 +713,24 @@ class ExportReportWebSocketTest(WebSocketTestCase):
         )
 
         self.assertIsNone(after["volumes"]["evaporation_balance_l"])
+
+    async def test_factual_ibu_command_requires_admin_and_completed_brew(self) -> None:
+        started_brew = await self._start_brew_for_ws()
+        fields = {
+            "batch_id": started_brew["batch"]["id"],
+            "expected_revision": started_brew["revision"],
+        }
+        admin = self.client, self.replies
+        self.client = self._connect(admin=False)
+        rejected = await self._command(
+            "calculate_factual_ibu", namespace="brews", **fields
+        )
+        self.assertEqual(rejected["error"]["code"], "unauthorized")
+        self.client, self.replies = admin
+        unavailable = await self._command(
+            "calculate_factual_ibu", namespace="brews", **fields
+        )
+        self.assertEqual(
+            unavailable["result"],
+            {"outcome": "unavailable", "reason": "brew_not_completed"},
+        )

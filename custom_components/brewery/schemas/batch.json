@@ -260,6 +260,71 @@
       },
       "description": "Отзывы пивовара о партии. Каждая дегустация сохраняется отдельной записью."
     },
+    "factual_ibu": {
+      "type": "object",
+      "properties": {
+        "basis_version": {"const": 1},
+        "input_basis": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "model_version": {"type": "string", "minLength": 1},
+        "age_days": {"const": 42},
+        "status": {"enum": ["complete", "partial", "unavailable", "retryable"]},
+        "inputs": {
+          "type": "object",
+          "properties": {
+            "volume": {"$ref": "#/$defs/FactualIbuReading"},
+            "gravity": {"$ref": "#/$defs/FactualIbuReading"},
+            "ph": {"$ref": "#/$defs/FactualIbuReading"},
+            "evaporation": {"$ref": "#/$defs/FactualIbuReading"}
+          },
+          "required": ["volume", "gravity", "ph", "evaporation"],
+          "additionalProperties": false
+        },
+        "issues": {"type": "array", "items": {"type": "string"}},
+        "reason": {"type": "string"},
+        "ibu_42": {"type": "number"},
+        "age_a": {"type": "number"},
+        "age_b": {"type": "number"},
+        "malt_ibu": {"type": "number"},
+        "contributions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "index": {"type": "integer", "minimum": 0},
+              "ibu": {"type": "number"},
+              "grams": {"type": "number", "exclusiveMinimum": 0},
+              "minute": {"type": "number", "minimum": 0},
+              "fact_id": {"type": "string"},
+              "evaluated_on": {"type": "string", "format": "date"},
+              "aa_pct": {"type": "number", "minimum": 0},
+              "remaining_aa_pct": {"type": "number", "minimum": 0}
+            },
+            "required": ["index", "ibu", "grams", "minute", "fact_id", "evaluated_on", "aa_pct", "remaining_aa_pct"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["basis_version", "input_basis", "model_version", "age_days", "status"],
+      "additionalProperties": false,
+      "if": {"properties": {"status": {"enum": ["complete", "partial"]}}},
+      "then": {
+        "required": ["ibu_42", "age_a", "age_b", "malt_ibu", "contributions", "inputs", "issues"],
+        "not": {"required": ["reason"]}
+      },
+      "else": {
+        "required": ["reason"],
+        "not": {
+          "anyOf": [
+            {"required": ["ibu_42"]},
+            {"required": ["age_a"]},
+            {"required": ["age_b"]},
+            {"required": ["malt_ibu"]},
+            {"required": ["contributions"]}
+          ]
+        }
+      },
+      "description": "Versioned SMPH basis and estimate at 42 days, or the reason it is unavailable."
+    },
     "hop_plan_at_start": {"enum": ["plan", "recipe"]},
     "hop_plan": {
       "$ref": "hop-plan.json"
@@ -341,7 +406,38 @@
     "id",
     "brew"
   ],
+  "$defs": {
+    "FactualIbuReading": {
+      "type": "object",
+      "properties": {
+        "value": {"type": ["number", "null"]},
+        "source": {"type": ["string", "null"]},
+        "fact_ids": {"type": "array", "items": {"type": "string"}},
+        "issue": {"type": ["string", "null"]}
+      },
+      "required": ["value", "source", "fact_ids", "issue"],
+      "additionalProperties": false
+    }
+  },
   "allOf": [
+    {
+      "if": {"required": ["factual_ibu"]},
+      "then": {
+        "properties": {
+          "brew": {
+            "required": ["recipe", "journal"],
+            "properties": {
+              "journal": {
+                "contains": {
+                  "required": ["type", "to"],
+                  "properties": {"type": {"const": "transition"}, "to": {"const": "completed"}}
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     {
       "if": {"required": ["hop_plan_at_start"]},
       "then": {"properties": {"brew": {"required": ["recipe"]}}}

@@ -76,6 +76,10 @@ def run_brew_command(
             "outcome": "revision_conflict",
             "state": project(journal, current, datetime.now(UTC), zone),
         }
+    except CommandUnavailable as error:
+        if command == "calculate_factual_ibu":
+            return {"outcome": "unavailable", "reason": str(error)}
+        raise
     except StageExitConfirmationRequired as error:
         return {
             "outcome": "confirmation_required",
@@ -99,6 +103,8 @@ def _mutate(
     revision = current.revision
     command = msg["type"].rsplit("/", 1)[-1]
     values = msg.get("values", {})
+    if command == "calculate_factual_ibu":
+        return journal.calculate_factual_ibu(batch_id, expected_revision=revision)
     if command == "execute":
         stage = restore_stage(brew).stage
         for offered in journal.commands(batch, observed_at=now):

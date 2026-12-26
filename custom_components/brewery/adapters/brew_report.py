@@ -2,9 +2,11 @@
 
 # ruff: noqa: TID252
 from dataclasses import asdict
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
+from ..documents.factual_ibu import project_factual_ibu
 from ..domain.efsm.brew_report import calculate_brew_report
+from ..domain.efsm.journal import restore_stage
 from .brew_state import started
 
 if TYPE_CHECKING:
@@ -12,6 +14,7 @@ if TYPE_CHECKING:
 
     from ..domain.storage.sqlite import StoredDocument
     from ..models.generated.batch import Batch
+    from ..models.generated.brew import StartedBrew
 
 
 def report_result(
@@ -22,6 +25,9 @@ def report_result(
     brew = started(batch)
     report = calculate_brew_report(batch, brew, observed_at)
     payload = asdict(report)
+    payload["factual_ibu"] = project_factual_ibu(
+        batch, cast("StartedBrew", batch["brew"]), restore_stage(brew).stage
+    )
     del payload["volumes"]["mash_water_unusable"]
     if report.volumes.mash_water_source is None:
         del payload["volumes"]["mash_water_source"]

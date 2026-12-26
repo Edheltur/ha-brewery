@@ -792,6 +792,39 @@
         "ph": {"type": "array", "items": {"$ref": "#/$defs/BrewReportPhPoint"}},
         "density": {"type": "array", "items": {"$ref": "#/$defs/BrewReportDensityPoint"}},
         "additions": {"type": "array", "items": {"$ref": "brew.json#/$defs/ingredient_added"}},
+        "factual_ibu": {
+          "type": "object",
+          "properties": {
+            "actual": {
+              "oneOf": [
+                {
+                  "$ref": "batch.json#/properties/factual_ibu"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "accepted": {
+              "oneOf": [
+                {
+                  "$ref": "hop-plan.json#/$defs/HopPlanForecast"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "comparison_reason": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "actual",
+            "accepted"
+          ],
+          "additionalProperties": false
+        },
         "planned_hops": {
           "type": "array",
           "items": {
@@ -894,6 +927,46 @@
             }
           },
           "required": ["request", "result"],
+          "additionalProperties": false
+        },
+        "brewery/brews/calculate_factual_ibu": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "object",
+              "properties": {
+                "batch_id": {
+                  "type": "string"
+                },
+                "expected_revision": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "batch_id",
+                "expected_revision"
+              ],
+              "additionalProperties": false
+            },
+            "result": {
+              "oneOf": [
+                {"$ref": "#/$defs/BrewMutation"},
+                {
+                  "type": "object",
+                  "properties": {
+                    "outcome": {"const": "unavailable"},
+                    "reason": {"type": "string"}
+                  },
+                  "required": ["outcome", "reason"],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          },
+          "required": [
+            "request",
+            "result"
+          ],
           "additionalProperties": false
         },
         "brewery/brews/report": {
@@ -1769,6 +1842,7 @@
         "brewery/batches/start",
         "brewery/brews/get",
         "brewery/brews/report",
+        "brewery/brews/calculate_factual_ibu",
         "brewery/brews/fermentation",
         "brewery/brews/subscribe",
         "brewery/brews/subscribe_active",
