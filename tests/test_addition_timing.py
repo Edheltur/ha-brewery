@@ -4,6 +4,8 @@ import unittest
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 
+from schema_support import stock_example
+
 from custom_components.brewery.adapters.brew_preparation import (
     addition_rows,
     manual_addition_rows,
@@ -18,18 +20,17 @@ from custom_components.brewery.domain.efsm.addition_timing import (
     build_action_time_plan,
 )
 from custom_components.brewery.models.generated.brew import StartedBrew
-from scripts.catalog_validation.schemas import DATA, load_validators, read_json
+from scripts.catalog_validation.schemas import DATA, read_json
 
 
 class AdditionTimingTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.loader = DocumentLoader()
-        cls.example = load_validators()["brew.json"].schema["examples"][0]
         cls.process = read_json(DATA / "process.json")
 
     def setUp(self) -> None:
-        self.brew = deepcopy(self.example)
+        self.brew = stock_example("brew.json")
         self.brew["process"] = deepcopy(self.process)
         self.brew["journal"] = []
         self.recipe = self.brew["recipe"]["beerjson"]
@@ -237,7 +238,7 @@ class AdditionTimingTest(unittest.TestCase):
             self.brew["journal"] = [{**fact, "recipe_addition_index": 0}]
             self._started()
         self.brew["journal"] = []
-        self.brew["process"] = self.example["process"]
+        self.brew["process"] = stock_example("brew.json")["process"]
         self.assertFalse(
             any(
                 row.addition and row.addition.kind == "fermentable"

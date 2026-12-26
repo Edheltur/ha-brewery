@@ -3,19 +3,21 @@
 import unittest
 from copy import deepcopy
 
+from schema_support import stock_validators
+
 from scripts.catalog_validation.process import (
     check_process_bindings,
     check_process_links,
     stage_commands,
 )
-from scripts.catalog_validation.schemas import DATA, load_validators, read_json
+from scripts.catalog_validation.schemas import DATA, read_json
 from scripts.model_diagrams import ROOT, process_diagram
 
 
 class ProcessTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.validators = load_validators()
+        cls.validators = stock_validators()
 
     def setUp(self) -> None:
         self.process = {

@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 from typing import Any
 from unittest.mock import patch
 
+from schema_support import stock_validators
 from ws_support import _RECIPE_NOTES, _START_MASH, WebSocketTestCase
 
 from custom_components.brewery.adapters.websocket import STORAGE
@@ -14,7 +15,6 @@ from custom_components.brewery.domain.storage.sqlite import (
     DocumentStore,
     StoredDocument,
 )
-from scripts.catalog_validation.schemas import load_validators
 
 
 class BrewWebSocketTest(WebSocketTestCase):
@@ -425,7 +425,7 @@ class BrewWebSocketTest(WebSocketTestCase):
             )
 
         state = (await command("get"))["result"]
-        validator = load_validators()["websocket.json"]
+        validator = stock_validators()["websocket.json"]
         validator.evolve(
             schema={**validator.schema, "$ref": "#/$defs/BrewState"}
         ).validate(state)

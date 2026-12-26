@@ -3,6 +3,8 @@
 from copy import deepcopy
 from unittest import TestCase
 
+from schema_support import stock_validators
+
 from custom_components.brewery.domain.tempered_volumes import (
     TemperedVolume,
     recalculate_volume_l,
@@ -10,7 +12,6 @@ from custom_components.brewery.domain.tempered_volumes import (
 from custom_components.brewery.models.generated.tempered_volume import (
     TemperedVolumeType,
 )
-from scripts.catalog_validation.schemas import load_validators
 
 
 class TemperedVolumesTest(TestCase):
@@ -66,7 +67,7 @@ class TemperedVolumesTest(TestCase):
                 recalculate_volume_l(value, temperature)
 
     def test_schema_requires_both_quantities_and_checks_bounds_by_unit(self) -> None:
-        validator = load_validators()["tempered_volume.json"]
+        validator = stock_validators()["tempered_volume.json"]
         volume = {"value": 0, "unit": "ml"}
         self.assertFalse(validator.is_valid({"volume": volume}))
         for unit, value, valid in (

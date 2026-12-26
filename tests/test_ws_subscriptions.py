@@ -9,11 +9,11 @@ from homeassistant.components.websocket_api import (
     async_register_command,
 )
 from homeassistant.components.websocket_api.commands import handle_unsubscribe_events
+from schema_support import stock_validators
 from ws_support import _START_MASH, WebSocketTestCase
 
 from custom_components.brewery.adapters.planning import active_brews
 from custom_components.brewery.adapters.websocket import STORAGE
-from scripts.catalog_validation.schemas import load_validators
 
 
 class SubscriptionWebSocketTest(WebSocketTestCase):
@@ -75,7 +75,7 @@ class SubscriptionWebSocketTest(WebSocketTestCase):
         self.assertEqual(reply["outcome"], "applied")
         event = (await receive(tablet_replies))["event"]
         self.assertEqual(event, reply["state"])
-        validator = load_validators()["websocket.json"]
+        validator = stock_validators()["websocket.json"]
         validator.evolve(
             schema={**validator.schema, "$ref": "#/$defs/BrewState"}
         ).validate(event)
@@ -111,7 +111,7 @@ class SubscriptionWebSocketTest(WebSocketTestCase):
 
         self.assertTrue((await receive())["success"])
         self.client, self.replies = admin, admin_replies
-        validator = load_validators()["websocket.json"]
+        validator = stock_validators()["websocket.json"]
         event_schema = validator.evolve(
             schema={**validator.schema, "$ref": "#/$defs/CatalogEvent"}
         )
@@ -411,7 +411,7 @@ class SubscriptionWebSocketTest(WebSocketTestCase):
                 reply = await self._command("list")
                 self.assertTrue(reply["success"], reply)
                 [row] = reply["result"]
-                validator = load_validators()["websocket.json"]
+                validator = stock_validators()["websocket.json"]
                 validator.evolve(
                     schema={**validator.schema, "$ref": "#/$defs/RecipeListEntry"}
                 ).validate(row)
@@ -519,7 +519,7 @@ class SubscriptionWebSocketTest(WebSocketTestCase):
 
         async def membership() -> list[dict[str, Any]]:
             event = (await receive())["event"]
-            validator = load_validators()["websocket.json"]
+            validator = stock_validators()["websocket.json"]
             validator.evolve(
                 schema={**validator.schema, "$ref": "#/$defs/ActiveBrewEvent"}
             ).validate(event)
