@@ -1155,3 +1155,352 @@ it("retains batch diagnostics and recipe notes through reconnect until a fresh o
   await new Promise<void>((resolve) => setTimeout(resolve, 0));
   expect(diagnostics()).toBeNull();
 });
+
+it.each(["first", "retry", "retry-fails", "lost", "concurrent", "rights"] as const)(
+  "reconciles an explicit factual IBU write through fresh reads (%s)",
+  async (scenario) => {
+    const state = completedBrewWithNote("batch-1", "Journal retained");
+    const result = Promise.withResolvers<unknown>();
+    const reread = Promise.withResolvers<BrewReport>();
+    const base = {
+      basis_version: 1,
+      input_basis: "a".repeat(64),
+      model_version: "smph-1",
+      age_days: 42,
+    } as const;
+    const retry = scenario === "retry" || scenario === "retry-fails";
+    const initial = brewReport(state.revision, {
+      factual_ibu: retry
+        ? {
+            accepted: null,
+            actual: { ...base, status: "retryable", reason: "budget" },
+            calculation: { action: "retry" },
+          }
+        : { accepted: null, actual: null, calculation: { action: "first" } },
+    });
+    const final = brewReport(state.revision + 1, {
+      factual_ibu:
+        scenario === "retry-fails"
+          ? {
+              accepted: null,
+              actual: { ...base, status: "unavailable", reason: "outside_model" },
+              calculation: { action: null, reason: "outside_model" },
+            }
+          : {
+              accepted: {
+                baseline_ibu: 21.3,
+                model_version: "smph-0",
+                input_basis: "b".repeat(64),
+              },
+              actual: { ...base, status: "partial", ibu_42: 0, malt_ibu: 0, issues: ["hop_fact"] },
+              calculation: { action: null, reason: "already_calculated" },
+            },
+    });
+    let sent = false;
+    const fixture = brewFixture(state, ({ type }) => {
+      if (type === "brewery/brews/report") return sent ? reread.promise : initial;
+      if (type === "brewery/brews/calculate_factual_ibu") {
+        sent = true;
+        return result.promise;
+      }
+      throw new Error(String(type));
+    });
+    const brewer = { ...fixture.client, user: { is_admin: false } };
+    fixture.card.hass = brewer;
+    await fixture.openBatch();
+    await fixture.click("Brew report");
+    const label = retry ? "Retry IBU calculation" : "Calculate IBU";
+    await vi.waitFor(() => expect(fixture.button(label)).toBeTruthy());
+    const section = fixture.root.querySelector(".report-hops")!;
+    expect(section.previousElementSibling?.querySelector("h3")?.textContent).toBe("Cooling");
+    const panel = section.querySelector<ExpansionPanel>("ha-expansion-panel")!;
+    panel.expanded = true;
+    const action = fixture.button(label)!;
+    action.click();
+    action.click();
+    const writes = () =>
+      fixture.callWS.mock.calls.flatMap(([request]) =>
+        request.type === "brewery/brews/calculate_factual_ibu" ? [request] : [],
+      );
+    expect(writes()).toEqual([
+      {
+        type: "brewery/brews/calculate_factual_ibu",
+        batch_id: "batch-1",
+        expected_revision: state.revision,
+      },
+    ]);
+    if (scenario === "rights") {
+      fixture.card.hass = { ...brewer, user: undefined };
+    } else if (scenario === "lost") {
+      fixture.disconnect();
+      await fixture.readyWithoutSnapshot();
+    }
+    const savedState = { ...state, revision: final.revision };
+    fixture.push(savedState, scenario !== "first" && !retry);
+    if (retry || scenario === "first") result.resolve({ outcome: "applied", state: savedState });
+    if (scenario === "concurrent")
+      result.resolve({ outcome: "revision_conflict", state: savedState });
+    await vi.waitFor(() =>
+      expect(
+        fixture.callWS.mock.calls.filter(([r]) => r.type === "brewery/brews/report").length,
+      ).toBeGreaterThan(1),
+    );
+    expect(section.textContent).toContain("No accepted forecast");
+    expect(fixture.button(label)).toBeUndefined();
+    expect(fixture.root.querySelector(".report-chronology")?.textContent).toContain(
+      "Journal retained",
+    );
+    reread.resolve(final);
+    if (scenario === "retry-fails") {
+      await vi.waitFor(() => expect(section.textContent).toContain("outside the model’s range"));
+    } else {
+      await vi.waitFor(() => expect(section.textContent).toContain("Partial estimate"));
+      expect(section.textContent).toContain("0");
+      expect(section.textContent).toContain("21.3");
+      expect(section.textContent).toContain("different model versions");
+    }
+    expect(panel.expanded).toBe(true);
+    expect(fixture.root.querySelector(".report-hops")).toBe(section);
+    if (scenario === "lost" || scenario === "rights") {
+      result.resolve({ outcome: "applied", state });
+      await nextTick();
+      expect(section.textContent).toContain("Partial estimate");
+    }
+    expect(fixture.button("Retry IBU calculation")).toBeUndefined();
+    expect(writes()).toHaveLength(1);
+  },
+);
+
+it.each(["unavailable", "retryable", "complete"] as const)(
+  "leaves factual IBU read-only whenever admission is denied (%s)",
+  async (status) => {
+    const state = completedBrewWithNote("batch-1", "Journal retained");
+    const projection: BrewReport["factual_ibu"] = {
+      actual: {
+        basis_version: 1,
+        input_basis: "a".repeat(64),
+        age_days: 42,
+        model_version: "smph-1",
+        status,
+        ...(status === "complete"
+          ? { ibu_42: 0 }
+          : { reason: status === "retryable" ? "budget" : "outside_model" }),
+      },
+      accepted: null,
+      calculation: {
+        action: null,
+        reason: {
+          unavailable: "outside_model",
+          retryable: "missing_pinned_hop_inputs",
+          complete: "already_calculated",
+        }[status],
+      },
+    };
+    const fixture = brewFixture(state, ({ type }) => {
+      if (type === "brewery/brews/report")
+        return brewReport(state.revision, { factual_ibu: projection });
+      throw new Error(String(type));
+    });
+    await fixture.openBatch();
+    await fixture.click("Brew report");
+    await vi.waitFor(() => expect(fixture.root.querySelector(".report-hops")).toBeTruthy());
+    expect(fixture.root.querySelector(".report-hops ha-button")).toBeNull();
+    expect(fixture.callWS).not.toHaveBeenCalledWith(
+      expect.objectContaining({ type: "brewery/brews/calculate_factual_ibu" }),
+    );
+  },
+);
+
+it("reports pinned label AA and the original target independently of hop contributions", async () => {
+  const state = completedBrewWithNote("batch-1", "Journal retained");
+  const addition = {
+    id: "hop-fact",
+    type: "ingredient_added",
+    stage: "boil",
+    occurred_at: brewObserved,
+    ingredient_kind: "hop",
+    recipe_addition_index: 0,
+    amount: { value: 31.5, unit: "g" },
+  } as const;
+  const projection = {
+    accepted: { baseline_ibu: 25.3, model_version: "smph-1", input_basis: "a".repeat(64) },
+    actual: {
+      basis_version: 1,
+      input_basis: "b".repeat(64),
+      model_version: "smph-1",
+      age_days: 42,
+      status: "unavailable",
+      reason: "missing_pinned_hop_inputs",
+    },
+    calculation: { action: null, reason: "missing_pinned_hop_inputs" },
+  } as const;
+  const pin = {
+    passport: { facts: { declared_aa_pct: 9.1 } },
+    evaluated_on: "2026-10-25",
+    aging_version: "test",
+    unavailable_reason: "missing_start",
+  };
+  let report = brewReport(state.revision, {
+    additions: [addition],
+    conclusion_issues: [],
+    factual_ibu: projection,
+  });
+  const fixture = brewFixture(state, ({ type }) => {
+    if (type === "brewery/brews/report") return report;
+    throw new Error(String(type));
+  });
+  fixture.card.hass = {
+    ...fixture.client,
+    callWS: async <T>(request: { type: string }) => {
+      if (request.type !== "brewery/batches/get") return fixture.client.callWS<T>(request);
+      return {
+        revision: state.revision,
+        completed_brew: true,
+        batch: {
+          id: "batch-1",
+          brew: { started_at: brewStart, recipe: stout.recipe },
+          hop_plan_at_start: "plan",
+          hop_plan: {
+            additions: [
+              {
+                recipe_addition_index: 0,
+                variety: "Northern Brewer",
+                package_id: "p",
+                grams: 31.5,
+              },
+            ],
+            packages: { p: pin },
+            author_ibu: { value: { value: 24, unit: "IBUs" } },
+            target_ibu: 25.4,
+          },
+        },
+      } as T;
+    },
+  };
+  await fixture.openBatch();
+  await fixture.click("Brew report");
+  const section = fixture.root.querySelector(".report-hops")!;
+  const fact = () => section.querySelector("tbody tr td:last-child")!;
+  await vi.waitFor(() => expect(fact().textContent).toContain("9.1"));
+  expect(fact().textContent).toContain("31.5");
+  const values = [...section.querySelectorAll("ha-expansion-panel dt")].map((element) => [
+    element.textContent?.trim(),
+    element.nextElementSibling?.textContent?.trim(),
+  ]);
+  expect(values).toContainEqual(["Original SMPH target", expect.stringContaining("25.4")]);
+  expect(values.some(([, value]) => value?.startsWith("24 "))).toBe(true);
+  expect(section.querySelector("dd")?.textContent).toContain("25.3");
+  expect(section.querySelector(".portion")?.textContent).not.toContain("Remaining AA");
+  const limitations = fixture.root.querySelector(".report-limitations")!;
+  expect(limitations.textContent).toContain("Factual IBU estimate unavailable");
+  expect(limitations.textContent).not.toContain("pinned F");
+
+  report = brewReport(state.revision + 1, {
+    additions: [{ ...addition, actual_hop: { variety: "Saaz" } }],
+    conclusion_issues: [],
+    factual_ibu: {
+      ...projection,
+      actual: { ...projection.actual, status: "partial", ibu_42: 0 },
+    },
+  });
+  fixture.push({ ...state, revision: report.revision });
+  await vi.waitFor(() => expect(section.textContent).toContain("Saaz"));
+  expect(fact().textContent).toContain("31.5");
+  expect(fact().querySelector("small")).toBeNull();
+  expect(fixture.root.querySelector(".report-limitations")).toBe(limitations);
+  expect(limitations.textContent).toContain("Factual IBU estimate is partial");
+});
+
+it("reconciles an IBU timeout on the same socket across a mismatched report and a failed read", async () => {
+  const state = completedBrewWithNote("batch-1", "Journal retained");
+  const saved = { ...state, revision: state.revision + 1 };
+  const ack = Promise.withResolvers<unknown>();
+  const initial = brewReport(state.revision, {
+    factual_ibu: { accepted: null, actual: null, calculation: { action: "first" } },
+  });
+  const refreshed = brewReport(saved.revision, {
+    factual_ibu: {
+      accepted: null,
+      actual: {
+        basis_version: 1,
+        input_basis: "a".repeat(64),
+        model_version: "smph-1",
+        age_days: 42,
+        status: "complete",
+        ibu_42: 0,
+      },
+      calculation: { action: null, reason: "already_calculated" },
+    },
+  });
+  const failedRead = Promise.withResolvers<BrewReport>();
+  const read = vi
+    .fn()
+    .mockReturnValueOnce(initial)
+    .mockReturnValueOnce(failedRead.promise)
+    .mockReturnValueOnce(refreshed);
+  let sent = false;
+  const fixture = brewFixture(state, ({ type }) => {
+    if (type === "brewery/brews/report") return sent ? read() : initial;
+    if (type === "brewery/brews/calculate_factual_ibu") {
+      sent = true;
+      return ack.promise;
+    }
+    throw new Error(String(type));
+  });
+  await fixture.openBatch();
+  await fixture.click("Brew report");
+  await vi.waitFor(() => expect(fixture.button("Calculate IBU")).toBeTruthy());
+  const section = fixture.root.querySelector(".report-hops")!;
+  const panel = section.querySelector<ExpansionPanel>("ha-expansion-panel")!;
+  panel.expanded = true;
+
+  const started = performance.now();
+  fixture.button("Calculate IBU")!.click();
+  fixture.push(saved, false);
+  await vi.waitFor(() => expect(section.textContent).toContain("Calculating IBU"));
+  expect(read).not.toHaveBeenCalled();
+  await vi.waitFor(() => expect(fixture.button("Retry")).toBeTruthy(), { timeout: 17_000 });
+  expect(performance.now() - started).toBeGreaterThanOrEqual(14_999);
+  expect(fixture.socket.connected).toBe(true);
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(section.textContent).toContain("The calculation response was lost");
+  expect(section.textContent).not.toContain("Reading the current report");
+  expect(fixture.button("Calculate IBU")).toBeUndefined();
+
+  await fixture.click("Retry");
+  await vi.waitFor(() => expect(section.textContent).toContain("Reading the current report"));
+  failedRead.reject({ code: "read_failed" });
+  await vi.waitFor(() => expect(fixture.button("Retry")).toBeTruthy());
+  expect(section.textContent).not.toContain("Reading the current report");
+  expect(section.textContent).toContain("The calculation response was lost");
+  expect(fixture.button("Calculate IBU")).toBeUndefined();
+  expect(read).toHaveBeenCalledTimes(2);
+
+  await fixture.click("Retry");
+  await vi.waitFor(() =>
+    expect(section.querySelector("dl dd:last-child")?.textContent).toContain("0"),
+  );
+  expect(section.textContent).not.toContain("The calculation response was lost");
+  ack.resolve({ outcome: "unavailable", reason: "outside_model" });
+  await nextTick();
+  expect(section.textContent).not.toContain("outside the model’s range");
+  expect(read).toHaveBeenCalledTimes(3);
+  expect(fixture.button("Calculate IBU")).toBeUndefined();
+  expect(fixture.button("Retry")).toBeUndefined();
+  expect(fixture.root.querySelector(".report-hops")).toBe(section);
+  expect(panel.expanded).toBe(true);
+  expect(fixture.root.querySelector(".report-chronology")?.textContent).toContain(
+    "Journal retained",
+  );
+  expect(
+    fixture.callWS.mock.calls.filter(([r]) => r.type === "brewery/brews/calculate_factual_ibu"),
+  ).toEqual([
+    [
+      {
+        type: "brewery/brews/calculate_factual_ibu",
+        batch_id: "batch-1",
+        expected_revision: state.revision,
+      },
+    ],
+  ]);
+}, 22_000);
