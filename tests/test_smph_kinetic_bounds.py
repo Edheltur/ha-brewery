@@ -1,8 +1,9 @@
 """Independent controls for the outward SMPH kinetic enclosures."""
 
 import unittest
+from dataclasses import replace
 from decimal import Decimal, localcontext
-from math import exp, log, pi
+from math import exp, log, nextafter, pi
 from unittest.mock import patch
 
 from custom_components.brewery.domain.calculations._smph_interval import Interval
@@ -109,6 +110,122 @@ class TestHotKineticBounds(unittest.TestCase):
             self.assertEqual(
                 prepare_hot_kinetic_bounds(profile, cell_budget=1), BoundsFailure.BUDGET
             )
+
+    def test_event_at_rounded_cutoff_has_a_positive_suffix(self) -> None:
+        event = 0.6666666666666666
+        before, after = nextafter(event, 0), nextafter(event, 1)
+        profile = build_hot_profile(
+            boil_minutes=0,
+            post_boil_l=25,
+            evaporation_l_hour=0,
+            method=CoolingMethod.NONE,
+            samples=(TemperatureSample(1, 25),),
+            event_minutes=(event, before, after, event),
+        )
+        self.assertEqual(profile.boundaries, (0, before, event))
+        result = prepare_hot_kinetic_bounds(profile)
+        assert isinstance(result, HotKineticBounds)
+        self.assertEqual(
+            tuple(bound.start for bound in result.boundaries), (0, before, event)
+        )
+        suffix = result.boundaries[-1]
+        self.assertIsNone(suffix.end)
+        with localcontext() as context:
+            context.prec = 70
+            cutoff = Decimal(2) / 3
+            tail = cutoff - Decimal.from_float(event)
+        self.assertLessEqual(result.terminal_minutes.low, cutoff)
+        self.assertGreaterEqual(result.terminal_minutes.high, cutoff)
+        self.assertGreater(suffix.effective_minutes.low, 0)
+        self.assertLessEqual(suffix.effective_minutes.high, tail)
+        self.assertEqual(suffix, result.intervals[-1])
+        self.assertEqual(result.intervals[-2].then(suffix), result.boundaries[-2])
+
+    def test_event_at_exact_cutoff_shares_terminal_identity(self) -> None:
+        profile = build_hot_profile(
+            boil_minutes=0,
+            post_boil_l=25,
+            evaporation_l_hour=0,
+            method=CoolingMethod.NONE,
+            samples=(TemperatureSample(1, 0),),
+            event_minutes=(0.5, nextafter(0.5, 0), nextafter(0.5, 1)),
+        )
+        result = prepare_hot_kinetic_bounds(profile)
+        assert isinstance(result, HotKineticBounds)
+        self.assertEqual(result.terminal_minutes, Interval.point("0.5"))
+        self.assertEqual(
+            tuple(item.start for item in result.boundaries), profile.boundaries
+        )
+        self.assertEqual(result.boundaries[-1].effective_minutes, Interval.point(0))
+
+    def test_uncertain_evaporation_volume_is_distinct_from_cell_budget(self) -> None:
+        profile = build_hot_profile(
+            boil_minutes=0,
+            post_boil_l=1,
+            evaporation_l_hour=60,
+            method=CoolingMethod.NONE,
+            samples=(TemperatureSample(2, 50),),
+        )
+        # Independent integral of the capped exponential along T=100−25t.
+        cap = log(3.679294682 / 0.0243) / 0.0502
+        capped_time = max(0.0, (100 - cap) / 25)
+        remaining = (
+            1
+            - capped_time
+            - (exp(0.0502 * (100 - 25 * capped_time - cap)) - exp(0.0502 * (50 - cap)))
+            / (25 * 0.0502)
+        )
+        self.assertGreater(remaining, 0)
+        self.assertEqual(
+            prepare_hot_kinetic_bounds(profile, cells_per_minute=1),
+            BoundsFailure.UNCONFIRMED,
+        )
+        self.assertEqual(
+            prepare_hot_kinetic_bounds(profile, cells_per_minute=1, cell_budget=1),
+            BoundsFailure.BUDGET,
+        )
+        self.assertIsInstance(prepare_hot_kinetic_bounds(profile), HotKineticBounds)
+
+    def test_overlapping_event_and_cutoff_remain_unconfirmed(self) -> None:
+        profile = build_hot_profile(
+            boil_minutes=0,
+            post_boil_l=25,
+            evaporation_l_hour=0,
+            method=CoolingMethod.NONE,
+            samples=(TemperatureSample(1, 0),),
+            event_minutes=(0.5,),
+        )
+        assert profile.inputs is not None
+        (law,) = exact_temperatures(profile.inputs)
+        uncertain = replace(
+            law, stop=Interval(Decimal("0.499999999999"), Decimal("0.500000000001"))
+        )
+        with patch(
+            "custom_components.brewery.domain.calculations.smph_kinetic_bounds.exact_temperatures",
+            return_value=(uncertain,),
+        ):
+            self.assertEqual(
+                prepare_hot_kinetic_bounds(profile), BoundsFailure.UNCONFIRMED
+            )
+
+    def test_uncertain_flow_volume_before_event_is_unconfirmed(self) -> None:
+        settings = {
+            "boil_minutes": 64.0,
+            "post_boil_l": 25.678,
+            "evaporation_l_hour": 4.0,
+        }
+        base = build_hot_profile(method=CoolingMethod.PLATE, **settings)
+        event = base.boundaries[-1] - 0.001
+        profile = build_hot_profile(
+            method=CoolingMethod.PLATE, event_minutes=(event,), **settings
+        )
+        self.assertEqual(
+            prepare_hot_kinetic_bounds(profile, cells_per_minute=1),
+            BoundsFailure.UNCONFIRMED,
+        )
+        result = prepare_hot_kinetic_bounds(profile)
+        assert isinstance(result, HotKineticBounds)
+        self.assertGreater(result.terminal_minutes.low, Decimal(event))
 
     def test_exact_isothermal_gravity_thresholds(self) -> None:
         for minute in (30, 40):

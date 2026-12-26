@@ -36,10 +36,13 @@ class BoundsFailure(StrEnum):
 
 @dataclass(frozen=True)
 class KineticBounds:
-    """An enclosure between profile boundaries, with unrounded effective time."""
+    """An enclosure between boundaries, with unrounded effective time.
+
+    An end of None identifies a physical terminal without a unique float key.
+    """
 
     start: float
-    end: float
+    end: float | None
     transition: TransitionBounds
     effective_minutes: Interval
 
@@ -144,12 +147,12 @@ def _integrate_piece(
         cells = max(1, ceil(duration.high * grid))
         if law.boiling and not flow.high:
             cells = min(cells, grid)
-        if cells > budget[0]:
-            raise _CannotEnclose(BoundsFailure.BUDGET)
-        budget[0] -= cells
         step = duration / P(cells)
         left = first
         for index in range(cells):
+            if budget[0] == 0:
+                raise _CannotEnclose(BoundsFailure.BUDGET)
+            budget[0] -= 1
             right = last if index + 1 == cells else first + step * P(index + 1)
             temperature = law.range(left, right)
             loss = flow
@@ -158,7 +161,7 @@ def _integrate_piece(
             remaining = volume - step * loss
             if flow.high and remaining.low <= 0:
                 if not end_of_profile:
-                    raise _CannotEnclose(BoundsFailure.BUDGET)
+                    raise _CannotEnclose(BoundsFailure.UNCONFIRMED)
                 tail, survival = _terminal(law, left, volume, flow, evaporation)
                 temperature = law.range(left, left + tail)
                 cell = cell_bounds(tail, *rate_bounds(temperature), survival)
@@ -169,7 +172,7 @@ def _integrate_piece(
                     left + tail,
                 )
             if not law.boiling and remaining.low <= 0:
-                raise _CannotEnclose(BoundsFailure.BUDGET)
+                raise _CannotEnclose(BoundsFailure.UNCONFIRMED)
             survival = survival_bounds(step, flow, volume, remaining)
             transition = transition.then(
                 cell_bounds(step, *rate_bounds(temperature), survival)
@@ -203,14 +206,26 @@ def _prepare(
     volume = P(inputs.post_boil_l)
     intervals = []
     actual_end = ZERO
+    nominal_end = profile.boundaries[-1]
+    terminal_key: float | None = nominal_end
     for span, law in zip(profile.spans, laws, strict=True):
         curve = span.temperature
-        for first, last in pairwise(span_times(profile, span)):
+        times = span_times(profile, span)
+        final_span = curve.end == nominal_end
+        if final_span:
+            times, terminal_key = _terminal_keys(
+                times, inputs.event_minutes, law.stop, flowing=bool(span.flow_l_min)
+            )
+        stops = (*times[1:], terminal_key) if final_span else times[1:]
+        starts = times if final_span else times[:-1]
+        for index, (first, last) in enumerate(zip(starts, stops, strict=True)):
+            terminal = final_span and index == len(starts) - 1
             start = law.start if first == curve.start else P(first)
-            stop = law.stop if last == curve.end else P(last)
-            end_of_profile = last == profile.boundaries[-1]
-            if first != curve.start and start.high >= law.stop.low:
-                raise _CannotEnclose(BoundsFailure.UNCONFIRMED)
+            stop = (
+                law.stop
+                if last is None or terminal or (not final_span and last == curve.end)
+                else P(last)
+            )
             piece = _integrate_piece(
                 law,
                 start,
@@ -218,7 +233,7 @@ def _prepare(
                 flow=FLOW if span.flow_l_min else ZERO,
                 evaporation=evaporation,
                 volume=volume,
-                end_of_profile=end_of_profile,
+                end_of_profile=terminal,
                 grid=grid,
                 budget=budget,
             )
@@ -226,13 +241,47 @@ def _prepare(
                 KineticBounds(first, last, piece.transition, piece.elapsed)
             )
             volume, actual_end = piece.volume, piece.end
-    end = profile.boundaries[-1]
-    for event in inputs.event_minutes:
-        if event == end and P(event) != actual_end:
-            raise _CannotEnclose(BoundsFailure.UNCONFIRMED)
-        if event > end and P(event).low <= actual_end.high:
-            raise _CannotEnclose(BoundsFailure.UNCONFIRMED)
-    suffixes = [KineticBounds(end, end, TransitionBounds(), ZERO)]
+    if profile.spans and profile.spans[-1].flow_l_min:
+        if terminal_key is not None and terminal_key in inputs.event_minutes:
+            if P(terminal_key) != actual_end:
+                raise _CannotEnclose(BoundsFailure.UNCONFIRMED)
+        for event in inputs.event_minutes:
+            if event > nominal_end and P(event).low <= actual_end.high:
+                raise _CannotEnclose(BoundsFailure.UNCONFIRMED)
+    suffixes = (
+        []
+        if terminal_key is None
+        else [KineticBounds(terminal_key, terminal_key, TransitionBounds(), ZERO)]
+    )
     for interval in reversed(intervals):
-        suffixes.append(interval.then(suffixes[-1]))
+        suffixes.append(interval.then(suffixes[-1]) if suffixes else interval)
     return HotKineticBounds(tuple(intervals), tuple(reversed(suffixes)), actual_end)
+
+
+def _terminal_keys(
+    times: tuple[float, ...],
+    events: tuple[float, ...],
+    thermal_stop: Interval,
+    *,
+    flowing: bool,
+) -> tuple[tuple[float, ...], float | None]:
+    start, nominal_end = times[0], times[-1]
+    keys = [start]
+    terminal_key = nominal_end
+    for event in sorted(set(events)):
+        if event <= start or (flowing and event > nominal_end):
+            continue
+        minute = P(event)
+        if minute == thermal_stop:
+            terminal_key = event
+            continue
+        if minute.low > thermal_stop.high:
+            continue
+        if minute.high >= thermal_stop.low:
+            raise _CannotEnclose(BoundsFailure.UNCONFIRMED)
+        keys.append(event)
+    if keys[-1] >= terminal_key or (
+        terminal_key in events and P(terminal_key) != thermal_stop
+    ):
+        return tuple(keys), None
+    return tuple(keys), terminal_key

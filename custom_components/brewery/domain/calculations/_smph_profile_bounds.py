@@ -96,6 +96,9 @@ def _measured(
         u = ONE - t
         return base + t * (P(3) * u * (u * a + t * b) + t * t * d)
 
+    if last[1] < 50 and da == db == delta / (last[0] - first[0]):
+        cutoff = first[0] + (last[0] - first[0]) * (50 - first[1]) / delta
+        return ExactTemperature(start, _rational(cutoff), at)
     result = ExactTemperature(start, end, at)
     if last[1] < 50:
         result = ExactTemperature(start, crossing(result, CUTOFF, rising=False), at)
