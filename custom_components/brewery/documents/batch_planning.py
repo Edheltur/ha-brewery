@@ -42,6 +42,7 @@ from .hop_packages import HopPackages
 from .hop_plan import (
     HopPlanOutdatedError,
     HopPlanStatus,
+    calculation_basis,
     hop_plan_basis,
     hop_plan_status,
     snapshot_package,
@@ -462,6 +463,8 @@ class BatchPlanning:
             batch = document.payload
             if "hop_plan" not in batch:
                 return document, HopPlanStatus.ABSENT
+            if "recipe" in batch["brew"]:
+                return document, HopPlanStatus.HISTORICAL
             return document, hop_plan_status(batch, self.original_recipe(batch))
 
     def draft_hop_plan(
@@ -534,8 +537,17 @@ class BatchPlanning:
         with self._store.transaction():
             batch, brew = self._planned(draft.batch_id, draft.revision)
             recipe = self._recipe(brew["recipe_id"])
-            if draft.plan["basis"] != hop_plan_basis(batch, recipe):
+            if calculation_basis(draft.plan["basis"]) != hop_plan_basis(batch, recipe):
                 raise HopPlanOutdatedError(draft.batch_id)
+            if (
+                "forecast" in draft.plan
+                or "target_ibu" in draft.plan
+                or draft.plan.get("unavailable_reason")
+                not in {"manual_plan", "aging_refreshed"}
+            ):
+                raise ValueError(
+                    "Only manual hop plans with an explicit reason can be accepted"
+                )
             batch["hop_plan"] = draft.plan
             return self._update(batch, draft.revision)
 

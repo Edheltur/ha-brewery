@@ -25,7 +25,12 @@ from ..domain.quantities import is_mass
 if TYPE_CHECKING:
     from ..domain.calculations.hop_aging import AcidChoices
     from ..models.generated.batch import Batch
-    from ..models.generated.hop_package import HopPackage, HopSnapshotMeasurement
+    from ..models.generated.hop_package import (
+        HopPackage,
+        HopPackageDate,
+        HopRetailDate,
+        HopSnapshotMeasurement,
+    )
     from ..models.generated.hop_plan import (
         HopPlan,
         HopPlanAcidChoices,
@@ -42,6 +47,7 @@ class HopPlanStatus(StrEnum):
 
     ABSENT = "absent"
     CURRENT = "current"
+    HISTORICAL = "historical"
     RECONFIRM = "reconfirm"
     REASSIGN = "reassign"
 
@@ -63,16 +69,12 @@ def hop_plan_basis(batch: Batch, recipe: Recipe) -> HopPlanBasis:
     conditions: HopPlanConditions = {"batch_size": beer["batch_size"]}
     if "original_gravity" in beer:
         conditions["original_gravity"] = beer["original_gravity"]
-    if "ibu_estimate" in beer:
-        conditions["author_ibu"] = beer["ibu_estimate"]
     if (boil := beer.get("boil")) is not None:
         conditions["boil_time"] = boil["boil_time"]
         if "pre_boil_size" in boil:
             conditions["pre_boil_size"] = boil["pre_boil_size"]
     if "chiller_type" in cooling:
         conditions["chiller_type"] = cooling["chiller_type"]
-    if "use_prechiller" in cooling:
-        conditions["use_prechiller"] = cooling["use_prechiller"]
     if "mash_water_volume" in water:
         conditions["mash_water_volume"] = water["mash_water_volume"]
     if "sparge_water_volume" in water:
@@ -98,12 +100,20 @@ def _identity(addition: HopAdditionType) -> str:
     )
 
 
+def calculation_basis(basis: HopPlanBasis) -> HopPlanBasis:
+    """Compare older drafts using only the inputs consumed by the model."""
+    conditions = basis["conditions"].copy()
+    conditions.pop("author_ibu", None)
+    conditions.pop("use_prechiller", None)
+    return {**basis, "conditions": conditions}
+
+
 def hop_plan_status(batch: Batch, recipe: Recipe) -> HopPlanStatus:
     """Classify the plan without changing the saved assignments or quantities."""
     plan = batch.get("hop_plan")
     if plan is None:
         return HopPlanStatus.ABSENT
-    saved, current = plan["basis"], hop_plan_basis(batch, recipe)
+    saved, current = calculation_basis(plan["basis"]), hop_plan_basis(batch, recipe)
     if saved == current:
         return HopPlanStatus.CURRENT
     old, new = saved["additions"], current["additions"]
@@ -150,6 +160,56 @@ def _catalog_range(
     return CatalogRange(low / 100, high / 100, source, version)
 
 
+def _reported_date(
+    reported: HopPackageDate | HopRetailDate | None,
+) -> RetailDate | None:
+    if reported is None:
+        return None
+    year, month, *days = reported["value"].split("-")
+    return RetailDate(
+        int(year),
+        int(month),
+        int(days[0]) if days else None,
+        from_manufacture_label=reported["source"] == "retail_manufacture_assumption",
+    )
+
+
+def _earliest(reported: RetailDate) -> date:
+    return date(reported.year, reported.month, reported.day or 1)
+
+
+def _imprecise_date_issue(
+    purchase: RetailDate | None,
+    industrial: RetailDate | None,
+    retail: RetailDate | None,
+    observed: date,
+    harvest_year: int | None,
+    evaluated_on: date,
+) -> DateIssue | None:
+    """Check that the ranges admit an ordering without choosing actual days."""
+    limit = min(purchase.latest(), observed) if purchase else observed
+    if retail is not None:
+        if _earliest(retail) > limit:
+            return DateIssue.RETAIL_AFTER_LIMIT
+        limit = min(limit, retail.latest())
+    if industrial is not None and _earliest(industrial) > limit:
+        return DateIssue.INDUSTRIAL_AFTER_LIMIT
+    harvest = date(harvest_year, 1, 1) if harvest_year is not None else date.min
+    if limit < harvest or (industrial is not None and industrial.latest() < harvest):
+        return DateIssue.BEFORE_HARVEST_YEAR
+    if purchase is None:
+        return DateIssue.MISSING_PURCHASE
+    first_possible_purchase = max(
+        harvest,
+        _earliest(purchase),
+        _earliest(industrial) if industrial else date.min,
+        _earliest(retail) if retail else date.min,
+    )
+    if evaluated_on < first_possible_purchase:
+        return DateIssue.BREW_BEFORE_PURCHASE
+    return None
+
+
 def snapshot_package(passport: HopPackage, evaluated_on: date) -> HopPlanPackage:
     """Evaluate Garetz using only the supplied passport and explicit date."""
     facts = passport["facts"]
@@ -159,24 +219,25 @@ def snapshot_package(passport: HopPackage, evaluated_on: date) -> HopPlanPackage
         "aging_version": ASSUMPTIONS_VERSION,
     }
     purchase, industrial = facts.get("purchased"), facts.get("industrial_packed")
+    observed = date.fromisoformat(facts["observed_on"])
+    harvest_year = facts["harvest_year"]["value"] if "harvest_year" in facts else None
+    retail_date = _reported_date(facts.get("retail_repacked"))
     if (purchase and purchase["precision"] == "month") or (
         industrial and industrial["precision"] == "month"
     ):
-        snapshot["unavailable_reason"] = "day_required_for_purchase_or_industrial"
+        issue = _imprecise_date_issue(
+            _reported_date(purchase),
+            _reported_date(industrial),
+            retail_date,
+            observed,
+            harvest_year,
+            evaluated_on,
+        )
+        snapshot["unavailable_reason"] = (
+            issue.value if issue else "day_required_for_purchase_or_industrial"
+        )
         return snapshot
 
-    repacked = facts.get("retail_repacked")
-    retail_date = None
-    if repacked is not None:
-        year, month, *days = repacked["value"].split("-")
-        retail_date = RetailDate(
-            int(year),
-            int(month),
-            int(days[0]) if days else None,
-            from_manufacture_label=(
-                repacked["source"] == "retail_manufacture_assumption"
-            ),
-        )
     ba = loss = None
     catalog = passport.get("catalog")
     if catalog is not None:
@@ -190,13 +251,11 @@ def snapshot_package(passport: HopPackage, evaluated_on: date) -> HopPlanPackage
     aa = facts.get("declared_aa_pct")
     result = estimate_aging(
         PackageDates(
-            observed=date.fromisoformat(facts["observed_on"]),
+            observed=observed,
             purchase=date.fromisoformat(purchase["value"]) if purchase else None,
             industrial=date.fromisoformat(industrial["value"]) if industrial else None,
             retail=retail_date,
-            harvest_year=facts["harvest_year"]["value"]
-            if "harvest_year" in facts
-            else None,
+            harvest_year=harvest_year,
         ),
         evaluated_on,
         aa0=aa / 100 if aa is not None else None,

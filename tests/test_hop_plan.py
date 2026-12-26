@@ -328,3 +328,173 @@ class HopPlanTest(unittest.TestCase):
             self.planning.read_hop_plan(self.batch_id),
             (scaled, HopPlanStatus.RECONFIRM),
         )
+
+    def test_author_ibu_and_prechiller_do_not_change_calculation_basis(self):
+        author = {"method": "Tinseth", "value": {"value": 20, "unit": "IBUs"}}
+        self.beer["ibu_estimate"] = author
+        self.reimport()
+        initial = self.planning.update_cooling(
+            self.batch_id,
+            expected_revision=self.batch.revision,
+            cooling={"chiller_type": "immersion", "use_prechiller": False},
+        )
+        saved = self.planning.accept_hop_plan(
+            self.planning.draft_hop_plan(
+                self.batch_id,
+                self.additions,
+                expected_revision=initial.revision,
+            )
+        )
+        draft = self.planning.draft_hop_plan(
+            self.batch_id, self.additions, expected_revision=saved.revision
+        )
+        changed_author = {"method": "Other", "value": {"value": 35, "unit": "IBUs"}}
+        self.beer["ibu_estimate"] = changed_author
+        self.reimport()
+        self.assertEqual(
+            self.planning.read_hop_plan(self.batch_id), (saved, HopPlanStatus.CURRENT)
+        )
+        accepted = self.planning.accept_hop_plan(draft)
+        self.assertEqual(accepted.payload["hop_plan"]["author_ibu"], author)
+
+        toggled = self.planning.update_cooling(
+            self.batch_id,
+            expected_revision=accepted.revision,
+            cooling={"chiller_type": "immersion", "use_prechiller": True},
+        )
+        self.assertEqual(
+            self.planning.read_hop_plan(self.batch_id), (toggled, HopPlanStatus.CURRENT)
+        )
+        prepared = self.planning.draft_hop_plan(
+            self.batch_id, self.additions, expected_revision=toggled.revision
+        )
+        self.assertEqual(prepared.plan["basis"], draft.plan["basis"])
+        reconfirmed = self.planning.accept_hop_plan(prepared)
+        self.assertEqual(reconfirmed.payload["hop_plan"]["author_ibu"], changed_author)
+        changed = self.planning.update_cooling(
+            self.batch_id,
+            expected_revision=reconfirmed.revision,
+            cooling={"chiller_type": "plate"},
+        )
+        self.assertEqual(
+            self.planning.read_hop_plan(self.batch_id),
+            (changed, HopPlanStatus.RECONFIRM),
+        )
+
+    def test_scaled_plan_reads_as_history_after_source_recipe_is_pinned(self):
+        scaled = self.planning.update_water_volumes(
+            self.batch_id,
+            expected_revision=self.batch.revision,
+            **(_VOLUMES | {"mash_water_volume": 40}),
+            expected_recipe_revision=self.recipe.revision,
+            recipe_scale=2,
+        )
+        saved = self.planning.accept_hop_plan(
+            self.planning.draft_hop_plan(
+                self.batch_id,
+                self.additions,
+                expected_revision=scaled.revision,
+            )
+        )
+        plan = saved.payload["hop_plan"]
+        self.assertEqual(
+            self.planning.read_hop_plan(self.batch_id), (saved, HopPlanStatus.CURRENT)
+        )
+        started = self.planning.start(
+            self.batch_id,
+            expected_revision=saved.revision,
+            expected_recipe_revision=self.recipe.revision,
+        )
+        historical, status = self.planning.read_hop_plan(self.batch_id)
+        self.assertEqual(status, HopPlanStatus.HISTORICAL)
+        self.assertEqual(historical, started)
+        self.assertEqual(historical.payload["hop_plan"], plan)
+        source_hops = historical.payload["brew"]["recipe"]["beerjson"]["ingredients"][
+            "hop_additions"
+        ]
+        self.assertEqual(source_hops[0]["amount"], {"value": 30, "unit": "g"})
+        self.assertEqual(plan["additions"][0]["grams"], 31)
+
+    def test_accept_refuses_unconfirmed_calculations_without_writing(self):
+        saved = self.save_manual()
+        draft = self.planning.draft_hop_plan(
+            self.batch_id, self.additions, expected_revision=saved.revision
+        )
+        with_forecast = deepcopy(draft.plan)
+        del with_forecast["unavailable_reason"]
+        with_forecast["forecast"] = {
+            "baseline_ibu": 123,
+            "model_version": "invented",
+            "input_basis": "0" * 64,
+        }
+        for plan in (
+            with_forecast,
+            {**draft.plan, "target_ibu": 99},
+            {**draft.plan, "unavailable_reason": "invented"},
+        ):
+            with self.subTest(plan=plan):
+                with self.assertRaisesRegex(ValueError, "Only manual hop plans"):
+                    self.planning.accept_hop_plan(draft._replace(plan=plan))
+                self.assertEqual(self.planning.read(self.batch_id), saved)
+
+    def test_partial_dates_distinguish_conflicts_and_keep_original_precision(self):
+        month = {"precision": "month", "value": "2026-01", "source": "label"}
+        facts = {"name": "Cascade", "observed_on": "2026-03-01", "purchased": month}
+        for industrial, reason in (
+            (_DAY, "day_required_for_purchase_or_industrial"),
+            (
+                {**_DAY, "value": "2026-02-01"},
+                "industrial_after_retail_purchase_or_observation",
+            ),
+            (
+                {**month, "value": "2026-02"},
+                "industrial_after_retail_purchase_or_observation",
+            ),
+        ):
+            with self.subTest(industrial=industrial):
+                package = self.packages.create(
+                    {**facts, "industrial_packed": industrial}
+                )
+                package_id = package.payload["id"]
+                self.additions[0]["package_id"] = package_id
+                draft = self.planning.draft_hop_plan(
+                    self.batch_id, self.additions, expected_revision=self.batch.revision
+                )
+                snapshot = draft.plan["packages"][package_id]
+                self.assertEqual(snapshot["passport"], package.payload)
+                self.assertEqual(snapshot["unavailable_reason"], reason)
+                self.assertNotIn("aging", snapshot)
+
+    def test_unknown_hemisphere_uses_both_calendars_for_retail_month(self):
+        moved = self.planning.reschedule(
+            self.batch_id,
+            "2026-12-27T10:00:00+05:00",
+            expected_revision=self.batch.revision,
+        )
+        for month, start, hemisphere in (
+            ("10", "2026-05-01", "south"),
+            ("11", "2026-11-01", "north"),
+        ):
+            with self.subTest(month=month):
+                package = self.packages.create(
+                    {
+                        "name": "Cascade",
+                        "observed_on": "2026-12-05",
+                        "purchased": {**_DAY, "value": "2026-12-05"},
+                        "retail_repacked": {
+                            "precision": "month",
+                            "value": f"2026-{month}",
+                            "source": "retail_manufacture_assumption",
+                        },
+                    }
+                )
+                package_id = package.payload["id"]
+                self.additions[0]["package_id"] = package_id
+                draft = self.planning.draft_hop_plan(
+                    self.batch_id, self.additions, expected_revision=moved.revision
+                )
+                snapshot = draft.plan["packages"][package_id]
+                self.assertEqual(snapshot["passport"], package.payload)
+                self.assertEqual(snapshot["aging"]["start_source"], "harvest_calendar")
+                self.assertEqual(snapshot["aging"]["start"], start)
+                self.assertEqual(snapshot["aging"]["calendar_hemisphere"], hemisphere)
