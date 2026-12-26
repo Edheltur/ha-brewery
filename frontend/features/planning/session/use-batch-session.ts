@@ -134,6 +134,7 @@ export function useBatchSession({
       else failure.value = message;
       if (
         errorCode === "planning_conflict" ||
+        errorCode === "hop_plan_outdated" ||
         errorCode === "milling_selection_outdated" ||
         errorCode === "water_plan_outdated" ||
         errorCode === "recipe_scale_outdated"

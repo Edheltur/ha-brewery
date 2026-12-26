@@ -5,6 +5,7 @@ from dataclasses import asdict
 from datetime import datetime
 from typing import TYPE_CHECKING, TypedDict, cast
 
+from ..documents.hop_projection import project_brew
 from ..domain.calculations.brew_context import build_brew_context
 from ..domain.density import (
     DensityUnavailable,
@@ -66,7 +67,7 @@ class ActionView(TypedDict):
 
 def started(batch: Batch) -> StartedBrew:
     """Narrow a batch already loaded through BrewJournal."""
-    return cast("StartedBrew", batch["brew"])
+    return project_brew(batch, cast("StartedBrew", batch["brew"]))
 
 
 def action_view(action: AvailableAction, stage: str, brew: StartedBrew) -> ActionView:
@@ -273,9 +274,12 @@ def project(
         }
         _project_volume_and_yeast(view, brew, entry)
         if entry["type"] == "ingredient_added" and entry["ingredient_kind"] != "acid":
-            view["ingredient"] = recipe_ingredient(
+            ingredient = recipe_ingredient(
                 brew, entry["ingredient_kind"], entry["recipe_addition_index"]
             )
+            if entry["ingredient_kind"] == "hop" and "actual_hop" in entry:
+                view["actual_hop_name"] = entry["actual_hop"]["variety"]
+            view["ingredient"] = ingredient
         if entry["type"] == "measurement" and entry["metric"] == "density":
             view["density"] = density_projection(entry, profiles[entry["instrument"]])
         elif entry["type"] == "sample":

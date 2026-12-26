@@ -19,7 +19,8 @@ def report_result(
 ) -> dict[str, object]:
     """Project the current stored revision with time and unit metadata."""
     batch = current.payload
-    report = calculate_brew_report(batch, started(batch), observed_at)
+    brew = started(batch)
+    report = calculate_brew_report(batch, brew, observed_at)
     payload = asdict(report)
     del payload["volumes"]["mash_water_unusable"]
     if report.volumes.mash_water_source is None:
@@ -36,6 +37,13 @@ def report_result(
         }
         for group in report.wcf
     ]
+    if batch.get("hop_plan_at_start") == "plan":
+        payload["planned_hops"] = [
+            {"index": index, "name": hop["name"], "amount": hop["amount"]}
+            for index, hop in enumerate(
+                brew["recipe"]["beerjson"]["ingredients"].get("hop_additions", [])
+            )
+        ]
     return {
         "batch_id": batch["id"],
         "revision": current.revision,

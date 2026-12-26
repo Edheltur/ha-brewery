@@ -627,11 +627,21 @@ class BatchPlanning:
         expected_revision: int,
         expected_recipe_revision: int,
         instruments: Sequence[str] = (),
+        use_recipe_hops: bool = False,
     ) -> StoredDocument[Batch]:
         """Start the brew using the exact batch and recipe revisions reviewed."""
         with self._store.transaction():
             batch, brew = self._planned(batch_id, expected_revision)
             original = self._current_recipe(brew["recipe_id"], expected_recipe_revision)
+            hop_status = hop_plan_status(batch, original)
+            stale_hops = hop_status in {HopPlanStatus.RECONFIRM, HopPlanStatus.REASSIGN}
+            if stale_hops and not use_recipe_hops:
+                raise HopPlanOutdatedError(batch_id)
+            if use_recipe_hops and not stale_hops:
+                raise ValueError("Recipe hop fallback requires an outdated hop plan")
+            batch["hop_plan_at_start"] = (
+                "plan" if hop_status is HopPlanStatus.CURRENT else "recipe"
+            )
             water_volume_defaults(original)
             plan = batch.get("water_plan", {})
             volumes = _volumes(plan)

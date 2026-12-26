@@ -360,6 +360,16 @@
       ],
       "unevaluatedProperties": false
     },
+    "ActualHop": {
+      "title": "ActualHop",
+      "type": "object",
+      "properties": {
+        "variety": {"type": "string", "pattern": "\\S"},
+        "declared_aa_pct": {"type": "number", "minimum": 0, "maximum": 100}
+      },
+      "required": ["variety"],
+      "additionalProperties": false
+    },
     "ingredient_added": {
       "description": "Подтверждение рецептурной навески или запись фактической дозы кислоты.",
       "type": "object",
@@ -397,6 +407,7 @@
                 "miscellaneous"
               ]
             },
+            "actual_hop": {"$ref": "#/$defs/ActualHop"},
             "amount": {
               "description": "Фактическая доза. В прежних записях может отсутствовать.",
               "oneOf": [
@@ -408,7 +419,9 @@
           },
           "required": [
             "recipe_addition_index"
-          ]
+          ],
+          "if": {"required": ["actual_hop"]},
+          "then": {"properties": {"ingredient_kind": {"const": "hop"}}}
         },
         {
           "properties": {

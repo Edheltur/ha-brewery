@@ -201,6 +201,14 @@ const duration = computed(() => {
         </ha-alert>
       </header>
       <ReportSummary :report="snapshot.report" :duration="duration" />
+      <section v-if="snapshot.report.planned_hops?.length">
+        <h4>{{ i18n.t("brew.report.planned_hops") }}</h4>
+        <ul>
+          <li v-for="hop in snapshot.report.planned_hops" :key="hop.index">
+            {{ hop.name }} · {{ display.quantity(hop.amount) }}
+          </li>
+        </ul>
+      </section>
       <section v-if="transfers.length">
         <h4>{{ i18n.t("brew.fermentation.title") }}</h4>
         <div v-for="(link, index) in transfers" :key="link.id" class="fermentation-row">

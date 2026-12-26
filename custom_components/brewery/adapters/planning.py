@@ -16,6 +16,8 @@ from ..documents.batch_planning import (
 )
 from ..documents.beerjson_export import is_completed_brew
 from ..documents.catalog_projection import batch_summaries
+from ..documents.hop_plan import HopPlanStatus, hop_plan_status
+from ..documents.hop_projection import effective_hops, effective_plan, project_recipe
 from ..documents.instruments import instrument_profiles
 from ..documents.recipe_catalog import RecipeCatalog, RecipeNotFoundError
 from ..documents.recipe_water import recipe_targets_mg_l
@@ -308,9 +310,15 @@ def _get(
         result["grain_snapshot"] = _grain_view(
             snapshot, batch.get("clarifications", {})
         )
+        _project_hops(result, batch, snapshot, snapshot)
     if is_completed_brew(batch):
         result["completed_brew"] = True
     if recipe is not None:
+        if "hop_plan" in batch:
+            result["hop_plan_outdated"] = hop_plan_status(batch, recipe.payload) in {
+                HopPlanStatus.RECONFIRM,
+                HopPlanStatus.REASSIGN,
+            }
         plan = batch.get("water_plan", {})
         mash = plan.get("mash_water_volume")
         sparge = plan.get("sparge_water_volume")
@@ -332,8 +340,11 @@ def _get(
         }
         result["scaling_outdated"] = planning.scaling_outdated(batch, recipe.payload)
         if not result["scaling_outdated"]:
-            result["effective_recipe"] = planning.effective_recipe(
-                batch, recipe.payload
+            _project_hops(
+                result,
+                batch,
+                recipe.payload,
+                planning.effective_recipe(batch, recipe.payload),
             )
         _add_plan_diagnostics(loader, result, recipe.payload, match)
         result["suggest_ice"] = suggests_ice(batch.get("clarifications", {}))
@@ -376,6 +387,19 @@ def _get(
             clarifications=batch.get("clarifications"),
         )
     return result
+
+
+def _project_hops(
+    result: BatchPlanningResult, batch: Batch, original: Recipe, scaled: Recipe
+) -> None:
+    plan = effective_plan(batch, original)
+    if plan is None:
+        if "recipe_id" in batch["brew"]:
+            result["effective_recipe"] = scaled
+        return
+    hops = effective_hops(scaled, plan)
+    result["effective_recipe"] = project_recipe(scaled, hops)
+    result["unknown_hop_aa_indices"] = [hop.index for hop in hops if not hop.aa_known]
 
 
 def _number(value: object) -> float:
@@ -744,6 +768,7 @@ def _update_batch(planning: BatchPlanning, msg: dict[str, Any]) -> object:
                     expected_revision=revision,
                     expected_recipe_revision=msg["expected_recipe_revision"],
                     instruments=msg.get("instruments", []),
+                    use_recipe_hops=msg.get("use_recipe_hops", False),
                 )
             )
     raise AssertionError(f"Unknown planning command {msg['type']}")

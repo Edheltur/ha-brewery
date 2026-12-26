@@ -35,6 +35,32 @@ const compactShoppingIngredients = {
   culture_additions: [{ name: "US-05", type: "ale", amount: { value: 11, unit: "g" } }],
 };
 
+it("keeps effective hop doses with distinct or unknown AA separate", async () => {
+  const { openBatch } = mountShopping(
+    "0",
+    false,
+    "en",
+    undefined,
+    {
+      ...compactShoppingIngredients,
+      hop_additions: [
+        { name: "B", amount: { value: 30, unit: "g" }, alpha_acid: { value: 9, unit: "%" } },
+        { name: "B", amount: { value: 20, unit: "g" }, alpha_acid: { value: 6, unit: "%" } },
+        { name: "B", amount: { value: 35, unit: "g" }, alpha_acid: { value: 6, unit: "%" } },
+      ],
+    },
+    false,
+    [2],
+  );
+  const purchases = await openBatch();
+  expect(purchases.textContent).toMatch(/B \(9(?:\.0)? % AA\)/);
+  expect(purchases.textContent).toMatch(/B \(6(?:\.0)? % AA\)/);
+  const hopFields = [...purchases.querySelectorAll("input[aria-label]")].filter((input) =>
+    /\bB\b/.test(input.getAttribute("aria-label") ?? ""),
+  );
+  expect(hopFields).toHaveLength(3);
+});
+
 function mountShopping(
   state = "0",
   aggregate = false,
@@ -51,6 +77,7 @@ function mountShopping(
     }[];
   },
   effectiveExtras = false,
+  unknownHopAaIndices?: number[],
 ) {
   const recipe = {
     ...stout,
@@ -125,6 +152,7 @@ function mountShopping(
         return structuredClone({
           batch: planned,
           revision: batchRevision,
+          unknown_hop_aa_indices: unknownHopAaIndices,
           effective_recipe: {
             ...recipe.recipe,
             beerjson: {

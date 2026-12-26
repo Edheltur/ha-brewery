@@ -73,7 +73,11 @@
     "HopGrowingOrigin": {
       "title": "HopGrowingOrigin",
       "type": "object",
-      "properties": {"place": {"type": "string", "pattern": "\\S"}, "source": {"enum": ["label", "reported"]}},
+      "properties": {
+        "place": {"type": "string", "pattern": "\\S"},
+        "source": {"enum": ["label", "reported"]},
+        "hemisphere": {"enum": ["north", "south"]}
+      },
       "required": ["place", "source"],
       "additionalProperties": false
     },

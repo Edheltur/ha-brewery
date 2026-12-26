@@ -34,6 +34,35 @@ function changeSelector(element: HTMLElement, value: string | boolean | string[]
   element.dispatchEvent(new CustomEvent("value-changed", { detail: { value } }));
 }
 
+it("requires an explicit recipe choice before starting with a stale hop plan", async () => {
+  const plan = planningReviewFixture("stale-hop-plan", "stale-hop-plan");
+  plan.state.canStart = true;
+  plan.state.hopPlanOutdated = true;
+  await plan.open(false);
+  await vi.waitFor(() => expect(plan.button("Start brew")).toBeTruthy());
+  plan.button("Start brew")!.click();
+  const fallback = () => plan.input("[name=use_recipe_hops]");
+  await vi.waitFor(() => expect(fallback()).toBeTruthy());
+  expect(plan.confirm()).toHaveProperty("disabled", true);
+  expect(plan.requests("brewery/batches/start")).toHaveLength(0);
+
+  fallback().click();
+  await vi.waitFor(() => expect(plan.confirm()).toHaveProperty("disabled", false));
+  plan.confirm().click();
+  await vi.waitFor(() =>
+    expect(plan.requests("brewery/batches/start")).toEqual([
+      {
+        type: "brewery/batches/start",
+        batch_id: "stale-hop-plan",
+        expected_revision: 10,
+        expected_recipe_revision: 1,
+        instruments: [],
+        use_recipe_hops: true,
+      },
+    ]),
+  );
+});
+
 it.each(["active", "completed", "cancelled"] as const)(
   "closes an open reschedule editor when the refreshed batch is %s",
   async (status) => {

@@ -5,6 +5,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime
 from math import floor
+from sys import float_info
 from typing import TYPE_CHECKING
 
 from ..domain.efsm.addition_timing import is_cooling_addition
@@ -12,12 +13,14 @@ from ..domain.efsm.brew_report import calculate_brew_report
 from ..domain.efsm.journal import restore_stage
 from ..domain.quantities import is_mass
 from .export_water import ingredient_key, is_preparation_salt, project_water
+from .hop_projection import effective_hops, effective_plan, same_variety
 from .recipe_water import recipe_targets_mg_l
 
 if TYPE_CHECKING:
     from ..domain.efsm.brew_report import BrewReport, StageDuration
     from ..models.generated.batch import Batch, CalculatedProfilesMgL
     from ..models.generated.brew import IngredientAdded
+    from ..models.generated.hop_plan import HopPlan
     from ..models.generated.recipe import (
         BoilStepType,
         MiscellaneousAdditionType,
@@ -59,6 +62,7 @@ def export_batch(
     effective_recipe: Recipe | None,
     *,
     profiles: CalculatedProfilesMgL | None,
+    planned_hops: HopPlan | None = None,
     observed_at: datetime,
     loader: DocumentLoader,
 ) -> RecipeExport:
@@ -71,12 +75,13 @@ def export_batch(
     report = None
     if "recipe" in brew:
         effective_recipe = brew["recipe"]
+        planned_hops = effective_plan(batch, effective_recipe)
         profiles = batch.get("water_plan", {}).get("calculated_profiles_mg_l")
         if is_completed_brew(batch):
             report = calculate_brew_report(batch, brew, observed_at)
     if effective_recipe is None:
         raise ValueError("A planned batch requires its effective recipe")
-    return _export(effective_recipe, batch, profiles, report, loader)
+    return _export(effective_recipe, batch, profiles, report, loader, planned_hops)
 
 
 def _export(
@@ -85,6 +90,7 @@ def _export(
     profiles: CalculatedProfilesMgL | None,
     report: BrewReport | None,
     loader: DocumentLoader,
+    planned_hops: HopPlan | None = None,
 ) -> RecipeExport:
     recipe = deepcopy(source["beerjson"])
     origin = (
@@ -121,6 +127,10 @@ def _export(
             )
     if report is not None:
         _apply_report(recipe, report, notes)
+    if batch is not None:
+        _apply_hops(recipe, source, planned_hops, report, notes)
+        if "ibu_estimate" in recipe:
+            notes.append("IBU estimate retained from the recipe author.")
     ingredients = recipe["ingredients"]
     if replaced and "miscellaneous_additions" in ingredients:
         ingredients["miscellaneous_additions"] = [
@@ -341,6 +351,8 @@ def _apply_additions(
             )
     ambiguous = False
     for fact in report.additions:
+        if fact["ingredient_kind"] == "hop":
+            continue
         timing: TimingType = {}
         if fact["stage"] == "boil" and boil is not None:
             remaining = _boil_remaining(boil, fact["occurred_at"])
@@ -396,13 +408,141 @@ def _apply_additions(
         ] + actual_acids
 
 
+def _apply_hops(
+    recipe: RecipeType,
+    source: Recipe,
+    plan: HopPlan | None,
+    report: BrewReport | None,
+    notes: list[str],
+) -> None:
+    planned = {hop.index: hop for hop in effective_hops(source, plan)} if plan else {}
+    facts = (
+        {
+            fact["recipe_addition_index"]: fact
+            for fact in report.additions
+            if fact["ingredient_kind"] == "hop"
+        }
+        if report
+        else {}
+    )
+    boil_steps = recipe.get("boil", {}).get("boil_steps", [])
+    boil = (
+        next(
+            (
+                stage
+                for stage in report.stages
+                if stage.stage == "boil" and stage.finished
+            ),
+            None,
+        )
+        if report and (not boil_steps or _matching_boil_step(boil_steps))
+        else None
+    )
+
+    hops = recipe["ingredients"].get("hop_additions", [])
+    for index, original in enumerate(hops):
+        planned_hop = planned.get(index)
+        fact = facts.get(index)
+        if planned_hop is None and fact is None:
+            continue
+        if report is not None and fact is None and planned_hop is not None:
+            skipped = planned_hop.addition
+            skipped_dose = skipped["amount"]
+            notes.append(
+                f"{skipped['name']} (hop #{index + 1}): no recorded addition; "
+                f"planned {skipped_dose['value']:g} {skipped_dose['unit']}. Original recipe position retained."
+            )
+            continue
+        addition = deepcopy(planned_hop.addition) if planned_hop else original
+        actual_amount = fact.get("amount") if fact is not None else None
+        actual_mass = (
+            actual_amount
+            if actual_amount is not None
+            and is_mass(actual_amount)
+            and 0 <= actual_amount["value"] <= float_info.max
+            else None
+        )
+        remaining = (
+            _boil_remaining(boil, fact["occurred_at"])
+            if boil is not None and fact is not None and fact["stage"] == "boil"
+            else None
+        )
+        aa_known = planned_hop.aa_known if planned_hop else True
+        if fact is not None:
+            if (actual := fact.get("actual_hop")) is not None:
+                # A separately reported identity carries no facts about the planned lot.
+                addition = {
+                    "name": actual["variety"],
+                    "alpha_acid": original["alpha_acid"],
+                    "amount": addition["amount"],
+                    "timing": original["timing"].copy(),
+                }
+                aa_known = "declared_aa_pct" in actual
+                if "declared_aa_pct" in actual:
+                    addition["alpha_acid"] = {
+                        "unit": "%",
+                        "value": actual["declared_aa_pct"],
+                    }
+            addition["amount"] = (
+                actual_mass if actual_mass is not None else original["amount"]
+            )
+
+        if not aa_known:
+            name = addition["name"]
+            if not same_variety(original["name"], name):
+                dose = addition["amount"] if fact is None else actual_mass
+                _note_unknown_hop(notes, index, name, dose, remaining)
+                continue
+            notes.append(
+                f"{name} (hop #{index + 1}): package AA unknown; recipe AA retained."
+            )
+        if fact is not None and actual_mass is None:
+            notes.append(
+                f"{addition['name']} (hop #{index + 1}): actual mass unavailable; recipe dose retained."
+            )
+        if fact is not None and fact["stage"] == "boil":
+            recorded: TimingType = {}
+            if remaining is not None:
+                recorded = {
+                    "use": "add_to_boil",
+                    "time": {"unit": "sec", "value": remaining},
+                }
+            _apply_addition_timing(
+                addition["name"],
+                addition["timing"],
+                recorded,
+                fact["occurred_at"],
+                notes,
+            )
+        hops[index] = addition
+
+
+def _note_unknown_hop(
+    notes: list[str],
+    index: int,
+    name: str,
+    dose: MassType | VolumeType | None,
+    remaining: int | None,
+) -> None:
+    amount = "dose unknown" if dose is None else f"{dose['value']:g} {dose['unit']}"
+    timing = ""
+    if remaining is not None:
+        duration = (
+            f"{remaining // 60} min" if remaining % 60 == 0 else f"{remaining} sec"
+        )
+        timing = f" Recorded {duration} before end of boil."
+    notes.append(
+        f"{name} (hop #{index + 1}), {amount}: "
+        f"AA unknown.{timing} Original recipe position retained."
+    )
+
+
 def _apply_recipe_addition(
     recipe: RecipeType, fact: IngredientAdded, timing: TimingType, notes: list[str]
 ) -> None:
     ingredients = recipe["ingredients"]
     misc = ingredients.get("miscellaneous_additions", [])
-    hops = ingredients.get("hop_additions", [])
-    if fact["ingredient_kind"] == "acid":
+    if fact["ingredient_kind"] == "acid" or fact["ingredient_kind"] == "hop":
         return
     position = fact["recipe_addition_index"]
     actual = fact.get("amount")
@@ -438,18 +578,14 @@ def _apply_recipe_addition(
             source = grain[position]["amount"]
             if actual["unit"] == source["unit"]:
                 source["value"] = actual["value"]
-    elif fact["ingredient_kind"] == "hop":
-        if position < len(hops) and actual is not None and is_mass(actual):
-            hops[position]["amount"] = actual
     elif position < len(misc) and actual is not None:
         misc[position]["amount"] = actual
-    candidates = hops if fact["ingredient_kind"] == "hop" else misc
     if (
         fact["ingredient_kind"] != "malt"
         and fact["stage"] == "boil"
-        and position < len(candidates)
+        and position < len(misc)
     ):
-        addition = candidates[position]
+        addition = misc[position]
         _apply_addition_timing(
             addition["name"],
             addition.get("timing", {}),

@@ -152,18 +152,21 @@ def _mutate(
             yeast_choices=choices,
         )
         occurred_at = _instant(msg["occurred_at"]) if "occurred_at" in msg else None
+        changes = edit_payload(
+            entry,
+            values,
+            profiles,
+            form,
+            tuple(brew["instruments"]),
+            dose=dose,
+            yeast_choices=choices,
+        )
+        if "actual_hop" in msg:
+            changes["actual_hop"] = msg["actual_hop"]
         return journal.correct_entry(
             batch_id,
             msg["entry_id"],
-            edit_payload(
-                entry,
-                values,
-                profiles,
-                form,
-                tuple(brew["instruments"]),
-                dose=dose,
-                yeast_choices=choices,
-            ),
+            changes,
             expected_revision=revision,
             occurred_at=occurred_at,
             observed_at=now,

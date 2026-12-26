@@ -176,6 +176,13 @@ let draft: PlanningDraft | undefined = restored.value;
 let savingVolumes = false;
 const startDraft = props.startSession?.draft ?? shallowRef<StartBrewDraft>();
 const resumeStart = id && startDraft.value?.batchId === id && Boolean(hass.value?.user);
+
+function chooseRecipeHops(event: Event) {
+  const draft = startDraft.value;
+  if (draft && event.target instanceof HTMLInputElement) {
+    startDraft.value = { ...draft, useRecipeHops: event.target.checked };
+  }
+}
 const entry = ref<"date" | "volumes" | "start" | undefined>(
   resumeStart ? "start" : id && draft ? "volumes" : undefined,
 );
@@ -409,7 +416,7 @@ watch(dateForm, (form) => {
 
 const savedRecipe = computed(() => {
   const brew = batch.value?.batch.brew;
-  return brew && "recipe" in brew ? brew.recipe : batch.value?.effective_recipe;
+  return batch.value?.effective_recipe ?? (brew && "recipe" in brew ? brew.recipe : undefined);
 });
 const waterEditor = useWaterVolumeEditor({
   session,
@@ -813,11 +820,25 @@ watch(technologyEditable, (editable) => {
             :hass="hass"
             :i18n="i18n"
             :pending="pending"
-            :confirm-disabled="reloadRequired || !canStart"
+            :confirm-disabled="
+              reloadRequired ||
+              !canStart ||
+              (batch.hop_plan_outdated === true && !startDraft.useRecipeHops)
+            "
             :confirm-description="startDescription"
             @confirm="start"
             @cancel="cancelForm"
           >
+            <label v-if="batch.hop_plan_outdated">
+              <input
+                :checked="startDraft.useRecipeHops"
+                type="checkbox"
+                name="use_recipe_hops"
+                :disabled="pending"
+                @change="chooseRecipeHops"
+              />
+              {{ i18n.t("ui.planning.use_recipe_hops") }}
+            </label>
             <ContextMessage
               v-for="reason in startReasons"
               :key="reason"
