@@ -55,6 +55,22 @@ class SearchTest(unittest.TestCase):
             SearchUnavailable.BUDGET,
         )
 
+    def test_uncertain_anchor_on_plateau_and_proven_exclusion(self):
+        bounds = Interval(Decimal("0.9"), Decimal("1.1"))
+        for value, expected in (
+            (0, SearchUnavailable.UNCONFIRMED),
+            (1, SearchUnavailable.UNREACHABLE),
+        ):
+            with self.subTest(value=value):
+                self.assertEqual(
+                    self.search(
+                        lambda _, value=value: Enclosure(P(value), P(0)),
+                        lambda _, value=value: float(value),
+                        anchor_bounds=bounds,
+                    ),
+                    expected,
+                )
+
     def test_exact_tie(self):
         for orientation in (1, -1):
             with self.subTest(orientation=orientation):

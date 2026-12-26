@@ -1,0 +1,438 @@
+"""Plan whole-batch SMPH hop doses for a scaled recipe."""
+
+from dataclasses import dataclass, replace
+from enum import StrEnum
+from fractions import Fraction
+from math import inf, isfinite, nextafter
+from typing import TYPE_CHECKING
+
+from ._smph_interval import Interval
+from .smph_forecast import (
+    BatchForecast,
+    ForecastUnavailable,
+    HopPortion,
+    HopUse,
+    forecast_batch,
+    kettle_inputs,
+)
+from .smph_search import Root, SearchUnavailable, find_closest_hop_scale
+
+if TYPE_CHECKING:
+    from .hop_aging import AgingEstimate
+    from .hot_wort_profile import HotProfile
+    from .smph_forecast import Flocculation, HopForm
+    from .smph_kinetics import HotKinetics
+
+type Forecast = BatchForecast | ForecastUnavailable
+type Masses = tuple[float | None, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class PackageChemistry:
+    """Base chemistry of the package assigned to a recipe row."""
+
+    alpha: float | None
+    beta: float | None
+    reference_loss: float | None
+    retention: float | None
+    form: HopForm | None
+
+    @classmethod
+    def from_aging(cls, aging: AgingEstimate, form: HopForm | None) -> PackageChemistry:
+        """Use the base Garetz choices and preservation factor."""
+        return cls(aging.aa0, aging.ba.base, aging.loss.base, aging.factor, form)
+
+    def portion(self, row: HopPortion, *, as_labeled: bool = False) -> HopPortion:
+        """Apply package chemistry to the recipe addition."""
+        return replace(
+            row,
+            alpha=self.alpha,
+            beta=self.beta,
+            reference_loss=self.reference_loss,
+            retention=1.0 if as_labeled else self.retention,
+            form=self.form,
+        )
+
+
+class AgingDirection(StrEnum):
+    """Direction of the additional age correction before gram rounding."""
+
+    INCREASE = "increase"
+    DECREASE = "decrease"
+    NEUTRAL = "neutral"
+
+
+@dataclass(frozen=True, slots=True)
+class Dose:
+    """Candidate masses and whole-batch forecast at base package retention."""
+
+    grams: Masses
+    forecast: Forecast
+
+
+@dataclass(frozen=True, slots=True)
+class Column:
+    """A usable coefficient or fallback, with the reason if search failed."""
+
+    factor: float | None
+    dose: Dose
+    scenario_forecast: Forecast
+    reason: SearchUnavailable | ForecastUnavailable | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Recommendation:
+    """Planning alternatives in scaled recipe row order."""
+
+    author_ibu: float | None
+    target: Forecast
+    selected: tuple[bool, ...]
+    limit_grams: float | None
+    original: Dose
+    label: Column | None = None
+    aged: Column | None = None
+    direction: AgingDirection | None = None
+
+    @property
+    def suggested(self) -> Dose:
+        """Keep the label dose for neutral or unconfirmed aging corrections."""
+        if self.aged is not None and self.direction in (
+            AgingDirection.INCREASE,
+            AgingDirection.DECREASE,
+        ):
+            return self.aged.dose
+        return self.label.dose if self.label is not None else self.original
+
+
+@dataclass(frozen=True, slots=True)
+class PlanningForecast:
+    """Prepared scaled-recipe hot profile and common planning assumptions."""
+
+    profile: HotProfile | None
+    kinetics: HotKinetics | None
+    og: float | None
+    flocculation: Flocculation | None = None
+    volume_changes_l: tuple[float, ...] = ()
+    refine_cells_per_minute: tuple[int, ...] = ()
+
+    def forecast(self, rows: tuple[HopPortion, ...]) -> Forecast:
+        """Evaluate at default end-of-boil pH 5.25 and reference age 42 days."""
+        try:
+            return forecast_batch(
+                self.profile,
+                self.kinetics,
+                rows,
+                og=self.og,
+                flocculation=self.flocculation,
+                volume_changes_l=self.volume_changes_l,
+            )
+        except OverflowError:
+            return ForecastUnavailable.OUTSIDE_MODEL
+        except ValueError as error:
+            if error.args != ("-inf + inf in fsum",):
+                raise
+            return ForecastUnavailable.OUTSIDE_MODEL
+
+    def manual(
+        self,
+        recipe: tuple[HopPortion, ...],
+        packages: tuple[PackageChemistry, ...],
+        grams: Masses,
+    ) -> Dose:
+        """Forecast the supplied manual grams and base chemistry for every row."""
+        return self._dose(_package_rows(recipe, packages), grams)
+
+    def _dose(self, rows: tuple[HopPortion, ...], grams: Masses) -> Dose:
+        return Dose(grams, self.forecast(_with_masses(rows, grams)))
+
+
+def _with_masses(rows: tuple[HopPortion, ...], grams: Masses) -> tuple[HopPortion, ...]:
+    return tuple(
+        replace(row, grams=mass) for row, mass in zip(rows, grams, strict=True)
+    )
+
+
+def _package_rows(
+    recipe: tuple[HopPortion, ...],
+    packages: tuple[PackageChemistry, ...],
+    *,
+    as_labeled: bool = False,
+) -> tuple[HopPortion, ...]:
+    return tuple(
+        package.portion(row, as_labeled=as_labeled)
+        for row, package in zip(recipe, packages, strict=True)
+    )
+
+
+def _positive(row: HopPortion) -> bool:
+    return row.grams is not None and isfinite(row.grams) and row.grams > 0
+
+
+def _selection(
+    recipe: tuple[HopPortion, ...], selected: tuple[bool, ...] | None
+) -> tuple[bool, ...]:
+    if selected is not None:
+        return tuple(
+            enabled and row.use == HopUse.BOIL
+            for row, enabled in zip(recipe, selected, strict=True)
+        )
+    first = min(
+        (
+            row.minute
+            for row in recipe
+            if row.use == HopUse.BOIL
+            and _positive(row)
+            and row.minute is not None
+            and isfinite(row.minute)
+        ),
+        default=None,
+    )
+    return tuple(
+        first is not None
+        and row.use == HopUse.BOIL
+        and row.minute == first
+        and _positive(row)
+        for row in recipe
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class _Dosing:
+    recipe: tuple[HopPortion, ...]
+    selected: tuple[bool, ...]
+    limit: Fraction
+    upper: Fraction
+
+    def _ordinary(self, factor: Fraction) -> tuple[dict[int, int], dict[int, Fraction]]:
+        units = {}
+        increases = {}
+        for index, (row, selected) in enumerate(
+            zip(self.recipe, self.selected, strict=True)
+        ):
+            if not selected or row.grams is None:
+                continue
+            raw = 10 * Fraction(str(row.grams)) * factor
+            units[index] = int(raw + Fraction(1, 2))
+            if units[index] > raw:
+                increases[index] = units[index] - raw
+        return units, increases
+
+    def rounded(self, factor: Fraction) -> Masses:
+        units, increases = self._ordinary(factor)
+        excess = sum(units.values()) - int(self.limit * 10)
+
+        def trim_order(index: int) -> tuple[Fraction, float, int]:
+            minute = self.recipe[index].minute
+            return -increases[index], -(minute or 0), -index
+
+        for index in sorted(increases, key=trim_order)[: max(0, excess)]:
+            units[index] -= 1
+        return tuple(
+            units[index] / 10 if index in units else row.grams
+            for index, row in enumerate(self.recipe)
+        )
+
+    def localized(self, root: Root) -> Masses | None:
+        low, high = map(Fraction, (root.bracket.low, root.bracket.high))
+        representative = self.rounded(Fraction(root.factor))
+        # Within one ordinary rounding cell, differences between rounding
+        # increases are affine in k. The same trimmed subset at both
+        # endpoints fixes the subset throughout that cell.
+        if self._ordinary(low)[0] == self._ordinary(high)[0] and self.rounded(
+            low
+        ) == representative == self.rounded(high):
+            return representative
+        return None
+
+
+@dataclass(frozen=True, slots=True)
+class _Scale:
+    anchor: Fraction
+    low: Fraction
+    high: Fraction
+    bracket: Interval | None = None
+
+    @classmethod
+    def point(cls, factor: Fraction) -> _Scale:
+        return cls(factor, factor, factor)
+
+    @classmethod
+    def from_root(cls, root: Root) -> _Scale:
+        factor = Fraction(root.factor)
+        return cls(
+            factor,
+            Fraction(root.bracket.low),
+            Fraction(root.bracket.high),
+            root.bracket,
+        )
+
+
+def _direction(label: _Scale, aged: _Scale) -> AgingDirection | None:
+    both_points = label.low == label.high and aged.low == aged.high
+
+    def neutral_edge(factor: Fraction, ratio: Fraction) -> Fraction:
+        exact = factor * ratio
+        # A representable edge is inclusive for point comparisons only.
+        # Interval comparisons must prove the direction at the exact edges.
+        if not both_points:
+            return exact
+        try:
+            rounded = Fraction(float(exact))
+        except OverflowError:
+            return exact
+        return min(exact, rounded) if ratio < 1 else max(exact, rounded)
+
+    low = Fraction(199, 200)
+    high = Fraction(201, 200)
+    if aged is label:
+        return AgingDirection.NEUTRAL
+    if aged.low > neutral_edge(label.high, high):
+        return AgingDirection.INCREASE
+    if aged.high < neutral_edge(label.low, low):
+        return AgingDirection.DECREASE
+    if aged.low >= neutral_edge(label.high, low) and aged.high <= neutral_edge(
+        label.low, high
+    ):
+        return AgingDirection.NEUTRAL
+    return None
+
+
+@dataclass(frozen=True, slots=True)
+class _Comparison:
+    context: PlanningForecast
+    actual: tuple[HopPortion, ...]
+    dosing: _Dosing
+    target: float
+    budget: int
+
+    def column(
+        self, rows: tuple[HopPortion, ...], anchor: _Scale, fallback: Dose
+    ) -> tuple[Column, _Scale | None]:
+        baseline = (
+            fallback.forecast
+            if rows is self.actual
+            else self.context.forecast(_with_masses(rows, fallback.grams))
+        )
+        try:
+            upper = float(self.dosing.upper)
+        except OverflowError:
+            return Column(
+                None, fallback, baseline, SearchUnavailable.OUTSIDE_MODEL
+            ), None
+        # Enclose the exact limit for an exclusion proof and reject any root
+        # whose localization extends beyond the exact allowed interval.
+        if Fraction(upper) < self.dosing.upper:
+            upper = nextafter(upper, inf)
+        found = find_closest_hop_scale(
+            self.context.profile,
+            rows,
+            self.dosing.selected,
+            og=self.context.og,
+            target=self.target,
+            anchor=float(anchor.anchor),
+            anchor_bounds=anchor.bracket,
+            upper=upper,
+            budget=self.budget,
+            refine_cells_per_minute=self.context.refine_cells_per_minute,
+            flocculation=self.context.flocculation,
+            volume_changes_l=self.context.volume_changes_l,
+        )
+        if isinstance(found, Root):
+            grams = self.dosing.localized(found)
+            if grams is None or Fraction(found.bracket.high) > self.dosing.upper:
+                return Column(
+                    None, fallback, baseline, SearchUnavailable.UNCONFIRMED
+                ), None
+            forecast = self.context.forecast(_with_masses(rows, grams))
+            if isinstance(forecast, ForecastUnavailable):
+                return Column(None, fallback, baseline, forecast), None
+            dose = (
+                Dose(grams, forecast)
+                if rows is self.actual
+                else self.context._dose(self.actual, grams)
+            )
+            return Column(found.factor, dose, forecast), _Scale.from_root(found)
+        if found != SearchUnavailable.UNREACHABLE:
+            return Column(None, fallback, baseline, found), None
+
+        grams = self.dosing.rounded(self.dosing.upper)
+        capped = self.context.forecast(_with_masses(rows, grams))
+        if (
+            isinstance(capped, BatchForecast)
+            and isinstance(baseline, BatchForecast)
+            and abs(capped.ibu_42 - self.target) < abs(baseline.ibu_42 - self.target)
+        ):
+            scale = _Scale.point(self.dosing.upper)
+            dose = (
+                Dose(grams, capped)
+                if rows is self.actual
+                else self.context._dose(self.actual, grams)
+            )
+            return Column(float(scale.anchor), dose, capped, found), scale
+        return Column(float(anchor.anchor), fallback, baseline, found), anchor
+
+
+def recommend_hop_doses(
+    context: PlanningForecast,
+    recipe: tuple[HopPortion, ...],
+    packages: tuple[PackageChemistry, ...],
+    *,
+    budget: int,
+    author_ibu: float | None = None,
+    selected: tuple[bool, ...] | None = None,
+) -> Recommendation:
+    """Compute the recipe target and compare the two base recommendation columns."""
+    actual = _package_rows(recipe, packages)
+    target_rows = tuple(replace(row, retention=1.0) for row in recipe)
+    target = context.forecast(target_rows)
+    original = context._dose(actual, tuple(row.grams for row in recipe))
+    selection = _selection(recipe, selected)
+    result = Recommendation(author_ibu, target, selection, None, original)
+    weight = sum(
+        (
+            Fraction(str(row.grams))
+            for row, enabled in zip(recipe, selection, strict=True)
+            if enabled and _positive(row)
+        ),
+        Fraction(0),
+    )
+    if not weight or not isinstance(target, BatchForecast) or context.profile is None:
+        return result
+
+    _, volume = kettle_inputs(context.profile)
+    limit = weight + Fraction(str(volume))
+    comparison = _Comparison(
+        context,
+        actual,
+        _Dosing(recipe, selection, limit, limit / weight),
+        target.ibu_42,
+        budget,
+    )
+    label_rows = _package_rows(recipe, packages, as_labeled=True)
+    recipe_anchor = _Scale.point(Fraction(1))
+    anchor: _Scale | None
+    if label_rows == target_rows:
+        # Identical inputs share the target's numerical error. Equality at the
+        # recipe anchor follows from identity, independent of kinetic width.
+        grams = comparison.dosing.rounded(recipe_anchor.anchor)
+        forecast = context.forecast(_with_masses(label_rows, grams))
+        if isinstance(forecast, ForecastUnavailable):
+            label = Column(None, original, target, forecast)
+            anchor = None
+        else:
+            label = Column(1, context._dose(actual, grams), forecast)
+            anchor = recipe_anchor
+    else:
+        label, anchor = comparison.column(label_rows, recipe_anchor, original)
+    result = replace(result, limit_grams=float(limit), label=label)
+    if anchor is None:
+        return result
+    if actual == label_rows:
+        return replace(result, aged=label, direction=AgingDirection.NEUTRAL)
+    aged, scale = comparison.column(actual, anchor, label.dose)
+    direction = _direction(anchor, scale) if scale is not None else None
+    if scale is not None and direction is None:
+        aged = Column(
+            None, label.dose, label.dose.forecast, SearchUnavailable.UNCONFIRMED
+        )
+    return replace(result, aged=aged, direction=direction)
