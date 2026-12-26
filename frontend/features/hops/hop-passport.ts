@@ -7,6 +7,22 @@ export type HopSelection = PackageCommand["request"]["selection"];
 export type HopCandidate = Commands["brewery/hop_packages/search"]["result"][number];
 export type HopDate = NonNullable<HopFacts["retail_repacked"]>;
 
+const agingReasons = {
+  brew_before_purchase: "purchase_after_observation",
+  retail_after_purchase_or_observation: "retail_after_limit",
+  industrial_after_retail_purchase_or_observation: "industrial_after_limit",
+  date_before_harvest_year: "before_harvest",
+  day_required_for_purchase_or_industrial: "day_required",
+  missing_purchase: "missing_purchase",
+  missing_start: "missing_start",
+} as const;
+
+export function hopAgingReason(reason?: string) {
+  return reason && Object.hasOwn(agingReasons, reason)
+    ? agingReasons[reason as keyof typeof agingReasons]
+    : undefined;
+}
+
 export function samePassportValue(first: unknown, second: unknown): boolean {
   if (first === second) return true;
   if (!first || !second || typeof first !== "object" || typeof second !== "object") return false;

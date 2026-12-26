@@ -35,6 +35,7 @@ if TYPE_CHECKING:
         HopPackageFacts,
         HopPackageSelection,
     )
+    from ..models.generated.hop_plan import HopPlanAddition
     from ..models.generated.hops import Hops
     from ..models.generated.instruments import (
         InstrumentCatalog,
@@ -344,12 +345,24 @@ class DocumentLoader:
             self._hop_package_input(document, "HopPackageSelection"),
         )
 
+    def manual_hop_additions(self, document: object) -> list[HopPlanAddition]:
+        """Validate draft rows before using them to read passport snapshots."""
+        return cast(
+            "list[HopPlanAddition]",
+            self._schema_input(document, "websocket.json", "ManualHopAdditions"),
+        )
+
     def _hop_package_input(self, document: object, definition: str) -> JsonValue:
+        return self._schema_input(document, "hop-package.json", definition)
+
+    def _schema_input(
+        self, document: object, filename: str, definition: str
+    ) -> JsonValue:
         try:
             payload = strict_json.prepare_value(document)
         except (TypeError, ValueError) as error:
             raise DocumentValidationError("$", str(error)) from error
-        schema = self._schemas["hop-package.json"]
+        schema = self._schemas[filename]
         _validate(
             payload, {"$ref": f"{schema['$id']}#/$defs/{definition}"}, self._registry
         )

@@ -2,6 +2,20 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/Edheltur/ha-brewery/master/custom_components/brewery/schemas/websocket.json",
   "$defs": {
+    "ManualHopAdditions": {
+      "type": "array",
+      "items": {"$ref": "hop-plan.json#/$defs/HopPlanAddition"}
+    },
+    "HopEditorRow": {
+      "type": "object",
+      "properties": {
+        "original": {"$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/hop.json#/$defs/HopAdditionType"},
+        "dose": {"$ref": "hop-plan.json#/$defs/HopPlanAddition"},
+        "correctable": {"type": "boolean"}
+      },
+      "required": ["original", "dose", "correctable"],
+      "additionalProperties": false
+    },
     "HopPackageRevision": {"type": "integer", "minimum": 1},
     "HopPackagePresets": {
       "title": "HopPackagePresets",
@@ -1465,6 +1479,84 @@
           "required": ["request", "result"],
           "additionalProperties": false
         },
+        "brewery/batches/preview_hop_aging": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "object",
+              "properties": {
+                "batch_id": {
+                  "type": "string"
+                },
+                "expected_revision": {
+                  "type": "integer"
+                },
+                "expected_recipe_revision": {
+                  "type": "integer"
+                },
+                "additions": {
+                  "$ref": "#/$defs/ManualHopAdditions"
+                }
+              },
+              "required": [
+                "batch_id",
+                "expected_revision",
+                "expected_recipe_revision",
+                "additions"
+              ],
+              "additionalProperties": false
+            },
+            "result": {
+              "$ref": "hop-plan.json"
+            }
+          },
+          "required": [
+            "request",
+            "result"
+          ],
+          "additionalProperties": false
+        },
+        "brewery/batches/save_hop_plan": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "object",
+              "properties": {
+                "batch_id": {
+                  "type": "string"
+                },
+                "expected_revision": {
+                  "type": "integer"
+                },
+                "expected_recipe_revision": {
+                  "type": "integer"
+                },
+                "additions": {
+                  "$ref": "#/$defs/ManualHopAdditions"
+                },
+                "refresh_aging": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "batch_id",
+                "expected_revision",
+                "expected_recipe_revision",
+                "additions",
+                "refresh_aging"
+              ],
+              "additionalProperties": false
+            },
+            "result": {
+              "$ref": "#/$defs/BatchResult"
+            }
+          },
+          "required": [
+            "request",
+            "result"
+          ],
+          "additionalProperties": false
+        },
         "brewery/batches/set_water_volumes": {
           "type": "object",
           "properties": {
@@ -1754,6 +1846,8 @@
         "brewery/batches/get", "brewery/batches/delete",
         "brewery/batches/create",
         "brewery/batches/reschedule",
+        "brewery/batches/preview_hop_aging",
+        "brewery/batches/save_hop_plan",
         "brewery/batches/set_water_volumes",
         "brewery/batches/preview_grain",
         "brewery/batches/send_preparation",
@@ -2262,6 +2356,7 @@
         "water_targets": { "$ref": "#/$defs/WaterTargetValues" },
         "effective_recipe": { "$ref": "recipe.json" },
         "unknown_hop_aa_indices": {"type": "array", "items": {"type": "integer", "minimum": 0}},
+        "hop_editor_rows": {"type": "array", "items": {"$ref": "#/$defs/HopEditorRow"}},
         "hop_plan_outdated": {"type": "boolean"},
         "grain_snapshot": {"$ref": "#/$defs/GrainPreview"},
         "author_mash_ph": {"$ref": "#/$defs/AuthorMashPh"},

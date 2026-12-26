@@ -1300,6 +1300,21 @@
       "added": "Added"
     }
   },
+  "hop_plan": {
+    "choose_package": "Choose package",
+    "title": "Hopping",
+    "edit": "Edit hop plan",
+    "reference": "Previous plan for reference",
+    "estimated_on": "Aging estimated on {date}",
+    "recipe_dose": "Recipe dose",
+    "variety": "Selected variety",
+    "grams": "Selected dose",
+    "correction": "Correction group",
+    "refresh": "Refresh aging estimate",
+    "changed": "Planning data changed. Review the draft against the latest batch before saving.",
+    "reopen": "The recipe additions changed. Close and reopen the editor to assign the current additions.",
+    "review": "Keep draft with current batch"
+  },
   "hop_passport": {
     "title": "Hop packages",
     "new": "New passport",

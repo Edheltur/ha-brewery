@@ -80,6 +80,7 @@ const { hass } = useRecipeScreenUi();
       @retry="emit('retry')"
       @discard="emit('discard', 'cooling')"
     />
+    <slot name="hops" />
     <TechnologySaveStatus
       v-if="!editable && review && hass?.user"
       :saving="false"

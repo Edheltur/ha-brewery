@@ -16,6 +16,7 @@ import { useBatchOverview, type ExportLease } from "./overview/use-batch-overvie
 import BatchOverviewActions from "./overview/batch-overview-actions.vue";
 import BatchOverview from "./overview/batch-overview.vue";
 import BatchCreationForm from "./creation/batch-creation-form.vue";
+import BatchHopPlan from "./technology/hops/batch-hop-plan.vue";
 import BatchTechnology from "./technology/batch-technology.vue";
 import { useWaterVolumeEditor } from "./technology/water/use-water-volume-editor";
 import BatchWaterPlan from "./technology/water/batch-water-plan.vue";
@@ -270,13 +271,18 @@ const {
     ),
   leaveAfterMissing: () => leaveAfterMissing(),
 });
+const hopEditor = useTemplateRef<InstanceType<typeof BatchHopPlan>>("hopEditor");
+
 function leavePlanning() {
+  if (tab.value === "technology" && hopEditor.value?.back()) return;
   if (technologyBlocked()) selectTab("technology");
   else emit("back");
 }
 
 function technologyBlocked() {
   return !!(
+    hopEditor.value?.editing ||
+    hopEditor.value?.unresolved ||
     grainEdited.value ||
     mashPhDraft.value ||
     technologyIntents.value.size ||
@@ -933,6 +939,15 @@ watch(technologyEditable, (editable) => {
           @cancel="cancelForm"
           @retry-technology="retryTechnology"
         />
+        <template #hops>
+          <BatchHopPlan
+            ref="hopEditor"
+            :batch="batch"
+            :session="session"
+            :editable="technologyEditable"
+            :pending="pending"
+          />
+        </template>
       </BatchTechnology>
       <BatchIngredients
         v-if="batch"

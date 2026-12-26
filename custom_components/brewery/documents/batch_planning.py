@@ -473,16 +473,20 @@ class BatchPlanning:
         additions: Sequence[HopPlanAddition],
         *,
         expected_revision: int,
+        expected_recipe_revision: int | None = None,
+        refresh_aging: bool = False,
     ) -> HopPlanDraft:
         """Prepare explicitly assigned doses, preserving any already pinned package."""
         with self._store.read_transaction():
             batch, brew = self._planned(batch_id, expected_revision)
-            recipe = self._recipe(brew["recipe_id"])
+            recipe = self._current_recipe(brew["recipe_id"], expected_recipe_revision)
             plan: HopPlan = {
                 "basis": hop_plan_basis(batch, recipe),
                 "packages": {},
                 "additions": list(additions),
-                "unavailable_reason": "manual_plan",
+                "unavailable_reason": "aging_refreshed"
+                if refresh_aging
+                else "manual_plan",
             }
             if "ibu_estimate" in recipe["beerjson"]:
                 plan["author_ibu"] = recipe["beerjson"]["ibu_estimate"]
@@ -495,6 +499,8 @@ class BatchPlanning:
             ):
                 if package_id in pinned:
                     snapshot = pinned[package_id]
+                    if refresh_aging:
+                        snapshot = snapshot_package(snapshot["passport"], evaluated_on)
                 else:
                     snapshot = snapshot_package(
                         packages.get(package_id).payload, evaluated_on

@@ -1234,6 +1234,7 @@ def _command_schemas() -> dict[str, VolDictType]:
         ("$ref", "hop-package.json#/$defs/HopPackageSelection"): probatio.Any(
             dict, None
         ),
+        ("$ref", "#/$defs/ManualHopAdditions"): [dict],
         ("$ref", "#/$defs/CoolingChanges"): changes_validator("CoolingChanges"),
         ("$ref", "#/$defs/GrainChanges"): changes_validator("GrainChanges"),
         ("$ref", "#/$defs/SelectedPreparationTasks"): definition_validator(
@@ -1328,6 +1329,8 @@ async def async_register_commands(hass: HomeAssistant) -> None:
         "brewery/batches/create": _async_planning,
         "brewery/batches/delete": _admin_delete_batch,
         "brewery/batches/reschedule": _async_planning,
+        "brewery/batches/save_hop_plan": _async_planning,
+        "brewery/batches/preview_hop_aging": _async_planning,
         "brewery/batches/set_water_volumes": _async_planning,
         "brewery/batches/preview_grain": _async_planning,
         "brewery/batches/send_preparation": _async_preparation,
