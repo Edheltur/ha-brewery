@@ -242,7 +242,7 @@ function calculate() {
         <div
           v-for="(fermenter, index) in projection.fermenters"
           :key="fermenter.id"
-          class="portion"
+          class="portion fermenter-forecast"
         >
           <strong>{{ fermenter.name ?? `#${index + 1}` }}</strong>
           <p v-if="fermenter.today_ibu === undefined" class="hint">{{ t("age_unavailable") }}</p>

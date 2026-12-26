@@ -66,6 +66,7 @@ async function behavior(page, state) {
       .textContent.includes("0"),
   );
   const forecasts = section.locator(".fermenter-forecast");
+  await forecasts.first().waitFor();
   assert.deepEqual(await forecasts.locator("strong").allTextContents(), [
     "Cornelius A",
     "Cornelius B",
