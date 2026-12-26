@@ -377,9 +377,26 @@ async function calculate(search: boolean) {
   }
 }
 
-function applyColumn(column: Column) {
+const conditions = computed(() => calculation.value?.draft.basis?.conditions);
+const usesPelletAssumption = computed(() => {
+  const result = calculation.value;
+  return (
+    result &&
+    rows.value?.some((row) => {
+      const id = row.dose.package_id;
+      const passport = id ? result.draft.packages[id]?.passport : undefined;
+      return (
+        row.source.original.form === undefined ||
+        (passport !== undefined && passport.facts.form === undefined)
+      );
+    })
+  );
+});
+
+function applyColumn(kind: "label" | "aged") {
   const draft = rows.value;
-  if (!draft || blocked.value || !applicable(column)) return;
+  const column = calculation.value?.[kind];
+  if (!draft || !column || blocked.value || !applicable(kind, column)) return;
   saveButton.value?.focus({ preventScroll: true });
   for (const [index, row] of draft.entries()) {
     const grams = column.grams[index];
@@ -387,9 +404,11 @@ function applyColumn(column: Column) {
   }
 }
 
-function applicable(column: Column) {
+function applicable(kind: "label" | "aged", column: Column) {
   return (
-    column.status === "confirmed" &&
+    (kind !== "aged" || calculation.value?.direction !== "neutral") &&
+    (column.status === "confirmed" ||
+      (column.status === "unreachable" && column.improved_at_limit === true)) &&
     column.grams.length === rows.value?.length &&
     rows.value.every((row, index) => row.dose.unsupported_amount || column.grams[index] != null)
   );
@@ -854,6 +873,9 @@ function unavailableAging(row: Row) {
               <strong>{{ t(`hop_plan.${kind}`) }}</strong>
               <template v-if="calculation[kind]">
                 <p>{{ t(`hop_plan.${calculation[kind].status}`) }}</p>
+                <p v-if="calculation[kind].improved_at_limit">
+                  {{ t("hop_plan.capped_improvement") }}
+                </p>
                 <p v-if="kind === 'label'">
                   {{ t("hop_plan.conditional") }} ·
                   {{ forecastText(calculation[kind].scenario_forecast) }}
@@ -868,11 +890,11 @@ function unavailableAging(row: Row) {
                   {{ t("hop_plan.real_forecast") }} · {{ forecastText(calculation[kind].forecast) }}
                 </p>
                 <ha-button
-                  v-if="applicable(calculation[kind])"
+                  v-if="applicable(kind, calculation[kind])"
                   type="button"
                   appearance="outlined"
                   :disabled.prop="blocked"
-                  @click="applyColumn(calculation[kind])"
+                  @click="applyColumn(kind)"
                   >{{ t("hop_plan.apply") }}</ha-button
                 >
               </template>
@@ -893,14 +915,40 @@ function unavailableAging(row: Row) {
           <p v-if="calculation.direction === 'neutral'">{{ t("hop_plan.neutral") }}</p>
           <details>
             <summary>{{ t("hop_plan.basis") }}</summary>
-            <p>{{ calculation.model }}</p>
+            <p>{{ calculation.model }} · {{ t("hop_plan.beer_age_assumption") }}</p>
+            <ul v-if="calculation.missing_inputs?.length" class="summary">
+              <li v-for="reason in calculation.missing_inputs" :key="reason">
+                {{ t(`hop_plan.missing_${reason}`) }}
+              </li>
+            </ul>
             <p v-if="calculation.post_boil_l !== undefined">
               {{ t("hop_plan.kettle_volume") }} ·
               {{ quantity({ unit: "l", value: calculation.post_boil_l }) }}
             </p>
+            <p v-if="calculation.post_boil_l !== undefined && conditions">
+              <template v-if="conditions.expected_kettle_residual_volume === undefined">
+                {{ t("hop_plan.residual_unknown") }}
+              </template>
+              <template v-else>
+                {{ t("hop_plan.residual_included") }} ·
+                {{ quantity({ unit: "l", value: conditions.expected_kettle_residual_volume }) }}
+              </template>
+            </p>
             <p v-if="calculation.evaporation_l !== undefined">
               {{ t("hop_plan.evaporation") }} ·
               {{ quantity({ unit: "l", value: calculation.evaporation_l }) }}
+            </p>
+            <p
+              v-if="
+                conditions?.chiller_type === 'counterflow' || conditions?.chiller_type === 'plate'
+              "
+            >
+              {{ t("hop_plan.one_pass_cooling") }}
+            </p>
+            <p v-if="usesPelletAssumption">{{ t("hop_plan.pellet_assumption") }}</p>
+            <p v-if="calculation.limit_grams != null">
+              {{ t("hop_plan.dose_limit") }} ·
+              {{ quantity({ unit: "g", value: calculation.limit_grams }) }}
             </p>
             <p v-if="rows.some((row) => !estimate(row)?.aging)">
               {{ t("hop_plan.unknown_factor") }}

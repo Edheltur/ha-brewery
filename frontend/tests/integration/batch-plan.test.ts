@@ -67,6 +67,11 @@ it.each([
   "other plan",
   "same plan",
   "exact forecast after lost ACK",
+  "neutral lower edge after lost ACK",
+  "neutral upper edge after lost ACK",
+  "improving cap after lost ACK",
+  "unimproved cap after lost ACK",
+  "manual fallback after lost ACK",
   "lost read",
   "different pinned aging after lost ACK",
   "same pinned aging after lost ACK",
@@ -75,7 +80,19 @@ it.each([
   "unpreviewed first pin on the same day after lost ACK",
   "previewed first pin on the HA day after lost ACK",
 ] as const)("reconciles a manual hop plan against %s", async (scenario) => {
-  const exact = scenario === "exact forecast after lost ACK";
+  const neutral = scenario.startsWith("neutral");
+  const cap = scenario.includes("cap after");
+  const improves = scenario === "improving cap after lost ACK";
+  const exact = scenario === "exact forecast after lost ACK" || neutral || cap;
+  const manualFallback = scenario === "manual fallback after lost ACK";
+  const socket = Object.assign(new EventTarget(), {
+    connected: true,
+    async subscribeMessage() {
+      return async () => {};
+    },
+  });
+  const delayedRead = scenario === "exact forecast after lost ACK";
+  let releaseRead: (() => void) | undefined;
   let releaseSearch: (() => void) | undefined;
   const firstPin = scenario.includes("first pin");
   const withPreview = scenario === "previewed first pin on the HA day after lost ACK";
@@ -104,7 +121,13 @@ it.each([
   };
   const brew = { recipe_id: "stout", planned_at };
   const batch = { id: "hop-batch", brew };
-  const basis = { scale: 1 };
+  const basis = {
+    scale: 1,
+    conditions: {
+      chiller_type: neutral ? "counterflow" : "plate",
+      ...(neutral && { expected_kettle_residual_volume: 0 }),
+    },
+  };
   const forecast = { baseline_ibu: 22.8, model_version: "smph-1", input_basis: "a".repeat(64) };
   let saved: { additions: (typeof dose)[]; packages: object } | undefined = lostAck
     ? { additions: [dose], packages: { [id]: pinned } }
@@ -135,7 +158,7 @@ it.each([
           return [{ package: passport, revision: 1 }];
         case "brewery/batches/preview_hop_calculation":
         case "brewery/batches/search_hop_calculation": {
-          if (!exact) return;
+          if (!exact && !manualFallback) return;
           const result = {
             batch_id: batch.id,
             batch_revision: revision,
@@ -149,15 +172,38 @@ it.each([
             post_boil_l: 28,
             evaporation_l: 3.5,
           };
+          if (manualFallback)
+            return {
+              ...result,
+              confirmation_id: undefined,
+              target: { status: "missing_input" },
+              original: { status: "missing_input" },
+              current: { status: "missing_input" },
+              missing_inputs: [
+                "original_gravity",
+                "pre_boil_volume",
+                "chiller",
+                "extract_contribution",
+              ],
+            };
           if (request.type === "brewery/batches/preview_hop_calculation") return result;
           await new Promise<void>((resolve) => (releaseSearch = resolve));
           const label = {
-            status: "confirmed",
-            grams: [30],
+            status: cap ? "unreachable" : "confirmed",
+            improved_at_limit: improves,
+            grams: [neutral ? 20 : 30],
             forecast: result.current,
             scenario_forecast: result.target,
           };
-          return { ...result, label, aged: { ...label, status: "budget" } };
+          return {
+            ...result,
+            label,
+            limit_grams: 48,
+            ...(neutral && { direction: "neutral" }),
+            aged: neutral
+              ? { ...label, grams: [scenario.includes("lower") ? 19.9 : 20.1] }
+              : { ...label, status: "budget", improved_at_limit: false },
+          };
         }
         case "brewery/batches/preview_hop_aging":
           expect(withPreview).toBe(true);
@@ -214,6 +260,7 @@ it.each([
             ...(exact && { basis, forecast, target_ibu: 26.4 }),
           };
           if (exact) expect(request.confirmation_id).toBe("31.5");
+          if (manualFallback) expect(request.confirmation_id).toBeUndefined();
           if (lostAck) {
             saved =
               scenario === "different pinned aging after lost ACK"
@@ -236,6 +283,8 @@ it.each([
           return { batch: { ...batch, hop_plan: confirmed }, revision: 2 };
         }
         case "brewery/batches/get":
+          if (delayedRead && revision === 2 && !releaseRead)
+            await new Promise<void>((resolve) => (releaseRead = resolve));
           if (failRead) {
             failRead = false;
             throw new Error("Confirmation read lost");
@@ -275,12 +324,13 @@ it.each([
     },
   );
   const card = mountCatalog(callWS as HomeAssistant["callWS"]);
-  if (firstPin)
+  if (firstPin || delayedRead)
     card.hass = {
       language: "en",
       callWS: callWS as HomeAssistant["callWS"],
       user: { is_admin: false },
       config: { time_zone: "Asia/Yekaterinburg" },
+      ...(delayedRead && { connection: socket }),
     };
   const root = card.shadowRoot!;
   const batchRow = () => root.querySelector<HTMLElement>(".batches ha-list-item-button");
@@ -306,11 +356,36 @@ it.each([
     await vi.waitFor(() => expect(releaseSearch).toBeDefined());
     expect(button("Find hop doses")).toHaveProperty("disabled", true);
     releaseSearch!();
-    await vi.waitFor(() => expect(button("Apply doses")).toBeDefined());
-    expect(hops()?.textContent).toContain("Calculation budget exhausted");
-    button("Apply doses")!.click();
+    await vi.waitFor(() => expect(hops()?.textContent).toContain("48 g"));
+    const applyButtons = [...hops()!.querySelectorAll<HTMLElement>(".forecasts ha-button")];
+    expect(applyButtons).toHaveLength(cap && !improves ? 0 : 1);
+    expect(hops()?.textContent).toContain(
+      neutral ? "Expected kettle residual included at 20 °C" : "Kettle residual is unaccounted for",
+    );
+    expect(hops()?.textContent).toContain("42 days after yeast pitch");
+    expect(hops()?.textContent).toContain("2.082 L/min");
+    expect(hops()?.textContent).toContain("assumes pellets");
+    if (neutral) {
+      expect(hops()?.textContent).toContain(scenario.includes("lower") ? "19.9 g" : "20.1 g");
+      expect(applyButtons[0].closest("section")?.textContent).toContain("By label");
+    } else {
+      expect(hops()?.textContent).toContain("Calculation budget exhausted");
+    }
+    if (cap) {
+      expect(hops()?.textContent?.includes("Doses at the limit get closer")).toBe(improves);
+    }
+    applyButtons[0]?.click();
     await nextTick();
-    expect(grams()?.value).toBe("30");
+    expect(grams()?.value).toBe(neutral || (cap && !improves) ? "20" : "30");
+  }
+  if (manualFallback) {
+    await vi.waitFor(() => expect(hops()?.textContent).toContain("extract volume contribution"));
+    for (const reason of [
+      "Original gravity is missing",
+      "Planned pre-boil volume is missing",
+      "No cooling method",
+    ])
+      expect(hops()?.textContent).toContain(reason);
   }
   grams()!.value = "31,5";
   grams()!.dispatchEvent(new Event("input", { bubbles: true }));
@@ -334,6 +409,25 @@ it.each([
   if (liveSelection || lostAck || firstPin) {
     await vi.waitFor(() => expect(button("Check the plan")).toBeTruthy());
     button("Check the plan")!.click();
+    if (delayedRead) {
+      await vi.waitFor(() => expect(releaseRead).toBeDefined());
+      expect(grams()).toHaveProperty("disabled", true);
+      expect(grams()?.value).toBe("31,5");
+      expect(button("Save")).toHaveProperty("disabled", true);
+      expect(button("Cancel")).toHaveProperty("disabled", true);
+      expect(callWS.mock.calls.filter(([r]) => r.type.includes("save_hop"))).toHaveLength(1);
+      socket.connected = false;
+      socket.dispatchEvent(new Event("disconnected"));
+      await nextTick();
+      socket.connected = true;
+      socket.dispatchEvent(new Event("ready"));
+      await nextTick();
+      expect(grams()).toHaveProperty("disabled", true);
+      releaseRead!();
+      await vi.waitFor(() => expect(button("Check the plan")).toHaveProperty("disabled", false));
+      expect(grams()).toHaveProperty("disabled", true);
+      button("Check the plan")!.click();
+    }
   }
   if (liveSelection) {
     await vi.waitFor(() => expect(button("Keep draft with current batch")).toBeTruthy());
@@ -363,11 +457,14 @@ it.each([
     }
     await vi.waitFor(() => expect(grams()).toBeFalsy());
   }
-  const calls = callWS.mock.calls.map(([request]) => request.type);
+  const calls = callWS.mock.calls
+    .map(([request]) => request.type)
+    .filter((type) => type.includes("hop") || type === "brewery/batches/get");
   expect(calls.slice(calls.indexOf("brewery/batches/save_hop_plan"))).toEqual([
     "brewery/batches/save_hop_plan",
     "brewery/batches/get",
     ...(scenario === "lost read" ? ["brewery/batches/get"] : []),
+    ...(delayedRead ? ["brewery/batches/get", "brewery/batches/get"] : []),
     ...(liveSelection ? ["brewery/batches/save_hop_plan", "brewery/batches/get"] : []),
   ]);
 });

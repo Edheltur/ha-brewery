@@ -3,6 +3,7 @@
 import asyncio
 from threading import Event
 from unittest.mock import patch
+from uuid import uuid4
 
 from homeassistant.auth.models import User
 from homeassistant.components import websocket_api
@@ -25,6 +26,7 @@ from custom_components.brewery.domain.calculations.smph_forecast import (
 from custom_components.brewery.domain.calculations.smph_kinetics import (
     prepare_hot_kinetics,
 )
+from custom_components.brewery.serialization.strict_json import loads
 
 
 class HopCalculationWebSocketTest(WebSocketTestCase):
@@ -234,6 +236,172 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
         self.assertNotIn("range", plan["forecast"])
         replay = await self._batch_command("save_hop_plan", **request, **confirmation)
         self.assertEqual(replay["error"]["code"], "planning_conflict")
+
+        batch_id = request["batch_id"]
+
+        async def export_ibu():
+            response = await self._batch_command("export", batch_id=batch_id)
+            self.assertTrue(response["success"], response)
+            [recipe] = loads(response["result"]["document"])["beerjson"]["recipes"]
+            return recipe["ibu_estimate"]
+
+        expected_ibu = {
+            "method": "Other",
+            "value": {"unit": "IBUs", "value": plan["forecast"]["baseline_ibu"]},
+        }
+        self.assertEqual(await export_ibu(), expected_ibu)
+        started = await self._batch_command(
+            "start",
+            batch_id=batch_id,
+            expected_revision=saved["result"]["revision"],
+            expected_recipe_revision=request["expected_recipe_revision"],
+        )
+        self.assertTrue(started["success"], started)
+        self.assertEqual(started["result"]["batch"]["hop_plan_at_start"], "plan")
+        self.assertEqual(started["result"]["batch"]["hop_plan"], plan)
+        report = await self._command("report", namespace="brews", batch_id=batch_id)
+        self.assertTrue(report["success"], report)
+        self.assertEqual(report["result"]["factual_ibu"]["accepted"], plan["forecast"])
+        self.assertEqual(await export_ibu(), expected_ibu)
+
+    async def test_delayed_save_rechecks_confirmation_at_cas(self):
+        for change in ("user", "token", "zone", "disconnect", "replacement", None):
+            with self.subTest(change=change):
+                await self._check_delayed_save(change)
+                self.client = self._connect(admin=True)
+
+    async def _check_delayed_save(self, change):
+        request, _ = await self._draft()
+        self.client = self._connect(admin=False)
+        client = self.client
+        storage = self.hass.data[websocket.STORAGE]
+        access = storage_access(self.hass)
+        time_zone = self.hass.config.time_zone
+        preview = await self._batch_command("preview_hop_calculation", **request)
+        self.assertTrue(preview["success"], preview)
+        ticket = client.subscriptions[websocket._HOP_CONFIRMATION_SESSION]
+        waiting = asyncio.Event()
+        ready_wait = access.ready.wait
+
+        async def wait_until_ready():
+            waiting.set()
+            return await ready_wait()
+
+        await access.async_pause_for_backup()
+        with (
+            patch.object(access.ready, "wait", wait_until_ready),
+            patch.object(
+                websocket, "calculate_hop_draft", side_effect=AssertionError
+            ) as worker,
+        ):
+            pending = asyncio.create_task(
+                self._batch_command(
+                    "save_hop_plan",
+                    **request,
+                    confirmation_id=preview["result"]["confirmation_id"],
+                )
+            )
+            try:
+                await asyncio.wait_for(waiting.wait(), 5)
+                self.assertTrue(ticket.is_current())
+                if change == "user":
+                    client.user = User(
+                        name="Another brewer", perm_lookup=None, is_active=True
+                    )
+                elif change == "token":
+                    client.refresh_token_id = uuid4().hex
+                elif change == "zone":
+                    self.hass.config.time_zone = (
+                        "Europe/Riga" if time_zone != "Europe/Riga" else "UTC"
+                    )
+                elif change == "disconnect":
+                    client.async_handle_close()
+                    # Keep a test observer for the handler's attempted reply after close.
+                    client._send_message = self.replies.put_nowait
+                elif change == "replacement":
+                    websocket._cache_hop_confirmation(
+                        self.hass,
+                        client,
+                        storage,
+                        time_zone,
+                        ticket.draft,
+                        ticket.result.copy(),
+                    )
+            finally:
+                access.resume_after_backup()
+            response = await asyncio.wait_for(pending, 5)
+            worker.assert_not_called()
+        if change == "zone":
+            self.hass.config.time_zone = time_zone
+        if change is not None:
+            self.assertEqual(response["error"]["code"], "hop_confirmation_stale")
+        else:
+            self.assertTrue(response["success"], response)
+        stored = await storage.async_run(
+            lambda store: store.read("batch", request["batch_id"])
+        )
+        self.assertEqual(
+            stored.revision, request["expected_revision"] + (change is None)
+        )
+        self.assertEqual("hop_plan" in stored.payload, change is None)
+
+    async def test_missing_prestart_inputs_are_typed_and_leave_manual_save_available(
+        self,
+    ):
+        self.original.pop("original_gravity", None)
+        self.original["boil"] = {"boil_time": {"unit": "min", "value": 60}}
+        fermentables = self.original["ingredients"]["fermentable_additions"]
+        fermentables.append(
+            {
+                **fermentables[0],
+                "name": "Extract",
+                "type": "extract",
+                "amount": {"unit": "kg", "value": 1},
+                "timing": {"use": "add_to_boil", "time": {"unit": "min", "value": 10}},
+            }
+        )
+        self.original["ingredients"]["hop_additions"] = [
+            {
+                "name": "A",
+                "alpha_acid": {"unit": "%", "value": 6},
+                "amount": {"unit": "g", "value": 20},
+                "timing": {"use": "add_to_boil", "time": {"unit": "min", "value": 60}},
+            }
+        ]
+        recipe_id = await self._import_plannable_recipe()
+        batch_id = await self._create_batch_id(recipe_id, "2026-07-14T10:00:00Z")
+        request = {
+            "batch_id": batch_id,
+            "expected_revision": 1,
+            "expected_recipe_revision": 1,
+            "refresh_aging": False,
+            "package_revisions": {},
+            "additions": [
+                {
+                    "recipe_addition_index": 0,
+                    "grams": 31.5,
+                    "variety": "A",
+                    "in_correction_group": True,
+                }
+            ],
+        }
+        response = await self._batch_command("preview_hop_calculation", **request)
+        self.assertTrue(response["success"], response)
+        self.assertEqual(response["result"]["current"], {"status": "missing_input"})
+        self.assertEqual(
+            response["result"]["missing_inputs"],
+            [
+                "original_gravity",
+                "pre_boil_volume",
+                "chiller",
+                "extract_contribution",
+            ],
+        )
+        self.assertNotIn("confirmation_id", response["result"])
+
+        saved = await self._batch_command("save_hop_plan", **request)
+        self.assertTrue(saved["success"], saved)
+        self.assertNotIn("forecast", saved["result"]["batch"]["hop_plan"])
 
     async def test_kettle_residual_converges_on_the_preview_and_invalidates_the_plan(
         self,

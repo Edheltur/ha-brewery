@@ -58,11 +58,17 @@
         "budget"
       ]
     },
+    "HopCalculationMissingInput": {
+      "title": "HopCalculationMissingInput",
+      "type": "string",
+      "enum": ["original_gravity", "boil", "pre_boil_volume", "chiller", "extract_contribution"]
+    },
     "HopCalculationColumn": {
       "title": "HopCalculationColumn",
       "type": "object",
       "properties": {
         "status": {"$ref": "#/$defs/HopCalculationColumnStatus"},
+        "improved_at_limit": {"type": "boolean"},
         "factor": {
           "type": [
             "number",
@@ -112,6 +118,12 @@
           "const": "smph-1"
         },
         "confirmation_id": {"type": "string"},
+        "missing_inputs": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/HopCalculationMissingInput"},
+          "uniqueItems": true,
+          "minItems": 1
+        },
         "post_boil_l": {"type": "number", "exclusiveMinimum": 0},
         "evaporation_l": {"type": "number", "minimum": 0},
         "target": {

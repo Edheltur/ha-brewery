@@ -802,7 +802,7 @@ async def _async_hop_calculation(
                 )
             )
             require_current_session()
-            _cache_hop_confirmation(connection, storage, time_zone, draft, result)
+            _cache_hop_confirmation(hass, connection, storage, time_zone, draft, result)
             return result
     except TimeoutError as error:
         if not deadline.expired():
@@ -813,6 +813,7 @@ async def _async_hop_calculation(
 
 
 def _cache_hop_confirmation(
+    hass: HomeAssistant,
     connection: websocket_api.ActiveConnection,
     storage: BreweryStorage,
     time_zone: str,
@@ -821,15 +822,22 @@ def _cache_hop_confirmation(
 ) -> None:
     if result["current"]["status"] != "available":
         return
+    user = connection.user
+    refresh_token_id = connection.refresh_token_id
+
+    def session_current() -> bool:
+        # This predicate also runs in the storage worker, immediately before CAS.
+        return (
+            connection.subscriptions.get(_HOP_CONFIRMATION_SESSION) is ticket
+            and connection.user is user
+            and user.is_active
+            and connection.refresh_token_id == refresh_token_id
+            and hass.config.time_zone == time_zone
+            and hass.data.get(STORAGE) is storage
+        )
+
     ticket = HopConfirmation(
-        str(uuid4()),
-        monotonic() + _HOP_CALCULATION_TTL,
-        draft,
-        result,
-        connection.user,
-        connection.refresh_token_id,
-        time_zone,
-        storage,
+        str(uuid4()), monotonic() + _HOP_CALCULATION_TTL, draft, result, session_current
     )
     connection.subscriptions[_HOP_CONFIRMATION_SESSION] = ticket
     result["confirmation_id"] = ticket.id
@@ -843,9 +851,7 @@ def _cache_hop_confirmation(
 
 def _hop_save_confirmation(
     connection: websocket_api.ActiveConnection,
-    storage: BreweryStorage,
     msg: dict[str, Any],
-    time_zone: str,
 ) -> HopConfirmation | None:
     if msg["type"] != "brewery/batches/save_hop_plan":
         return None
@@ -856,11 +862,7 @@ def _hop_save_confirmation(
     if (
         not isinstance(ticket, HopConfirmation)
         or ticket.id != confirmation_id
-        or ticket.user is not connection.user
-        or not connection.user.is_active
-        or ticket.refresh_token_id != connection.refresh_token_id
-        or ticket.time_zone != time_zone
-        or ticket.storage is not storage
+        or not ticket.is_current()
     ):
         raise HopConfirmationStaleError
     return ticket
@@ -885,7 +887,7 @@ async def _async_planning(
                 hass, storage, connection, msg, time_zone
             )
         else:
-            confirmation = _hop_save_confirmation(connection, storage, msg, time_zone)
+            confirmation = _hop_save_confirmation(connection, msg)
             result = await storage.async_run(
                 lambda store: run_planning_command(
                     store,

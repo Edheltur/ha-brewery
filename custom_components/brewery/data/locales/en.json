@@ -1426,7 +1426,19 @@
     "outside_model": "Conditions are outside the model",
     "unsupported_addition": "Addition is outside the model",
     "ambiguous_gravity": "Ambiguous gravity",
-    "budget": "Calculation budget exhausted"
+    "budget": "Calculation budget exhausted",
+    "capped_improvement": "Doses at the limit get closer to the target, which remains unreachable.",
+    "beer_age_assumption": "42 days after yeast pitch, assuming room-temperature storage.",
+    "residual_unknown": "Post-boil volume is based on the planned transfer. Kettle residual is unaccounted for.",
+    "residual_included": "Expected kettle residual included at 20 °C",
+    "one_pass_cooling": "One pass without recirculation, 2.082 L/min wort flow, open kettle with a diameter of 36.83 cm.",
+    "pellet_assumption": "When hop form is unknown, the model assumes pellets.",
+    "dose_limit": "Total mass limit for adjustable additions",
+    "missing_original_gravity": "Original gravity is missing or cannot be converted to SG.",
+    "missing_boil": "Boil settings are missing.",
+    "missing_pre_boil_volume": "Planned pre-boil volume is missing.",
+    "missing_chiller": "No cooling method supported by the model is set.",
+    "missing_extract_contribution": "The extract volume contribution between checkpoints is unknown, so evaporation cannot be inferred from the volume difference."
   },
   "hop_passport": {
     "title": "Hop packages",

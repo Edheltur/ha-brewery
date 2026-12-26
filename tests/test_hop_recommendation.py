@@ -271,6 +271,8 @@ class HopRecommendationTest(unittest.TestCase):
                     (_HOPS,), (replace(_PACKAGE, alpha=0.09, retention=0.8),)
                 )
                 self.assertEqual(result.direction, direction)
+                if direction == AgingDirection.NEUTRAL:
+                    self.assertEqual(result.suggested.grams, (20,))
                 self.assertEqual(
                     result.aged.dose.grams, (20.1 if factor > 1 else 19.9,)
                 )
@@ -364,6 +366,10 @@ class HopRecommendationTest(unittest.TestCase):
             ):
                 result = self.recommend(recipe, (weak, weak))
                 self.assertEqual(result.label.reason, reason)
+                self.assertEqual(
+                    result.label.improved_at_limit,
+                    reason == SearchUnavailable.UNREACHABLE,
+                )
                 expected = (
                     (27, 18) if reason == SearchUnavailable.UNREACHABLE else (12, 8)
                 )
@@ -379,6 +385,7 @@ class HopRecommendationTest(unittest.TestCase):
                 result = self.recommend(recipe, (weak, weak))
             self.assertEqual(result.label.reason, SearchUnavailable.UNREACHABLE)
             self.assertEqual(result.suggested.grams, (12, 8))
+            self.assertFalse(result.label.improved_at_limit)
 
     def test_manual_whole_batch_uses_exact_masses_and_same_retention(self):
         recipe = (

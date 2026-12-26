@@ -40,7 +40,7 @@ from ..domain.efsm.brew_report import extract_phase
 from ..domain.quantities import Mass, Volume, is_mass
 
 if TYPE_CHECKING:
-    from homeassistant.auth.models import User
+    from collections.abc import Callable
 
     from ..documents.batch_planning import HopPlanDraft
     from ..domain.calculations.hop_recommendation import Column, Forecast
@@ -52,6 +52,7 @@ if TYPE_CHECKING:
         HopCalculationColumn,
         HopCalculationColumnStatus,
         HopCalculationForecast,
+        HopCalculationMissingInput,
     )
 
 _SEARCH_EVALUATIONS = 100
@@ -135,6 +136,7 @@ def _column(value: Column) -> HopCalculationColumn:
         "grams": list(value.dose.grams),
         "forecast": _forecast(value.dose.forecast),
         "scenario_forecast": _forecast(value.scenario_forecast),
+        "improved_at_limit": value.improved_at_limit,
     }
 
 
@@ -160,21 +162,32 @@ def calculate_hop_draft(draft: HopPlanDraft, search: bool) -> HopCalculation:
     boil = recipe.get("boil")
     gravity = recipe.get("original_gravity")
     chiller = plan["basis"]["conditions"].get("chiller_type")
-    if boil is None or gravity is None or chiller in (None, "none"):
-        return result
-    og = gravity_sg(gravity["value"], gravity["unit"])
-    pre = boil.get("pre_boil_size")
-    if pre is None or og is None:
-        return result
-    if any(
+    og = gravity_sg(gravity["value"], gravity["unit"]) if gravity is not None else None
+    pre = boil.get("pre_boil_size") if boil is not None else None
+    # Two volume checkpoints alone cannot distinguish evaporation from an
+    # unquantified extract contribution during that interval.
+    extract_contribution = any(
         item["type"] != "grain"
         and item["amount"]["value"] != 0
         and extract_phase(item.get("timing", {}))
         not in {"mashing", "cooling", "outside"}
         for item in recipe["ingredients"]["fermentable_additions"]
+    )
+    if (
+        og is None
+        or boil is None
+        or pre is None
+        or chiller in (None, "none")
+        or extract_contribution
     ):
-        # Two volume checkpoints alone cannot distinguish evaporation from an
-        # unquantified extract contribution during that interval.
+        missing: tuple[tuple[HopCalculationMissingInput, bool], ...] = (
+            ("original_gravity", og is None),
+            ("boil", boil is None),
+            ("pre_boil_volume", pre is None),
+            ("chiller", chiller in (None, "none")),
+            ("extract_contribution", extract_contribution),
+        )
+        result["missing_inputs"] = [reason for reason, absent in missing if absent]
         return result
     minutes = duration_seconds(boil["boil_time"]) / 60
     volume = planned_post_boil_l(
@@ -264,23 +277,21 @@ class HopConfirmation:
     expires: float
     draft: HopPlanDraft
     result: HopCalculation
-    user: User
-    refresh_token_id: object
-    time_zone: str
-    storage: object
-    disconnected: bool = False
+    session_current: Callable[[], bool]
 
     def __call__(self) -> None:
-        """Invalidate a confirmation that may be waiting for storage."""
-        self.disconnected = True
+        """Expire a confirmation on disconnect, including queued saves."""
+        self.expires = 0
+
+    def is_current(self) -> bool:
+        """Check the ticket lifetime and live session context."""
+        return monotonic() < self.expires and self.session_current()
 
     def check(self, draft: HopPlanDraft) -> tuple[float, str, float | None]:
         """Verify the exact validated inputs before committing the forecast."""
         forecast = self.result["current"]
         if (
-            self.disconnected
-            or not self.user.is_active
-            or monotonic() >= self.expires
+            not self.is_current()
             or draft != self.draft
             or forecast["status"] != "available"
         ):
