@@ -1301,6 +1301,7 @@
     }
   },
   "hop_plan": {
+    "passport_changed": "The selected passport has changed. Open the package list and confirm the current passport again.",
     "choose_package": "Choose package",
     "title": "Hopping",
     "edit": "Edit hop plan",

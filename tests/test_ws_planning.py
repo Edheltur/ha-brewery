@@ -44,7 +44,8 @@ class PlanningWebSocketTest(WebSocketTestCase):
             hop("D", 10, "g", "add_to_fermentation", 0),
         ]
         recipe_id = await self._import_plannable_recipe()
-        batch_id = await self._create_batch_id(recipe_id, "2026-06-30T10:00:00Z")
+        self.hass.config.time_zone = "Asia/Yekaterinburg"
+        batch_id = await self._create_batch_id(recipe_id, "2026-07-12T21:30:00Z")
 
         async def read():
             result = await self._batch_command("get", batch_id=batch_id)
@@ -71,10 +72,10 @@ class PlanningWebSocketTest(WebSocketTestCase):
             namespace="hop_packages",
             facts={
                 "name": "B",
-                "observed_on": "2026-01-01",
+                "observed_on": "2026-07-13",
                 "declared_aa_pct": 9,
                 "purchased": {
-                    "value": "2026-01-01",
+                    "value": "2026-07-13",
                     "precision": "day",
                     "source": "label",
                 },
@@ -99,32 +100,71 @@ class PlanningWebSocketTest(WebSocketTestCase):
             "expected_revision": before["revision"],
             "expected_recipe_revision": before["recipe_revision"],
             "additions": additions,
+            "package_revisions": {package_id: passport["result"]["revision"]},
         }
 
         preview = await self._batch_command("preview_hop_aging", **args)
         self.assertTrue(preview["success"], preview)
         self.assertEqual(
-            preview["result"]["packages"][package_id]["evaluated_on"], "2026-06-30"
+            preview["result"]["packages"][package_id]["evaluated_on"], "2026-07-13"
         )
+        self.assertIn("aging", preview["result"]["packages"][package_id])
         self.assertNotIn("hop_plan", (await read())["batch"])
+
+        async def change_passport(revision, name, aa):
+            updated = await self._command(
+                "update",
+                namespace="hop_packages",
+                package_id=package_id,
+                expected_revision=revision,
+                facts={
+                    **passport["result"]["package"]["facts"],
+                    "name": name,
+                    "declared_aa_pct": aa,
+                },
+            )
+            self.assertTrue(updated["success"], updated)
+            return updated["result"]["revision"]
+
+        package_revision = await change_passport(
+            passport["result"]["revision"], "C", 12
+        )
+        stale_preview = await self._batch_command("preview_hop_aging", **args)
+        self.assertEqual(stale_preview["error"]["code"], "hop_plan_passport_conflict")
+        stale_save = await self._batch_command(
+            "save_hop_plan", **args, refresh_aging=True
+        )
+        self.assertEqual(stale_save["error"]["code"], "hop_plan_passport_conflict")
+        args["package_revisions"][package_id] = package_revision
+        wrong_variety = await self._batch_command(
+            "save_hop_plan", **args, refresh_aging=False
+        )
+        self.assertEqual(wrong_variety["error"]["code"], "hop_plan_passport_conflict")
+        self.assertEqual(await read(), before)
+        additions[0]["variety"] = "C"
         saved = await self._batch_command("save_hop_plan", **args, refresh_aging=False)
         self.assertTrue(saved["success"], saved)
+        initial_package = saved["result"]["batch"]["hop_plan"]["packages"][package_id]
+        self.assertEqual(initial_package["evaluated_on"], "2026-07-13")
+        self.assertEqual(initial_package["passport"]["facts"]["name"], "C")
         self.assertNotIn("forecast", saved["result"]["batch"]["hop_plan"])
+        await change_passport(package_revision, "D", 13)
+        args["package_revisions"] = {}
         retry = await self._batch_command("save_hop_plan", **args, refresh_aging=False)
         self.assertEqual(retry["error"]["code"], "planning_conflict")
         ready = await read()
         projected = ready["effective_recipe"]["beerjson"]["ingredients"][
             "hop_additions"
         ]
-        self.assertEqual(projected[0]["name"], "B")
+        self.assertEqual(projected[0]["name"], "C")
         self.assertEqual(projected[0]["amount"], {"unit": "g", "value": 31.5})
-        self.assertEqual(projected[0]["alpha_acid"], {"unit": "%", "value": 9})
+        self.assertEqual(projected[0]["alpha_acid"], {"unit": "%", "value": 12})
 
         moved = await self._batch_command(
             "reschedule",
             batch_id=batch_id,
             expected_revision=ready["revision"],
-            planned_at="2026-07-12T10:00:00Z",
+            planned_at="2026-07-20T21:30:00Z",
         )
         self.assertTrue(moved["success"], moved)
         self.assertEqual(
@@ -134,7 +174,7 @@ class PlanningWebSocketTest(WebSocketTestCase):
         preview = await self._batch_command("preview_hop_aging", **args)
         self.assertTrue(preview["success"], preview)
         self.assertEqual(
-            preview["result"]["packages"][package_id]["evaluated_on"], "2026-07-12"
+            preview["result"]["packages"][package_id]["evaluated_on"], "2026-07-21"
         )
         self.assertEqual(preview["result"]["additions"], additions)
         self.assertLess(
@@ -158,7 +198,7 @@ class PlanningWebSocketTest(WebSocketTestCase):
         before_start = await export_hop()
         self.assertEqual(
             (before_start["name"], before_start["amount"]),
-            ("B", {"unit": "g", "value": 31.5}),
+            ("C", {"unit": "g", "value": 31.5}),
         )
         started = await self._batch_command(
             "start",
@@ -177,6 +217,110 @@ class PlanningWebSocketTest(WebSocketTestCase):
         )
         self.assertEqual(await export_hop(), before_start)
         self.assertNotIn("hop_editor_rows", await read())
+
+    async def test_manual_hop_plan_rechecks_recipe_revision_after_draft(self) -> None:
+        self.original["ingredients"]["hop_additions"] = [
+            {
+                "name": "A",
+                "alpha_acid": {"unit": "%", "value": 6},
+                "amount": {"unit": "g", "value": 20},
+                "timing": {"use": "add_to_boil", "time": {"unit": "min", "value": 30}},
+            }
+        ]
+        self.original["ibu_estimate"] = {
+            "method": "Tinseth",
+            "value": {"unit": "IBUs", "value": 30},
+        }
+        recipe_id = await self._import_plannable_recipe()
+        batch_id = await self._create_batch_id(recipe_id, "2026-06-30T10:00:00Z")
+        args = {
+            "batch_id": batch_id,
+            "expected_revision": 1,
+            "expected_recipe_revision": 1,
+            "package_revisions": {},
+            "additions": [
+                {
+                    "recipe_addition_index": 0,
+                    "grams": 31,
+                    "variety": "A",
+                    "in_correction_group": True,
+                }
+            ],
+        }
+        accepted = await self._batch_command(
+            "save_hop_plan", **args, refresh_aging=False
+        )
+        self.assertTrue(accepted["success"], accepted)
+        batch = accepted["result"]
+        args["expected_revision"] = batch["revision"]
+        args["additions"][0]["grams"] = 33
+        accept = BatchPlanning.accept_hop_plan
+
+        def reimport_before_write(planning, draft):
+            beer = planning._recipe(recipe_id)["beerjson"]
+            beer["ibu_estimate"] = {
+                "method": "Tinseth",
+                "value": {"unit": "IBUs", "value": 35},
+            }
+            planning._catalog.reimport(
+                recipe_id, self._document(beer), 0, expected_revision=1
+            )
+            return accept(planning, draft)
+
+        with patch.object(BatchPlanning, "accept_hop_plan", reimport_before_write):
+            conflict = await self._batch_command(
+                "save_hop_plan", **args, refresh_aging=False
+            )
+        self.assertEqual(conflict["error"]["code"], "planning_conflict")
+        after = (await self._batch_command("get", batch_id=batch_id))["result"]
+        self.assertEqual(after["recipe_revision"], 2)
+        self.assertEqual(after["revision"], batch["revision"])
+        self.assertEqual(after["batch"]["hop_plan"], batch["batch"]["hop_plan"])
+        self.assertFalse(after["hop_plan_outdated"])
+
+    async def test_manual_hop_group_orders_relative_steps_on_one_boil_clock(
+        self,
+    ) -> None:
+        self.original["boil"] = {
+            "boil_time": {"unit": "min", "value": 60},
+            "boil_steps": [
+                {
+                    "name": name,
+                    "ramp_time": {"unit": "min", "value": 0},
+                    "step_time": {"unit": "min", "value": 30},
+                }
+                for name in ("First", "Second")
+            ],
+        }
+        self.original["ingredients"]["hop_additions"] = [
+            {
+                "name": name,
+                "alpha_acid": {"unit": "%", "value": 6},
+                "amount": {"unit": "g", "value": 20},
+                "timing": {
+                    "use": "add_to_boil",
+                    "time": {"unit": "min", "value": minutes},
+                    **extra,
+                },
+            }
+            for name, minutes, extra in [
+                ("First", 5, {"step": 1}),
+                ("Second", 10, {"step": 2}),
+                ("Same moment", 35, {}),
+                ("By pH", 60, {"pH": {"unit": "pH", "value": 5.2}}),
+                ("By gravity", 60, {"specific_gravity": {"unit": "sg", "value": 1.05}}),
+            ]
+        ]
+        recipe_id = await self._import_plannable_recipe()
+        batch_id = await self._create_batch_id(recipe_id, "2026-06-30T10:00:00Z")
+        loaded = await self._batch_command("get", batch_id=batch_id)
+        self.assertTrue(loaded["success"], loaded)
+        rows = loaded["result"]["hop_editor_rows"]
+        self.assertEqual(
+            [row["dose"]["in_correction_group"] for row in rows],
+            [True, False, True, False, False],
+        )
+        self.assertTrue(all(row["correctable"] for row in rows))
 
     async def test_start_rejects_recipe_fallback_for_current_hop_plan(self) -> None:
         self.original["ingredients"]["hop_additions"] = [

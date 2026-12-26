@@ -16,6 +16,7 @@
       "required": ["original", "dose", "correctable"],
       "additionalProperties": false
     },
+    "HopPlanPackageRevisions": {"type": "object", "additionalProperties": {"$ref": "#/$defs/HopPackageRevision"}},
     "HopPackageRevision": {"type": "integer", "minimum": 1},
     "HopPackagePresets": {
       "title": "HopPackagePresets",
@@ -1494,6 +1495,7 @@
                 "expected_recipe_revision": {
                   "type": "integer"
                 },
+                "package_revisions": {"$ref": "#/$defs/HopPlanPackageRevisions"},
                 "additions": {
                   "$ref": "#/$defs/ManualHopAdditions"
                 }
@@ -1502,6 +1504,7 @@
                 "batch_id",
                 "expected_revision",
                 "expected_recipe_revision",
+                "package_revisions",
                 "additions"
               ],
               "additionalProperties": false
@@ -1531,6 +1534,7 @@
                 "expected_recipe_revision": {
                   "type": "integer"
                 },
+                "package_revisions": {"$ref": "#/$defs/HopPlanPackageRevisions"},
                 "additions": {
                   "$ref": "#/$defs/ManualHopAdditions"
                 },
@@ -1542,6 +1546,7 @@
                 "batch_id",
                 "expected_revision",
                 "expected_recipe_revision",
+                "package_revisions",
                 "additions",
                 "refresh_aging"
               ],

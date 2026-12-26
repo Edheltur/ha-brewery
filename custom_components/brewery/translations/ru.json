@@ -43,6 +43,9 @@
     "invalid_hop_package": {
       "message": "Недопустимое поле упаковки хмеля {path}"
     },
+    "hop_plan_passport_conflict": {
+      "message": "Выбранный паспорт хмеля изменился. Перечитайте его перед подтверждением."
+    },
     "hop_package_revision_conflict": {
       "message": "Ревизия упаковки изменилась"
     },

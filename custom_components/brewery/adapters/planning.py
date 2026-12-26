@@ -34,7 +34,7 @@ from ..domain.calculations.water_volumes import (
     liters,
     water_volume_defaults,
 )
-from ..domain.efsm.addition_timing import duration_seconds, is_cooling_addition
+from ..domain.efsm.addition_timing import boil_addition_remaining, is_cooling_addition
 from ..domain.quantities import Mass, is_mass
 from ..domain.storage.sqlite import RevisionConflictError
 from ..domain.tempered_volumes import (
@@ -431,8 +431,10 @@ def _hop_editor_rows(
                 if previous is not None and "grams" in previous
                 else Mass(amount).magnitude_in("g")
             )
-            if correctable and dose["grams"] > 0 and "time" in timing:
-                remaining[index] = duration_seconds(timing["time"])
+            if correctable and dose["grams"] > 0:
+                position = boil_addition_remaining(original["beerjson"], timing)
+                if position is not None:
+                    remaining[index] = position
         elif not is_mass(original_amount):
             dose["unsupported_amount"] = original_amount
         rows.append({"original": addition, "dose": dose, "correctable": correctable})
@@ -706,6 +708,8 @@ def run_planning_command(
                 expected_revision=msg["expected_revision"],
                 expected_recipe_revision=msg["expected_recipe_revision"],
                 refresh_aging=preview or msg["refresh_aging"],
+                package_revisions=msg["package_revisions"],
+                time_zone=ZoneInfo(time_zone),
             )
             return draft.plan if preview else _result(planning.accept_hop_plan(draft))
         case "brewery/batches/create":

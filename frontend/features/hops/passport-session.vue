@@ -258,6 +258,15 @@ async function write(change: Change) {
   }
 }
 
+function back() {
+  if (attempt.value) return;
+  if (editor.value) closeEditor();
+  else if (confirmation.value) closeConfirmation();
+  else if (!loading.value) emit("close");
+}
+
+defineExpose({ back });
+
 function openEditor(event: Event, passport?: HopPassport) {
   if (!canWrite.value || blocked.value) return;
   focusReturn.value = event.currentTarget as HTMLElement;

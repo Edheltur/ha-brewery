@@ -39,11 +39,19 @@ async function mount(call: (request: Record<string, unknown>) => unknown, admin 
   });
   const context = shallowRef("addition:1");
   const picked = vi.fn();
+  const closed = vi.fn();
+  const picker = shallowRef<InstanceType<typeof HopPassportPicker>>();
   const host = document.createElement("div");
   document.body.append(host);
   const app = createApp({
     render: () =>
-      h(HopPassportPicker, { hass: client.value, contextKey: context.value, onSelect: picked }),
+      h(HopPassportPicker, {
+        ref: picker,
+        hass: client.value,
+        contextKey: context.value,
+        onSelect: picked,
+        onClose: closed,
+      }),
   });
   app.mount(host);
   cleanups.push(() => {
@@ -67,7 +75,11 @@ async function mount(call: (request: Record<string, unknown>) => unknown, admin 
     field!.dispatchEvent(new Event("input", { bubbles: true }));
     await flush();
   }
-  return { host, request, context, client, picked, click, input };
+  async function back() {
+    picker.value?.back();
+    await flush();
+  }
+  return { host, request, context, client, picked, closed, click, input, back };
 }
 
 it("selects colliding passports by ID and saves a comma AA with month precision and explicit origin", async () => {
@@ -112,6 +124,44 @@ it("selects colliding passports by ID and saves a comma AA with month precision 
       growing_origin: { place: "Yakima", source: "reported", hemisphere: "north" },
     },
   });
+});
+
+it("keeps a pending or unknown create mounted on Back until reconciliation", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const reply = Promise.withResolvers<HopPassport>();
+  let rows: HopPassport[] = [];
+  const ui = await mount((message) => {
+    if (message.type === list) return rows;
+    expect(message.type).toBe(create);
+    rows = [
+      {
+        ...passport("created"),
+        package: { id: "created", facts: message.facts as HopPassport["package"]["facts"] },
+      },
+    ];
+    return reply.promise;
+  });
+  await ui.click("New passport");
+  await ui.back();
+  expect(ui.host.querySelector("textarea")).toBeNull();
+  expect(ui.closed).not.toHaveBeenCalled();
+  await ui.click("New passport");
+  await ui.input("textarea", "Pending create");
+  await ui.click("Save");
+  await ui.back();
+  expect(ui.host.querySelector("textarea")?.value).toBe("Pending create");
+  await vi.advanceTimersByTimeAsync(15_000);
+  await ui.back();
+  expect(ui.closed).not.toHaveBeenCalled();
+  await ui.click("Read current passports");
+  reply.resolve(passport("obsolete ACK"));
+  await flush();
+  expect(ui.host.textContent).not.toContain("obsolete ACK");
+  await ui.back();
+  expect(ui.closed).not.toHaveBeenCalled();
+  await ui.back();
+  expect(ui.closed).toHaveBeenCalledOnce();
+  expect(ui.request.mock.calls.map(([message]) => message.type)).toEqual([list, create, list]);
 });
 
 it("reads after a lost update ACK and ignores a late answer from the previous context", async () => {
@@ -212,6 +262,8 @@ it.each([
     await flush();
     expect(ui.host.textContent).toContain("The outcome is unknown");
     expect(requestB).not.toHaveBeenCalled();
+    await ui.back();
+    expect(ui.closed).not.toHaveBeenCalled();
     const resolveOld = async () => {
       reply.resolve(
         command === update

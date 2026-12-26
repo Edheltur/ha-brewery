@@ -26,6 +26,7 @@ from jsonschema import Draft202012Validator  # type: ignore[import-untyped]
 from ..documents.batch_planning import (
     BatchPlanning,
     BatchStartedError,
+    HopPlanPassportConflictError,
     MillingSelectionOutdatedError,
     WaterPlanOutdatedError,
     WaterPlanRequiredError,
@@ -736,6 +737,15 @@ async def _async_planning(
     except MissingYeastError as error:
         _invalid_document(connection, msg["id"], error)
         return
+    except HopPlanPassportConflictError as error:
+        _send_error(
+            connection,
+            msg["id"],
+            "hop_plan_passport_conflict",
+            "The selected passport has changed. Read it again before confirming.",
+            {"package_id": error.package_id},
+        )
+        return
     except tuple(_PLANNING_ERRORS) as error:
         _send_error(connection, msg["id"], *_PLANNING_ERRORS[type(error)])
         return
@@ -1235,6 +1245,10 @@ def _command_schemas() -> dict[str, VolDictType]:
             dict, None
         ),
         ("$ref", "#/$defs/ManualHopAdditions"): [dict],
+        ("$ref", "#/$defs/HopPlanPackageRevisions"): definition_validator(
+            "HopPlanPackageRevisions",
+            "Expected positive revisions for selected hop packages",
+        ),
         ("$ref", "#/$defs/CoolingChanges"): changes_validator("CoolingChanges"),
         ("$ref", "#/$defs/GrainChanges"): changes_validator("GrainChanges"),
         ("$ref", "#/$defs/SelectedPreparationTasks"): definition_validator(

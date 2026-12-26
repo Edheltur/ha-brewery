@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, shallowRef, watch } from "vue";
+import { computed, nextTick, ref, shallowRef, useTemplateRef, watch } from "vue";
 import HopPassportPicker from "../../../hops/hop-passport-picker.vue";
 import {
   hopAgingReason,
@@ -25,6 +25,7 @@ type Row = {
   dose: Dose;
   grams: string;
   passport?: HopPassport["package"];
+  passportRevision?: number;
 };
 const props = defineProps<{
   batch: Batch;
@@ -40,6 +41,8 @@ const format = computed(() =>
 const rows = ref<Row[]>();
 const editing = computed(() => Boolean(rows.value));
 const picker = shallowRef<{ index: number; returnTo: HTMLElement }>();
+const passportPicker = useTemplateRef<InstanceType<typeof HopPassportPicker>>("passportPicker");
+const conflictedPackage = ref<string>();
 const editButton = shallowRef<HTMLElement>();
 const aging = shallowRef<Plan>();
 const base = shallowRef<Batch>();
@@ -48,7 +51,8 @@ const attempted = shallowRef<{
   additions: Dose[];
   revision: number;
   aging?: Plan["packages"];
-  acknowledged?: number;
+  passports: Record<string, HopPassport["package"]>;
+  acknowledged?: { revision: number; plan: Plan | undefined };
 }>();
 const writable = computed(() => props.editable && Boolean(hass.value?.user));
 const draftLocked = computed(
@@ -107,6 +111,7 @@ function open(event: Event) {
 }
 function close(focus = true) {
   rows.value = undefined;
+  conflictedPackage.value = undefined;
   picker.value = undefined;
   aging.value = undefined;
   base.value = undefined;
@@ -117,7 +122,7 @@ function close(focus = true) {
     });
 }
 function back() {
-  if (picker.value) closePicker();
+  if (picker.value) passportPicker.value?.back();
   else if (editing.value && !attempted.value) close();
   else return false;
   return true;
@@ -134,16 +139,29 @@ function selectPackage(passport: HopPassport | null) {
   const row = active && rows.value?.[active.index];
   if (!row || blocked.value) return;
   const original = row.source.original;
+  const previousId = row.dose.package_id;
   if (passport) {
     const packageId = passport.package.id;
-    row.passport = saved.value?.packages[packageId]?.passport ?? passport.package;
+    const pinned = saved.value?.packages[packageId]?.passport;
     row.dose.package_id = packageId;
-    row.dose.variety = row.passport.facts.name;
+    for (const assigned of rows.value ?? []) {
+      if (assigned.dose.package_id !== packageId) continue;
+      assigned.passport = pinned ?? passport.package;
+      assigned.passportRevision = pinned ? undefined : passport.revision;
+      assigned.dose.variety = assigned.passport.facts.name;
+    }
   } else {
     delete row.dose.package_id;
     row.passport = undefined;
+    row.passportRevision = undefined;
     row.dose.variety = original.name;
   }
+  if (
+    conflictedPackage.value === passport?.package.id ||
+    (conflictedPackage.value === previousId &&
+      !rows.value?.some((assigned) => assigned.dose.package_id === previousId))
+  )
+    conflictedPackage.value = undefined;
   aging.value = undefined;
   closePicker();
 }
@@ -165,6 +183,26 @@ const additions = computed(() => {
   return doses;
 });
 
+function reconcile(snapshot: Batch, before: typeof attempted.value) {
+  const plan = snapshot.batch.hop_plan;
+  const ack = before?.acknowledged;
+  if (ack && snapshot.revision < ack.revision) return;
+  const confirmed =
+    before &&
+    snapshot.revision > before.revision &&
+    (ack
+      ? samePassportValue(plan, ack.plan)
+      : samePassportValue(plan?.additions, before.additions) &&
+        (!before.aging || samePassportValue(plan?.packages, before.aging)) &&
+        Object.entries(before.passports).every(([id, passport]) =>
+          samePassportValue(plan?.packages[id]?.passport, passport),
+        ));
+  attempted.value = undefined;
+  status.value = undefined;
+  if (confirmed) close();
+  else if (base.value) status.value = "conflict";
+}
+
 function recheck() {
   if (props.pending || !onlineContext.value) return;
   void props.session.run(async (client) => {
@@ -176,16 +214,7 @@ function recheck() {
       if (props.session.disposed || epoch !== props.session.connectionEpoch) return;
       const snapshot = props.session.batch.value;
       if (!snapshot || props.session.reloadRequired.value) return;
-      attempted.value = undefined;
-      const confirmed =
-        before &&
-        snapshot.revision !== before.revision &&
-        (snapshot.revision === before.acknowledged ||
-          (samePassportValue(snapshot.batch.hop_plan?.additions, before.additions) &&
-            (!before.aging || samePassportValue(snapshot.batch.hop_plan?.packages, before.aging))));
-      status.value = undefined;
-      if (confirmed) close();
-      else if (base.value) status.value = "conflict";
+      reconcile(snapshot, before);
     } finally {
       if (status.value === "busy") status.value = attempted.value ? "uncertain" : "conflict";
     }
@@ -220,9 +249,21 @@ const refused = new Set([
 function submit(preview: boolean) {
   const draft = additions.value;
   const snapshot = base.value;
-  if (blocked.value || basisChanged.value || !draft || snapshot?.recipe_revision === undefined)
+  if (
+    blocked.value ||
+    conflictedPackage.value ||
+    basisChanged.value ||
+    !draft ||
+    snapshot?.recipe_revision === undefined
+  )
     return;
+  const selected = (rows.value ?? []).flatMap(({ passport, passportRevision }) =>
+    passport && passportRevision !== undefined ? [{ passport, passportRevision }] : [],
+  );
   const request = {
+    package_revisions: Object.fromEntries(
+      selected.map(({ passport, passportRevision }) => [passport.id, passportRevision]),
+    ),
     batch_id: snapshot.batch.id,
     expected_revision: snapshot.revision,
     expected_recipe_revision: snapshot.recipe_revision,
@@ -242,6 +283,7 @@ function submit(preview: boolean) {
         additions: draft,
         revision: snapshot.revision,
         aging: aging.value?.packages,
+        passports: Object.fromEntries(selected.map(({ passport }) => [passport.id, passport])),
       };
     try {
       if (preview) {
@@ -262,20 +304,33 @@ function submit(preview: boolean) {
         }),
       );
       if (!current() || !writable.value || !attempted.value) return;
-      attempted.value.acknowledged = ack.revision;
+      attempted.value.acknowledged = { revision: ack.revision, plan: ack.batch.hop_plan };
       await props.session.read(client, true, readPassportDeadline);
       if (!current() || !writable.value || props.session.reloadRequired.value) return;
-      attempted.value = undefined;
-      close();
+      const fresh = props.session.batch.value;
+      if (fresh) reconcile(fresh, attempted.value);
     } catch (error) {
       if (!current()) return;
       const code = wsErrorCode(error);
-      if (!attempted.value?.acknowledged && typeof code === "string" && refused.has(code)) {
+      const conflict = error as { translation_placeholders?: { package_id?: unknown } };
+      const packageId = conflict?.translation_placeholders?.package_id;
+      if (
+        !attempted.value?.acknowledged &&
+        code === "hop_plan_passport_conflict" &&
+        typeof packageId === "string"
+      ) {
+        attempted.value = undefined;
+        aging.value = undefined;
+        status.value = undefined;
+        conflictedPackage.value = packageId;
+      } else if (!attempted.value?.acknowledged && typeof code === "string" && refused.has(code)) {
         attempted.value = undefined;
         status.value = "rejected";
       } else if (preview) {
-        if (code === "planning_conflict") props.session.reloadRequired.value = true;
-        status.value = "rejected";
+        if (code === "planning_conflict") {
+          props.session.reloadRequired.value = true;
+          status.value = "uncertain";
+        } else status.value = "rejected";
       }
     } finally {
       if (status.value === "busy") status.value = attempted.value ? "uncertain" : undefined;
@@ -435,14 +490,20 @@ function unavailableAging(row: Row) {
             type="button"
             appearance="outlined"
             :disabled.prop="
-              blocked || !additions || Boolean(basisChanged) || !rows.some((row) => row.passport)
+              blocked ||
+              Boolean(conflictedPackage) ||
+              !additions ||
+              Boolean(basisChanged) ||
+              !rows.some((row) => row.passport)
             "
             @click="submit(true)"
             >{{ t("hop_plan.refresh") }}</ha-button
           >
           <ha-button
             type="button"
-            :disabled.prop="blocked || !additions || Boolean(basisChanged)"
+            :disabled.prop="
+              blocked || Boolean(conflictedPackage) || !additions || Boolean(basisChanged)
+            "
             @click="submit(false)"
             >{{ t("ui.actions.save") }}</ha-button
           >
@@ -457,6 +518,7 @@ function unavailableAging(row: Row) {
       </div>
       <HopPassportPicker
         v-if="picker && hass"
+        ref="passportPicker"
         :hass="hass"
         :context-key="`${batch.batch.id}:${picker.index}`"
         :selected-id="rows[picker.index]?.dose.package_id"
@@ -477,6 +539,7 @@ function unavailableAging(row: Row) {
         {{ t("ui.planning.technology_check") }}
       </ha-button>
     </div>
+    <p v-if="conflictedPackage" role="alert">{{ t("hop_plan.passport_changed") }}</p>
     <p v-if="status === 'rejected'" role="alert">{{ t("ui.planning.technology_failed") }}</p>
     <div v-if="editing && !attempted && (basisChanged || status === 'conflict')" role="alert">
       {{ t(canReview ? "hop_plan.changed" : "hop_plan.reopen") }}
