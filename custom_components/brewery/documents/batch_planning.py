@@ -522,6 +522,11 @@ class BatchPlanning:
                 item["package_id"] for item in additions if "package_id" in item
             ):
                 if package_id in pinned:
+                    if (
+                        package_revisions is not None
+                        and package_id in package_revisions
+                    ):
+                        raise HopPlanPassportConflictError(package_id)
                     snapshot = pinned[package_id]
                     if refresh_aging:
                         snapshot = snapshot_package(snapshot["passport"], evaluated_on)

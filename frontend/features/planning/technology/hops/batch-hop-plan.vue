@@ -19,6 +19,7 @@ import type { useBatchSession } from "../../session/use-batch-session";
 type Batch = Commands["brewery/batches/get"]["result"];
 type Plan = Commands["brewery/batches/preview_hop_aging"]["result"];
 type Dose = Plan["additions"][number];
+type PackageSnapshot = Plan["packages"][string];
 type EditorRow = NonNullable<Batch["hop_editor_rows"]>[number];
 type Row = {
   source: EditorRow;
@@ -26,6 +27,7 @@ type Row = {
   grams: string;
   passport?: HopPassport["package"];
   passportRevision?: number;
+  pinned?: PackageSnapshot;
 };
 const props = defineProps<{
   batch: Batch;
@@ -50,7 +52,7 @@ const status = ref<"busy" | "uncertain" | "rejected" | "conflict">();
 const attempted = shallowRef<{
   additions: Dose[];
   revision: number;
-  aging?: Plan["packages"];
+  snapshots: Plan["packages"];
   passports: Record<string, HopPassport["package"]>;
   acknowledged?: { revision: number; plan: Plan | undefined };
 }>();
@@ -74,6 +76,8 @@ const summary = computed(() => {
   return recipe?.beerjson.ingredients.hop_additions ?? [];
 });
 const saved = computed(() => props.batch.batch.hop_plan);
+const reviewedPackages = computed(() => base.value?.batch.hop_plan?.packages);
+const assignmentChanged = computed(() => rows.value?.some(pinnedAssignmentChanged) ?? false);
 const historical = computed(() => "recipe" in props.batch.batch.brew);
 const referenceOnly = computed(
   () =>
@@ -105,8 +109,9 @@ function open(event: Event) {
     dose: { ...source.dose },
     grams: source.dose.grams === undefined ? "" : format.value(source.dose.grams),
     passport: source.dose.package_id
-      ? saved.value?.packages[source.dose.package_id]?.passport
+      ? reviewedPackages.value?.[source.dose.package_id]?.passport
       : undefined,
+    pinned: source.dose.package_id ? reviewedPackages.value?.[source.dose.package_id] : undefined,
   }));
 }
 function close(focus = true) {
@@ -134,32 +139,72 @@ function closePicker() {
   picker.value = undefined;
   if (target) void nextTick(() => restoreDeletionFocus(target, () => !picker.value));
 }
+function currentPin(row: Row) {
+  const id = row.dose.package_id;
+  return id ? reviewedPackages.value?.[id] : undefined;
+}
+
+function pinnedAssignmentChanged(row: Row) {
+  return !samePassportValue(row.pinned, currentPin(row));
+}
+
+function assignPassport(
+  packageId: string,
+  passport: HopPassport["package"],
+  pinned?: PackageSnapshot,
+  revision?: number,
+) {
+  for (const assigned of rows.value ?? []) {
+    if (assigned.dose.package_id !== packageId) continue;
+    assigned.passport = passport;
+    assigned.pinned = pinned;
+    assigned.passportRevision = revision;
+    assigned.dose.variety = passport.facts.name;
+  }
+  if (conflictedPackage.value === packageId) conflictedPackage.value = undefined;
+  aging.value = undefined;
+}
+
+function confirmPin(row: Row) {
+  const pinned = currentPin(row);
+  if (blocked.value || basisChanged.value || !pinned || !pinnedAssignmentChanged(row)) return;
+  assignPassport(pinned.passport.id, pinned.passport, pinned);
+}
+
 function selectPackage(passport: HopPassport | null) {
   const active = picker.value;
   const row = active && rows.value?.[active.index];
   if (!row || blocked.value) return;
-  const original = row.source.original;
   const previousId = row.dose.package_id;
   if (passport) {
     const packageId = passport.package.id;
-    const pinned = saved.value?.packages[packageId]?.passport;
-    row.dose.package_id = packageId;
-    for (const assigned of rows.value ?? []) {
-      if (assigned.dose.package_id !== packageId) continue;
-      assigned.passport = pinned ?? passport.package;
-      assigned.passportRevision = pinned ? undefined : passport.revision;
-      assigned.dose.variety = assigned.passport.facts.name;
+    const pinned = reviewedPackages.value?.[packageId];
+    if (
+      pinned &&
+      rows.value?.some(
+        (assigned) => assigned.dose.package_id === packageId && pinnedAssignmentChanged(assigned),
+      )
+    ) {
+      closePicker();
+      return;
     }
+    row.dose.package_id = packageId;
+    assignPassport(
+      packageId,
+      pinned?.passport ?? passport.package,
+      pinned,
+      pinned ? undefined : passport.revision,
+    );
   } else {
     delete row.dose.package_id;
     row.passport = undefined;
+    row.pinned = undefined;
     row.passportRevision = undefined;
-    row.dose.variety = original.name;
+    row.dose.variety = row.source.original.name;
   }
   if (
-    conflictedPackage.value === passport?.package.id ||
-    (conflictedPackage.value === previousId &&
-      !rows.value?.some((assigned) => assigned.dose.package_id === previousId))
+    conflictedPackage.value === previousId &&
+    !rows.value?.some((assigned) => assigned.dose.package_id === previousId)
   )
     conflictedPackage.value = undefined;
   aging.value = undefined;
@@ -193,7 +238,9 @@ function reconcile(snapshot: Batch, before: typeof attempted.value) {
     (ack
       ? samePassportValue(plan, ack.plan)
       : samePassportValue(plan?.additions, before.additions) &&
-        (!before.aging || samePassportValue(plan?.packages, before.aging)) &&
+        Object.entries(before.snapshots).every(([id, expected]) =>
+          samePassportValue(plan?.packages[id], expected),
+        ) &&
         Object.entries(before.passports).every(([id, passport]) =>
           samePassportValue(plan?.packages[id]?.passport, passport),
         ));
@@ -252,6 +299,7 @@ function submit(preview: boolean) {
   if (
     blocked.value ||
     conflictedPackage.value ||
+    assignmentChanged.value ||
     basisChanged.value ||
     !draft ||
     snapshot?.recipe_revision === undefined
@@ -282,7 +330,13 @@ function submit(preview: boolean) {
       attempted.value = {
         additions: draft,
         revision: snapshot.revision,
-        aging: aging.value?.packages,
+        snapshots: Object.fromEntries(
+          (rows.value ?? []).flatMap((row) => {
+            const id = row.dose.package_id;
+            const expected = id && (aging.value?.packages[id] ?? row.pinned);
+            return id && expected ? [[id, expected]] : [];
+          }),
+        ),
         passports: Object.fromEntries(selected.map(({ passport }) => [passport.id, passport])),
       };
     try {
@@ -365,10 +419,17 @@ function quantity(value?: { unit?: string; value?: number }) {
   return `${format.value(value.value)} ${quantityUnitLabel(i18n.value, value.unit)}`;
 }
 
+function labelAA(passport?: HopPassport["package"]) {
+  const aa = passport?.facts.declared_aa_pct;
+  return aa === undefined
+    ? t("hop_passport.unknown_aa")
+    : `${t("hop_passport.label_aa")} ${format.value(aa)} %`;
+}
+
 function estimate(row: Row) {
   const id = row.dose.package_id;
   if (!id) return;
-  return (aging.value ?? saved.value)?.packages[id];
+  return aging.value?.packages[id] ?? row.pinned;
 }
 function unavailableAging(row: Row) {
   const reason = hopAgingReason(estimate(row)?.unavailable_reason);
@@ -442,17 +503,36 @@ function unavailableAging(row: Row) {
             </ha-button>
             <small v-if="row.passport">
               <strong class="package-name">{{ row.passport.facts.name }}</strong>
-              {{
-                row.passport.facts.declared_aa_pct === undefined
-                  ? t("hop_passport.unknown_aa")
-                  : `${t("hop_passport.label_aa")} ${format(row.passport.facts.declared_aa_pct)} %`
-              }}
+              {{ labelAA(row.passport) }}
               <span v-if="row.passport.facts.purchased">
                 · {{ row.passport.facts.purchased.value }}</span
               >
               <span class="uuid">{{ row.passport.id }}</span>
             </small>
             <small v-else>{{ t("hop_passport.none") }}</small>
+            <div v-if="pinnedAssignmentChanged(row)" class="package">
+              <small role="alert">{{
+                t(currentPin(row) ? "hop_plan.pin_changed" : "hop_plan.passport_changed")
+              }}</small>
+              <template v-if="currentPin(row)">
+                <small>
+                  {{ currentPin(row)?.passport.facts.name }} ·
+                  {{ labelAA(currentPin(row)?.passport) }} ·
+                  {{ t("hop_plan.estimated_on", { date: currentPin(row)?.evaluated_on ?? "" }) }}
+                  <span v-if="currentPin(row)?.aging">
+                    · F {{ format(currentPin(row)!.aging!.factor) }}
+                  </span>
+                </small>
+                <ha-button
+                  type="button"
+                  appearance="outlined"
+                  :disabled.prop="blocked || Boolean(basisChanged)"
+                  @click="confirmPin(row)"
+                >
+                  {{ t("hop_plan.confirm_pin") }}
+                </ha-button>
+              </template>
+            </div>
             <small v-if="estimate(row)">
               {{ t("hop_plan.estimated_on", { date: estimate(row)?.evaluated_on ?? "" }) }}
               <span v-if="estimate(row)?.aging">
@@ -492,6 +572,7 @@ function unavailableAging(row: Row) {
             :disabled.prop="
               blocked ||
               Boolean(conflictedPackage) ||
+              assignmentChanged ||
               !additions ||
               Boolean(basisChanged) ||
               !rows.some((row) => row.passport)
@@ -502,7 +583,11 @@ function unavailableAging(row: Row) {
           <ha-button
             type="button"
             :disabled.prop="
-              blocked || Boolean(conflictedPackage) || !additions || Boolean(basisChanged)
+              blocked ||
+              Boolean(conflictedPackage) ||
+              assignmentChanged ||
+              !additions ||
+              Boolean(basisChanged)
             "
             @click="submit(false)"
             >{{ t("ui.actions.save") }}</ha-button

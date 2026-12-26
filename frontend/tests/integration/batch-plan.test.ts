@@ -63,111 +63,188 @@ it("requires an explicit recipe choice before starting with a stale hop plan", a
   );
 });
 
-it.each(["other plan", "same plan", "lost read"] as const)(
-  "reconciles an acknowledged manual hop plan against %s",
-  async (scenario) => {
-    const planned_at = "2026-12-10T12:15:00Z";
-    const original = {
-      name: "Cascade",
-      amount: { value: 20, unit: "g" },
-      alpha_acid: { value: 6, unit: "%" },
-      timing: { use: "add_to_boil", time: { value: 60, unit: "min" } },
-    };
-    const dose = {
-      variety: original.name,
-      recipe_addition_index: 0,
-      grams: 20,
-      in_correction_group: true,
-    };
-    const brew = { recipe_id: "stout", planned_at };
-    const batch = { id: "hop-batch", brew };
-    let saved: { additions: (typeof dose)[]; packages: object } | undefined;
-    let failRead = false;
-    const callWS = vi.fn(async (request: { type: string; additions?: (typeof dose)[] }) => {
-      switch (request.type) {
-        case "brewery/recipes/list":
-          return [recipeEntry(stout)];
-        case "brewery/batches/list":
-          return [
-            {
-              batch_id: batch.id,
-              recipe_id: brew.recipe_id,
-              planned_at,
-              status: "planned",
-              recipe_name: "Dry stout",
-            },
-          ];
-        case "brewery/batches/save_hop_plan": {
-          expect(request).toMatchObject({ package_revisions: {}, additions: [{ grams: 31.5 }] });
-          const confirmed = { additions: request.additions!, packages: {} };
-          saved =
-            scenario === "other plan"
-              ? { ...confirmed, additions: [{ ...dose, grams: 42 }] }
-              : confirmed;
-          failRead = scenario === "lost read";
-          return { batch: { ...batch, hop_plan: confirmed }, revision: 2 };
-        }
-        case "brewery/batches/get":
-          if (failRead) {
-            failRead = false;
-            throw new Error("Confirmation read lost");
-          }
-          return {
-            batch: { ...batch, hop_plan: saved },
-            revision: saved ? 3 : 1,
-            recipe_revision: 1,
-            edit_form: { schema: [], data: {} },
-            hop_editor_rows: [{ original, dose: saved?.additions[0] ?? dose, correctable: true }],
-            effective_recipe: {
-              ...stout.recipe,
-              beerjson: {
-                ...stout.recipe.beerjson,
-                ingredients: { ...stout.recipe.beerjson.ingredients, hop_additions: [original] },
+it.each([
+  "other plan",
+  "same plan",
+  "lost read",
+  "different pinned aging after lost ACK",
+  "same pinned aging after lost ACK",
+  "live selection pinned by another writer",
+] as const)("reconciles a manual hop plan against %s", async (scenario) => {
+  const planned_at = "2026-12-10T12:15:00Z";
+  const original = {
+    name: "Cascade",
+    amount: { value: 20, unit: "g" },
+    alpha_acid: { value: 6, unit: "%" },
+    timing: { use: "add_to_boil", time: { value: 60, unit: "min" } },
+  };
+  const liveSelection = scenario === "live selection pinned by another writer";
+  const lostAck = scenario.endsWith("after lost ACK");
+  const id = "hop-package";
+  const passport = { id, facts: { name: original.name, declared_aa_pct: 9 } };
+  const pinned = { passport, evaluated_on: "2026-12-01", aging: { factor: 0.9 } };
+  const dose = {
+    ...(lostAck ? { package_id: id } : {}),
+    variety: original.name,
+    recipe_addition_index: 0,
+    grams: 20,
+    in_correction_group: true,
+  };
+  const brew = { recipe_id: "stout", planned_at };
+  const batch = { id: "hop-batch", brew };
+  let saved: { additions: (typeof dose)[]; packages: object } | undefined = lostAck
+    ? { additions: [dose], packages: { [id]: pinned } }
+    : undefined;
+  let revision = 1;
+  let failRead = false;
+  const callWS = vi.fn(async (request: { type: string; additions?: (typeof dose)[] }) => {
+    switch (request.type) {
+      case "brewery/recipes/list":
+        return [recipeEntry(stout)];
+      case "brewery/batches/list":
+        return [
+          {
+            batch_id: batch.id,
+            recipe_id: brew.recipe_id,
+            planned_at,
+            status: "planned",
+            recipe_name: "Dry stout",
+          },
+        ];
+      case "brewery/hop_packages/list":
+        return [{ package: passport, revision: 1 }];
+      case "brewery/batches/save_hop_plan": {
+        expect(request).toMatchObject({ additions: [{ grams: 31.5 }] });
+        if (liveSelection && revision === 1) {
+          expect(request).toMatchObject({ package_revisions: { [id]: 1 } });
+          saved = {
+            additions: [{ ...dose, package_id: id, grams: 42 }],
+            packages: {
+              [id]: {
+                ...pinned,
+                passport: { ...passport, facts: { ...passport.facts, declared_aa_pct: 12 } },
               },
             },
           };
-        default:
-          throw new Error(request.type);
+          revision = 2;
+          throw { code: "planning_conflict" };
+        }
+        if (liveSelection) {
+          expect(request).toMatchObject({
+            expected_revision: 2,
+            package_revisions: {},
+            additions: [{ package_id: id }],
+          });
+        } else {
+          expect(request).toMatchObject({ package_revisions: {} });
+        }
+        const confirmed = { additions: request.additions!, packages: saved?.packages ?? {} };
+        if (lostAck) {
+          saved =
+            scenario === "different pinned aging after lost ACK"
+              ? {
+                  ...confirmed,
+                  packages: {
+                    [id]: { ...pinned, evaluated_on: "2026-12-10", aging: { factor: 0.8 } },
+                  },
+                }
+              : confirmed;
+          revision = 2;
+          throw { code: "disconnected" };
+        }
+        revision = 3;
+        saved =
+          scenario === "other plan"
+            ? { ...confirmed, additions: [{ ...dose, grams: 42 }] }
+            : confirmed;
+        failRead = scenario === "lost read";
+        return { batch: { ...batch, hop_plan: confirmed }, revision: 2 };
       }
-    });
-    const root = mountCatalog(callWS as HomeAssistant["callWS"]).shadowRoot!;
-    const batchRow = () => root.querySelector<HTMLElement>(".batches ha-list-item-button");
-    const hops = () => root.querySelector<HTMLElement>('section[aria-label="Hopping"]');
-    const button = (text: string) =>
-      [...(hops()?.querySelectorAll<HTMLElement>("ha-button") ?? [])].find(
-        (element) =>
-          element.textContent?.trim() === text && !element.closest('[style*="display: none"]'),
-      );
-    const grams = () => hops()?.querySelector<HTMLInputElement>(".dose .decimal input");
-    await vi.waitFor(() => expect(batchRow()).toBeTruthy());
-    batchRow()!.click();
-    await vi.waitFor(() => expect(hops()).toBeTruthy());
-    root.querySelector<HTMLElement>("#batch-tab-technology")!.click();
-    await vi.waitFor(() => expect(button("Edit hop plan")).toBeTruthy());
-    button("Edit hop plan")!.click();
-    await vi.waitFor(() => expect(grams()).toBeTruthy());
-    grams()!.value = "31,5";
-    grams()!.dispatchEvent(new Event("input", { bubbles: true }));
-    await nextTick();
-    button("Save")!.click();
-    if (scenario === "other plan") {
-      await vi.waitFor(() => expect(hops()?.textContent).toContain("Planning data changed"));
-      expect(grams()?.value).toBe("31,5");
-    } else {
-      if (scenario === "lost read") {
-        await vi.waitFor(() => expect(button("Check the plan")).toBeTruthy());
-        button("Check the plan")!.click();
-      }
-      await vi.waitFor(() => expect(grams()).toBeFalsy());
+      case "brewery/batches/get":
+        if (failRead) {
+          failRead = false;
+          throw new Error("Confirmation read lost");
+        }
+        return {
+          batch: { ...batch, hop_plan: saved },
+          revision,
+          recipe_revision: 1,
+          edit_form: { schema: [], data: {} },
+          hop_editor_rows: [{ original, dose: saved?.additions[0] ?? dose, correctable: true }],
+          effective_recipe: {
+            ...stout.recipe,
+            beerjson: {
+              ...stout.recipe.beerjson,
+              ingredients: { ...stout.recipe.beerjson.ingredients, hop_additions: [original] },
+            },
+          },
+        };
+      default:
+        throw new Error(request.type);
     }
-    const calls = callWS.mock.calls.map(([request]) => request.type);
-    expect(calls.slice(calls.indexOf("brewery/batches/save_hop_plan"))).toEqual([
-      "brewery/batches/save_hop_plan",
-      "brewery/batches/get",
-      ...(scenario === "lost read" ? ["brewery/batches/get"] : []),
-    ]);
-  },
-);
+  });
+  const root = mountCatalog(callWS as HomeAssistant["callWS"]).shadowRoot!;
+  const batchRow = () => root.querySelector<HTMLElement>(".batches ha-list-item-button");
+  const hops = () => root.querySelector<HTMLElement>('section[aria-label="Hopping"]');
+  const button = (text: string) =>
+    [...(hops()?.querySelectorAll<HTMLElement>("ha-button") ?? [])].find(
+      (element) =>
+        element.textContent?.trim() === text && !element.closest('[style*="display: none"]'),
+    );
+  const grams = () => hops()?.querySelector<HTMLInputElement>(".dose .decimal input");
+  await vi.waitFor(() => expect(batchRow()).toBeTruthy());
+  batchRow()!.click();
+  await vi.waitFor(() => expect(hops()).toBeTruthy());
+  root.querySelector<HTMLElement>("#batch-tab-technology")!.click();
+  await vi.waitFor(() => expect(button("Edit hop plan")).toBeTruthy());
+  button("Edit hop plan")!.click();
+  await vi.waitFor(() => expect(grams()).toBeTruthy());
+  grams()!.value = "31,5";
+  grams()!.dispatchEvent(new Event("input", { bubbles: true }));
+  await nextTick();
+  if (liveSelection) {
+    button("Choose package")!.click();
+    await vi.waitFor(() => expect(button("Select")).toBeTruthy());
+    button("Select")!.click();
+    await nextTick();
+  }
+  button("Save")!.click();
+  if (liveSelection || lostAck) {
+    await vi.waitFor(() => expect(button("Check the plan")).toBeTruthy());
+    button("Check the plan")!.click();
+  }
+  if (liveSelection) {
+    await vi.waitFor(() => expect(button("Keep draft with current batch")).toBeTruthy());
+    button("Keep draft with current batch")!.click();
+    await vi.waitFor(() => expect(button("Confirm pinned passport")).toBeTruthy());
+    expect(hops()?.textContent).toContain("Label AA 9 %");
+    expect(hops()?.textContent).toContain("Label AA 12 %");
+    expect(grams()?.value).toBe("31,5");
+    expect(button("Save")).toHaveProperty("disabled", true);
+    button("Confirm pinned passport")!.click();
+    await nextTick();
+    expect(hops()?.textContent).not.toContain("Label AA 9 %");
+    expect(grams()?.value).toBe("31,5");
+    button("Save")!.click();
+    await vi.waitFor(() => expect(grams()).toBeFalsy());
+  } else if (scenario === "other plan" || scenario === "different pinned aging after lost ACK") {
+    await vi.waitFor(() => expect(hops()?.textContent).toContain("Planning data changed"));
+    expect(grams()?.value).toBe("31,5");
+  } else {
+    if (scenario === "lost read") {
+      await vi.waitFor(() => expect(button("Check the plan")).toBeTruthy());
+      button("Check the plan")!.click();
+    }
+    await vi.waitFor(() => expect(grams()).toBeFalsy());
+  }
+  const calls = callWS.mock.calls.map(([request]) => request.type);
+  expect(calls.slice(calls.indexOf("brewery/batches/save_hop_plan"))).toEqual([
+    "brewery/batches/save_hop_plan",
+    "brewery/batches/get",
+    ...(scenario === "lost read" ? ["brewery/batches/get"] : []),
+    ...(liveSelection ? ["brewery/batches/save_hop_plan", "brewery/batches/get"] : []),
+  ]);
+});
 
 it.each(["active", "completed", "cancelled"] as const)(
   "closes an open reschedule editor when the refreshed batch is %s",

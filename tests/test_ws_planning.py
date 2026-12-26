@@ -149,6 +149,23 @@ class PlanningWebSocketTest(WebSocketTestCase):
         self.assertEqual(initial_package["passport"]["facts"]["name"], "C")
         self.assertNotIn("forecast", saved["result"]["batch"]["hop_plan"])
         await change_passport(package_revision, "D", 13)
+        # A reviewed batch revision does not turn a live selection into consent
+        # to use a pinned snapshot. Reject the old selection even with the same name.
+        collision = {
+            **args,
+            "expected_revision": saved["result"]["revision"],
+            "package_revisions": {package_id: passport["result"]["revision"]},
+        }
+        for command, options in (
+            ("preview_hop_aging", {}),
+            ("save_hop_plan", {"refresh_aging": False}),
+        ):
+            refused = await self._batch_command(command, **collision, **options)
+            self.assertEqual(refused["error"]["code"], "hop_plan_passport_conflict")
+            self.assertEqual(
+                refused["error"]["translation_placeholders"]["package_id"], package_id
+            )
+        self.assertEqual((await read())["revision"], saved["result"]["revision"])
         args["package_revisions"] = {}
         retry = await self._batch_command("save_hop_plan", **args, refresh_aging=False)
         self.assertEqual(retry["error"]["code"], "planning_conflict")
