@@ -498,6 +498,8 @@
       "automatic_temperature": "Initial temperature (automatic)",
       "heating_hint": "Add the grain after heating. Start the stirrer if using one",
       "manual_step": "Step {step}",
+      "manual_at_boil_end": "At the end of the boil",
+      "manual_before_boil_end": "{time} before the end of the boil",
       "manual_duration": "Duration {duration}",
       "manual_continuous": "Continuous addition",
       "manual_timing": "Control the timing manually",

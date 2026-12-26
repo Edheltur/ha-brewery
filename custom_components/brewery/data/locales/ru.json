@@ -498,6 +498,8 @@
       "automatic_temperature": "Начальная температура (автоматически)",
       "heating_hint": "После нагрева внесите засыпь. Включите мешалку, если используете её",
       "manual_step": "Шаг {step}",
+      "manual_at_boil_end": "В конце кипячения",
+      "manual_before_boil_end": "За {time} до конца кипячения",
       "manual_duration": "Длительность {duration}",
       "manual_continuous": "Непрерывное внесение",
       "manual_timing": "Контролируйте момент внесения вручную",

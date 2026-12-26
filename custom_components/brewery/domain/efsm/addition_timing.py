@@ -486,7 +486,6 @@ def manual_additions(
             and addition.amount["value"] != 0
             and addition.timing.get("use")
             not in {"add_to_fermentation", "add_to_package"}
-            and not _initial_charge(addition, author_phase(addition))
         ):
             yield addition
 

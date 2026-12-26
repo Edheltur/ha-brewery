@@ -3481,8 +3481,24 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             "amount": {"unit": "g", "value": 20},
             "timing": {"use": "add_to_boil", "time": {"unit": "min", "value": 10}},
         }
+        mash_cocoa = {
+            **cocoa,
+            "name": "Mash cocoa",
+            "timing": {"use": "add_to_mash", "time": {"unit": "min", "value": 0}},
+        }
+        steep_cocoa = {
+            **cocoa,
+            "name": "Steep cocoa",
+            "timing": {
+                "use": "add_to_boil",
+                "time": {"unit": "min", "value": 0},
+                "duration": {"unit": "min", "value": 20},
+            },
+        }
         source["ingredients"]["miscellaneous_additions"] = [
             cocoa,
+            mash_cocoa,
+            steep_cocoa,
             {**cocoa, "name": "Unknown phase", "timing": {"continuous": True}},
             {**cocoa, "name": "Packaging", "timing": {"use": "add_to_package"}},
         ]
@@ -3513,6 +3529,15 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         )
         self.assertTrue(created["success"], created)
         batch_id = created["result"]["batch"]["id"]
+        catalog = (await self._command("get", recipe_id=recipe_id))["result"]
+        [manual] = [
+            d for d in catalog["diagnostics"] if d["code"] == "manual_operation"
+        ]
+        names = ["Cocoa", "Mash cocoa", "Steep cocoa", "Unknown phase"]
+        self.assertEqual([position["name"] for position in manual["positions"]], names)
+        self.assertEqual(
+            [position["amount"]["value"] for position in manual["positions"]], [20] * 4
+        )
         planned = (await self._batch_command("get", batch_id=batch_id))["result"]
         diagnostics = {d["code"]: d for d in planned["diagnostics"]}
         self.assertEqual(
@@ -3520,7 +3545,10 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
                 x["amount"]["value"]
                 for x in diagnostics["manual_operation"]["positions"]
             ],
-            [30, 30],
+            [30] * 4,
+        )
+        self.assertEqual(
+            [p["name"] for p in diagnostics["manual_operation"]["positions"]], names
         )
         self.assertIn("manual_timing", diagnostics)
         self.assertIn("bjcp", diagnostics)
@@ -3544,13 +3572,19 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
 
         preparation = await brew_state()
         hints = preparation["manual_additions"]
-        self.assertEqual(
-            [hint["position"]["name"] for hint in hints], ["Cocoa", "Unknown phase"]
-        )
+        self.assertEqual([hint["position"]["name"] for hint in hints], names)
         self.assertEqual(hints[0]["position"]["amount"], {"unit": "g", "value": 30})
-        self.assertEqual(hints[0]["timing"], cocoa["timing"])
-        self.assertEqual(hints[0]["phase"], "boil")
-        self.assertNotIn("phase", hints[1])
+        for hint, source_item, phase in zip(
+            hints[:3],
+            (cocoa, mash_cocoa, steep_cocoa),
+            ("boil", "mash", "cooling"),
+            strict=True,
+        ):
+            self.assertEqual(hint["timing"], source_item["timing"])
+            self.assertEqual(hint["phase"], phase)
+            self.assertTrue(hint["missing_operation"])
+        self.assertNotIn("phase", hints[3])
+        self.assertFalse(preparation["stage_program"]["incomplete_additions"])
         self.assertIn("recipe_notes", preparation)
         response = await self._command(
             "reimport",
@@ -5651,7 +5685,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         self.assertEqual(
             state["stage_program"]["heating_temperature"], {"unit": "C", "value": 72}
         )
-        self.assertTrue(state["stage_program"]["incomplete_additions"])
+        self.assertFalse(state["stage_program"]["incomplete_additions"])
         boil = state["stage_program"]["boil"]
         self.assertEqual(boil["seconds"], 3600)
         self.assertEqual(

@@ -28,6 +28,7 @@ if TYPE_CHECKING:
     from ..models.generated.brew import StartedBrew  # noqa: TID252
     from ..models.generated.brew_context import BrewContext  # noqa: TID252
     from ..models.generated.vendor.beerjson.mash_step import MashStepType  # noqa: TID252
+    from ..models.generated.websocket import BrewManualAddition  # noqa: TID252
 
 
 def _mash_program(steps: list[MashStepType]) -> dict[str, object]:
@@ -53,6 +54,7 @@ def stage_program(
     stage: str,
     plan: tuple[PlannedActionTime, ...],
     context: BrewContext,
+    manual_rows: list[BrewManualAddition],
 ) -> dict[str, object] | None:
     """Expose the relevant frozen program for the active stage."""
     if stage not in {"preparation", "mash_water_heating", "mashing"}:
@@ -129,7 +131,12 @@ def stage_program(
         )
         if name is not None and (rows := addition_rows(brew, plan, name))
     ]
-    result["incomplete_additions"] = any(row.stage is None for row in plan)
+    described = [row["position"] for row in manual_rows if row["missing_operation"]]
+    result["incomplete_additions"] = any(
+        row.stage is None
+        and (row.addition is None or diagnostic_position(row.addition) not in described)
+        for row in plan
+    )
     return result
 
 
@@ -195,7 +202,7 @@ def addition_rows(
 
 def manual_addition_rows(
     brew: StartedBrew, plan: tuple[PlannedActionTime, ...]
-) -> list[dict[str, object]]:
+) -> list[BrewManualAddition]:
     """Project exceptions independently of numbered operations."""
     recipe = brew["recipe"]["beerjson"]
     missing = {
@@ -209,13 +216,15 @@ def manual_addition_rows(
             if addition.amount["value"] != 0 and not is_mass(addition.amount):
                 exceptions[(addition.kind, addition.index)] = addition
 
-    return [
-        {
+    rows: list[BrewManualAddition] = []
+    for identity, addition in exceptions.items():
+        hint: BrewManualAddition = {
             "position": diagnostic_position(addition),
             "timing": addition.timing,
-            **({"phase": phase} if (phase := author_phase(addition)) else {}),
             "preparation": addition.kind == "malt" and not is_mass(addition.amount),
             "missing_operation": identity in missing,
         }
-        for identity, addition in exceptions.items()
-    ]
+        if (phase := author_phase(addition)) is not None:
+            hint["phase"] = phase
+        rows.append(hint)
+    return rows

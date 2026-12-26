@@ -271,11 +271,18 @@ export function brewDisplay(
   type ManualAddition = NonNullable<BrewState["manual_additions"]>[number];
   function authorCondition(timing: ManualAddition["timing"], phase?: ManualAddition["phase"]) {
     const time = quantity(timing.time);
+    let timeLabel = time;
+    if (time && timing.use === "add_to_boil" && timing.step === undefined) {
+      timeLabel =
+        timing.time?.value === 0
+          ? i18n.t("brew.preparation.manual_at_boil_end")
+          : i18n.t("brew.preparation.manual_before_boil_end", { time });
+    } else if (time && phase) {
+      const anchor = phase === "mash" ? "from_start" : "to_end";
+      timeLabel = `${i18n.t(`brew.preparation.${anchor}`)} ${time}`;
+    }
     return [
-      time &&
-        (phase
-          ? `${i18n.t(phase === "mash" ? "brew.preparation.from_start" : "brew.preparation.to_end")} ${time}`
-          : time),
+      timeLabel,
       timing.step === undefined
         ? undefined
         : i18n.t("brew.preparation.manual_step", { step: timing.step }),

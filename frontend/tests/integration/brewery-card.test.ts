@@ -7296,6 +7296,93 @@ it("keeps the active brew menu usable without a cancellation command", async () 
   await vi.waitFor(() => expect(fixture.root.querySelector("h2")?.textContent).toBe("Brew log"));
 });
 
+it.each([
+  [
+    "en",
+    "At the end of the boil",
+    "10 min before the end of the boil",
+    "Duration 20 min",
+    "Cooling",
+    "Some recipe additions have no supported phase",
+  ],
+  [
+    "ru",
+    "В конце кипячения",
+    "За 10 мин до конца кипячения",
+    "Длительность 20 мин",
+    "Охлаждение",
+    "Для части рецептурных внесений этап не определён",
+  ],
+])(
+  "shows the authored boil reference and keeps an unexplained preparation warning (%s)",
+  async (language, steepTime, boilTime, duration, cooling, incomplete) => {
+    const snapshot = preparationSnapshot();
+    snapshot.stage_program!.incomplete_additions = true;
+    snapshot.manual_additions = (
+      [
+        ["Mash cocoa", "mash", { use: "add_to_mash", time: { value: 0, unit: "min" } }],
+        ["Boil cocoa", "boil", { use: "add_to_boil", time: { value: 10, unit: "min" } }],
+        [
+          "Steep cocoa",
+          "cooling",
+          {
+            use: "add_to_boil",
+            time: { value: 0, unit: "min" },
+            duration: { value: 20, unit: "min" },
+          },
+        ],
+      ] as const
+    ).map(([name, phase, timing], index) => ({
+      position: { array: "miscellaneous_additions", index, name, amount: { value: 30, unit: "g" } },
+      phase,
+      timing,
+      preparation: false,
+      missing_operation: true,
+    }));
+    const fixture = brewFixture(snapshot, () => undefined, language);
+    await fixture.open();
+    const content = () => fixture.root.textContent ?? "";
+    await vi.waitFor(() => {
+      for (const text of [
+        "Mash cocoa",
+        "Boil cocoa",
+        "Steep cocoa",
+        steepTime,
+        boilTime,
+        duration,
+        cooling,
+        incomplete,
+      ])
+        expect(content()).toContain(text);
+    });
+
+    fixture.push({
+      ...snapshot,
+      revision: snapshot.revision + 1,
+      stage: "mashing",
+      stage_program: undefined,
+      commands: [],
+    });
+    await vi.waitFor(() => expect(content()).not.toContain("Steep cocoa"));
+    expect(content()).toContain("Mash cocoa");
+    fixture.push({
+      ...snapshot,
+      revision: snapshot.revision + 2,
+      stage: "cooling",
+      stage_program: undefined,
+      commands: [],
+    });
+    await vi.waitFor(() => expect(content()).toContain(steepTime));
+    expect(content()).toContain(duration);
+    expect(content()).toContain(cooling);
+    expect(content()).not.toContain("Mash cocoa");
+    expect(content()).not.toContain("Boil cocoa");
+    expect(
+      fixture.callWS.mock.calls.some(([request]) => request.type === "brewery/brews/execute"),
+    ).toBe(false);
+  },
+);
+
 it("shows the same saved brew to English and Russian readers", async () => {
   const snapshot = brewSnapshot({
     stage: "preparation",

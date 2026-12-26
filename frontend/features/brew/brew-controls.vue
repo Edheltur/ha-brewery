@@ -1195,11 +1195,7 @@ function toggleOperation(row: (typeof operations.value)[number]) {
         @toggle="toggleOperation(row)"
       >
         <BrewProgram
-          :program="
-            state.manual_additions
-              ? { ...state.stage_program, incomplete_additions: false }
-              : state.stage_program
-          "
+          :program="state.stage_program"
           :section="row.section"
           :time-zone="state.time_zone"
         />
