@@ -6,6 +6,7 @@ from itertools import product
 from math import fsum, inf, nextafter, prod
 from typing import TYPE_CHECKING
 
+from ._smph_model import BudgetExhausted, WorkBudget
 from .hop_aging import retention
 from .hot_wort_profile import apply_volume_changes
 from .smph_forecast import (
@@ -46,7 +47,7 @@ class FixedHopPortion:
 class IbuRange:
     """Bounds at 42 days over the covered discrete scenarios and the separate base."""
 
-    base: BatchForecast | ForecastUnavailable
+    base: BatchForecast | ForecastUnavailable | RangeIncomplete
     minimum: float | None
     maximum: float | None
     covered: int
@@ -327,6 +328,36 @@ def _find_joint(
     return _coupled_packages(kinetics, base_rows, ids, choices, volume_at)
 
 
+def _evaluate_base(
+    direct: Callable[[Sequence[HopPortion]], BatchForecast | ForecastUnavailable],
+    base_rows: Sequence[HopPortion],
+    total: int,
+) -> BatchForecast | ForecastUnavailable | IbuRange:
+    try:
+        base = direct(base_rows)
+    except BudgetExhausted:
+        reason = RangeIncomplete.BUDGET
+        return IbuRange(reason, None, None, 0, total, reason)
+    if isinstance(base, ForecastUnavailable) and (
+        base
+        in (ForecastUnavailable.MISSING_INPUT, ForecastUnavailable.UNSUPPORTED_ADDITION)
+        or total == 1
+    ):
+        return IbuRange(base, None, None, 0, total, base)
+    if base == ForecastUnavailable.OUTSIDE_MODEL:
+        try:
+            diagnostic = direct(())
+        except BudgetExhausted:
+            return IbuRange(base, None, None, 0, total, RangeIncomplete.BUDGET)
+        if diagnostic == base:
+            # The same failure with no hop inputs applies to the whole product.
+            return IbuRange(base, None, None, 0, total, base)
+    if total == 1 and isinstance(base, BatchForecast):
+        return IbuRange(base, base.ibu_42, base.ibu_42, 1, total, None)
+
+    return base
+
+
 def forecast_ibu_range(
     profile: HotProfile | None,
     kinetics: HotKinetics | None,
@@ -340,11 +371,14 @@ def forecast_ibu_range(
     volume_changes_l: Sequence[float] = (),
     max_evaluations: int = 1024,
     as_labeled: bool = False,
+    budget: WorkBudget | None = None,
 ) -> IbuRange:
     """Forecast the base plus a bounded number of alternative block forecasts.
 
     Package IDs refer to physical packages. The budget counts direct forecasts
-    of alternatives. Missing aging inputs leave the product size unknown.
+    of alternatives. A shared budget additionally counts every direct forecast,
+    including the base and diagnostic calls. Missing aging inputs leave the
+    product size unknown.
     As-labeled comparison fixes F to one while still varying reference loss.
     """
     if max_evaluations < 0:
@@ -362,6 +396,8 @@ def forecast_ibu_range(
     total = prod(len(package.aging) * len(package.beta) for package in choices.values())
 
     def direct(rows: Sequence[HopPortion]) -> BatchForecast | ForecastUnavailable:
+        if budget is not None:
+            budget.spend()
         try:
             return forecast_batch(
                 profile,
@@ -391,18 +427,9 @@ def forecast_ibu_range(
         )
         for row in portions
     )
-    base = direct(base_rows)
-    if isinstance(base, ForecastUnavailable) and (
-        base
-        in (ForecastUnavailable.MISSING_INPUT, ForecastUnavailable.UNSUPPORTED_ADDITION)
-        or total == 1
-    ):
-        return IbuRange(base, None, None, 0, total, base)
-    if base == ForecastUnavailable.OUTSIDE_MODEL and direct(()) == base:
-        # The same failure with no hop inputs applies to the whole product.
-        return IbuRange(base, None, None, 0, total, base)
-    if total == 1 and isinstance(base, BatchForecast):
-        return IbuRange(base, base.ibu_42, base.ibu_42, 1, total, None)
+    base = _evaluate_base(direct, base_rows, total)
+    if isinstance(base, IbuRange):
+        return base
 
     def evaluate(
         rows: Sequence[HopPortion],
@@ -413,7 +440,10 @@ def forecast_ibu_range(
         if max_evaluations == 0:
             return None
         max_evaluations -= 1
-        return direct(rows)
+        try:
+            return direct(rows)
+        except BudgetExhausted:
+            return None
 
     if (
         profile is None
