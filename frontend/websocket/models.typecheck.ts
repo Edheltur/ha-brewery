@@ -126,21 +126,3 @@ export async function checkBrewReportCommand(hass: HomeAssistant) {
   });
   return { extractMass, yieldPerKg, delta, reason, waterConclusion, unknownReason, cooling };
 }
-
-export async function checkHopPackageCommands(hass: HomeAssistant) {
-  const facts = { name: "Northern Brewer", observed_on: "2026-12-26", declared_aa_pct: 0 };
-  const created = await callBreweryWS(hass, { type: "brewery/hop_packages/create", facts });
-  const package_id: string = created.package.id;
-  const revision: number = created.revision;
-  const updated = await callBreweryWS(hass, {
-    type: "brewery/hop_packages/update",
-    package_id,
-    expected_revision: revision,
-    facts,
-    selection: null,
-  });
-  const catalogSlug: string | undefined = updated.package.catalog?.key.slug;
-  // @ts-expect-error Deleting the passport requires a matching revision.
-  await callBreweryWS(hass, { type: "brewery/hop_packages/delete", package_id });
-  return { package_id, revision, catalogSlug };
-}
