@@ -26,7 +26,7 @@ const { i18n } = useRecipeScreenUi();
 
 function condition(position: Position) {
   const { phase, from_start_seconds: start, to_end_seconds: end } = position;
-  if (phase !== "boil" || start === null || end === null) {
+  if (position.author_condition || phase !== "boil" || start === null || end === null) {
     return props.display.additionCondition(position);
   }
   const wholeMinutes = start % 60 === 0 && end % 60 === 0;

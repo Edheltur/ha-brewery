@@ -552,6 +552,15 @@ const confirmation = shallowRef<{
 }>();
 const failure = shallowRef<{ message?: string; path?: string; fieldMessageKey?: string }>();
 const blocked = computed(() => pending.value || Boolean(draft.value || confirmation.value));
+const manualHints = computed(() => {
+  const stage = props.state.stage;
+  return (props.state.manual_additions ?? []).filter(
+    (hint) =>
+      stage === "preparation" ||
+      (hint.missing_operation &&
+        (!hint.phase || stage === (hint.phase === "mash" ? "mashing" : hint.phase))),
+  );
+});
 const disabled = computed(() => blocked.value || !props.live || !canBrew.value);
 watch(
   [focusRequest, () => props.live, () => props.state, pending, draft, disabled],
@@ -1249,6 +1258,27 @@ function toggleOperation(row: (typeof operations.value)[number]) {
       :disabled="disabled"
       @toggle="toggleAddition"
     />
+    <template v-if="!draft">
+      <ContextMessage
+        v-for="hint in manualHints"
+        :key="`${hint.position.array}:${hint.position.index}`"
+        severity="warning"
+      >
+        <strong>{{ hint.position.name }} · {{ display.quantity(hint.position.amount) }}</strong>
+        <div>
+          {{
+            hint.phase
+              ? display.stage(hint.phase === "mash" ? "mashing" : hint.phase)
+              : i18n.t("brew.preparation.manual_unknown_phase")
+          }}
+          <template v-if="display.authorCondition(hint.timing, hint.phase)">
+            · {{ display.authorCondition(hint.timing, hint.phase) }}
+          </template>
+        </div>
+        <div v-if="hint.missing_operation">{{ i18n.t("brew.preparation.manual_operation") }}</div>
+        <div v-if="hint.preparation">{{ i18n.t("brew.preparation.manual_grain") }}</div>
+      </ContextMessage>
+    </template>
     <BrewMeasurements :state="state" />
     <ExpandableSection :open="Boolean(draft)" animate swap>
       <template v-if="draft">

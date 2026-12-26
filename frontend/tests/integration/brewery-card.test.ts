@@ -7296,6 +7296,93 @@ it("keeps the active brew menu usable without a cancellation command", async () 
   await vi.waitFor(() => expect(fixture.root.querySelector("h2")?.textContent).toBe("Brew log"));
 });
 
+it.each([
+  [
+    "en",
+    "At the end of the boil",
+    "10 min before the end of the boil",
+    "Duration 20 min",
+    "Cooling",
+    "Some recipe additions have no supported phase",
+  ],
+  [
+    "ru",
+    "В конце кипячения",
+    "За 10 мин до конца кипячения",
+    "Длительность 20 мин",
+    "Охлаждение",
+    "Для части рецептурных внесений этап не определён",
+  ],
+])(
+  "shows the authored boil reference and keeps an unexplained preparation warning (%s)",
+  async (language, steepTime, boilTime, duration, cooling, incomplete) => {
+    const snapshot = preparationSnapshot();
+    snapshot.stage_program!.incomplete_additions = true;
+    snapshot.manual_additions = (
+      [
+        ["Mash cocoa", "mash", { use: "add_to_mash", time: { value: 0, unit: "min" } }],
+        ["Boil cocoa", "boil", { use: "add_to_boil", time: { value: 10, unit: "min" } }],
+        [
+          "Steep cocoa",
+          "cooling",
+          {
+            use: "add_to_boil",
+            time: { value: 0, unit: "min" },
+            duration: { value: 20, unit: "min" },
+          },
+        ],
+      ] as const
+    ).map(([name, phase, timing], index) => ({
+      position: { array: "miscellaneous_additions", index, name, amount: { value: 30, unit: "g" } },
+      phase,
+      timing,
+      preparation: false,
+      missing_operation: true,
+    }));
+    const fixture = brewFixture(snapshot, () => undefined, language);
+    await fixture.open();
+    const content = () => fixture.root.textContent ?? "";
+    await vi.waitFor(() => {
+      for (const text of [
+        "Mash cocoa",
+        "Boil cocoa",
+        "Steep cocoa",
+        steepTime,
+        boilTime,
+        duration,
+        cooling,
+        incomplete,
+      ])
+        expect(content()).toContain(text);
+    });
+
+    fixture.push({
+      ...snapshot,
+      revision: snapshot.revision + 1,
+      stage: "mashing",
+      stage_program: undefined,
+      commands: [],
+    });
+    await vi.waitFor(() => expect(content()).not.toContain("Steep cocoa"));
+    expect(content()).toContain("Mash cocoa");
+    fixture.push({
+      ...snapshot,
+      revision: snapshot.revision + 2,
+      stage: "cooling",
+      stage_program: undefined,
+      commands: [],
+    });
+    await vi.waitFor(() => expect(content()).toContain(steepTime));
+    expect(content()).toContain(duration);
+    expect(content()).toContain(cooling);
+    expect(content()).not.toContain("Mash cocoa");
+    expect(content()).not.toContain("Boil cocoa");
+    expect(
+      fixture.callWS.mock.calls.some(([request]) => request.type === "brewery/brews/execute"),
+    ).toBe(false);
+  },
+);
+
 it("shows the same saved brew to English and Russian readers", async () => {
   const snapshot = brewSnapshot({
     stage: "preparation",
@@ -13309,6 +13396,100 @@ it.each([{ choices: ["US-05"] }, { choices: ["US-05", "S-04"] }])(
     expect(yeastButton("US-05", 1)).toHaveProperty("checked", true);
   },
 );
+
+it("retains batch diagnostics and recipe notes through reconnect until a fresh overview arrives", async () => {
+  const plannedAt = "2026-12-09T14:00:00Z";
+  const initial = {
+    batch: {
+      id: "batch-1",
+      brew: { recipe_id: stout.recipe.id, planned_at: plannedAt, journal: [] },
+    },
+    revision: 1,
+    effective_recipe: {
+      ...stout.recipe,
+      beerjson: { ...stout.recipe.beerjson, notes: "Keep the brew day notes open." },
+    },
+    diagnostics: [{ code: "boil_time", severity: "info" }],
+  };
+  const clean = { ...initial, revision: 2, diagnostics: [] };
+  const late = Promise.withResolvers<typeof initial>();
+  const fresh = Promise.withResolvers<typeof clean>();
+  const reads = vi
+    .fn()
+    .mockResolvedValueOnce(initial)
+    .mockReturnValueOnce(late.promise)
+    .mockReturnValueOnce(fresh.promise);
+  const connection = Object.assign(new EventTarget(), {
+    connected: true,
+    subscribeMessage: async () => async () => {},
+  });
+  const callWS = vi.fn(async ({ type }: { type: string }) => {
+    switch (type) {
+      case "brewery/recipes/list":
+        return [];
+      case "brewery/batches/list":
+        return [
+          {
+            batch_id: initial.batch.id,
+            recipe_id: stout.recipe.id,
+            recipe_name: stout.recipe.beerjson.name,
+            planned_at: plannedAt,
+            status: "planned",
+            revision: 1,
+          },
+        ];
+      case "brewery/batches/get":
+        return reads();
+      default:
+        throw new Error(type);
+    }
+  });
+  const root = mountCatalog(
+    callWS as HomeAssistant["callWS"],
+    false,
+    undefined,
+    connection,
+  ).shadowRoot!;
+  const row = () => root.querySelector<HTMLElement>(".batches ha-list-item-button");
+  const diagnostics = () =>
+    root.querySelector<ExpansionPanel>(".recipe-diagnostics ha-expansion-panel");
+  await vi.waitFor(() => expect(row()).toBeTruthy());
+  row()!.click();
+  await vi.waitFor(() => expect(diagnostics()).toBeTruthy());
+  const panel = diagnostics()!;
+  const notes = [...root.querySelectorAll<ExpansionPanel>("ha-expansion-panel")].find(
+    (section) => section.header === "Recipe notes",
+  )!;
+  const count = callWS.mock.calls.length;
+  notes.shadowRoot!.querySelector("button")!.click();
+  const button = panel.shadowRoot!.querySelector("button")!;
+  button.click();
+  button.focus();
+  expect(callWS.mock.calls).toHaveLength(count);
+  const heading = root.querySelector<HTMLElement>(".recipe-heading h2")!;
+  const restoreFocus = vi.spyOn(heading, "focus");
+
+  function reconnect() {
+    connection.connected = false;
+    connection.dispatchEvent(new Event("disconnected"));
+    connection.connected = true;
+    connection.dispatchEvent(new Event("ready"));
+  }
+  reconnect();
+  await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(2));
+  expect(diagnostics()).toBe(panel);
+  expect(panel.expanded).toBe(true);
+  expect(notes.expanded).toBe(true);
+  reconnect();
+  await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(3));
+  fresh.resolve(clean);
+  await vi.waitFor(() => expect(diagnostics()).toBeNull());
+  expect(restoreFocus).toHaveBeenCalledWith({ preventScroll: true });
+  expect(notes.isConnected && notes.expanded).toBe(true);
+  late.resolve(initial);
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  expect(diagnostics()).toBeNull();
+});
 
 it("keeps the mounted recipe coherent across reconnect and ignores a superseded diagnostic read", async () => {
   const initial = {

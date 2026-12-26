@@ -37,7 +37,7 @@ from ..domain.quantities import Volume
 from ..domain.samples import reference_density
 from ..domain.tempered_volumes import REFERENCE_TEMPERATURE_C, TemperedVolume
 from .brew_forms import action_form, add_time, edit_form
-from .brew_preparation import addition_rows, stage_program
+from .brew_preparation import addition_rows, manual_addition_rows, stage_program
 from .instruments import density_projection, reason_key
 
 if TYPE_CHECKING:
@@ -232,7 +232,8 @@ def project(
     commands = _commands(journal, batch, brew, stage, observed_at, plan, context)
     recipe = brew["recipe"]["beerjson"]
     additions = addition_rows(brew, plan, stage.stage)
-    program = stage_program(batch, brew, stage.stage, plan, context)
+    manual_rows = manual_addition_rows(brew, plan)
+    program = stage_program(batch, brew, stage.stage, plan, context, manual_rows)
     notes = _recipe_notes(batch, brew)
 
     intervals = stage_intervals(brew, list(brew["journal"]), observed_at=observed_at)
@@ -314,6 +315,7 @@ def project(
         **({"mash_ph_target": target} if target is not None else {}),
         "commands": commands,
         **({"recipe_notes": notes} if notes is not None else {}),
+        "manual_additions": manual_rows,
         **({"additions": additions} if additions else {}),
         **({"stage_program": program} if program is not None else {}),
         "sparge": None

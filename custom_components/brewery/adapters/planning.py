@@ -3,6 +3,7 @@
 # ruff: noqa: TID252
 from datetime import UTC, datetime, timedelta
 from math import isfinite
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
@@ -37,6 +38,10 @@ from ..domain.tempered_volumes import (
     TemperedVolume,
 )
 from .instruments import instrument_field
+from .recipe_diagnostics import (
+    recipe_diagnostics,
+    style_diagnostics,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -49,7 +54,7 @@ if TYPE_CHECKING:
     from ..domain.storage.sqlite import DocumentStore, StoredDocument
     from ..models.generated.batch import Batch, Clarifications, MashPhTarget
     from ..models.generated.beer_glassware import BeerGlass
-    from ..models.generated.bjcp import BjcpCatalog
+    from ..models.generated.bjcp import BjcpCatalog, Style
     from ..models.generated.forms import FormDefinition, FormOption, FormSchemaField
     from ..models.generated.recipe import Recipe
     from ..models.generated.websocket import (
@@ -234,6 +239,29 @@ def _list(store: DocumentStore) -> list[BatchListEntry]:
     return sorted(entries, key=order)
 
 
+def _add_plan_diagnostics(
+    loader: DocumentLoader,
+    result: BatchPlanningResult,
+    original: Recipe,
+    style: Style | None,
+) -> None:
+    effective = result.get("effective_recipe")
+    if effective is None:
+        return
+    plan = result["batch"].get("water_plan", {})
+    process_path = Path(__file__).resolve().parents[1] / "data" / "process.json"
+    process = loader.process(process_path.read_text(encoding="utf-8"))
+    diagnostics = recipe_diagnostics(
+        effective,
+        process,
+        original=original,
+        saved_volumes=("mash_water_volume" in plan, "sparge_water_volume" in plan),
+    )
+    result["diagnostics"] = diagnostics + style_diagnostics(
+        effective["beerjson"], style
+    )
+
+
 def _get(
     store: DocumentStore,
     loader: DocumentLoader,
@@ -255,6 +283,7 @@ def _get(
                 raise RecipeNotFoundError(brew["recipe_id"])
 
     result: BatchPlanningResult = {"batch": batch, "revision": document.revision}
+    match = None
     style_recipe = recipe.payload if recipe is not None else brew.get("recipe")
     if style_recipe is not None and (style := style_recipe["beerjson"].get("style")):
         catalog = bjcp_catalog()
@@ -272,6 +301,10 @@ def _get(
                 "name": match["name"],
             }
     if recipe is None and (snapshot := brew.get("recipe")) is not None:
+        historical_match = match if "bjcp_style" in result else None
+        result["diagnostics"] = style_diagnostics(
+            snapshot["beerjson"], historical_match
+        )
         result["grain_snapshot"] = _grain_view(
             snapshot, batch.get("clarifications", {})
         )
@@ -302,6 +335,7 @@ def _get(
             result["effective_recipe"] = planning.effective_recipe(
                 batch, recipe.payload
             )
+        _add_plan_diagnostics(loader, result, recipe.payload, match)
         result["suggest_ice"] = suggests_ice(batch.get("clarifications", {}))
         rows: list[PreparationTask] = []
         for task in preparation_tasks(batch, recipe.payload):

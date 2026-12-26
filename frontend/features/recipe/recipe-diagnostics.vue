@@ -39,6 +39,9 @@ function summaryKey(group: Diagnostic) {
   if (group.code === "batch_size" && group.planned_volume_unavailable === false) {
     return "per_liter_unavailable";
   }
+  if (group.code === "unsupported_mash" && group.actions?.includes("start")) {
+    return "invalid_grain";
+  }
   if (group.code !== "water_volumes") return group.code;
   return group.missing_volumes?.length ? "water_volumes" : "scaling_unavailable";
 }

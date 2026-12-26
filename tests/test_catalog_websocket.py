@@ -1525,6 +1525,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         )["result"]
         self.assertTrue(outdated["scaling_outdated"])
         self.assertNotIn("effective_recipe", outdated)
+        self.assertNotIn("diagnostics", outdated)
         self.assertEqual(outdated["bjcp_style"], style)
         blocked_export = await self._batch_command(
             "export", batch_id=another_scaled["batch"]["id"]
@@ -2301,6 +2302,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         self.assertEqual(ph_profile["maximum_sample_c"], 60)
         started_read = (await self._batch_command("get", batch_id=batch_id))["result"]
         grain_snapshot = started_read.pop("grain_snapshot")
+        self.assertEqual(started_read.pop("diagnostics"), [])
         self.assertTrue(grain_snapshot["grain"]["has_grain"])
         self.assertEqual(started_read, success)
 
@@ -3376,6 +3378,276 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
             )
         )["result"]["recipe"]["id"]
         self.assertNotIn("recipe_notes", await read((await start(empty_id))["id"]))
+
+    async def test_saved_plan_diagnostics_report_real_start_limits(self) -> None:
+        source = json.loads(await asyncio.to_thread(_RECIPE_NOTES.read_text))
+        grain = source["ingredients"]["fermentable_additions"][0]
+        grain["amount"] = {"unit": "kg", "value": 5}
+        source["ingredients"]["fermentable_additions"].append(
+            {
+                **grain,
+                "name": "Volume grain",
+                "amount": {"unit": "l", "value": 1},
+            }
+        )
+        imported = (
+            await self._command(
+                "import",
+                document=self._document(source),
+                position=0,
+            )
+        )["result"]
+        recipe_id = imported["recipe"]["id"]
+        created = (
+            await self._batch_command(
+                "create",
+                recipe_id=recipe_id,
+                expected_recipe_revision=1,
+                recipe_scale=1,
+                planned_at="2026-12-10T12:15:00Z",
+                mash_water_volume=20,
+                sparge_water_volume=10,
+                sparge_water_reserve_volume=2,
+            )
+        )["result"]
+        batch_id = created["batch"]["id"]
+
+        async def read() -> dict:
+            return (await self._batch_command("get", batch_id=batch_id))["result"]
+
+        async def replace_recipe(revision: int) -> None:
+            result = await self._command(
+                "reimport",
+                recipe_id=recipe_id,
+                expected_revision=revision,
+                document=self._document(source),
+                position=0,
+            )
+            self.assertTrue(result["success"], result)
+
+        source["mash"]["mash_steps"].pop()
+        await replace_recipe(1)
+        plan = await read()
+        groups = {item["code"]: item for item in plan["diagnostics"]}
+        self.assertEqual(groups["water_volumes"]["missing_volumes"], [])
+        self.assertTrue(groups["water_volumes"]["scaling_unavailable"])
+        grain_issue = groups["grain_volume"]
+        self.assertEqual(grain_issue["positions"][0]["name"], "Volume grain")
+        self.assertTrue(grain_issue["extract_points"])
+        self.assertNotIn("grain_shares_unavailable", grain_issue)
+        self.assertFalse(any("actions" in group for group in groups.values()))
+
+        source["mash"]["mash_steps"][0]["type"] = "decoction"
+        await replace_recipe(2)
+        plan = await read()
+        [block] = [item for item in plan["diagnostics"] if item.get("actions")]
+        self.assertEqual(
+            (block["code"], block["actions"]), ("unsupported_mash", ["start"])
+        )
+        start = await self._batch_command(
+            "start",
+            batch_id=batch_id,
+            expected_revision=plan["revision"],
+            expected_recipe_revision=plan["recipe_revision"],
+        )
+        self.assertFalse(start["success"])
+
+        source["mash"]["mash_steps"][0]["type"] = "infusion"
+        grain["amount"]["value"] = -1
+        await replace_recipe(3)
+        plan = await read()
+        [block] = [item for item in plan["diagnostics"] if item.get("actions")]
+        self.assertEqual(
+            (block["code"], block["actions"]), ("invalid_grain", ["start"])
+        )
+        self.assertEqual(plan["revision"], created["revision"])
+
+    async def test_batch_diagnostics_and_manual_additions_use_the_saved_recipe(
+        self,
+    ) -> None:
+        source = json.loads(await asyncio.to_thread(_RECIPE_NOTES.read_text))
+        source["style"] = {
+            "name": "American Light Lager",
+            "category": "Standard American Beer",
+            "category_number": 1,
+            "style_letter": "A",
+            "style_guide": "BJCP 2021",
+            "type": "beer",
+        }
+        source["color_estimate"] = {"unit": "EBC", "value": 10}
+        cocoa = {
+            "name": "Cocoa",
+            "type": "flavor",
+            "amount": {"unit": "g", "value": 20},
+            "timing": {"use": "add_to_boil", "time": {"unit": "min", "value": 10}},
+        }
+        mash_cocoa = {
+            **cocoa,
+            "name": "Mash cocoa",
+            "timing": {"use": "add_to_mash", "time": {"unit": "min", "value": 0}},
+        }
+        steep_cocoa = {
+            **cocoa,
+            "name": "Steep cocoa",
+            "timing": {
+                "use": "add_to_boil",
+                "time": {"unit": "min", "value": 0},
+                "duration": {"unit": "min", "value": 20},
+            },
+        }
+        source["ingredients"]["miscellaneous_additions"] = [
+            cocoa,
+            mash_cocoa,
+            steep_cocoa,
+            {**cocoa, "name": "Unknown phase", "timing": {"continuous": True}},
+            {**cocoa, "name": "Packaging", "timing": {"use": "add_to_package"}},
+        ]
+        hop = {
+            "name": "Cascade",
+            "alpha_acid": {"unit": "%", "value": 6},
+            "amount": {"unit": "g", "value": 10},
+            "timing": {
+                "use": "add_to_boil",
+                "specific_gravity": {"unit": "sg", "value": 1.03},
+            },
+        }
+        source["ingredients"]["hop_additions"] = [hop]
+        imported = await self._command(
+            "import", document=self._document(source), position=0
+        )
+        self.assertTrue(imported["success"], imported)
+        recipe_id = imported["result"]["recipe"]["id"]
+        created = await self._batch_command(
+            "create",
+            recipe_id=recipe_id,
+            planned_at="2026-12-10T12:15:00Z",
+            mash_water_volume=30,
+            sparge_water_volume=15,
+            sparge_water_reserve_volume=2,
+            expected_recipe_revision=1,
+            recipe_scale=1.5,
+        )
+        self.assertTrue(created["success"], created)
+        batch_id = created["result"]["batch"]["id"]
+        catalog = (await self._command("get", recipe_id=recipe_id))["result"]
+        [manual] = [
+            d for d in catalog["diagnostics"] if d["code"] == "manual_operation"
+        ]
+        names = ["Cocoa", "Mash cocoa", "Steep cocoa", "Unknown phase"]
+        self.assertEqual([position["name"] for position in manual["positions"]], names)
+        self.assertEqual(
+            [position["amount"]["value"] for position in manual["positions"]], [20] * 4
+        )
+        planned = (await self._batch_command("get", batch_id=batch_id))["result"]
+        diagnostics = {d["code"]: d for d in planned["diagnostics"]}
+        self.assertEqual(
+            [
+                x["amount"]["value"]
+                for x in diagnostics["manual_operation"]["positions"]
+            ],
+            [30] * 4,
+        )
+        self.assertEqual(
+            [p["name"] for p in diagnostics["manual_operation"]["positions"]], names
+        )
+        self.assertIn("manual_timing", diagnostics)
+        self.assertIn("bjcp", diagnostics)
+
+        started = await self._batch_command(
+            "start",
+            batch_id=batch_id,
+            expected_revision=planned["revision"],
+            expected_recipe_revision=1,
+        )
+        self.assertTrue(started["success"], started)
+        revision = started["result"]["revision"]
+        active = (await self._batch_command("get", batch_id=batch_id))["result"]
+        self.assertEqual(active["diagnostics"], [diagnostics["bjcp"]])
+        self.assertNotIn("style_ranges", active)
+
+        async def brew_state() -> dict:
+            return (await self._command("get", namespace="brews", batch_id=batch_id))[
+                "result"
+            ]
+
+        preparation = await brew_state()
+        hints = preparation["manual_additions"]
+        self.assertEqual([hint["position"]["name"] for hint in hints], names)
+        self.assertEqual(hints[0]["position"]["amount"], {"unit": "g", "value": 30})
+        for hint, source_item, phase in zip(
+            hints[:3],
+            (cocoa, mash_cocoa, steep_cocoa),
+            ("boil", "mash", "cooling"),
+            strict=True,
+        ):
+            self.assertEqual(hint["timing"], source_item["timing"])
+            self.assertEqual(hint["phase"], phase)
+            self.assertTrue(hint["missing_operation"])
+        self.assertNotIn("phase", hints[3])
+        self.assertFalse(preparation["stage_program"]["incomplete_additions"])
+        self.assertIn("recipe_notes", preparation)
+        response = await self._command(
+            "reimport",
+            recipe_id=recipe_id,
+            position=0,
+            expected_revision=1,
+            document=self._document(
+                {
+                    **source,
+                    "ingredients": {
+                        **source["ingredients"],
+                        "miscellaneous_additions": [],
+                    },
+                }
+            ),
+        )
+        self.assertTrue(response["success"], response)
+        deleted = await self._command(
+            "delete", recipe_id=recipe_id, expected_revision=2
+        )
+        self.assertTrue(deleted["success"], deleted)
+        for action in (
+            *_START_MASH,
+            "finish_mashing",
+            "finish_lautering",
+            "start_boil",
+        ):
+            ack = await self._command(
+                "execute",
+                namespace="brews",
+                batch_id=batch_id,
+                action=action,
+                expected_revision=revision,
+                confirm_skips=True,
+            )
+            self.assertTrue(ack["success"], (action, ack))
+            state = ack["result"]["state"]
+            self.assertEqual(state["manual_additions"], hints)
+            revision = state["revision"]
+
+        state = await brew_state()
+        self.assertEqual(state["stage"], "boil")
+        self.assertEqual(state["manual_additions"], hints)
+        self.assertNotIn("Cocoa", [row["name"] for row in state["additions"]])
+        [conditioned] = [
+            row for row in state["additions"] if row["name"] == hop["name"]
+        ]
+        self.assertEqual(conditioned["author_condition"], hop["timing"])
+        self.assertTrue(conditioned["command"])
+        active = (await self._batch_command("get", batch_id=batch_id))["result"]
+        self.assertEqual(active["diagnostics"], [diagnostics["bjcp"]])
+
+        cancelled = await self._command(
+            "execute",
+            namespace="brews",
+            batch_id=batch_id,
+            action="cancel_brew",
+            expected_revision=state["revision"],
+        )
+        self.assertTrue(cancelled["success"], cancelled)
+        self.assertEqual(cancelled["result"]["state"]["stage"], "cancelled")
+        historical = (await self._batch_command("get", batch_id=batch_id))["result"]
+        self.assertEqual(historical["diagnostics"], [diagnostics["bjcp"]])
 
     async def test_recipe_notes_survive_scale_start_export_and_catalog_reimport(
         self,
@@ -5413,7 +5685,7 @@ class CatalogWebSocketTest(IsolatedAsyncioTestCase):
         self.assertEqual(
             state["stage_program"]["heating_temperature"], {"unit": "C", "value": 72}
         )
-        self.assertTrue(state["stage_program"]["incomplete_additions"])
+        self.assertFalse(state["stage_program"]["incomplete_additions"])
         boil = state["stage_program"]["boil"]
         self.assertEqual(boil["seconds"], 3600)
         self.assertEqual(

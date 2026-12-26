@@ -4,8 +4,15 @@ import unittest
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 
-from custom_components.brewery.adapters.brew_preparation import addition_rows
+from custom_components.brewery.adapters.brew_preparation import (
+    addition_rows,
+    manual_addition_rows,
+    stage_program,
+)
 from custom_components.brewery.documents.schema_loader import DocumentLoader
+from custom_components.brewery.domain.calculations.brew_context import (
+    build_brew_context,
+)
 from custom_components.brewery.domain.efsm.addition_timing import (
     boil_times,
     build_action_time_plan,
@@ -42,6 +49,40 @@ class AdditionTimingTest(unittest.TestCase):
             }
             for timing in timings
         ]
+
+    def test_manual_hints_follow_actual_placement_in_pinned_process(self) -> None:
+        self._hops(
+            {"use": "add_to_mash", "time": {"unit": "min", "value": 0}},
+            {"use": "add_to_mash", "time": {"unit": "min", "value": 10}},
+            {"time": {"unit": "min", "value": 0}},
+        )
+        self.recipe["ingredients"]["hop_additions"][2]["amount"]["value"] = 0
+        brew = self._started()
+        rows = manual_addition_rows(brew, build_action_time_plan(brew))
+        self.assertEqual(rows, [])
+
+        mashing = next(
+            stage
+            for stage in self.brew["process"]["stages"]
+            if stage["name"] == "mashing"
+        )
+        mashing["commands"] = [
+            command
+            for command in mashing["commands"]
+            if command.get("parameters", {}).get("ingredient_kind") != "hop"
+        ]
+        brew = self._started()
+        plan = build_action_time_plan(brew)
+        [manual] = rows = manual_addition_rows(brew, plan)
+        self.assertEqual(manual["position"]["index"], 1)
+        self.assertEqual(manual["phase"], "mash")
+        self.assertTrue(manual["missing_operation"])
+        batch = self.loader.batch_payload({"id": "test", "brew": brew})
+        program = stage_program(
+            batch, brew, "preparation", plan, build_brew_context(batch), rows
+        )
+        assert program is not None
+        self.assertTrue(program["incomplete_additions"])
 
     def test_step_offsets_are_exposed_only_for_independent_time_conditions(
         self,

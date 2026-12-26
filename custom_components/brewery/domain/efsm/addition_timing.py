@@ -193,6 +193,11 @@ def _initial_charge(addition: RecipeAddition, phase: Phase | None) -> bool:
 def _phase(addition: RecipeAddition) -> Phase | None:
     if not addition.supported:
         return None
+    return author_phase(addition)
+
+
+def author_phase(addition: RecipeAddition) -> Phase | None:
+    """Identify the authored phase independently of command support."""
     timing = addition.timing
     use = timing.get("use")
     if use == "add_to_mash" or (use is None and addition.kind == "malt"):
@@ -461,6 +466,36 @@ def recipe_action_time_plan(
         and addition.timing.get("use") not in {"add_to_fermentation", "add_to_package"}
     )
     return tuple(plan)
+
+
+def manual_additions(
+    recipe: RecipeType,
+    plan: Sequence[PlannedActionTime],
+) -> Iterator[RecipeAddition]:
+    """Find authored additions without a command or initial-charge placement."""
+    placed = {
+        (row.addition.kind, row.addition.index)
+        for row in plan
+        if row.stage is not None and row.addition is not None
+    }
+    for addition in _recipe_additions(
+        recipe, include_finings=True, include_extract=True
+    ):
+        if (
+            (addition.kind, addition.index) not in placed
+            and addition.amount["value"] != 0
+            and addition.timing.get("use")
+            not in {"add_to_fermentation", "add_to_package"}
+        ):
+            yield addition
+
+
+def requires_manual_timing(row: PlannedActionTime, boil_time: TimeType | None) -> bool:
+    """Use the same timing limitation for the overview and the operation row."""
+    return row.command is not None and (
+        row.timing is None
+        or (row.phase == "boil" and boil_times(row, boil_time) == (None, None))
+    )
 
 
 def validate_extract_additions(brew: Brew) -> None:

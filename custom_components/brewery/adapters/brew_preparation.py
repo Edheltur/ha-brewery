@@ -4,11 +4,14 @@ from math import fsum
 from typing import TYPE_CHECKING
 
 from ..domain.efsm.addition_timing import (  # noqa: TID252
+    author_phase,
     boil_times,
     duration_seconds,
     has_mash_water_heating,
     initial_charge,
+    manual_additions,
     recipe_ingredient,
+    requires_manual_timing,
     time_only,
 )
 from ..domain.efsm.report_measurements import mash_water_balance  # noqa: TID252
@@ -17,6 +20,7 @@ from ..domain.tempered_volumes import (  # noqa: TID252
     REFERENCE_TEMPERATURE_C,
     TemperedVolume,
 )
+from .recipe_diagnostics import diagnostic_position
 
 if TYPE_CHECKING:
     from ..domain.efsm.addition_timing import PlannedActionTime  # noqa: TID252
@@ -24,6 +28,7 @@ if TYPE_CHECKING:
     from ..models.generated.brew import StartedBrew  # noqa: TID252
     from ..models.generated.brew_context import BrewContext  # noqa: TID252
     from ..models.generated.vendor.beerjson.mash_step import MashStepType  # noqa: TID252
+    from ..models.generated.websocket import BrewManualAddition  # noqa: TID252
 
 
 def _mash_program(steps: list[MashStepType]) -> dict[str, object]:
@@ -49,6 +54,7 @@ def stage_program(
     stage: str,
     plan: tuple[PlannedActionTime, ...],
     context: BrewContext,
+    manual_rows: list[BrewManualAddition],
 ) -> dict[str, object] | None:
     """Expose the relevant frozen program for the active stage."""
     if stage not in {"preparation", "mash_water_heating", "mashing"}:
@@ -125,7 +131,12 @@ def stage_program(
         )
         if name is not None and (rows := addition_rows(brew, plan, name))
     ]
-    result["incomplete_additions"] = any(row.stage is None for row in plan)
+    described = [row["position"] for row in manual_rows if row["missing_operation"]]
+    result["incomplete_additions"] = any(
+        row.stage is None
+        and (row.addition is None or diagnostic_position(row.addition) not in described)
+        for row in plan
+    )
     return result
 
 
@@ -158,6 +169,11 @@ def addition_rows(
                 "amount": addition.amount,
                 "command": row.command,
                 **(
+                    {"author_condition": addition.timing}
+                    if requires_manual_timing(row, boil_time)
+                    else {}
+                ),
+                **(
                     {"color": fermentable["color"]}
                     if fermentable is not None
                     and addition.kind == "malt"
@@ -182,3 +198,33 @@ def addition_rows(
             }
         )
     return positions
+
+
+def manual_addition_rows(
+    brew: StartedBrew, plan: tuple[PlannedActionTime, ...]
+) -> list[BrewManualAddition]:
+    """Project exceptions independently of numbered operations."""
+    recipe = brew["recipe"]["beerjson"]
+    missing = {
+        (addition.kind, addition.index): addition
+        for addition in manual_additions(recipe, plan)
+    }
+    exceptions = dict(missing)
+    for row in plan:
+        addition = row.addition
+        if addition is not None and addition.kind == "malt":
+            if addition.amount["value"] != 0 and not is_mass(addition.amount):
+                exceptions[(addition.kind, addition.index)] = addition
+
+    rows: list[BrewManualAddition] = []
+    for identity, addition in exceptions.items():
+        hint: BrewManualAddition = {
+            "position": diagnostic_position(addition),
+            "timing": addition.timing,
+            "preparation": addition.kind == "malt" and not is_mass(addition.amount),
+            "missing_operation": identity in missing,
+        }
+        if (phase := author_phase(addition)) is not None:
+            hint["phase"] = phase
+        rows.append(hint)
+    return rows
