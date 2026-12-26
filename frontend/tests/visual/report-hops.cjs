@@ -1,8 +1,9 @@
 const assert = require("node:assert/strict");
 
-async function open(page, url, language, dark) {
+async function open(page, url, language, dark, calendar = false) {
   const params = new URLSearchParams({ batch: "completed", hopReport: "", lang: language });
   if (dark) params.set("dark", "");
+  if (calendar) params.set("hopCalendar", "");
   await page.goto(new URL("?" + params, url).href);
   const card = page.locator("brewery-card");
   await card.locator(".batches ha-list-item-button").first().click();
@@ -15,6 +16,22 @@ async function open(page, url, language, dark) {
   const section = card.locator(".report-hops");
   const button = section.locator("ha-button").getByRole("button");
   const details = section.locator("ha-expansion-panel #summary");
+  if (calendar) {
+    await details.click();
+    const forecasts = section.locator(".fermenter-forecast");
+    async function check() {
+      assert.deepEqual(
+        (await forecasts.locator("dd").allTextContents()).map((value) =>
+          parseFloat(value.replace(",", ".")),
+        ),
+        [28.1, 24.7, 22.8],
+      );
+      assert.equal(await forecasts.count(), 3);
+      assert.ok(await section.evaluate((node) => node.scrollWidth <= node.clientWidth + 1));
+    }
+    await forecasts.first().waitFor();
+    return { card, check };
+  }
   await button.waitFor();
   async function check() {
     assert.equal(await button.isEnabled(), true);
@@ -106,5 +123,13 @@ module.exports = {
   targets: {
     section: { selector: ".report-hops", properties: ["width", "font-size"] },
     doses: { selector: ".report-hops table", properties: ["width", "table-layout"] },
+  },
+};
+
+module.exports.calendar = {
+  open: (page, url, language, dark) => open(page, url, language, dark, true),
+  targets: {
+    section: { selector: ".report-hops", properties: ["width", "font-size"] },
+    first: { selector: ".fermenter-forecast:first-of-type", properties: ["width", "font-size"] },
   },
 };

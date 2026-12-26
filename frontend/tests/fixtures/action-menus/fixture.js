@@ -282,7 +282,7 @@ const reportHopAdditions = [
     amount: { value: 0, unit: "g" },
   },
 ];
-let reportHopCalculated = false;
+let reportHopCalculated = params.has("hopCalendar");
 let reportFermenters = [
   { id: "first", name: "Cornelius A", today_ibu: 28.1, in_30_days_ibu: 24.7 },
   { id: "second", name: "Cornelius B", today_ibu: 22.8 },
@@ -918,7 +918,7 @@ const callWS = async (msg) => {
         }),
       };
     case "brewery/brews/get":
-      return state;
+      return hopReport ? { ...state, batch_id: msg.batch_id } : state;
     case "brewery/brews/calculate_factual_ibu":
       if (!hopReport || reportHopCalculated || msg.expected_revision !== state.revision) {
         throw Error(msg.type);
