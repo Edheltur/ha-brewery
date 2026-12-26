@@ -411,3 +411,41 @@ class PreBoilContextTest(TestCase):
         self.assertAlmostEqual(fresh.post_boil_ph.value, 5.4)
         self.assertEqual(stale.post_boil_density, fresh.post_boil_density)
         self.assert_extract(fresh, 31)
+
+    def test_confirming_all_planned_water_preserves_evaporation_basis(self):
+        plan = replace(
+            _PLAN,
+            has_planned_water_addition=True,
+            remaining_water=(tempered_volume_at(2, 20),),
+        )
+        confirmed_plan = replace(plan, remaining_water=())
+        readings = (_volume(), _sample())
+        water = {**_water(), "volume": tempered_volume_at(2, 20)}
+        for evaporation in (None, 6):
+            with self.subTest(evaporation=evaporation):
+                before = self.context(
+                    *readings, plan=replace(plan, evaporation_l=evaporation)
+                )
+                after = self.context(
+                    *readings,
+                    water,
+                    plan=replace(confirmed_plan, evaporation_l=evaporation),
+                )
+                self.assertEqual(before, after)
+                self.assertEqual(after.evaporation_l, evaporation)
+                if evaporation is None:
+                    self.assertEqual(after.post_boil_volume.value, 25)
+                    self.assertEqual(after.post_boil_volume.source, "plan")
+                    self.assertEqual(
+                        after.post_boil_volume.issue, ContextIssue.MISSING_PLAN
+                    )
+                else:
+                    self.assertAlmostEqual(after.post_boil_volume.value, 27)
+                    self.assertEqual(after.post_boil_volume.source, "balance")
+                self.assert_extract(after, 31)
+
+        unplanned = self.context(*readings, water)
+        self.assertEqual(unplanned.evaporation_l, 4)
+        self.assertAlmostEqual(unplanned.post_boil_volume.value, 29)
+        self.assertEqual(unplanned.post_boil_volume.source, "balance")
+        self.assert_extract(unplanned, 31)

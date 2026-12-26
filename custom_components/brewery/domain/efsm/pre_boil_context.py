@@ -66,7 +66,9 @@ class KettlePlan:
 
     Evaporation is the total planned loss between the two checkpoints. When
     omitted, the difference of the baselines is usable only without planned
-    additions in that interval. Remaining water excludes confirmed doses.
+    additions in that interval. Keep the original planned-water flag set when
+    the baselines include a water addition, even after its full confirmation.
+    Remaining water excludes confirmed doses.
     Optional contribution maps describe independent volume inputs for extract.
     """
 
@@ -77,6 +79,7 @@ class KettlePlan:
     boiling_c: float | None = None
     chiller: Chiller | None = None
     pre_boil_volume_comparable: bool = True
+    has_planned_water_addition: bool = False
     remaining_water: tuple[TemperedVolumeType, ...] = ()
     actual_extract_volume_l: Mapping[str, float] | None = None
     planned_extract_volume_l: Mapping[int, float] | None = None
@@ -318,7 +321,9 @@ def _evaporation(
     planned = _positive(plan.post_boil_l)
     if plan.evaporation_l is not None:
         return _nonnegative(plan.evaporation_l)
-    if any(change.volume_l != 0 for change in pending):
+    if plan.has_planned_water_addition or any(
+        change.volume_l != 0 for change in pending
+    ):
         return None
     # The baseline describes the authored recipe, even after a dose is confirmed.
     ingredients = brew["recipe"]["beerjson"]["ingredients"]["fermentable_additions"]
