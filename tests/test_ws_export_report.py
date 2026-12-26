@@ -3,6 +3,7 @@ import json
 from datetime import datetime, timedelta
 from typing import Any
 
+from schema_support import stock_validators
 from ws_support import _RECIPE_NOTES, _START_MASH, WebSocketTestCase
 
 from custom_components.brewery.adapters.planning import active_brews
@@ -14,7 +15,6 @@ from custom_components.brewery.domain.storage.sqlite import (
     DocumentStore,
 )
 from custom_components.brewery.domain.tempered_volumes import recalculate_volume_l
-from scripts.catalog_validation.schemas import load_validators
 
 
 class ExportReportWebSocketTest(WebSocketTestCase):
@@ -509,7 +509,7 @@ class ExportReportWebSocketTest(WebSocketTestCase):
                 name, namespace="brews", batch_id=batch_id, **fields
             )
 
-        validator = load_validators()["websocket.json"]
+        validator = stock_validators()["websocket.json"]
         report_schema = validator.evolve(
             schema={**validator.schema, "$ref": "#/$defs/BrewReport"}
         )

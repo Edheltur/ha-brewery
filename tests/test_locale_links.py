@@ -6,12 +6,14 @@ from copy import deepcopy
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from schema_support import stock_validators
+
 from scripts.catalog_validation.locales import (
     bjcp_locale_keys,
     check_locale_links,
     check_locales,
 )
-from scripts.catalog_validation.schemas import DATA, load_validators, read_json
+from scripts.catalog_validation.schemas import DATA, read_json
 
 
 class LocaleLinksTest(unittest.TestCase):
@@ -144,7 +146,7 @@ class LocaleCatalogTest(unittest.TestCase):
         self.package = Path(temporary.name)
         self.directory = self.package / "data" / "locales"
         self.directory.mkdir(parents=True)
-        self.validator = load_validators()["locale.json"]
+        self.validator = stock_validators()["locale.json"]
         self.catalogs = {
             filename: read_json(DATA / filename)
             for filename in (

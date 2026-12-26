@@ -3,13 +3,13 @@
 import unittest
 from copy import deepcopy
 
-from scripts.catalog_validation.schemas import load_validators
+from schema_support import stock_example, stock_validators
 
 
 class SchemaFormatsTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.validators = load_validators()
+        cls.validators = stock_validators()
 
     def test_rejects_invalid_journal_timestamp(self) -> None:
         validator = self.validators["brew.json"]
@@ -30,7 +30,8 @@ class SchemaFormatsTest(unittest.TestCase):
 
     def test_rejects_invalid_start_timestamp(self) -> None:
         validator = self.validators["brew.json"]
-        brew = {**validator.schema["examples"][0], "journal": []}
+        brew = stock_example("brew.json")
+        brew["journal"] = []
         self.assertTrue(validator.is_valid(brew))
         brew["started_at"] = "yesterday"
         self.assertFalse(validator.is_valid(brew))

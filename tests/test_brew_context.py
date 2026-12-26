@@ -1,8 +1,9 @@
 """Exercise preparation calculations and process hint resolution."""
 
 import unittest
-from copy import deepcopy
 from pathlib import Path
+
+from schema_support import stock_example, stock_validators
 
 from custom_components.brewery.documents.schema_loader import DocumentLoader
 from custom_components.brewery.domain.calculations.brew_context import (
@@ -10,17 +11,17 @@ from custom_components.brewery.domain.calculations.brew_context import (
 )
 from custom_components.brewery.domain.efsm.hints import resolve_hints
 from custom_components.brewery.models.generated.batch import Batch
-from scripts.catalog_validation.schemas import load_validators, read_json
+from scripts.catalog_validation.schemas import read_json
 
 
 class BrewContextTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.validators = load_validators()
+        cls.validators = stock_validators()
         cls.loader = DocumentLoader()
 
     def setUp(self) -> None:
-        self.brew = deepcopy(self.validators["brew.json"].schema["examples"][0])
+        self.brew = stock_example("brew.json")
         self.brew["journal"] = []
         grain = self.brew["recipe"]["beerjson"]["ingredients"]["fermentable_additions"]
         malt = grain[0]
