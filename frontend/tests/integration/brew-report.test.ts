@@ -1155,3 +1155,143 @@ it("retains batch diagnostics and recipe notes through reconnect until a fresh o
   await new Promise<void>((resolve) => setTimeout(resolve, 0));
   expect(diagnostics()).toBeNull();
 });
+
+it.each(["first", "retry", "lost", "concurrent", "rights"] as const)(
+  "reconciles an explicit factual IBU write through fresh reads (%s)",
+  async (scenario) => {
+    const state = completedBrewWithNote("batch-1", "Journal retained");
+    const result = Promise.withResolvers<unknown>();
+    const reread = Promise.withResolvers<BrewReport>();
+    const base = {
+      basis_version: 1,
+      input_basis: "a".repeat(64),
+      model_version: "smph-1",
+      age_days: 42,
+    } as const;
+    const initial = brewReport(state.revision, {
+      factual_ibu:
+        scenario === "retry"
+          ? {
+              accepted: null,
+              actual: { ...base, status: "retryable", reason: "budget" },
+              calculation: { action: "retry" },
+            }
+          : { accepted: null, actual: null, calculation: { action: "first" } },
+    });
+    const final = brewReport(state.revision + 1, {
+      factual_ibu: {
+        accepted: { baseline_ibu: 21, model_version: "smph-0", input_basis: "b".repeat(64) },
+        actual: { ...base, status: "partial", ibu_42: 0, malt_ibu: 0, issues: ["hop_fact"] },
+        calculation: { action: null, reason: "already_calculated" },
+      },
+    });
+    let sent = false;
+    const fixture = brewFixture(state, ({ type }) => {
+      if (type === "brewery/brews/report") return sent ? reread.promise : initial;
+      if (type === "brewery/brews/calculate_factual_ibu") {
+        sent = true;
+        return result.promise;
+      }
+      throw new Error(String(type));
+    });
+    const brewer = { ...fixture.client, user: { is_admin: false } };
+    fixture.card.hass = brewer;
+    await fixture.openBatch();
+    await fixture.click("Brew report");
+    const label = scenario === "retry" ? "Retry IBU calculation" : "Calculate IBU";
+    await vi.waitFor(() => expect(fixture.button(label)).toBeTruthy());
+    const section = fixture.root.querySelector(".report-hops")!;
+    expect(section.previousElementSibling?.querySelector("h3")?.textContent).toBe("Cooling");
+    const panel = section.querySelector<ExpansionPanel>("ha-expansion-panel")!;
+    panel.expanded = true;
+    const action = fixture.button(label)!;
+    action.click();
+    action.click();
+    const writes = () =>
+      fixture.callWS.mock.calls.flatMap(([request]) =>
+        request.type === "brewery/brews/calculate_factual_ibu" ? [request] : [],
+      );
+    expect(writes()).toEqual([
+      {
+        type: "brewery/brews/calculate_factual_ibu",
+        batch_id: "batch-1",
+        expected_revision: state.revision,
+      },
+    ]);
+    if (scenario === "rights") {
+      fixture.card.hass = { ...brewer, user: undefined };
+    } else if (scenario === "lost") {
+      fixture.disconnect();
+      await fixture.readyWithoutSnapshot();
+    }
+    const savedState = { ...state, revision: final.revision };
+    fixture.push(savedState, scenario !== "first" && scenario !== "retry");
+    if (scenario === "retry" || scenario === "first")
+      result.resolve({ outcome: "applied", state: savedState });
+    if (scenario === "concurrent")
+      result.resolve({ outcome: "revision_conflict", state: savedState });
+    await vi.waitFor(() =>
+      expect(
+        fixture.callWS.mock.calls.filter(([r]) => r.type === "brewery/brews/report").length,
+      ).toBeGreaterThan(1),
+    );
+    expect(section.textContent).toContain("No accepted forecast");
+    expect(fixture.button(label)).toBeUndefined();
+    expect(fixture.root.querySelector(".report-chronology")?.textContent).toContain(
+      "Journal retained",
+    );
+    reread.resolve(final);
+    await vi.waitFor(() => expect(section.textContent).toContain("Partial estimate"));
+    expect(section.textContent).toContain("0");
+    expect(section.textContent).toContain("different model versions");
+    expect(panel.expanded).toBe(true);
+    expect(fixture.root.querySelector(".report-hops")).toBe(section);
+    if (scenario === "lost" || scenario === "rights") {
+      result.resolve({ outcome: "applied", state });
+      await nextTick();
+      expect(section.textContent).toContain("Partial estimate");
+    }
+    expect(fixture.button("Retry IBU calculation")).toBeUndefined();
+    expect(writes()).toHaveLength(1);
+  },
+);
+
+it.each(["unavailable", "retryable", "complete"] as const)(
+  "leaves factual IBU read-only whenever admission is denied (%s)",
+  async (status) => {
+    const state = completedBrewWithNote("batch-1", "Journal retained");
+    const projection: BrewReport["factual_ibu"] = {
+      actual: {
+        basis_version: 1,
+        input_basis: "a".repeat(64),
+        age_days: 42,
+        model_version: "smph-1",
+        status,
+        ...(status === "complete"
+          ? { ibu_42: 0 }
+          : { reason: status === "retryable" ? "budget" : "outside_model" }),
+      },
+      accepted: null,
+      calculation: {
+        action: null,
+        reason: {
+          unavailable: "outside_model",
+          retryable: "missing_pinned_hop_inputs",
+          complete: "already_calculated",
+        }[status],
+      },
+    };
+    const fixture = brewFixture(state, ({ type }) => {
+      if (type === "brewery/brews/report")
+        return brewReport(state.revision, { factual_ibu: projection });
+      throw new Error(String(type));
+    });
+    await fixture.openBatch();
+    await fixture.click("Brew report");
+    await vi.waitFor(() => expect(fixture.root.querySelector(".report-hops")).toBeTruthy());
+    expect(fixture.root.querySelector(".report-hops ha-button")).toBeNull();
+    expect(fixture.callWS).not.toHaveBeenCalledWith(
+      expect.objectContaining({ type: "brewery/brews/calculate_factual_ibu" }),
+    );
+  },
+);

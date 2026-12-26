@@ -5,7 +5,7 @@ import FermentationSummary from "../fermentation/fermentation-summary.vue";
 import { hasFermentation, useFermentations } from "../fermentation/fermentation-data";
 import { computed, ref, shallowRef, useTemplateRef, watch } from "vue";
 import { bjcpStyleWithOriginal } from "../../shared/localization/localization";
-import type { RecipeResult } from "../../websocket/models.jsonschema";
+import type { Commands, RecipeResult } from "../../websocket/models.jsonschema";
 import { callBreweryWS } from "../../websocket/home-assistant";
 import BatchCalendar from "../planning/overview/batch-calendar.vue";
 import { batchDate, isTerminalStage } from "../planning/overview/batch-calendar";
@@ -16,6 +16,7 @@ import { useRecipeScreenUi } from "../../shared/components/recipe-screen-ui";
 import ReportChemistry from "./report-chemistry.vue";
 import ReportBoil from "./report-boil.vue";
 import ReportCooling from "./report-cooling.vue";
+import ReportHops from "./report-hops.vue";
 import ReportCompleteness from "./report-completeness.vue";
 import ReportExtract from "./report-extract.vue";
 import ReportMetrology from "./report-metrology.vue";
@@ -35,12 +36,19 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ back: []; openJournal: []; openBatch: [] }>();
 const { opening, hass, i18n, formatting, onlineContext } = useRecipeScreenUi();
-const { snapshot, live, loading, failure, mismatch, refresh } = useBrewReport(
-  hass,
-  props.batchId,
-  onlineContext,
-  props.initialSnapshot,
-);
+const {
+  snapshot,
+  live,
+  loading,
+  failure,
+  mismatch,
+  refresh,
+  action,
+  stale,
+  calculate,
+  calculation,
+  calculationNotice,
+} = useBrewReport(hass, props.batchId, onlineContext, props.initialSnapshot);
 const readError = computed(
   () =>
     failure.value ??
@@ -97,6 +105,7 @@ const styleName = computed(() => {
   const bjcp = recipe.value?.bjcp;
   return bjcp ? bjcpStyleWithOriginal(i18n.value, bjcp) : recipe.value?.style;
 });
+const batchReading = shallowRef<Commands["brewery/batches/get"]["result"]>();
 const recipeFailure = ref(false);
 const recipeRetry = ref(0);
 watch(
@@ -120,6 +129,7 @@ watch(
         recipeFailure.value = true;
         return;
       }
+      batchReading.value = result;
       const { name, style } = brew.recipe.beerjson;
       recipe.value = {
         name,
@@ -201,14 +211,6 @@ const duration = computed(() => {
         </ha-alert>
       </header>
       <ReportSummary :report="snapshot.report" :duration="duration" />
-      <section v-if="snapshot.report.planned_hops?.length">
-        <h4>{{ i18n.t("brew.report.planned_hops") }}</h4>
-        <ul>
-          <li v-for="hop in snapshot.report.planned_hops" :key="hop.index">
-            {{ hop.name }} · {{ display.quantity(hop.amount) }}
-          </li>
-        </ul>
-      </section>
       <section v-if="transfers.length">
         <h4>{{ i18n.t("brew.fermentation.title") }}</h4>
         <div v-for="(link, index) in transfers" :key="link.id" class="fermentation-row">
@@ -237,6 +239,16 @@ const duration = computed(() => {
       <ReportChemistry :report="snapshot.report" :state="snapshot.state" />
       <ReportBoil :report="snapshot.report" :state="snapshot.state" />
       <ReportCooling :report="snapshot.report" :state="snapshot.state" />
+      <ReportHops
+        v-if="snapshot.report.factual_ibu || snapshot.report.planned_hops?.length"
+        :snapshot="snapshot"
+        :batch-reading="batchReading"
+        :action="action"
+        :stale="stale"
+        :calculation="calculation"
+        :notice="calculationNotice"
+        @calculate="calculate"
+      />
       <ReportMetrology :report="snapshot.report" :state="snapshot.state" />
       <section class="report-chronology">
         <h3>{{ i18n.t("brew.report.chronology") }}</h3>
