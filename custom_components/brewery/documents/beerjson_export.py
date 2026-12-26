@@ -5,6 +5,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime
 from math import floor
+from sys import float_info
 from typing import TYPE_CHECKING
 
 from ..domain.efsm.addition_timing import is_cooling_addition
@@ -456,7 +457,9 @@ def _apply_hops(
         actual_amount = fact.get("amount") if fact is not None else None
         actual_mass = (
             actual_amount
-            if actual_amount is not None and is_mass(actual_amount)
+            if actual_amount is not None
+            and is_mass(actual_amount)
+            and 0 <= actual_amount["value"] <= float_info.max
             else None
         )
         remaining = (

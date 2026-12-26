@@ -640,6 +640,42 @@ class HopPlanTest(unittest.TestCase):
                     self.assertNotIn("B (hop #2), 20 g", recipe["notes"])
                 started = self.planning.read(self.batch_id)
 
+    def test_completed_exports_distinguish_negative_and_zero_actual_mass(self):
+        _, original = self._prepare_export_plan("B")
+        started = self.planning.start(
+            self.batch_id,
+            expected_revision=self.batch.revision,
+            expected_recipe_revision=self.recipe.revision,
+        )
+        entries = completed_brew_batch()["brew"]["journal"]
+        note = "B (hop #2): actual mass unavailable; recipe dose retained."
+        for mass, expected, unavailable in (
+            (-1, original["amount"], True),
+            (0, {"unit": "g", "value": 0}, False),
+        ):
+            with self.subTest(mass=mass):
+                fact = journal_entry(
+                    90,
+                    "boil",
+                    "ingredient_added",
+                    id="legacy-hop",
+                    ingredient_kind="hop",
+                    recipe_addition_index=1,
+                    actual_hop={"variety": "B", "declared_aa_pct": 9},
+                    amount={"unit": "g", "value": mass},
+                )
+                self._replace_brew(started, [*entries, fact])
+                for recipe in (
+                    self._export_hops(),
+                    self._create_recipe_from_brew()["recipe"]["beerjson"],
+                ):
+                    hop = recipe["ingredients"]["hop_additions"][1]
+                    self.assertEqual(hop["name"], "B")
+                    self.assertEqual(hop["alpha_acid"], {"unit": "%", "value": 9})
+                    self.assertEqual(hop["amount"], expected)
+                    self.assertEqual(note in recipe["notes"], unavailable)
+                started = self.planning.read(self.batch_id)
+
     def test_same_sort_new_lot_survives_creation_and_reimport(self):
         dry, original = self._prepare_export_plan("Saaz", "Žatec")
         started = self.planning.start(
