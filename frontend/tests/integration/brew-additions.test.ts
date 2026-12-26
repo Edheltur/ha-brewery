@@ -1,0 +1,636 @@
+// @vitest-environment happy-dom
+import { expect, it, vi } from "vitest";
+import { nextTick } from "vue";
+import type { BrewState } from "../../websocket/models.jsonschema";
+import {
+  installBreweryCardFixture,
+  type HaCheckbox,
+  type ExpansionPanel,
+} from "../fixtures/brewery-card";
+import { brewStart, brewObserved, brewSnapshot } from "../fixtures/brew-snapshots";
+import { brewFixture } from "../fixtures/active-brew";
+import { preparationSnapshot } from "../fixtures/brew-preparation";
+import { localField } from "../fixtures/brew-journal";
+
+installBreweryCardFixture();
+
+it.each([
+  [
+    "en",
+    "At the end of the boil",
+    "10 min before the end of the boil",
+    "Duration 20 min",
+    "Cooling",
+    "Some recipe additions have no supported phase",
+  ],
+  [
+    "ru",
+    "В конце кипячения",
+    "За 10 мин до конца кипячения",
+    "Длительность 20 мин",
+    "Охлаждение",
+    "Для части рецептурных внесений этап не определён",
+  ],
+])(
+  "shows the authored boil reference and keeps an unexplained preparation warning (%s)",
+  async (language, steepTime, boilTime, duration, cooling, incomplete) => {
+    const snapshot = preparationSnapshot();
+    snapshot.stage_program!.incomplete_additions = true;
+    snapshot.manual_additions = (
+      [
+        ["Mash cocoa", "mash", { use: "add_to_mash", time: { value: 0, unit: "min" } }],
+        ["Boil cocoa", "boil", { use: "add_to_boil", time: { value: 10, unit: "min" } }],
+        [
+          "Steep cocoa",
+          "cooling",
+          {
+            use: "add_to_boil",
+            time: { value: 0, unit: "min" },
+            duration: { value: 20, unit: "min" },
+          },
+        ],
+      ] as const
+    ).map(([name, phase, timing], index) => ({
+      position: { array: "miscellaneous_additions", index, name, amount: { value: 30, unit: "g" } },
+      phase,
+      timing,
+      preparation: false,
+      missing_operation: true,
+    }));
+    const fixture = brewFixture(snapshot, () => undefined, language);
+    await fixture.open();
+    const content = () => fixture.root.textContent ?? "";
+    await vi.waitFor(() => {
+      for (const text of [
+        "Mash cocoa",
+        "Boil cocoa",
+        "Steep cocoa",
+        steepTime,
+        boilTime,
+        duration,
+        cooling,
+        incomplete,
+      ])
+        expect(content()).toContain(text);
+    });
+
+    fixture.push({
+      ...snapshot,
+      revision: snapshot.revision + 1,
+      stage: "mashing",
+      stage_program: undefined,
+      commands: [],
+    });
+    await vi.waitFor(() => expect(content()).not.toContain("Steep cocoa"));
+    expect(content()).toContain("Mash cocoa");
+    fixture.push({
+      ...snapshot,
+      revision: snapshot.revision + 2,
+      stage: "cooling",
+      stage_program: undefined,
+      commands: [],
+    });
+    await vi.waitFor(() => expect(content()).toContain(steepTime));
+    expect(content()).toContain(duration);
+    expect(content()).toContain(cooling);
+    expect(content()).not.toContain("Mash cocoa");
+    expect(content()).not.toContain("Boil cocoa");
+    expect(
+      fixture.callWS.mock.calls.some(([request]) => request.type === "brewery/brews/execute"),
+    ).toBe(false);
+  },
+);
+
+it("confirms identical boil additions independently from the active brew and removes an earlier fact", async () => {
+  const planned = preparationSnapshot().stage_program!.boil!.additions[0]!;
+  const additions = [0, 1].map((index) => ({
+    ...planned,
+    index,
+    number: index + 1,
+    amount: { unit: "g" as const, value: (20 * 19) / 22 },
+  }));
+  const snapshot = (revision: number, confirmed: number[]) =>
+    brewSnapshot({
+      stage: "boil",
+      revision,
+      additions,
+      commands: [
+        {
+          kind: "action",
+          name: planned.command,
+          action_type: "recipe_addition",
+          parameters: {},
+          form: { schema: [], data: {} },
+          hints: [],
+          timing: additions
+            .filter(({ index }) => !confirmed.includes(index))
+            .map(({ index }) => ({ recipe_addition_index: index, timing: null, due_at: null })),
+        },
+      ],
+      journal: [
+        {
+          stage: "boil",
+          entered_at: brewStart,
+          duration_seconds: 30,
+          entries: confirmed.map((index) => ({
+            entry: {
+              type: "ingredient_added",
+              ingredient_kind: "miscellaneous",
+              recipe_addition_index: index,
+              id: `addition-${index}`,
+              stage: "boil",
+              occurred_at: brewObserved,
+            },
+            form: { schema: [], data: {} },
+            can_delete: true,
+          })),
+        },
+      ],
+    });
+  const results = [snapshot(2, [0]), snapshot(3, [0, 1]), snapshot(4, [1])];
+  let refuseRemoval = true;
+  const fixture = brewFixture(snapshot(1, []), (request) => {
+    if (request.type === "brewery/brews/delete_entry" && refuseRemoval) {
+      refuseRemoval = false;
+      throw { code: "brew_action_unavailable", translation_domain: "brewery" };
+    }
+    return { outcome: "applied", state: results.shift() };
+  });
+  await fixture.open();
+  const buttons = () => [
+    ...fixture.root.querySelectorAll<HaCheckbox>('ha-checkbox[aria-label*="Whirlfloc"]'),
+  ];
+  for (const [index, revision] of [
+    [0, 1],
+    [1, 2],
+  ] as const) {
+    await vi.waitFor(() => expect(buttons()).toHaveLength(2));
+    const button = buttons()[index]!;
+    expect(fixture.root.textContent?.replace(/\s/g, " ")).toContain("17.3 g");
+    expect(button.getAttribute("aria-label")).toMatch(new RegExp(`^${index + 1}\\.`));
+    button.click();
+    button.click();
+    await vi.waitFor(() => expect(button).toHaveProperty("checked", true));
+    expect(fixture.callWS).toHaveBeenLastCalledWith({
+      type: "brewery/brews/execute",
+      batch_id: "batch-1",
+      expected_revision: revision,
+      action: planned.command,
+      values: { recipe_addition_index: String(index) },
+    });
+  }
+  buttons()[0]!.click();
+  await vi.waitFor(() => expect(fixture.root.querySelector('[role="alert"]')).toBeTruthy());
+  expect(buttons().map((button) => button.checked)).toEqual([true, true]);
+  buttons()[0]!.click();
+  await vi.waitFor(() => expect(buttons().map((button) => button.checked)).toEqual([false, true]));
+  expect(fixture.callWS).toHaveBeenLastCalledWith({
+    type: "brewery/brews/delete_entry",
+    batch_id: "batch-1",
+    expected_revision: 3,
+    entry_id: "addition-0",
+  });
+  expect(
+    fixture.callWS.mock.calls.filter(([request]) => request.type === "brewery/brews/execute"),
+  ).toHaveLength(2);
+});
+
+const lactosePlan = 530.2226086956522;
+
+it.each([
+  ["fermentable", lactosePlan, lactosePlan, "530,2", undefined],
+  ["fermentable", lactosePlan, lactosePlan, "530,2", 500],
+  ["hop", 25.93456789, 25.93456789, "25,9", undefined],
+  ["malt", 757.5, 757.5, "758", undefined],
+  ["fermentable", lactosePlan, 500.12345, "500,12345", undefined],
+] as const)(
+  "saves %s plan %s and fact %s displayed as %s with edit %s",
+  async (kind, planned, initial, shown, edit) => {
+    const unit = "g";
+    const snapshot = brewSnapshot({
+      stage: "boil",
+      journal: [
+        {
+          stage: "boil",
+          entered_at: brewStart,
+          duration_seconds: 30,
+          entries: [
+            {
+              entry: {
+                type: "ingredient_added",
+                ingredient_kind: kind,
+                recipe_addition_index: 0,
+                id: "ingredient-dose",
+                stage: "boil",
+                occurred_at: brewObserved,
+                amount: { unit, value: initial },
+              },
+              can_delete: true,
+              ingredient: { name: "Lactose", amount: { unit, value: planned } },
+              form: {
+                schema: [
+                  localField,
+                  {
+                    name: "amount",
+                    label_key: "brew.journal.fields.amount",
+                    required: true,
+                    selector: { number: { mode: "box", step: "any", unit_of_measurement: unit } },
+                  },
+                ],
+                data: { amount: initial, occurred_at: "2026-10-25T04:00:00" },
+              },
+            },
+          ],
+        },
+      ],
+    });
+
+    const fixture = brewFixture(
+      snapshot,
+      () => ({ outcome: "applied", state: { ...snapshot, revision: 2 } }),
+      "en",
+      "decimal_comma",
+    );
+    await fixture.open();
+    await fixture.click("Open log");
+    const pencil = () => fixture.root.querySelector<HTMLElement>(".entry-content ha-icon-button");
+    await vi.waitFor(() => expect(pencil()).toBeTruthy());
+    pencil()!.click();
+    await vi.waitFor(() => expect(fixture.input("amount")?.value).toBe(shown));
+    if (edit !== undefined) fixture.enter("amount", String(edit));
+    else fixture.enter("occurred_at", "2026-10-25T04:00:01");
+    await fixture.click("Save entry");
+    expect(
+      fixture.callWS.mock.calls.find(([r]) => r.type === "brewery/brews/correct_entry")?.[0],
+    ).toMatchObject({ values: { amount: edit ?? initial } });
+  },
+);
+
+it.each([
+  ["hop", "g", "g"],
+  ["miscellaneous", "unit", "pcs"],
+  ["miscellaneous", "ml", "mL"],
+] as const)(
+  "corrects the saved %s dose in %s after a delayed revision conflict",
+  async (kind, unit, label) => {
+    const snapshot = brewSnapshot({
+      stage: "boil",
+      journal: [
+        {
+          stage: "boil",
+          entered_at: brewStart,
+          duration_seconds: 30,
+          entries: [
+            {
+              entry: {
+                type: "ingredient_added",
+                ingredient_kind: kind,
+                recipe_addition_index: 0,
+                id: "ingredient-dose",
+                stage: "boil",
+                occurred_at: brewObserved,
+                amount: { unit, value: 2 },
+              },
+              can_delete: true,
+              ingredient: { name: kind === "hop" ? "Cascade" : "Kettle finings" },
+              form: {
+                schema: [
+                  localField,
+                  {
+                    name: "amount",
+                    label_key: "brew.journal.fields.amount",
+                    required: true,
+                    selector: { number: { mode: "box", step: "any", unit_of_measurement: unit } },
+                  },
+                ],
+                data: { amount: 2, occurred_at: "2026-10-25T04:00:00" },
+              },
+            },
+          ],
+        },
+      ],
+    });
+    const amount = unit === "unit" ? 4 : 4.5;
+    const updated = structuredClone(snapshot);
+    updated.revision = 2;
+    const applied = structuredClone(updated);
+    applied.revision++;
+    const dose = applied.journal[0]!.entries[0]!;
+    if (dose.entry.type === "ingredient_added") dose.entry.amount = { unit, value: amount };
+    dose.form.data.amount = amount;
+    const conflict = Promise.withResolvers<unknown>();
+    const fixture = brewFixture(snapshot, (request) =>
+      request.expected_revision === 1 ? conflict.promise : { outcome: "applied", state: applied },
+    );
+    await fixture.open();
+    await fixture.click("Open log");
+    const pencil = () => fixture.root.querySelector<HTMLElement>(".entry-content ha-icon-button");
+    await vi.waitFor(() => expect(pencil()).toBeTruthy());
+    pencil()!.click();
+    await vi.waitFor(() => expect(fixture.input("amount")?.value).toBe("2"));
+    expect(fixture.input("amount")?.parentElement?.querySelector("span")?.textContent).toBe(label);
+    const submit = () => fixture.root.querySelector("form")!.requestSubmit();
+    const writes = () =>
+      fixture.callWS.mock.calls
+        .filter(([r]) => r.type === "brewery/brews/correct_entry")
+        .map(([r]) => r);
+    const command = {
+      type: "brewery/brews/correct_entry",
+      batch_id: "batch-1",
+      expected_revision: 1,
+      entry_id: "ingredient-dose",
+      values: { amount },
+    };
+    fixture.enter("amount", String(amount).replace(".", ","));
+    submit();
+    submit();
+    expect(writes()).toEqual([command]);
+    conflict.resolve({ outcome: "revision_conflict", state: updated });
+    await vi.waitFor(() =>
+      expect(fixture.root.querySelector("ha-alert")?.textContent).toContain("The brew changed"),
+    );
+    expect(fixture.input("amount").value).toBe(String(amount).replace(".", ","));
+    submit();
+    expect(writes()).toEqual([command]);
+    await fixture.click("Cancel");
+    pencil()!.click();
+    await vi.waitFor(() => expect(fixture.input("amount")?.value).toBe("2"));
+    fixture.enter("amount", String(amount).replace(".", ","));
+    await fixture.click("Save entry");
+    expect(writes()).toEqual([command, { ...command, expected_revision: 2 }]);
+    await vi.waitFor(() => expect(fixture.root.querySelector("form")).toBeNull());
+    expect(pencil()!.parentElement!.textContent).toContain(`${amount} ${label}`);
+  },
+);
+
+it("keeps seconds in the reference table and active boil rows with regional formatting", async () => {
+  const snapshot = preparationSnapshot();
+  const program = snapshot.stage_program!;
+  const boil = program.boil!;
+  boil.seconds = 4500;
+  program.mash!.seconds = 60001;
+  program.mash!.rests[0]!.seconds = 60001;
+  const [base] = boil.additions;
+  const addition = {
+    ...base!,
+    amount: { value: 12.5, unit: "g" as const },
+    from_start_seconds: 901,
+    to_end_seconds: 3599,
+  };
+  boil.additions = [addition];
+  const fixture = brewFixture(
+    snapshot,
+    () => {
+      throw new Error("Unexpected write");
+    },
+    "en",
+    "decimal_comma",
+  );
+  const normalize = (text: string | null | undefined) => text?.trim().replace(/\s+/g, " ");
+  await fixture.open();
+  const group = fixture.root.querySelector<ExpansionPanel>(".operations ha-expansion-panel")!;
+  group.shadowRoot!.querySelector("button")!.click();
+  const table = group.querySelector(".boil-program")!;
+  const cells = [...table.querySelectorAll("tbody td")];
+  expect(cells.map((cell) => normalize(cell.textContent))).toEqual(["12,5 g", "15:01", "59:59"]);
+  expect(cells.slice(1).map((cell) => normalize(cell.getAttribute("aria-label")))).toEqual([
+    "15 min 1 sec",
+    "59 min 59 sec",
+  ]);
+  expect([...group.querySelectorAll("h4 span")].map((el) => normalize(el.textContent))).toContain(
+    "1.000 min 1 sec",
+  );
+
+  fixture.push(
+    brewSnapshot({ stage: "boil", revision: snapshot.revision + 1, additions: [addition] }),
+  );
+  await vi.waitFor(() => {
+    const row = fixture.root.querySelector(".additions ha-checkbox.operation");
+    expect(normalize(row?.getAttribute("aria-label"))).toContain(
+      "12,5 g · From start: 15 min 1 sec · To end: 59 min 59 sec",
+    );
+    expect(normalize(row?.querySelector("small")?.textContent)).toBe(
+      "From start: 15 min 1 sec · To end: 59 min 59 sec",
+    );
+  });
+});
+
+it.each([{ choices: ["US-05"] }, { choices: ["US-05", "S-04"] }])(
+  "records and toggles yeast on a physical transfer with choices $choices",
+  async ({ choices }) => {
+    const strain = choices.at(-1)!;
+    const yeastIndex = choices.length - 1;
+    const row = {
+      entry: {
+        type: "transfer" as const,
+        id: "transfer-1",
+        stage: "transfer",
+        occurred_at: brewObserved,
+        yeast_index: null,
+      },
+      form: { schema: [], data: {} },
+      can_delete: true,
+    };
+    const first = { ...row, yeast_name: "US-05", entry: { ...row.entry, yeast_index: 0 } };
+    const snapshot = (revision: number, entry?: BrewState["journal"][number]["entries"][number]) =>
+      brewSnapshot({
+        stage: "transfer",
+        revision,
+        transferred_l: null,
+        planned_transfer_l: 20,
+        residual_l: null,
+        commands: [
+          {
+            kind: "transition",
+            name: "finish_brew",
+            to: "completed",
+            skipped_actions: ["measure_transfer_readings"],
+            blocking_actions:
+              entry?.entry.type === "transfer" && entry.entry.yeast_index === null
+                ? ["record_transfer_yeast"]
+                : [],
+          },
+          {
+            kind: "action",
+            name: "record_transfer",
+            action_type: "wort_transfer",
+            parameters: {},
+            form: {
+              schema: [
+                {
+                  name: "volume",
+                  label_key: "brew.journal.fields.volume",
+                  required: false,
+                  selector: { number: { mode: "box", step: "any" } },
+                },
+                {
+                  name: "temperature",
+                  label_key: "brew.journal.fields.temperature",
+                  required: false,
+                  selector: { number: { mode: "box", step: "any" } },
+                },
+                {
+                  name: "yeast_index",
+                  label_key: "brew.journal.fields.yeast_index",
+                  required: false,
+                  selector: {
+                    select: {
+                      options: [
+                        { value: "none", label_key: "brew.journal.fields.yeast_unpitched" },
+                      ],
+                    },
+                  },
+                },
+              ],
+              data: { temperature: 18, yeast_index: "none" },
+              rows: [["volume", "temperature"]],
+            },
+            hints: [],
+            timing: [],
+          },
+          ...(entry
+            ? [
+                {
+                  kind: "action" as const,
+                  name: "record_transfer_yeast",
+                  action_type: "transfer_yeast",
+                  parameters: {
+                    yeast_choices: choices,
+                    transfer_ids: ["transfer-1", "transfer-2"],
+                  },
+                  form: {
+                    schema: [
+                      {
+                        name: "yeast_index",
+                        label_key: "brew.journal.fields.yeast_index",
+                        required: true,
+                        selector: {
+                          select: {
+                            options: choices.map((name, index) => ({
+                              value: String(index),
+                              label: name,
+                              label_key: "brew.journal.fields.yeast_index",
+                            })),
+                          },
+                        },
+                      },
+                    ],
+                    data: {},
+                  },
+                  hints: [],
+                  timing: [],
+                } satisfies BrewState["commands"][number],
+              ]
+            : []),
+        ],
+        journal: [
+          {
+            stage: "transfer",
+            entered_at: brewStart,
+            duration_seconds: 30,
+            entries: entry
+              ? [first, { ...entry, entry: { ...entry.entry, id: "transfer-2" } }]
+              : [first],
+          },
+        ],
+      });
+    const results = [
+      snapshot(2, row),
+      snapshot(3, {
+        ...row,
+        yeast_name: strain,
+        entry: {
+          ...row.entry,
+          yeast_index: yeastIndex,
+          yeast_occurred_at: "2026-01-01T10:01:00+00:00",
+        },
+      }),
+      snapshot(4, row),
+    ];
+    const delayed = Promise.withResolvers<{ outcome: "applied"; state: BrewState }>();
+    let refused = false;
+    const fixture = brewFixture(snapshot(1), ({ action, values }) => {
+      if (action === "record_transfer") return { outcome: "applied", state: results[0] };
+      if ((values as { yeast_index: string }).yeast_index !== "none") return delayed.promise;
+      if (!refused) {
+        refused = true;
+        throw { code: "brew_action_unavailable", translation_domain: "brewery" };
+      }
+      return { outcome: "applied", state: results[2] };
+    });
+    const haptics: string[] = [];
+    fixture.card.addEventListener("haptic", (event) =>
+      haptics.push((event as CustomEvent<string>).detail),
+    );
+    const yeastButton = (label: string, index = 2) =>
+      fixture.root.querySelector<HaCheckbox>(
+        `ha-checkbox[aria-label="Transfer ${index} · ${label}"]`,
+      );
+    await fixture.open();
+    expect(yeastButton("Not pitched")).toBeNull();
+    await fixture.click("Add transfer");
+    await vi.waitFor(() => expect(fixture.input("temperature")?.value).toBe("18"));
+    expect(fixture.input("volume")?.value).toBe("");
+    fixture.input("temperature")!.value = "";
+    fixture.input("temperature")!.dispatchEvent(new Event("input", { bubbles: true }));
+    fixture.root.querySelector("form")!.requestSubmit();
+    const writes = () =>
+      fixture.callWS.mock.calls.map(([request]) => request).filter(({ action }) => action);
+    await vi.waitFor(() => expect(yeastButton("Not pitched")).toBeTruthy());
+    expect(fixture.button("Finish brew day")).toHaveProperty("disabled", true);
+    expect(
+      fixture.root.querySelector('.transition [data-code="record_transfer_yeast"]')?.textContent,
+    ).toContain("Yeast addition not confirmed");
+    fixture.button("Finish brew day")!.click();
+    expect(writes()).toHaveLength(1);
+    expect(writes()[0]).toMatchObject({
+      action: "record_transfer",
+      expected_revision: 1,
+      values: { yeast_index: "none" },
+    });
+    expect((writes()[0]!.values as Record<string, unknown>).temperature ?? "").toBe("");
+
+    yeastButton("Not pitched")!.click();
+    if (choices.length > 1) {
+      await vi.waitFor(() => expect(fixture.root.querySelector("ha-selector")).toBeTruthy());
+      expect(fixture.root.querySelector('h4[tabindex="-1"]')?.textContent).toContain("Transfer 2");
+      const selector = fixture.root.querySelector<HTMLElement & { value?: string }>("ha-selector")!;
+      expect(selector.value ?? "").toBe("");
+      expect(writes()).toHaveLength(1);
+      selector.dispatchEvent(
+        new CustomEvent("value-changed", { detail: { value: String(yeastIndex) } }),
+      );
+      fixture.root.querySelector("form")!.requestSubmit();
+    }
+    await vi.waitFor(() =>
+      expect(yeastButton("Not pitched")?.getAttribute("aria-busy")).toBe("true"),
+    );
+    expect(yeastButton("US-05", 1)?.getAttribute("aria-busy")).toBe("false");
+    expect(yeastButton("US-05", 1)).toHaveProperty("checked", true);
+    yeastButton("US-05", 1)!.click();
+    expect(writes()).toHaveLength(2);
+    delayed.resolve({ outcome: "applied", state: results[1]! });
+    await vi.waitFor(() => expect(yeastButton(strain)).toHaveProperty("checked", true));
+    expect(writes()[1]).toMatchObject({
+      action: "record_transfer_yeast",
+      expected_revision: 2,
+      values: { entry_id: "transfer-2", yeast_index: String(yeastIndex) },
+    });
+    yeastButton(strain)!.click();
+    await vi.waitFor(() => expect(haptics).toEqual(["failure"]));
+    await vi.waitFor(() => expect(yeastButton(strain)?.getAttribute("aria-busy")).toBe("false"));
+    expect(yeastButton(strain)).toHaveProperty("checked", true);
+    expect(haptics).not.toContain("selection");
+    yeastButton(strain)!.click();
+    await vi.waitFor(() => expect(yeastButton("Not pitched")).toHaveProperty("checked", false));
+    expect(writes()[3]).toMatchObject({
+      action: "record_transfer_yeast",
+      expected_revision: 3,
+      values: { entry_id: "transfer-2", yeast_index: "none" },
+    });
+    fixture.push(results[2]!);
+    await nextTick();
+    expect(haptics.filter((event) => event === "selection")).toEqual(["selection"]);
+    expect(yeastButton("US-05", 1)).toHaveProperty("checked", true);
+  },
+);
