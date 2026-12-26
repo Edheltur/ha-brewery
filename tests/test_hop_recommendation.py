@@ -3,9 +3,12 @@
 import unittest
 from dataclasses import replace
 from datetime import date, timedelta
+from decimal import Decimal
 from fractions import Fraction
+from math import inf, nextafter
 from unittest.mock import patch
 
+from custom_components.brewery.domain.calculations._smph_ibu_bounds import Enclosure
 from custom_components.brewery.domain.calculations._smph_interval import Interval
 from custom_components.brewery.domain.calculations.hop_aging import (
     AgingEstimate,
@@ -39,6 +42,7 @@ from custom_components.brewery.domain.calculations.smph_kinetics import (
 from custom_components.brewery.domain.calculations.smph_search import (
     Root,
     SearchUnavailable,
+    search_closest,
 )
 from tests.test_smph_forecast import _HOPS
 
@@ -181,12 +185,80 @@ class HopRecommendationTest(unittest.TestCase):
         self.assertEqual(age.kwargs["upper"], 2.25)
         self.assertEqual(result.label.dose.grams, (20,))
 
+    def test_age_root_must_be_nearest_across_label_bracket(self):
+        fixed = replace(_HOPS, grams=4, minute=30)
+        fixed_package = replace(_PACKAGE, retention=0.9)
+        left = Interval.point(0.98046875)
+
+        for right, expected in (
+            (1.0244140625, SearchUnavailable.UNCONFIRMED),
+            (1.02490234375, None),
+        ):
+            with self.subTest(right=right):
+                upper_root = Interval.point(right)
+
+                def enclose(k, upper_root=upper_root):
+                    return Enclosure(
+                        (k - left) * (k - upper_root),
+                        Interval.point(2) * k - left - upper_root,
+                    )
+
+                def nominal(k, right=right):
+                    return (k - float(left.low)) * (k - right)
+
+                def bridge(_profile, rows, selected, **options):
+                    self.assertEqual(selected, (True, False))
+                    self.assertEqual(rows[1].grams, 4)
+                    self.assertEqual(options["upper"], 2.25)
+                    self.assertEqual(options["budget"], 200)
+                    if rows[0].retention == 1:
+                        return _root(
+                            1.00244140625, (Decimal("1.00243"), Decimal("1.00245"))
+                        )
+                    self.assertEqual(rows[1].retention, 0.9)
+                    return search_closest(
+                        enclose,
+                        nominal,
+                        target=0,
+                        scaled_grams=Interval.point(20),
+                        **{
+                            name: options[name]
+                            for name in ("anchor", "anchor_bounds", "upper", "budget")
+                        },
+                    )
+
+                with patch(f"{_MODULE}.find_closest_hop_scale", side_effect=bridge):
+                    result = self.recommend(
+                        (_HOPS, fixed),
+                        (replace(_PACKAGE, alpha=0.09, retention=0.8), fixed_package),
+                    )
+                self.assertEqual(result.label.dose.grams, (20, 4))
+                self.assertEqual(result.aged.reason, expected)
+                self.assertEqual(
+                    result.suggested.grams, (20, 4) if expected else (19.6, 4)
+                )
+
+    def test_exact_binary64_rounding_point_and_crossing_bracket(self):
+        dosing = _Dosing((_HOPS,), (True,), Fraction(45), Fraction("2.25"))
+        below = _root(1.0025)
+        above = _root(nextafter(below.factor, inf))
+        self.assertEqual(dosing.localized(below), (20,))
+        self.assertEqual(dosing.localized(above), (20.1,))
+        self.assertEqual(_Scale.from_root(below).anchor, Fraction(below.factor))
+        self.assertIsNone(
+            dosing.localized(
+                _root(below.factor, (below.bracket.low, above.bracket.high))
+            )
+        )
+
     def test_neutral_zone_before_rounding_including_zero_and_uncertainty(self):
         for factor, direction in (
             (1.005, AgingDirection.NEUTRAL),
             (1.0055, AgingDirection.INCREASE),
             (0.995, AgingDirection.NEUTRAL),
             (0.9945, AgingDirection.DECREASE),
+            (nextafter(1.005, inf), AgingDirection.INCREASE),
+            (nextafter(0.995, -inf), AgingDirection.DECREASE),
         ):
             with (
                 self.subTest(factor=factor),

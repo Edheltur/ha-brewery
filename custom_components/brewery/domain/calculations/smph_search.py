@@ -49,11 +49,9 @@ class _Box:
     def interval(self) -> Interval:
         return Interval(Decimal(self.low), Decimal(self.high))
 
-    def distances(self, anchor: float) -> tuple[Fraction, Fraction]:
-        a, b = (
-            Fraction(self.low) - Fraction(anchor),
-            Fraction(self.high) - Fraction(anchor),
-        )
+    def distances(self, anchor: Interval) -> tuple[Fraction, Fraction]:
+        a = Fraction(self.low) - Fraction(anchor.high)
+        b = Fraction(self.high) - Fraction(anchor.low)
         return (Fraction(0) if a <= 0 <= b else min(abs(a), abs(b))), max(
             abs(a), abs(b)
         )
@@ -78,8 +76,9 @@ def search_closest(
     budget: int | WorkBudget,
     expand: bool = False,
     applicable: Callable[[Interval], bool | EnclosureFailure] | None = None,
+    anchor_bounds: Interval | None = None,
 ) -> Root | SearchUnavailable:
-    """Search [0, upper], optionally expanding it in budgeted successive shells."""
+    """Search [0, upper] for a root nearest throughout the anchor bounds."""
     if not (
         isfinite(upper)
         and isfinite(anchor)
@@ -88,6 +87,9 @@ def search_closest(
         and scaled_grams.low >= 0
     ):
         raise ValueError("Invalid root search inputs")
+    anchors = P(anchor) if anchor_bounds is None else anchor_bounds
+    if not 0 <= anchors.low <= Decimal(anchor) <= anchors.high <= Decimal(upper):
+        raise ValueError("Invalid root anchor bounds")
     if scaled_grams.high == 0:
         return SearchUnavailable.OUTSIDE_MODEL
 
@@ -96,19 +98,20 @@ def search_closest(
         enclose,
         nominal_residual,
         P(target),
-        anchor,
+        anchors,
         scaled_grams,
         allowance,
         applicable,
     )
     try:
-        anchor_box = _Box(anchor, anchor)
-        at_anchor = search.evaluate(anchor_box)
-        if isinstance(at_anchor, Enclosure) and _sign(at_anchor.ibu) == 0:
-            return (
-                search.verify(anchor, anchor_box, at_anchor)
-                or SearchUnavailable.UNCONFIRMED
-            )
+        if anchors.low == anchors.high:
+            anchor_box = _Box(anchor, anchor)
+            at_anchor = search.evaluate(anchor_box)
+            if isinstance(at_anchor, Enclosure) and _sign(at_anchor.ibu) == 0:
+                return (
+                    search.verify(anchor, anchor_box, at_anchor)
+                    or SearchUnavailable.UNCONFIRMED
+                )
         if search.visit(upper, expand):
             return SearchUnavailable.OUTSIDE_MODEL
     except BudgetExhausted:
@@ -133,7 +136,7 @@ class _Search:
         enclosure: Callable[[Interval], Enclosure | EnclosureFailure | None],
         nominal: Callable[[float], float | Fraction | None],
         target: Interval,
-        anchor: float,
+        anchor: Interval,
         scaled_grams: Interval,
         budget: WorkBudget,
         applicable: Callable[[Interval], bool | EnclosureFailure] | None,
@@ -195,6 +198,14 @@ class _Search:
         else:
             self.unresolved.append(point)
 
+    def plateau(self, box: _Box, exact: Enclosure) -> None:
+        low = min(Decimal(box.high), max(Decimal(box.low), self.anchor.low))
+        high = min(Decimal(box.high), max(Decimal(box.low), self.anchor.high))
+        if low == high:
+            self.point_root(float(low), exact)
+        else:
+            self.unresolved.append(box)
+
     def best_distance(self) -> Fraction | None:
         return min((box.distances(self.anchor)[1] for box in self.roots), default=None)
 
@@ -211,7 +222,7 @@ class _Search:
         if sign in (-1, 1):
             return self.certify_applicability(box)
         if sign == 0:
-            self.point_root(min(box.high, max(box.low, self.anchor)), whole)
+            self.plateau(box, whole)
             return True
         left = self.evaluate(_Box(box.low, box.low))
         right = self.evaluate(_Box(box.high, box.high))
@@ -226,27 +237,40 @@ class _Search:
         monotone = whole.slope.low >= 0 or whole.slope.high <= 0
         if monotone and a == b:
             if a == 0:
-                factor = min(box.high, max(box.low, self.anchor))
-                self.point_root(factor, Enclosure(P(0), P(0)))
+                self.plateau(box, Enclosure(P(0), P(0)))
                 return True
             if a in (-1, 1):
                 return self.certify_applicability(box)
         strict = whole.slope.low > 0 or whole.slope.high < 0
         if monotone and (a == 0 or b == 0):
             factor, exact = (box.low, left) if a == 0 else (box.high, right)
-            if strict or factor == min(box.high, max(box.low, self.anchor)):
-                self.point_root(factor, exact)
-                return True
-            if root := self.verify(factor, box, exact):
-                self.roots[box] = root
-                return True
+            return self.resolve_zero_edge(box, factor, exact, strict=strict)
         if a is not None and b is not None and a * b == -1:
             if strict:
                 return self.bisect(box, mid, a)
-            if ((P(box.high) - P(box.low)) * self.scaled_grams).high <= _LIMIT:
+            if (
+                self.anchor.low == self.anchor.high
+                and ((P(box.high) - P(box.low)) * self.scaled_grams).high <= _LIMIT
+            ):
                 if root := self.verify(mid, box, self.evaluate(_Box(mid, mid))):
                     self.roots[box] = root
                     return True
+        return False
+
+    def resolve_zero_edge(
+        self, box: _Box, factor: float, exact: Enclosure, *, strict: bool
+    ) -> bool:
+        edge = Decimal(factor)
+        fixed = (
+            self.anchor.high <= edge if factor == box.low else self.anchor.low >= edge
+        )
+        if strict or fixed:
+            self.point_root(factor, exact)
+            return True
+        if self.anchor.low == self.anchor.high:
+            if root := self.verify(factor, box, exact):
+                self.roots[box] = root
+                return True
         return False
 
     def bisect(self, box: _Box, mid: float, left_sign: int) -> bool | _Box:
@@ -336,6 +360,25 @@ class _Search:
                     push(_Box(mid, high))
         return False
 
+    def precedes(self, chosen: _Box, other: _Box, *, tie: bool = False) -> bool:
+        # The far distance to chosen is convex. The near distance to other is
+        # affine between its endpoints, so only those breakpoints and the
+        # ends of the anchor range can maximize their difference.
+        anchors = [self.anchor.low, self.anchor.high]
+        for edge in (Decimal(other.low), Decimal(other.high)):
+            if self.anchor.low < edge < self.anchor.high:
+                anchors.append(edge)
+        for anchor in anchors:
+            point = P(anchor)
+            _, far = chosen.distances(point)
+            near, other_far = other.distances(point)
+            if near > far or (
+                tie and near == other_far == far and chosen.high <= other.low
+            ):
+                continue
+            return False
+        return True
+
     def finish(self, expand: bool) -> Root | SearchUnavailable:
         if not self.roots:
             return (
@@ -354,16 +397,11 @@ class _Search:
         chosen = min(
             candidates, key=lambda box: (box.distances(self.anchor)[1], box.low)
         )
-        _, far = chosen.distances(self.anchor)
-        if any(box.distances(self.anchor)[0] <= far for box in self.unresolved):
+        if any(not self.precedes(chosen, box) for box in self.unresolved):
             return SearchUnavailable.UNCONFIRMED
         for other in candidates:
-            if other == chosen:
-                continue
-            near, other_far = other.distances(self.anchor)
-            if near > far or (near == other_far == far and chosen.high <= other.low):
-                continue
-            return SearchUnavailable.UNCONFIRMED
+            if other != chosen and not self.precedes(chosen, other, tie=True):
+                return SearchUnavailable.UNCONFIRMED
         return self.roots[chosen]
 
 
@@ -418,6 +456,7 @@ def find_closest_hop_scale(
     anchor: float,
     upper: float,
     budget: int,
+    anchor_bounds: Interval | None = None,
     expand: bool = False,
     cells_per_minute: int = 32,
     cell_budget: int = 100_000,
@@ -504,6 +543,7 @@ def find_closest_hop_scale(
                 nominal,
                 target=target,
                 anchor=anchor,
+                anchor_bounds=anchor_bounds,
                 upper=upper,
                 scaled_grams=scaled_grams,
                 budget=evaluations,

@@ -6,6 +6,7 @@ from fractions import Fraction
 from math import inf, isfinite, nextafter
 from typing import TYPE_CHECKING
 
+from ._smph_interval import Interval
 from .smph_forecast import (
     BatchForecast,
     ForecastUnavailable,
@@ -233,7 +234,7 @@ class _Dosing:
 
     def localized(self, root: Root) -> Masses | None:
         low, high = map(Fraction, (root.bracket.low, root.bracket.high))
-        representative = self.rounded(Fraction(str(root.factor)))
+        representative = self.rounded(Fraction(root.factor))
         # Within one ordinary rounding cell, differences between rounding
         # increases are affine in k. The same trimmed subset at both
         # endpoints fixes the subset throughout that cell.
@@ -249,6 +250,7 @@ class _Scale:
     anchor: Fraction
     low: Fraction
     high: Fraction
+    bracket: Interval | None = None
 
     @classmethod
     def point(cls, factor: Fraction) -> _Scale:
@@ -256,22 +258,36 @@ class _Scale:
 
     @classmethod
     def from_root(cls, root: Root) -> _Scale:
-        factor = Fraction(str(root.factor))
-        if root.bracket.low == root.bracket.high:
-            return cls.point(factor)
-        return cls(factor, Fraction(root.bracket.low), Fraction(root.bracket.high))
+        factor = Fraction(root.factor)
+        return cls(
+            factor,
+            Fraction(root.bracket.low),
+            Fraction(root.bracket.high),
+            root.bracket,
+        )
 
 
 def _direction(label: _Scale, aged: _Scale) -> AgingDirection | None:
+    def neutral_edge(factor: Fraction, ratio: Fraction) -> Fraction:
+        # Classify the representable boundary itself as neutral.
+        exact = factor * ratio
+        try:
+            rounded = Fraction(float(exact))
+        except OverflowError:
+            return exact
+        return min(exact, rounded) if ratio < 1 else max(exact, rounded)
+
     low = Fraction(995, 1000)
     high = Fraction(1005, 1000)
     if aged is label:
         return AgingDirection.NEUTRAL
-    if aged.low > label.high * high:
+    if aged.low > neutral_edge(label.high, high):
         return AgingDirection.INCREASE
-    if aged.high < label.low * low:
+    if aged.high < neutral_edge(label.low, low):
         return AgingDirection.DECREASE
-    if aged.low >= label.high * low and aged.high <= label.low * high:
+    if aged.low >= neutral_edge(label.high, low) and aged.high <= neutral_edge(
+        label.low, high
+    ):
         return AgingDirection.NEUTRAL
     return None
 
@@ -309,6 +325,7 @@ class _Comparison:
             og=self.context.og,
             target=self.target,
             anchor=float(anchor.anchor),
+            anchor_bounds=anchor.bracket,
             upper=upper,
             budget=self.budget,
             refine_cells_per_minute=self.context.refine_cells_per_minute,
