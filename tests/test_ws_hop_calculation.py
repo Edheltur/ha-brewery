@@ -4,6 +4,7 @@ import asyncio
 from threading import Event
 from unittest.mock import patch
 
+from homeassistant.auth.models import User
 from homeassistant.components import websocket_api
 from homeassistant.components.websocket_api.commands import handle_ping
 from ws_support import WebSocketTestCase, receive
@@ -229,5 +230,28 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
             expired = await self._batch_command("search_hop_calculation", **request)
             self.assertEqual(expired["error"]["code"], "hop_calculation_stale")
             calculate.assert_not_called()
+        current = await self._batch_command("get", batch_id=request["batch_id"])
+        self.assertEqual(current["result"]["revision"], request["expected_revision"])
+
+    async def test_result_is_discarded_after_session_credentials_change(self):
+        request, _ = await self._draft()
+        self.client = self._connect(admin=False)
+        client = self.client
+        changed = Event()
+        loop = asyncio.get_running_loop()
+
+        def renew_session():
+            client.user = User(name="Another brewer", perm_lookup=None, is_active=True)
+            changed.set()
+
+        def worker(draft, search):
+            loop.call_soon_threadsafe(renew_session)
+            if not changed.wait(10):
+                raise AssertionError("Session did not change")
+            return calculate_hop_draft(draft, search)
+
+        with patch.object(websocket, "calculate_hop_draft", worker):
+            response = await self._batch_command("preview_hop_calculation", **request)
+        self.assertEqual(response["error"]["code"], "hop_calculation_stale")
         current = await self._batch_command("get", batch_id=request["batch_id"])
         self.assertEqual(current["result"]["revision"], request["expected_revision"])
