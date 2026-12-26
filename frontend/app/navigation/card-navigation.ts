@@ -12,9 +12,9 @@ import type {
 import type {
   Attempt,
   BatchCreation,
-  BatchTab,
   CreateRequest,
-} from "../../features/planning/batch-creation";
+} from "../../features/planning/creation/batch-creation";
+import type { BatchTab } from "../../features/planning/batch-tabs";
 
 export type ScreenContext = { scroll?: number; tab?: BatchTab };
 

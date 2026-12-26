@@ -1,15 +1,15 @@
 <script setup lang="ts">
 import { computed } from "vue";
-import BreweryForm from "../../shared/forms/brewery-form.vue";
+import BreweryForm from "../../../shared/forms/brewery-form.vue";
 import {
   useHaComponents,
   type HaComponentGroup,
   type HaSelectorConfig,
-} from "../../shared/ha/ha-components";
-import type { FormDefinition } from "../../shared/forms/models.jsonschema";
-import type { BreweryLocalization } from "../../shared/localization/localization";
-import type { HomeAssistant } from "../../websocket/home-assistant";
-import { instrumentPrinciple } from "../../shared/formatting/instrument-display";
+} from "../../../shared/ha/ha-components";
+import type { FormDefinition } from "../../../shared/forms/models.jsonschema";
+import type { BreweryLocalization } from "../../../shared/localization/localization";
+import type { HomeAssistant } from "../../../websocket/home-assistant";
+import { instrumentPrinciple } from "../../../shared/formatting/instrument-display";
 import {
   instrumentPrinciples,
   type InstrumentPrinciple,

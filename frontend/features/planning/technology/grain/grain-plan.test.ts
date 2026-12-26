@@ -1,9 +1,9 @@
 // @vitest-environment happy-dom
 import { expect, it, onTestFinished, vi } from "vitest";
 import { createApp, h, nextTick, reactive, shallowRef } from "vue";
-import type { HomeAssistant } from "../../websocket/home-assistant";
+import type { HomeAssistant } from "../../../../websocket/home-assistant";
 import GrainPlan from "./grain-plan.vue";
-import { provideRecipeScreenUi } from "../../shared/components/recipe-screen-ui";
+import { provideRecipeScreenUi } from "../../../../shared/components/recipe-screen-ui";
 
 it("recalculates the grain plan and preserves the draft through HA loss", async () => {
   const preview = (name: string, value: number, water?: number) => {

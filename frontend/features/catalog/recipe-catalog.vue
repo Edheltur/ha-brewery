@@ -12,8 +12,8 @@ import {
   watchPostEffect,
   nextTick,
 } from "vue";
-import BatchCalendar from "../planning/batch-calendar.vue";
-import { batchDate } from "../planning/batch-calendar";
+import BatchCalendar from "../planning/overview/batch-calendar.vue";
+import { batchDate } from "../planning/overview/batch-calendar";
 import type { Commands } from "../../websocket/models.jsonschema";
 import { createQuantityFormatter } from "../../shared/formatting/quantity-format";
 import { colorSwatch } from "../recipe/recipe-color";

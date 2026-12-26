@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, onScopeDispose, ref, watch } from "vue";
-import { createQuantityFormatter } from "../../shared/formatting/quantity-format";
-import { callBreweryWS, wsErrorCode } from "../../websocket/home-assistant";
-import type { Commands } from "../../websocket/models.jsonschema";
-import HaDestination from "../../shared/ha/ha-destination.vue";
-import { useRecipeScreenUi } from "../../shared/components/recipe-screen-ui";
+import { createQuantityFormatter } from "../../../shared/formatting/quantity-format";
+import { callBreweryWS, wsErrorCode } from "../../../websocket/home-assistant";
+import type { Commands } from "../../../websocket/models.jsonschema";
+import HaDestination from "../../../shared/ha/ha-destination.vue";
+import { useRecipeScreenUi } from "../../../shared/components/recipe-screen-ui";
 
 import type { PreparationOutcome, PreparationSession } from "./preparation-draft";
 
