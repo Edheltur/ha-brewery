@@ -332,3 +332,82 @@ class PreBoilContextTest(TestCase):
         legacy.update(legacy.pop("hydrometer"), metric="density")
         context = self.context(_volume(stage="boil"), legacy)
         self.assert_extract(context, 31)
+
+    def test_end_reading_does_not_cut_off_later_water_before_cooling(self):
+        plan = replace(_PLAN, evaporation_l=4)
+        readings = (
+            _volume(),
+            _sample(),
+            _volume(75, 35, "end", "boil", "end"),
+            _water(76),
+            journal_entry(77, "boil", "transition", id="cool", to="cooling"),
+            {**_water(78), "id": "after-cooling"},
+        )
+        # This dose is 2 physical liters at 80 °C, before normalization.
+        readings[3]["volume"]["volume"]["value"] = 2
+        context = self.context(*readings, plan=plan)
+        self.assertEqual(context.volume_id, "volume")
+        self.assertAlmostEqual(context.post_boil_volume.value, 28.947, places=3)
+        self.assert_extract(context, 31)
+
+    def test_confirming_planned_lactose_does_not_infer_evaporation(self):
+        index = self.add_lactose(_lactose())
+        plan = replace(
+            _PLAN,
+            planned_extract_volume_l={index: 1},
+            actual_extract_volume_l={"lactose": 1},
+        )
+        readings = (_volume(), _sample())
+        before = self.context(*readings, plan=plan)
+        confirmed = (*readings, _addition(index, grams=1000))
+        after = self.context(*confirmed, plan=plan)
+        self.assertEqual(before, after)
+        self.assertIsNone(after.evaporation_l)
+        self.assertEqual(after.post_boil_volume.source, "plan")
+        self.assertEqual(after.post_boil_volume.issue, ContextIssue.MISSING_PLAN)
+        self.assertEqual(after.post_boil_volume.value, 25)
+        resolved = self.context(*confirmed, plan=replace(plan, evaporation_l=5))
+        self.assertAlmostEqual(resolved.post_boil_volume.value, 27)
+        self.assert_extract(resolved, 31, 0.8)
+
+    def test_gravity_only_allows_the_confirmed_planned_mash_composition(self):
+        lactose = _lactose()
+        lactose["timing"] = {"use": "add_to_mash", "time": quantity(10, "min")}
+        index = self.add_lactose(lactose)
+        charge = _addition(index, 69, grams=1000, stage="mashing")
+        context = self.context(charge, _sample())
+        self.assertEqual(
+            context.post_boil_density.issue, ContextIssue.PLAN_PRE_BOIL_VOLUME
+        )
+        self.assert_extract(context, 29)
+        for dose in (0, 500):
+            with self.subTest(dose=dose):
+                changed = _addition(index, 69, grams=dose, stage="mashing")
+                context = self.context(changed, _sample())
+                self.assertEqual(
+                    context.post_boil_density.issue, ContextIssue.DIFFERENT_COMPOSITION
+                )
+                self.assertIsNone(context.post_boil_density.value)
+        context = self.context(charge, _water(70), _sample())
+        self.assertEqual(
+            context.post_boil_density.issue, ContextIssue.DIFFERENT_COMPOSITION
+        )
+
+    def test_ph_before_resumed_sparging_is_stale_until_another_sample(self):
+        ph = {**_ph(69, "lautering"), "checkpoint": "start"}
+        sparge = journal_entry(
+            70,
+            "lautering",
+            "sparge_water_added",
+            id="sparge",
+            volume=tempered_volume_at(2, 80),
+        )
+        readings = (ph, sparge, _volume(71), _sample(72))
+        stale = self.context(*readings)
+        self.assertEqual(stale.post_boil_ph.value, 5.25)
+        self.assertEqual(stale.post_boil_ph.issue, ContextIssue.DIFFERENT_COMPOSITION)
+        fresh = self.context(*readings, _ph(73, ident="fresh"))
+        self.assertEqual(fresh.ph_id, "fresh")
+        self.assertAlmostEqual(fresh.post_boil_ph.value, 5.4)
+        self.assertEqual(stale.post_boil_density, fresh.post_boil_density)
+        self.assert_extract(fresh, 31)

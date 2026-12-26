@@ -13,6 +13,7 @@ from ..density import (
     density_profiles,
     extract_from_sg,
 )
+from ..quantities import Mass, is_mass
 from ..tempered_volumes import REFERENCE_TEMPERATURE_C, TemperedVolume
 from .addition_timing import boil_times, build_action_time_plan, duration_seconds
 from .brew_report import extract_phase
@@ -158,7 +159,7 @@ def _sum(values: Sequence[float | None]) -> float | None:
 class _Controls:
     volume: tuple[int, Measurement1] | None
     density: tuple[int, str, NormalizedDensity | DensityUnavailable] | None
-    ph: tuple[str, float] | None
+    ph: tuple[int, str, float] | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -169,6 +170,11 @@ class _Change:
     # Sparging can deliver extract as well as water. Its water dose is not
     # the volume of wort collected from the grain bed.
     runoff: bool = False
+    matches_mash_plan: bool = False
+
+    @property
+    def changes_wort(self) -> bool:
+        return (self.volume_l, self.extract_kg) != (0, 0)
 
 
 def _confirmed_extract(
@@ -176,25 +182,35 @@ def _confirmed_extract(
     entry: IngredientAdded4,
     brew: StartedBrew,
     plan: KettlePlan,
-) -> _Change:
-    if entry["amount"]["value"] == 0:
-        return _Change(position, 0.0, 0.0)
+) -> _Change | None:
     ingredients = brew["recipe"]["beerjson"]["ingredients"]["fermentable_additions"]
     index = entry["recipe_addition_index"]
-    volume_l = _nonnegative((plan.actual_extract_volume_l or {}).get(entry["id"]))
-    mass = (
-        extract_potential_kg({**ingredients[index], "amount": entry["amount"]})
-        if 0 <= index < len(ingredients) and ingredients[index]["type"] != "grain"
-        else None
+    if not 0 <= index < len(ingredients) or ingredients[index]["type"] == "grain":
+        return _Change(position, None, None)
+    ingredient = ingredients[index]
+    amount = entry["amount"]
+    planned = ingredient["amount"]
+    matches_mash_plan = (
+        entry["stage"] == "mashing"
+        and extract_phase(ingredient.get("timing", {})) == "mashing"
+        and is_mass(planned)
+        and Mass(planned).magnitude_in("kg") == Mass(amount).magnitude_in("kg")
     )
-    return _Change(position, volume_l, mass)
+    if amount["value"] == 0:
+        return (
+            _Change(position, 0.0, 0.0)
+            if entry["stage"] == "mashing" and planned["value"] != 0
+            else None
+        )
+    volume_l = _nonnegative((plan.actual_extract_volume_l or {}).get(entry["id"]))
+    mass = extract_potential_kg({**ingredient, "amount": amount})
+    change = _Change(position, volume_l, mass, matches_mash_plan=matches_mash_plan)
+    return change if change.changes_wort else None
 
 
 def _kettle_entries(brew: StartedBrew) -> Iterable[Entry]:
     for _, _, entry in journal_order(brew):
-        if entry["stage"] == "boil" and (
-            entry.get("checkpoint") == "end" or entry["type"] == "transition"
-        ):
+        if entry["stage"] == "boil" and entry["type"] == "transition":
             break
         yield entry
 
@@ -217,9 +233,9 @@ def _controls(brew: StartedBrew, ordered: Sequence[Entry]) -> _Controls:
                 density = (position, entry["id"], reading)
         if control or (pre_boil_stage and stage == "pre_boil" and checkpoint != "end"):
             if entry["type"] == "sample" and "ph" in entry:
-                ph = (entry["id"], entry["ph"]["value"]["value"])
+                ph = (position, entry["id"], entry["ph"]["value"]["value"])
             if entry["type"] == "measurement" and entry["metric"] == "ph":
-                ph = (entry["id"], entry["value"]["value"])
+                ph = (position, entry["id"], entry["value"]["value"])
     return _Controls(volume, density, ph)
 
 
@@ -236,7 +252,9 @@ def _actual_changes(
         ):
             confirmed.add(entry["recipe_addition_index"])
             if stage in {"mashing", "lautering", "pre_boil", "boil"}:
-                actual.append(_confirmed_extract(position, entry, brew, plan))
+                change = _confirmed_extract(position, entry, brew, plan)
+                if change is not None:
+                    actual.append(change)
             elif stage not in {"cooling", "transfer"} and entry["amount"]["value"] != 0:
                 actual.append(_Change(position, None, None))
         if entry["type"] == "top_up_water_added" and stage in {
@@ -244,7 +262,9 @@ def _actual_changes(
             "pre_boil",
             "boil",
         }:
-            actual.append(_Change(position, _liters(entry["volume"]), 0.0))
+            water = _liters(entry["volume"])
+            if water != 0:
+                actual.append(_Change(position, water, 0.0))
         if entry["type"] == "sparge_water_added" and stage == "lautering":
             if _liters(entry["volume"]) != 0:
                 actual.append(_Change(position, None, None, runoff=True))
@@ -252,9 +272,7 @@ def _actual_changes(
             pair = transfer_pair(entry)
             if pair is None or _liters(pair) != 0:
                 actual.append(_Change(position, None, None))
-    return [
-        change for change in actual if (change.volume_l, change.extract_kg) != (0, 0)
-    ], confirmed
+    return actual, confirmed
 
 
 def _planned_changes(
@@ -294,16 +312,30 @@ def _plan_value(value: float | None, issue: Issue) -> Estimate:
     return Estimate(value, "plan" if value is not None else None, issue)
 
 
-def _evaporation(plan: KettlePlan, pending: Sequence[_Change]) -> float | None:
+def _evaporation(
+    brew: StartedBrew, plan: KettlePlan, pending: Sequence[_Change]
+) -> float | None:
     planned = _positive(plan.post_boil_l)
-    loss = _nonnegative(plan.evaporation_l)
-    if plan.evaporation_l is None and not any(
-        change.volume_l != 0 for change in pending
+    if plan.evaporation_l is not None:
+        return _nonnegative(plan.evaporation_l)
+    if any(change.volume_l != 0 for change in pending):
+        return None
+    # The baseline describes the authored recipe, even after a dose is confirmed.
+    ingredients = brew["recipe"]["beerjson"]["ingredients"]["fermentable_additions"]
+    planned_volumes = plan.planned_extract_volume_l or {}
+    if any(
+        ingredient["type"] != "grain"
+        and ingredient["amount"]["value"] != 0
+        and extract_phase(ingredient.get("timing", {}))
+        not in {"mashing", "cooling", "outside"}
+        and planned_volumes.get(index) != 0
+        for index, ingredient in enumerate(ingredients)
     ):
-        pre = _positive(plan.pre_boil_l)
-        if pre is not None and planned is not None:
-            loss = _nonnegative(pre - planned)
-    return loss
+        return None
+    pre = _positive(plan.pre_boil_l)
+    return (
+        _nonnegative(pre - planned) if pre is not None and planned is not None else None
+    )
 
 
 def _end_volume(
@@ -339,7 +371,10 @@ def _plan_comparable(
     first_control = min(position, controls.volume[0]) if controls.volume else position
     return not any(
         change.position <= position
-        and (change.position > first_control or not change.runoff)
+        and (
+            change.position > first_control
+            or not (change.runoff or change.matches_mash_plan)
+        )
         for change in actual
     )
 
@@ -366,7 +401,9 @@ def _end_density(
     issue = None
     if volume_l is not None and controls.volume is not None:
         low, high = sorted((position, controls.volume[0]))
-        if any(low < change.position <= high for change in actual):
+        if any(
+            low < change.position <= high and change.changes_wort for change in actual
+        ):
             return Estimate(None, None, ContextIssue.DIFFERENT_COMPOSITION)
     else:
         if not _plan_comparable(plan, controls, actual):
@@ -396,14 +433,19 @@ def _end_density(
     return Estimate(value, "balance", issue or end_volume.issue)
 
 
-def _end_ph(ph: tuple[str, float] | None, minutes: float | None) -> Estimate:
+def _end_ph(
+    ph: tuple[int, str, float] | None, minutes: float | None, actual: Sequence[_Change]
+) -> Estimate:
     if ph is None:
         return Estimate(5.25, "default", ContextIssue.NO_CONTROL)
-    if not 0 <= ph[1] <= 14:
+    position, _, value_at_sample = ph
+    if any(change.runoff and change.position > position for change in actual):
+        return Estimate(5.25, "default", ContextIssue.DIFFERENT_COMPOSITION)
+    if not 0 <= value_at_sample <= 14:
         return Estimate(5.25, "default", ContextIssue.INVALID_PH)
     if minutes is None:
         return Estimate(None, None, ContextIssue.MISSING_PLAN)
-    value = ph[1] - 0.10 * minutes / 60
+    value = value_at_sample - 0.10 * minutes / 60
     if not 0 <= value <= 14:
         return Estimate(None, None, ContextIssue.OUTSIDE_BALANCE)
     return Estimate(value, "sample")
@@ -456,7 +498,7 @@ def build_pre_boil_context(brew: StartedBrew, plan: KettlePlan) -> PreBoilContex
         ]
         base_l = _positive(plan.pre_boil_l)
         volume_issue = ContextIssue.PLAN_PRE_BOIL_VOLUME
-    evaporation = _evaporation(plan, pending)
+    evaporation = _evaporation(brew, plan, pending)
     end_volume = _end_volume(
         plan, base_l, after_volume, pending, volume_issue, evaporation
     )
@@ -466,14 +508,14 @@ def build_pre_boil_context(brew: StartedBrew, plan: KettlePlan) -> PreBoilContex
     return PreBoilContext(
         volume_id=controls.volume[1]["id"] if controls.volume else None,
         density_id=controls.density[1] if controls.density else None,
-        ph_id=controls.ph[0] if controls.ph else None,
+        ph_id=controls.ph[1] if controls.ph else None,
         pre_boil_volume_l=volume_l,
         pre_boil_sg=sg,
         volume_issue=volume_input_issue,
         density_issue=density_issue,
         post_boil_volume=end_volume,
         post_boil_density=end_density,
-        post_boil_ph=_end_ph(controls.ph, minutes),
+        post_boil_ph=_end_ph(controls.ph, minutes, actual),
         boil_minutes=minutes,
         evaporation_l=evaporation,
         boiling_c=plan.boiling_c
