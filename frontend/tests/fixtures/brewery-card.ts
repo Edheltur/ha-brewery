@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, beforeEach, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, onTestFinished, vi } from "vitest";
 import "../../brewery-card";
 import type { HomeAssistant } from "../../websocket/home-assistant";
 import { registerStubHaTabs } from "./ha-tabs";
@@ -30,8 +30,11 @@ export class ExpansionPanel extends HTMLElement {
 
 let renderNativeTransitionButton = false;
 
-export function setNativeTransitionButton(enabled: boolean) {
-  renderNativeTransitionButton = enabled;
+export function useNativeTransitionButton() {
+  renderNativeTransitionButton = true;
+  onTestFinished(() => {
+    renderNativeTransitionButton = false;
+  });
 }
 
 export class HaButton extends HTMLElement {
