@@ -1324,6 +1324,7 @@ it("reports pinned label AA and the original target independently of hop contrib
   } as const;
   const projection = {
     accepted: { baseline_ibu: 25.3, model_version: "smph-1", input_basis: "a".repeat(64) },
+    at_start: { baseline_ibu: 26.1, model_version: "smph-1", input_basis: "c".repeat(64) },
     actual: {
       basis_version: 1,
       input_basis: "b".repeat(64),
@@ -1388,6 +1389,7 @@ it("reports pinned label AA and the original target independently of hop contrib
     element.nextElementSibling?.textContent?.trim(),
   ]);
   expect(values).toContainEqual(["Original SMPH target", expect.stringContaining("25.4")]);
+  expect(values).toContainEqual(["Start plan · day 42", expect.stringMatching(/26\.1.*smph-1/)]);
   expect(values.some(([, value]) => value?.startsWith("24 "))).toBe(true);
   expect(section.querySelector("dd")?.textContent).toContain("25.3");
   expect(section.querySelector(".portion")?.textContent).not.toContain("Remaining AA");
