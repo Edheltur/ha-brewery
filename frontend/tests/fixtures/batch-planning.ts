@@ -91,6 +91,7 @@ export function planningReviewFixture(
     legacySalts: false,
     externallyStarted: false,
     canStart: false,
+    hopPlanOutdated: false,
     readFails: false,
     readGate: undefined as Promise<void> | undefined,
     savedMash: 23 as number | undefined,
@@ -172,6 +173,7 @@ export function planningReviewFixture(
           recipe_revision: state.revision,
           revision: state.batchRevision,
           edit_form: editForm,
+          hop_plan_outdated: state.hopPlanOutdated,
           start_form: state.canStart ? { schema: [], data: {} } : undefined,
           original_water_volumes: state.basis,
         };

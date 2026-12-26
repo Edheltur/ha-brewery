@@ -36,6 +36,7 @@ from ..domain.efsm.transfer import TransferHandler, transfers
 from ..domain.quantities import temperature_c
 from ..domain.storage.sqlite import RevisionConflictError, StoredDocument
 from .catalog_projection import batch_summary
+from .hop_projection import project_brew, project_started_batch
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping
@@ -193,7 +194,7 @@ class BrewJournal:
         executor = ProcessExecutor(brew["process"], self._handlers)
         return executor.inspect_commands(
             state,
-            batch,
+            project_started_batch(batch, brew),
             observed_at=observed_at,
             facts=build_brew_context(batch),
             confirmed=confirmed_operations(brew, state.stage),
@@ -216,7 +217,11 @@ class BrewJournal:
                 parameters = None if name in confirmed else {}
             else:
                 parameters = historical_parameters(
-                    action, state, batch, self._handlers[kind], occurred_at=occurred_at
+                    action,
+                    state,
+                    project_started_batch(batch, brew),
+                    self._handlers[kind],
+                    occurred_at=occurred_at,
                 )
             if parameters is not None:
                 commands.append(AvailableAction(name, kind, parameters))
@@ -263,7 +268,7 @@ class BrewJournal:
             executor = ProcessExecutor(brew["process"], self._handlers)
             execution = executor.execute(
                 state,
-                deepcopy(batch),
+                deepcopy(project_started_batch(batch, brew)),
                 name,
                 payload,
                 occurred_at=occurred_at,
@@ -341,7 +346,7 @@ class BrewJournal:
                 previous,
                 changes,
                 occurred_at=occurred_at,
-                planned_dose=recipe_dose(brew, previous),
+                planned_dose=recipe_dose(project_brew(batch, brew), previous),
             )
             if previous.get("automatic") and temperature_c(
                 cast("TemperatureType", entry["value"])
@@ -440,7 +445,7 @@ class BrewJournal:
         fields = historical_action_fields(
             action,
             state,
-            deepcopy(batch),
+            deepcopy(project_started_batch(batch, brew)),
             payload,
             self._handlers[action["type"]],
             occurred_at=occurred_at.astimezone(UTC),
@@ -503,7 +508,7 @@ class BrewJournal:
                     if fact["stage"] in visited and fact["id"] != entry["id"]
                 ],
             }
-            past_batch: Batch = {**batch, "brew": past_brew}
+            past_batch: Batch = {**batch, "brew": project_brew(batch, past_brew)}
             executor.require_stage_exit(
                 state,
                 past_batch,

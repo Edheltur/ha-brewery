@@ -35,7 +35,11 @@ class HopPackageWebSocketTest(WebSocketTestCase):
             **_FACTS,
             "declared_aa_pct": 0,
             "form": {"kind": "unsupported", "label": "CO₂ extract", "source": "label"},
-            "growing_origin": {"place": "Germany", "source": "reported"},
+            "growing_origin": {
+                "place": "Germany",
+                "source": "reported",
+                "hemisphere": "north",
+            },
             "harvest_year": {"value": 2027, "source": "label"},
             "industrial_packed": {
                 "precision": "day",
@@ -129,6 +133,14 @@ class HopPackageWebSocketTest(WebSocketTestCase):
                 }
             },
             {"form": {"kind": "unsupported", "source": "label"}},
+            {"growing_origin": {"place": "Yakima", "hemisphere": "north"}},
+            {
+                "growing_origin": {
+                    "place": "Yakima",
+                    "source": "reported",
+                    "hemisphere": "unknown",
+                }
+            },
             {"retail_storage": {"temperature_c": -18}},
             {"retail_storage": {"packaging": "nitrogen"}},
             {"remaining_aa_pct": 7},

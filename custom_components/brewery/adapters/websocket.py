@@ -47,6 +47,8 @@ from ..documents.hop_packages import (
     HopPackageNotFoundError,
     HopPackages,
 )
+from ..documents.hop_plan import HopPlanOutdatedError
+from ..documents.hop_projection import effective_plan
 from ..documents.recipe_catalog import (
     RecipeCatalog,
     RecipeInUseError,
@@ -610,6 +612,9 @@ def _export_command(
         exported = export_batch(
             batch,
             effective,
+            planned_hops=effective_plan(batch, original)
+            if original is not None
+            else None,
             profiles=profiles,
             observed_at=datetime.now(UTC),
             loader=loader,
@@ -676,6 +681,10 @@ _PLANNING_ERRORS: dict[type[Exception], tuple[str, str]] = {
     WaterPlanRequiredError: (
         "water_plan_required",
         "Accept a water plan before starting",
+    ),
+    HopPlanOutdatedError: (
+        "hop_plan_outdated",
+        "Confirm the current hop plan or explicitly use recipe additions",
     ),
     WaterPlanOutdatedError: (
         "water_plan_outdated",
@@ -1184,6 +1193,7 @@ def _command_schemas() -> dict[str, VolDictType]:
             hop_package["$defs"]["HopPackageId"], "Expected a hop package UUID"
         ),
         ("$ref", "hop-package.json#/$defs/HopPackageFacts"): dict,
+        ("$ref", "brew.json#/$defs/ActualHop"): dict,
         ("$ref", "hop-package.json#/$defs/HopPackageSelection"): probatio.Any(
             dict, None
         ),

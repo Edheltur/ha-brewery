@@ -201,6 +201,7 @@
         "can_delete": {"type": "boolean"},
         "yeast_name": {"type": "string"},
         "volume_at_20_c_l": {"type": "number"},
+        "actual_hop_name": {"type": "string"},
         "ingredient": {"oneOf": [{"type": "object", "additionalProperties": true}, {"type": "null"}]},
         "boil_seconds": {"type": "number"},
         "density": {"$ref": "#/$defs/BrewDensityProjection"}
@@ -778,6 +779,22 @@
         "ph": {"type": "array", "items": {"$ref": "#/$defs/BrewReportPhPoint"}},
         "density": {"type": "array", "items": {"$ref": "#/$defs/BrewReportDensityPoint"}},
         "additions": {"type": "array", "items": {"$ref": "brew.json#/$defs/ingredient_added"}},
+        "planned_hops": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "index": {"type": "integer", "minimum": 0},
+              "name": {"type": "string"},
+              "amount": {"oneOf": [
+                {"$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/MassType"},
+                {"$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/VolumeType"}
+              ]}
+            },
+            "required": ["index", "name", "amount"],
+            "additionalProperties": false
+          }
+        },
         "boil_conditions": {"type": "array", "items": {"$ref": "brew.json#/$defs/boil_conditions"}},
         "wcf": {"type": "array", "items": {"$ref": "#/$defs/BrewReportProfileWcf"}}
       },
@@ -971,7 +988,8 @@
                 "expected_revision": {"type": "integer"},
                 "entry_id": {"type": "string"},
                 "occurred_at": {"type": "string"},
-                "values": {"$ref": "forms.json#/$defs/FormValues"}
+                "values": {"$ref": "forms.json#/$defs/FormValues"},
+                "actual_hop": {"$ref": "brew.json#/$defs/ActualHop"}
               },
               "required": ["batch_id", "expected_revision", "entry_id", "values"],
               "additionalProperties": false
@@ -1655,7 +1673,8 @@
                 "batch_id": { "type": "string" },
                 "expected_revision": { "type": "integer" },
                 "expected_recipe_revision": { "type": "integer" },
-                "instruments": { "$ref": "#/$defs/SelectedInstruments" }
+                "instruments": { "$ref": "#/$defs/SelectedInstruments" },
+                "use_recipe_hops": {"type": "boolean"}
               },
               "required": ["batch_id", "expected_revision", "expected_recipe_revision"],
               "additionalProperties": false
@@ -2194,6 +2213,8 @@
         "scaling_outdated": { "type": "boolean" },
         "water_targets": { "$ref": "#/$defs/WaterTargetValues" },
         "effective_recipe": { "$ref": "recipe.json" },
+        "unknown_hop_aa_indices": {"type": "array", "items": {"type": "integer", "minimum": 0}},
+        "hop_plan_outdated": {"type": "boolean"},
         "grain_snapshot": {"$ref": "#/$defs/GrainPreview"},
         "author_mash_ph": {"$ref": "#/$defs/AuthorMashPh"},
         "water_plan_status": {

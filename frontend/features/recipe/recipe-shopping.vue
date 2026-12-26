@@ -19,6 +19,7 @@ import { useRecipeScreenUi } from "../../shared/components/recipe-screen-ui";
 const props = defineProps<{
   recipe: RecipeResult["recipe"]["beerjson"];
   sourceId: string;
+  unknownHopAaIndices?: number[];
   draft?: ShoppingDraft;
   disabled?: boolean;
   stale?: boolean;
@@ -64,11 +65,14 @@ function initialRows() {
     }
   >();
   for (const [kind, items] of groups) {
-    for (const ingredient of items ?? []) {
+    for (const [index, ingredient] of (items ?? []).entries()) {
       const { name, amount } = ingredient;
       if (!amount || !Number.isFinite(amount.value) || amount.value <= 0) continue;
 
-      const alphaAcid = "alpha_acid" in ingredient ? ingredient.alpha_acid?.value : undefined;
+      const alphaAcid =
+        "alpha_acid" in ingredient && !props.unknownHopAaIndices?.includes(index)
+          ? ingredient.alpha_acid?.value
+          : undefined;
       const family = unitFamilies.findIndex((units) => Object.hasOwn(units, amount.unit));
       const type = "type" in ingredient ? ingredient.type : undefined;
       const grainGroup = "grain_group" in ingredient ? ingredient.grain_group : undefined;
@@ -108,7 +112,14 @@ function initialRows() {
 
 const source = computed(() => {
   const purchases = initialRows();
-  return { purchases, key: JSON.stringify([props.sourceId, props.recipe.ingredients]) };
+  return {
+    purchases,
+    key: JSON.stringify([
+      props.sourceId,
+      props.recipe.ingredients,
+      props.unknownHopAaIndices ?? [],
+    ]),
+  };
 });
 watch(
   source,

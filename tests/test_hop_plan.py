@@ -4,14 +4,23 @@ import unittest
 from contextlib import closing
 from copy import deepcopy
 from dataclasses import asdict, replace
+from datetime import timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
+from brew_fixtures import BREW_START, completed_brew_batch, journal_entry
+
+from custom_components.brewery.adapters.brew_report import report_result
+from custom_components.brewery.adapters.brew_state import project
+from custom_components.brewery.adapters.websocket import _export_command
 from custom_components.brewery.documents.batch_planning import (
     BatchPlanning,
     BatchStartedError,
 )
+from custom_components.brewery.documents.brew_journal import BrewJournal
+from custom_components.brewery.documents.catalog_projection import batch_summary
 from custom_components.brewery.documents.hop_catalog import (
     hop_candidates,
     hop_card_details,
@@ -154,6 +163,7 @@ class HopPlanTest(unittest.TestCase):
             expected_recipe_revision=self.recipe.revision,
         )
         self.assertEqual(started.payload["brew"]["recipe"], self.recipe.payload)
+        self.assertEqual(started.payload["hop_plan_at_start"], "plan")
         self.assertEqual(started.payload["hop_plan"], plan)
         with self.assertRaises(RevisionConflictError):
             self.planning.accept_hop_plan(draft)
@@ -464,6 +474,300 @@ class HopPlanTest(unittest.TestCase):
                 self.assertEqual(snapshot["passport"], package.payload)
                 self.assertEqual(snapshot["unavailable_reason"], reason)
                 self.assertNotIn("aging", snapshot)
+
+    def _export_hops(self):
+        result = _export_command(
+            self.store, {"type": "brewery/batches/export", "batch_id": self.batch_id}
+        )
+        return json.loads(result["document"])["beerjson"]["recipes"][0]
+
+    def _prepare_export_plan(self, variety, origin=None):
+        dry = _hop("Dry", 13, "g", "add_to_fermentation", 0)
+        source = _hop("Saaz", 20, "g", "add_to_boil", 60)
+        source.update(
+            alpha_acid={"unit": "%", "value": 6},
+            form="leaf",
+            year="2024",
+            product_id="lot-A",
+            origin="Old place",
+            producer="Old supplier",
+            beta_acid={"unit": "%", "value": 3},
+        )
+        self.beer["ingredients"]["hop_additions"] = [dry, source]
+        self.beer["ibu_estimate"] = {
+            "method": "Tinseth",
+            "value": {"unit": "IBUs", "value": 27},
+        }
+        self.reimport()
+        facts = {
+            "name": variety,
+            "declared_aa_pct": 9,
+            "observed_on": "2026-06-30",
+            "form": {"kind": "pellet", "source": "label"},
+            "harvest_year": {"value": 2026, "source": "label"},
+        }
+        if origin is not None:
+            facts["growing_origin"] = {"place": origin, "source": "label"}
+        pkg = self.packages.create(facts)
+        self.additions = [
+            {
+                "recipe_addition_index": 0,
+                "grams": 13,
+                "variety": "Dry",
+                "in_correction_group": False,
+            },
+            {
+                "recipe_addition_index": 1,
+                "grams": 30,
+                "variety": variety,
+                "package_id": pkg.payload["id"],
+                "in_correction_group": True,
+            },
+        ]
+        self.batch = self.save_manual()
+        return dry, source
+
+    def _replace_brew(self, started, journal):
+        fixture = completed_brew_batch()["brew"]
+        updated = deepcopy(started.payload)
+        fixture["recipe"] = updated["brew"]["recipe"]
+        updated["brew"] = {**fixture, "journal": journal}
+        validated = self.loader.batch_payload(updated)
+        with self.store.transaction():
+            return self.store.replace(
+                "batch",
+                self.batch_id,
+                validated,
+                expected_revision=started.revision,
+                summary=batch_summary(validated),
+            )
+
+    def test_hop_export_round_trip_and_unknown_actual_identity(self):
+        dry, original = self._prepare_export_plan("B", "Yakima")
+        planned = self._export_hops()
+        self.assertEqual(planned["ingredients"]["hop_additions"][0], dry)
+        selected = planned["ingredients"]["hop_additions"][1]
+        self.assertEqual(
+            selected,
+            {
+                "name": "B",
+                "alpha_acid": {"unit": "%", "value": 9},
+                "amount": {"unit": "g", "value": 30},
+                "timing": original["timing"],
+                "form": "pellet",
+                "year": "2026",
+                "origin": "Yakima",
+            },
+        )
+        self.assertEqual(planned["ibu_estimate"], self.beer["ibu_estimate"])
+        started = self.planning.start(
+            self.batch_id,
+            expected_revision=self.batch.revision,
+            expected_recipe_revision=self.recipe.revision,
+        )
+        self.assertEqual(
+            self._export_hops()["ingredients"]["hop_additions"][1], selected
+        )
+        entries = completed_brew_batch()["brew"]["journal"]
+        actual = journal_entry(
+            90,
+            "boil",
+            "ingredient_added",
+            id="hop-actual",
+            ingredient_kind="hop",
+            recipe_addition_index=1,
+            amount={"unit": "g", "value": 35},
+            actual_hop={"variety": "B"},
+        )
+        self._replace_brew(started, [*entries, actual])
+        completed = self._export_hops()
+        self.assertEqual(completed["ingredients"]["hop_additions"], [dry, original])
+        self.assertIn("B (hop #2), 35 g: AA unknown", completed["notes"])
+        self.assertEqual(self._export_hops(), completed)
+        created = _export_command(
+            self.store,
+            {
+                "type": "brewery/batches/create_recipe",
+                "batch_id": self.batch_id,
+                "name": "Fact",
+            },
+        )["recipe"]["beerjson"]
+        self.assertEqual(created["ingredients"]["hop_additions"], [dry, original])
+        self.assertEqual(created["notes"], completed["notes"])
+        self.assertEqual(
+            self.catalog.read(self.recipe.payload["id"]).payload["beerjson"][
+                "ingredients"
+            ]["hop_additions"],
+            [dry, original],
+        )
+
+    def test_effective_dose_reaches_program_journal_report_and_cancelled_export(self):
+        _, original = self._prepare_export_plan("B")
+        started = self.planning.start(
+            self.batch_id,
+            expected_revision=self.batch.revision,
+            expected_recipe_revision=self.recipe.revision,
+        )
+        entries = completed_brew_batch()["brew"]["journal"]
+        cutoff = BREW_START + timedelta(minutes=90)
+        revision = self._replace_brew(
+            started,
+            [entry for entry in entries if entry["occurred_at"] < cutoff.isoformat()],
+        )
+        journal = BrewJournal(self.store, self.loader, {})
+        current = journal.read(self.batch_id)
+        state = project(journal, current, cutoff, ZoneInfo("UTC"))
+        row = next(item for item in state["additions"] if item["index"] == 1)
+        self.assertEqual(row["name"], "B")
+        recorded = journal.execute(
+            self.batch_id,
+            "add_hop",
+            {"recipe_addition_index": 1},
+            expected_revision=revision,
+            occurred_at=cutoff,
+        )
+        addition = recorded.payload["brew"]["journal"][-1]
+        self.assertEqual(addition["recipe_addition_index"], 1)
+        self.assertEqual(addition["amount"], {"unit": "g", "value": 30})
+        self.assertEqual(
+            recorded.payload["brew"]["recipe"], started.payload["brew"]["recipe"]
+        )
+        later = cutoff + timedelta(minutes=1)
+        corrected = journal.correct_entry(
+            self.batch_id,
+            addition["id"],
+            {"amount": {"unit": "g", "value": 35}},
+            expected_revision=recorded.revision,
+            observed_at=later,
+        )
+        report = report_result(corrected, later)
+        self.assertEqual(
+            report["planned_hops"][1],
+            {"index": 1, "name": "B", "amount": {"unit": "g", "value": 30}},
+        )
+        state = project(journal, corrected, later, ZoneInfo("UTC"))
+        fact = next(
+            row
+            for stage in state["journal"]
+            for row in stage["entries"]
+            if row["entry"]["id"] == addition["id"]
+        )
+        self.assertEqual(fact["ingredient"]["name"], "B")
+        self.assertEqual(fact["entry"]["amount"], {"unit": "g", "value": 35})
+        journal.execute(
+            self.batch_id,
+            "cancel_brew",
+            {},
+            expected_revision=corrected.revision,
+            occurred_at=later,
+        )
+        cancelled = self._export_hops()["ingredients"]["hop_additions"][1]
+        self.assertEqual(cancelled["name"], "B")
+        self.assertEqual(cancelled["amount"], {"unit": "g", "value": 30})
+        self.assertEqual(cancelled["timing"], original["timing"])
+
+    def test_same_sort_package_and_unknown_actual_aa(self):
+        _, original = self._prepare_export_plan("Saaz")
+        planned = self._export_hops()["ingredients"]["hop_additions"][1]
+        self.assertEqual(
+            (planned["name"], planned["form"], planned["year"]),
+            ("Saaz", "pellet", "2026"),
+        )
+        self.assertFalse(
+            {"origin", "product_id", "producer", "beta_acid"} & planned.keys()
+        )
+        started = self.planning.start(
+            self.batch_id,
+            expected_revision=self.batch.revision,
+            expected_recipe_revision=self.recipe.revision,
+        )
+        entries = completed_brew_batch()["brew"]["journal"]
+        self._replace_brew(
+            started,
+            [
+                *entries,
+                journal_entry(
+                    90,
+                    "boil",
+                    "ingredient_added",
+                    id="hop-actual",
+                    ingredient_kind="hop",
+                    recipe_addition_index=1,
+                    amount={"unit": "g", "value": 35},
+                    actual_hop={"variety": "Saaz"},
+                ),
+            ],
+        )
+        completed = self._export_hops()
+        hop = completed["ingredients"]["hop_additions"][1]
+        self.assertEqual(hop["alpha_acid"], original["alpha_acid"])
+        self.assertEqual(hop["amount"], {"unit": "g", "value": 35})
+        self.assertEqual(hop["timing"]["time"], {"unit": "sec", "value": 42 * 60})
+        self.assertIn("package AA unknown; recipe AA retained", completed["notes"])
+
+    def test_cultivation_hemisphere_is_explicit_and_pinned(self):
+        moved = self.planning.reschedule(
+            self.batch_id,
+            "2026-12-16T10:00:00+05:00",
+            expected_revision=self.batch.revision,
+        )
+        self.batch = moved
+        facts = {
+            "name": "Cascade",
+            "observed_on": "2026-12-16",
+            "purchased": {**_DAY, "value": "2026-12-16"},
+            "retail_repacked": {**_DAY, "value": "2026-10-20"},
+            "growing_origin": {"place": "Yakima", "source": "reported"},
+        }
+        for hemisphere, days in ((None, 172), ("south", 172), ("north", 353)):
+            with self.subTest(hemisphere=hemisphere):
+                origin = dict(facts["growing_origin"])
+                if hemisphere is not None:
+                    origin["hemisphere"] = hemisphere
+                package = self.packages.create({**facts, "growing_origin": origin})
+                package_id = package.payload["id"]
+                self.additions[0]["package_id"] = package_id
+                self.batch = self.save_manual()
+                plan = self.batch.payload["hop_plan"]
+                snapshot = plan["packages"][package_id]
+                self.assertEqual(
+                    snapshot["passport"]["facts"]["growing_origin"], origin
+                )
+                self.assertEqual(snapshot["aging"]["period_days"], [days, 57, 0])
+                self.packages.update(package_id, package.revision, facts)
+                self.assertEqual(
+                    self.planning.read_hop_plan(self.batch_id),
+                    (self.batch, HopPlanStatus.CURRENT),
+                )
+
+    def test_stale_plan_requires_explicit_recipe_choice_after_recipe_cas(self):
+        saved = self.save_manual()
+        old_revision = self.recipe.revision
+        self.beer["ingredients"]["hop_additions"][0]["alpha_acid"]["value"] = 12
+        self.reimport()
+        with self.assertRaises(RevisionConflictError):
+            self.planning.start(
+                self.batch_id,
+                expected_revision=saved.revision,
+                expected_recipe_revision=old_revision,
+                use_recipe_hops=True,
+            )
+        with self.assertRaises(HopPlanOutdatedError):
+            self.planning.start(
+                self.batch_id,
+                expected_revision=saved.revision,
+                expected_recipe_revision=self.recipe.revision,
+            )
+        self.assertEqual(self.planning.read(self.batch_id), saved)
+        started = self.planning.start(
+            self.batch_id,
+            expected_revision=saved.revision,
+            expected_recipe_revision=self.recipe.revision,
+            use_recipe_hops=True,
+        )
+        self.assertEqual(started.payload["hop_plan_at_start"], "recipe")
+        self.assertEqual(started.payload["hop_plan"], saved.payload["hop_plan"])
+        self.assertEqual(started.payload["brew"]["recipe"], self.recipe.payload)
 
     def test_unknown_hemisphere_uses_both_calendars_for_retail_month(self):
         moved = self.planning.reschedule(

@@ -31,6 +31,7 @@ const { hass, i18n } = useRecipeScreenUi();
     <template v-if="savedRecipe && hass">
       <IngredientTable
         :recipe="savedRecipe.beerjson"
+        :unknown-hop-aa-indices="batch.unknown_hop_aa_indices"
         :scaled="(batch.batch.recipe_scale ?? 1) !== 1"
         :language="hass.language"
         :number-format="hass.locale?.number_format"
@@ -39,6 +40,7 @@ const { hass, i18n } = useRecipeScreenUi();
       <WaterSaltTable v-if="savedDoses.length" :doses="savedDoses" />
       <RecipeShopping
         :recipe="savedRecipe.beerjson"
+        :unknown-hop-aa-indices="batch.unknown_hop_aa_indices"
         v-model:draft="shoppingDraft"
         :source-id="`batch:${batch.batch.id}:${savedRecipe.id}`"
         :stale="stale || hass.connection?.connected === false"

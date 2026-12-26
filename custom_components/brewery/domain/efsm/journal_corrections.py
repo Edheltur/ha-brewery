@@ -156,6 +156,7 @@ def corrected_entry(
         editable.update({"name"} if kind == "transfer" else ())
     elif kind == "ingredient_added":
         editable.add("amount")
+        editable.update(("actual_hop",) if entry["ingredient_kind"] == "hop" else ())
         _validate_dose_correction(entry, changes, planned_dose)
     elif kind == "boil_conditions":
         editable.update(("power_w", "lid_open"))
@@ -172,6 +173,7 @@ def corrected_entry(
             "measured_volume",
             "temperature",
             "yeast_occurred_at",
+            "actual_hop",
         }:
             updated.pop(key, None)
         elif kind == "sample" and key in {"hydrometer", "refractometer", "ph"}:

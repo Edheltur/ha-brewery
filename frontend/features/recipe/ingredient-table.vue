@@ -12,6 +12,7 @@ import type { RecipeResult } from "../../websocket/models.jsonschema";
 type Recipe = RecipeResult["recipe"]["beerjson"];
 const props = defineProps<{
   recipe: Recipe;
+  unknownHopAaIndices?: number[];
   normalizedIngredients?: RecipeResult["normalized_ingredients"];
   showOriginal?: boolean;
   comparison?: Recipe;
@@ -46,7 +47,8 @@ const normalized = computed(
 );
 const alphaGroups = computed(() => {
   const groups = new Map<string, Set<number>>();
-  for (const hop of props.recipe.ingredients.hop_additions ?? []) {
+  for (const [index, hop] of (props.recipe.ingredients.hop_additions ?? []).entries()) {
+    if (props.unknownHopAaIndices?.includes(index)) continue;
     const value = hop.alpha_acid?.value;
     if (value === undefined) continue;
     const key = alphaKey(hop.name, value);
@@ -61,11 +63,16 @@ function alphaKey(name: string, value: number) {
 }
 function secondaryText(
   kind: string,
+  index: number,
   item: NonNullable<Recipe["ingredients"][(typeof categories)[number][0]]>[number],
 ) {
-  if (!props.normalizedIngredients) return undefined;
+  if (!props.normalizedIngredients && !(kind === "hop" && props.unknownHopAaIndices))
+    return undefined;
   const { t } = props.i18n;
-  const alpha = "alpha_acid" in item ? item.alpha_acid?.value : undefined;
+  const alpha =
+    "alpha_acid" in item && !props.unknownHopAaIndices?.includes(index)
+      ? item.alpha_acid?.value
+      : undefined;
   const timing = item.timing;
   const grain = "type" in item && item.type === "grain";
   const parts: (string | undefined)[] = [];
@@ -133,7 +140,7 @@ const rows = computed(() =>
       return [
         {
           key,
-          secondary: secondaryText(kind, item),
+          secondary: secondaryText(kind, index, item),
           normalized: dose && format.value.quantity(dose, "normalizedIngredient"),
           name: item.name,
           label: props.i18n.t(label),

@@ -14,6 +14,7 @@ from ..domain.calculations.hop_aging import (
     ASSUMPTIONS_VERSION,
     CatalogRange,
     DateIssue,
+    Hemisphere,
     PackageDates,
     Packaging,
     RetailDate,
@@ -249,6 +250,7 @@ def snapshot_package(passport: HopPackage, evaluated_on: date) -> HopPlanPackage
             )
     retail, home = facts.get("retail_storage", {}), facts.get("home_storage", {})
     aa = facts.get("declared_aa_pct")
+    hemisphere = facts.get("growing_origin", {}).get("hemisphere")
     result = estimate_aging(
         PackageDates(
             observed=observed,
@@ -256,6 +258,7 @@ def snapshot_package(passport: HopPackage, evaluated_on: date) -> HopPlanPackage
             industrial=date.fromisoformat(industrial["value"]) if industrial else None,
             retail=retail_date,
             harvest_year=harvest_year,
+            hemisphere=Hemisphere(hemisphere) if hemisphere is not None else None,
         ),
         evaluated_on,
         aa0=aa / 100 if aa is not None else None,

@@ -260,6 +260,7 @@
       },
       "description": "Отзывы пивовара о партии. Каждая дегустация сохраняется отдельной записью."
     },
+    "hop_plan_at_start": {"enum": ["plan", "recipe"]},
     "hop_plan": {
       "$ref": "hop-plan.json"
     },
@@ -339,6 +340,19 @@
   "required": [
     "id",
     "brew"
+  ],
+  "allOf": [
+    {
+      "if": {"required": ["hop_plan_at_start"]},
+      "then": {"properties": {"brew": {"required": ["recipe"]}}}
+    },
+    {
+      "if": {
+        "required": ["hop_plan_at_start"],
+        "properties": {"hop_plan_at_start": {"const": "plan"}}
+      },
+      "then": {"required": ["hop_plan"]}
+    }
   ],
   "additionalProperties": false,
   "examples": [

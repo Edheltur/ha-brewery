@@ -553,6 +553,7 @@
       "partial": "Interim report",
       "batch_details": "Batch details",
       "export_pending": "Exporting BeerJSON…",
+      "planned_hops": "Planned hop additions",
       "snapshot_stale": "Report is out of date",
       "revision_mismatch": "The brew changed while the report was loading. Reload to read the current revision.",
       "metric": "Metric",
@@ -1497,6 +1498,7 @@
         "ph_meter": "pH meters",
         "count": "{count} of {total}"
       },
+      "use_recipe_hops": "The hop plan is out of date. Start with the recipe hop additions.",
       "instruments_notice": "Choose instruments for the entire brew. You need them to take samples",
       "started": "Brew started",
       "status": {

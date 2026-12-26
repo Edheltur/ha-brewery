@@ -641,7 +641,7 @@ export function journalDisplay(
         return entry.ingredient_kind === "acid"
           ? [t(`brew.acids.${entry.ingredient}.title`), quantity(entry.amount, "liquidAcidDose")]
           : [
-              row.ingredient?.name,
+              row.actual_hop_name ?? row.ingredient?.name,
               quantity(
                 entry.amount ?? (compact ? undefined : row.ingredient?.amount),
                 "ingredientDose",

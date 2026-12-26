@@ -62,13 +62,21 @@ export function useBatchStart({
     { flush: "sync" },
   );
 
+  watch([() => batch.value?.revision, () => batch.value?.recipe_revision], () => {
+    if (startDraft.value?.useRecipeHops) {
+      startDraft.value = { ...startDraft.value, useRecipeHops: false };
+    }
+  });
+
   function start(instruments: string[]) {
     const current = batch.value;
+    const useRecipeHops = startDraft.value?.useRecipeHops === true;
     if (
       !current ||
       current.recipe_revision === undefined ||
       reloadRequired.value ||
-      !canStart.value
+      !canStart.value ||
+      (current.hop_plan_outdated && !useRecipeHops)
     )
       return;
     const expected_recipe_revision = current.recipe_revision;
@@ -81,6 +89,7 @@ export function useBatchStart({
         expected_revision: current.revision,
         expected_recipe_revision,
         instruments,
+        ...(current.hop_plan_outdated && useRecipeHops ? { use_recipe_hops: true } : {}),
       });
       if (!currentContext()) return;
       accept(result, client);

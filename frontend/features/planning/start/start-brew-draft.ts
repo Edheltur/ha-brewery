@@ -6,6 +6,7 @@ export type InstrumentPrinciple = (typeof instrumentPrinciples)[number];
 export type StartBrewDraft = {
   batchId: string;
   instruments: string[];
+  useRecipeHops?: boolean;
   expanded: InstrumentPrinciple[];
 };
 
