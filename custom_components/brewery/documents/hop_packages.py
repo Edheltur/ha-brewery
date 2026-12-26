@@ -34,27 +34,30 @@ class HopCardUnavailableError(ValueError):
     """A newly selected exact catalog key could not be resolved."""
 
 
-def _snapshot(selection: HopPackageSelection) -> HopPackageCardSnapshot | None:
-    if selection is None:
-        return None
-    details = hop_card_details(HopCardKey(**selection))
-    if details is None:
-        raise HopCardUnavailableError
-    return {
-        "key": selection,
-        "card": details.card,
-        "source": details.source,
-        "ihgc": details.ihgc,
-        "storage_conditions": details.storage_conditions,
-    }
-
-
 class HopPackages:
     """Read and atomically replace passports using the existing document store."""
 
     def __init__(self, store: DocumentStore, loader: DocumentLoader) -> None:
         self.store = store
         self.loader = loader
+
+    def _snapshot(
+        self, selection: HopPackageSelection
+    ) -> HopPackageCardSnapshot | None:
+        if selection is None:
+            return None
+        details = hop_card_details(HopCardKey(**selection))
+        if details is None:
+            raise HopCardUnavailableError
+        return self.loader.hop_package_snapshot(
+            {
+                "key": selection,
+                "card": details.card,
+                "source": details.source,
+                "ihgc": details.ihgc,
+                "storage_conditions": details.storage_conditions,
+            }
+        )
 
     def _read(
         self, document: StoredDocument[dict[str, object]]
@@ -85,7 +88,7 @@ class HopPackages:
             "facts": self.loader.hop_package_facts(facts),
         }
         if (
-            snapshot := _snapshot(self.loader.hop_package_selection(selection))
+            snapshot := self._snapshot(self.loader.hop_package_selection(selection))
         ) is not None:
             package["catalog"] = snapshot
         with self.store.transaction():
@@ -113,7 +116,7 @@ class HopPackages:
             if not preserve_selection:
                 snapshot = package.get("catalog")
                 if snapshot is None or snapshot["key"] != key:
-                    replacement = _snapshot(key)
+                    replacement = self._snapshot(key)
                     if replacement is None:
                         package.pop("catalog", None)
                     else:

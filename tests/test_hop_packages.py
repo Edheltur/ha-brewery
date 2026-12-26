@@ -1,7 +1,8 @@
 import asyncio
+import json
 from dataclasses import asdict
 from pathlib import Path
-from shutil import copyfile
+from shutil import copyfile, copytree
 from unittest.mock import patch
 from uuid import UUID
 
@@ -9,10 +10,16 @@ from ws_support import WebSocketTestCase, receive
 
 from custom_components.brewery import async_setup_entry, async_unload_entry
 from custom_components.brewery.backup import async_post_backup, async_pre_backup
+from custom_components.brewery.documents import hop_catalog
 from custom_components.brewery.documents.hop_catalog import (
     hop_candidates,
     hop_card_details,
 )
+from custom_components.brewery.documents.schema_loader import (
+    DocumentLoader,
+    DocumentValidationError,
+)
+from scripts.catalog_validation.schemas import DATA, SCHEMAS
 
 _FACTS = {"name": "Northern Brewer", "observed_on": "2026-12-26"}
 
@@ -187,6 +194,158 @@ class HopPackageWebSocketTest(WebSocketTestCase):
             replacement["package"]["catalog"], asdict(hop_card_details(other_key))
         )
         self.assertEqual(replacement["package"]["facts"], changed["facts"])
+
+    async def test_historical_snapshot_survives_live_schema_upgrade_and_restore(
+        self,
+    ) -> None:
+        original_key = hop_candidates(name=_FACTS["name"])[0].key
+        original = (
+            await self._package("create", facts=_FACTS, selection=asdict(original_key))
+        )["result"]
+        package_id = original["package"]["id"]
+        snapshot = original["package"]["catalog"]
+        self.assertEqual(snapshot["ihgc"]["edition"], "2026")
+        self.assertEqual(snapshot, asdict(hop_card_details(original_key)))
+
+        root = Path(self.directory)
+        path = root / ".storage" / "brewery" / "brewery.sqlite3"
+        backup = root / "2026.sqlite3"
+        await async_pre_backup(self.hass)
+        try:
+            copyfile(path, backup)
+        finally:
+            await async_post_backup(self.hass)
+
+        schemas = root / "schemas-2027"
+        copytree(SCHEMAS, schemas)
+        schema_path = schemas / "hops.json"
+        live_schema = json.loads(schema_path.read_text(encoding="utf-8"))
+        live_schema["$defs"]["ihgc"]["properties"]["edition"]["const"] = "2027"
+        live_schema["$defs"]["source"]["properties"]["ihgc_code_edition"]["const"] = (
+            "2026"
+        )
+        schema_path.write_text(json.dumps(live_schema), encoding="utf-8")
+        loader = DocumentLoader(schemas)
+        archived_data = (DATA / "hops.json").read_text(encoding="utf-8")
+        with self.assertRaises(DocumentValidationError):
+            loader.hops(archived_data)
+        new_data = json.loads(archived_data)
+        new_data["ihgc"].update(edition="2027", sha256="1" * 64)
+        new_data["source"].update(
+            produced_at="2027-01-03T00:00:00Z",
+            ihgc_code_edition="2026",
+            sha256="2" * 64,
+        )
+        new_data["storage_conditions"] = "Updated test protocol"
+        card = next(
+            card for card in new_data["cards"] if card["slug"] == original_key.slug
+        )
+        card.update(
+            aa_pct={"kind": "point", "value": 21}, ba_pct={"kind": "point", "value": 10}
+        )
+        card["storage"]["loss_pct"] = {"kind": "point", "value": 81}
+        catalog_path = root / "hops-2027.json"
+        catalog_path.write_text(json.dumps(new_data), encoding="utf-8")
+        with self.assertRaises(DocumentValidationError):
+            DocumentLoader().hops(catalog_path.read_text(encoding="utf-8"))
+
+        hop_catalog._catalog.cache_clear()
+        self.addCleanup(hop_catalog._catalog.cache_clear)
+        with (
+            patch.object(hop_catalog, "_DATA", catalog_path),
+            patch.object(hop_catalog, "DocumentLoader", return_value=loader),
+            patch(
+                "custom_components.brewery.adapters.websocket._loader",
+                return_value=loader,
+            ),
+            patch(
+                "custom_components.brewery.adapters.storage._migration_loader",
+                return_value=loader,
+            ),
+        ):
+            self.assertIsNone(hop_card_details(original_key))
+            new_key = next(
+                item.key
+                for item in hop_candidates(name=_FACTS["name"])
+                if item.key.slug == original_key.slug
+            )
+            self.assertNotEqual(new_key, original_key)
+            self.assertEqual(
+                (await self._package("get", package_id=package_id))["result"], original
+            )
+            self.assertEqual((await self._package("list"))["result"], [original])
+
+            facts = {**_FACTS, "notes": "Label amended in 2027"}
+            updated = (
+                await self._package(
+                    "update", package_id=package_id, expected_revision=1, facts=facts
+                )
+            )["result"]
+            self.assertEqual(updated["package"]["catalog"], snapshot)
+            self.assertEqual((await self._package("list"))["result"], [updated])
+            cleared = (
+                await self._package(
+                    "update",
+                    package_id=package_id,
+                    expected_revision=2,
+                    facts=facts,
+                    selection=None,
+                )
+            )["result"]
+            self.assertNotIn("catalog", cleared["package"])
+
+            self.assertTrue(await async_unload_entry(self.hass, self.entry))
+            backup.replace(path)
+            self.assertTrue(await async_setup_entry(self.hass, self.entry))
+            self.assertEqual(
+                (await self._package("get", package_id=package_id))["result"], original
+            )
+            self.assertEqual((await self._package("list"))["result"], [original])
+            replaced = (
+                await self._package(
+                    "update",
+                    package_id=package_id,
+                    expected_revision=1,
+                    facts=facts,
+                    selection=asdict(new_key),
+                )
+            )["result"]
+            self.assertEqual(
+                replaced["package"]["catalog"],
+                {
+                    "key": asdict(new_key),
+                    "card": card,
+                    "source": new_data["source"],
+                    "ihgc": new_data["ihgc"],
+                    "storage_conditions": new_data["storage_conditions"],
+                },
+            )
+            self.assertEqual(replaced["package"]["facts"], facts)
+            self.assertEqual((await self._package("list"))["result"], [replaced])
+
+        for section, field, value in (
+            ("ihgc", "edition", "unknown"),
+            ("ihgc", "sha256", "bad checksum"),
+            ("card", "aa_pct", {"kind": "point", "value": 101}),
+            ("source", "extra", "unexpected"),
+        ):
+            with self.subTest(section=section, field=field):
+                invalid = {**snapshot, section: {**snapshot[section], field: value}}
+                with self.assertRaises(DocumentValidationError):
+                    loader.hop_package(
+                        json.dumps({**original["package"], "catalog": invalid})
+                    )
+
+    async def test_update_and_delete_reject_missing_revision(self) -> None:
+        original = (await self._package("create", facts=_FACTS))["result"]
+        package_id = original["package"]["id"]
+        for command, args in (("update", {"facts": _FACTS}), ("delete", {})):
+            with self.subTest(command=command):
+                reply = await self._package(command, package_id=package_id, **args)
+                self.assertEqual(reply["error"]["code"], "invalid_format")
+        self.assertEqual(
+            (await self._package("get", package_id=package_id))["result"], original
+        )
 
     async def test_conflicting_writers_and_rollback(self) -> None:
         original = (await self._package("create", facts=_FACTS))["result"]

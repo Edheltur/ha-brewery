@@ -30,6 +30,7 @@ if TYPE_CHECKING:
     from ..models.generated.brew import Brew
     from ..models.generated.hop_package import (
         HopPackage,
+        HopPackageCardSnapshot,
         HopPackageFacts,
         HopPackageSelection,
     )
@@ -322,6 +323,13 @@ class DocumentLoader:
         """Validate facts independently of catalog and calculation availability."""
         return cast(
             "HopPackageFacts", self._hop_package_input(document, "HopPackageFacts")
+        )
+
+    def hop_package_snapshot(self, document: object) -> HopPackageCardSnapshot:
+        """Check a newly assembled snapshot against the persisted contract."""
+        return cast(
+            "HopPackageCardSnapshot",
+            self._hop_package_input(document, "HopPackageCardSnapshot"),
         )
 
     def hop_package_selection(self, document: object) -> HopPackageSelection:
