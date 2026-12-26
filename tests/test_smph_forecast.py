@@ -9,6 +9,7 @@ from custom_components.brewery.domain.calculations.hot_wort_profile import (
     CoolingSource,
     HotProfile,
     HotSpan,
+    TemperatureSample,
     TemperatureSpan,
     build_hot_profile,
 )
@@ -109,6 +110,47 @@ class SmphForecastTest(unittest.TestCase):
         self.assertGreater(direct.portions[1].oaa_mg_l, direct.portions[0].oaa_mg_l)
         self.assertAlmostEqual(
             direct.ibu_42, direct.malt_ibu + sum(p.ibu_42 for p in direct.portions)
+        )
+
+    def test_unequal_simultaneous_loads_share_growth_proportionally(self) -> None:
+        profile = _kettle()
+        kinetics = prepare_hot_kinetics(profile)
+        fresh = replace(_HOPS, grams=37.5)
+        aged = replace(fresh, retention=0.5)
+        result = self.assert_forecast(
+            forecast_batch(profile, kinetics, (fresh, aged), og=1.05)
+        )
+        swapped = self.assert_forecast(
+            forecast_batch(profile, kinetics, (aged, fresh), og=1.05)
+        )
+
+        # At 25 L the available loads are 150 and 75 mg/L. The sum is
+        # above 200 mg/L, so use the published exponential branch for D.
+        saturation_rate = -log(1 - 200 / 580) / 200
+        dissolved_mg = 25 * 580 * (1 - exp(-saturation_rate * 225))
+        first, second = result.portions
+        self.assertAlmostEqual(first.dissolved_aa_mg, dissolved_mg * 2 / 3)
+        self.assertAlmostEqual(second.dissolved_aa_mg, dissolved_mg / 3)
+        self.assertAlmostEqual(
+            first.dissolved_aa_mg + second.dissolved_aa_mg, dissolved_mg
+        )
+        self.assertEqual(result.portions, swapped.portions[::-1])
+        self.assertEqual(result.ibu_42, swapped.ibu_42)
+
+    def test_profile_at_cutoff_without_hot_spans_is_outside_model(self) -> None:
+        profile = build_hot_profile(
+            boil_minutes=0,
+            post_boil_l=25,
+            evaporation_l_hour=0,
+            method=CoolingMethod.NONE,
+            samples=(TemperatureSample(0, 50),),
+        )
+        self.assertEqual(profile.spans, ())
+        self.assertEqual(profile.boundaries, (0,))
+        kinetics = prepare_hot_kinetics(profile)
+        self.assertEqual(
+            forecast_batch(profile, kinetics, (), og=1.05),
+            ForecastUnavailable.OUTSIDE_MODEL,
         )
 
     def test_residual_aa_uses_current_volume_and_inverse_above_200(self) -> None:
@@ -242,6 +284,16 @@ class SmphForecastTest(unittest.TestCase):
         )
         self.assert_forecast(
             forecast_batch(profile, kinetics, (replace(_HOPS, alpha=0),), og=1.116)
+        )
+        # With F=0 only storage oAA contributes to gravity sensitivity.
+        small = replace(_HOPS, grams=10, retention=0)
+        single = self.assert_forecast(
+            forecast_batch(profile, kinetics, (small,), og=1.116)
+        )
+        self.assertAlmostEqual(single.gravity_sensitivity_ibu, 0.00057, delta=0.000005)
+        self.assertEqual(
+            forecast_batch(profile, kinetics, (small, small), og=1.116),
+            ForecastUnavailable.AMBIGUOUS_GRAVITY,
         )
         for use in (HopUse.FIRST_WORT, HopUse.WHIRLPOOL, HopUse.DRY):
             with self.subTest(use=use):

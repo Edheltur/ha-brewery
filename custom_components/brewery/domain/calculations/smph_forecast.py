@@ -206,6 +206,8 @@ def forecast_batch(
         return ForecastUnavailable.UNSUPPORTED_ADDITION
     if profile is None or kinetics is None or og is None:
         return ForecastUnavailable.MISSING_INPUT
+    if not profile.spans:
+        return ForecastUnavailable.OUTSIDE_MODEL
 
     first = profile.spans[0]
     boil_minutes = first.temperature.end if first.boiling else 0.0
