@@ -34,6 +34,7 @@ class ExactTemperature:
     stop: Interval
     at: Callable[[Interval], Interval]
     boiling: bool = False
+    stop_exact: Fraction | None = None
 
     def range(self, first: Interval, last: Interval) -> Interval:
         """Bound a monotone segment by the temperatures at its ends."""
@@ -73,7 +74,8 @@ def crossing(curve: ExactTemperature, target: Interval, *, rising: bool) -> Inte
     return Interval(left, right)
 
 
-def _rational(value: Fraction) -> Interval:
+def rational_bounds(value: Fraction) -> Interval:
+    """Enclose a rational value with outward Decimal arithmetic."""
     return P(value.numerator) / P(value.denominator)
 
 
@@ -84,12 +86,12 @@ def _measured(
     db: Fraction,
 ) -> ExactTemperature:
     start, end = P(float(first[0])), P(float(last[0]))
-    width = _rational(last[0] - first[0])
-    base = _rational(first[1])
+    width = rational_bounds(last[0] - first[0])
+    base = rational_bounds(first[1])
     delta = last[1] - first[1]
-    a = _rational((last[0] - first[0]) * da / 3)
-    b = _rational(delta - (last[0] - first[0]) * db / 3)
-    d = _rational(delta)
+    a = rational_bounds((last[0] - first[0]) * da / 3)
+    b = rational_bounds(delta - (last[0] - first[0]) * db / 3)
+    d = rational_bounds(delta)
 
     def at(minute: Interval) -> Interval:
         t = (minute - start) / width
@@ -98,8 +100,8 @@ def _measured(
 
     if last[1] < 50 and da == db == delta / (last[0] - first[0]):
         cutoff = first[0] + (last[0] - first[0]) * (50 - first[1]) / delta
-        return ExactTemperature(start, _rational(cutoff), at)
-    result = ExactTemperature(start, end, at)
+        return ExactTemperature(start, rational_bounds(cutoff), at, stop_exact=cutoff)
+    result = ExactTemperature(start, end, at, stop_exact=last[0])
     if last[1] < 50:
         result = ExactTemperature(start, crossing(result, CUTOFF, rising=False), at)
     return result
@@ -124,7 +126,15 @@ def exact_temperatures(inputs: HotProfileInputs) -> tuple[ExactTemperature, ...]
     )
     laws = []
     if boil.high:
-        laws.append(ExactTemperature(ZERO, boil, lambda _: initial, boiling=True))
+        laws.append(
+            ExactTemperature(
+                ZERO,
+                boil,
+                lambda _: initial,
+                boiling=True,
+                stop_exact=Fraction(inputs.boil_minutes),
+            )
+        )
 
     if inputs.method in (CoolingMethod.COUNTERFLOW, CoolingMethod.PLATE):
         area = PI * P("18.415") * P("18.415")

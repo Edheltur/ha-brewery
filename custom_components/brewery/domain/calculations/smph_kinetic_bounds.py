@@ -1,8 +1,9 @@
 """Mass-independent enclosing SMPH transitions and effective contact times."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import DecimalException
 from enum import StrEnum
+from fractions import Fraction
 from itertools import pairwise
 from math import ceil
 
@@ -23,6 +24,7 @@ from ._smph_profile_bounds import (
     P,
     crossing,
     exact_temperatures,
+    rational_bounds,
 )
 from .hot_wort_profile import HotProfile, HotProfileInputs, span_times
 
@@ -135,6 +137,7 @@ def _integrate_piece(
     evaporation: Interval,
     volume: Interval,
     end_of_profile: bool,
+    depletion: Interval | None,
     grid: int,
     budget: list[int],
 ) -> _Piece:
@@ -158,8 +161,20 @@ def _integrate_piece(
             loss = flow
             if evaporation.high and not law.boiling:
                 loss += _evaporation_rate(temperature, evaporation)
-            remaining = volume - step * loss
-            if flow.high and remaining.low <= 0:
+            remaining = (
+                flow * (depletion - right)
+                if depletion is not None
+                else volume - step * loss
+            )
+            at_depletion = (
+                depletion is not None
+                and end_of_profile
+                and last is stop
+                and index + 1 == cells
+            )
+            if at_depletion:
+                remaining = ZERO
+            if flow.high and remaining.low <= 0 and not at_depletion:
                 if not end_of_profile:
                     raise _CannotEnclose(BoundsFailure.UNCONFIRMED)
                 tail, survival = _terminal(law, left, volume, flow, evaporation)
@@ -171,7 +186,7 @@ def _integrate_piece(
                     ZERO,
                     left + tail,
                 )
-            if not law.boiling and remaining.low <= 0:
+            if not law.boiling and remaining.low <= 0 and not at_depletion:
                 raise _CannotEnclose(BoundsFailure.UNCONFIRMED)
             survival = survival_bounds(step, flow, volume, remaining)
             transition = transition.then(
@@ -208,13 +223,29 @@ def _prepare(
     actual_end = ZERO
     nominal_end = profile.boundaries[-1]
     terminal_key: float | None = nominal_end
+    depletion: Interval | None = None
+    unknown_depletion = False
     for span, law in zip(profile.spans, laws, strict=True):
         curve = span.temperature
         times = span_times(profile, span)
         final_span = curve.end == nominal_end
         if final_span:
+            unknown_depletion = bool(span.flow_l_min)
+            if span.flow_l_min and inputs.evaporation_l_hour == 0:
+                empty = Fraction(curve.start) + Fraction(inputs.post_boil_l) / Fraction(
+                    FLOW.low
+                )
+                if empty <= Fraction(law.stop.low):
+                    depletion = rational_bounds(empty)
+                    law = replace(law, stop=depletion, stop_exact=empty)
+                    unknown_depletion = False
+                elif empty > Fraction(law.stop.high):
+                    unknown_depletion = False
             times, terminal_key = _terminal_keys(
-                times, inputs.event_minutes, law.stop, flowing=bool(span.flow_l_min)
+                times,
+                inputs.event_minutes,
+                law,
+                unknown_depletion=unknown_depletion,
             )
         stops = (*times[1:], terminal_key) if final_span else times[1:]
         starts = times if final_span else times[:-1]
@@ -234,6 +265,7 @@ def _prepare(
                 evaporation=evaporation,
                 volume=volume,
                 end_of_profile=terminal,
+                depletion=depletion,
                 grid=grid,
                 budget=budget,
             )
@@ -241,7 +273,7 @@ def _prepare(
                 KineticBounds(first, last, piece.transition, piece.elapsed)
             )
             volume, actual_end = piece.volume, piece.end
-    if profile.spans and profile.spans[-1].flow_l_min:
+    if unknown_depletion:
         if terminal_key is not None and terminal_key in inputs.event_minutes:
             if P(terminal_key) != actual_end:
                 raise _CannotEnclose(BoundsFailure.UNCONFIRMED)
@@ -261,27 +293,37 @@ def _prepare(
 def _terminal_keys(
     times: tuple[float, ...],
     events: tuple[float, ...],
-    thermal_stop: Interval,
+    law: ExactTemperature,
     *,
-    flowing: bool,
+    unknown_depletion: bool,
 ) -> tuple[tuple[float, ...], float | None]:
     start, nominal_end = times[0], times[-1]
     keys = [start]
     terminal_key = nominal_end
     for event in sorted(set(events)):
-        if event <= start or (flowing and event > nominal_end):
+        if event <= start or (unknown_depletion and event > nominal_end):
             continue
-        minute = P(event)
-        if minute == thermal_stop:
+        relation = _compare_event(event, law)
+        if relation == 0:
             terminal_key = event
-            continue
-        if minute.low > thermal_stop.high:
-            continue
-        if minute.high >= thermal_stop.low:
-            raise _CannotEnclose(BoundsFailure.UNCONFIRMED)
-        keys.append(event)
+        elif relation < 0:
+            keys.append(event)
     if keys[-1] >= terminal_key or (
-        terminal_key in events and P(terminal_key) != thermal_stop
+        terminal_key in events and _compare_event(terminal_key, law) != 0
     ):
         return tuple(keys), None
     return tuple(keys), terminal_key
+
+
+def _compare_event(event: float, law: ExactTemperature) -> int:
+    if law.stop_exact is not None:
+        exact = Fraction(event)
+        return (exact > law.stop_exact) - (exact < law.stop_exact)
+    minute = P(event)
+    if minute == law.stop:
+        return 0
+    if minute.low > law.stop.high:
+        return 1
+    if minute.high < law.stop.low:
+        return -1
+    raise _CannotEnclose(BoundsFailure.UNCONFIRMED)

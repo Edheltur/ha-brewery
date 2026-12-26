@@ -141,6 +141,73 @@ class TestHotKineticBounds(unittest.TestCase):
         self.assertEqual(suffix, result.intervals[-1])
         self.assertEqual(result.intervals[-2].then(suffix), result.boundaries[-2])
 
+    def test_binary64_half_sample_is_exact_terminal_event(self) -> None:
+        event = 0.1
+        before, after = nextafter(event, 0), nextafter(event, 1)
+        profile = build_hot_profile(
+            boil_minutes=0,
+            post_boil_l=25,
+            evaporation_l_hour=0,
+            method=CoolingMethod.NONE,
+            samples=(TemperatureSample(0.2, 0),),
+            event_minutes=(after, event, before, event),
+        )
+        result = prepare_hot_kinetic_bounds(profile)
+        assert isinstance(result, HotKineticBounds)
+        self.contains(result.terminal_minutes, event)
+        self.assertEqual(
+            tuple(bound.start for bound in result.boundaries), (0, before, event)
+        )
+        self.assertGreater(result.boundaries[-2].effective_minutes.low, 0)
+        self.assertEqual(result.boundaries[-1].effective_minutes, Interval.point(0))
+        self.assertEqual(result.boundaries[-1].end, event)
+
+    def test_exact_flow_depletion_orders_events(self) -> None:
+        event = 0.9765625
+        before, after = nextafter(event, 0), nextafter(event, 1)
+        profile = build_hot_profile(
+            boil_minutes=0,
+            post_boil_l=2.033203125,
+            evaporation_l_hour=0,
+            method=CoolingMethod.PLATE,
+            event_minutes=(after, event, before, event),
+        )
+        result = prepare_hot_kinetic_bounds(profile)
+        assert isinstance(result, HotKineticBounds)
+        self.contains(result.terminal_minutes, event)
+        self.assertEqual(
+            tuple(bound.start for bound in result.boundaries), (0, before, event)
+        )
+        self.assertGreater(result.boundaries[-2].effective_minutes.low, 0)
+        self.assertEqual(result.boundaries[-2].transition.a, Interval.point(0))
+        self.assertEqual(result.boundaries[-1].effective_minutes, Interval.point(0))
+        self.assertEqual(result.boundaries[-1].end, event)
+        self.assertEqual(
+            result.intervals[0].then(result.intervals[1]), result.boundaries[0]
+        )
+
+    def test_binary64_volume_depletes_before_one_minute(self) -> None:
+        before = nextafter(1, 0)
+        profile = build_hot_profile(
+            boil_minutes=0,
+            post_boil_l=2.082,
+            evaporation_l_hour=0,
+            method=CoolingMethod.PLATE,
+            event_minutes=(before, 1),
+        )
+        self.assertIn(1, profile.boundaries)
+        result = prepare_hot_kinetic_bounds(profile)
+        assert isinstance(result, HotKineticBounds)
+        with localcontext() as context:
+            context.prec = 70
+            cutoff = Decimal.from_float(2.082) / Decimal("2.082")
+        self.assertLessEqual(result.terminal_minutes.low, cutoff)
+        self.assertGreaterEqual(result.terminal_minutes.high, cutoff)
+        self.assertLess(result.terminal_minutes.high, Decimal(1))
+        self.assertEqual(tuple(bound.start for bound in result.boundaries), (0, before))
+        self.assertGreater(result.boundaries[-1].effective_minutes.low, 0)
+        self.assertIsNone(result.boundaries[-1].end)
+
     def test_event_at_exact_cutoff_shares_terminal_identity(self) -> None:
         profile = build_hot_profile(
             boil_minutes=0,
@@ -198,7 +265,9 @@ class TestHotKineticBounds(unittest.TestCase):
         assert profile.inputs is not None
         (law,) = exact_temperatures(profile.inputs)
         uncertain = replace(
-            law, stop=Interval(Decimal("0.499999999999"), Decimal("0.500000000001"))
+            law,
+            stop_exact=None,
+            stop=Interval(Decimal("0.499999999999"), Decimal("0.500000000001")),
         )
         with patch(
             "custom_components.brewery.domain.calculations.smph_kinetic_bounds.exact_temperatures",
