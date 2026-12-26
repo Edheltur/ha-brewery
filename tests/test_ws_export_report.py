@@ -2,7 +2,11 @@ import asyncio
 import json
 from datetime import datetime, timedelta
 from typing import Any
+from unittest.mock import AsyncMock, Mock
 
+from brew_fixtures import completed_brew_batch
+from homeassistant.components.websocket_api.auth import AuthPhase
+from homeassistant.components.websocket_api.error import Disconnect
 from schema_support import stock_validators
 from ws_support import _RECIPE_NOTES, _START_MASH, WebSocketTestCase
 
@@ -714,23 +718,76 @@ class ExportReportWebSocketTest(WebSocketTestCase):
 
         self.assertIsNone(after["volumes"]["evaporation_balance_l"])
 
-    async def test_factual_ibu_command_requires_admin_and_completed_brew(self) -> None:
+    async def test_factual_ibu_command_uses_brewer_access_stage_and_cas(self) -> None:
         started_brew = await self._start_brew_for_ws()
-        fields = {
-            "batch_id": started_brew["batch"]["id"],
-            "expected_revision": started_brew["revision"],
-        }
-        admin = self.client, self.replies
         self.client = self._connect(admin=False)
-        rejected = await self._command(
-            "calculate_factual_ibu", namespace="brews", **fields
-        )
-        self.assertEqual(rejected["error"]["code"], "unauthorized")
-        self.client, self.replies = admin
+        self.assertFalse(self.client.user.is_admin)
         unavailable = await self._command(
-            "calculate_factual_ibu", namespace="brews", **fields
+            "calculate_factual_ibu",
+            namespace="brews",
+            batch_id=started_brew["batch"]["id"],
+            expected_revision=started_brew["revision"],
         )
         self.assertEqual(
             unavailable["result"],
             {"outcome": "unavailable", "reason": "brew_not_completed"},
+        )
+
+        batch = completed_brew_batch()
+        batch["brew"]["recipe"]["beerjson"]["ingredients"]["hop_additions"] = []
+        batch["brew"]["journal"] = [
+            entry
+            for entry in batch["brew"]["journal"]
+            if entry["type"] != "top_up_water_added"
+        ]
+
+        def insert(store: DocumentStore) -> None:
+            with store.transaction():
+                store.insert("batch", batch["id"], batch, summary=batch_summary(batch))
+
+        await self.hass.data[STORAGE].async_run(insert)
+        fields = {"batch_id": batch["id"], "expected_revision": 1}
+        sent = AsyncMock()
+        unauthenticated = AuthPhase(Mock(), self.hass, Mock(), Mock(), Mock(), sent)
+        with self.assertRaises(Disconnect):
+            await unauthenticated.async_handle(
+                {
+                    "id": 1,
+                    "type": "brewery/brews/calculate_factual_ibu",
+                    **fields,
+                }
+            )
+        self.assertEqual(json.loads(sent.await_args.args[0])["type"], "auth_invalid")
+
+        async def report():
+            response = await self._command(
+                "report", namespace="brews", batch_id=batch["id"]
+            )
+            report = response["result"]
+            validator = stock_validators()["websocket.json"]
+            validator.evolve(
+                schema={**validator.schema, "$ref": "#/$defs/BrewReport"}
+            ).validate(report)
+            return report
+
+        before = await report()
+        self.assertEqual(before["revision"], 1)
+        self.assertEqual(before["factual_ibu"]["calculation"], {"action": "first"})
+        applied = await self._command(
+            "calculate_factual_ibu", namespace="brews", **fields
+        )
+        self.assertEqual(applied["result"]["outcome"], "applied")
+        stale = await self._command(
+            "calculate_factual_ibu", namespace="brews", **fields
+        )
+        self.assertEqual(stale["result"]["outcome"], "revision_conflict")
+        after = await report()
+        self.assertEqual(after["revision"], 2)
+        self.assertEqual(after["factual_ibu"]["actual"]["status"], "complete")
+        self.assertEqual(
+            after["factual_ibu"]["calculation"],
+            {
+                "action": None,
+                "reason": "already_calculated",
+            },
         )

@@ -520,6 +520,8 @@ def _profile(
     cooling: int,
     entries: Sequence[Entry],
     times: Sequence[datetime],
+    *,
+    prepare_profile: bool,
 ) -> tuple[HotProfile | None, Issue | None, tuple[float, ...]]:
     if volume.value is None or evaporation.value is None or minutes <= 0:
         return None, Issue.PROFILE, ()
@@ -552,6 +554,8 @@ def _profile(
     try:
         if terminal:
             apply_volume_changes(volume.value, terminal)
+        if not prepare_profile:
+            return None, None, tuple(terminal)
         profile = build_hot_profile(
             boil_minutes=minutes,
             post_boil_l=volume.value,
@@ -582,12 +586,14 @@ def build_actual_smph_context(
     *,
     pinned_plan: HopPlan | None = None,
     losses_l: Mapping[str, float | None] | None = None,
+    prepare_profile: bool = True,
 ) -> ActualSmphContext:
     """Read facts without changing the brew, plan, or journal.
 
     Supply only the plan pinned to this brew. Known unreturned losses are
     keyed by the source journal entry and expressed at 20 °C. An explicit
     None flags a known loss of unknown size. Planned volumes are never used.
+    With prepare_profile=False, check structural inputs without modeling cooling.
     """
     ordered = journal_order(brew)
     entries = [entry for _, _, entry in ordered]
@@ -685,6 +691,7 @@ def build_actual_smph_context(
         cooling,
         entries,
         times,
+        prepare_profile=prepare_profile,
     )
     return ActualSmphContext(
         volume,

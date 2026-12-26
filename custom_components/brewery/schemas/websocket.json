@@ -817,6 +817,15 @@
             },
             "comparison_reason": {
               "type": "string"
+            },
+            "calculation": {
+              "type": "object",
+              "properties": {
+                "action": {"enum": ["first", "retry", null]},
+                "reason": {"type": "string"}
+              },
+              "required": ["action"],
+              "additionalProperties": false
             }
           },
           "required": [

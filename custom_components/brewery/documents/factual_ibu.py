@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 from ..domain.calculations._smph_model import BudgetExhausted, WorkBudget
 from ..domain.calculations.smph_forecast import ForecastUnavailable, forecast_batch
 from ..domain.calculations.smph_kinetics import prepare_hot_kinetics
+from ..domain.efsm import CommandUnavailable
 from ..domain.efsm.brew_report import extract_phase
 from ..domain.efsm.journal import restore_stage
 from ..domain.efsm.pre_boil_context import KettlePlan
@@ -28,15 +29,33 @@ KINETICS_BUDGET = 250_000
 _LOGGER = logging.getLogger(__name__)
 
 
+_TRANSFER_INPUTS = {
+    "id",
+    "type",
+    "stage",
+    "occurred_at",
+    "volume",
+    "measured_volume",
+    "temperature",
+}
+
+
 def _facts(brew: StartedBrew) -> list[object]:
     return [
-        {key: value for key, value in entry.items() if key != "text"}
+        {
+            key: value
+            for key, value in entry.items()
+            if key != "text"
+            and (entry["type"] != "transfer" or key in _TRANSFER_INPUTS)
+        }
         for entry in brew["journal"]
         if entry["type"] != "note"
     ]
 
 
-def _context(batch: Batch, brew: StartedBrew) -> ActualSmphContext:
+def _context(
+    batch: Batch, brew: StartedBrew, *, prepare_profile: bool = True
+) -> ActualSmphContext:
     beer = brew["recipe"]["beerjson"]
     boil = beer.get("boil")
     evaporation = None
@@ -59,11 +78,38 @@ def _context(batch: Batch, brew: StartedBrew) -> ActualSmphContext:
             chiller=batch.get("clarifications", {}).get("chiller_type"),
         ),
         pinned_plan=effective_plan(batch, brew["recipe"]),
+        prepare_profile=prepare_profile,
     )
 
 
-def calculate_factual_ibu(batch: Batch, brew: StartedBrew) -> dict[str, Any]:
-    """Return one versioned result with explicit scope and failure reason."""
+def _input_rejection(context: ActualSmphContext) -> str | None:
+    if any(
+        hop.issue in (Issue.HOP_PACKAGE, Issue.HOP_COMPOSITION) for hop in context.hops
+    ):
+        return "missing_pinned_hop_inputs"
+    if (
+        context.profile_issue is not None
+        or context.gravity.value is None
+        or (not context.modeled_portions and any(hop.issue for hop in context.hops))
+    ):
+        return "insufficient_inputs"
+    return None
+
+
+def _structural_rejection(batch: Batch, brew: StartedBrew) -> str | None:
+    try:
+        return _input_rejection(_context(batch, brew, prepare_profile=False))
+    except ValueError, ArithmeticError:
+        return "insufficient_inputs"
+
+
+def calculate_factual_ibu(
+    batch: Batch, brew: StartedBrew, *, explicit: bool = False
+) -> dict[str, Any]:
+    """Return a versioned result, rejecting incomplete inputs of explicit commands."""
+    if explicit and (reason := _structural_rejection(batch, brew)):
+        raise CommandUnavailable(reason)
+
     basis = {
         "facts": _facts(brew),
         "recipe": brew["recipe"],
@@ -100,18 +146,10 @@ def calculate_factual_ibu(batch: Batch, brew: StartedBrew) -> dict[str, Any]:
             }
         )
         result["issues"] = issues
-        if Issue.HOP_PACKAGE in issues or Issue.HOP_COMPOSITION in issues:
-            return {
-                **result,
-                "status": "unavailable",
-                "reason": "missing_pinned_hop_inputs",
-            }
-        if (
-            context.profile is None
-            or context.gravity.value is None
-            or (not context.complete and not context.modeled_portions)
-        ):
-            return {**result, "status": "unavailable", "reason": "insufficient_inputs"}
+        if reason := _input_rejection(context):
+            return {**result, "status": "unavailable", "reason": reason}
+        if context.profile is None:
+            raise RuntimeError("The hot profile is missing after preparation")
         kinetics = prepare_hot_kinetics(
             context.profile, budget=WorkBudget(KINETICS_BUDGET)
         )
@@ -187,6 +225,17 @@ def completed_ibu_update(
     return calculate_factual_ibu(batch, brew)
 
 
+def _calculation_availability(
+    batch: Batch, brew: StartedBrew, stored: FactualIbu | None
+) -> dict[str, str | None]:
+    if stored is not None and stored["status"] != "retryable":
+        return {"action": None, "reason": stored.get("reason", "already_calculated")}
+
+    if rejection := _structural_rejection(batch, brew):
+        return {"action": None, "reason": rejection}
+    return {"action": "first" if stored is None else "retry"}
+
+
 def project_factual_ibu(batch: Batch, brew: StartedBrew, stage: str) -> dict[str, Any]:
     """Read archived values as stored and derive a live estimate for active brews."""
     plan = effective_plan(batch, brew["recipe"])
@@ -199,6 +248,10 @@ def project_factual_ibu(batch: Batch, brew: StartedBrew, stage: str) -> dict[str
     else:
         actual = calculate_factual_ibu(batch, brew)
     payload: dict[str, Any] = {"actual": actual, "accepted": original}
+    if stage == "completed":
+        payload["calculation"] = _calculation_availability(
+            batch, brew, batch.get("factual_ibu")
+        )
     if not original:
         payload["comparison_reason"] = (
             plan.get("unavailable_reason", "no_accepted_forecast")
@@ -208,5 +261,7 @@ def project_factual_ibu(batch: Batch, brew: StartedBrew, stage: str) -> dict[str
     elif actual is None or actual["status"] != "complete":
         payload["comparison_reason"] = "no_complete_factual_forecast"
     elif original["model_version"] != actual["model_version"]:
-        payload["comparison_reason"] = "incompatible_model_versions"
+        payload["comparison_reason"] = (
+            "incompatible_model_versions_without_pinned_forecast_inputs"
+        )
     return payload

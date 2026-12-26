@@ -1343,7 +1343,7 @@ async def async_register_commands(hass: HomeAssistant) -> None:
         "brewery/batches/start": _async_planning,
         "brewery/brews/get": _async_brew,
         "brewery/brews/report": _async_brew,
-        "brewery/brews/calculate_factual_ibu": websocket_api.require_admin(_async_brew),
+        "brewery/brews/calculate_factual_ibu": _async_brew,
         "brewery/brews/fermentation": _async_fermentation,
         "brewery/brews/subscribe": _async_brew,
         "brewery/brews/subscribe_active": _async_subscribe_active,

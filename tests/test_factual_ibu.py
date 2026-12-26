@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
-from brew_fixtures import completed_brew_batch, journal_entry
+from brew_fixtures import completed_brew_batch, journal_entry, tempered_volume_at
 
 from custom_components.brewery.documents.brew_journal import BrewJournal
 from custom_components.brewery.documents.catalog_projection import batch_summary
@@ -22,6 +22,9 @@ from custom_components.brewery.documents.hop_plan import (
 )
 from custom_components.brewery.documents.schema_loader import DocumentLoader
 from custom_components.brewery.domain.calculations._smph_model import BudgetExhausted
+from custom_components.brewery.domain.calculations.smph_forecast import (
+    ForecastUnavailable,
+)
 from custom_components.brewery.domain.efsm import CommandUnavailable
 from custom_components.brewery.domain.storage.sqlite import (
     RevisionConflictError,
@@ -30,6 +33,11 @@ from custom_components.brewery.domain.storage.sqlite import (
 
 _KINETICS = "custom_components.brewery.documents.factual_ibu.prepare_hot_kinetics"
 _CALCULATE = "custom_components.brewery.documents.brew_journal.calculate_factual_ibu"
+_FORECAST = "custom_components.brewery.documents.factual_ibu.forecast_batch"
+_HOT_PROFILE = (
+    "custom_components.brewery.documents.actual_smph_context.build_hot_profile"
+)
+_MODEL_VERSION = "custom_components.brewery.documents.factual_ibu.MODEL_VERSION"
 
 
 class FactualIbuTest(TestCase):
@@ -61,12 +69,16 @@ class FactualIbuTest(TestCase):
 
     def test_explicit_first_result_is_archived_and_preserves_journal_and_plan(self):
         self._insert()
-        with patch(_KINETICS) as kinetics:
+        with patch(_HOT_PROFILE) as profile, patch(_KINETICS) as kinetics:
             projection = project_factual_ibu(
                 self.batch, self.batch["brew"], "completed"
             )
             self.assertIsNone(projection["actual"])
+            self.assertEqual(projection["calculation"], {"action": "first"})
+            self.assertEqual(projection["comparison_reason"], "no_accepted_forecast")
+            profile.assert_not_called()
             kinetics.assert_not_called()
+        self.assertEqual(self.journal.read(self.batch_id).revision, 1)
         result = self.journal.calculate_factual_ibu(self.batch_id, expected_revision=1)
         actual = result.payload["factual_ibu"]
         self.assertEqual(actual["status"], "complete")
@@ -103,7 +115,7 @@ class FactualIbuTest(TestCase):
         self.assertEqual(failed.payload["factual_ibu"]["reason"], "budget")
         self.assertEqual(failed.payload, again.payload)
 
-        def concurrent_edit(batch, brew):
+        def concurrent_edit(batch, brew, *, explicit):
             with open_document_store(self.path) as other:
                 BrewJournal(other, self.loader, {}).correct_entry(
                     self.batch_id,
@@ -112,7 +124,7 @@ class FactualIbuTest(TestCase):
                     expected_revision=3,
                     observed_at=self.now,
                 )
-            return calculate_factual_ibu(batch, brew)
+            return calculate_factual_ibu(batch, brew, explicit=explicit)
 
         with (
             patch(_CALCULATE, side_effect=concurrent_edit),
@@ -127,6 +139,126 @@ class FactualIbuTest(TestCase):
         )
         self.assertEqual(recovered.payload["factual_ibu"]["status"], "complete")
         self.assertEqual(recovered.payload["brew"], latest.payload["brew"])
+
+    def test_permanent_retry_result_is_committed_only_at_the_expected_revision(self):
+        self._insert()
+        with (
+            patch(_FORECAST, side_effect=RuntimeError("temporary failure")),
+            self.assertLogs("custom_components.brewery.documents.factual_ibu", "ERROR"),
+        ):
+            failed = self.journal.calculate_factual_ibu(
+                self.batch_id, expected_revision=1
+            )
+        self.assertEqual(failed.payload["factual_ibu"]["reason"], "calculation_failed")
+
+        def outside_model_after_edit(*args, **kwargs):
+            with open_document_store(self.path) as other:
+                BrewJournal(other, self.loader, {}).correct_entry(
+                    self.batch_id,
+                    "note",
+                    {"text": "concurrent edit"},
+                    expected_revision=2,
+                    observed_at=self.now,
+                )
+            return ForecastUnavailable.OUTSIDE_MODEL
+
+        with (
+            patch(_FORECAST, side_effect=outside_model_after_edit),
+            self.assertRaises(RevisionConflictError),
+        ):
+            self.journal.calculate_factual_ibu(self.batch_id, expected_revision=2)
+        current = self.journal.read(self.batch_id)
+        self.assertEqual(current.revision, 3)
+        self.assertEqual(current.payload["factual_ibu"], failed.payload["factual_ibu"])
+        self.assertIn(
+            "concurrent edit",
+            [entry.get("text") for entry in current.payload["brew"]["journal"]],
+        )
+        self.assertEqual(
+            project_factual_ibu(current.payload, current.payload["brew"], "completed")[
+                "calculation"
+            ],
+            {"action": "retry"},
+        )
+
+        with (
+            patch(_FORECAST, return_value=ForecastUnavailable.OUTSIDE_MODEL),
+            patch(_MODEL_VERSION, "next"),
+        ):
+            self.journal.calculate_factual_ibu(self.batch_id, expected_revision=3)
+        stored = self.journal.read(self.batch_id)
+        result = stored.payload["factual_ibu"]
+        self.assertEqual(stored.revision, 4)
+        self.assertEqual(stored.payload["brew"], current.payload["brew"])
+        self.assertEqual(result["status"], "unavailable")
+        self.assertEqual(result["reason"], "outside_model")
+        self.assertEqual(result["model_version"], "next")
+        self.assertEqual(
+            project_factual_ibu(stored.payload, stored.payload["brew"], "completed")[
+                "calculation"
+            ],
+            {"action": None, "reason": "outside_model"},
+        )
+        with (
+            patch(_FORECAST) as forecast,
+            self.assertRaisesRegex(CommandUnavailable, "outside_model"),
+        ):
+            self.journal.calculate_factual_ibu(self.batch_id, expected_revision=4)
+        forecast.assert_not_called()
+        self.assertEqual(self.journal.read(self.batch_id), stored)
+
+    def test_renaming_transfer_preserves_history_but_changing_volume_recalculates(self):
+        brew = self.batch["brew"]
+        brew["journal"] = [
+            entry
+            for entry in brew["journal"]
+            if not (
+                entry["stage"] == "boil"
+                and entry.get("checkpoint") == "end"
+                and entry.get("metric") == "volume"
+            )
+        ]
+        transfer = next(
+            entry for entry in brew["journal"] if entry["type"] == "transfer"
+        )
+        transfer["name"] = "First"
+        self._insert()
+        original = self.journal.calculate_factual_ibu(
+            self.batch_id, expected_revision=1
+        )
+        archived = original.payload["factual_ibu"]
+        self.assertEqual(
+            archived["inputs"]["volume"]["source"], "transfers_and_residual"
+        )
+
+        with patch(_MODEL_VERSION, "next"):
+            with patch(_KINETICS) as kinetics:
+                renamed = self.journal.correct_entry(
+                    self.batch_id,
+                    transfer["id"],
+                    {"name": "Second"},
+                    expected_revision=2,
+                    observed_at=self.now,
+                )
+                kinetics.assert_not_called()
+            self.assertEqual(renamed.payload["factual_ibu"], archived)
+            saved = next(
+                entry
+                for entry in renamed.payload["brew"]["journal"]
+                if entry["id"] == transfer["id"]
+            )
+            self.assertEqual(saved, {**transfer, "name": "Second"})
+            edited = self.journal.correct_entry(
+                self.batch_id,
+                transfer["id"],
+                {"volume": tempered_volume_at(21, 25)},
+                expected_revision=3,
+                observed_at=self.now,
+            )
+        estimate = edited.payload["factual_ibu"]
+        self.assertEqual(estimate["model_version"], "next")
+        self.assertAlmostEqual(estimate["inputs"]["volume"]["value"], 21)
+        self.assertNotEqual(estimate["input_basis"], archived["input_basis"])
 
     def test_completion_and_factual_correction_replace_an_unavailable_estimate(self):
         self.batch["brew"]["journal"].pop()
@@ -194,11 +326,26 @@ class FactualIbuTest(TestCase):
             ),
         )
         self._insert()
+        with patch(_HOT_PROFILE) as profile, patch(_KINETICS) as kinetics:
+            projection = project_factual_ibu(
+                self.batch, self.batch["brew"], "completed"
+            )
+            self.assertIsNone(projection["actual"])
+            self.assertIsNone(projection["accepted"])
+            self.assertEqual(projection["comparison_reason"], "no_accepted_forecast")
+            self.assertEqual(
+                projection["calculation"],
+                {"action": None, "reason": "missing_pinned_hop_inputs"},
+            )
+            profile.assert_not_called()
+            kinetics.assert_not_called()
         with (
+            patch(_HOT_PROFILE) as profile,
             patch(_KINETICS) as kinetics,
             self.assertRaisesRegex(CommandUnavailable, "missing_pinned_hop_inputs"),
         ):
             self.journal.calculate_factual_ibu(self.batch_id, expected_revision=1)
+        profile.assert_not_called()
         kinetics.assert_not_called()
         stored = self.journal.read(self.batch_id)
         self.assertEqual(stored.revision, 1)
@@ -274,15 +421,36 @@ class FactualIbuTest(TestCase):
                 "forecast": original,
             },
         )
+        without_forecast = deepcopy(self.batch)
+        del without_forecast["hop_plan"]["forecast"]
+        without_forecast["hop_plan"]["unavailable_reason"] = "manual_plan"
+        with patch(_HOT_PROFILE) as profile, patch(_FORECAST) as forecast:
+            legacy = project_factual_ibu(
+                without_forecast, without_forecast["brew"], "completed"
+            )
+        profile.assert_not_called()
+        forecast.assert_not_called()
+        self.assertEqual(legacy["calculation"], {"action": "first"})
+        self.assertEqual(legacy["comparison_reason"], "manual_plan")
+        self.assertIsNone(legacy["accepted"])
         self._insert()
         result = self.journal.calculate_factual_ibu(self.batch_id, expected_revision=1)
         projection = project_factual_ibu(
             result.payload, result.payload["brew"], "completed"
         )
         self.assertEqual(projection["accepted"], original)
-        self.assertEqual(projection["comparison_reason"], "incompatible_model_versions")
+        self.assertEqual(
+            projection["comparison_reason"],
+            "incompatible_model_versions_without_pinned_forecast_inputs",
+        )
         actual = projection["actual"]
         self.assertEqual(actual["status"], "complete")
+        same_version = deepcopy(result.payload)
+        same_version["hop_plan"]["forecast"]["model_version"] = actual["model_version"]
+        comparable = project_factual_ibu(
+            same_version, same_version["brew"], "completed"
+        )
+        self.assertNotIn("comparison_reason", comparable)
         [dose] = actual["contributions"]
         self.assertEqual(dose["index"], 0)
         self.assertEqual(dose["grams"], 25)

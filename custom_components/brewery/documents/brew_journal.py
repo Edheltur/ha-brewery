@@ -561,9 +561,7 @@ class BrewJournal:
         if previous is not None and previous["status"] != "retryable":
             raise CommandUnavailable(previous.get("reason", "already_calculated"))
 
-        factual = calculate_factual_ibu(batch, brew)
-        if factual["status"] == "unavailable":
-            raise CommandUnavailable(factual["reason"])
+        factual = calculate_factual_ibu(batch, brew, explicit=True)
         updated = self._loader.batch_payload({**batch, "factual_ibu": factual})
         return self._commit(updated, expected_revision)
 
