@@ -22,7 +22,9 @@ class HopCatalogLookupTests(TestCase):
             ],
         )
         self.assertEqual(len({(v.name, v.catalog_countries) for v in variants}), 4)
-        self.assertEqual(hop_candidates(name="wfb 135"), variants)
+        self.assertEqual(hop_candidates(name="WFB 135"), variants)
+        self.assertEqual(hop_candidates(name="WFB135"), variants)
+        self.assertEqual(hop_candidates(name="NorthernBrewer"), ())
         self.assertEqual(hop_candidates(ihgc=" nbr "), variants)
         self.assertEqual(hop_candidates(name="WFB 135", ihgc="NBR"), variants)
         self.assertEqual(hop_candidates(name="Northern Brewer (UK)"), variants[2:3])
@@ -31,6 +33,7 @@ class HopCatalogLookupTests(TestCase):
         (surge,) = hop_candidates(ihgc="TSU")
         self.assertIsNone(surge.identity["source_code"])
         self.assertEqual(hop_candidates(name="hbc  1325"), (surge,))
+        self.assertEqual(hop_candidates(name="HBC1325"), (surge,))
         self.assertEqual(hop_candidates(name="TerraSurge"), (surge,))
         (pahto,) = hop_candidates(name="Pahto")
         self.assertEqual(pahto.identity["source_code"], "682")
@@ -39,6 +42,16 @@ class HopCatalogLookupTests(TestCase):
         self.assertEqual(hop_candidates(ihgc="682"), ())
         self.assertEqual(hop_candidates(ihgc="TFL"), ())
         self.assertEqual(hop_candidates(name="HBC 682"), ())
+        self.assertEqual(hop_candidates(name="HBC682"), ())
+        self.assertEqual(hop_candidates(name="682"), ())
+
+    def test_trademark_signs_do_not_change_name_matching(self):
+        (amarillo,) = hop_candidates(name="Amarillo VGXP01")
+        self.assertEqual(amarillo.key.slug, "amarillo-vgxp01")
+        self.assertEqual(amarillo.name, "Amarillo™ VGXP01")
+        self.assertEqual(hop_candidates(name="Amarillo™ VGXP01"), (amarillo,))
+        self.assertEqual(hop_candidates(name="Amarillo® VGXP01"), (amarillo,))
+        self.assertEqual(hop_candidates(name="AmarilloVGXP01"), ())
 
     def test_blank_or_unknown_code_does_not_block_name_matches(self):
         pahto = hop_candidates(name="Pahto")

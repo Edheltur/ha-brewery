@@ -2,6 +2,7 @@
 
 # Relative imports keep this module usable in the release ZIP.
 # ruff: noqa: TID252
+import re
 from copy import deepcopy
 from dataclasses import dataclass
 from functools import cache
@@ -21,6 +22,7 @@ if TYPE_CHECKING:
     )
 
 _DATA = Path(__file__).resolve().parents[1] / "data" / "hops.json"
+_SELECTION_NUMBER = re.compile(r"(?:wfb|hbc) [0-9]+")
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,7 +57,7 @@ class HopCardDetails:
 
 
 def _normalized(value: str) -> str:
-    value = value.strip().removesuffix("™").removesuffix("®")
+    value = value.replace("™", "").replace("®", "")
     return " ".join(normalize("NFKC", value).casefold().split())
 
 
@@ -84,7 +86,12 @@ def hop_candidates(
         card_name = _normalized(card["name"])
         # A base name may refer to several cards with parenthesized variants.
         names = {card_name, card_name.partition(" (")[0]}
-        names.update(_normalized(alias) for alias in identity["aliases"])
+        for alias in identity["aliases"]:
+            normalized_alias = _normalized(alias)
+            names.add(normalized_alias)
+            # Compact spelling is recognized only for verified breeding aliases.
+            if _SELECTION_NUMBER.fullmatch(normalized_alias):
+                names.add(normalized_alias.replace(" ", ""))
         checked_code = identity["ihgc_2026_code"]
         if (query and query in names) or (
             code and checked_code is not None and code == _normalized(checked_code)
