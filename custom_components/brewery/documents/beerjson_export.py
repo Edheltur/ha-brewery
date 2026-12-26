@@ -24,13 +24,13 @@ if TYPE_CHECKING:
         Recipe,
         RecipeType,
         TargetIons,
-        TimingType,
     )
     from ..models.generated.vendor.beerjson.beer import BeerJsonDocument
     from ..models.generated.vendor.beerjson.measureable_units import (
         MassType,
         VolumeType,
     )
+    from ..models.generated.vendor.beerjson.timing import TimingType
     from .schema_loader import DocumentLoader
 
 
