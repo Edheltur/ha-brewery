@@ -40,6 +40,21 @@
     "invalid_water_targets": {
       "message": "Invalid target concentration at {path}"
     },
+    "invalid_hop_package": {
+      "message": "Invalid hop package field {path}"
+    },
+    "hop_package_revision_conflict": {
+      "message": "Hop package revision has changed"
+    },
+    "hop_packages_unavailable": {
+      "message": "Hop package storage is unavailable"
+    },
+    "hop_package_not_found": {
+      "message": "Hop package was not found"
+    },
+    "hop_card_unavailable": {
+      "message": "Selected hop card is unavailable"
+    },
     "catalog_unavailable": {
       "message": "Recipe catalog is unavailable"
     },

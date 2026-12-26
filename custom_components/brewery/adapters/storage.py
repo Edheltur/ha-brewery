@@ -139,5 +139,7 @@ def _validate_document(document_type: str, payload: str) -> None:
             loader.recipe(payload)
         case "batch":
             loader.batch(payload)
+        case "hop_package":
+            loader.hop_package(payload)
         case _:
             raise StorageFormatError(f"Unknown stored document type {document_type!r}")

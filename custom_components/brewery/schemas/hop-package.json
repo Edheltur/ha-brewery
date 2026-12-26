@@ -1,0 +1,329 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/Edheltur/ha-brewery/master/custom_components/brewery/schemas/hop-package.json",
+  "title": "HopPackage",
+  "type": "object",
+  "properties": {
+    "id": {"$ref": "#/$defs/HopPackageId"},
+    "facts": {"$ref": "#/$defs/HopPackageFacts"},
+    "catalog": {"$ref": "#/$defs/HopPackageCardSnapshot"}
+  },
+  "required": ["id", "facts"],
+  "additionalProperties": false,
+  "$defs": {
+    "HopPackageId": {
+      "type": "string",
+      "minLength": 36,
+      "maxLength": 36,
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "HopPackageDate": {
+      "oneOf": [
+        {
+          "title": "HopPackageDay",
+          "type": "object",
+          "properties": {
+            "precision": {"const": "day"},
+            "value": {"type": "string", "format": "date", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
+            "source": {"enum": ["label", "reported"]}
+          },
+          "required": ["precision", "value", "source"],
+          "additionalProperties": false
+        },
+        {
+          "title": "HopPackageMonth",
+          "type": "object",
+          "properties": {
+            "precision": {"const": "month"},
+            "value": {
+              "type": "string",
+              "minLength": 7,
+              "maxLength": 7,
+              "pattern": "^(?!0000)[0-9]{4}-(0[1-9]|1[0-2])$"
+            },
+            "source": {"enum": ["label", "reported"]}
+          },
+          "required": ["precision", "value", "source"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "HopPackageForm": {
+      "oneOf": [
+        {
+          "title": "SupportedHopPackageForm",
+          "type": "object",
+          "properties": {"kind": {"enum": ["pellet", "cone"]}, "source": {"enum": ["label", "reported"]}},
+          "required": ["kind", "source"],
+          "additionalProperties": false
+        },
+        {
+          "title": "UnsupportedHopPackageForm",
+          "type": "object",
+          "properties": {
+            "kind": {"const": "unsupported"},
+            "label": {"type": "string", "pattern": "\\S"},
+            "source": {"enum": ["label", "reported"]}
+          },
+          "required": ["kind", "label", "source"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "HopGrowingOrigin": {
+      "title": "HopGrowingOrigin",
+      "type": "object",
+      "properties": {"place": {"type": "string", "pattern": "\\S"}, "source": {"enum": ["label", "reported"]}},
+      "required": ["place", "source"],
+      "additionalProperties": false
+    },
+    "HopHarvestYear": {
+      "title": "HopHarvestYear",
+      "type": "object",
+      "properties": {
+        "value": {"type": "integer", "minimum": 1, "maximum": 9999},
+        "source": {"enum": ["label", "reported"]}
+      },
+      "required": ["value", "source"],
+      "additionalProperties": false
+    },
+    "HopRetailStorage": {
+      "title": "HopRetailStorage",
+      "type": "object",
+      "properties": {"temperature_c": {"enum": [4, 12, 20]}, "packaging": {"enum": ["vacuum", "air"]}},
+      "required": [],
+      "additionalProperties": false
+    },
+    "HopHomeStorage": {
+      "title": "HopHomeStorage",
+      "type": "object",
+      "properties": {"temperature_c": {"enum": [-18, 4, 20]}, "packaging": {"enum": ["vacuum", "air"]}},
+      "required": [],
+      "additionalProperties": false
+    },
+    "HopPackageFacts": {
+      "title": "HopPackageFacts",
+      "type": "object",
+      "properties": {
+        "name": {"type": "string", "pattern": "\\S"},
+        "observed_on": {"type": "string", "format": "date", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
+        "declared_aa_pct": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100,
+          "description": "Label AA as a percentage, including zero."
+        },
+        "form": {"$ref": "#/$defs/HopPackageForm"},
+        "growing_origin": {
+          "$ref": "#/$defs/HopGrowingOrigin",
+          "description": "Place of cultivation, not the packer's address or a catalog country."
+        },
+        "harvest_year": {"$ref": "#/$defs/HopHarvestYear"},
+        "industrial_packed": {"$ref": "#/$defs/HopPackageDate"},
+        "retail_repacked": {"$ref": "#/$defs/HopRetailDate"},
+        "purchased": {"$ref": "#/$defs/HopPackageDate"},
+        "retail_storage": {"$ref": "#/$defs/HopRetailStorage"},
+        "home_storage": {"$ref": "#/$defs/HopHomeStorage"},
+        "notes": {"type": "string"}
+      },
+      "required": ["name", "observed_on"],
+      "additionalProperties": false,
+      "description": "Optional facts are unknown when omitted. Calendar values are kept at their reported precision."
+    },
+    "HopPackageCardKey": {
+      "title": "HopPackageCardKey",
+      "type": "object",
+      "properties": {
+        "source": {"type": "string", "pattern": "\\S"},
+        "slug": {"type": "string", "pattern": "\\S"},
+        "version": {"type": "string", "pattern": "\\S"}
+      },
+      "required": ["source", "slug", "version"],
+      "additionalProperties": false
+    },
+    "HopPackageCardSnapshot": {
+      "title": "HopPackageCardSnapshot",
+      "type": "object",
+      "properties": {
+        "key": {"$ref": "#/$defs/HopPackageCardKey"},
+        "card": {"$ref": "#/$defs/HopSnapshotCard"},
+        "source": {"$ref": "#/$defs/HopSnapshotSource"},
+        "ihgc": {"$ref": "#/$defs/HopSnapshotIhgc"},
+        "storage_conditions": {"type": "string", "pattern": "\\S"}
+      },
+      "required": ["key", "card", "source", "ihgc", "storage_conditions"],
+      "additionalProperties": false,
+      "description": "Stable persisted format for card and provenance, independent of the live catalog schema."
+    },
+    "HopSnapshotMeasurement": {
+      "title": "HopSnapshotMeasurement",
+      "oneOf": [
+        {
+          "title": "UnknownHopSnapshotMeasurement",
+          "type": "object",
+          "properties": {"kind": {"type": "string", "const": "unknown"}},
+          "required": ["kind"],
+          "additionalProperties": false
+        },
+        {
+          "title": "PointHopSnapshotMeasurement",
+          "type": "object",
+          "properties": {
+            "kind": {"type": "string", "const": "point"},
+            "value": {"type": "number", "minimum": 0, "maximum": 100}
+          },
+          "required": ["kind", "value"],
+          "additionalProperties": false
+        },
+        {
+          "title": "RangeHopSnapshotMeasurement",
+          "type": "object",
+          "properties": {
+            "kind": {"type": "string", "const": "range"},
+            "min": {"type": "number", "minimum": 0, "maximum": 100},
+            "max": {"type": "number", "minimum": 0, "maximum": 100}
+          },
+          "required": ["kind", "min", "max"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "HopSnapshotStorage": {
+      "title": "HopSnapshotStorage",
+      "type": "object",
+      "properties": {
+        "text": {"type": ["string", "null"], "minLength": 1},
+        "loss_pct": {"$ref": "#/$defs/HopSnapshotMeasurement"},
+        "applicability": {"type": "string", "enum": ["approximate", "unknown", "outside_model"]}
+      },
+      "required": ["text", "loss_pct", "applicability"],
+      "additionalProperties": false
+    },
+    "HopSnapshotIdentity": {
+      "title": "HopSnapshotIdentity",
+      "type": "object",
+      "properties": {
+        "source_code": {"type": ["string", "null"], "minLength": 1},
+        "ihgc_2026_code": {"type": ["string", "null"], "minLength": 1},
+        "check": {"type": "string", "enum": ["listed_code", "verified_alias", "unlisted_code", "no_code"]},
+        "aliases": {"type": "array", "items": {"type": "string", "minLength": 1}},
+        "warnings": {"type": "array", "items": {"type": "string", "minLength": 1}}
+      },
+      "required": ["source_code", "ihgc_2026_code", "check", "aliases", "warnings"],
+      "additionalProperties": false
+    },
+    "HopSnapshotCard": {
+      "title": "HopSnapshotCard",
+      "type": "object",
+      "properties": {
+        "slug": {"type": "string", "minLength": 1},
+        "name": {"type": "string", "minLength": 1},
+        "url": {"type": "string", "format": "uri"},
+        "countries": {"type": "array", "items": {"type": "string", "minLength": 1}},
+        "usage": {"type": ["string", "null"], "minLength": 1},
+        "source_reference": {"type": ["string", "null"], "minLength": 1},
+        "source_status": {"type": ["string", "null"], "minLength": 1},
+        "source_warning": {"type": ["string", "null"], "minLength": 1},
+        "identity": {"$ref": "#/$defs/HopSnapshotIdentity"},
+        "aa_pct": {"$ref": "#/$defs/HopSnapshotMeasurement"},
+        "ba_pct": {"$ref": "#/$defs/HopSnapshotMeasurement"},
+        "storage": {"$ref": "#/$defs/HopSnapshotStorage"}
+      },
+      "required": [
+        "slug",
+        "name",
+        "url",
+        "countries",
+        "usage",
+        "source_reference",
+        "source_status",
+        "source_warning",
+        "identity",
+        "aa_pct",
+        "ba_pct",
+        "storage"
+      ],
+      "additionalProperties": false,
+      "description": "Persisted card shape. Project incompatible future catalog structures to this contract before writing."
+    },
+    "HopSnapshotSource": {
+      "title": "HopSnapshotSource",
+      "type": "object",
+      "properties": {
+        "key": {"type": "string", "const": "listehoublon"},
+        "attribution": {"type": "string", "minLength": 1},
+        "url": {"type": "string", "format": "uri"},
+        "resource_url": {"type": "string", "format": "uri"},
+        "retrieved_url": {"type": "string", "format": "uri"},
+        "license": {"type": "string", "const": "CC BY 4.0"},
+        "license_url": {"type": "string", "format": "uri"},
+        "produced_at": {"type": "string", "format": "date-time"},
+        "content_updated_at": {"type": "string", "format": "date-time"},
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "ihgc_code_edition": {"type": "string", "pattern": "^[1-9][0-9]{3}$", "minLength": 4, "maxLength": 4},
+        "notes": {"type": "array", "items": {"type": "string", "minLength": 1}},
+        "transformations": {"type": "array", "items": {"type": "string", "minLength": 1}}
+      },
+      "required": [
+        "key",
+        "attribution",
+        "url",
+        "resource_url",
+        "retrieved_url",
+        "license",
+        "license_url",
+        "produced_at",
+        "content_updated_at",
+        "sha256",
+        "ihgc_code_edition",
+        "notes",
+        "transformations"
+      ],
+      "additionalProperties": false
+    },
+    "HopSnapshotIhgc": {
+      "title": "HopSnapshotIhgc",
+      "type": "object",
+      "properties": {
+        "edition": {"type": "string", "pattern": "^[1-9][0-9]{3}$", "minLength": 4, "maxLength": 4},
+        "url": {"type": "string", "format": "uri"},
+        "retrieved_url": {"type": "string", "format": "uri"},
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+      },
+      "required": ["edition", "url", "retrieved_url", "sha256"],
+      "additionalProperties": false
+    },
+    "HopPackageSelection": {"oneOf": [{"$ref": "#/$defs/HopPackageCardKey"}, {"type": "null"}]},
+    "HopRetailDate": {
+      "oneOf": [
+        {
+          "title": "HopRetailDay",
+          "type": "object",
+          "properties": {
+            "precision": {"const": "day"},
+            "value": {"type": "string", "format": "date", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
+            "source": {"enum": ["label", "reported", "retail_manufacture_assumption"]}
+          },
+          "required": ["precision", "value", "source"],
+          "additionalProperties": false
+        },
+        {
+          "title": "HopRetailMonth",
+          "type": "object",
+          "properties": {
+            "precision": {"const": "month"},
+            "value": {
+              "type": "string",
+              "minLength": 7,
+              "maxLength": 7,
+              "pattern": "^(?!0000)[0-9]{4}-(0[1-9]|1[0-2])$"
+            },
+            "source": {"enum": ["label", "reported", "retail_manufacture_assumption"]}
+          },
+          "required": ["precision", "value", "source"],
+          "additionalProperties": false
+        }
+      ]
+    }
+  }
+}
