@@ -26,6 +26,7 @@ from ..domain.calculations.brew_context import (
     grain_mass_kg,
     milling_options,
 )
+from ..domain.calculations.kettle_volume import planned_post_boil_l
 from ..domain.calculations.preparation import preparation_tasks, suggests_ice
 from ..domain.calculations.recipe_scaling import RecipeScalingError
 from ..domain.calculations.recipe_style import resolve_bjcp_style
@@ -35,7 +36,7 @@ from ..domain.calculations.water_volumes import (
     water_volume_defaults,
 )
 from ..domain.efsm.addition_timing import boil_addition_remaining, is_cooling_addition
-from ..domain.quantities import Mass, is_mass
+from ..domain.quantities import Mass, Volume, is_mass
 from ..domain.storage.sqlite import RevisionConflictError
 from ..domain.tempered_volumes import (
     REFERENCE_TEMPERATURE_C,
@@ -315,6 +316,7 @@ def _get(
             snapshot, batch.get("clarifications", {})
         )
         _project_hops(result, batch, snapshot, snapshot)
+        _project_kettle_volumes(result, batch, snapshot)
     if is_completed_brew(batch):
         result["completed_brew"] = True
     if recipe is not None:
@@ -346,6 +348,7 @@ def _get(
         if not result["scaling_outdated"]:
             scaled = planning.effective_recipe(batch, recipe.payload)
             _project_hops(result, batch, recipe.payload, scaled)
+            _project_kettle_volumes(result, batch, scaled)
             result["hop_editor_rows"] = _hop_editor_rows(
                 recipe.payload,
                 scaled,
@@ -392,7 +395,46 @@ def _get(
             scaling_enabled=batch.get("recipe_scale", 1) != 1,
             clarifications=batch.get("clarifications"),
         )
+        _add_kettle_residual_field(result["edit_form"], batch)
     return result
+
+
+def _add_kettle_residual_field(form: FormDefinition, batch: Batch) -> None:
+    form["schema"].append(
+        {
+            "name": "expected_kettle_residual_volume",
+            "label_key": "ui.planning.expected_kettle_residual_volume",
+            "selector": {
+                "number": {
+                    "mode": "box",
+                    "min": 0,
+                    "step": "any",
+                    "unit_of_measurement": "l",
+                    "unit_label_key": "units.volume.l",
+                }
+            },
+        }
+    )
+    residual = batch.get("clarifications", {}).get("expected_kettle_residual_volume")
+    if residual is not None:
+        form["data"]["expected_kettle_residual_volume"] = residual["volume"]["value"]
+
+
+def _project_kettle_volumes(
+    result: BatchPlanningResult, batch: Batch, recipe: Recipe
+) -> None:
+    target = recipe["beerjson"]["batch_size"]
+    residual = batch.get("clarifications", {}).get("expected_kettle_residual_volume")
+    try:
+        fermenters = Volume(target).magnitude_in("l")
+        kettle = planned_post_boil_l(
+            target, residual["volume"]["value"] if residual is not None else None
+        )
+    except ValueError, OverflowError:
+        return
+    result["fermenter_target_l"] = fermenters
+    if isfinite(kettle):
+        result["planned_kettle_post_boil_l"] = kettle
 
 
 def _hop_editor_rows(
@@ -493,6 +535,7 @@ def _acceptance(value: dict[str, Any] | None) -> WaterPlanAcceptance | None:
 def _water_preview(preview: MineralizationPreview) -> WaterPlanPreview:
     return {
         "confirmation": preview.confirmation,
+        "expected_water_plan": preview.water_plan,
         "doses_g_l": preview.mineralization.doses_g_l,
         "mash": _vessel(preview.mineralization.mash),
         "sparge": _vessel(preview.mineralization.sparge),
@@ -804,6 +847,12 @@ def _update_batch(planning: BatchPlanning, msg: dict[str, Any]) -> object:
                         msg["sparge_water_reserve_volume"]
                     ),
                     expected_recipe_revision=msg.get("expected_recipe_revision"),
+                    expected_kettle_residual_volume=_number(residual)
+                    if (residual := msg.get("expected_kettle_residual_volume"))
+                    is not None
+                    else None,
+                    clear_kettle_residual="expected_kettle_residual_volume" in msg
+                    and residual is None,
                     clear_mineralization="mineralization" in msg
                     and msg["mineralization"] is None,
                     mineralization=_acceptance(msg.get("mineralization")),

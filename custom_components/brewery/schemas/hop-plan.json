@@ -51,6 +51,9 @@
         "batch_size": {
           "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/VolumeType"
         },
+        "expected_kettle_residual_volume": {
+          "type": "number", "minimum": 0, "maximum": 1.7976931348623157e+308
+        },
         "original_gravity": {
           "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/GravityType"
         },

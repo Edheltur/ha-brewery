@@ -28,13 +28,13 @@ from custom_components.brewery.domain.calculations.smph_kinetics import (
 
 
 class HopCalculationWebSocketTest(WebSocketTestCase):
-    async def _draft(self, *, scaled=False):
+    async def _draft(self, *, scaled=False, pre_boil_l=28):
         scale = 2 if scaled else 1
         self.original["batch_size"] = {"unit": "l", "value": 25 / scale}
         self.original["original_gravity"] = {"unit": "sg", "value": 1.05}
         self.original["boil"] = {
             "boil_time": {"unit": "min", "value": 60},
-            "pre_boil_size": {"unit": "l", "value": 28 / scale},
+            "pre_boil_size": {"unit": "l", "value": pre_boil_l / scale},
         }
         self.original["ingredients"]["hop_additions"] = [
             {
@@ -191,6 +191,93 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
         self.assertNotIn("forecast", plan)
         stale = await self._batch_command("preview_hop_calculation", **request)
         self.assertEqual(stale["error"]["code"], "planning_conflict")
+
+    async def test_kettle_residual_converges_on_the_preview_and_invalidates_the_plan(
+        self,
+    ):
+        request, _ = await self._draft(pre_boil_l=31.5)
+        self.client = self._connect(admin=False)
+        batch_id = request["batch_id"]
+        volumes = {
+            "batch_id": batch_id,
+            "mash_water_volume": 23,
+            "sparge_water_volume": 17,
+            "sparge_water_reserve_volume": 3,
+        }
+
+        async def set_volumes(**fields):
+            return await self._batch_command(
+                "set_water_volumes",
+                **volumes,
+                expected_revision=request["expected_revision"],
+                **fields,
+            )
+
+        async def read():
+            response = await self._batch_command("get", batch_id=batch_id)
+            self.assertTrue(response["success"], response)
+            return response["result"]
+
+        self.assertEqual((await read())["planned_kettle_post_boil_l"], 25)
+        for invalid in (-1, "3", True):
+            with self.subTest(invalid=invalid):
+                self.assertFalse(
+                    (await set_volumes(expected_kettle_residual_volume=invalid))[
+                        "success"
+                    ]
+                )
+                self.assertEqual(
+                    (await read())["revision"], request["expected_revision"]
+                )
+        saved_water = await set_volumes(expected_kettle_residual_volume=3)
+        self.assertTrue(saved_water["success"], saved_water)
+        request["expected_revision"] = saved_water["result"]["revision"]
+        plan_view = await read()
+        self.assertEqual(
+            plan_view["edit_form"]["data"]["expected_kettle_residual_volume"], 3
+        )
+        self.assertEqual(plan_view["fermenter_target_l"], 25)
+        self.assertEqual(plan_view["planned_kettle_post_boil_l"], 28)
+        self.assertEqual(
+            [
+                plan_view["edit_form"]["data"][key]
+                for key in volumes
+                if key != "batch_id"
+            ],
+            [23, 17, 3],
+        )
+        with patch(
+            "custom_components.brewery.adapters.hop_calculation._SEARCH_EVALUATIONS", 1
+        ):
+            for operation in ("preview_hop_calculation", "search_hop_calculation"):
+                response = await self._batch_command(operation, **request)
+                self.assertTrue(response["success"], response)
+                self.assertEqual(response["result"]["post_boil_l"], 28)
+                self.assertEqual(response["result"]["evaporation_l"], 3.5)
+                self.assertEqual(response["result"]["current"]["status"], "available")
+        saved_plan = await self._batch_command("save_hop_plan", **request)
+        self.assertTrue(saved_plan["success"], saved_plan)
+        pinned = saved_plan["result"]["batch"]["hop_plan"]
+        stale = await set_volumes(expected_kettle_residual_volume=1)
+        self.assertEqual(stale["error"]["code"], "planning_conflict")
+        request["expected_revision"] = saved_plan["result"]["revision"]
+
+        old_client_save = await set_volumes()
+        self.assertTrue(old_client_save["success"], old_client_save)
+        request["expected_revision"] = old_client_save["result"]["revision"]
+        self.assertEqual((await read())["planned_kettle_post_boil_l"], 28)
+        self.assertFalse((await read())["hop_plan_outdated"])
+        for value, expected in ((1, 26), (0, 25), (None, 25)):
+            changed = await set_volumes(expected_kettle_residual_volume=value)
+            self.assertTrue(changed["success"], changed)
+            request["expected_revision"] = changed["result"]["revision"]
+            view = await read()
+            self.assertTrue(view["hop_plan_outdated"])
+            self.assertEqual(view["batch"]["hop_plan"], pinned)
+            self.assertEqual(view["planned_kettle_post_boil_l"], expected)
+            self.assertEqual(
+                view["edit_form"]["data"].get("expected_kettle_residual_volume"), value
+            )
 
     async def test_cancelled_a_keeps_the_worker_slot_until_exit(self):
         request_a, recipe_id = await self._draft()

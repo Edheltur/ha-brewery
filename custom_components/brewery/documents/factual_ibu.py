@@ -10,6 +10,7 @@ from math import isfinite
 from typing import TYPE_CHECKING, Any
 
 from ..domain.calculations._smph_model import BudgetExhausted, WorkBudget
+from ..domain.calculations.kettle_volume import planned_post_boil_l
 from ..domain.calculations.smph_forecast import (
     BEER_AGE_LIMIT_DAYS,
     ForecastUnavailable,
@@ -74,7 +75,13 @@ def _context(
     )
     if boil and "pre_boil_size" in boil and not planned_extract:
         before = Volume(boil["pre_boil_size"]).magnitude_in("l")
-        after = Volume(beer["batch_size"]).magnitude_in("l")
+        residual = batch.get("clarifications", {}).get(
+            "expected_kettle_residual_volume"
+        )
+        after = planned_post_boil_l(
+            beer["batch_size"],
+            residual["volume"]["value"] if residual is not None else None,
+        )
         if isfinite(before - after) and before >= after > 0:
             evaporation = before - after
 
@@ -112,7 +119,7 @@ def _structural_rejection(batch: Batch, brew: StartedBrew) -> str | None:
 
 def factual_input_basis(batch: Batch, brew: StartedBrew) -> str:
     """Fingerprint the archived v1 inputs without preparing the model."""
-    basis = {
+    basis: dict[str, object] = {
         "facts": _facts(brew),
         "recipe": brew["recipe"],
         "instruments": brew["instruments"],
@@ -120,6 +127,12 @@ def factual_input_basis(batch: Batch, brew: StartedBrew) -> str:
         "plan": effective_plan(batch, brew["recipe"]),
         "chiller": batch.get("clarifications", {}).get("chiller_type"),
     }
+    if (
+        residual := batch.get("clarifications", {}).get(
+            "expected_kettle_residual_volume"
+        )
+    ) is not None:
+        basis["expected_kettle_residual_volume"] = residual
     return sha256(dumps(basis, sort_keys=True, allow_nan=False).encode()).hexdigest()
 
 

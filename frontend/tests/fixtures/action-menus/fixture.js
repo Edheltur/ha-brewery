@@ -568,6 +568,9 @@ const liters = {
   sparge_water_volume: 15,
   sparge_water_reserve_volume: 2,
 };
+const kettleResidualFixture = params.has("kettleResidual");
+const kettleScaleOutdated = params.has("kettleScaleOutdated");
+let kettleResidual = kettleScaleOutdated ? 3 : null;
 let waterRevision = 5;
 let waterSalts = { [salt]: { mash: { value: 1.15, unit: "g" } } };
 const waterReplies = [];
@@ -581,6 +584,7 @@ function waterBatch() {
     batch: {
       id: "batch-1",
       brew: { recipe_id: recipe.id, planned_at: date },
+      ...(kettleScaleOutdated && { recipe_scale: 0.5 }),
       ...(technologyInline && {
         clarifications: {
           chiller_type: "immersion",
@@ -588,6 +592,17 @@ function waterBatch() {
           milling_indices: [0],
           grain_conditioning: { value: 2, unit: "%" },
         },
+      }),
+      ...(kettleResidualFixture && {
+        clarifications:
+          kettleResidual === null
+            ? {}
+            : {
+                expected_kettle_residual_volume: {
+                  volume: { value: kettleResidual, unit: "l" },
+                  temperature: { value: 20, unit: "C" },
+                },
+              },
       }),
       water_plan: {
         ...Object.fromEntries(
@@ -600,16 +615,24 @@ function waterBatch() {
       },
     },
     revision: waterRevision,
+    ...(kettleScaleOutdated && { scaling_outdated: true }),
+    ...(kettleResidualFixture &&
+      !kettleScaleOutdated && {
+        fermenter_target_l: 25,
+        planned_kettle_post_boil_l: 25 + (kettleResidual ?? 0),
+      }),
     recipe_name: recipe.beerjson.name,
     recipe_revision: 1,
-    effective_recipe: recipe,
+    effective_recipe: kettleScaleOutdated ? undefined : recipe,
     water_targets: waterTargets,
     original_water_volumes: { mash: 23, sparge: 15 },
     water_plan_status: waterSalts ? "accepted" : "manual",
     edit_form: {
       data: {
         ...liters,
-        scale_recipe: false,
+        ...(kettleResidualFixture &&
+          kettleResidual !== null && { expected_kettle_residual_volume: kettleResidual }),
+        scale_recipe: kettleScaleOutdated,
         ...(params.has("spacingPh") && { mash_ph_lower: 5.2, mash_ph_upper: 5.6 }),
         ...(technologyInline && {
           mash_ph_lower: 5.25,
@@ -627,6 +650,23 @@ function waterBatch() {
           required: true,
           selector: { number: { mode: "box", step: "any" } },
         })),
+        ...(kettleResidualFixture
+          ? [
+              {
+                name: "expected_kettle_residual_volume",
+                label_key: "ui.planning.expected_kettle_residual_volume",
+                selector: {
+                  number: {
+                    mode: "box",
+                    min: 0,
+                    step: "any",
+                    unit_of_measurement: "l",
+                    unit_label_key: "units.volume.l",
+                  },
+                },
+              },
+            ]
+          : []),
         ...(!params.has("spacingNoScale")
           ? [
               {
@@ -837,6 +877,8 @@ const callWS = async (msg) => {
         waterSalts = quotedSalts.get(msg.mineralization.confirmation);
         if (!waterSalts) throw new Error("Unrecognized water confirmation");
       }
+      if (Object.hasOwn(msg, "expected_kettle_residual_volume"))
+        kettleResidual = msg.expected_kettle_residual_volume;
       for (const field of Object.keys(liters)) liters[field] = msg[field];
       waterRevision++;
       return waterBatch();

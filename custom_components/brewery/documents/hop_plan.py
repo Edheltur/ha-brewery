@@ -75,6 +75,8 @@ def hop_plan_basis(batch: Batch, recipe: Recipe) -> HopPlanBasis:
         conditions["boil_time"] = boil["boil_time"]
         if "pre_boil_size" in boil:
             conditions["pre_boil_size"] = boil["pre_boil_size"]
+    if (residual := cooling.get("expected_kettle_residual_volume")) is not None:
+        conditions["expected_kettle_residual_volume"] = residual["volume"]["value"]
     if "chiller_type" in cooling:
         conditions["chiller_type"] = cooling["chiller_type"]
     if "mash_water_volume" in water:

@@ -7,6 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from custom_components.brewery.adapters.planning import _project_kettle_volumes
 from custom_components.brewery.documents.batch_planning import (
     BatchPlanning,
     BatchStartedError,
@@ -28,6 +29,9 @@ from custom_components.brewery.documents.schema_loader import (
 )
 from custom_components.brewery.domain.calculations.brew_context import (
     build_brew_context,
+)
+from custom_components.brewery.domain.calculations.kettle_volume import (
+    planned_post_boil_l,
 )
 from custom_components.brewery.domain.calculations.recipe_scaling import (
     RecipeScalingError,
@@ -340,11 +344,44 @@ class BatchPlanningTest(unittest.TestCase):
             [*additions, spice],
         )
 
+    def test_unrepresentable_kettle_volume_keeps_the_saved_residue_and_finite_target(
+        self,
+    ):
+        recipe = self.catalog.import_new(self._beerjson(), 0).payload
+        batch = self.planning.create(recipe["id"], _PLANNED_AT, **_VOLUMES)
+        saved = self.planning.update_water_volumes(
+            batch.payload["id"],
+            expected_revision=batch.revision,
+            expected_kettle_residual_volume=1e308,
+            **_VOLUMES,
+        )
+        for error in (ValueError, OverflowError):
+            with (
+                self.subTest(error=error),
+                patch(
+                    "custom_components.brewery.adapters.planning.Volume",
+                    side_effect=error,
+                ),
+            ):
+                view = {"batch": saved.payload}
+                _project_kettle_volumes(view, saved.payload, recipe)
+                self.assertNotIn("fermenter_target_l", view)
+                self.assertNotIn("planned_kettle_post_boil_l", view)
+        recipe["beerjson"]["batch_size"] = {"value": 1e308, "unit": "l"}
+        view = {"batch": saved.payload}
+        _project_kettle_volumes(view, saved.payload, recipe)
+        self.assertEqual(view["fermenter_target_l"], 1e308)
+        self.assertNotIn("planned_kettle_post_boil_l", view)
+        self.assertEqual(self.planning.read(saved.payload["id"]), saved)
+
     def test_scaled_plan_checks_revisions_and_pins_effective_recipe(self) -> None:
         source = self._beerjson(
             _step("infusion", {"value": 23, "unit": "l"}),
             _step("sparge", {"value": 15, "unit": "l"}),
         )
+        document = json.loads(source)
+        document["beerjson"]["recipes"][0]["batch_size"] = {"value": 25, "unit": "l"}
+        source = json.dumps(document)
         recipe = self.catalog.import_new(source, 0)
         recipe_id = recipe.payload["id"]
         batch = self.planning.create(recipe_id, _PLANNED_AT, **_VOLUMES)
@@ -370,6 +407,31 @@ class BatchPlanningTest(unittest.TestCase):
             DirectWaterCalculation({}),
             confirmation=accepted_quote.confirmation,
             expected_revision=batch.revision,
+        )
+        expected_residual = {
+            "volume": {"value": 3, "unit": "l"},
+            "temperature": {"value": 20, "unit": "C"},
+        }
+        original_water = accepted.payload["water_plan"]
+        for invalid in (float("nan"), float("inf")):
+            with self.assertRaises(ValueError):
+                self.planning.update_water_volumes(
+                    batch_id,
+                    expected_revision=accepted.revision,
+                    expected_kettle_residual_volume=invalid,
+                    **_VOLUMES,
+                )
+            self.assertEqual(self.planning.read(batch_id), accepted)
+        accepted = self.planning.update_water_volumes(
+            batch_id,
+            expected_revision=accepted.revision,
+            expected_kettle_residual_volume=3,
+            **_VOLUMES,
+        )
+        self.assertEqual(accepted.payload["water_plan"], original_water)
+        self.assertEqual(
+            accepted.payload["clarifications"]["expected_kettle_residual_volume"],
+            expected_residual,
         )
         water = {
             "mash_water_volume": 11.5,
@@ -401,9 +463,26 @@ class BatchPlanningTest(unittest.TestCase):
             **water,
         )
         self.assertEqual(scaled.payload["recipe_scale"], 0.5)
+        self.assertEqual(
+            scaled.payload["clarifications"]["expected_kettle_residual_volume"],
+            expected_residual,
+        )
         self.assertNotIn("salt_additions", scaled.payload["water_plan"])
         self.assertNotIn("calculated_profiles_mg_l", scaled.payload["water_plan"])
-        self.assertEqual(self.planning.recipe(scaled.payload), preview.effective)
+        effective = self.planning.recipe(scaled.payload)
+        self.assertEqual(effective, preview.effective)
+        self.assertEqual(
+            effective["beerjson"]["batch_size"], {"value": 12.5, "unit": "l"}
+        )
+        self.assertEqual(
+            planned_post_boil_l(
+                effective["beerjson"]["batch_size"],
+                scaled.payload["clarifications"]["expected_kettle_residual_volume"][
+                    "volume"
+                ]["value"],
+            ),
+            15.5,
+        )
         self.assertEqual(self.catalog.read(recipe_id), recipe)
         with open_document_store(self.path) as reopened:
             self.assertEqual(
@@ -420,6 +499,34 @@ class BatchPlanningTest(unittest.TestCase):
             expected_revision=recipe.revision,
         )
         self.assertTrue(self.planning.scaling_outdated(scaled.payload, changed.payload))
+        updated_residual = self.planning.update_water_volumes(
+            batch_id,
+            expected_revision=scaled.revision,
+            expected_recipe_revision=changed.revision,
+            recipe_scale=0.5,
+            expected_kettle_residual_volume=1,
+            **water,
+        )
+        self.assertTrue(
+            self.planning.scaling_outdated(updated_residual.payload, changed.payload)
+        )
+        self.assertEqual(
+            updated_residual.payload["water_plan"], scaled.payload["water_plan"]
+        )
+        self.assertEqual(
+            updated_residual.payload["clarifications"][
+                "expected_kettle_residual_volume"
+            ]["volume"]["value"],
+            1,
+        )
+        scaled = self.planning.update_water_volumes(
+            batch_id,
+            expected_revision=updated_residual.revision,
+            expected_recipe_revision=changed.revision,
+            recipe_scale=0.5,
+            expected_kettle_residual_volume=3,
+            **water,
+        )
         with self.assertRaises(RecipeScalingError):
             self.planning.start(
                 batch_id,
@@ -443,6 +550,18 @@ class BatchPlanningTest(unittest.TestCase):
         self.assertEqual(
             self.planning.recipe(started.payload), scale_recipe(changed.payload, 0.5)
         )
+        self.assertNotIn("hop_plan", started.payload)
+        self.assertEqual(
+            started.payload["clarifications"]["expected_kettle_residual_volume"],
+            expected_residual,
+        )
+        with self.assertRaises(BatchStartedError):
+            self.planning.update_water_volumes(
+                batch_id,
+                expected_revision=started.revision,
+                clear_kettle_residual=True,
+                **water,
+            )
 
     def test_start_pins_recipe_process_and_preparation(self) -> None:
         recipe = self.catalog.import_new(self._beerjson(), 0)

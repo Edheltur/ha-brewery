@@ -7,6 +7,7 @@ from enum import StrEnum
 from functools import cached_property
 from hashlib import sha256
 from json import dumps
+from math import isfinite
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 from uuid import uuid4
@@ -146,6 +147,7 @@ class WaterPlanPreview(NamedTuple):
 
     mineralization: MineralizationPlan
     confirmation: str
+    water_plan: WaterPlan
 
 
 class WaterPlanAcceptance(NamedTuple):
@@ -672,6 +674,8 @@ class BatchPlanning:
         recipe_scale: float | None = None,
         mineralization: WaterPlanAcceptance | None = None,
         clear_mineralization: bool = False,
+        expected_kettle_residual_volume: float | None = None,
+        clear_kettle_residual: bool = False,
     ) -> StoredDocument[Batch]:
         """Save volumes, scale and reviewed preparation in a single update."""
         plan = _water_plan(
@@ -682,7 +686,21 @@ class BatchPlanning:
             if recipe_scale is not None and expected_recipe_revision is None:
                 raise ValueError("Scaling requires a recipe revision")
             original = self._current_recipe(brew["recipe_id"], expected_recipe_revision)
-            if recipe_scale is not None:
+            previous = batch.get("water_plan", {})
+            water_changed = any(
+                previous.get(field) != value for field, value in plan.items()
+            )
+            keep_scale = (
+                recipe_scale is not None
+                and recipe_scale == batch.get("recipe_scale")
+                and (
+                    expected_kettle_residual_volume is not None or clear_kettle_residual
+                )
+                and mineralization is None
+                and not clear_mineralization
+                and not water_changed
+            )
+            if recipe_scale is not None and not keep_scale:
                 validate_scaled_water_volumes(
                     original, recipe_scale, mash_water_volume, sparge_water_volume
                 )
@@ -690,14 +708,29 @@ class BatchPlanning:
                 batch["recipe_scale"] = recipe_scale
             if recipe_scale is None:
                 batch.pop("recipe_scale", None)
-            previous = batch.get("water_plan", {})
             if mineralization is not None:
                 self._accept_water(plan, original, mineralization, draft_id=batch_id)
                 batch["water_plan"] = plan
-            elif clear_mineralization or any(
-                previous.get(field) != value for field, value in plan.items()
-            ):
+            elif clear_mineralization or water_changed:
                 batch["water_plan"] = plan
+            if expected_kettle_residual_volume is not None:
+                if (
+                    not isfinite(expected_kettle_residual_volume)
+                    or expected_kettle_residual_volume < 0
+                ):
+                    raise ValueError(
+                        "Expected kettle residual must be finite and nonnegative"
+                    )
+                batch.setdefault("clarifications", {})[
+                    "expected_kettle_residual_volume"
+                ] = {
+                    "volume": {"value": expected_kettle_residual_volume, "unit": "l"},
+                    "temperature": {"value": 20, "unit": "C"},
+                }
+            elif clear_kettle_residual:
+                batch.get("clarifications", {}).pop(
+                    "expected_kettle_residual_volume", None
+                )
             return self._update(batch, expected_revision)
 
     def start(
@@ -861,8 +894,7 @@ class BatchPlanning:
                     raise ValueError("Batch refers to a different recipe")
             recipe = self._current_recipe(recipe_id, expected_recipe_revision)
         plan = _water_plan(*volumes)
-        preview, _ = self._calculate_water_plan(plan, recipe, batch_id, calculation)
-        return preview
+        return self._calculate_water_plan(plan, recipe, batch_id, calculation)
 
     def preview_water_plan(
         self, batch_id: str, calculation: WaterCalculation, *, expected_revision: int
@@ -871,13 +903,12 @@ class BatchPlanning:
         with self._store.read_transaction():
             batch, _ = self._planned(batch_id, expected_revision)
             recipe = self.original_recipe(batch)
-        preview, _ = self._calculate_water_plan(
+        return self._calculate_water_plan(
             batch.get("water_plan", {}),
             recipe,
             batch_id,
             calculation,
         )
-        return preview
 
     def accept_water_plan(
         self,
@@ -906,21 +937,14 @@ class BatchPlanning:
         *,
         draft_id: str | None,
     ) -> None:
-        preview, basis = self._calculate_water_plan(
+        preview = self._calculate_water_plan(
             plan,
             recipe,
             draft_id,
             acceptance.calculation,
             confirmation=acceptance.confirmation,
         )
-        plan["salt_additions"] = _salt_additions(preview.mineralization)
-        profiles: CalculatedProfilesMgL = {}
-        if preview.mineralization.mash is not None:
-            profiles["mash"] = preview.mineralization.mash.concentrations_mg_l
-        if preview.mineralization.sparge is not None:
-            profiles["sparge"] = preview.mineralization.sparge.concentrations_mg_l
-        plan["calculated_profiles_mg_l"] = profiles
-        plan["salt_additions_basis"] = basis
+        plan.update(preview.water_plan)
 
     @cached_property
     def _salt_catalog(self) -> SaltCatalog:
@@ -934,7 +958,7 @@ class BatchPlanning:
         calculation: WaterCalculation,
         *,
         confirmation: str | None = None,
-    ) -> tuple[WaterPlanPreview, str]:
+    ) -> WaterPlanPreview:
         volumes = _volumes(plan)
         basis = self._salt_basis(recipe, volumes)
         inputs = _fingerprint((basis, draft_id, calculation))
@@ -966,7 +990,18 @@ class BatchPlanning:
         token = f"{inputs}.{_fingerprint(mineralization)}"
         if confirmation is not None and confirmation != token:
             raise WaterPlanOutdatedError(draft_id or recipe["id"])
-        return WaterPlanPreview(mineralization, token), basis
+        profiles: CalculatedProfilesMgL = {}
+        if mineralization.mash is not None:
+            profiles["mash"] = mineralization.mash.concentrations_mg_l
+        if mineralization.sparge is not None:
+            profiles["sparge"] = mineralization.sparge.concentrations_mg_l
+        reviewed: WaterPlan = {
+            **plan,
+            "salt_additions": _salt_additions(mineralization),
+            "calculated_profiles_mg_l": profiles,
+            "salt_additions_basis": basis,
+        }
+        return WaterPlanPreview(mineralization, token, reviewed)
 
     def change_recipe(
         self, batch_id: str, recipe_id: str, *, expected_revision: int
