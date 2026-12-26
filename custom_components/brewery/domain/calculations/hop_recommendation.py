@@ -4,7 +4,7 @@ from dataclasses import dataclass, replace
 from enum import StrEnum
 from fractions import Fraction
 from math import inf, isfinite, nextafter
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from ._smph_interval import Interval
 from .smph_forecast import (
@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     from .smph_kinetics import HotKinetics
 
 type Forecast = BatchForecast | ForecastUnavailable
+type RefinementForecast = Forecast | Literal[SearchUnavailable.BUDGET]
 type Masses = tuple[float | None, ...]
 
 
@@ -64,11 +65,11 @@ class AgingDirection(StrEnum):
 
 
 @dataclass(frozen=True, slots=True)
-class Dose:
+class Dose[Outcome: RefinementForecast = Forecast]:
     """Candidate masses and whole-batch forecast at base package retention."""
 
     grams: Masses
-    forecast: Forecast
+    forecast: Outcome
 
 
 @dataclass(frozen=True, slots=True)
@@ -453,7 +454,7 @@ def recommend_hop_doses(
 class Refinement:
     """Direct forecast of the effective dose and the independently certified proposal."""
 
-    current: Dose
+    current: Dose[RefinementForecast]
     proposed: Dose | None = None
     root: Root | None = None
     reason: SearchUnavailable | ForecastUnavailable | None = None

@@ -2,12 +2,14 @@
 
 from dataclasses import replace
 from decimal import Decimal
+from math import inf, nan
 from unittest import TestCase
 from unittest.mock import patch
 
 from custom_components.brewery.documents.hop_refinement import refine_pre_boil_hops
 from custom_components.brewery.domain.calculations._smph_ibu_bounds import Enclosure
 from custom_components.brewery.domain.calculations._smph_interval import Interval
+from custom_components.brewery.domain.calculations._smph_model import WorkBudget
 from custom_components.brewery.domain.calculations.hot_wort_profile import (
     CoolingMethod,
     build_hot_profile,
@@ -53,7 +55,7 @@ _START = PreBoilContext(
 )
 
 
-def _direct(grams, volume, sg, ph, evaporation=4):
+def _direct(grams, volume, sg, ph, evaporation=4, *, budget=None):
     profile = build_hot_profile(
         boil_minutes=60,
         post_boil_l=volume,
@@ -63,7 +65,7 @@ def _direct(grams, volume, sg, ph, evaporation=4):
     )
     return forecast_batch(
         profile,
-        prepare_hot_kinetics(profile),
+        prepare_hot_kinetics(profile, budget=budget),
         (replace(_EARLY, grams=grams), _FIXED),
         og=sg,
         post_boil_ph=ph,
@@ -176,6 +178,83 @@ class HopRefinementTest(TestCase):
             self.assertEqual(result.reason, SearchUnavailable.BUDGET)
             self.assertIsNone(result.proposed)
             self.assertEqual(result.current.forecast, _direct(4, 25, 1.06, 5.26))
+
+    def test_budget_before_direct_forecast_is_reported_on_current_dose(self):
+        for limit, preparation_calls in ((1, 0), (len(_ACCEPTED), 1)):
+            with (
+                self.subTest(kinetic_budget=limit),
+                patch(
+                    "custom_components.brewery.documents.hop_refinement.prepare_hot_kinetics",
+                    wraps=prepare_hot_kinetics,
+                ) as prepare,
+            ):
+                result = _refine(
+                    self.ph_only, self.target, (5, 2), kinetic_budget=limit
+                )
+                self.assertEqual(prepare.call_count, preparation_calls)
+                self.assertIs(result.current.forecast, SearchUnavailable.BUDGET)
+                self.assertIs(result.reason, SearchUnavailable.BUDGET)
+                self.assertEqual(result.current.grams, (5, 2))
+                self.assertIsNone(result.proposed)
+                self.assertIsNone(result.root)
+
+    def test_common_budget_exhausted_during_search_keeps_current_forecast(self):
+        allowance = WorkBudget(12_000)
+        direct = _direct(5, 25, 1.06, 5.26, budget=allowance)
+        exact_preparation_cost = len(_ACCEPTED) + 12_000 - allowance.remaining
+        result = _refine(
+            self.ph_only, self.target, (5, 2), kinetic_budget=exact_preparation_cost
+        )
+        self.assertIs(result.reason, SearchUnavailable.BUDGET)
+        self.assertEqual(result.current.grams, (5, 2))
+        self.assertEqual(result.current.forecast, direct)
+        self.assertIsNone(result.proposed)
+        self.assertIsNone(result.root)
+
+    def test_invalid_start_and_current_masses_do_not_produce_a_proposal(self):
+        for mass in (None, -1, nan, inf):
+            start_reason = (
+                SearchUnavailable.MISSING_INPUT
+                if mass is None
+                else SearchUnavailable.OUTSIDE_MODEL
+            )
+            current_reason = (
+                ForecastUnavailable.MISSING_INPUT
+                if mass is None
+                else ForecastUnavailable.OUTSIDE_MODEL
+            )
+            with self.subTest(start_mass=mass):
+                result = refine_pre_boil_hops(
+                    self.ph_only,
+                    (replace(_EARLY, grams=mass), _FIXED),
+                    (True, False),
+                    (5, 2),
+                    target_ibu_42=self.target,
+                )
+                self.assertIs(result.reason, start_reason)
+                self.assertEqual(result.current.forecast, _direct(5, 25, 1.06, 5.26))
+                self.assertIsNone(result.proposed)
+            with self.subTest(current_mass=mass):
+                result = _refine(self.ph_only, self.target, (mass, 2))
+                self.assertIs(result.current.forecast, current_reason)
+                self.assertIs(result.reason, current_reason)
+                self.assertIsNone(result.proposed)
+
+    def test_common_scale_uses_two_start_masses_and_preserves_fixed_portion(self):
+        point = Interval.point
+        root = Root(1.5, point(1.5), point(0))
+        accepted = (_EARLY, replace(_EARLY, grams=6, minute=20), _FIXED)
+        with patch(f"{_MODULE}.find_closest_hop_scale", return_value=root) as search:
+            result = refine_pre_boil_hops(
+                self.ph_only,
+                accepted,
+                (True, True, False),
+                (8, 15, 99),
+                target_ibu_42=self.target,
+            )
+        self.assertEqual(search.call_args.args[1:], (accepted, (True, True, False)))
+        self.assertEqual(result.current.grams, (8, 15, 2))
+        self.assertEqual(result.proposed.grams, (6, 9, 2))
 
     def test_equal_roots_choose_lower_and_uncertain_rounding_is_withheld(self):
         point = Interval.point

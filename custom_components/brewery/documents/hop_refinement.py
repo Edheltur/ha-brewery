@@ -70,7 +70,7 @@ def refine_pre_boil_hops(
         kinetics = prepare_hot_kinetics(profile, budget=cells)
     except BudgetExhausted:
         return Refinement(
-            Dose(current_grams, ForecastUnavailable.MISSING_INPUT),
+            Dose(current_grams, SearchUnavailable.BUDGET),
             reason=SearchUnavailable.BUDGET,
         )
     except ValueError, OverflowError:
