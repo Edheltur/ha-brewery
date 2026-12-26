@@ -136,6 +136,9 @@ it("reconciles an apply with lost acknowledgement from live revision and proposa
   await fixture.click("Apply");
   await vi.waitFor(() => expect(fixture.button("Check saved doses")).toBeDefined());
   expect(fixture.button("Refine hop doses")).toHaveProperty("disabled", true);
+  fixture.disconnect();
+  await fixture.readyWithoutSnapshot();
+  expect(fixture.button("Refine hop doses")).toHaveProperty("disabled", true);
   fixture.push(corrected);
   await vi.waitFor(() => expect(fixture.button("Check saved doses")).toBeUndefined());
   expect(fixture.root.querySelector(".refinement")?.textContent).toContain("35");

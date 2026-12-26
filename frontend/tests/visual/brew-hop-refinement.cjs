@@ -9,6 +9,10 @@ module.exports = {
     const translate = (key) => page.evaluate((name) => fixture.message(name), key);
     const button = async (key) =>
       card.getByRole("button", { name: await translate(key), exact: true });
+    await card.locator(".batches ha-list-item-button").click();
+    await card
+      .getByText(language === "ru" ? "Открыть варку" : "Open brew", { exact: true })
+      .click();
     const panel = card.locator(".refinement");
     await panel.waitFor();
     const search = await button("brew.hop_refinement.search");

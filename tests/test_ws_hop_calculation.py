@@ -542,6 +542,7 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
                 values={},
             )
             self.assertEqual(started["result"]["outcome"], "applied")
+            self.assertIn("deadline", started["result"]["state"]["hop_refinement"])
             pending = await command("calculate_hop_refinement", revision + 2)
             self.assertTrue(pending["success"], pending)
             with patch(
@@ -560,6 +561,7 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
                 values={"recipe_addition_index": "0"},
             )
             self.assertEqual(confirmed["result"]["outcome"], "applied")
+            self.assertNotIn("hop_refinement", confirmed["result"]["state"])
             stale = await command(
                 "apply_hop_refinement", revision + 2, proposal_id="explicit-result"
             )
@@ -614,6 +616,8 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
             )
             self.assertEqual(applied["result"]["outcome"], "applied")
             newer = await storage.async_run(pass_moment)
+            state = await self._command("get", namespace="brews", batch_id=batch_id)
+            self.assertNotIn("hop_refinement", state["result"])
             refused = await command("reset_hop_refinement", newer)
             self.assertEqual(refused["error"]["message"], "hop_refinement_closed")
             refused_read = await command("calculate_hop_refinement", newer)

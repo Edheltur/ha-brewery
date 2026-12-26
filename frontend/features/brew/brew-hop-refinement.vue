@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onScopeDispose, shallowRef, useTemplateRef, watch } from "vue";
+import { createRegionalNumberFormatter } from "../../shared/formatting/quantity-format";
 import { useRecipeScreenUi } from "../../shared/components/recipe-screen-ui";
 import { callBreweryWS, wsErrorCode } from "../../websocket/home-assistant";
 import type { BrewState, Commands } from "../../websocket/models.jsonschema";
@@ -15,7 +16,7 @@ const props = defineProps<{
   mutate: (request: BrewRequest) => Promise<BrewMutation>;
   readSnapshot: () => Promise<BrewState>;
 }>();
-const { hass, i18n, language, canBrew } = useRecipeScreenUi();
+const { hass, i18n, language, numberFormat, canBrew } = useRecipeScreenUi();
 const expired = shallowRef(false);
 watch(
   () => props.state,
@@ -80,16 +81,14 @@ function confirm(snapshot: BrewState) {
   const attempt = uncertain.value;
   if (!attempt || snapshot.batch_id !== attempt.batch || snapshot.revision <= attempt.revision)
     return;
-  if (
-    attempt.proposal
-      ? snapshot.hop_correction?.proposal_id === attempt.proposal
-      : !snapshot.hop_correction
-  ) {
-    uncertain.value = undefined;
-    if (writing === attempt) {
-      writing = undefined;
-      action.value = undefined;
-    }
+  const matches = attempt.proposal
+    ? snapshot.hop_correction?.proposal_id === attempt.proposal
+    : !snapshot.hop_correction;
+  uncertain.value = undefined;
+  if (!matches) notice.value = "revision_conflict";
+  if (writing === attempt) {
+    writing = undefined;
+    action.value = undefined;
   }
 }
 watch(() => props.state, confirm, { flush: "sync" });
@@ -108,7 +107,9 @@ function reason(code: string | undefined) {
 function number(value: number | null | undefined, digits = 2) {
   return value == null
     ? "—"
-    : new Intl.NumberFormat(language.value, { maximumFractionDigits: digits }).format(value);
+    : createRegionalNumberFormatter(language.value, numberFormat.value, {
+        maximumFractionDigits: digits,
+      }).format(value);
 }
 
 function showError(error: unknown) {
@@ -276,7 +277,7 @@ async function leave() {
         <tr v-for="(row, index) in context.rows" :key="index">
           <th scope="row">{{ row.name }}</th>
           <td>{{ number(row.grams) }}</td>
-          <td v-if="result?.proposal_id">{{ number(result.proposed_grams?.[index]) }}</td>
+          <td v-if="result?.proposal_id">{{ number(result.proposed_grams?.[index], 1) }}</td>
         </tr>
       </tbody>
     </table>
