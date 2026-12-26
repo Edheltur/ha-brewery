@@ -28,6 +28,68 @@ class HopPackageWebSocketTest(WebSocketTestCase):
     async def _package(self, command: str, **fields: object) -> dict:
         return await self._command(command, namespace="hop_packages", **fields)
 
+    async def test_search_returns_distinct_explicit_catalog_keys(self) -> None:
+        self.client = self._connect(admin=False)
+        reply = await self._package("search", name="WFB135")
+        self.assertTrue(reply["success"])
+        candidates = reply["result"]
+        self.assertEqual(len(candidates), 4)
+        self.assertEqual(len({entry["key"]["slug"] for entry in candidates}), 4)
+        self.assertTrue(all(entry["aa_pct"]["kind"] for entry in candidates))
+        self.assertEqual((await self._package("list"))["result"], [])
+        saved = await self._package(
+            "create", facts=_FACTS, selection=candidates[2]["key"]
+        )
+        self.assertEqual(
+            saved["result"]["package"]["catalog"]["key"], candidates[2]["key"]
+        )
+
+    async def test_preview_keeps_partial_facts_and_does_not_write(self) -> None:
+        self.client = self._connect(admin=False)
+        facts = {
+            **_FACTS,
+            "declared_aa_pct": 0,
+            "industrial_packed": {
+                "precision": "day",
+                "value": "2026-10-10",
+                "source": "label",
+            },
+            "purchased": {
+                "precision": "day",
+                "value": "2026-12-10",
+                "source": "reported",
+            },
+        }
+        preview = (await self._package("preview", facts=facts))["result"]
+        self.assertEqual(preview["evaluated_on"], facts["observed_on"])
+        self.assertEqual(preview["aging"]["period_days"], [61, 0, 16])
+        self.assertEqual(preview["aging"]["remaining_aa"], 0)
+
+        facts["retail_repacked"] = {
+            "precision": "month",
+            "value": "2026-12",
+            "source": "retail_manufacture_assumption",
+        }
+        preview = (await self._package("preview", facts=facts))["result"]
+        self.assertEqual(preview["passport"]["facts"], facts)
+        self.assertEqual(preview["aging"]["retail"], "2026-12-10")
+
+        facts["purchased"]["value"] = "2026-11-30"
+        preview = (await self._package("preview", facts=facts))["result"]
+        self.assertEqual(
+            preview["unavailable_reason"], "retail_after_purchase_or_observation"
+        )
+        self.assertEqual((await self._package("list"))["result"], [])
+        stored = (await self._package("create", facts=facts))["result"]
+        self.assertEqual(stored["package"]["facts"], facts)
+        stale = await self._package(
+            "preview",
+            facts=facts,
+            package_id=stored["package"]["id"],
+            expected_revision=2,
+        )
+        self.assertEqual(stale["error"]["code"], "revision_conflict")
+
     async def test_distinct_uuids_facts_and_permissions(self) -> None:
         self.client = self._connect(admin=False)
         self.assertEqual((await self._package("list"))["result"], [])

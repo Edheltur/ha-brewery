@@ -42,6 +42,7 @@ from ..documents.catalog_projection import (
     recipe_summaries,
     recipe_summary,
 )
+from ..documents.hop_catalog import hop_candidates, hop_card_details
 from ..documents.hop_packages import (
     HopCardUnavailableError,
     HopPackageNotFoundError,
@@ -88,6 +89,7 @@ if TYPE_CHECKING:
     from ..models.generated.beer_glassware import BeerGlass
     from ..models.generated.bjcp import BjcpCatalog
     from ..models.generated.hop_package import HopPackage
+    from ..models.generated.hop_plan import HopPlanPackage
     from ..models.generated.ions import Ions
     from ..models.generated.recipe import Recipe
     from ..models.generated.recipe_summary import RecipeSummary
@@ -1023,6 +1025,33 @@ async def _async_fermentation(
     connection.send_result(msg["id"], result)
 
 
+def _hop_package_candidates(name: str) -> list[dict[str, Any]]:
+    results: list[dict[str, Any]] = []
+    for candidate in hop_candidates(name=name, ihgc=name):
+        details = hop_card_details(candidate.key)
+        if details is None:
+            continue
+        key = candidate.key
+        results.append(
+            {
+                "key": {"source": key.source, "slug": key.slug, "version": key.version},
+                "name": candidate.name,
+                "countries": list(candidate.catalog_countries),
+                "warning": candidate.source_warning,
+                "aa_pct": details.card["aa_pct"],
+            }
+        )
+    return results
+
+
+@websocket_api.async_response
+async def _async_search_hop_packages(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    result = await hass.async_add_executor_job(_hop_package_candidates, msg["name"])
+    connection.send_result(msg["id"], result)
+
+
 def _hop_package_result(document: StoredDocument[HopPackage]) -> HopPackageResult:
     return {
         "package": document.payload,
@@ -1037,9 +1066,17 @@ def _hop_package_result(document: StoredDocument[HopPackage]) -> HopPackageResul
 
 def _hop_package_command(
     store: DocumentStore, msg: dict[str, Any]
-) -> HopPackageResult | list[HopPackageResult] | None:
+) -> HopPackageResult | list[HopPackageResult] | HopPlanPackage | None:
     packages = HopPackages(store, _loader())
     match msg["type"]:
+        case "brewery/hop_packages/preview":
+            return packages.preview(
+                msg["facts"],
+                package_id=msg.get("package_id"),
+                expected_revision=msg.get("expected_revision"),
+                selection=msg.get("selection"),
+                preserve_selection="selection" not in msg,
+            )
         case "brewery/hop_packages/list":
             return [_hop_package_result(document) for document in packages.list()]
         case "brewery/hop_packages/get":
@@ -1266,6 +1303,8 @@ def _command_schemas() -> dict[str, VolDictType]:
 async def async_register_commands(hass: HomeAssistant) -> None:
     """Register handlers with request validators from the shared contract."""
     handlers = {
+        "brewery/hop_packages/search": _async_search_hop_packages,
+        "brewery/hop_packages/preview": _async_hop_package,
         "brewery/hop_packages/list": _async_hop_package,
         "brewery/hop_packages/get": _async_hop_package,
         "brewery/hop_packages/create": _async_hop_package,

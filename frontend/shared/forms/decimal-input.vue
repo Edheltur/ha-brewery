@@ -1,5 +1,14 @@
 <script setup lang="ts">
-import { computed, nextTick, shallowRef, watch, watchPostEffect, useId, useTemplateRef } from "vue";
+import {
+  computed,
+  nextTick,
+  onScopeDispose,
+  shallowRef,
+  watch,
+  watchPostEffect,
+  useId,
+  useTemplateRef,
+} from "vue";
 
 defineOptions({ inheritAttrs: false });
 
@@ -23,6 +32,7 @@ const props = defineProps<{
   signed?: boolean;
   restoreFocus?: boolean;
   draftFocusName?: string;
+  upgradeHaInput?: boolean;
 }>();
 const emit = defineEmits<{
   input: [value: string];
@@ -38,12 +48,23 @@ watch(
     if (!message) blurred.value = false;
   },
 );
-const hasHaInput = Boolean(customElements.get("ha-input"));
+const hasHaInput = shallowRef(Boolean(customElements.get("ha-input")));
+let alive = true;
+onScopeDispose(() => {
+  alive = false;
+});
+if (props.upgradeHaInput && !hasHaInput.value) {
+  void customElements.whenDefined("ha-input").then(() => {
+    if (alive) hasHaInput.value = true;
+  });
+}
+const usingFocusedFallback = shallowRef(false);
 const canDescribeAcrossRoots = "ariaDescribedByElements" in document.createElement("input");
 const useNativeDescription = shallowRef(false);
 const native = computed(
   () =>
-    !hasHaInput ||
+    !hasHaInput.value ||
+    usingFocusedFallback.value ||
     Boolean(props.describedBy && (!canDescribeAcrossRoots || useNativeDescription.value)),
 );
 const frame = useTemplateRef<HTMLElement>("frame");
@@ -194,6 +215,8 @@ let restored = false;
               .filter(Boolean)
               .join(' ') || undefined
           "
+          @focus="usingFocusedFallback = true"
+          @blur="usingFocusedFallback = false"
           @input="$emit('input', ($event.currentTarget as HTMLInputElement).value)"
         />
         <span v-if="!stacked && unit" class="unit">{{ unit }}</span>
