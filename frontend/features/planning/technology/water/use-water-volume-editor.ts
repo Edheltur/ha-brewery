@@ -290,11 +290,14 @@ export function useWaterVolumeEditor({
         planningVolumes.value &&
         hasTargets.value &&
         restored.value?.mineralization !== null
-          ? (restored.value?.mineralization ?? initialMineralization.value)
+          ? (restored.value?.mineralization ??
+            (batch.value?.scaling_outdated ? undefined : initialMineralization.value))
           : undefined;
       const savedPreview = restored.value?.scalePreview;
       scaleRequired.value = Boolean(
-        savedPreview || restored.value?.restoreVolumes || scaledDraft.value.scale_recipe,
+        savedPreview ||
+        restored.value?.restoreVolumes ||
+        (scaledDraft.value.scale_recipe && !batch.value?.scaling_outdated),
       );
       anchor.value = restored.value?.anchor ?? defaultAnchor();
       if (formView.value) {

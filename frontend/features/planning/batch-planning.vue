@@ -588,6 +588,7 @@ const saveWaterVolumes = useWaterPlanning({
   reconcileTechnology,
   technologyReview: () => props.technologyReview,
   marker: () => props.markTechnology,
+  currentUser: () => (hass.value?.user ? (hass.value.user.id ?? null) : undefined),
   clearOnConfirmation: (id) => props.drafts?.clearOnConfirmation(props.recipeId, id),
   saving: (value) => {
     savingVolumes = value;

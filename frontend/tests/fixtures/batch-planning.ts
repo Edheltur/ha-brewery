@@ -97,6 +97,8 @@ export function planningReviewFixture(
     savedMash: 23 as number | undefined,
     savedSparge: originalSparge,
     savedScale: undefined as number | undefined,
+    scalingOutdated: false,
+    waterPlan: undefined as Record<string, unknown> | undefined,
     kettleResidualEnabled: false,
     savedResidual: undefined as number | undefined,
     language: "en",
@@ -182,6 +184,7 @@ export function planningReviewFixture(
                 },
               },
             }),
+            ...(state.waterPlan ? { water_plan: state.waterPlan } : {}),
             ...(state.legacySalts
               ? {
                   water_plan: {
@@ -194,7 +197,8 @@ export function planningReviewFixture(
           },
           water_targets: state.waterTargets,
           water_plan_status: state.legacySalts || state.canStart ? "accepted" : undefined,
-          effective_recipe: stout.recipe,
+          effective_recipe: state.scalingOutdated ? undefined : stout.recipe,
+          scaling_outdated: state.scalingOutdated,
           recipe_revision: state.revision,
           revision: state.batchRevision,
           edit_form: editForm,

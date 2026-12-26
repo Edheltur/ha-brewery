@@ -2810,6 +2810,7 @@
       "title": "WaterPlanPreview",
       "type": "object",
       "properties": {
+        "expected_water_plan": { "$ref": "batch.json#/properties/water_plan" },
         "confirmation": { "type": "string" },
         "doses_g_l": {
           "type": "object",

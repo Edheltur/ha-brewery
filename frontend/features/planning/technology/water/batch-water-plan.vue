@@ -181,6 +181,7 @@ const {
         v-if="
           id &&
           (batch.fermenter_target_l !== undefined ||
+            batch.scaling_outdated ||
             batch.batch.clarifications?.expected_kettle_residual_volume)
         "
         class="water-metrics"
@@ -193,11 +194,23 @@ const {
         </div>
         <div>
           <dt>{{ i18n.t("ui.planning.fermenter_target") }}</dt>
-          <dd>{{ liters(batch.fermenter_target_l) }}</dd>
+          <dd>
+            {{
+              batch.fermenter_target_l === undefined
+                ? i18n.t("ui.states.unavailable")
+                : liters(batch.fermenter_target_l)
+            }}
+          </dd>
         </div>
         <div>
           <dt>{{ i18n.t("ui.planning.kettle_post_boil") }}</dt>
-          <dd>{{ liters(batch.planned_kettle_post_boil_l) }}</dd>
+          <dd>
+            {{
+              batch.planned_kettle_post_boil_l === undefined
+                ? i18n.t("ui.states.unavailable")
+                : liters(batch.planned_kettle_post_boil_l)
+            }}
+          </dd>
         </div>
       </dl>
       <p

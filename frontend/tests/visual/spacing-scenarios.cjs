@@ -448,10 +448,11 @@ module.exports = {
     },
   },
   "kettle-residual": {
-    async open(page, url, language, dark) {
+    async open(page, url, language, dark, stale = false) {
       const card = await openWaterPlanning(page, url, language, dark, {
         waterPlanning: "legacy",
         kettleResidual: "",
+        ...(stale && { kettleScaleOutdated: "" }),
       });
       const isRu = language === "ru";
       const field = card.getByRole("textbox", {
@@ -464,14 +465,34 @@ module.exports = {
         card,
         async check() {
           await within(card.locator("#batch-panel-technology form"));
-          assert.equal(await field.inputValue(), "");
-          await field.fill("3");
-          assert.equal(await field.evaluate((input) => input.matches(":focus")), true);
-          await save.click();
           const edit = card.getByRole("button", {
             name: isRu ? "Изменить водоподготовку" : "Edit water preparation",
             exact: true,
           });
+          if (stale) {
+            assert.equal(await field.inputValue(), "3");
+            assert.equal(
+              await card.getByText(isRu ? "Недоступно" : "Unavailable", { exact: true }).count(),
+              2,
+            );
+            await field.fill("1");
+            await save.click();
+            await edit.waitFor();
+            await card.getByText(isRu ? "1 л" : "1 L", { exact: true }).waitFor();
+            await edit.click();
+            assert.equal(await field.inputValue(), "1");
+            const staleWrites = await page.evaluate(() =>
+              calls.filter(({ type }) => type === "brewery/batches/set_water_volumes"),
+            );
+            assert.equal(staleWrites.length, 1);
+            assert.equal(staleWrites[0].recipe_scale, 0.5);
+            assert.equal(staleWrites[0].expected_kettle_residual_volume, 1);
+            return;
+          }
+          assert.equal(await field.inputValue(), "");
+          await field.fill("3");
+          assert.equal(await field.evaluate((input) => input.matches(":focus")), true);
+          await save.click();
           await edit.waitFor();
           await card.getByText(isRu ? "28 л" : "28 L", { exact: true }).waitFor();
           await edit.click();

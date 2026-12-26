@@ -1909,6 +1909,7 @@ class PlanningWebSocketTest(WebSocketTestCase):
         )["result"]
         self.assertEqual(saved["revision"], created["revision"] + 1)
         final_plan = saved["batch"]["water_plan"]
+        self.assertEqual(final_plan, replacement["expected_water_plan"])
         self.assertEqual(final_plan["salt_additions"], {})
         self.assertEqual(
             final_plan["calculated_profiles_mg_l"],

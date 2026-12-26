@@ -1,4 +1,5 @@
 import type { Ref } from "vue";
+import type { Commands } from "../../../../websocket/models.jsonschema";
 import type { FormValues } from "../../../../shared/forms/models.jsonschema";
 import { callBreweryWS, wsErrorCode } from "../../../../websocket/home-assistant";
 import type { useBatchSession } from "../../session/use-batch-session";
@@ -8,6 +9,27 @@ import type { useScalingPreview } from "./use-scaling-preview";
 import { waterVolumes } from "./water-volumes";
 
 type Quote = ReturnType<typeof useMineralizationPreview>;
+type WaterPlan = Commands["brewery/batches/get"]["result"]["batch"]["water_plan"];
+
+function canonicalWaterValue(value: unknown) {
+  return JSON.stringify(value, (_key, item) =>
+    item && typeof item === "object" && !Array.isArray(item)
+      ? Object.fromEntries(
+          Object.keys(item)
+            .sort()
+            .map((key) => [key, item[key]]),
+        )
+      : item,
+  );
+}
+
+function mineralizationSnapshot(plan: WaterPlan) {
+  return canonicalWaterValue({
+    salt_additions: plan?.salt_additions,
+    salt_additions_basis: plan?.salt_additions_basis,
+    calculated_profiles_mg_l: plan?.calculated_profiles_mg_l,
+  });
+}
 
 export function useWaterPlanning({
   session,
@@ -19,6 +41,7 @@ export function useWaterPlanning({
   technologyFailure,
   reconcileTechnology,
   technologyReview,
+  currentUser,
   marker,
   clearOnConfirmation,
   saving,
@@ -34,6 +57,7 @@ export function useWaterPlanning({
   technologyFailure: ReturnType<typeof useTechnologyWrites>["technologyFailure"];
   reconcileTechnology: ReturnType<typeof useTechnologyWrites>["reconcileTechnology"];
   technologyReview: () => boolean | undefined;
+  currentUser: () => string | null | undefined;
   marker: () => ((id: string, state: "pending" | "uncertain" | "confirmed") => void) | undefined;
   clearOnConfirmation: (id: string) => (() => void) | undefined;
   saving: (value: boolean) => void;
@@ -47,9 +71,10 @@ export function useWaterPlanning({
     void run(async (client) => {
       if (!client.user || reloadRequired.value) return;
       const epoch = session.connectionEpoch;
+      const user = client.user.id ?? null;
       const current = batch.value;
       if (!current) return;
-      const scalingFields = scaling.value
+      let scalingFields = scaling.value
         ? {
             expected_recipe_revision: scaling.value.recipe_revision,
             ...(formHasScale.value && values.scale_recipe === true
@@ -83,6 +108,36 @@ export function useWaterPlanning({
       const previousResidual =
         current.batch.clarifications?.expected_kettle_residual_volume?.volume.value ?? null;
       const residualChanged = residual !== previousResidual;
+      const previousWater = current.batch.water_plan;
+      const sameWater = Object.entries(water).every(
+        ([name, value]) => current.edit_form?.data[name] === value,
+      );
+      const retainStaleScale =
+        current.scaling_outdated &&
+        !scaleRequired.value &&
+        !scaling.value &&
+        values.scale_recipe === true;
+      if (retainStaleScale) {
+        if (!residualChanged || !sameWater || reviewed || removeLegacySalts.value) return;
+        scalingFields = { recipe_scale: current.batch.recipe_scale };
+      }
+      const keepsWaterPlan =
+        sameWater &&
+        Object.entries(water).every(
+          ([name, value]) =>
+            canonicalWaterValue(previousWater?.[name as keyof typeof water]) ===
+            canonicalWaterValue({
+              volume: { value, unit: "l" },
+              temperature: { value: 20, unit: "C" },
+            }),
+        );
+      const expectedMineralization = reviewed
+        ? reviewed.preview.expected_water_plan &&
+          mineralizationSnapshot(reviewed.preview.expected_water_plan)
+        : mineralizationSnapshot(
+            !removeLegacySalts.value && keepsWaterPlan ? previousWater : undefined,
+          );
+
       const clearConfirmed = clearOnConfirmation(current.batch.id);
       const mark = marker();
       const confirm = () => {
@@ -116,11 +171,12 @@ export function useWaterPlanning({
           ]);
         } else await write;
         if (session.disposed) {
+          if (residualChanged) return;
           clearConfirmed?.();
           mark?.(current.batch.id, "confirmed");
           return;
         }
-        if (residualChanged && epoch !== session.connectionEpoch)
+        if (residualChanged && (epoch !== session.connectionEpoch || user !== currentUser()))
           throw new Error("Water save connection changed");
         confirm();
       } catch (error) {
@@ -141,6 +197,7 @@ export function useWaterPlanning({
             reloadRequired.value = true;
             if (residualChanged) {
               reconcileTechnology.value = () => {
+                if (session.disposed || user !== currentUser()) return;
                 const latest = batch.value;
                 if (!latest || latest.batch.id !== current.batch.id || reloadRequired.value) return;
                 reconcileTechnology.value = undefined;
@@ -157,11 +214,8 @@ export function useWaterPlanning({
                   Object.entries(water).every(
                     ([name, value]) => latest.edit_form?.data[name] === value,
                   ) &&
-                  (reviewed
-                    ? false
-                    : acceptedFields.mineralization === null
-                      ? !latest.batch.water_plan?.salt_additions
-                      : true);
+                  expectedMineralization !== undefined &&
+                  mineralizationSnapshot(latest.batch.water_plan) === expectedMineralization;
                 if (confirmed) {
                   confirm();
                   finish();

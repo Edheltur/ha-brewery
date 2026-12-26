@@ -37,6 +37,162 @@ it.each([3, 1])(
   },
 );
 
+const storedWater = (mash = 23) => ({
+  mash_water_volume: { volume: { value: mash, unit: "l" }, temperature: { value: 20, unit: "C" } },
+  sparge_water_volume: { volume: { value: 15, unit: "l" }, temperature: { value: 20, unit: "C" } },
+  sparge_water_reserve_volume: {
+    volume: { value: 2, unit: "l" },
+    temperature: { value: 20, unit: "C" },
+  },
+});
+const storedMineralization = {
+  salt_additions: { gypsum: { mash: { value: 1, unit: "g" } } },
+  salt_additions_basis: "a".repeat(64),
+  calculated_profiles_mg_l: { mash: { sulfate: 50 } },
+};
+const residueInput = 'input[id$="-expected_kettle_residual_volume"]';
+
+it.each([
+  "preserved",
+  "salt_additions",
+  "salt_additions_basis",
+  "calculated_profiles_mg_l",
+  "cleared",
+] as const)("reconciles an unacknowledged atomic Save with mineralization %s", async (change) => {
+  const submitted = Promise.withResolvers<null>();
+  const plan = planningReviewFixture("kettle-minerals", "kettle-minerals", 15, () => {
+    const expected =
+      change === "cleared" ? storedWater(24) : { ...storedWater(), ...storedMineralization };
+    const replacement = {
+      salt_additions: {},
+      salt_additions_basis: "b".repeat(64),
+      calculated_profiles_mg_l: { mash: { sulfate: 51 } },
+    };
+    plan.state.waterPlan =
+      change in replacement
+        ? { ...expected, [change]: replacement[change as keyof typeof replacement] }
+        : expected;
+    if (change === "cleared") plan.state.savedMash = 24;
+    plan.state.savedResidual = 3;
+    plan.state.batchRevision++;
+    return submitted.promise;
+  });
+  plan.state.kettleResidualEnabled = true;
+  plan.state.waterPlan = { ...storedWater(), ...storedMineralization };
+  await plan.open(true, "Edit water preparation");
+  await vi.waitFor(() => expect(plan.input(residueInput)).toBeTruthy());
+  if (change === "cleared") plan.enter('input[id$="-mash_water_volume"]', "24");
+  plan.enter(residueInput, "3");
+  await vi.waitFor(() => expect(plan.confirm().disabled).toBe(false));
+  const timers = vi.spyOn(globalThis, "setTimeout");
+  onTestFinished(() => timers.mockRestore());
+  plan.confirm().click();
+  await vi.waitFor(() => expect(plan.writes()).toHaveLength(1));
+  const timeout = timers.mock.calls.find(([, delay]) => delay === 15_000)?.[0];
+  expect(timeout).toBeTypeOf("function");
+  (timeout as () => void)();
+  if (change === "preserved" || change === "cleared") {
+    await vi.waitFor(() => expect(plan.input(residueInput)).toBeNull());
+  } else {
+    await vi.waitFor(() => expect(plan.confirm().disabled).toBe(false));
+    expect(plan.input(residueInput).value).toBe("3");
+    plan.enter(residueInput, "4");
+  }
+  submitted.resolve(null);
+  await nextTick();
+  if (change !== "preserved" && change !== "cleared")
+    expect(plan.input(residueInput).value).toBe("4");
+  expect(plan.writes()).toHaveLength(1);
+});
+
+it("recognizes its reviewed mineralization after an unacknowledged Save", async () => {
+  const submitted = Promise.withResolvers<never>();
+  const expected = { ...storedWater(), ...storedMineralization };
+  const plan = planningReviewFixture("kettle-reviewed", "kettle-reviewed", 15, () => {
+    plan.state.waterPlan = expected;
+    plan.state.savedResidual = 3;
+    plan.state.batchRevision++;
+    return submitted.promise;
+  });
+  plan.state.kettleResidualEnabled = true;
+  plan.state.waterTargets = { sulfate: 50 };
+  await plan.open();
+  await vi.waitFor(() => expect(plan.waterPreviews).toHaveLength(1));
+  plan.waterPreviews[0]!.resolve({
+    confirmation: "reviewed",
+    expected_water_plan: expected,
+    doses_g_l: {},
+    mash: null,
+    sparge: null,
+  });
+  plan.enter(residueInput, "3");
+  await vi.waitFor(() => expect(plan.confirm().disabled).toBe(false));
+  plan.confirm().click();
+  await vi.waitFor(() => expect(plan.writes()).toHaveLength(1));
+  submitted.reject(new Error("Lost ACK"));
+  await vi.waitFor(() => expect(plan.input(residueInput)).toBeNull());
+  expect(plan.writes()).toEqual([
+    expect.objectContaining({
+      expected_kettle_residual_volume: 3,
+      mineralization: expect.objectContaining({ confirmation: "reviewed" }),
+    }),
+  ]);
+});
+
+it("keeps the submitted residue draft when write access disappears before the ACK", async () => {
+  const submitted = Promise.withResolvers<null>();
+  const user = "residue-rights";
+  const plan = planningReviewFixture(user, "residue-rights", 15, () => submitted.promise);
+  plan.state.kettleResidualEnabled = true;
+  await plan.open();
+  await vi.waitFor(() => expect(plan.input(residueInput)).toBeTruthy());
+  plan.enter(residueInput, "3");
+  plan.confirm().click();
+  await vi.waitFor(() => expect(plan.writes()).toHaveLength(1));
+  const key = Object.keys(sessionStorage).find(
+    (key) => key.startsWith("ha-brewery/planning:") && key.includes(user),
+  )!;
+  const before = sessionStorage.getItem(key);
+  expect(before).toContain("expected_kettle_residual_volume");
+  const card = plan.card();
+  card.hass = { ...card.hass!, user: undefined };
+  await vi.waitFor(() => expect(plan.input(residueInput)).toBeNull());
+  submitted.resolve(null);
+  await nextTick();
+  expect(sessionStorage.getItem(key)).toBe(before);
+  expect(plan.writes()).toHaveLength(1);
+});
+
+it("reopens and changes the absolute residue while the stored scale is outdated", async () => {
+  const plan = planningReviewFixture("kettle-outdated", "kettle-outdated", 15, () => {
+    plan.state.savedResidual = 1;
+    plan.state.batchRevision++;
+    return {};
+  });
+  plan.state.kettleResidualEnabled = true;
+  plan.state.savedResidual = 3;
+  plan.state.savedScale = 0.5;
+  plan.state.scalingOutdated = true;
+  plan.state.waterPlan = storedWater();
+  await plan.open(true, "Edit water preparation");
+  await vi.waitFor(() => expect(plan.input(residueInput)?.value).toBe("3"));
+  expect(plan.root().textContent).toContain("Kettle volume after boil");
+  expect(plan.root().textContent).toContain("Unavailable");
+  plan.enter(residueInput, "1");
+  await vi.waitFor(() => expect(plan.confirm().disabled).toBe(false));
+  plan.confirm().click();
+  await vi.waitFor(() => expect(plan.input(residueInput)).toBeNull());
+  expect(plan.writes()).toEqual([
+    expect.objectContaining({
+      recipe_scale: 0.5,
+      expected_kettle_residual_volume: 1,
+    }),
+  ]);
+  expect(plan.previews).toHaveLength(0);
+  plan.button("Edit water preparation")!.click();
+  await vi.waitFor(() => expect(plan.input(residueInput)?.value).toBe("1"));
+});
+
 it.each([
   [15.2, 12, "0.8"],
   [16, 12.63, "0.842"],

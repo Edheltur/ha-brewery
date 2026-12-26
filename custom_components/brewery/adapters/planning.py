@@ -535,6 +535,7 @@ def _acceptance(value: dict[str, Any] | None) -> WaterPlanAcceptance | None:
 def _water_preview(preview: MineralizationPreview) -> WaterPlanPreview:
     return {
         "confirmation": preview.confirmation,
+        "expected_water_plan": preview.water_plan,
         "doses_g_l": preview.mineralization.doses_g_l,
         "mash": _vessel(preview.mineralization.mash),
         "sparge": _vessel(preview.mineralization.sparge),

@@ -569,7 +569,8 @@ const liters = {
   sparge_water_reserve_volume: 2,
 };
 const kettleResidualFixture = params.has("kettleResidual");
-let kettleResidual = null;
+const kettleScaleOutdated = params.has("kettleScaleOutdated");
+let kettleResidual = kettleScaleOutdated ? 3 : null;
 let waterRevision = 5;
 let waterSalts = { [salt]: { mash: { value: 1.15, unit: "g" } } };
 const waterReplies = [];
@@ -583,6 +584,7 @@ function waterBatch() {
     batch: {
       id: "batch-1",
       brew: { recipe_id: recipe.id, planned_at: date },
+      ...(kettleScaleOutdated && { recipe_scale: 0.5 }),
       ...(technologyInline && {
         clarifications: {
           chiller_type: "immersion",
@@ -613,13 +615,15 @@ function waterBatch() {
       },
     },
     revision: waterRevision,
-    ...(kettleResidualFixture && {
-      fermenter_target_l: 25,
-      planned_kettle_post_boil_l: 25 + (kettleResidual ?? 0),
-    }),
+    ...(kettleScaleOutdated && { scaling_outdated: true }),
+    ...(kettleResidualFixture &&
+      !kettleScaleOutdated && {
+        fermenter_target_l: 25,
+        planned_kettle_post_boil_l: 25 + (kettleResidual ?? 0),
+      }),
     recipe_name: recipe.beerjson.name,
     recipe_revision: 1,
-    effective_recipe: recipe,
+    effective_recipe: kettleScaleOutdated ? undefined : recipe,
     water_targets: waterTargets,
     original_water_volumes: { mash: 23, sparge: 15 },
     water_plan_status: waterSalts ? "accepted" : "manual",
@@ -628,7 +632,7 @@ function waterBatch() {
         ...liters,
         ...(kettleResidualFixture &&
           kettleResidual !== null && { expected_kettle_residual_volume: kettleResidual }),
-        scale_recipe: false,
+        scale_recipe: kettleScaleOutdated,
         ...(params.has("spacingPh") && { mash_ph_lower: 5.2, mash_ph_upper: 5.6 }),
         ...(technologyInline && {
           mash_ph_lower: 5.25,
