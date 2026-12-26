@@ -26,7 +26,10 @@ def report_result(
     report = calculate_brew_report(batch, brew, observed_at)
     payload = asdict(report)
     payload["factual_ibu"] = project_factual_ibu(
-        batch, cast("StartedBrew", batch["brew"]), restore_stage(brew).stage
+        batch,
+        cast("StartedBrew", batch["brew"]),
+        restore_stage(brew).stage,
+        observed_at=observed_at,
     )
     del payload["volumes"]["mash_water_unusable"]
     if report.volumes.mash_water_source is None:

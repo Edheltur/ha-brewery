@@ -114,7 +114,7 @@ class BatchForecast:
 
     def ibu_at_age(self, days: float) -> float:
         """Calculate IBU for days since pitching, with the SMPH age cap."""
-        return self.age_b + self.age_a * _age_factor(days)
+        return smph_1_ibu_at_age(self.age_a, self.age_b, days)
 
     @property
     def ibu_42(self) -> float:
@@ -122,10 +122,18 @@ class BatchForecast:
         return self.ibu_at_age(42)
 
 
+BEER_AGE_LIMIT_DAYS = 105
+
+
+def smph_1_ibu_at_age(age_a: float, age_b: float, days: float) -> float:
+    """Evaluate the age contract of saved smph-1 coefficients."""
+    return age_b + age_a * _age_factor(days)
+
+
 def _age_factor(days: float) -> float:
     if not isfinite(days) or days < 0:
         raise ValueError("Beer age must be finite and nonnegative")
-    return 0.65 + 0.35 * exp(-0.073 * min(days / 7, 15))
+    return 0.65 + 0.35 * exp(-0.073 * min(days, BEER_AGE_LIMIT_DAYS) / 7)
 
 
 def _dissolved_growth(previous: float, load: float) -> float:

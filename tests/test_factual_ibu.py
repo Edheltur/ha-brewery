@@ -1,13 +1,18 @@
 """Factual IBU archive, explicit calculation and revision isolation."""
 
 from copy import deepcopy
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
-from brew_fixtures import completed_brew_batch, journal_entry, tempered_volume_at
+from brew_fixtures import (
+    BREW_START,
+    completed_brew_batch,
+    journal_entry,
+    tempered_volume_at,
+)
 
 from custom_components.brewery.documents.brew_journal import BrewJournal
 from custom_components.brewery.documents.catalog_projection import batch_summary
@@ -24,6 +29,7 @@ from custom_components.brewery.documents.schema_loader import DocumentLoader
 from custom_components.brewery.domain.calculations._smph_model import BudgetExhausted
 from custom_components.brewery.domain.calculations.smph_forecast import (
     ForecastUnavailable,
+    smph_1_ibu_at_age,
 )
 from custom_components.brewery.domain.efsm import CommandUnavailable
 from custom_components.brewery.domain.storage.sqlite import (
@@ -102,6 +108,125 @@ class FactualIbuTest(TestCase):
             kinetics.assert_not_called()
         with self.assertRaises(CommandUnavailable):
             self.journal.calculate_factual_ibu(self.batch_id, expected_revision=2)
+
+    def test_calendar_forecasts_use_each_pitch_and_only_compatible_archived_coefficients(
+        self,
+    ):
+        self._insert()
+        batch = self.journal.calculate_factual_ibu(
+            self.batch_id, expected_revision=1
+        ).payload
+        actual = batch["factual_ibu"]
+        actual.update(age_a=28, age_b=4, ibu_42=smph_1_ibu_at_age(28, 4, 42))
+        brew = batch["brew"]
+        transfer = next(
+            entry for entry in brew["journal"] if entry["type"] == "transfer"
+        )
+        transfer["yeast_occurred_at"] = (self.now - timedelta(days=42)).isoformat()
+        brew["journal"].extend(
+            [
+                {
+                    **transfer,
+                    "id": "second",
+                    "name": "Second",
+                    "yeast_occurred_at": (self.now - timedelta(days=105)).isoformat(),
+                },
+                {
+                    **transfer,
+                    "id": "future",
+                    "yeast_occurred_at": (self.now + timedelta(seconds=1)).isoformat(),
+                },
+                {"id": "legacy", "type": "transfer", "stage": "transfer"},
+            ]
+        )
+
+        def read(at):
+            return project_factual_ibu(batch, brew, "completed", observed_at=at)
+
+        with patch(_KINETICS) as kinetics, patch(_MODEL_VERSION, "next"):
+            projection = read(self.now)
+            first, second, future, legacy = projection["fermenters"]
+            self.assertEqual(first["today_ibu"], actual["ibu_42"])
+            self.assertLess(first["in_30_days_ibu"], first["today_ibu"])
+            self.assertEqual(
+                second,
+                {
+                    "id": "second",
+                    "name": "Second",
+                    "today_ibu": smph_1_ibu_at_age(28, 4, 105),
+                },
+            )
+            self.assertEqual(future, {"id": "future"})
+            self.assertEqual(legacy, {"id": "legacy"})
+            self.assertEqual(
+                read(self.now + timedelta(days=10))["fermenters"][1], second
+            )
+            actual["status"] = "partial"
+            partial = read(self.now)
+            self.assertEqual(partial["actual"]["status"], "partial")
+            self.assertEqual(partial["fermenters"][0], first)
+            actual["model_version"] = "unknown"
+            self.assertEqual(read(self.now)["fermenters"][0], {"id": transfer["id"]})
+            kinetics.assert_not_called()
+
+    def test_correcting_only_pitch_time_keeps_the_archived_calculation(self):
+        brew = self.batch["brew"]
+        stage = next(
+            stage for stage in brew["process"]["stages"] if stage["name"] == "transfer"
+        )
+        command = next(
+            command
+            for command in stage["commands"]
+            if command["name"] == "record_transfer"
+        )
+        command["type"] = "wort_transfer"
+        transfer = next(
+            entry for entry in brew["journal"] if entry["type"] == "transfer"
+        )
+        pair = transfer.pop("volume")
+        transfer.update(
+            name="Cornelius",
+            measured_volume=pair["volume"],
+            temperature=pair["temperature"],
+            yeast_index=0,
+            yeast_occurred_at=transfer["occurred_at"],
+        )
+        self._insert()
+        original = self.journal.calculate_factual_ibu(
+            self.batch_id, expected_revision=1
+        )
+        pitched_at = (BREW_START + timedelta(minutes=157)).isoformat()
+        with patch(_MODEL_VERSION, "next"), patch(_KINETICS) as kinetics:
+            corrected = self.journal.correct_entry(
+                self.batch_id,
+                transfer["id"],
+                {"yeast_occurred_at": pitched_at},
+                expected_revision=2,
+                observed_at=self.now,
+            )
+            after = project_factual_ibu(
+                corrected.payload,
+                corrected.payload["brew"],
+                "completed",
+                observed_at=self.now,
+            )
+            kinetics.assert_not_called()
+        self.assertEqual(corrected.revision, 3)
+        self.assertEqual(
+            corrected.payload["factual_ibu"], original.payload["factual_ibu"]
+        )
+        self.assertEqual(
+            corrected.payload.get("hop_plan"), original.payload.get("hop_plan")
+        )
+        corrected_transfer = next(
+            entry
+            for entry in corrected.payload["brew"]["journal"]
+            if entry["id"] == transfer["id"]
+        )
+        self.assertEqual(
+            corrected_transfer, {**transfer, "yeast_occurred_at": pitched_at}
+        )
+        self.assertIsNotNone(after["fermenters"][0].get("today_ibu"))
 
     def test_budget_retry_and_late_result(self):
         self._insert()

@@ -236,6 +236,30 @@ function calculate() {
           <dd>{{ value(input.value, key === "gravity" ? "sg" : key === "ph" ? "ph" : "l") }}</dd>
         </template>
       </dl>
+      <template v-if="projection?.fermenters?.length">
+        <h4>{{ t("fermenter_forecast") }}</h4>
+        <p class="hint">{{ t("storage_assumption") }}</p>
+        <div
+          v-for="(fermenter, index) in projection.fermenters"
+          :key="fermenter.id"
+          class="portion"
+        >
+          <strong>{{ fermenter.name ?? `#${index + 1}` }}</strong>
+          <p v-if="fermenter.today_ibu === undefined" class="hint">{{ t("age_unavailable") }}</p>
+          <dl v-else>
+            <template v-if="fermenter.in_30_days_ibu !== undefined">
+              <dt>{{ t("today") }}</dt>
+              <dd>{{ ibu(fermenter.today_ibu) }}</dd>
+              <dt>{{ t("in_30_days") }}</dt>
+              <dd>{{ ibu(fermenter.in_30_days_ibu) }}</dd>
+            </template>
+            <template v-else>
+              <dt>{{ t("age_plateau") }}</dt>
+              <dd>{{ ibu(fermenter.today_ibu) }}</dd>
+            </template>
+          </dl>
+        </div>
+      </template>
       <div v-for="row in rows" :key="row.index" class="portion">
         <strong>{{ row.name ?? `#${row.index + 1}` }}</strong>
         <dl>
