@@ -53,6 +53,9 @@ class PlanningWebSocketTest(WebSocketTestCase):
             return result["result"]
 
         before = await read()
+        self.assertEqual(
+            before["edit_form"]["data"]["planned_at"], "2026-07-13T02:30:00"
+        )
         rows = before["hop_editor_rows"]
         self.assertEqual(
             [row["correctable"] for row in rows], [True, False, True, False]

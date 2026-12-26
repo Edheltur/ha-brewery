@@ -52,8 +52,7 @@ const status = ref<"busy" | "uncertain" | "rejected" | "conflict">();
 const attempted = shallowRef<{
   additions: Dose[];
   revision: number;
-  snapshots: Plan["packages"];
-  passports: Record<string, HopPassport["package"]>;
+  packages: { id: string; evaluatedOn?: string; snapshot?: PackageSnapshot }[];
   acknowledged?: { revision: number; plan: Plan | undefined };
 }>();
 const writable = computed(() => props.editable && Boolean(hass.value?.user));
@@ -238,12 +237,16 @@ function reconcile(snapshot: Batch, before: typeof attempted.value) {
     (ack
       ? samePassportValue(plan, ack.plan)
       : samePassportValue(plan?.additions, before.additions) &&
-        Object.entries(before.snapshots).every(([id, expected]) =>
-          samePassportValue(plan?.packages[id], expected),
-        ) &&
-        Object.entries(before.passports).every(([id, passport]) =>
-          samePassportValue(plan?.packages[id]?.passport, passport),
-        ));
+        // The same passport and date alone cannot establish the evaluated snapshot.
+        before.packages.every(({ id, evaluatedOn, snapshot: expected }) => {
+          const actual = plan?.packages[id];
+          return (
+            expected !== undefined &&
+            evaluatedOn !== undefined &&
+            actual?.evaluated_on === evaluatedOn &&
+            samePassportValue(actual, expected)
+          );
+        }));
   attempted.value = undefined;
   status.value = undefined;
   if (confirmed) close();
@@ -326,19 +329,27 @@ function submit(preview: boolean) {
       epoch === props.session.connectionEpoch &&
       hass.value?.user?.id === user;
     status.value = "busy";
-    if (!preview)
+    if (!preview) {
+      // The form already carries the canonical calendar date in HA's zone.
+      const plannedAt = snapshot.edit_form?.data.planned_at;
+      const plannedDay = typeof plannedAt === "string" ? plannedAt.slice(0, 10) : undefined;
       attempted.value = {
         additions: draft,
         revision: snapshot.revision,
-        snapshots: Object.fromEntries(
-          (rows.value ?? []).flatMap((row) => {
-            const id = row.dose.package_id;
-            const expected = id && (aging.value?.packages[id] ?? row.pinned);
-            return id && expected ? [[id, expected]] : [];
-          }),
-        ),
-        passports: Object.fromEntries(selected.map(({ passport }) => [passport.id, passport])),
+        packages: (rows.value ?? []).flatMap((row) => {
+          const id = row.dose.package_id;
+          if (!id) return [];
+          const expected = aging.value?.packages[id] ?? row.pinned;
+          return [
+            {
+              id,
+              evaluatedOn: row.pinned ? expected?.evaluated_on : plannedDay,
+              snapshot: expected,
+            },
+          ];
+        }),
       };
+    }
     try {
       if (preview) {
         const response = await readPassportDeadline(

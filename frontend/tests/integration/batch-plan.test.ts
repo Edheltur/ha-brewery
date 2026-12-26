@@ -70,8 +70,15 @@ it.each([
   "different pinned aging after lost ACK",
   "same pinned aging after lost ACK",
   "live selection pinned by another writer",
+  "unpreviewed first pin on a later day after lost ACK",
+  "unpreviewed first pin on the same day after lost ACK",
+  "previewed first pin on the HA day after lost ACK",
 ] as const)("reconciles a manual hop plan against %s", async (scenario) => {
-  const planned_at = "2026-12-10T12:15:00Z";
+  const firstPin = scenario.includes("first pin");
+  const withPreview = scenario === "previewed first pin on the HA day after lost ACK";
+  const planned_at = firstPin ? "2026-07-12T21:30:00Z" : "2026-12-10T12:15:00Z";
+  const localPlannedAt = firstPin ? "2026-07-13T02:30:00" : planned_at.slice(0, 19);
+  const localMovedAt = "2026-07-21T02:30:00";
   const original = {
     name: "Cascade",
     amount: { value: 20, unit: "g" },
@@ -79,10 +86,12 @@ it.each([
     timing: { use: "add_to_boil", time: { value: 60, unit: "min" } },
   };
   const liveSelection = scenario === "live selection pinned by another writer";
-  const lostAck = scenario.endsWith("after lost ACK");
+  const lostAck = !firstPin && scenario.endsWith("after lost ACK");
   const id = "hop-package";
   const passport = { id, facts: { name: original.name, declared_aa_pct: 9 } };
   const pinned = { passport, evaluated_on: "2026-12-01", aging: { factor: 0.9 } };
+  const evaluated = { ...pinned, evaluated_on: "2026-07-13" };
+  const laterDay = scenario === "unpreviewed first pin on a later day after lost ACK";
   const dose = {
     ...(lostAck ? { package_id: id } : {}),
     variety: original.name,
@@ -97,93 +106,142 @@ it.each([
     : undefined;
   let revision = 1;
   let failRead = false;
-  const callWS = vi.fn(async (request: { type: string; additions?: (typeof dose)[] }) => {
-    switch (request.type) {
-      case "brewery/recipes/list":
-        return [recipeEntry(stout)];
-      case "brewery/batches/list":
-        return [
-          {
-            batch_id: batch.id,
-            recipe_id: brew.recipe_id,
-            planned_at,
-            status: "planned",
-            recipe_name: "Dry stout",
-          },
-        ];
-      case "brewery/hop_packages/list":
-        return [{ package: passport, revision: 1 }];
-      case "brewery/batches/save_hop_plan": {
-        expect(request).toMatchObject({ additions: [{ grams: 31.5 }] });
-        if (liveSelection && revision === 1) {
-          expect(request).toMatchObject({ package_revisions: { [id]: 1 } });
-          saved = {
-            additions: [{ ...dose, package_id: id, grams: 42 }],
-            packages: {
-              [id]: {
-                ...pinned,
-                passport: { ...passport, facts: { ...passport.facts, declared_aa_pct: 12 } },
+  const callWS = vi.fn(
+    async (request: { type: string; additions?: (typeof dose)[]; refresh_aging?: boolean }) => {
+      switch (request.type) {
+        case "brewery/recipes/list":
+          return [recipeEntry(stout)];
+        case "brewery/batches/list":
+          return [
+            {
+              batch_id: batch.id,
+              recipe_id: brew.recipe_id,
+              planned_at,
+              status: "planned",
+              recipe_name: "Dry stout",
+            },
+          ];
+        case "brewery/hop_packages/list":
+          return [{ package: passport, revision: 1 }];
+        case "brewery/batches/preview_hop_aging":
+          expect(withPreview).toBe(true);
+          return { packages: { [id]: evaluated } };
+        case "brewery/batches/save_hop_plan": {
+          expect(request).toMatchObject({ additions: [{ grams: 31.5 }] });
+          if (firstPin) {
+            expect(request).toMatchObject({
+              refresh_aging: withPreview,
+              package_revisions: { [id]: 1 },
+              additions: [{ package_id: id, variety: original.name, grams: 31.5 }],
+            });
+            saved = {
+              additions: request.additions!,
+              packages: {
+                [id]: withPreview
+                  ? evaluated
+                  : {
+                      ...evaluated,
+                      evaluated_on: laterDay ? "2026-07-21" : "2026-07-13",
+                      aging: { factor: 0.8 },
+                    },
+              },
+            };
+            revision = 2;
+            throw { code: "disconnected" };
+          }
+          if (liveSelection && revision === 1) {
+            expect(request).toMatchObject({ package_revisions: { [id]: 1 } });
+            saved = {
+              additions: [{ ...dose, package_id: id, grams: 42 }],
+              packages: {
+                [id]: {
+                  ...pinned,
+                  passport: { ...passport, facts: { ...passport.facts, declared_aa_pct: 12 } },
+                },
+              },
+            };
+            revision = 2;
+            throw { code: "planning_conflict" };
+          }
+          if (liveSelection) {
+            expect(request).toMatchObject({
+              expected_revision: 2,
+              package_revisions: {},
+              additions: [{ package_id: id }],
+            });
+          } else {
+            expect(request).toMatchObject({ package_revisions: {} });
+          }
+          const confirmed = { additions: request.additions!, packages: saved?.packages ?? {} };
+          if (lostAck) {
+            saved =
+              scenario === "different pinned aging after lost ACK"
+                ? {
+                    ...confirmed,
+                    packages: {
+                      [id]: { ...pinned, evaluated_on: "2026-12-10", aging: { factor: 0.8 } },
+                    },
+                  }
+                : confirmed;
+            revision = 2;
+            throw { code: "disconnected" };
+          }
+          revision = 3;
+          saved =
+            scenario === "other plan"
+              ? { ...confirmed, additions: [{ ...dose, grams: 42 }] }
+              : confirmed;
+          failRead = scenario === "lost read";
+          return { batch: { ...batch, hop_plan: confirmed }, revision: 2 };
+        }
+        case "brewery/batches/get":
+          if (failRead) {
+            failRead = false;
+            throw new Error("Confirmation read lost");
+          }
+          return {
+            batch: {
+              ...batch,
+              brew:
+                firstPin && revision > 1 && (laterDay || withPreview)
+                  ? { ...brew, planned_at: "2026-07-20T21:30:00Z" }
+                  : brew,
+              hop_plan: saved,
+            },
+            revision,
+            recipe_revision: 1,
+            edit_form: {
+              schema: [],
+              data: {
+                planned_at:
+                  firstPin && revision > 1 && (laterDay || withPreview)
+                    ? localMovedAt
+                    : localPlannedAt,
+              },
+            },
+            hop_editor_rows: [{ original, dose: saved?.additions[0] ?? dose, correctable: true }],
+            effective_recipe: {
+              ...stout.recipe,
+              beerjson: {
+                ...stout.recipe.beerjson,
+                ingredients: { ...stout.recipe.beerjson.ingredients, hop_additions: [original] },
               },
             },
           };
-          revision = 2;
-          throw { code: "planning_conflict" };
-        }
-        if (liveSelection) {
-          expect(request).toMatchObject({
-            expected_revision: 2,
-            package_revisions: {},
-            additions: [{ package_id: id }],
-          });
-        } else {
-          expect(request).toMatchObject({ package_revisions: {} });
-        }
-        const confirmed = { additions: request.additions!, packages: saved?.packages ?? {} };
-        if (lostAck) {
-          saved =
-            scenario === "different pinned aging after lost ACK"
-              ? {
-                  ...confirmed,
-                  packages: {
-                    [id]: { ...pinned, evaluated_on: "2026-12-10", aging: { factor: 0.8 } },
-                  },
-                }
-              : confirmed;
-          revision = 2;
-          throw { code: "disconnected" };
-        }
-        revision = 3;
-        saved =
-          scenario === "other plan"
-            ? { ...confirmed, additions: [{ ...dose, grams: 42 }] }
-            : confirmed;
-        failRead = scenario === "lost read";
-        return { batch: { ...batch, hop_plan: confirmed }, revision: 2 };
+        default:
+          throw new Error(request.type);
       }
-      case "brewery/batches/get":
-        if (failRead) {
-          failRead = false;
-          throw new Error("Confirmation read lost");
-        }
-        return {
-          batch: { ...batch, hop_plan: saved },
-          revision,
-          recipe_revision: 1,
-          edit_form: { schema: [], data: {} },
-          hop_editor_rows: [{ original, dose: saved?.additions[0] ?? dose, correctable: true }],
-          effective_recipe: {
-            ...stout.recipe,
-            beerjson: {
-              ...stout.recipe.beerjson,
-              ingredients: { ...stout.recipe.beerjson.ingredients, hop_additions: [original] },
-            },
-          },
-        };
-      default:
-        throw new Error(request.type);
-    }
-  });
-  const root = mountCatalog(callWS as HomeAssistant["callWS"]).shadowRoot!;
+    },
+  );
+  const card = mountCatalog(callWS as HomeAssistant["callWS"]);
+  if (firstPin)
+    card.hass = {
+      language: "en",
+      callWS: callWS as HomeAssistant["callWS"],
+      user: { is_admin: false },
+      config: { time_zone: "Asia/Yekaterinburg" },
+    };
+  const root = card.shadowRoot!;
   const batchRow = () => root.querySelector<HTMLElement>(".batches ha-list-item-button");
   const hops = () => root.querySelector<HTMLElement>('section[aria-label="Hopping"]');
   const button = (text: string) =>
@@ -202,14 +260,18 @@ it.each([
   grams()!.value = "31,5";
   grams()!.dispatchEvent(new Event("input", { bubbles: true }));
   await nextTick();
-  if (liveSelection) {
+  if (liveSelection || firstPin) {
     button("Choose package")!.click();
     await vi.waitFor(() => expect(button("Select")).toBeTruthy());
     button("Select")!.click();
     await nextTick();
   }
+  if (withPreview) {
+    button("Refresh aging estimate")!.click();
+    await vi.waitFor(() => expect(hops()?.textContent).toContain("Aging estimated on 2026-07-13"));
+  }
   button("Save")!.click();
-  if (liveSelection || lostAck) {
+  if (liveSelection || lostAck || firstPin) {
     await vi.waitFor(() => expect(button("Check the plan")).toBeTruthy());
     button("Check the plan")!.click();
   }
@@ -227,7 +289,11 @@ it.each([
     expect(grams()?.value).toBe("31,5");
     button("Save")!.click();
     await vi.waitFor(() => expect(grams()).toBeFalsy());
-  } else if (scenario === "other plan" || scenario === "different pinned aging after lost ACK") {
+  } else if (
+    scenario === "other plan" ||
+    scenario === "different pinned aging after lost ACK" ||
+    (firstPin && !withPreview)
+  ) {
     await vi.waitFor(() => expect(hops()?.textContent).toContain("Planning data changed"));
     expect(grams()?.value).toBe("31,5");
   } else {
