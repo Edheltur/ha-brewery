@@ -2,6 +2,28 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://raw.githubusercontent.com/Edheltur/ha-brewery/master/custom_components/brewery/schemas/websocket.json",
   "$defs": {
+    "HopRefinementResult": {
+      "type": "object",
+      "properties": {
+        "batch_id": {"type": "string"},
+        "revision": {"type": "integer"},
+        "target_ibu_42": {"type": "number"},
+        "current_grams": {"type": "array", "items": {"type": ["number", "null"]}},
+        "current": {"$ref": "#/$defs/HopCalculationForecast"},
+        "basis": {"$ref": "batch.json#/$defs/HopRefinementBasis"},
+        "reason": {"type": "string"},
+        "proposal_id": {"type": "string"},
+        "proposed_grams": {"type": "array", "items": {"type": ["number", "null"]}},
+        "proposed_ibu_42": {"type": "number"}
+      },
+      "required": ["batch_id", "revision", "target_ibu_42", "current_grams", "current", "basis"],
+      "dependentRequired": {
+        "proposal_id": ["proposed_grams", "proposed_ibu_42"],
+        "proposed_grams": ["proposal_id"],
+        "proposed_ibu_42": ["proposal_id"]
+      },
+      "additionalProperties": false
+    },
     "HopCalculationForecast": {
       "title": "HopCalculationForecast",
       "type": "object",
@@ -650,6 +672,7 @@
     "BrewState": {
       "type": "object",
       "properties": {
+        "hop_correction": {"$ref": "batch.json#/properties/hop_correction"},
         "batch_id": {"type": "string"},
         "revision": {"type": "integer"},
         "stage": {"type": "string"},
@@ -973,6 +996,7 @@
                 }
               ]
             },
+            "at_start": {"$ref": "hop-plan.json#/$defs/HopPlanForecast"},
             "accepted": {
               "oneOf": [
                 {
@@ -1117,6 +1141,58 @@
               "required": ["status"],
               "additionalProperties": false
             }
+          },
+          "required": ["request", "result"],
+          "additionalProperties": false
+        },
+        "brewery/brews/calculate_hop_refinement": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "object",
+              "properties": {
+                "batch_id": {"type": "string"},
+                "expected_revision": {"type": "integer"}
+              },
+              "required": ["batch_id", "expected_revision"],
+              "additionalProperties": false
+            },
+            "result": {"$ref": "#/$defs/HopRefinementResult"}
+          },
+          "required": ["request", "result"],
+          "additionalProperties": false
+        },
+        "brewery/brews/apply_hop_refinement": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "object",
+              "properties": {
+                "batch_id": {"type": "string"},
+                "expected_revision": {"type": "integer"},
+                "proposal_id": {"type": "string"}
+              },
+              "required": ["batch_id", "expected_revision", "proposal_id"],
+              "additionalProperties": false
+            },
+            "result": {"$ref": "#/$defs/BrewMutation"}
+          },
+          "required": ["request", "result"],
+          "additionalProperties": false
+        },
+        "brewery/brews/reset_hop_refinement": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "object",
+              "properties": {
+                "batch_id": {"type": "string"},
+                "expected_revision": {"type": "integer"}
+              },
+              "required": ["batch_id", "expected_revision"],
+              "additionalProperties": false
+            },
+            "result": {"$ref": "#/$defs/BrewMutation"}
           },
           "required": ["request", "result"],
           "additionalProperties": false
@@ -2211,6 +2287,9 @@
         "brewery/batches/start",
         "brewery/brews/get",
         "brewery/brews/report",
+        "brewery/brews/calculate_hop_refinement",
+        "brewery/brews/apply_hop_refinement",
+        "brewery/brews/reset_hop_refinement",
         "brewery/brews/calculate_factual_ibu",
         "brewery/brews/fermentation",
         "brewery/brews/subscribe",

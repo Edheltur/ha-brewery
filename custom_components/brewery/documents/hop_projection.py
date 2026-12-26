@@ -27,12 +27,46 @@ class EffectiveHop:
 def effective_plan(batch: Batch, original: Recipe) -> HopPlan | None:
     """Select the live current plan or the explicitly pinned started plan."""
     if "recipe" in batch["brew"]:
-        return (
-            batch.get("hop_plan") if batch.get("hop_plan_at_start") == "plan" else None
-        )
+        plan = start_plan(batch)
+        correction = batch.get("hop_correction")
+        if plan is not None and correction is not None:
+            grams = correction["grams"]
+            return {
+                **plan,
+                "additions": [
+                    {**row, "grams": grams[key]}
+                    if (key := str(row["recipe_addition_index"])) in grams
+                    else row
+                    for row in plan["additions"]
+                ],
+                "forecast": correction["forecast"],
+            }
+        return plan
     if hop_plan_status(batch, original) is HopPlanStatus.CURRENT:
         return batch.get("hop_plan")
     return None
+
+
+def start_plan(batch: Batch) -> HopPlan | None:
+    """Return the unchanged plan chosen at brew start."""
+    return batch.get("hop_plan") if batch.get("hop_plan_at_start") == "plan" else None
+
+
+def validate_hop_correction(batch: Batch) -> None:
+    """Check that the stored correction changes only pinned adjustable masses."""
+    correction = batch.get("hop_correction")
+    if correction is None:
+        return
+    plan = start_plan(batch)
+    if plan is None or "forecast" not in plan:
+        raise ValueError("A hop correction requires a pinned start forecast")
+    adjustable = {
+        str(row["recipe_addition_index"])
+        for row in plan["additions"]
+        if row["in_correction_group"] and "grams" in row
+    }
+    if correction["grams"].keys() != adjustable:
+        raise ValueError("A hop correction must cover the pinned correction group")
 
 
 def same_variety(first: str, second: str) -> bool:

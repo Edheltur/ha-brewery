@@ -226,6 +226,12 @@ function calculate() {
           <dt>{{ t("original_target") }}</dt>
           <dd>{{ ibu(plan.target_ibu) }}</dd>
         </template>
+        <template v-if="projection?.at_start">
+          <dt>{{ t("at_start") }}</dt>
+          <dd>
+            {{ ibu(projection.at_start.baseline_ibu) }} · {{ projection.at_start.model_version }}
+          </dd>
+        </template>
         <dt>{{ t("planned_version") }}</dt>
         <dd>{{ accepted?.model_version ?? "—" }}</dd>
         <dt>{{ t("actual_version") }}</dt>

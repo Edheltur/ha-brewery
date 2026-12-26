@@ -212,8 +212,13 @@ def _apply_ibu(
     elif plan is not None:
         forecast = plan.get("forecast")
         if forecast is not None and _exportable_ibu(value := forecast["baseline_ibu"]):
+            origin = (
+                "accepted brew-day hop correction"
+                if "hop_correction" in batch
+                else "accepted hop plan"
+            )
             notes.append(
-                f"SMPH from the accepted hop plan ({forecast['model_version']}, day 42)."
+                f"SMPH from the {origin} ({forecast['model_version']}, day 42)."
             )
             _set_smph_ibu(recipe, value, notes)
             _note_plan_aging(plan, notes)

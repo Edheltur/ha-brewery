@@ -22,11 +22,12 @@ from .brew_report import report_result
 from .brew_state import historical_view, project, started
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from zoneinfo import ZoneInfo
 
     from ..documents.schema_loader import DocumentLoader
     from ..domain.storage.sqlite import DocumentStore, StoredDocument
-    from ..models.generated.batch import Batch
+    from ..models.generated.batch import Batch, HopCorrection
 
 
 def _instant(value: str) -> datetime:
@@ -37,7 +38,13 @@ def _instant(value: str) -> datetime:
 
 
 def run_brew_command(
-    store: DocumentStore, loader: DocumentLoader, msg: dict[str, Any], zone: ZoneInfo
+    store: DocumentStore,
+    loader: DocumentLoader,
+    msg: dict[str, Any],
+    zone: ZoneInfo,
+    *,
+    correction: HopCorrection | None = None,
+    verify_correction: Callable[[], None] | None = None,
 ) -> dict[str, object]:
     """Apply one command at the supplied revision or return the current view."""
     prepared: dict[str, object] = {}
@@ -69,7 +76,17 @@ def run_brew_command(
                     "outcome": "revision_conflict",
                     "state": project(journal, current, now, zone),
                 }
-            _mutate(journal, current, msg, now, zone)
+            if command in {"apply_hop_refinement", "reset_hop_refinement"}:
+                if command == "apply_hop_refinement" and correction is None:
+                    raise CommandUnavailable("hop_refinement_stale")
+                journal.set_hop_correction(
+                    batch_id,
+                    expected_revision=current.revision,
+                    correction=correction,
+                    verify=verify_correction,
+                )
+            else:
+                _mutate(journal, current, msg, now, zone)
     except RevisionConflictError:
         current = journal.read(batch_id)
         return {
