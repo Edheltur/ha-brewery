@@ -19,10 +19,20 @@ const context = {
   basis,
   target_ibu_42: 26.1,
   rows: [
-    { name: "East Kent Golding", grams: 31.5 },
-    { name: "Saaz", grams: 12 },
+    {
+      index: 0,
+      name: "East Kent Golding",
+      grams: 31.5,
+      timing: { use: "add_to_boil", time: { value: 60, unit: "min" } },
+    },
+    {
+      index: 1,
+      name: "Saaz",
+      grams: 12,
+      timing: { use: "add_to_boil", time: { value: 10, unit: "min" } },
+    },
   ],
-};
+} satisfies NonNullable<BrewState["hop_refinement"]>;
 const heating = brewSnapshot({
   stage: "pre_boil",
   hop_refinement: context,
@@ -52,7 +62,7 @@ const corrected = brewSnapshot({
   revision: 2,
   hop_refinement: {
     ...context,
-    rows: [{ name: "East Kent Golding", grams: 35 }, context.rows[1]],
+    rows: [{ ...context.rows[0], grams: 35 }, context.rows[1]],
   },
   hop_correction: {
     proposal_id: "proposal-one",
@@ -76,6 +86,7 @@ it("shows pH-only context and discards an offer locally without blocking boil", 
   const section = fixture.root.querySelector(".refinement")!;
   expect(section.textContent).toMatch(/5\.2\s+· from sample/);
   expect(section.textContent).toContain("31.5");
+  expect(section.textContent).toMatch(/60\s+min before the end of the boil/);
   expect(commands()).not.toContain(calculate);
   await fixture.click("Refine hop doses");
   expect(section.textContent).toContain("25.3");

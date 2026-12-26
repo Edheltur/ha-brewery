@@ -286,8 +286,18 @@ if (brewHopRefinement) {
       basis: brewHopBasis,
       target_ibu_42: 26.1,
       rows: [
-        { name: "Northern Brewer Cascade", grams: 31.5 },
-        { name: "Saaz", grams: 12 },
+        {
+          index: 0,
+          name: "Northern Brewer Cascade",
+          grams: 31.5,
+          timing: { use: "add_to_boil", time: { value: 60, unit: "min" } },
+        },
+        {
+          index: 1,
+          name: "Saaz",
+          grams: 12,
+          timing: { use: "add_to_boil", time: { value: 10, unit: "min" } },
+        },
       ],
     },
   };

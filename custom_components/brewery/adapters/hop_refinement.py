@@ -114,13 +114,16 @@ def project_refinement(
     correction = batch.get("hop_correction")
     previous = correction["grams"] if correction is not None else {}
     rows = plan["additions"]
+    hops = brew["recipe"]["beerjson"]["ingredients"].get("hop_additions", [])
     result: dict[str, object] = {
         "basis": _basis(context),
         **({"deadline": deadline.isoformat()} if deadline is not None else {}),
         "target_ibu_42": plan["forecast"]["baseline_ibu"],
         "rows": [
             {
+                "index": row["recipe_addition_index"],
                 "name": row["variety"],
+                "timing": hops[row["recipe_addition_index"]]["timing"],
                 "grams": previous.get(
                     str(row["recipe_addition_index"]), row.get("grams")
                 ),
@@ -130,15 +133,18 @@ def project_refinement(
     }
     if not any(row["in_correction_group"] for row in rows):
         result["reason"] = "no_adjustable_hops"
+    elif context.chiller is None:
+        result["reason"] = "missing_chiller"
+    elif context.boil_minutes is None:
+        result["reason"] = "missing_boil_time"
+    elif context.evaporation_l is None:
+        result["reason"] = "missing_evaporation"
     elif any(
-        value is None
-        for value in (
-            context.post_boil_volume.value,
-            context.post_boil_density.value,
-            context.post_boil_ph.value,
-            context.boil_minutes,
-            context.evaporation_l,
-            context.chiller,
+        estimate.value is None
+        for estimate in (
+            context.post_boil_volume,
+            context.post_boil_density,
+            context.post_boil_ph,
         )
     ):
         result["reason"] = "missing_input"

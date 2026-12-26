@@ -698,10 +698,12 @@
               "items": {
                 "type": "object",
                 "properties": {
+                  "index": {"type": "integer", "minimum": 0},
                   "name": {"type": "string"},
+                  "timing": {"$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/timing.json#/$defs/TimingType"},
                   "grams": {"type": ["number", "null"]}
                 },
-                "required": ["name", "grams"],
+                "required": ["index", "name", "timing", "grams"],
                 "additionalProperties": false
               }
             }

@@ -4,6 +4,7 @@ import { createRegionalNumberFormatter } from "../../shared/formatting/quantity-
 import { useRecipeScreenUi } from "../../shared/components/recipe-screen-ui";
 import { callBreweryWS, wsErrorCode } from "../../websocket/home-assistant";
 import type { BrewState, Commands } from "../../websocket/models.jsonschema";
+import { brewDisplay } from "./brew-display";
 import type { BrewMutation, BrewRequest } from "./use-brew-state";
 
 type Result = Commands["brewery/brews/calculate_hop_refinement"]["result"];
@@ -16,7 +17,8 @@ const props = defineProps<{
   mutate: (request: BrewRequest) => Promise<BrewMutation>;
   readSnapshot: () => Promise<BrewState>;
 }>();
-const { hass, i18n, language, numberFormat, canBrew } = useRecipeScreenUi();
+const { hass, i18n, formatting, language, numberFormat, canBrew } = useRecipeScreenUi();
+const display = computed(() => brewDisplay(i18n.value, formatting.value, props.state.time_zone));
 const expired = shallowRef(false);
 watch(
   () => props.state,
@@ -274,8 +276,11 @@ async function leave() {
         </tr>
       </thead>
       <tbody>
-        <tr v-for="(row, index) in context.rows" :key="index">
-          <th scope="row">{{ row.name }}</th>
+        <tr v-for="(row, index) in context.rows" :key="row.index">
+          <th scope="row">
+            {{ row.name }}
+            <div class="timing">{{ display.authorCondition(row.timing) }}</div>
+          </th>
           <td>{{ number(row.grams) }}</td>
           <td v-if="result?.proposal_id">{{ number(result.proposed_grams?.[index], 1) }}</td>
         </tr>
@@ -378,6 +383,9 @@ table {
 th {
   text-align: start;
   font-weight: 500;
+}
+.timing {
+  color: var(--secondary-text-color);
 }
 td {
   font-variant-numeric: tabular-nums;
