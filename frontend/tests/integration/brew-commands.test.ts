@@ -283,6 +283,15 @@ it("shows distinct equal-name portion choices and scoped offers on the compact b
               temperature: { value: 20, unit: "C" },
             },
           },
+          tiny: {
+            label: "A · #3",
+            top_up_below_step: {
+              volume: { value: 0.04829, unit: "l" },
+              temperature: { value: 20, unit: "C" },
+            },
+            close_to_target: true,
+            correction_final_volume_l: 20.048276,
+          },
           second: { label: "A · #2", reason: "yeast_pitched" },
         },
       },
@@ -316,6 +325,7 @@ it("shows distinct equal-name portion choices and scoped offers on the compact b
   );
   expect(details).toEqual([
     expect.stringMatching(/A · #1.*4 L/),
+    expect.stringMatching(/A · #3.*<\s*0\.1 L.*Estimated final volume.*Close to target/),
     expect.stringMatching(/A · #2.*Yeast has been pitched/),
   ]);
   await fixture.click("Top up with water");

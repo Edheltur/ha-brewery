@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 from datetime import datetime
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Context, Decimal
 from math import fsum, isfinite
 from typing import TYPE_CHECKING
 
@@ -11,8 +11,14 @@ from custom_components.brewery.domain.density import (
     density_profiles,
     gravity_sg,
 )
+from custom_components.brewery.domain.density_correction import (
+    close_to_target,
+    density_correction,
+    in_correction_range,
+)
 from custom_components.brewery.domain.tempered_volumes import (
     REFERENCE_TEMPERATURE_C,
+    WATER_DENSITY_AT_20_C,
     TemperedVolume,
     with_temperature,
 )
@@ -40,9 +46,6 @@ if TYPE_CHECKING:
         StartedBrew,
     )
     from custom_components.brewery.models.generated.process import Action
-    from custom_components.brewery.models.generated.tempered_volume import (
-        TemperedVolumeType,
-    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,26 +58,44 @@ class KettleReadings:
     density_stale: bool
     target_sg: float | None
 
-    def recommendation(self) -> TemperedVolumeType | None:
-        """Calculate a dose only from fresh comparable facts."""
+    def dilution_offer(self) -> dict[str, object]:
+        """Describe the result without treating the modeled volume as a reading."""
+        target = self.target_sg
+        if target is None:
+            return {"reason": "missing_dilution_target"}
         if (
             self.volume_l is None
+            or not isfinite(self.volume_l)
+            or self.volume_l <= 0
             or self.volume_estimated
             or self.density_stale
             or isinstance(self.density, DensityUnavailable)
             or self.density is None
-            or self.target_sg is None
-            or self.target_sg <= 1
         ):
-            return None
-        added_l = self.volume_l * (
-            (self.density.sg - self.target_sg) / (self.target_sg - 1)
+            return {"reason": "missing_dilution_inputs"}
+
+        sg = self.density.sg
+        if not (in_correction_range(sg) and in_correction_range(target)):
+            return {"reason": "density_correction_out_of_range"}
+        offer: dict[str, object] = {"close_to_target": close_to_target(sg, target)}
+        if sg <= target:
+            return {**offer, "reason": "dilution_not_needed"}
+
+        correction = density_correction(self.volume_l, sg, target, extract_fraction=0)
+        if correction is None:
+            return {"reason": "missing_dilution_inputs"}
+        liters = Decimal(str(correction.added_kg / WATER_DENSITY_AT_20_C))
+        key = "top_up_below_step"
+        if liters >= _TOP_UP_STEP_L / 2:
+            key = "recommended_top_up_volume"
+            liters = liters.quantize(
+                _TOP_UP_STEP_L, context=Context(prec=310, rounding=ROUND_HALF_UP)
+            )
+        offer[key] = with_temperature(
+            {"value": float(liters), "unit": "l"}, REFERENCE_TEMPERATURE_C
         )
-        if not isfinite(added_l) or added_l <= 0:
-            return None
-        return with_temperature(
-            {"value": added_l, "unit": "l"}, REFERENCE_TEMPERATURE_C
-        )
+        offer["correction_final_volume_l"] = correction.final_volume_l
+        return offer
 
 
 def kettle_readings(
@@ -86,6 +107,8 @@ def kettle_readings(
     additions: list[float] = []
     volume_additions: tuple[float, ...] = ()
     density_stale = False
+    composition_changed = False
+    volume_stale = False
     profiles = density_profiles(brew["instruments"])
     for occurred_at, _, entry in reversed(journal_order(brew)):
         if entry["stage"] != stage or occurred_at > observed_at:
@@ -95,6 +118,12 @@ def kettle_readings(
                 TemperedVolume(entry["volume"]).liters_at(REFERENCE_TEMPERATURE_C)
             )
             continue
+        if (
+            entry["type"] == "ingredient_added"
+            and entry["ingredient_kind"] == "fermentable"
+            and entry["amount"]["value"] > 0
+        ):
+            composition_changed = True
         if "checkpoint" in entry:
             continue
         if (
@@ -104,10 +133,11 @@ def kettle_readings(
         ):
             volume = entry
             volume_additions = tuple(additions)
+            volume_stale = composition_changed
         if density is None:
             density = observed_density(entry, profiles)
             if density is not None:
-                density_stale = bool(additions)
+                density_stale = bool(additions) or composition_changed
         if volume is not None and density is not None:
             break
 
@@ -116,9 +146,14 @@ def kettle_readings(
         gravity_sg(target["value"], target["unit"]) if target is not None else None
     )
     volume_l = None
-    if volume is not None:
-        measured = TemperedVolume(volume["value"]).liters_at(REFERENCE_TEMPERATURE_C)
-        volume_l = fsum((measured, *volume_additions))
+    if volume is not None and not volume_stale:
+        try:
+            measured = TemperedVolume(volume["value"]).liters_at(
+                REFERENCE_TEMPERATURE_C
+            )
+            volume_l = fsum((measured, *volume_additions))
+        except ValueError, OverflowError:
+            pass
     return KettleReadings(
         volume_l, bool(volume_additions), density, density_stale, target_sg
     )
@@ -176,6 +211,7 @@ def portion_readings(
     can_confirm = True
     fresh = True
     volume = None
+    volume_seen = False
     density = None
     for moment, index, entry in reversed(ordered):
         if (
@@ -217,12 +253,16 @@ def portion_readings(
             if (
                 entry["type"] == "measurement"
                 and entry["metric"] == "volume"
-                and volume is None
+                and not volume_seen
                 and not is_kettle_residual(entry)
             ):
-                volume = TemperedVolume(entry["value"]).liters_at(
-                    REFERENCE_TEMPERATURE_C
-                )
+                volume_seen = True
+                try:
+                    volume = TemperedVolume(entry["value"]).liters_at(
+                        REFERENCE_TEMPERATURE_C
+                    )
+                except ValueError:
+                    volume = None
             if density is None:
                 density = observed_density(entry, profiles, hydrometer_only=is_mead)
         if confirmed and (not fresh or (volume is not None and density is not None)):
@@ -260,18 +300,10 @@ def _portion_offers(
             if ready
             else ("unconfirmed_og_basis", None)
         )
-        recommendation = readings.recommendation() if readings is not None else None
-        if recommendation is not None:
-            liters = Decimal(str(recommendation["volume"]["value"]))
-            if liters >= _TOP_UP_STEP_L / 2:
-                recommendation["volume"]["value"] = float(
-                    liters.quantize(_TOP_UP_STEP_L, rounding=ROUND_HALF_UP)
-                )
-        offers[name] = (
-            {"recommended_top_up_volume": recommendation, "label": label}
-            if recommendation is not None
-            else {"reason": reason, "label": label}
+        offer = (
+            readings.dilution_offer() if readings is not None else {"reason": reason}
         )
+        offers[name] = {**offer, "label": label}
     return offers
 
 
@@ -303,21 +335,12 @@ class TopUpWaterHandler:
             )
         elif "recipe_id" not in brew:
             readings = kettle_readings(brew, state.stage, observed_at=observed_at)
-            recommended = readings.recommendation()
+            parameters.update(readings.dilution_offer())
             if (
                 isinstance(readings.density, DensityUnavailable)
                 and not readings.density_stale
             ):
                 parameters["density_unavailable"] = readings.density
-            if recommended is not None:
-                liters = Decimal(str(recommended["volume"]["value"]))
-                if liters < _TOP_UP_STEP_L / 2:
-                    parameters["top_up_below_step"] = recommended
-                else:
-                    recommended["volume"]["value"] = float(
-                        liters.quantize(_TOP_UP_STEP_L, rounding=ROUND_HALF_UP)
-                    )
-                    parameters["recommended_top_up_volume"] = recommended
             parameters["kettle"] = {
                 "volume_l": readings.volume_l,
                 "volume_estimated": readings.volume_estimated,

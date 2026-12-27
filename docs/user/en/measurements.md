@@ -27,3 +27,11 @@ For unfermented wort, Brewery converts usable gravity readings to SG 20/20. It a
 - **Transfer.** Use **Measure OG sample** separately before fermentation. Neither end-of-boil gravity nor the recipe target substitutes for it. With several transfers, a common OG requires a sample representative of all wort from the same kettle with no change in composition. Measure kettle residue separately after the final transfer.
 
 If the latest checkpoint reading is unusable, verify the value and time in the log. Brewery will not automatically substitute an earlier reading.
+
+<a name="gravity-correction"></a>
+
+## Gravity correction
+
+Brewery uses a dissolved-extract mass balance to suggest a water dose. Both current SG and target OG must be within 1.010–1.150 at 20 °C. Water doses round to 0.1 L. A dose below 0.05 L appears as “< 0.1 L” and leaves the entry blank. A difference of at most 0.001 SG is flagged as close to target. The suggested dose and estimated final volume depend on the readings and the composition of the wort. Mix and measure again after an actual addition.
+
+For mead, use a usable hydrometer reading at 20 °C. Brewery keeps the raw optical reading. The beer WCF does not provide an automatic correction for mead.

@@ -751,6 +751,9 @@
             "stale_measurement",
             "incomplete_timing",
             "missing_sparge_plan",
+            "density_correction_out_of_range",
+            "density_correction_close",
+            "density_correction_volume",
             "missing_dilution_inputs",
             "missing_dilution_target",
             "unconfirmed_og_basis",
@@ -768,7 +771,7 @@
             "warning_label",
             "normalized_density_unavailable"
           ],
-          "maxProperties": 29,
+          "maxProperties": 32,
           "additionalProperties": { "$ref": "#/$defs/message" }
         }
       },

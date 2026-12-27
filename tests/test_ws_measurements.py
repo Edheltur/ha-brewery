@@ -113,6 +113,100 @@ class MeasurementWebSocketTest(WebSocketTestCase):
         self.assertEqual(rows[-1]["entry"]["portion_id"], b)
         self.assertEqual(rows[-1]["portion_label"], "A · #2")
 
+    async def _start_mead_mix(self):
+        started = await self._start_brew_for_ws(
+            instruments=("hydrometer_sg_20c", "refractometer_brix_atc_32")
+        )
+        batch_id = started["batch"]["id"]
+        path = DATA / "processes" / "mix.json"
+
+        def pin(store: DocumentStore) -> StoredDocument:
+            with store.transaction():
+                stored = store.read("batch", batch_id)
+                assert stored is not None
+                payload = stored.payload
+                brew = payload["brew"]
+                brew["recipe"]["beerjson"]["type"] = "mead"
+                brew["recipe"]["beerjson"]["original_gravity"] = {
+                    "value": 1.05,
+                    "unit": "sg",
+                }
+                brew["process"] = json.loads(path.read_text(encoding="utf-8"))
+                brew["process"]["initial_stage"] = "mixing"
+                return store.update(
+                    "batch",
+                    batch_id,
+                    payload,
+                    summary=batch_summary(payload),
+                    expected_revision=stored.revision,
+                )
+
+        stored = await self.hass.data[STORAGE].async_run(pin)
+        return batch_id, stored.revision
+
+    async def test_mead_correction_uses_fresh_scoped_hydrometer_pair(self) -> None:
+        batch_id, revision = await self._start_mead_mix()
+
+        async def execute(action, **values):
+            nonlocal revision
+            reply = await self._execute_brew(
+                batch_id,
+                action,
+                expected_revision=revision,
+                confirm_skips=True,
+                values=values,
+            )
+            self.assertTrue(reply["success"], reply)
+            state = reply["result"]["state"]
+            revision = state["revision"]
+            return state
+
+        def offer(state, portion):
+            action = next(
+                row for row in state["commands"] if row["name"] == "add_top_up_water"
+            )
+            self.assertNotIn("volume", action["form"]["data"])
+            return action["parameters"]["portion_offers"][portion]
+
+        state = await execute("register_portion", portion_name="A")
+        a = state["journal"][-1]["entries"][-1]["entry"]["id"]
+        state = await execute("register_portion", portion_name="B")
+        b = state["journal"][-1]["entries"][-1]["entry"]["id"]
+        await execute("observe_wort", portion_id=b, value=20, temperature=20)
+        await execute("confirm_og_basis", portion_id=a, comparable=True)
+        optical = {"refractometer": 18}
+        paired = {**optical, "hydrometer": 1.05012, "hydrometer_temperature": 20}
+        state = await execute("measure_sample", portion_id=a, **optical)
+        self.assertIn("refractometer", state["journal"][-1]["entries"][-1]["entry"])
+        self.assertEqual(offer(state, a)["reason"], "missing_dilution_inputs")
+
+        state = await execute("measure_sample", portion_id=a, **paired)
+        self.assertEqual(offer(state, a)["reason"], "missing_dilution_inputs")
+        state = await execute("observe_wort", portion_id=a, value=20, temperature=20)
+        proposal = offer(state, a)
+        self.assertTrue(proposal["close_to_target"])
+        self.assertAlmostEqual(
+            proposal["top_up_below_step"]["volume"]["value"],
+            0.0482902103513,
+            delta=1e-9,
+        )
+        self.assertNotIn("recommended_top_up_volume", proposal)
+
+        state = await execute(
+            "add_top_up_water", portion_id=a, volume=0.1, temperature=20
+        )
+        self.assertEqual(offer(state, a)["reason"], "missing_dilution_inputs")
+        state = await execute("observe_wort", portion_id=a, value=20.1, temperature=20)
+        self.assertEqual(offer(state, a)["reason"], "missing_dilution_inputs")
+        state = await execute("measure_sample", portion_id=a, **paired)
+        self.assertIn("top_up_below_step", offer(state, a))
+        await execute("prepare_fermenter")
+        await execute("finish_to_fermenter_preparation")
+        state = await execute(
+            "record_fermenter_preparation", portion_id=a, name="A", yeast_index="0"
+        )
+        self.assertEqual(offer(state, a)["reason"], "yeast_pitched")
+
     async def test_historical_transfer_has_no_live_pitch_order(self) -> None:
         await self._check_historical_pitch_order("transfer", "record_transfer")
 
@@ -713,14 +807,30 @@ class MeasurementWebSocketTest(WebSocketTestCase):
         tiny = top_up(
             await record(
                 "measure_sample",
-                **{**hydro, "hydrometer": 1.0501, "hydrometer_temperature": 20},
+                **{**hydro, "hydrometer": 1.05012, "hydrometer_temperature": 20},
             )
         )
         self.assertAlmostEqual(
-            tiny["parameters"]["top_up_below_step"]["volume"]["value"], 0.04
+            tiny["parameters"]["top_up_below_step"]["volume"]["value"],
+            0.0482902103513,
+            delta=1e-9,
         )
         self.assertNotIn("recommended_top_up_volume", tiny["parameters"])
         self.assertNotIn("volume", tiny["form"]["data"])
+
+        slightly_higher = top_up(
+            await record(
+                "measure_sample",
+                **{**hydro, "hydrometer": 1.05013, "hydrometer_temperature": 20},
+            )
+        )
+        self.assertEqual(slightly_higher["form"]["data"]["volume"], 0.1)
+        self.assertTrue(slightly_higher["parameters"]["close_to_target"])
+        self.assertAlmostEqual(
+            slightly_higher["parameters"]["correction_final_volume_l"],
+            20.052299474128,
+            delta=1e-9,
+        )
 
         state = await record(
             "measure_sample",

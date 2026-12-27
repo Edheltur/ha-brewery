@@ -157,78 +157,106 @@ from math import isclose
 
 RHO = 0.99823
 
+
 def P(s):
-    return ((135.997*s - 630.272)*s + 1111.14)*s - 616.868
+    return ((135.997 * s - 630.272) * s + 1111.14) * s - 616.868
+
 
 def inv(p):
     lo, hi = 1.0, 1.5
     for _ in range(52):
-        mid = (lo + hi)/2
+        mid = (lo + hi) / 2
         if P(mid) < p:
             lo = mid
         else:
             hi = mid
-    return (lo + hi)/2
+    return (lo + hi) / 2
+
 
 def points(v, s, t):
-    return v*(s-t)/(t-1)
+    return v * (s - t) / (t - 1)
+
 
 def water(v, s, t):
-    return v*s*(P(s)/P(t)-1)
+    return v * s * (P(s) / P(t) - 1)
+
 
 def achieved(v, s, w):
-    return inv(P(s)*v*s/(v*s+w))
+    return inv(P(s) * v * s / (v * s + w))
+
 
 def addition(v, s, t, y):
-    m = v*RHO*s
-    x = m*(P(t)-P(s))/(100*y-P(t))
-    return x, (m+x)/(RHO*t)
+    m = v * RHO * s
+    x = m * (P(t) - P(s)) / (100 * y - P(t))
+    return x, (m + x) / (RHO * t)
+
 
 def close(a, b):
     return isclose(a, b, rel_tol=1e-9, abs_tol=1e-9)
 
+
 rows = []
 for i in range(1010, 1151):
     for j in range(1010, i):
-        s, t = i/1000, j/1000
+        s, t = i / 1000, j / 1000
         a, b = points(25, s, t), water(25, s, t)
         assert close(achieved(25, s, b), t)
-        rows.append((abs(a/b-1), abs(achieved(25, s, a)-t), s, t))
+        rows.append((abs(a / b - 1), abs(achieved(25, s, a) - t), s, t))
 assert len(rows) == 9870
 print(max(rows, key=lambda r: r[0]))
 print(max(rows, key=lambda r: r[1]))
 
 for v, s, t in [
-    (25,1.060,1.050), (30,1.080,1.060), (20,1.100,1.080),
-    (20,1.150,1.100), (10,1.140,1.120), (20,1.150,1.050),
-    (25,1.051,1.050), (25,1.0502,1.050), (2,1.150,1.100),
-    (25,1.200,1.100),
+    (25, 1.060, 1.050),
+    (30, 1.080, 1.060),
+    (20, 1.100, 1.080),
+    (20, 1.150, 1.100),
+    (10, 1.140, 1.120),
+    (20, 1.150, 1.050),
+    (25, 1.051, 1.050),
+    (25, 1.0502, 1.050),
+    (2, 1.150, 1.100),
+    (25, 1.200, 1.100),
 ]:
-    a, b = points(v,s,t), water(v,s,t)
-    print(v,s,t,a,b,1000*(b-a),1000*(achieved(v,s,a)-t))
+    a, b = points(v, s, t), water(v, s, t)
+    print(v, s, t, a, b, 1000 * (b - a), 1000 * (achieved(v, s, a) - t))
 
-for d1,d2 in [(1127.03,1080.97),(1126.30,1080.74),
-              (1127.76,1081.74),(1124.81,1079.85)]:
-    s,t = d1/998.20,d2/998.20
-    print(10*s, points(20,s,t), water(20,s,t))
+for d1, d2 in [
+    (1127.03, 1080.97),
+    (1126.30, 1080.74),
+    (1127.76, 1081.74),
+    (1124.81, 1079.85),
+]:
+    s, t = d1 / 998.20, d2 / 998.20
+    print(10 * s, points(20, s, t), water(20, s, t))
 
-for v,s,t in [(25,1.060,1.050),(20,1.150,1.100),(25,1.051,1.050)]:
-    print(water(v,s,t), water(v,s-.001,t), water(v,s+.001,t),
-          water(v-.5,s,t), water(v+.5,s,t))
+for v, s, t in [(25, 1.060, 1.050), (20, 1.150, 1.100), (25, 1.051, 1.050)]:
+    print(
+        water(v, s, t),
+        water(v, s - 0.001, t),
+        water(v, s + 0.001, t),
+        water(v - 0.5, s, t),
+        water(v + 0.5, s, t),
+    )
 
-for b in (12,25,30,32):
-    print(b,inv(b),inv(b/1.04))
+for b in (12, 25, 30, 32):
+    print(b, inv(b), inv(b / 1.04))
 
-for v,s,t,y in [(25,1.040,1.050,.97),(25,1.040,1.050,.79),
-                (20,1.090,1.120,.82),(20,1.090,1.120,.80),
-                (20,1.090,1.120,.84),(25,1.049,1.050,.97)]:
-    x,v2 = addition(v,s,t,y)
-    m = v*RHO*s
-    assert close((m*P(s)/100+x*y)/(m+x), P(t)/100)
-    assert close(v2*RHO*t,m+x)
-    print(x,v2)
+for v, s, t, y in [
+    (25, 1.040, 1.050, 0.97),
+    (25, 1.040, 1.050, 0.79),
+    (20, 1.090, 1.120, 0.82),
+    (20, 1.090, 1.120, 0.80),
+    (20, 1.090, 1.120, 0.84),
+    (25, 1.049, 1.050, 0.97),
+]:
+    x, v2 = addition(v, s, t, y)
+    m = v * RHO * s
+    assert close((m * P(s) / 100 + x * y) / (m + x), P(t) / 100)
+    assert close(v2 * RHO * t, m + x)
+    print(x, v2)
 
-print(30*.97183/RHO, 30*1051.63/1080.97, 30*1144.27/1176.51)
+print(30 * 0.97183 / RHO, 30 * 1051.63 / 1080.97, 30 * 1144.27 / 1176.51)
 ```
 
 Результат исследования не устанавливает универсальной физической погрешности для реального медового/солодового сусла. Лабораторных испытаний не проводилось. Нормативные решения зафиксированы отдельно от исторического алгоритма; BREW-0282 и BREW-0291 не реализованы этим PR.

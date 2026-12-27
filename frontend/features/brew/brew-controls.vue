@@ -345,25 +345,43 @@ function destinationTitle(command: BrewAction, stage: string) {
     : i18n.value.t("brew.measurement_actions.intermediate");
 }
 
-function topUpDetail(command: BrewAction): BrewActionDetail | undefined {
+function dilutionDetail(offer: Record<string, unknown>) {
+  const { t, translateOptional } = i18n.value;
   const {
     recommended_top_up_volume: recommended,
     top_up_below_step: belowStep,
-    density_unavailable: unavailable,
-  } = command.parameters;
+    close_to_target: close,
+    correction_final_volume_l: finalVolume,
+    reason,
+  } = offer;
+  let amount: string | undefined;
+  if (isTemperedVolume(belowStep)) amount = display.value.quantity(belowStep.volume, "topUp");
+  else if (isTemperedVolume(recommended))
+    amount = display.value.temperedVolume(recommended, "topUp");
+  return [
+    amount
+      ? t("brew.messages.recommended_top_up", { amount })
+      : typeof reason === "string"
+        ? translateOptional(`brew.messages.${reason}`)
+        : undefined,
+    typeof finalVolume === "number"
+      ? t("brew.messages.density_correction_volume", {
+          amount: display.value.quantity({ value: finalVolume, unit: "l" }, "measurement") ?? "",
+        })
+      : undefined,
+    close === true ? t("brew.messages.density_correction_close") : undefined,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+function topUpDetail(command: BrewAction): BrewActionDetail | undefined {
+  const { density_unavailable: unavailable } = command.parameters;
   const { t, translateOptional } = i18n.value;
-  if (isTemperedVolume(belowStep))
-    return {
-      text: t("brew.messages.recommended_top_up", {
-        amount: display.value.quantity(belowStep.volume, "topUp") ?? "",
-      }),
-    };
-  if (isTemperedVolume(recommended))
-    return {
-      text: t("brew.messages.recommended_top_up", {
-        amount: display.value.temperedVolume(recommended, "topUp") ?? "",
-      }),
-    };
+  if (typeof unavailable === "string" && translateOptional(`ui.density.${unavailable}`))
+    return densityDetail(unavailable);
+  const text = dilutionDetail(command.parameters);
+  if (text) return { text };
 
   const readings = kettle.value;
   if (!readings) return;
@@ -372,10 +390,6 @@ function topUpDetail(command: BrewAction): BrewActionDetail | undefined {
     return { text: t("brew.messages.missing_dilution_target") };
   if (!densityStale && typeof densitySg === "number" && densitySg <= targetSg)
     return { text: t("brew.messages.dilution_not_needed") };
-  if (typeof unavailable === "string") {
-    const text = translateOptional(`ui.density.${unavailable}`);
-    if (text) return densityDetail(unavailable);
-  }
   if (typeof volumeL !== "number" || typeof densitySg !== "number" || estimated || densityStale)
     return { text: t("brew.messages.missing_dilution_inputs") };
 }
@@ -429,12 +443,7 @@ function rowDetails(row: (typeof commandRows.value)[number]) {
         const rows = Object.entries(offers);
         if (!rows.length) instructions.push({ text: t("brew.messages.unconfirmed_og_basis") });
         for (const [portion, offer] of rows) {
-          const recommendation = offer.recommended_top_up_volume;
-          const detail = isTemperedVolume(recommendation)
-            ? t("brew.messages.recommended_top_up", {
-                amount: display.value.temperedVolume(recommendation, "topUp") ?? "",
-              })
-            : i18n.value.translateOptional(`brew.messages.${offer.reason}`);
+          const detail = dilutionDetail(offer);
           if (detail) instructions.push({ text: `${offer.label ?? portion} · ${detail}` });
         }
       } else {
