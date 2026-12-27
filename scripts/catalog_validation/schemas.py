@@ -19,6 +19,7 @@ CATALOG_SCHEMAS = {
     "beer-glassware.json": "beer-glassware.json",
     "water_profiles.json": "water_profiles.json",
     "mead_water_profiles.json": "water_profiles.json",
+    "extract_water_profiles.json": "water_profiles.json",
     "salts.json": "salts.json",
     "instruments.json": "instruments.json",
     "processes/all_grain.json": "process.json",
