@@ -442,6 +442,7 @@
           ]
         },
         "form": {"$ref": "forms.json#/$defs/FormDefinition"},
+        "portion_label": {"type": "string"},
         "can_delete": {"type": "boolean"},
         "yeast_name": {"type": "string"},
         "volume_at_20_c_l": {"type": "number"},
@@ -746,6 +747,15 @@
         "stage": {"type": "string"},
         "mash_ph_target": {"$ref": "batch.json#/properties/clarifications/properties/mash_ph_target"},
         "stage_started_at": {"type": "string"},
+        "heat": {
+          "type": "object",
+          "properties": {
+            "duration_seconds": {"type": "integer", "exclusiveMinimum": 0},
+            "target_temperature_c": {"type": "number"}
+          },
+          "required": ["duration_seconds", "target_temperature_c"],
+          "additionalProperties": false
+        },
         "started_at": {"type": "string"},
         "observed_at": {"type": "string"},
         "time_zone": {"type": "string"},

@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from ...models.generated.brew import Brew, StartedBrew  # noqa: TID252
     from ...models.generated.process import (  # noqa: TID252
         Process,
+        Stage,
         Timing,
     )
     from ...models.generated.vendor.beerjson.boil_step import (  # noqa: TID252
@@ -473,11 +474,34 @@ def build_action_time_plan(brew: StartedBrew) -> tuple[PlannedActionTime, ...]:
     return recipe_action_time_plan(brew["recipe"]["beerjson"], brew["process"])
 
 
+def stage_duration(stage: Stage, recipe: RecipeType) -> TimeType | None:
+    """Resolve the registered duration source against pinned data."""
+    source = stage.get("planned_duration")
+    if source == "recipe_boil_time":
+        boil = recipe.get("boil")
+        return boil["boil_time"] if boil is not None else None
+    if source in {"process_heat_time", "process_boil_time"}:
+        seconds = stage.get("duration_seconds")
+        if seconds is not None:
+            return {"value": seconds, "unit": "sec"}
+    return None
+
+
+def process_boil_time(process: Process, recipe: RecipeType) -> TimeType | None:
+    """Resolve the pinned boil clock, with the original recipe fallback for old graphs."""
+    stage = next(
+        (stage for stage in process["stages"] if stage["name"] == "boil"), None
+    )
+    if stage is not None and "planned_duration" in stage:
+        return stage_duration(stage, recipe)
+    boil = recipe.get("boil")
+    return boil["boil_time"] if boil is not None else None
+
+
 def recipe_action_time_plan(
     recipe: RecipeType, process: Process
 ) -> tuple[PlannedActionTime, ...]:
     """Project the planned operations from a recipe and process alone."""
-    boil_time = recipe["boil"]["boil_time"] if "boil" in recipe else None
     heating = has_mash_water_heating(process)
     phases = {stage["name"] for stage in process["stages"]}
     non_grain = "mixing" in phases and not heating
@@ -494,9 +518,7 @@ def recipe_action_time_plan(
     placed: set[tuple[IngredientKind, int]] = set()
     plan: list[PlannedActionTime] = []
     for stage in process["stages"]:
-        duration = (
-            boil_time if stage.get("planned_duration") == "recipe_boil_time" else None
-        )
+        duration = stage_duration(stage, recipe)
         stage_plan: list[PlannedActionTime] = []
         if stage["name"] == "mash_water_heating":
             for addition, phase in additions:

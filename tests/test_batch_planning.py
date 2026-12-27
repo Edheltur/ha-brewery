@@ -243,9 +243,15 @@ class BatchPlanningTest(unittest.TestCase):
         }
         path = self.path.with_name("test-mix.json")
         path.write_text(json.dumps(process), encoding="utf-8")
-        with patch.dict(
-            "custom_components.brewery.documents.process_registry._CONFIGURATIONS",
-            {"mix": path},
+        with (
+            patch.dict(
+                "custom_components.brewery.documents.process_registry._CONFIGURATIONS",
+                {"mix": path},
+            ),
+            patch(
+                "custom_components.brewery.documents.process_registry._START_ENABLED",
+                frozenset({"all_grain", "mix"}),
+            ),
         ):
             for juice, confirmed, reserve in (
                 (True, True, 0),
@@ -426,9 +432,15 @@ class BatchPlanningTest(unittest.TestCase):
                 }
             )
         )
-        with patch.dict(
-            "custom_components.brewery.documents.process_registry._CONFIGURATIONS",
-            {"mix": test_graph},
+        with (
+            patch.dict(
+                "custom_components.brewery.documents.process_registry._CONFIGURATIONS",
+                {"mix": test_graph},
+            ),
+            patch(
+                "custom_components.brewery.documents.process_registry._START_ENABLED",
+                frozenset({"all_grain", "mix"}),
+            ),
         ):
             batch = self.planning.confirm_process(
                 batch_id,
@@ -2220,9 +2232,15 @@ class BatchPlanningTest(unittest.TestCase):
             confirmation=draft.confirmation,
             expected_revision=confirmed_again.revision,
         )
-        with patch.dict(
-            "custom_components.brewery.documents.process_registry._CONFIGURATIONS",
-            {"mix": path},
+        with (
+            patch.dict(
+                "custom_components.brewery.documents.process_registry._CONFIGURATIONS",
+                {"mix": path},
+            ),
+            patch(
+                "custom_components.brewery.documents.process_registry._START_ENABLED",
+                frozenset({"all_grain", "mix"}),
+            ),
         ):
             preview = select_process(
                 self.loader,

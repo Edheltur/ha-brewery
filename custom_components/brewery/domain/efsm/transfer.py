@@ -12,6 +12,8 @@ from custom_components.brewery.domain.tempered_volumes import (
     TemperedVolume,
 )
 
+from .portions import portion_labels, require_portion, uses_portion_ids
+
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
@@ -187,6 +189,20 @@ def wort_temperature_default(batch: Batch, *, observed_at: datetime) -> Temperat
     return latest.copy()
 
 
+def _available_portions(brew: StartedBrew) -> dict[str, object]:
+    if not uses_portion_ids(brew):
+        return {}
+    anchored = {entry.get("portion_id") for entry in fermentation_anchors(brew)}
+    return {
+        "portion_required": True,
+        "portion_options": {
+            key: label
+            for key, label in portion_labels(brew).items()
+            if key not in anchored
+        },
+    }
+
+
 class TransferHandler:
     """Record a transfer using the existing journal contract."""
 
@@ -221,8 +237,9 @@ class TransferHandler:
                 )
             }
         choices = yeast_names(brew)
+        scope = _available_portions(brew)
         if kind == "fermenter_preparation":
-            return {"yeast_choices": choices}
+            return {"yeast_choices": choices, **scope}
         if kind == "transfer_yeast":
             entries = [entry["id"] for entry in _stage_anchors(brew, state.stage)]
             return (
@@ -230,6 +247,7 @@ class TransferHandler:
             )
         return {
             "yeast_choices": choices,
+            **scope,
             "default_temperature": wort_temperature_default(
                 context, observed_at=observed_at
             ),
@@ -284,14 +302,25 @@ class TransferHandler:
                 "measured_volume",
                 "temperature",
                 "yeast_index",
+                "portion_id",
             }:
                 raise ValueError("Unexpected transfer payload fields")
             entered = yeast_fields(brew, payload.get("yeast_index"), occurred_at)
+            name = transfer_name(payload.get("name"))
+            scope = _available_portions(brew)
+            portion = {}
+            if scope:
+                portion["portion_id"] = require_portion(
+                    payload.get("portion_id"), scope["portion_options"]
+                )
+            elif "portion_id" in payload:
+                raise ValueError("This process does not use portion references")
             return {
                 **payload,
                 "type": "transfer" if kind == "wort_transfer" else kind,
                 **entered,
-                "name": transfer_name(payload.get("name")),
+                "name": name,
+                **portion,
             }
         if kind == "transfer_yeast":
             if payload.keys() != {"entry_id", "yeast_index"}:

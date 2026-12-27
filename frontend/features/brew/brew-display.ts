@@ -444,6 +444,7 @@ export function journalDisplay(
           default:
             return "mdi:plus";
         }
+      case "mash_water_added":
       case "sparge_water_added":
       case "top_up_water_added":
         return "mdi:water-plus";
@@ -457,6 +458,17 @@ export function journalDisplay(
   }
 
   function label(row: JournalEntry) {
+    const title = entryLabel(row);
+    const { entry } = row;
+    const portion = row.portion_label ?? entry.portion;
+    if ((entry.type === "transfer" || entry.type === "fermenter_preparation") && row.portion_label)
+      return row.portion_label;
+    return portion && !("portion_name" in entry)
+      ? [title, portion].filter(Boolean).join(" · ")
+      : title;
+  }
+
+  function entryLabel(row: JournalEntry) {
     const { entry } = row;
     const t = i18n.translateDynamic;
     if (entry.type === "transition") return display.stage(entry.to);
@@ -466,6 +478,10 @@ export function journalDisplay(
       return entry.name;
     if (entry.type === "operation_completed" && entry.action === "insert_chiller")
       return t("brew.preparation.chiller_installed");
+    if (entry.type === "operation_completed" && entry.portion_name)
+      return [display.command(entry.stage, entry.action), row.portion_label ?? entry.portion_name]
+        .filter(Boolean)
+        .join(" · ");
     if (entry.type === "operation_completed") return display.command(entry.stage, entry.action);
     if (entry.type === "measurement")
       return [
@@ -477,6 +493,8 @@ export function journalDisplay(
       ]
         .filter(Boolean)
         .join(" · ");
+    if (entry.type === "sparge_water_added" && ["mixing", "cooling"].includes(entry.stage))
+      return display.command(entry.stage, "add_dilution_water");
     if (entry.type === "sample") {
       const checkpoint =
         entry.checkpoint &&
@@ -656,9 +674,14 @@ export function journalDisplay(
             (entry.yeast_index === null ? t("brew.journal.fields.yeast_unpitched") : undefined),
           entry.yeast_occurred_at ? display.eventTime(entry.yeast_occurred_at) : undefined,
         ];
+      case "mash_water_added":
       case "sparge_water_added":
-      case "top_up_water_added":
         return volume(entry.volume);
+      case "top_up_water_added":
+        return [
+          ...volume(entry.volume),
+          entry.from_reserve ? t("brew.journal.fields.from_reserve") : undefined,
+        ];
       case "boil_conditions":
         return [
           quantity({ value: entry.power_w, unit: "W" }),
@@ -677,6 +700,21 @@ export function journalDisplay(
               ),
               row.boil_seconds === undefined ? undefined : display.duration(row.boil_seconds),
             ];
+      case "operation_completed":
+        if (!entry.steeping) return [];
+        const position = [row.ingredient?.name, `#${entry.steeping.ingredient_index + 1}`]
+          .filter(Boolean)
+          .join(" · ");
+        return entry.steeping.suitable
+          ? [
+              position,
+              t("brew.journal.fields.suitable"),
+              quantity({ value: entry.steeping.temperature_c, unit: "C" }),
+              entry.steeping.duration_seconds === undefined
+                ? undefined
+                : display.duration(entry.steeping.duration_seconds),
+            ]
+          : [position, t("brew.journal.fields.unsuitable")];
       default:
         return [];
     }

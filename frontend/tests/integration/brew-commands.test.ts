@@ -210,6 +210,120 @@ const spargeCommands: BrewState["commands"] = [
   },
 ];
 
+it("names equal main and dilution portions separately in the mixing controls", async () => {
+  const planned = spargeCommands[0];
+  if (planned.kind !== "action") throw new Error("Expected planned water fixture");
+  const commands = ["add_main_water", "add_dilution_water"].map((name) => ({
+    ...planned,
+    name,
+    parameters: {
+      volume: { volume: { value: 2, unit: "l" }, temperature: { value: 20, unit: "C" } },
+    },
+  }));
+  const actions = ["clarify_steeping", "record_steeping", "confirm_og_basis"];
+  const initial = brewSnapshot({
+    commands: [
+      ...commands,
+      ...actions.map((name) => ({
+        ...planned,
+        name,
+        action_type: name,
+        parameters: {},
+      })),
+    ],
+    stage: "mixing",
+    sparge: null,
+    journal: [
+      {
+        stage: "mixing",
+        entered_at: brewStart,
+        duration_seconds: 18,
+        entries: actions.map((action) => ({
+          entry: {
+            type: "operation_completed",
+            action,
+            stage: "mixing",
+            id: action,
+            occurred_at: brewObserved,
+          },
+          form: { schema: [], data: {} },
+          can_delete: true,
+        })),
+      },
+    ],
+  });
+  const fixture = brewFixture(initial, () => ({ outcome: "applied", state: initial }));
+  await fixture.open();
+  expect(fixture.root.querySelector("ha-checkbox.operation")).toBeNull();
+  const labels = [...fixture.root.querySelectorAll(".sparge-command ha-button")].map((button) =>
+    button.getAttribute("accessible-label"),
+  );
+  expect(labels).toEqual([
+    expect.stringContaining("Add main water · 2 L"),
+    expect.stringContaining("Add dilution water · 2 L"),
+  ]);
+  await fixture.click("Add main water · 2 L");
+  expect(fixture.callWS).toHaveBeenCalledWith(
+    expect.objectContaining({ action: "add_main_water" }),
+  );
+});
+
+it("shows distinct equal-name portion choices and scoped offers on the compact brew card", async () => {
+  const commands: BrewState["commands"] = [
+    {
+      kind: "action",
+      name: "add_top_up_water",
+      action_type: "top_up_water",
+      parameters: {
+        portion_offers: {
+          first: {
+            label: "A · #1",
+            recommended_top_up_volume: {
+              volume: { value: 4, unit: "l" },
+              temperature: { value: 20, unit: "C" },
+            },
+          },
+          second: { label: "A · #2", reason: "yeast_pitched" },
+        },
+      },
+      form: {
+        schema: [
+          {
+            name: "portion_id",
+            label_key: "brew.journal.fields.portion",
+            selector: {
+              select: {
+                options: [
+                  { value: "first", label: "A · #1", label_key: "brew.journal.fields.portion" },
+                  { value: "second", label: "A · #2", label_key: "brew.journal.fields.portion" },
+                ],
+              },
+            },
+          },
+        ],
+        data: {},
+      },
+      hints: [],
+      timing: [],
+    },
+  ];
+  const state = brewSnapshot({ commands, stage: "mixing", sparge: null });
+  const fixture = brewFixture(state, () => ({ outcome: "applied", state }));
+  await fixture.open();
+  (fixture.root.host as HTMLElement).style.inlineSize = "320px";
+  const details = [...fixture.root.querySelectorAll(".command-detail")].map(
+    (row) => row.textContent,
+  );
+  expect(details).toEqual([
+    expect.stringMatching(/A · #1.*4 L/),
+    expect.stringMatching(/A · #2.*Yeast has been pitched/),
+  ]);
+  await fixture.click("Top up with water");
+  await vi.waitFor(() => expect(fixture.root.querySelector("form ha-selector")).toBeTruthy());
+  const native = fixture.root.querySelector("form ha-selector") as HTMLElement & { name: string };
+  expect(native.name).toBe("portion_id");
+});
+
 it.each([
   [0.01234, "Add 0.01234 L"],
   [0.003, "Add 0.003 L"],

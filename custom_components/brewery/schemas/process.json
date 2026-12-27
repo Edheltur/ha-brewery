@@ -13,8 +13,17 @@
             "$ref": "name.json"
           },
           "planned_duration": {
-            "const": "recipe_boil_time",
+            "enum": ["recipe_boil_time", "process_heat_time", "process_boil_time"],
             "description": "Зарегистрированный источник плановой длительности этапа; отсутствует, если плановая длительность не задана."
+          },
+          "duration_seconds": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "description": "Уточнённая длительность термообработки в закреплённом этапе."
+          },
+          "target_temperature_c": {
+            "type": "number",
+            "description": "Уточнённая целевая температура термообработки в °C."
           },
           "default_start_temperature": {
             "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/TemperatureType",
@@ -174,7 +183,7 @@
           "$ref": "name.json"
         },
         "target": {
-          "const": "sparge_water_volume",
+          "enum": ["mash_water_volume", "sparge_water_volume"],
           "description": "Цель порционного внесения из закреплённого плана воды."
         },
         "portion": {
@@ -464,6 +473,13 @@
               "parameters"
             ]
           }
+        },
+        {
+          "title": "ActionNonGrainOperation",
+          "properties": {
+            "type": {"enum": ["confirm_og_basis", "clarify_steeping", "record_steeping", "register_portion"]}
+          },
+          "not": {"required": ["parameters"]}
         },
         {
           "title": "ActionNote",

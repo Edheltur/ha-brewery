@@ -1,6 +1,7 @@
 """Record water added during the boil to adjust wort gravity."""
 
 from dataclasses import dataclass
+from datetime import datetime
 from decimal import ROUND_HALF_UP, Decimal
 from math import fsum, isfinite
 from typing import TYPE_CHECKING
@@ -16,13 +17,20 @@ from custom_components.brewery.domain.tempered_volumes import (
     with_temperature,
 )
 
+from .non_grain import final_composition_stage, is_non_grain
+from .portions import (
+    is_kettle_residual,
+    portion_labels,
+    portion_parameters,
+    require_portion,
+)
 from .report_measurements import journal_order, observed_density
+from .transfer import fermentation_anchors
 
 _TOP_UP_STEP_L = Decimal("0.1")
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
-    from datetime import datetime
 
     from custom_components.brewery.domain.density import NormalizedDensity
     from custom_components.brewery.domain.efsm import StageState
@@ -116,6 +124,157 @@ def kettle_readings(
     )
 
 
+def _composition_change(entry: Mapping[str, object]) -> bool:
+    return entry["type"] in {
+        "ingredient_added",
+        "mash_water_added",
+        "sparge_water_added",
+    } or (
+        entry["type"] == "operation_completed"
+        and entry.get("action") == "record_steeping"
+    )
+
+
+def affects_pitch_composition(entry: Mapping[str, object]) -> bool:
+    """Identify facts that can invalidate a pre-pitch gravity."""
+    return _composition_change(entry) or entry["type"] == "top_up_water_added"
+
+
+def _portion_pitched(brew: StartedBrew, portion: str, observed_at: datetime) -> bool:
+    return any(
+        entry.get("portion_id") == portion
+        and (when := entry.get("yeast_occurred_at")) is not None
+        and datetime.fromisoformat(when) <= observed_at
+        for entry in fermentation_anchors(brew)
+    )
+
+
+def portion_readings(
+    brew: StartedBrew,
+    portion: str,
+    *,
+    observed_at: datetime,
+    before_pitch_index: int | None = None,
+) -> tuple[str, KettleReadings | None]:
+    """Resolve the latest comparable pair for one named portion."""
+    if portion not in portion_labels(brew):
+        return "unconfirmed_og_basis", None
+    if before_pitch_index is None and _portion_pitched(brew, portion, observed_at):
+        return "yeast_pitched", None
+    ordered = journal_order(brew)
+    if before_pitch_index is not None and any(
+        moment == observed_at
+        and entry.get("portion_id") in {None, portion}
+        and (before_pitch_index == 0 or entry.get("pitch_order_uncertain"))
+        and affects_pitch_composition(entry)
+        for moment, _, entry in ordered
+    ):
+        return "missing_dilution_inputs", None
+    profiles = density_profiles(brew["instruments"])
+    is_mead = brew["recipe"]["beerjson"]["type"] == "mead"
+    confirmed = False
+    can_confirm = True
+    fresh = True
+    volume = None
+    density = None
+    for moment, index, entry in reversed(ordered):
+        if (
+            moment > observed_at
+            or (
+                moment == observed_at
+                and before_pitch_index is not None
+                and index >= before_pitch_index
+            )
+            or entry.get("portion_id") not in {None, portion}
+        ):
+            continue
+        kind = entry["type"]
+        if _composition_change(entry):
+            can_confirm = False
+            fresh = False
+        elif (
+            kind == "top_up_water_added"
+            or (
+                kind == "transfer"
+                and entry.get("portion_id") == portion
+                and before_pitch_index is None
+            )
+            or (
+                entry["type"] == "transition"
+                and entry["stage"] in {"boil", "heating"}
+                and entry["to"] == "cooling"
+            )
+        ):
+            fresh = False
+        elif (
+            entry["type"] == "operation_completed"
+            and entry["action"] == "confirm_og_basis"
+            and entry.get("portion_id") == portion
+            and can_confirm
+        ):
+            confirmed = True
+        elif fresh and entry.get("portion_id") == portion:
+            if (
+                entry["type"] == "measurement"
+                and entry["metric"] == "volume"
+                and volume is None
+                and not is_kettle_residual(entry)
+            ):
+                volume = TemperedVolume(entry["value"]).liters_at(
+                    REFERENCE_TEMPERATURE_C
+                )
+            if density is None:
+                density = observed_density(entry, profiles, hydrometer_only=is_mead)
+        if confirmed and (not fresh or (volume is not None and density is not None)):
+            break
+    if not confirmed:
+        return "unconfirmed_og_basis", None
+    target = brew["recipe"]["beerjson"].get("original_gravity")
+    target_sg = (
+        gravity_sg(target["value"], target["unit"]) if target is not None else None
+    )
+    readings = KettleReadings(volume, False, density, False, target_sg)
+    return _portion_status(readings), readings
+
+
+def _portion_status(readings: KettleReadings) -> str:
+    target_sg, volume, density = readings.target_sg, readings.volume_l, readings.density
+    if target_sg is None or target_sg <= 1:
+        return "missing_dilution_target"
+    if volume is None or density is None or isinstance(density, DensityUnavailable):
+        return "missing_dilution_inputs"
+    if density.sg <= target_sg:
+        return "dilution_not_needed"
+    return "comparable"
+
+
+def _portion_offers(
+    brew: StartedBrew, stage: str, observed_at: datetime
+) -> dict[str, object]:
+    names = portion_labels(brew)
+    offers: dict[str, object] = {}
+    ready = final_composition_stage(brew, stage)
+    for name, label in names.items():
+        reason, readings = (
+            portion_readings(brew, name, observed_at=observed_at)
+            if ready
+            else ("unconfirmed_og_basis", None)
+        )
+        recommendation = readings.recommendation() if readings is not None else None
+        if recommendation is not None:
+            liters = Decimal(str(recommendation["volume"]["value"]))
+            if liters >= _TOP_UP_STEP_L / 2:
+                recommendation["volume"]["value"] = float(
+                    liters.quantize(_TOP_UP_STEP_L, rounding=ROUND_HALF_UP)
+                )
+        offers[name] = (
+            {"recommended_top_up_volume": recommendation, "label": label}
+            if recommendation is not None
+            else {"reason": reason, "label": label}
+        )
+    return offers
+
+
 class TopUpWaterHandler:
     """Always allow entry of the actual addition during the configured stage."""
 
@@ -137,7 +296,12 @@ class TopUpWaterHandler:
             "default_temperature": {"value": REFERENCE_TEMPERATURE_C, "unit": "C"}
         }
         brew = context["brew"]
-        if "recipe_id" not in brew:
+        if "recipe_id" not in brew and is_non_grain(brew):
+            parameters.update(portion_parameters(brew))
+            parameters["portion_offers"] = _portion_offers(
+                brew, state.stage, observed_at
+            )
+        elif "recipe_id" not in brew:
             readings = kettle_readings(brew, state.stage, observed_at=observed_at)
             recommended = readings.recommendation()
             if (
@@ -185,6 +349,17 @@ class TopUpWaterHandler:
         occurred_at: datetime,
     ) -> Mapping[str, object]:
         """Build the actual addition for validation by the brew journal."""
-        if payload.keys() != {"volume"}:
+        fields = {"volume"}
+        portion: dict[str, object] = {}
+        if parameters.get("portion_required"):
+            fields.update(payload.keys() & {"portion_id"})
+            if payload.get("portion_id") not in (None, ""):
+                portion["portion_id"] = require_portion(
+                    payload["portion_id"], parameters.get("portion_options")
+                )
+            if payload.get("from_reserve") is True:
+                fields.add("from_reserve")
+                portion["from_reserve"] = True
+        if payload.keys() != fields:
             raise ValueError("Expected the actual top-up volume with temperature")
-        return {"type": "top_up_water_added", "volume": payload["volume"]}
+        return {"type": "top_up_water_added", "volume": payload["volume"], **portion}

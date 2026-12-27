@@ -21,6 +21,7 @@ from ..domain.calculations.smph_kinetics import prepare_hot_kinetics
 from ..domain.efsm import CommandUnavailable
 from ..domain.efsm.brew_report import extract_phase
 from ..domain.efsm.journal import restore_stage
+from ..domain.efsm.non_grain import is_non_grain
 from ..domain.efsm.pre_boil_context import KettlePlan
 from ..domain.efsm.transfer import transfers
 from ..domain.quantities import Volume
@@ -140,6 +141,8 @@ def calculate_factual_ibu(
     batch: Batch, brew: StartedBrew, *, explicit: bool = False
 ) -> dict[str, Any]:
     """Return a versioned result, rejecting incomplete inputs of explicit commands."""
+    if is_non_grain(brew):
+        raise CommandUnavailable("insufficient_inputs")
     if explicit and (reason := _structural_rejection(batch, brew)):
         raise CommandUnavailable(reason)
 
@@ -239,7 +242,7 @@ def completed_ibu_update(
     batch: Batch, previous: StartedBrew, brew: StartedBrew
 ) -> dict[str, Any] | None:
     """Calculate once for completion and for a subsequent change of facts."""
-    if restore_stage(brew).stage != "completed":
+    if is_non_grain(brew) or restore_stage(brew).stage != "completed":
         return None
     if restore_stage(previous).stage == "completed" and _facts(previous) == _facts(
         brew

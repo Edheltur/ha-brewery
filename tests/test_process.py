@@ -3,14 +3,24 @@
 import unittest
 from copy import deepcopy
 
-from schema_support import stock_validators
+from schema_support import stock_example, stock_validators
 
+from custom_components.brewery.adapters.brew_preparation import addition_rows
+from custom_components.brewery.documents.process_registry import (
+    load_process_configuration,
+    select_process,
+)
+from custom_components.brewery.documents.schema_loader import DocumentLoader
+from custom_components.brewery.domain.efsm.addition_timing import (
+    recipe_action_time_plan,
+    stage_duration,
+)
 from scripts.catalog_validation.process import (
     check_process_bindings,
     check_process_links,
     stage_commands,
 )
-from scripts.catalog_validation.schemas import DATA, read_json
+from scripts.catalog_validation.schemas import DATA, SCHEMAS, read_json
 from scripts.model_diagrams import ROOT, process_diagram
 
 
@@ -270,6 +280,122 @@ class ProcessTest(unittest.TestCase):
                     case "unreachable":
                         process["stages"].append({"name": "orphan"})
                 self.assertTrue(list(check_process_links(process)))
+
+    def test_non_grain_graphs_preserve_distinct_thermal_and_fermenter_paths(
+        self,
+    ) -> None:
+        for mode, thermal in (
+            ("boil", ("pre_boil", "boil", "cooling")),
+            ("heat", ("heating", "cooling")),
+            ("mix", ()),
+        ):
+            with self.subTest(mode=mode):
+                process = read_json(DATA / "processes" / f"{mode}.json")
+                self.validators["process.json"].validate(process)
+                self.assertEqual(list(check_process_links(process)), [])
+                stages = {stage["name"]: stage for stage in process["stages"]}
+                self.assertEqual(
+                    tuple(stages),
+                    (
+                        "preparation",
+                        "mixing",
+                        *thermal,
+                        "transfer",
+                        "prepare_in_fermenter",
+                        "completed",
+                        "cancelled",
+                    ),
+                )
+                entry = stages[thermal[-1] if thermal else "mixing"]
+                self.assertEqual(
+                    {command["to"] for command in entry["commands"] if "to" in command},
+                    {"transfer", "prepare_in_fermenter"},
+                )
+                self.assertEqual(
+                    stages.get("cooling", {}).get("default_start_temperature"),
+                    {"value": 100, "unit": "C"} if mode == "boil" else None,
+                )
+                for final, anchor in (
+                    ("transfer", "wort_transfer"),
+                    ("prepare_in_fermenter", "fermenter_preparation"),
+                ):
+                    actions = {
+                        command.get("type") for command in stages[final]["commands"]
+                    }
+                    self.assertTrue(
+                        {anchor, "transfer_yeast", "top_up_water"} <= actions
+                    )
+
+    def test_heat_duration_and_temperature_are_pinned_without_public_start(
+        self,
+    ) -> None:
+        loader = DocumentLoader(SCHEMAS)
+        recipe = loader.recipe_payload(stock_example("recipe.json"))
+        recipe["beerjson"]["type"] = "extract"
+        recipe["beerjson"].pop("boil", None)
+        clarification = {
+            "recipe_id": recipe["id"],
+            "recipe_revision": 5,
+            "mode": "heat",
+            "duration_seconds": 900,
+            "temperature_c": 72,
+        }
+        selected = select_process(loader, recipe, 5, clarification)
+        self.assertEqual(selected.selection, {"status": "unavailable", "mode": "heat"})
+        self.assertIsNone(selected.process)
+        pinned = load_process_configuration(loader, "heat", clarification)
+        stage = next(stage for stage in pinned["stages"] if stage["name"] == "heating")
+        clarification["duration_seconds"] = 1200
+        self.assertEqual(
+            stage_duration(stage, recipe["beerjson"]), {"value": 900, "unit": "sec"}
+        )
+        self.assertEqual(stage["target_temperature_c"], 72)
+        cooling = next(
+            stage for stage in pinned["stages"] if stage["name"] == "cooling"
+        )
+        self.assertNotIn("default_start_temperature", cooling)
+
+    def test_boil_projection_uses_the_registered_end_for_late_extract(self) -> None:
+        loader = DocumentLoader(SCHEMAS)
+        for minutes in (None, 0, 60):
+            with self.subTest(author_minutes=minutes):
+                recipe = loader.recipe_payload(stock_example("recipe.json"))
+                beer = recipe["beerjson"]
+                beer["type"] = "extract"
+                if minutes is None:
+                    beer.pop("boil", None)
+                else:
+                    beer["boil"] = {"boil_time": {"value": minutes, "unit": "min"}}
+                grains = beer["ingredients"]["fermentable_additions"]
+                grains[:] = [
+                    {
+                        **grains[0],
+                        "type": "extract",
+                        "timing": {
+                            "use": "add_to_boil",
+                            "time": {"value": 10, "unit": "min"},
+                        },
+                    }
+                ]
+                process = load_process_configuration(
+                    loader,
+                    "boil",
+                    {
+                        "mode": "boil",
+                        "recipe_id": recipe["id"],
+                        "recipe_revision": 1,
+                        "duration_seconds": 3600,
+                    },
+                    author_boil=bool(minutes),
+                )
+                plan = recipe_action_time_plan(beer, process)
+                rows = addition_rows(
+                    {"recipe": recipe, "process": process}, plan, "boil"
+                )
+                dose = next(row for row in rows if row["kind"] == "fermentable")
+                self.assertEqual(dose["from_start_seconds"], 3000)
+                self.assertEqual(dose["to_end_seconds"], 600)
+                self.assertNotIn("author_condition", dose)
 
     def test_conditioning_values(self) -> None:
         validator = self.validators["batch.json"]

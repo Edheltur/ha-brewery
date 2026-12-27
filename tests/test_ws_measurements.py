@@ -1,7 +1,11 @@
+import json
+from datetime import datetime
 from typing import Any
+from unittest.mock import patch
 
 from ws_support import _START_MASH, WebSocketTestCase
 
+from custom_components.brewery.adapters.fermentation import _proposals
 from custom_components.brewery.adapters.websocket import STORAGE
 from custom_components.brewery.documents.catalog_projection import (
     batch_summary,
@@ -11,9 +15,353 @@ from custom_components.brewery.domain.storage.sqlite import (
     StoredDocument,
 )
 from custom_components.brewery.domain.tempered_volumes import recalculate_volume_l
+from scripts.catalog_validation.schemas import DATA
 
 
 class MeasurementWebSocketTest(WebSocketTestCase):
+    async def _start_portioned_mix(self):
+        started = await self._start_brew_for_ws(instruments=("hydrometer_sg_20c",))
+        batch_id = started["batch"]["id"]
+        path = DATA / "processes" / "mix.json"
+
+        def pin(store: DocumentStore) -> StoredDocument:
+            with store.transaction():
+                stored = store.read("batch", batch_id)
+                assert stored is not None
+                payload = stored.payload
+                brew = payload["brew"]
+                brew["recipe"]["beerjson"]["type"] = "extract"
+                brew["process"] = json.loads(path.read_text(encoding="utf-8"))
+                brew["process"]["initial_stage"] = "mixing"
+                return store.update(
+                    "batch",
+                    batch_id,
+                    payload,
+                    summary=batch_summary(payload),
+                    expected_revision=stored.revision,
+                )
+
+        stored = await self.hass.data[STORAGE].async_run(pin)
+        return batch_id, stored.revision
+
+    async def test_equal_portion_names_have_distinct_native_choices_and_cas_corrections(
+        self,
+    ) -> None:
+        batch_id, revision = await self._start_portioned_mix()
+
+        async def execute(name, values):
+            nonlocal revision
+            reply = await self._execute_brew(
+                batch_id,
+                name,
+                expected_revision=revision,
+                confirm_skips=True,
+                values=values,
+            )
+            self.assertTrue(reply["success"], reply)
+            state = reply["result"]["state"]
+            revision = state["revision"]
+            return state
+
+        async def correct(entry_id, values, *, at_revision):
+            return await self._command(
+                "correct_entry",
+                namespace="brews",
+                batch_id=batch_id,
+                entry_id=entry_id,
+                expected_revision=at_revision,
+                values=values,
+            )
+
+        first = await execute("register_portion", {"portion_name": "A"})
+        a = first["journal"][-1]["entries"][-1]["entry"]["id"]
+        second = await execute("register_portion", {"portion_name": "A"})
+        b = second["journal"][-1]["entries"][-1]["entry"]["id"]
+        form = next(
+            item["form"]
+            for item in second["commands"]
+            if item["name"] == "measure_sample"
+        )
+        options = form["schema"][0]["selector"]["select"]["options"]
+        self.assertEqual(
+            [(option["value"], option["label"]) for option in options],
+            [(a, "A · #1"), (b, "A · #2")],
+        )
+
+        reading = {
+            "hydrometer": 1.06,
+            "hydrometer_temperature": 20,
+        }
+        foreign = await self._execute_brew(
+            batch_id,
+            "measure_sample",
+            expected_revision=revision,
+            confirm_skips=True,
+            values={**reading, "portion_id": "00000000-0000-4000-8000-000000000001"},
+        )
+        self.assertFalse(foreign["success"])
+        state = await execute("measure_sample", {**reading, "portion_id": a})
+        sample = state["journal"][-1]["entries"][-1]["entry"]
+        renamed = await correct(a, {"portion_name": "Renamed"}, at_revision=revision)
+        self.assertTrue(renamed["success"], renamed)
+        stale = await correct(sample["id"], {"portion_id": b}, at_revision=revision)
+        self.assertEqual(stale["result"]["outcome"], "revision_conflict")
+        revision = renamed["result"]["state"]["revision"]
+        changed = await correct(sample["id"], {"portion_id": b}, at_revision=revision)
+        self.assertTrue(changed["success"], changed)
+        rows = changed["result"]["state"]["journal"][-1]["entries"]
+        self.assertEqual(rows[-1]["entry"]["portion_id"], b)
+        self.assertEqual(rows[-1]["portion_label"], "A · #2")
+
+    async def test_historical_transfer_has_no_live_pitch_order(self) -> None:
+        await self._check_historical_pitch_order("transfer", "record_transfer")
+
+    async def test_historical_preparation_has_no_live_pitch_order(self) -> None:
+        await self._check_historical_pitch_order(
+            "prepare_in_fermenter", "record_fermenter_preparation"
+        )
+
+    async def _check_historical_pitch_order(self, stage, anchor_action):
+        batch_id, revision = await self._start_portioned_mix()
+
+        async def command(name, **values):
+            nonlocal revision
+            reply = await self._command(
+                name,
+                namespace="brews",
+                batch_id=batch_id,
+                expected_revision=revision,
+                **values,
+            )
+            self.assertTrue(reply["success"], reply)
+            state = reply["result"]["state"]
+            revision = state["revision"]
+            return state
+
+        async def execute(action, **values):
+            return await command(
+                "execute", action=action, values=values, confirm_skips=True
+            )
+
+        async def prefill(anchor_id):
+            def read(store):
+                stored = store.read("batch", batch_id)
+                assert stored is not None
+                brew = stored.payload["brew"]
+                anchor = next(
+                    entry for entry in brew["journal"] if entry["id"] == anchor_id
+                )
+                return _proposals(brew, anchor)
+
+            return await self.hass.data[STORAGE].async_run(read)
+
+        state = await execute("register_portion", portion_name="A")
+        portion_id = state["journal"][-1]["entries"][-1]["entry"]["id"]
+        await execute(
+            "measure_sample",
+            portion_id=portion_id,
+            hydrometer=1.060,
+            hydrometer_temperature=20,
+        )
+        await execute("confirm_og_basis", portion_id=portion_id, comparable=True)
+        await execute("prepare_fermenter")
+        state = await execute(
+            "finish_to_"
+            + ("transfer" if stage == "transfer" else "fermenter_preparation")
+        )
+        moment = state["stage_started_at"]
+        state = await command(
+            "add_historical",
+            stage=stage,
+            occurred_at=moment,
+            action="measure_sample",
+            values={
+                "portion_id": portion_id,
+                "hydrometer": 1.080,
+                "hydrometer_temperature": 20,
+            },
+        )
+        same_time_sample = state["journal"][-1]["entries"][-1]["entry"]["id"]
+        state = await command(
+            "add_historical",
+            stage=stage,
+            occurred_at=moment,
+            action=anchor_action,
+            values={"portion_id": portion_id, "name": "A", "yeast_index": "0"},
+        )
+        entry = state["journal"][-1]["entries"][-1]["entry"]
+        self.assertNotIn("yeast_at_recording", entry)
+        self.assertAlmostEqual((await prefill(entry["id"]))["initial_sg"], 1.060)
+        state = await command(
+            "add_historical",
+            stage=stage,
+            occurred_at=moment,
+            action="add_top_up_water",
+            values={"portion_id": portion_id, "volume": 2, "temperature": 20},
+        )
+        self.assertNotIn("initial_sg", await prefill(entry["id"]))
+        top_up = state["journal"][-1]["entries"][-1]["entry"]
+        await command("delete_entry", entry_id=top_up["id"])
+        self.assertAlmostEqual((await prefill(entry["id"]))["initial_sg"], 1.060)
+        await command("delete_entry", entry_id=entry["id"])
+        await command("delete_entry", entry_id=same_time_sample)
+
+        state = await execute("register_portion", portion_name="B")
+        portion_b = state["journal"][-1]["entries"][-1]["entry"]["id"]
+
+        async def check_live_order(live):
+            pitch = live["yeast_occurred_at"]
+            anchor_id = live["id"]
+            self.assertAlmostEqual((await prefill(anchor_id))["initial_sg"], 1.060)
+            with patch(
+                "custom_components.brewery.adapters.brew_commands.datetime",
+                wraps=datetime,
+            ) as clock:
+                clock.now.return_value = datetime.fromisoformat(pitch)
+                snapshot = await execute(
+                    "add_top_up_water", portion_id=portion_id, volume=2, temperature=20
+                )
+                live_water = snapshot["journal"][-1]["entries"][-1]["entry"]
+            self.assertEqual(live_water["occurred_at"], pitch)
+            self.assertNotIn("pitch_order_uncertain", live_water)
+            self.assertAlmostEqual((await prefill(anchor_id))["initial_sg"], 1.060)
+            snapshot = await command(
+                "add_historical",
+                stage=stage,
+                occurred_at=pitch,
+                action="add_top_up_water",
+                values={"portion_id": portion_b, "volume": 2, "temperature": 20},
+            )
+            historical_b = snapshot["journal"][-1]["entries"][-1]["entry"]
+            self.assertAlmostEqual((await prefill(anchor_id))["initial_sg"], 1.060)
+            await command("delete_entry", entry_id=historical_b["id"])
+            snapshot = await command(
+                "add_historical",
+                stage=stage,
+                occurred_at=pitch,
+                action="add_top_up_water",
+                values={"portion_id": portion_id, "volume": 2, "temperature": 20},
+            )
+            historical_a = snapshot["journal"][-1]["entries"][-1]["entry"]
+            self.assertTrue(historical_a["pitch_order_uncertain"])
+            self.assertNotIn("initial_sg", await prefill(anchor_id))
+            await command("delete_entry", entry_id=historical_a["id"])
+            self.assertAlmostEqual((await prefill(anchor_id))["initial_sg"], 1.060)
+            snapshot = await execute(
+                "add_top_up_water", portion_id=portion_id, volume=2, temperature=20
+            )
+            edited = snapshot["journal"][-1]["entries"][-1]["entry"]
+            await command(
+                "correct_entry",
+                entry_id=edited["id"],
+                occurred_at=pitch,
+                values={"portion_id": portion_id, "volume": 2, "temperature": 20},
+            )
+            self.assertNotIn("initial_sg", await prefill(anchor_id))
+            await command("delete_entry", entry_id=edited["id"])
+            with patch(
+                "custom_components.brewery.adapters.brew_commands.datetime",
+                wraps=datetime,
+            ) as clock:
+                clock.now.return_value = datetime.fromisoformat(pitch)
+                snapshot = await execute(
+                    "add_top_up_water", portion_id=portion_b, volume=2, temperature=20
+                )
+            edited = snapshot["journal"][-1]["entries"][-1]["entry"]
+            self.assertAlmostEqual((await prefill(anchor_id))["initial_sg"], 1.060)
+            await command(
+                "correct_entry",
+                entry_id=edited["id"],
+                values={"portion_id": portion_id, "volume": 2, "temperature": 20},
+            )
+            self.assertNotIn("initial_sg", await prefill(anchor_id))
+            await command("delete_entry", entry_id=edited["id"])
+            await command("delete_entry", entry_id=live_water["id"])
+
+        state = await execute(
+            anchor_action, portion_id=portion_id, name="A", yeast_index="0"
+        )
+        live = state["journal"][-1]["entries"][-1]["entry"]
+        self.assertNotEqual(live["id"], entry["id"])
+        self.assertTrue(live["yeast_at_recording"])
+        await check_live_order(live)
+        await command("delete_entry", entry_id=live["id"])
+        state = await execute(
+            anchor_action, portion_id=portion_id, name="A", yeast_index="none"
+        )
+        unpitched_id = state["journal"][-1]["entries"][-1]["entry"]["id"]
+        state = await execute(
+            "record_transfer_yeast", entry_id=unpitched_id, yeast_index="0"
+        )
+        live = next(
+            row["entry"]
+            for row in state["journal"][-1]["entries"]
+            if row["entry"]["id"] == unpitched_id
+        )
+        self.assertTrue(live["yeast_after_entry_id"])
+        await check_live_order(live)
+        if stage == "transfer":
+            state = await execute(
+                "observe_wort", portion_id=portion_id, value=10, temperature=20
+            )
+            volume = state["journal"][-1]["entries"][-1]
+            state = await execute("measure_residual", value=7, temperature=20)
+            residual = state["journal"][-1]["entries"][-1]
+            checks = (
+                (volume, {"checkpoint": "end"}),
+                (residual, {"checkpoint": "intermediate"}),
+                (residual, {"portion_id": portion_id}),
+            )
+            for row, values in checks:
+                self.assertNotIn(
+                    "checkpoint", {field["name"] for field in row["form"]["schema"]}
+                )
+                rejected = await self._command(
+                    "correct_entry",
+                    namespace="brews",
+                    batch_id=batch_id,
+                    expected_revision=revision,
+                    entry_id=row["entry"]["id"],
+                    values=values,
+                )
+                self.assertFalse(rejected["success"], rejected)
+            rejected = await self._command(
+                "add_historical",
+                namespace="brews",
+                batch_id=batch_id,
+                expected_revision=revision,
+                stage=stage,
+                occurred_at=moment,
+                action="measure_residual",
+                values={"value": 7, "temperature": 20, "portion_id": portion_id},
+            )
+            self.assertFalse(rejected["success"], rejected)
+
+        state = await execute("register_portion", portion_name="A")
+        other = state["journal"][-1]["entries"][-1]["entry"]["id"]
+        state = await command(
+            "correct_entry",
+            entry_id=live["id"],
+            values={
+                "portion_id": other,
+                "name": "A",
+                "yeast_index": "0",
+                "yeast_occurred_at": live["yeast_occurred_at"],
+            },
+        )
+        moved = next(
+            row
+            for row in state["journal"][-1]["entries"]
+            if row["entry"]["id"] == live["id"]
+        )
+        self.assertEqual(moved["entry"]["portion_id"], other)
+        self.assertEqual(moved["portion_label"], "A · #3")
+        self.assertNotIn("initial_sg", await prefill(live["id"]))
+        state = await command("delete_entry", entry_id=live["id"])
+        self.assertNotIn(
+            live["id"], {row["entry"]["id"] for row in state["journal"][-1]["entries"]}
+        )
+
     async def test_sample_form_writes_and_extends_one_atomic_fact(self) -> None:
         recipe = {
             name: value for name, value in self.original.items() if name != "mash"

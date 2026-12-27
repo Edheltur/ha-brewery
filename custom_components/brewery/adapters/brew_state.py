@@ -27,6 +27,8 @@ from ..domain.efsm.journal_corrections import (
     historical_stage,
     stage_intervals,
 )
+from ..domain.efsm.portions import portion_labels, uses_portion_ids
+from ..domain.efsm.report_measurements import observed_density
 from ..domain.efsm.sparge import sparge_progress
 from ..domain.efsm.transfer import (
     current_residual_l,
@@ -35,7 +37,6 @@ from ..domain.efsm.transfer import (
     yeast_names,
 )
 from ..domain.quantities import Volume
-from ..domain.samples import reference_density
 from ..domain.tempered_volumes import REFERENCE_TEMPERATURE_C, TemperedVolume
 from .brew_forms import action_form, add_time, edit_form
 from .brew_preparation import addition_rows, manual_addition_rows, stage_program
@@ -127,7 +128,11 @@ def _project_volume_and_yeast(
         pair = transfer_pair(transfer)
         if (yeast_index := transfer.get("yeast_index")) is not None:
             view["yeast_name"] = yeast_names(brew)[yeast_index]
-    elif entry["type"] in {"sparge_water_added", "top_up_water_added"}:
+    elif entry["type"] in {
+        "mash_water_added",
+        "sparge_water_added",
+        "top_up_water_added",
+    }:
         pair = cast("TemperedVolumeType", entry["volume"])
     elif entry["type"] == "measurement" and entry["metric"] in {
         "volume",
@@ -237,11 +242,26 @@ def project(
     additions = addition_rows(brew, plan, stage.stage)
     manual_rows = manual_addition_rows(brew, plan)
     program = stage_program(batch, brew, stage.stage, plan, context, manual_rows)
+    pinned_stage = next(
+        item for item in brew["process"]["stages"] if item["name"] == stage.stage
+    )
+    heat = (
+        {
+            "duration_seconds": pinned_stage["duration_seconds"],
+            "target_temperature_c": pinned_stage["target_temperature_c"],
+        }
+        if pinned_stage.get("planned_duration") == "process_heat_time"
+        and "duration_seconds" in pinned_stage
+        and "target_temperature_c" in pinned_stage
+        else None
+    )
     notes = _recipe_notes(batch, brew)
 
     intervals = stage_intervals(brew, list(brew["journal"]), observed_at=observed_at)
     target = batch.get("clarifications", {}).get("mash_ph_target")
     profiles = density_profiles(brew["instruments"])
+    portions = portion_labels(brew)
+    is_mead = recipe["type"] == "mead"
     durations = boil_addition_durations(brew, observed_at=observed_at)
     entries: dict[str, list[dict[str, object]]] = {name: [] for name in intervals}
     checkpoint_options: dict[tuple[str, str], tuple[str | None, ...]] = {}
@@ -268,12 +288,16 @@ def project(
                 zone,
                 tuple(brew["instruments"]),
                 dose=recipe_dose(brew, entry),
+                portions=portions if uses_portion_ids(brew) else None,
                 yeast_choices=yeast_names(brew)
                 if entry["type"] in {"transfer", "fermenter_preparation"}
                 else None,
             ),
             "can_delete": entry["type"] != "transition",
         }
+        identity = entry.get("portion_id", entry["id"])
+        if identity in portions:
+            view["portion_label"] = portions[identity]
         _project_volume_and_yeast(view, brew, entry)
         if entry["type"] == "ingredient_added" and entry["ingredient_kind"] != "acid":
             ingredient = recipe_ingredient(
@@ -282,10 +306,23 @@ def project(
             if entry["ingredient_kind"] == "hop" and "actual_hop" in entry:
                 view["actual_hop_name"] = entry["actual_hop"]["variety"]
             view["ingredient"] = ingredient
-        if entry["type"] == "measurement" and entry["metric"] == "density":
+        if entry["type"] == "operation_completed" and (
+            steeping := entry.get("steeping")
+        ):
+            view["ingredient"] = recipe_ingredient(
+                brew, "malt", steeping["ingredient_index"]
+            )
+        if (
+            entry["type"] == "measurement"
+            and entry["metric"] == "density"
+            and (
+                not is_mead
+                or profiles[entry["instrument"]]["principle"] == "hydrometer"
+            )
+        ):
             view["density"] = density_projection(entry, profiles[entry["instrument"]])
         elif entry["type"] == "sample":
-            density = reference_density(entry, profiles)
+            density = observed_density(entry, profiles, hydrometer_only=is_mead)
             projection: dict[str, object] = {}
             if isinstance(density, NormalizedDensity):
                 projection["sg"] = density.sg
@@ -330,6 +367,7 @@ def project(
         "revision": current.revision,
         "stage": stage.stage,
         "stage_started_at": stage.entered_at.isoformat(),
+        **({"heat": heat} if heat is not None else {}),
         "started_at": brew["started_at"],
         "observed_at": observed_at.isoformat(),
         "time_zone": zone.key,

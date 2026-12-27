@@ -27,6 +27,8 @@ if TYPE_CHECKING:
     from custom_components.brewery.models.generated.process import Action
 
 
+from .portions import portion_parameters, require_portion, uses_portion_ids
+
 BOIL_TEMPERATURE_C = 100
 
 
@@ -48,6 +50,15 @@ class MeasurementHandler:
     ) -> Mapping[str, object]:
         """Offer the context from the validated process snapshot."""
         parameters: Mapping[str, object] = action["parameters"]
+        brew = context["brew"]
+        if (
+            "recipe_id" not in brew
+            and uses_portion_ids(brew)
+            and action["name"] != "measure_residual"
+            and parameters["metric"]
+            in {"sample", "wort_observation", "density", "volume"}
+        ):
+            parameters = {**parameters, **portion_parameters(brew)}
         if parameters["metric"] == "mash_water_volume":
             plan = context.get("water_plan", {})
             defaults: dict[str, object] = {
@@ -186,6 +197,26 @@ class MeasurementHandler:
         occurred_at: datetime,
     ) -> Mapping[str, object]:
         """Build the entry for validation by the brew journal."""
+        if parameters.get("portion_required"):
+            reading = {
+                key: value for key, value in payload.items() if key != "portion_id"
+            }
+            portion = require_portion(
+                payload.get("portion_id"), parameters.get("portion_options")
+            )
+            return {
+                **self._entry(action, state, reading, parameters),
+                "portion_id": portion,
+            }
+        return self._entry(action, state, payload, parameters)
+
+    def _entry(
+        self,
+        action: Action,
+        state: StageState,
+        payload: Mapping[str, object],
+        parameters: Mapping[str, object],
+    ) -> Mapping[str, object]:
         measurement: Mapping[str, object] = action["parameters"]
         if measurement["metric"] == "sample":
             if not payload or payload.keys() - set(SAMPLE_READINGS):

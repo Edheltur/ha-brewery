@@ -87,6 +87,20 @@
           "format": "date-time",
           "description": "Момент фактического действия или наблюдения. Может предшествовать моменту внесения записи."
         },
+        "pitch_order_uncertain": {
+          "const": true,
+          "description": "Составообразующий факт записан задним числом либо исправлено его время или порция. Порядок при равном времени с дрожжами неизвестен."
+        },
+        "portion_id": {
+          "type": "string",
+          "format": "uuid",
+          "description": "ID записи создания порции в журнале этой варки."
+        },
+        "portion": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Историческая текстовая подпись порции. По ней не связываем замеры и ферментеры."
+        },
         "text": {
           "type": "string",
           "minLength": 1,
@@ -532,6 +546,8 @@
           "minimum": 0,
           "description": "Позиция внесённых дрожжей в закреплённом рецепте."
         },
+        "yeast_at_recording": {"const": true},
+        "yeast_after_entry_id": {"type": "string", "minLength": 1},
         "yeast_occurred_at": {
           "type": "string",
           "format": "date-time",
@@ -608,6 +624,8 @@
           "minimum": 0,
           "description": "Позиция внесённых дрожжей в закреплённом рецепте."
         },
+        "yeast_at_recording": {"const": true},
+        "yeast_after_entry_id": {"type": "string", "minLength": 1},
         "yeast_occurred_at": {
           "type": "string",
           "format": "date-time",
@@ -698,15 +716,20 @@
       "unevaluatedProperties": false
     },
     "water_addition": {
-      "description": "Внесение порции промывной воды или долив воды в сусло для коррекции плотности.",
+      "description": "Внесение основной или разбавляющей воды, промывной воды или долив воды в сусло.",
       "type": "object",
       "properties": {
         "type": {
           "enum": [
+            "mash_water_added",
             "sparge_water_added",
             "top_up_water_added"
           ],
           "description": "Назначение порции воды. В прогресс промывки входят только записи sparge_water_added."
+        },
+        "from_reserve": {
+          "const": true,
+          "description": "Пивовар указал, что фактический долив взят из резерва."
         },
         "volume": {
           "$ref": "tempered_volume.json",
@@ -739,6 +762,21 @@
       "properties": {
         "type": {
           "const": "operation_completed"
+        },
+        "portion_name": {"type": "string", "minLength": 1},
+        "steeping": {
+          "type": "object",
+          "properties": {
+            "ingredient_index": {"type": "integer", "minimum": 0},
+            "suitable": {"type": "boolean"},
+            "temperature_c": {"type": "number"},
+            "duration_seconds": {"type": "integer", "exclusiveMinimum": 0}
+          },
+          "required": ["ingredient_index", "suitable"],
+          "if": {"properties": {"suitable": {"const": true}}},
+          "then": {"required": ["temperature_c", "duration_seconds"]},
+          "else": {"not": {"anyOf": [{"required": ["temperature_c"]}, {"required": ["duration_seconds"]}]}},
+          "additionalProperties": false
         },
         "action": {
           "$ref": "name.json",

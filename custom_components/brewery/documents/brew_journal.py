@@ -29,9 +29,16 @@ from ..domain.efsm.journal_corrections import (
     validate_timeline,
 )
 from ..domain.efsm.measurement import MeasurementHandler
+from ..domain.efsm.non_grain import NonGrainOperationHandler
 from ..domain.efsm.note import NoteHandler, note_fields
+from ..domain.efsm.portions import (
+    is_kettle_residual,
+    portion_labels,
+    require_portion,
+    uses_portion_ids,
+)
 from ..domain.efsm.sparge import SpargeWaterHandler
-from ..domain.efsm.top_up import TopUpWaterHandler
+from ..domain.efsm.top_up import TopUpWaterHandler, affects_pitch_composition
 from ..domain.efsm.transfer import (
     TransferHandler,
     fermentation_anchors,
@@ -83,6 +90,10 @@ class BrewJournal:
             str, ActionHandler[Batch, Mapping[str, object], Mapping[str, object]]
         ] = {
             "acid_addition": AcidAdditionHandler(),
+            "confirm_og_basis": NonGrainOperationHandler(),
+            "register_portion": NonGrainOperationHandler(),
+            "clarify_steeping": NonGrainOperationHandler(),
+            "record_steeping": NonGrainOperationHandler(),
             "boil_conditions": BoilConditionsHandler(),
             "recipe_addition": RecipeAdditionHandler(),
             "measurement": MeasurementHandler(),
@@ -285,20 +296,35 @@ class BrewJournal:
             }
         elif fields is None:
             fields = {"type": "transition", "to": execution.state.stage}
-        elif fields.get("type") in ("transition", "operation_completed"):
+        elif fields.get("type") == "transition" or (
+            fields.get("type") == "operation_completed"
+            and name
+            not in {
+                "confirm_og_basis",
+                "clarify_steeping",
+                "record_steeping",
+                "register_portion",
+            }
+        ):
             raise ValueError("A handler cannot produce a transition or confirmation")
 
         if fields.get("type") == "transfer_yeast":
             entry_id = cast("str", fields["entry_id"])
             journal: list[Mapping[str, object]] = list(brew["journal"])
             index = self._entry_index(journal, entry_id)
-            journal[index] = corrected_entry(
+            anchor = corrected_entry(
                 journal[index],
                 {
                     "yeast_index": fields["yeast_index"],
                     "yeast_occurred_at": fields.get("yeast_occurred_at"),
                 },
                 occurred_at=None,
+            )
+            journal[index] = (
+                {**anchor, "yeast_after_entry_id": journal[-1]["id"]}
+                if fields["yeast_index"] is not None
+                and anchor.get("portion_id") is not None
+                else anchor
             )
             validate_timeline(brew, journal, observed_at=occurred_at)
             return self._save(batch, brew, journal, expected_revision)
@@ -309,6 +335,12 @@ class BrewJournal:
             "stage": state.stage,
             "occurred_at": occurred_at.isoformat(),
         }
+        if (
+            entry["type"] in {"transfer", "fermenter_preparation"}
+            and entry.get("portion_id") is not None
+            and "yeast_occurred_at" in entry
+        ):
+            entry["yeast_at_recording"] = True
         journal = [*brew["journal"], entry]
         if fields.get("type") == "transition" and fields.get("to") == "cooling":
             cooling_stage = next(
@@ -349,25 +381,44 @@ class BrewJournal:
         ) -> None:
             index = self._entry_index(journal, entry_id)
             previous = journal[index]
+            if "portion_id" in changes:
+                identity = require_portion(changes["portion_id"], portion_labels(brew))
+                if previous["type"] in {"transfer", "fermenter_preparation"} and any(
+                    row["id"] != entry_id
+                    and row["type"] in {"transfer", "fermenter_preparation"}
+                    and row.get("portion_id") == identity
+                    for row in journal
+                ):
+                    raise ValueError("This portion already has a fermenter record")
             entry = corrected_entry(
                 previous,
                 changes,
                 occurred_at=occurred_at,
                 planned_dose=recipe_dose(project_brew(batch, brew), previous),
             )
+            if "portion_id" in changes:
+                entry.pop("portion", None)
             if previous.get("automatic") and temperature_c(
                 cast("TemperatureType", entry["value"])
             ) != temperature_c(cast("TemperatureType", previous["value"])):
                 entry.pop("automatic", None)
+            if uses_portion_ids(brew):
+                _check_residual_correction(previous, entry, changes)
             if entry["type"] in {"measurement", "sample"}:
                 executor = ProcessExecutor(brew["process"], self._handlers)
                 executor.validate_measurement_context(
                     entry, facts=build_brew_context(batch)
                 )
+            if uses_portion_ids(brew):
+                _mark_corrected_pitch_order(previous, entry)
             journal[index] = entry
-            if previous.get("instrument") != entry.get("instrument") or previous.get(
-                "checkpoint"
-            ) != entry.get("checkpoint"):
+            if entry != previous:
+                self._forget_yeast_marker(journal, entry_id)
+            if (
+                previous.get("instrument") != entry.get("instrument")
+                or previous.get("checkpoint") != entry.get("checkpoint")
+                or previous.get("portion_id") != entry.get("portion_id")
+            ):
                 self._unlink_sample(journal, entry_id)
 
         return self._correct(batch_id, expected_revision, observed_at, correction)
@@ -388,7 +439,10 @@ class BrewJournal:
             index = self._entry_index(journal, entry_id)
             if journal[index]["type"] == "transition":
                 raise ValueError("An accepted transition cannot be deleted")
+            if any(row.get("portion_id") == entry_id for row in journal):
+                raise ValueError("This portion is still referenced in the journal")
             del journal[index]
+            self._forget_yeast_marker(journal, entry_id)
             self._unlink_sample(journal, entry_id)
 
         return self._correct(batch_id, expected_revision, observed_at, deletion)
@@ -426,6 +480,8 @@ class BrewJournal:
             if text is not None:
                 entry["text"] = text
             validate_note(entry)
+            if uses_portion_ids(brew) and affects_pitch_composition(entry):
+                entry["pitch_order_uncertain"] = True
             journal.append(entry)
 
         return self._correct(batch_id, expected_revision, observed_at, addition)
@@ -457,7 +513,16 @@ class BrewJournal:
             self._handlers[action["type"]],
             occurred_at=occurred_at.astimezone(UTC),
         )
-        if fields.get("type") in {"transition", "operation_completed"}:
+        if fields.get("type") == "transition" or (
+            fields.get("type") == "operation_completed"
+            and name
+            not in {
+                "confirm_og_basis",
+                "clarify_steeping",
+                "record_steeping",
+                "register_portion",
+            }
+        ):
             raise ValueError("A handler cannot produce a transition or confirmation")
         return fields
 
@@ -467,6 +532,18 @@ class BrewJournal:
             if entry["id"] == entry_id:
                 return index
         raise ValueError(f"Unknown journal entry {entry_id!r}")
+
+    @staticmethod
+    def _forget_yeast_marker(
+        journal: list[Mapping[str, object]], entry_id: str
+    ) -> None:
+        for index, entry in enumerate(journal):
+            if entry.get("yeast_after_entry_id") == entry_id:
+                journal[index] = {
+                    key: value
+                    for key, value in entry.items()
+                    if key != "yeast_after_entry_id"
+                }
 
     @staticmethod
     def _unlink_sample(journal: list[Mapping[str, object]], entry_id: str) -> None:
@@ -619,3 +696,27 @@ class BrewJournal:
         if self._prepare_result is not None:
             self._prepare_result(document)
         return document
+
+
+def _check_residual_correction(
+    previous: Mapping[str, object],
+    entry: Mapping[str, object],
+    changes: Mapping[str, object],
+) -> None:
+    if is_kettle_residual(previous) != is_kettle_residual(entry):
+        raise ValueError(
+            "Record kettle residual and portion volume as separate measurements"
+        )
+    if is_kettle_residual(entry) and "portion_id" in changes:
+        raise ValueError("A kettle residual cannot belong to a portion")
+
+
+def _mark_corrected_pitch_order(
+    previous: Mapping[str, object], entry: dict[str, object]
+) -> None:
+    if affects_pitch_composition(entry) and (
+        previous.get("portion_id") != entry.get("portion_id")
+        or datetime.fromisoformat(cast("str", previous["occurred_at"]))
+        != datetime.fromisoformat(cast("str", entry["occurred_at"]))
+    ):
+        entry["pitch_order_uncertain"] = True

@@ -23,6 +23,7 @@ from custom_components.brewery.domain.calculations.water_volumes import (
 from custom_components.brewery.domain.efsm.addition_timing import (
     manual_additions,
     non_grain_phase_issues,
+    process_boil_time,
     recipe_action_time_plan,
     requires_manual_timing,
 )
@@ -202,7 +203,7 @@ def _addition_issues(
             if mode in {"boil", "heat", "mix"} and mode is not None
             else []
         )
-    boil_time = beer["boil"]["boil_time"] if "boil" in beer else None
+    boil_time = process_boil_time(process, beer)
     plan = recipe_action_time_plan(beer, process)
     reasons = {
         (row.addition.kind, row.addition.index): row.phase_reason

@@ -195,6 +195,12 @@ const cancelPending = computed(
   () => cancelling.value !== undefined && inFlight.value === cancelling.value.name,
 );
 // Completed confirmations leave the command list. Keep their row and details while this stage is open.
+const repeatableOperations = new Set([
+  "clarify_steeping",
+  "record_steeping",
+  "confirm_og_basis",
+  "register_portion",
+]);
 const operationCommands = shallowRef(new Map<string, BrewAction | undefined>());
 const operations = computed(() => {
   const available = new Set(props.state.commands.map(({ name }) => name));
@@ -202,7 +208,7 @@ const operations = computed(() => {
     props.state.journal
       .findLast(({ stage }) => stage === props.state.stage)
       ?.entries.flatMap(({ entry, can_delete }) =>
-        entry.type === "operation_completed"
+        entry.type === "operation_completed" && !repeatableOperations.has(entry.action)
           ? [[entry.action, { entry, can_delete }] as const]
           : [],
       ),
@@ -249,7 +255,11 @@ watch(
         : new Map<string, BrewAction | undefined>();
     for (const { entry } of state.journal.findLast(({ stage }) => stage === state.stage)?.entries ??
       []) {
-      if (entry.type === "operation_completed" && !rows.has(entry.action))
+      if (
+        entry.type === "operation_completed" &&
+        !repeatableOperations.has(entry.action) &&
+        !rows.has(entry.action)
+      )
         rows.set(entry.action, undefined);
     }
     for (const command of state.commands) {
@@ -313,10 +323,12 @@ const destinations = computed(() => draft.value?.row?.actions.filter(availableAc
 
 function rowTitle(row: (typeof commandRows.value)[number], stage = props.state.stage) {
   const first = row.actions[0];
-  if (row.portion)
-    return i18n.value.t("brew.actions.add_sparge_portion", {
-      amount: display.value.quantity(row.portion.volume, "source") ?? "",
-    });
+  if (row.portion) {
+    const amount = display.value.quantity(row.portion.volume, "source") ?? "";
+    if (first.name === "add_main_water" || first.name === "add_dilution_water")
+      return [title(first, stage), amount].filter(Boolean).join(" · ");
+    return i18n.value.t("brew.actions.add_sparge_portion", { amount });
+  }
   if (row.sparge && first.name === "add_manual_sparge_water")
     return i18n.value.t("brew.actions.other_sparge_portion");
 
@@ -412,8 +424,23 @@ function rowDetails(row: (typeof commandRows.value)[number]) {
       instructions.push({ text: display.value.hint(key, args) });
 
     if (command.action_type === "top_up_water") {
-      const detail = topUpDetail(command);
-      if (detail) instructions.push(detail);
+      const offers = command.parameters.portion_offers;
+      if (typeof offers === "object" && offers !== null) {
+        const rows = Object.entries(offers);
+        if (!rows.length) instructions.push({ text: t("brew.messages.unconfirmed_og_basis") });
+        for (const [portion, offer] of rows) {
+          const recommendation = offer.recommended_top_up_volume;
+          const detail = isTemperedVolume(recommendation)
+            ? t("brew.messages.recommended_top_up", {
+                amount: display.value.temperedVolume(recommendation, "topUp") ?? "",
+              })
+            : i18n.value.translateOptional(`brew.messages.${offer.reason}`);
+          if (detail) instructions.push({ text: `${offer.label ?? portion} · ${detail}` });
+        }
+      } else {
+        const detail = topUpDetail(command);
+        if (detail) instructions.push(detail);
+      }
     } else if (typeof density_unavailable === "string")
       details.push(
         densityDetail(
@@ -937,8 +964,12 @@ function transferLabel(index: number) {
   return `${i18n.value.t("brew.journal.types.transfer.title")} ${index + 1}`;
 }
 
-function yeastAnchorLabel(entry: (typeof anchors.value)[number]["entry"], index: number) {
-  return entry.type === "fermenter_preparation" ? entry.name : transferLabel(index);
+function yeastAnchorLabel(row: (typeof anchors.value)[number], index: number) {
+  const { entry } = row;
+  return (
+    row.portion_label ??
+    (entry.type === "fermenter_preparation" ? entry.name : transferLabel(index))
+  );
 }
 
 function executeYeast(command: BrewAction, revision: number, id: string, values: FormValues) {
@@ -1024,6 +1055,10 @@ function toggleOperation(row: (typeof operations.value)[number]) {
         <time v-if="elapsed !== undefined" :aria-label="i18n.t('brew.fields.elapsed_duration')">
           {{ display.timer(elapsed) }}
         </time>
+        <time v-if="state.heat" :aria-label="i18n.t('brew.fields.planned_duration')">
+          {{ display.timer(state.heat.duration_seconds) }}
+        </time>
+        <span v-if="state.heat">{{ state.heat.target_temperature_c }} °C</span>
       </BrewClock>
     </header>
     <section
@@ -1160,7 +1195,7 @@ function toggleOperation(row: (typeof operations.value)[number]) {
       <ol class="operations">
         <li v-for="(row, index) in anchors" :key="row.entry.id" class="transfer-operation">
           <span>
-            {{ row.entry.name ?? transferLabel(index) }} ·
+            {{ row.portion_label ?? row.entry.name ?? transferLabel(index) }} ·
             {{ display.eventTime(row.entry.occurred_at) }} ·
             {{
               display.measurement(
@@ -1186,10 +1221,10 @@ function toggleOperation(row: (typeof operations.value)[number]) {
                 : undefined
             "
             :pressed="row.entry.yeast_index !== null"
-            :accessible-label="`${yeastAnchorLabel(row.entry, index)} · ${row.yeast_name ?? i18n.t('brew.journal.fields.yeast_unpitched')}`"
+            :accessible-label="`${yeastAnchorLabel(row, index)} · ${row.yeast_name ?? i18n.t('brew.journal.fields.yeast_unpitched')}`"
             :pending="inFlight === row.entry.id"
             :disabled="disabled || !yeastCommand"
-            @toggle="toggleYeast(row, yeastAnchorLabel(row.entry, index))"
+            @toggle="toggleYeast(row, yeastAnchorLabel(row, index))"
           />
           <FermentationAction
             :batch-id="state.batch_id"

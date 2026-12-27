@@ -20,6 +20,16 @@ Start the brew from the [reviewed plan](planning.md). The card shows the current
 
 **After v1.2.0.** The notes icon in the header opens the full notes from the recipe snapshot. Mash, sparge and boil operations show the corresponding profile notes. Rest descriptions are available beside schedule entries. **Finish reading** takes you back to where you opened the notes. Use the batch plan for current amounts.
 
+## Wort preparation with mix, heat, and boil
+
+These instructions apply to brews with a pinned mix, heat, or boil process. Public start for these processes is currently disabled.
+
+- Record actual main-water portions during preparation and record planned dilution water as a separate operation. Manual top-up records the actual amount added, even when a calculation is unavailable. For a top-up from the prepared reserve, select **Water from reserve**.
+- Confirm whether each grain is suitable for steeping and enter the temperature and duration for this brew. Grain entries with the same name are distinguished by their recipe position. After heating the water, steeping, and removing the grain, mark the steep as complete.
+- In heat, check the elapsed time, planned duration, and target temperature. Record the initial cooling temperature manually when needed.
+- Use **Create portion** before measuring. Select that portion on the SG, volume, top-up, and fermenter forms. Portions with the same name have distinct numbers in the selector. Rename a portion or correct a reading's association in the journal. After heat treatment and planned changes, confirm comparability with the final OG, including any deliberately skipped additions. The calculation requires both readings to be fresh after the last composition change or top-up. Pitching yeast ends recommendations for that portion. Measure SG and volume again after boiling or heat treatment. After a transfer, measure the wort in the receiving vessel. Record kettle residual separately.
+- For wort prepared directly in a fermenter, record the preparation there. If you moved the wort, record the actual transfer.
+
 <a name="transfer"></a>
 
 ## Transfer to fermenters

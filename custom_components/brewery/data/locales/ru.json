@@ -89,19 +89,32 @@
           "mill_grain": {
             "title": "Помолоть солод"
           },
-          "prepare_grain": {"title": "Засыпь готова"},
-          "prepare_brewery": {"title": "Пивоварня готова"},
-          "prepare_instruments": {"title": "Приборы готовы"},
-          "start_mash_water_heating": {"title": "Начать нагрев заторной воды"},
+          "prepare_grain": {
+            "title": "Засыпь готова"
+          },
+          "prepare_brewery": {
+            "title": "Пивоварня готова"
+          },
+          "prepare_instruments": {
+            "title": "Приборы готовы"
+          },
+          "start_mash_water_heating": {
+            "title": "Начать нагрев заторной воды"
+          },
           "start_mashing": {
             "title": "Начать затирание"
+          },
+          "start_mixing": {
+            "title": "Начать приготовление сусла"
           }
         }
       },
       "mash_water_heating": {
         "title": "Нагрев заторной воды",
         "commands": {
-          "confirm_mash_water": {"title": "Уточнить объём заторной воды"},
+          "confirm_mash_water": {
+            "title": "Уточнить объём заторной воды"
+          },
           "start_mashing": {
             "title": "Начать затирание"
           }
@@ -232,6 +245,9 @@
       "cooling": {
         "title": "Охлаждение",
         "commands": {
+          "measure_sample": {
+            "title": "Измерить пробу"
+          },
           "add_fermentable": {
             "title": "Внести источник экстракта"
           },
@@ -255,6 +271,21 @@
           },
           "finish_cooling": {
             "title": "Закончить охлаждение"
+          },
+          "add_dilution_water": {
+            "title": "Внести воду для разбавления"
+          },
+          "add_top_up_water": {
+            "title": "Долить воду"
+          },
+          "finish_to_transfer": {
+            "title": "Перейти к переливу"
+          },
+          "finish_to_fermenter_preparation": {
+            "title": "Продолжить в том же ферментере"
+          },
+          "confirm_og_basis": {
+            "title": "Подтвердить готовность к замеру конечной OG"
           }
         }
       },
@@ -269,6 +300,18 @@
           },
           "finish_brew": {
             "title": "Завершить варочный день"
+          },
+          "measure_sample": {
+            "title": "Измерить пробу"
+          },
+          "observe_wort": {
+            "title": "Измерить сусло"
+          },
+          "add_top_up_water": {
+            "title": "Долить воду"
+          },
+          "confirm_og_basis": {
+            "title": "Подтвердить готовность к замеру конечной OG"
           }
         }
       },
@@ -292,6 +335,18 @@
           },
           "finish_brew": {
             "title": "Завершить варочный день"
+          },
+          "measure_sample": {
+            "title": "Измерить пробу"
+          },
+          "observe_wort": {
+            "title": "Измерить сусло"
+          },
+          "add_top_up_water": {
+            "title": "Долить воду"
+          },
+          "confirm_og_basis": {
+            "title": "Подтвердить готовность к замеру конечной OG"
           }
         }
       },
@@ -300,9 +355,89 @@
       },
       "cancelled": {
         "title": "Отменена"
+      },
+      "mixing": {
+        "title": "Приготовление сусла",
+        "commands": {
+          "add_main_water": {
+            "title": "Внести основную воду"
+          },
+          "add_fermentable": {
+            "title": "Внести источник экстракта"
+          },
+          "add_hop": {
+            "title": "Внести хмель"
+          },
+          "add_spice": {
+            "title": "Внести специи"
+          },
+          "measure_sample": {
+            "title": "Измерить пробу"
+          },
+          "observe_wort": {
+            "title": "Измерить сусло"
+          },
+          "add_acid": {
+            "title": "Внести кислоту"
+          },
+          "add_top_up_water": {
+            "title": "Долить воду"
+          },
+          "start_boil_heating": {
+            "title": "Начать нагрев до кипа"
+          },
+          "start_heating": {
+            "title": "Начать термообработку"
+          },
+          "add_dilution_water": {
+            "title": "Внести воду для разбавления"
+          },
+          "prepare_fermenter": {
+            "title": "Ферментер готов"
+          },
+          "finish_to_transfer": {
+            "title": "Перейти к переливу"
+          },
+          "finish_to_fermenter_preparation": {
+            "title": "Продолжить в том же ферментере"
+          },
+          "clarify_steeping": {
+            "title": "Уточнить настаивание зерна"
+          },
+          "record_steeping": {
+            "title": "Записать завершённое настаивание"
+          },
+          "confirm_og_basis": {
+            "title": "Подтвердить готовность к замеру конечной OG"
+          }
+        }
+      },
+      "heating": {
+        "title": "Термообработка",
+        "commands": {
+          "add_fermentable": {
+            "title": "Внести источник экстракта"
+          },
+          "add_hop": {
+            "title": "Внести хмель"
+          },
+          "add_spice": {
+            "title": "Внести специи"
+          },
+          "measure_sample": {
+            "title": "Измерить пробу"
+          },
+          "observe_wort": {
+            "title": "Измерить сусло"
+          },
+          "finish_heating": {
+            "title": "Начать охлаждение"
+          }
+        }
       }
     },
     "common_commands": {
+      "register_portion": {"title": "Создать порцию"},
       "add_note": {
         "title": "Добавить заметку"
       },
@@ -1002,6 +1137,7 @@
         "ingredient_added": {
           "title": "Внесение ингредиента"
         },
+        "mash_water_added": { "title": "Внесение основной воды" },
         "sparge_water_added": {
           "title": "Внесение промывочной воды"
         },
@@ -1025,6 +1161,15 @@
         }
       },
       "fields": {
+        "portion_name": "Имя порции",
+        "portion": "Порция сусла",
+        "from_reserve": "Вода из резерва",
+        "comparable": "Все плановые изменения завершены или осознанно пропущены",
+        "ingredient_index": "Зерно из рецепта",
+        "unsuitable": "Не подходит для настаивания",
+        "suitable": "Подходит для настаивания",
+        "temperature_c": "Температура настаивания",
+        "duration_seconds": "Длительность настаивания",
         "name": "Имя перелива",
         "fermenter_name": "Имя ферментера",
         "value_unit": "Единица показания",
@@ -1097,6 +1242,8 @@
       "back": "Назад"
     },
     "messages": {
+      "unconfirmed_og_basis": "Подтвердите сопоставимость порции с конечной OG.",
+      "yeast_pitched": "В эту порцию уже внесены дрожжи.",
       "sparge_reference": "При {temperature}",
       "pre_boil_gravity_hint": "После полного стекания и перемешивания сусла",
       "pre_boil_volume_hint": "После возврата сусла в котёл, до нагрева",
