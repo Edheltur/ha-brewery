@@ -1,0 +1,69 @@
+{
+  "bjcp_edition": 2021,
+  "profiles": [
+    {
+      "name": "extract_e00",
+      "kind": "functional",
+      "bjcp_styles": [],
+      "ions": {
+        "unit": "mg/l",
+        "values": {
+          "calcium": 0,
+          "magnesium": 0,
+          "sodium": 0,
+          "chloride": 0,
+          "sulfate": 0,
+          "bicarbonate": 0
+        }
+      }
+    },
+    {
+      "name": "extract_e10",
+      "kind": "functional",
+      "bjcp_styles": [],
+      "ions": {
+        "unit": "mg/l",
+        "values": {
+          "calcium": 27,
+          "magnesium": 0,
+          "sodium": 0,
+          "chloride": 48,
+          "sulfate": 0,
+          "bicarbonate": 0
+        }
+      }
+    },
+    {
+      "name": "extract_e01",
+      "kind": "functional",
+      "bjcp_styles": [],
+      "ions": {
+        "unit": "mg/l",
+        "values": {
+          "calcium": 23,
+          "magnesium": 0,
+          "sodium": 0,
+          "chloride": 0,
+          "sulfate": 56,
+          "bicarbonate": 0
+        }
+      }
+    },
+    {
+      "name": "extract_e11",
+      "kind": "functional",
+      "bjcp_styles": [],
+      "ions": {
+        "unit": "mg/l",
+        "values": {
+          "calcium": 25,
+          "magnesium": 0,
+          "sodium": 0,
+          "chloride": 24,
+          "sulfate": 28,
+          "bicarbonate": 0
+        }
+      }
+    }
+  ]
+}

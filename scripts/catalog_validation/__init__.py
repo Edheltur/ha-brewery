@@ -39,6 +39,27 @@ def check_mead_catalog(mead):
                     yield f"bjcp-mead-2026.json: min exceeds max for {code}"
 
 
+def check_extract_profiles(profiles):
+    """Require six explicit targets and no style bindings for extract profiles."""
+    expected_ions = {
+        "calcium",
+        "magnesium",
+        "sodium",
+        "chloride",
+        "sulfate",
+        "bicarbonate",
+    }
+    for index, profile in enumerate(profiles):
+        location = f"extract_water_profiles.json: profiles[{index}]"
+        if profile["kind"] != "functional" or profile["bjcp_styles"]:
+            yield f"{location}: expected a functional profile without BJCP styles"
+        if (
+            profile["ions"]["unit"] != "mg/l"
+            or profile["ions"]["values"].keys() != expected_ions
+        ):
+            yield f"{location}: expected six explicit targets in mg/l without potassium"
+
+
 def check_catalog_links(catalogs):
     """Check catalog rules spanning multiple entries or documents."""
     bjcp = catalogs["bjcp-2021.json"]
@@ -78,6 +99,10 @@ def check_catalog_links(catalogs):
                     f"unknown code {code!r} in BJCP {bjcp['edition']}"
                 )
 
+    extract_filename = "extract_water_profiles.json"
+    extract_profiles = catalogs[extract_filename]["profiles"]
+    yield from check_extract_profiles(extract_profiles)
+
     for filename, key, entries in (
         ("water_profiles.json", "profiles", profiles["profiles"]),
         (
@@ -85,6 +110,7 @@ def check_catalog_links(catalogs):
             "profiles",
             catalogs["mead_water_profiles.json"]["profiles"],
         ),
+        (extract_filename, "profiles", extract_profiles),
         ("salts.json", "salts", salts["salts"]),
     ):
         names = set()
