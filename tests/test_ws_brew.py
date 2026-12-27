@@ -113,6 +113,142 @@ class BrewWebSocketTest(WebSocketTestCase):
         )["result"]["recipe"]["id"]
         self.assertNotIn("recipe_notes", await read((await start(empty_id))["id"]))
 
+    async def test_non_grain_timing_presence_and_mash_step_agree_across_views(
+        self,
+    ) -> None:
+        source = self.original
+        source["type"] = "extract"
+        source.pop("boil", None)
+        ingredients = source["ingredients"]
+        fermentable = {**ingredients["fermentable_additions"][0], "type": "honey"}
+        fermentable.pop("timing", None)
+        start_offset = {"value": 4, "unit": "min"}
+        mash_timing = {"use": "add_to_mash", "time": start_offset}
+        ingredients["fermentable_additions"] = [
+            {**fermentable, "name": "Absent"},
+            {**fermentable, "name": "Empty", "timing": {}},
+            {**fermentable, "name": "Partial", "timing": {"time": start_offset}},
+            {**fermentable, "name": "Mash step", "timing": {**mash_timing, "step": 99}},
+        ]
+        ingredients["hop_additions"] = []
+        ingredients["miscellaneous_additions"] = [
+            {
+                "name": "Mash spice",
+                "type": "spice",
+                "amount": {"value": 10, "unit": "g"},
+                "timing": mash_timing,
+            },
+        ]
+        recipe_id = await self._import_plannable_recipe()
+        batch_id = await self._create_batch_id(recipe_id, "2026-12-10T12:15:00Z")
+        catalog = (await self._command("get", recipe_id=recipe_id))["result"]
+        planned = (await self._batch_command("get", batch_id=batch_id))["result"]
+        self.assertEqual(
+            catalog["recipe"]["beerjson"]["ingredients"]["fermentable_additions"],
+            ingredients["fermentable_additions"],
+        )
+        expected = {
+            "Empty": "undefined_phase",
+            "Partial": "undefined_phase",
+            "Mash step": "incompatible_phase",
+        }
+        for view in (catalog, planned):
+            self.assertEqual(
+                {
+                    position["name"]: issue["phase_reason"]
+                    for issue in view["diagnostics"]
+                    if issue.get("phase_reason")
+                    for position in issue["positions"]
+                },
+                expected,
+            )
+
+        def pin_fixture(store: DocumentStore, next_stage: str) -> None:
+            with store.transaction():
+                current = store.read("batch", batch_id)
+                assert current is not None
+                batch = current.payload
+                date = batch["brew"]["planned_at"]
+                batch["brew"] = {
+                    "planned_at": date,
+                    "started_at": date,
+                    "recipe": planned["effective_recipe"],
+                    "instruments": [],
+                    "journal": [],
+                    "process": {
+                        "initial_stage": "mixing",
+                        "stages": [
+                            {
+                                "name": "mixing",
+                                "commands": [
+                                    {
+                                        "name": "add_fermentable",
+                                        "type": "recipe_addition",
+                                        "on_stage_exit": "allow",
+                                        "parameters": {
+                                            "phase": "mixing",
+                                            "ingredient_kind": "fermentable",
+                                        },
+                                    },
+                                    {"name": "finish_mixing", "to": next_stage},
+                                ],
+                            },
+                            {"name": next_stage},
+                        ],
+                    },
+                }
+                store.update(
+                    "batch",
+                    batch_id,
+                    batch,
+                    summary=batch_summary(batch),
+                    expected_revision=current.revision,
+                )
+
+        for next_stage in ("completed", "heating"):
+            with self.subTest(next_stage=next_stage):
+                await self.hass.data[STORAGE].async_run(
+                    lambda store, stage=next_stage: pin_fixture(store, stage)
+                )
+                response = await self._command(
+                    "get", namespace="brews", batch_id=batch_id
+                )
+                self.assertTrue(response["success"], response)
+                state = response["result"]
+                self.assertEqual([row["index"] for row in state["additions"]], [0])
+                [offer] = [
+                    command
+                    for command in state["commands"]
+                    if command["name"] == "add_fermentable"
+                ]
+                self.assertEqual(
+                    [item["recipe_addition_index"] for item in offer["timing"]], [0]
+                )
+                self.assertFalse(any(group["entries"] for group in state["journal"]))
+                hints = {
+                    entry["position"]["name"]: entry
+                    for entry in state["manual_additions"]
+                }
+                self.assertEqual(len(state["manual_additions"]), 4)
+                self.assertEqual(
+                    {
+                        name: entry["phase_reason"]
+                        for name, entry in hints.items()
+                        if "phase_reason" in entry
+                    },
+                    expected,
+                )
+                self.assertNotIn("phase", hints["Empty"])
+                self.assertEqual(hints["Empty"]["timing"], {})
+                self.assertEqual(hints["Partial"]["timing"], {"time": start_offset})
+                self.assertEqual(hints["Mash step"]["phase"], "mash")
+                self.assertEqual(
+                    hints["Mash step"]["timing"], {**mash_timing, "step": 99}
+                )
+                self.assertEqual(hints["Mash spice"]["phase"], "mixing")
+                self.assertEqual(hints["Mash spice"]["timing"], mash_timing)
+                self.assertTrue(hints["Mash spice"]["missing_operation"])
+
     async def test_batch_diagnostics_and_manual_additions_use_the_saved_recipe(
         self,
     ) -> None:

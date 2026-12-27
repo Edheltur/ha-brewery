@@ -603,6 +603,7 @@
       "mixing": "Wort preparation",
       "heating": "Heat treatment",
       "manual_incompatible_phase": "This phase is unavailable in the selected process.",
+      "manual_incompatible_mash_step": "The specified mash step is unavailable in the selected process.",
       "interpreted_mash": "The recipe’s mash addition is interpreted as a wort preparation addition.",
       "manual_unknown_phase": "Phase unknown",
       "manual_operation": "Add manually. No separate operation is available.",

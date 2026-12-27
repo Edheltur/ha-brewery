@@ -296,11 +296,17 @@ export function brewDisplay(
       .join(" · ");
   }
 
+  function interpretedMash(timing: ManualAddition["timing"], phase?: ManualAddition["phase"]) {
+    return phase === "mixing" && timing.use === "add_to_mash"
+      ? i18n.t("brew.preparation.interpreted_mash")
+      : undefined;
+  }
+
   function additionCondition(position: NonNullable<BrewState["additions"]>[number]) {
     const { phase, from_start_seconds: start, to_end_seconds: end, temperature } = position;
     if (position.author_condition) {
       const condition = position.author_condition;
-      const interpreted = phase === "mixing" && condition.use === "add_to_mash";
+      const interpreted = interpretedMash(condition, phase);
       const manual =
         start === null &&
         (!interpreted ||
@@ -314,7 +320,7 @@ export function brewDisplay(
           ));
       return [
         authorCondition(condition, phase),
-        interpreted && i18n.t("brew.preparation.interpreted_mash"),
+        interpreted,
         manual && i18n.t("brew.preparation.manual_timing"),
       ]
         .filter(Boolean)
@@ -351,6 +357,7 @@ export function brewDisplay(
   return {
     quantity,
     authorCondition,
+    interpretedMash,
     measurement,
     command,
     volumeAtReference,

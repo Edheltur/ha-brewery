@@ -244,7 +244,7 @@ class AdditionTimingTest(unittest.TestCase):
         self.assertEqual(rows["Late extract"].phase_reason, "incompatible_phase")
         self.assertEqual(rows["Cascade"].phase_reason, "incompatible_phase")
         self.assertEqual(rows["Fruit juice"].phase_reason, "undefined_phase")
-        self.assertEqual(rows["Mash step"].phase_reason, "undefined_phase")
+        self.assertEqual(rows["Mash step"].phase_reason, "incompatible_phase")
         self.assertEqual(rows["Mash step"].addition.timing["step"], 99)
         hints = {
             row["position"]["name"]: row for row in manual_addition_rows(brew, plan)

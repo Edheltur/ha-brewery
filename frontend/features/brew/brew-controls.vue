@@ -1295,10 +1295,17 @@ function toggleOperation(row: (typeof operations.value)[number]) {
           </template>
         </div>
         <div v-if="hint.phase_reason === 'incompatible_phase'">
-          {{ i18n.t("brew.preparation.manual_incompatible_phase") }}
+          {{
+            hint.phase === "mash" && hint.timing.step !== undefined
+              ? i18n.t("brew.preparation.manual_incompatible_mash_step")
+              : i18n.t("brew.preparation.manual_incompatible_phase")
+          }}
         </div>
         <div v-else-if="hint.missing_operation">
           {{ i18n.t("brew.preparation.manual_operation") }}
+        </div>
+        <div v-if="display.interpretedMash(hint.timing, hint.phase)">
+          {{ display.interpretedMash(hint.timing, hint.phase) }}
         </div>
         <div v-if="hint.preparation">{{ i18n.t("brew.preparation.manual_grain") }}</div>
       </ContextMessage>
