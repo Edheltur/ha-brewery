@@ -267,11 +267,15 @@ const invalidPrimingTime = computed(() => {
   if (!newForm.value || method.value !== "priming" || source === "unknown" || !at || !fields.value)
     return false;
   try {
-    return Date.parse(iso(at)) > Math.min(Date.parse(iso(fields.value.started)), Date.now());
+    const latest = fields.value.started ? Date.parse(iso(fields.value.started)) : Date.now();
+    return Date.parse(iso(at)) > Math.min(latest, Date.now());
   } catch {
     return true;
   }
 });
+const primingTimeError = computed(
+  () => invalidPrimingTime.value || primingPreview.value?.reason === "invalid_source_time",
+);
 const primingTimeErrorId = useId();
 
 function primingInputs(): Priming {
@@ -1237,8 +1241,8 @@ function duration(start?: string, end = now()) {
       :cancel-label="t('cancel')"
       @change="
         (name, values) => {
-          if (fields && name === 'started' && typeof values.started === 'string')
-            fields.started = values.started;
+          if (fields && name === 'started')
+            fields.started = typeof values.started === 'string' ? values.started : '';
         }
       "
       @confirm="submit"
@@ -1324,12 +1328,12 @@ function duration(start?: string, end = now()) {
                   v-model="primingDraft.at"
                   type="datetime-local"
                   step="1"
-                  :aria-invalid="invalidPrimingTime || undefined"
-                  :aria-describedby="invalidPrimingTime ? primingTimeErrorId : undefined"
+                  :aria-invalid="primingTimeError || undefined"
+                  :aria-describedby="primingTimeError ? primingTimeErrorId : undefined"
                 />
               </label>
             </template>
-            <p v-if="invalidPrimingTime" :id="primingTimeErrorId" role="alert">
+            <p v-if="primingTimeError" :id="primingTimeErrorId" role="alert">
               {{ t("priming_invalid_source_time") }}
             </p>
             <DecimalInput
@@ -1378,7 +1382,9 @@ function duration(start?: string, end = now()) {
               >
             </p>
             <p v-if="primingPreviewFailed">{{ t("invalid") }}</p>
-            <p v-if="primingPreview?.reason">{{ t("priming_" + primingPreview.reason) }}</p>
+            <p v-if="primingPreview?.reason && primingPreview.reason !== 'invalid_source_time'">
+              {{ t("priming_" + primingPreview.reason) }}
+            </p>
             <p v-if="primingPreview?.limited_estimate">{{ t("priming_limited") }}</p>
             <p>{{ t("priming_assumptions") }}</p>
             <p v-if="primingDraft.fermentation === 'unknown'">

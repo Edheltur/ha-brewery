@@ -475,6 +475,9 @@ it("clears incompatible evidence and discards the previous source response", asy
   ui.input(/^Effective fermentation temperature$/, "20");
   await vi.waitFor(() => expect(ui.root.textContent).toContain("0.842211 vols"));
   expect(ui.root.textContent).toContain("104 g");
+  ui.input(/^Started/, "");
+  await vi.waitFor(() => expect(ui.root.textContent).toContain("Calculated dose · Unknown"));
+  ui.input(/^Started/, "2026-12-26T12:00");
   ui.input(/^Volume/, "27");
   await vi.waitFor(() =>
     expect(ui.preview).toHaveBeenLastCalledWith(expect.objectContaining({ volume_l: 27 })),
