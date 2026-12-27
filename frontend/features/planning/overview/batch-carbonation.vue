@@ -37,8 +37,11 @@ const props = defineProps<{ batchId: string; visible: boolean; sessions?: Sessio
 const { hass, i18n } = useRecipeScreenUi();
 const t = (key: string) => i18n.value.translateDynamic(`carbonation.${key}`);
 const fieldLabel = (key: string) => t(key)?.replace(/, (?:bar|бар|°C|vols|L|л)$/i, "");
+const form = ref<"new" | "historical" | "edit" | "finish" | "equipment" | "priming_mass">();
+const newForm = computed(() => form.value === "new" || form.value === "historical");
 const { stateOf } = useHaComponents(
-  () => ["selector", "select", "buttons", "dialog"],
+  () =>
+    newForm.value ? ["selector", "select", "buttons", "dialog"] : ["selector", "buttons", "dialog"],
   () => hass.value,
 );
 const snapshot = shallowRef<Result>();
@@ -50,7 +53,6 @@ const sessions = computed(
   () => snapshot.value?.batch.carbonations ?? (snapshot.value ? [] : (props.sessions ?? [])),
 );
 const session = computed(() => sessions.value.find((row) => row.id === selected.value));
-const form = ref<"new" | "historical" | "edit" | "finish" | "equipment" | "priming_mass">();
 const fields = ref<Fields>();
 const method = ref<Session["method"]>("forced");
 const primers = ["sucrose", "dextrose_anhydrous", "dextrose_monohydrate", "other"] as const;
@@ -74,7 +76,6 @@ const primingDraft = ref({
 });
 const primingPreview = shallowRef<PrimingResult>();
 const primingPreviewFailed = ref(false);
-const newForm = computed(() => form.value === "new" || form.value === "historical");
 const manualResidual = computed(
   () =>
     primingDraft.value.source === "manual_measurement" ||
