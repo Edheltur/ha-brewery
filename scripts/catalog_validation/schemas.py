@@ -15,6 +15,7 @@ SCHEMAS = PACKAGE / "schemas"
 DATA = PACKAGE / "data"
 CATALOG_SCHEMAS = {
     "bjcp-2021.json": "bjcp.json",
+    "bjcp-mead-2026.json": "bjcp.json",
     "beer-glassware.json": "beer-glassware.json",
     "water_profiles.json": "water_profiles.json",
     "mead_water_profiles.json": "water_profiles.json",

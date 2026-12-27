@@ -6,6 +6,7 @@ from custom_components.brewery.domain.calculations.recipe_style import (
     recipe_style_ranges,
     resolve_bjcp_style,
 )
+from scripts.catalog_validation import check_mead_catalog
 from scripts.catalog_validation.schemas import SCHEMAS
 
 
@@ -119,3 +120,92 @@ class RecipeStyleTest(TestCase):
                     else None,
                     expected,
                 )
+
+
+class MeadRecipeStyleTest(TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        loader = DocumentLoader()
+        cls.mead = loader.bjcp(
+            (SCHEMAS.parent / "data" / "bjcp-mead-2026.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        cls.beer = loader.bjcp(
+            (SCHEMAS.parent / "data" / "bjcp-2021.json").read_text(encoding="utf-8")
+        )
+
+    def test_mead_identity(self) -> None:
+        for name in ("Dry Mead", "Сухая медовуха"):
+            match, code = resolve_bjcp_style(
+                self.mead,
+                {"name": name, "style_guide": "BJCP Mead 2026"},
+                family="mead",
+            )
+            self.assertEqual(code, "M1A")
+            assert match is not None
+            self.assertEqual(match["ranges"], {"fg": {"min": 0.99, "max": 1.01}})
+        identity = {
+            "name": "Custom",
+            "style_guide": "BJCP 2026",
+            "category_number": 2,
+            "style_letter": "A",
+        }
+        self.assertEqual(
+            resolve_bjcp_style(self.mead, identity, family="mead")[1], "M2A"
+        )
+        self.assertEqual(
+            resolve_bjcp_style(self.beer, identity, family="mead"), (None, None)
+        )
+        self.assertEqual(resolve_bjcp_style(self.mead, identity), (None, None))
+        for guide in ("BJCP Mead 2015", "BJCP Mead", "BJCP Beer 2026"):
+            self.assertEqual(
+                resolve_bjcp_style(
+                    self.mead, {**identity, "style_guide": guide}, family="mead"
+                ),
+                (None, None),
+            )
+        self.assertEqual(
+            resolve_bjcp_style(
+                self.mead, {**identity, "style_letter": "Z"}, family="mead"
+            ),
+            (None, None),
+        )
+
+    def test_specialty_codes_are_edition_bound(self) -> None:
+        for letter, old_name, new_name in (
+            ("B", "Historical Mead", "Bochet"),
+            ("C", "Experimental Mead", "Polish Mead"),
+        ):
+            with self.subTest(letter=letter):
+                identity = {"category_number": 4, "style_letter": letter}
+                self.assertEqual(
+                    resolve_bjcp_style(
+                        self.mead,
+                        {**identity, "name": old_name, "style_guide": "BJCP Mead 2015"},
+                        family="mead",
+                    ),
+                    (None, None),
+                )
+                match, code = resolve_bjcp_style(
+                    self.mead,
+                    {**identity, "name": "", "style_guide": "BJCP Mead 2026"},
+                    family="mead",
+                )
+                assert match is not None
+                self.assertEqual((code, match["name"]), (f"M4{letter}", new_name))
+                self.assertEqual(match["ranges"], {})
+                if letter == "C":
+                    self.assertEqual(
+                        match["varieties"]["Czwórniak"]["og_without_fruit"], 1.090
+                    )
+
+    def test_inverted_strength_interval_fails_catalog_validation(self) -> None:
+        inverted = {
+            **self.mead,
+            "strength_abv": {"hydromel": {"min": 7.5, "max": 3.5}},
+        }
+        self.assertEqual(
+            list(check_mead_catalog(inverted)),
+            ["bjcp-mead-2026.json: strength_abv.hydromel: min exceeds max"],
+        )

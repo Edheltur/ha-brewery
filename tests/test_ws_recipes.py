@@ -634,6 +634,62 @@ class RecipeWebSocketTest(WebSocketTestCase):
         self.assertNotIn("potassium", by_name["pilsen"]["values"])
         self.assertNotIn("mead_m00", by_name)
 
+    async def test_mead_style_requires_consistent_beerjson_family(self) -> None:
+        for style_type in ("beer", "mead"):
+            with self.subTest(style_type=style_type):
+                style = {
+                    "type": style_type,
+                    "style_guide": "BJCP 2026",
+                    "category": "Traditional Mead",
+                    "category_number": 1,
+                    "style_letter": "A",
+                    "name": "Custom",
+                }
+                recipe = {
+                    **self.original,
+                    "name": f"Mead with {style_type} style",
+                    "type": "mead",
+                    "style": style,
+                    "final_gravity": {"value": 1.02, "unit": "sg"},
+                }
+                recipe.pop("boil", None)
+                imported = await self._command(
+                    "import", document=self._document(recipe), position=0
+                )
+                self.assertTrue(imported["success"], imported)
+                response = await self._command(
+                    "get", recipe_id=imported["result"]["recipe"]["id"]
+                )
+                self.assertTrue(response["success"], response)
+                result = response["result"]
+                self.assertEqual(result["recipe"]["beerjson"]["style"], style)
+                if style_type == "beer":
+                    self.assertNotIn("bjcp_style", result)
+                    self.assertNotIn("style_ranges", result)
+                else:
+                    self.assertEqual(
+                        result["bjcp_style"],
+                        {
+                            "family": "mead",
+                            "edition": 2026,
+                            "code": "M1A",
+                            "name": "Dry Mead",
+                            "name_ru": "Сухая медовуха",
+                        },
+                    )
+                    self.assertEqual(
+                        result["style_ranges"],
+                        [
+                            {
+                                "metric": "final_gravity",
+                                "code": "M1A",
+                                "min": 0.99,
+                                "max": 1.01,
+                                "outside": True,
+                            }
+                        ],
+                    )
+
     async def test_mead_water_has_no_beer_diagnostics_or_recommendations(self) -> None:
         recipe = {
             **self.original,

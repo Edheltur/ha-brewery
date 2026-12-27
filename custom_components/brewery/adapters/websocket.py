@@ -12,7 +12,7 @@ from functools import cache, partial
 from pathlib import Path
 from sys import float_info
 from time import monotonic
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -139,8 +139,9 @@ def _loader() -> DocumentLoader:
 
 
 @cache
-def _bjcp_catalog() -> BjcpCatalog:
-    path = Path(__file__).resolve().parents[1] / "data" / "bjcp-2021.json"
+def _bjcp_catalog(family: Literal["beer", "mead"] = "beer") -> BjcpCatalog:
+    filename = "bjcp-mead-2026.json" if family == "mead" else "bjcp-2021.json"
+    path = Path(__file__).resolve().parents[1] / "data" / filename
     return _loader().bjcp(path.read_text(encoding="utf-8"))
 
 
@@ -244,10 +245,13 @@ def _read_recipe_result(store: DocumentStore, recipe_id: str) -> RecipeResult | 
     match = None
     edition = None
     style_code = None
-    if style is not None:
-        bjcp = _bjcp_catalog()
+    if style is not None and (beerjson["type"] != "mead" or style["type"] == "mead"):
+        family: Literal["beer", "mead"] = (
+            "mead" if beerjson["type"] == "mead" else "beer"
+        )
+        bjcp = _bjcp_catalog(family)
         edition = bjcp["edition"]
-        match, style_code = resolve_bjcp_style(bjcp, style)
+        match, style_code = resolve_bjcp_style(bjcp, style, family=family)
         if match is not None:
             confirmed: RecipeBjcpStyle = {
                 "edition": edition,
@@ -257,7 +261,12 @@ def _read_recipe_result(store: DocumentStore, recipe_id: str) -> RecipeResult | 
             if "official_url" in match:
                 confirmed["official_url"] = match["official_url"]
             result["bjcp_style"] = confirmed
-            result["glass"] = _glassware()[f"{match['code']}:{match['name']}"]
+            if family == "mead":
+                confirmed["family"] = family
+                if "name_ru" in match:
+                    confirmed["name_ru"] = match["name_ru"]
+            else:
+                result["glass"] = _glassware()[f"{match['code']}:{match['name']}"]
     result["water"] = _water_options(document.payload, style_code, edition)
     selected = select_process(_loader(), document.payload, document.revision)
     result["process_selection"] = selected.selection
