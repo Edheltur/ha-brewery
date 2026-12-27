@@ -917,6 +917,8 @@
       "$ref": "#/$defs/message_map",
       "required": [
         "co2_fact",
+        "invalid_assignment_time",
+        "pressure_data_missing",
         "temperature_data_missing",
         "estimate_missing",
         "discard_draft",
@@ -991,7 +993,7 @@
         "telemetry_missing",
         "hours"
       ],
-      "maxProperties": 74
+      "maxProperties": 76
     },
     "batch": {
       "type": "object",

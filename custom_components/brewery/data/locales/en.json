@@ -1267,6 +1267,8 @@
   },
   "carbonation": {
     "co2_fact": "CO₂ added",
+    "invalid_assignment_time": "Enter a valid, unambiguous date and time in the Home Assistant time zone.",
+    "pressure_data_missing": "No pressure readings, settings, or CO₂ events have been recorded.",
     "temperature_data_missing": "No beer-temperature readings have been recorded.",
     "estimate_missing": "The equilibrium estimate requires final pressure and beer temperature.",
     "discard_draft": "Discard draft and continue from saved changes",

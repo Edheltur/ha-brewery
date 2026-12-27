@@ -150,9 +150,14 @@ class CarbonationSessions:
         *,
         request: LivePressureRequest | None = None,
         clock: Callable[[], datetime],
+        assignment_unchanged: Callable[[], bool] | None = None,
     ) -> datetime:
         """Commit exact history and its recovery value before HA publishes."""
         with self._store.transaction():
+            if assignment_unchanged is not None and not assignment_unchanged():
+                raise AssignmentConflict(
+                    "The spunding assignment changed before recording"
+                )
             at = clock()
             current = self._current_assignment(source_id, at)
             if request is not None:

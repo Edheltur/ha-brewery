@@ -64,12 +64,29 @@ class SpundingHistory:
     ) -> datetime:
         """Persist a confirmed change after HA grants entity control."""
         request = LIVE_PRESSURE_REQUEST.get()
+        versions = self._storage.assignments
+        submitted_version = versions.current(source_id) if request is None else None
+
+        def assignment_unchanged() -> bool:
+            return (
+                submitted_version is not None
+                and versions.current(source_id) == submitted_version
+            )
+
         try:
             return await self._storage.async_run(
                 lambda store: CarbonationSessions(
                     store, DocumentLoader()
                 ).record_pressure(
-                    source_id, kind, pressure, at, request=request, clock=dt_util.utcnow
+                    source_id,
+                    kind,
+                    pressure,
+                    at,
+                    request=request,
+                    clock=dt_util.utcnow,
+                    assignment_unchanged=assignment_unchanged
+                    if request is None
+                    else None,
                 )
             )
         except AssignmentConflict as error:

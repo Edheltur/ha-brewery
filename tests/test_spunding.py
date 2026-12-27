@@ -472,7 +472,7 @@ class SpundingTest(WebSocketTestCase):
             }
 
         original_record = CarbonationSessions.record_pressure
-        for change in ("finish", "swap", "delete"):
+        for change in ("finish", "swap", "delete", "backdated", "free_to_equal"):
             with self.subTest(change=change):
                 valve = await self.add_valve(
                     name=change, initial_setpoint=1, initial_reading=1.5
@@ -482,7 +482,8 @@ class SpundingTest(WebSocketTestCase):
                 active = assigned(
                     valve.subentry_id, first_id, dt_util.utcnow().isoformat()
                 )
-                await save(batch_a, first_id, active)
+                if change != "free_to_equal":
+                    await save(batch_a, first_id, active)
                 barrier = ThreadEvent()
                 entered = {kind: Event() for kind in ("setpoint", "reading")}
                 loop = get_running_loop()
@@ -506,24 +507,30 @@ class SpundingTest(WebSocketTestCase):
                         store, source, kind, value, submitted_at, **kwargs
                     )
 
+                submitted = dt_util.utcnow()
                 with patch.object(CarbonationSessions, "record_pressure", blocked):
                     pending = [
                         create_task(self.set_pressure(number, 2)),
                         create_task(self.record(sensor, 2.5)),
                     ]
                     try:
-                        await wait_for(
-                            gather(*(event.wait() for event in entered.values())), 5
-                        )
+                        with patch.object(dt_util, "utcnow", return_value=submitted):
+                            await wait_for(
+                                gather(*(event.wait() for event in entered.values())), 5
+                            )
                         cutoff = dt_util.utcnow().isoformat()
-                        if change == "delete":
+                        if change in {"delete", "backdated"}:
                             await save(batch_a, first_id)
-                        else:
+                        elif change != "free_to_equal":
                             closed = deepcopy(active)
                             closed["ended_at"] = cutoff
                             closed["spunding_assignments"][0]["ended_at"] = cutoff
                             await save(batch_a, first_id, closed)
                         if change != "finish":
+                            if change == "backdated":
+                                cutoff = (submitted - timedelta(seconds=1)).isoformat()
+                            elif change in {"delete", "free_to_equal"}:
+                                cutoff = submitted.isoformat()
                             await save(
                                 batch_b,
                                 second_id,
@@ -538,28 +545,27 @@ class SpundingTest(WebSocketTestCase):
                 a = (await read(batch_a))["batch"].get("carbonations", [])
                 b = (await read(batch_b))["batch"].get("carbonations", [])
                 self.assertTrue(all(not row.get("facts") for row in [*a, *b]))
+                self.assertTrue(
+                    all(
+                        isinstance(result, ServiceValidationError)
+                        for result in outcomes
+                    ),
+                    outcomes,
+                )
+                self.assertEqual(float(self.hass.states.get(number).state), 1)
+                self.assertEqual(float(self.hass.states.get(sensor).state), 1.5)
+                await self.rename_valve(valve)
+                self.assertEqual(float(self.hass.states.get(number).state), 1)
+                self.assertEqual(float(self.hass.states.get(sensor).state), 1.5)
+
                 if change == "finish":
-                    self.assertEqual(outcomes, [None, None])
+                    await self.set_pressure(number, 2)
+                    await self.record(sensor, 2.5)
+                    a = (await read(batch_a))["batch"]["carbonations"]
+                    self.assertTrue(all(not row.get("facts") for row in a))
+                    await self.rename_valve(valve)
                     self.assertEqual(float(self.hass.states.get(number).state), 2)
                     self.assertEqual(float(self.hass.states.get(sensor).state), 2.5)
-                    self.assertGreaterEqual(
-                        dt_util.parse_datetime(
-                            self.hass.states.get(sensor).attributes["measured_at"]
-                        ),
-                        dt_util.parse_datetime(cutoff),
-                    )
-                else:
-                    self.assertTrue(
-                        all(
-                            isinstance(result, HomeAssistantError)
-                            for result in outcomes
-                        )
-                    )
-                    self.assertEqual(float(self.hass.states.get(number).state), 1)
-                    self.assertEqual(float(self.hass.states.get(sensor).state), 1.5)
-                    await self.rename_valve(valve)
-                    self.assertEqual(float(self.hass.states.get(number).state), 1)
-                    self.assertEqual(float(self.hass.states.get(sensor).state), 1.5)
 
     async def test_reservations_are_atomic_across_batches(self):
         first = await self._start_brew_for_ws()

@@ -3,6 +3,7 @@ import { computed, shallowRef, useTemplateRef, watch } from "vue";
 import type ApexCharts from "apexcharts";
 import type { ApexOptions } from "apexcharts";
 import { useRecipeScreenUi } from "../../../shared/components/recipe-screen-ui";
+import { formatDateTime } from "../../../shared/formatting/date-time-format";
 import { callBreweryWS } from "../../../websocket/home-assistant";
 import type { Commands } from "../../../websocket/models.jsonschema";
 import { assignedTemperature, type Point } from "./carbonation-history";
@@ -251,12 +252,20 @@ renderTrace(temperatureHost, () => temperatureSeries.value, "°C");
 </script>
 
 <template>
-  <div
-    v-if="pressure.length || additions.length"
-    ref="pressureHost"
-    :aria-label="t('pressure')"
-    role="img"
-  ></div>
+  <div v-if="pressure.length" ref="pressureHost" :aria-label="t('pressure')" role="img"></div>
+  <ul v-else-if="additions.length">
+    <li v-for="(addition, index) in additions" :key="index">
+      {{ addition.label.text }} ·
+      <time :datetime="new Date(addition.x).toISOString()">
+        {{
+          hass
+            ? formatDateTime(new Date(addition.x).toISOString(), hass)
+            : new Date(addition.x).toISOString()
+        }}
+      </time>
+    </li>
+  </ul>
+  <p v-else>{{ t("pressure_data_missing") }}</p>
   <h5>{{ t("telemetry") }}</h5>
   <div
     v-if="temperatureSeries.length"

@@ -316,6 +316,7 @@ function enter(mode: NonNullable<typeof form.value>) {
     dates.data.ended = fields.value.ended;
   }
   dateDefinition.value = dates;
+  assignmentDates.value.clear();
   editedSpunding.value = (row?.spunding_assignments ?? []).map((assignment) => ({ ...assignment }));
   editedTemperature.value = (row?.temperature_assignments ?? []).map((assignment) => ({
     ...assignment,
@@ -324,13 +325,27 @@ function enter(mode: NonNullable<typeof form.value>) {
   fact.value = undefined;
   error.value = undefined;
 }
-function editAssignmentTime(
-  assignment: Assignment,
-  field: "started_at" | "ended_at",
-  event: Event,
-) {
-  const value = (event.target as HTMLInputElement).value;
-  if (value) assignment[field] = iso(value, assignment[field]);
+type AssignmentDate = "started_at" | "ended_at";
+type AssignmentDateDraft = { text: string; original?: string; invalid: boolean };
+const assignmentDates = ref(
+  new Map<Assignment, Partial<Record<AssignmentDate, AssignmentDateDraft>>>(),
+);
+const invalidAssignmentDate = computed(() =>
+  [...assignmentDates.value.values()].some((dates) =>
+    Object.values(dates).some((date) => date.invalid),
+  ),
+);
+function editAssignmentTime(assignment: Assignment, field: AssignmentDate, event: Event) {
+  const text = (event.target as HTMLInputElement).value;
+  const dates = assignmentDates.value.get(assignment) ?? {};
+  const original = dates[field]?.original ?? assignment[field];
+  let invalid = false;
+  try {
+    assignment[field] = iso(text, original);
+  } catch {
+    invalid = true;
+  }
+  assignmentDates.value.set(assignment, { ...dates, [field]: { text, original, invalid } });
 }
 function closeForm(confirmed = false) {
   if (!confirmed && (pending.value || (uncertain.value && !reviewedConflict.value))) return;
@@ -341,6 +356,7 @@ function closeForm(confirmed = false) {
   error.value = undefined;
   fields.value = undefined;
   dateDefinition.value = undefined;
+  assignmentDates.value.clear();
   form.value = undefined;
   fact.value = undefined;
   confirmDelete.value = false;
@@ -447,7 +463,7 @@ function assignments(
 }
 function submit(dates: FormValues) {
   const values = fields.value;
-  if (!values || !form.value) return;
+  if (!values || !form.value || invalidAssignmentDate.value) return;
   if (typeof dates.started === "string") values.started = dates.started;
   if (typeof dates.ended === "string") values.ended = dates.ended;
   try {
@@ -922,6 +938,7 @@ function duration(start?: string, end = now()) {
       :hass="hass"
       :i18n="i18n"
       :pending="pending || uncertain"
+      :confirm-disabled="invalidAssignmentDate"
       :confirm-label="t('save')"
       :cancel-label="t('cancel')"
       @confirm="submit"
@@ -957,9 +974,11 @@ function duration(start?: string, end = now()) {
             />
           </template>
           <template v-if="form === 'edit'">
+            <p v-if="invalidAssignmentDate" role="alert">{{ t("invalid_assignment_time") }}</p>
             <fieldset
-              v-for="assignment in [...editedSpunding, ...editedTemperature]"
-              :key="assignment.id"
+              v-for="(assignment, index) in [...editedSpunding, ...editedTemperature]"
+              :key="index"
+              :disabled="pending || uncertain"
             >
               <legend>
                 {{
@@ -968,23 +987,21 @@ function duration(start?: string, end = now()) {
                 }}
               </legend>
               <label
-                >{{ t("started_at") }}
+                v-for="field in (assignment.ended_at
+                  ? ['started_at', 'ended_at']
+                  : ['started_at']) as AssignmentDate[]"
+                :key="field"
+              >
+                {{ t(field) }}
                 <input
-                  :value="localDate(assignment.started_at)"
+                  :value="
+                    assignmentDates.get(assignment)?.[field]?.text ?? localDate(assignment[field])
+                  "
+                  :aria-invalid="assignmentDates.get(assignment)?.[field]?.invalid || undefined"
                   type="datetime-local"
                   step="1"
                   required
-                  @change="editAssignmentTime(assignment, 'started_at', $event)"
-                />
-              </label>
-              <label v-if="assignment.ended_at"
-                >{{ t("ended_at") }}
-                <input
-                  :value="localDate(assignment.ended_at)"
-                  type="datetime-local"
-                  step="1"
-                  required
-                  @change="editAssignmentTime(assignment, 'ended_at', $event)"
+                  @input="editAssignmentTime(assignment, field, $event)"
                 />
               </label>
             </fieldset>

@@ -329,3 +329,65 @@ it("clears the current temperature suggestion on backdated entry and keeps a man
   expect(fact?.temperature_at).toBeUndefined();
   expect(fact?.temperature_assignment_id).toBeUndefined();
 });
+
+it("blocks invalid interval drafts in HA time and preserves an unchanged overlap instant", async () => {
+  const ambiguous = "2026-10-25T02:30:00+01:00";
+  const ui = mount([
+    {
+      ...row,
+      started_at: "2026-03-01T00:00:00Z",
+      ended_at: "2026-12-27T00:00:00Z",
+      spunding_assignments: [
+        {
+          id: "valve-a",
+          source_id: "valve",
+          started_at: "2026-03-28T01:00:00Z",
+          ended_at: "2026-03-30T00:00:00Z",
+        },
+      ],
+      temperature_assignments: [
+        { id: "beer", source_id: "sensor.beer", started_at: ambiguous, ended_at: started },
+      ],
+    },
+  ]);
+  ui.client.value = { ...ui.client.value, config: { time_zone: "Europe/Berlin" } };
+  await ui.click(/#original/);
+  await ui.click(/^Correct session$/);
+  const fields = [...ui.root.querySelectorAll("legend")]
+    .filter((legend) => ["Valve", "sensor.beer"].includes(legend.textContent?.trim() ?? ""))
+    .flatMap((legend) => [
+      ...legend.parentElement!.querySelectorAll<HTMLInputElement>("input[type=datetime-local]"),
+    ]);
+  expect(fields).toHaveLength(4);
+  expect(fields[2]!.value).toMatch(/^2026-10-25T02:30/);
+  const change = async (input: HTMLInputElement, value: string) => {
+    input.value = value;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    await nextTick();
+  };
+  for (const [field, value] of [
+    [fields[0]!, "2026-03-29T02:30"],
+    [fields[0]!, "2026-10-25T02:30"],
+    [fields[1]!, ""],
+  ] as const) {
+    await change(field, value);
+    expect(field.value).toBe(value);
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+    expect(ui.root.querySelector('[role="alert"]')?.textContent).toMatch(/unambiguous/);
+    expect(ui.button(/^Save$/)?.disabled).toBe(true);
+    ui.button(/^Save$/)?.click();
+    expect(ui.writes()).toHaveLength(0);
+  }
+  await change(fields[0]!, "2026-03-29T03:00:00");
+  await change(fields[1]!, "2026-03-30T00:00:00");
+  expect(ui.root.querySelector('[role="alert"]')).toBeNull();
+  await ui.click(/^Save$/);
+  const candidate = ui.writes()[0]?.session;
+  expect(candidate?.temperature_assignments?.[0]?.started_at).toBe(ambiguous);
+  expect(new Date(candidate!.spunding_assignments![0]!.started_at).toISOString()).toBe(
+    "2026-03-29T01:00:00.000Z",
+  );
+  expect(new Date(candidate!.spunding_assignments![0]!.ended_at!).toISOString()).toBe(
+    "2026-03-29T22:00:00.000Z",
+  );
+});
