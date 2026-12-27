@@ -244,8 +244,10 @@ const display = computed(() => brewDisplay(i18n.value, formatting.value, props.t
               :kind="additionAppearanceKind(addition)"
               :color="addition.color"
             /><span
-              >{{ addition.number }}. {{ addition.name }} · {{ display.additionAmount(addition) }} ·
-              {{ display.additionCondition(addition) }}</span
+              >{{ addition.number }}. {{ addition.name }} · {{ display.additionAmount(addition) }}
+              <template v-if="display.additionCondition(addition)">
+                · {{ display.additionCondition(addition) }}
+              </template></span
             ></span
           >
         </li>

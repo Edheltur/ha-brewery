@@ -22,6 +22,7 @@ from custom_components.brewery.domain.calculations.water_volumes import (
 )
 from custom_components.brewery.domain.efsm.addition_timing import (
     manual_additions,
+    non_grain_phase_issues,
     recipe_action_time_plan,
     requires_manual_timing,
 )
@@ -35,10 +36,15 @@ from custom_components.brewery.domain.efsm.extract_yield import extract_potentia
 from custom_components.brewery.domain.quantities import is_mass
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from custom_components.brewery.domain.calculations.recipe_composition import (
         RecipeComposition,
     )
-    from custom_components.brewery.domain.efsm.addition_timing import RecipeAddition
+    from custom_components.brewery.domain.efsm.addition_timing import (
+        PhaseReason,
+        RecipeAddition,
+    )
     from custom_components.brewery.models.generated.bjcp import Style
     from custom_components.brewery.models.generated.process import Process
     from custom_components.brewery.models.generated.recipe import Recipe
@@ -167,13 +173,46 @@ def diagnostic_position(addition: RecipeAddition) -> DiagnosticPosition:
     }
 
 
-def _addition_issues(beer: RecipeType, process: Process) -> list[RecipeDiagnostic]:
-    result: list[RecipeDiagnostic] = []
+def _manual_issues(
+    additions: Iterable[tuple[RecipeAddition, PhaseReason | None]],
+) -> list[RecipeDiagnostic]:
+    groups: dict[PhaseReason | None, RecipeDiagnostic] = {}
+    for addition, reason in additions:
+        if addition.amount["value"] == 0:
+            continue
+        if reason not in groups:
+            group: RecipeDiagnostic = {
+                "code": "manual_operation",
+                "severity": "warning",
+                "positions": [],
+            }
+            if reason is not None:
+                group["phase_reason"] = reason
+            groups[reason] = group
+        groups[reason]["positions"].append(diagnostic_position(addition))
+    return list(groups.values())
+
+
+def _addition_issues(
+    beer: RecipeType, process: Process | None, mode: str | None
+) -> list[RecipeDiagnostic]:
+    if process is None:
+        return (
+            _manual_issues(non_grain_phase_issues(beer, mode))
+            if mode in {"boil", "heat", "mix"} and mode is not None
+            else []
+        )
     boil_time = beer["boil"]["boil_time"] if "boil" in beer else None
     plan = recipe_action_time_plan(beer, process)
-    manual = [
-        diagnostic_position(addition) for addition in manual_additions(beer, plan)
-    ]
+    reasons = {
+        (row.addition.kind, row.addition.index): row.phase_reason
+        for row in plan
+        if row.addition is not None and row.phase_reason is not None
+    }
+    result = _manual_issues(
+        (addition, reasons.get((addition.kind, addition.index)))
+        for addition in manual_additions(beer, plan)
+    )
     untimed = [
         diagnostic_position(row.addition)
         for row in plan
@@ -181,10 +220,6 @@ def _addition_issues(beer: RecipeType, process: Process) -> list[RecipeDiagnosti
         and row.addition.amount["value"] != 0
         and requires_manual_timing(row, boil_time)
     ]
-    if manual:
-        result.append(
-            {"code": "manual_operation", "severity": "warning", "positions": manual}
-        )
     if untimed:
         result.append(
             {"code": "manual_timing", "severity": "warning", "positions": untimed}
@@ -262,6 +297,8 @@ def _combine_ingredient_issues(
                         joined["dose_scaling_limited"] = True
                     case "grain_volume", "manual_operation" | "manual_timing":
                         joined["manual_addition"] = other["code"]
+                        if "phase_reason" in other:
+                            joined["phase_reason"] = other["phase_reason"]
                     case "manual_operation", "extract_potential" if not is_mass(amount):
                         joined["extract_points"] = other["extract_points"]
                     case _:
@@ -273,6 +310,7 @@ def _combine_ingredient_issues(
                     joined["code"],
                     joined.get("dose_scaling_limited"),
                     joined.get("manual_addition"),
+                    joined.get("phase_reason"),
                     tuple(joined.get("extract_points", [])),
                 )
                 if key in combined:
@@ -288,6 +326,7 @@ def recipe_diagnostics(
     composition: RecipeComposition | None = None,
     *,
     original: Recipe | None = None,
+    mode: str | None = None,
     saved_volumes: tuple[bool, bool] | None = None,
 ) -> list[RecipeDiagnostic]:
     """Describe limitations that can be determined before brewing."""
@@ -297,7 +336,7 @@ def recipe_diagnostics(
         *_combine_ingredient_issues(
             [
                 *_ingredient_issues(recipe),
-                *(_addition_issues(beer, process) if process is not None else []),
+                *_addition_issues(beer, process, mode),
                 *_extract_issues(beer),
             ],
             beer,

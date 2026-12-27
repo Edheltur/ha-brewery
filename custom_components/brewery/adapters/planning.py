@@ -287,6 +287,7 @@ def _project_process_and_diagnostics(
     diagnostics = recipe_diagnostics(
         effective,
         selected.process,
+        mode=selected.selection.get("mode"),
         original=original,
         saved_volumes=("mash_water_volume" in plan, "sparge_water_volume" in plan),
     )

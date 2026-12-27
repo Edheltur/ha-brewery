@@ -309,7 +309,12 @@ def _read_recipe_result(store: DocumentStore, recipe_id: str) -> RecipeResult | 
         }
         for dose in composition.doses
     ]
-    diagnostics = recipe_diagnostics(document.payload, selected.process, composition)
+    diagnostics = recipe_diagnostics(
+        document.payload,
+        selected.process,
+        composition,
+        mode=selected.selection.get("mode"),
+    )
     ranges = recipe_style_ranges(beerjson, match)
     if ranges:
         result["style_ranges"] = [

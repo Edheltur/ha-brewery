@@ -560,7 +560,9 @@ const manualHints = computed(() => {
     (hint) =>
       stage === "preparation" ||
       (hint.missing_operation &&
-        (!hint.phase || stage === (hint.phase === "mash" ? "mashing" : hint.phase))),
+        (hint.phase_reason === "incompatible_phase"
+          ? stage === "mixing"
+          : !hint.phase || stage === (hint.phase === "mash" ? "mashing" : hint.phase))),
   );
 });
 const disabled = computed(() => blocked.value || !props.live || !canBrew.value);
@@ -1277,20 +1279,27 @@ function toggleOperation(row: (typeof operations.value)[number]) {
       <ContextMessage
         v-for="hint in manualHints"
         :key="`${hint.position.array}:${hint.position.index}`"
-        severity="warning"
+        :severity="hint.preparation || hint.missing_operation ? 'warning' : 'info'"
       >
         <strong>{{ hint.position.name }} · {{ display.quantity(hint.position.amount) }}</strong>
         <div>
           {{
             hint.phase
               ? display.stage(hint.phase === "mash" ? "mashing" : hint.phase)
-              : i18n.t("brew.preparation.manual_unknown_phase")
+              : hint.timing.use === "add_to_fermentation" || hint.timing.use === "add_to_package"
+                ? i18n.t(`recipe.composition.${hint.timing.use}`)
+                : i18n.t("brew.preparation.manual_unknown_phase")
           }}
           <template v-if="display.authorCondition(hint.timing, hint.phase)">
             · {{ display.authorCondition(hint.timing, hint.phase) }}
           </template>
         </div>
-        <div v-if="hint.missing_operation">{{ i18n.t("brew.preparation.manual_operation") }}</div>
+        <div v-if="hint.phase_reason === 'incompatible_phase'">
+          {{ i18n.t("brew.preparation.manual_incompatible_phase") }}
+        </div>
+        <div v-else-if="hint.missing_operation">
+          {{ i18n.t("brew.preparation.manual_operation") }}
+        </div>
         <div v-if="hint.preparation">{{ i18n.t("brew.preparation.manual_grain") }}</div>
       </ContextMessage>
     </template>

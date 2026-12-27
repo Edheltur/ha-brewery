@@ -278,7 +278,7 @@ export function brewDisplay(
           ? i18n.t("brew.preparation.manual_at_boil_end")
           : i18n.t("brew.preparation.manual_before_boil_end", { time });
     } else if (time && phase) {
-      const anchor = phase === "mash" ? "from_start" : "to_end";
+      const anchor = phase === "boil" || phase === "cooling" ? "to_end" : "from_start";
       timeLabel = `${i18n.t(`brew.preparation.${anchor}`)} ${time}`;
     }
     return [
@@ -299,9 +299,23 @@ export function brewDisplay(
   function additionCondition(position: NonNullable<BrewState["additions"]>[number]) {
     const { phase, from_start_seconds: start, to_end_seconds: end, temperature } = position;
     if (position.author_condition) {
+      const condition = position.author_condition;
+      const interpreted = phase === "mixing" && condition.use === "add_to_mash";
+      const manual =
+        start === null &&
+        (!interpreted ||
+          Boolean(
+            condition.time ||
+            condition.duration ||
+            condition.pH ||
+            condition.specific_gravity ||
+            condition.continuous ||
+            condition.step !== undefined,
+          ));
       return [
-        authorCondition(position.author_condition, phase),
-        i18n.t("brew.preparation.manual_timing"),
+        authorCondition(condition, phase),
+        interpreted && i18n.t("brew.preparation.interpreted_mash"),
+        manual && i18n.t("brew.preparation.manual_timing"),
       ]
         .filter(Boolean)
         .join(" · ");
@@ -330,6 +344,7 @@ export function brewDisplay(
         { step: position.step, duration: duration(position.step_offset_seconds) },
       );
     }
+    if (phase === "mixing" || phase === "heating") return "";
     return i18n.t("process.timing.incomplete");
   }
 
@@ -343,7 +358,10 @@ export function brewDisplay(
     temperedVolume,
     hint,
     timing,
-    stage: (name: string) => requiredLabel(`process.stages.${name}.title`, name),
+    stage: (name: string) =>
+      name === "mixing" || name === "heating"
+        ? requiredLabel(`brew.preparation.${name}`, name)
+        : requiredLabel(`process.stages.${name}.title`, name),
     eventTime: (value: string) => eventTime(value) ?? "—",
     plannedTime: (value: string) =>
       Number.isFinite(Date.parse(value)) ? plannedTime.format(new Date(value)) : undefined,
