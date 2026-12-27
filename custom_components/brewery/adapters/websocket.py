@@ -17,8 +17,11 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 import probatio
+from homeassistant.auth.const import GROUP_ID_READ_ONLY
 from homeassistant.components import websocket_api
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import Context, HomeAssistant, callback
+from homeassistant.exceptions import HomeAssistantError, Unauthorized
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import (
     async_dispatcher_connect,
     async_dispatcher_send,
@@ -44,6 +47,11 @@ from ..documents.beerjson_export import (
 )
 from ..documents.beerjson_import import MissingYeastError, load_recipes
 from ..documents.brew_journal import BrewJournal, BrewNotStartedError
+from ..documents.carbonation_sessions import (
+    AssignmentConflict,
+    CarbonationSessions,
+    LivePressureRequest,
+)
 from ..documents.catalog_projection import (
     recipe_summaries,
     recipe_summary,
@@ -68,6 +76,11 @@ from ..documents.recipe_water import (
     water_addition_mg_l,
 )
 from ..documents.schema_loader import DocumentLoader, DocumentValidationError
+from ..domain.calculations.carbonation import (
+    NoNonnegativeGaugePressure,
+    equilibrium_carbonation_vols,
+    equilibrium_gauge_pressure,
+)
 from ..domain.calculations.recipe_composition import recipe_composition
 from ..domain.calculations.recipe_scaling import UnscalableIngredientError
 from ..domain.calculations.recipe_style import recipe_style_ranges, resolve_bjcp_style
@@ -75,8 +88,15 @@ from ..domain.calculations.salt_optimization import SaltOptimizationError
 from ..domain.calculations.water_diagnostics import water_diagnostics
 from ..domain.calculations.water_reachability import unreachable_ions
 from ..domain.calculations.water_volumes import UnsupportedMashError
+from ..domain.carbonation_history import RegulatorSetting, regulator_segments
 from ..domain.efsm import CommandUnavailable
-from ..domain.storage.sqlite import RevisionConflictError, StorageFormatError
+from ..domain.efsm.transfer import transferred_volume_l, transfers
+from ..domain.quantities import GaugePressure
+from ..domain.storage.sqlite import (
+    RevisionConflictError,
+    StorageFormatError,
+    StoredDocument,
+)
 from ..serialization.strict_json import dumps
 from . import hop_refinement
 from .brew_commands import run_brew_command
@@ -92,13 +112,20 @@ from .instruments import SampleFormError
 from .planning import BatchNotFoundError, active_brews, run_planning_command
 from .preparation import async_send_preparation, selected_preparation
 from .recipe_diagnostics import recipe_diagnostics, style_diagnostics
+from .spunding import (
+    LIVE_PRESSURE_REQUEST,
+    MAX_PRESSURE,
+    RECORD_PRESSURE,
+    SPUNDING,
+    pressure_bar,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
     from homeassistant.helpers.typing import VolDictType
 
-    from ..domain.storage.sqlite import DocumentStore, StoredDocument
+    from ..domain.storage.sqlite import DocumentStore
     from ..models.generated.batch import Batch, HopCorrection
     from ..models.generated.beer_glassware import BeerGlass
     from ..models.generated.bjcp import BjcpCatalog
@@ -1682,6 +1709,253 @@ async def _async_hop_package(
 _admin_delete_hop_package = websocket_api.require_admin(_async_hop_package)
 
 
+@websocket_api.async_response
+async def _async_carbonation_calculate(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    def calculate() -> dict[str, object]:
+        result: dict[str, object] = {}
+        target = msg.get("target_vols")
+        value = msg.get("temperature_c")
+
+        def recommend(celsius: float, vols: float) -> float:
+            return equilibrium_gauge_pressure(
+                {"value": celsius, "unit": "C"},
+                {"value": vols, "unit": "vols"},
+            ).to_dict()["value"]
+
+        if target is not None and value is not None:
+            try:
+                result["recommended_pressure_bar"] = recommend(value, target)
+            except NoNonnegativeGaugePressure:
+                result["recommendation_reason"] = "negative_pressure"
+            except TypeError, ValueError:
+                result["recommendation_reason"] = "outside_model"
+        elif "temperatures_c" not in msg:
+            result["recommendation_reason"] = "missing_inputs"
+        if target is not None and "temperatures_c" in msg:
+            pressures: list[float | None] = []
+            for celsius in msg["temperatures_c"]:
+                try:
+                    pressures.append(recommend(celsius, target))
+                except TypeError, ValueError:
+                    pressures.append(None)
+            result["pressure_series_bar"] = pressures
+        if value is not None and "pressure_bar" in msg:
+            with suppress(TypeError, ValueError):
+                result["equilibrium_estimate_vols"] = equilibrium_carbonation_vols(
+                    {"value": value, "unit": "C"},
+                    GaugePressure({"value": msg["pressure_bar"], "unit": "bar"}),
+                )
+        return result
+
+    connection.send_result(msg["id"], await hass.async_add_executor_job(calculate))
+
+
+@websocket_api.async_response
+async def _async_carbonation_pressure(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    device = _spunding_devices(hass).get(msg["source_id"], {})
+    kind = msg["kind"]
+    if kind not in {"setpoint", "reading"} or not (
+        entity_id := device.get(f"{kind}_entity")
+    ):
+        connection.send_error(
+            msg["id"], "invalid_carbonation", "Spunding entity unavailable"
+        )
+        return
+    token = LIVE_PRESSURE_REQUEST.set(
+        LivePressureRequest(
+            msg["batch_id"],
+            msg["session_id"],
+            msg["assignment_id"],
+            msg["expected_revision"],
+            msg["fact_id"],
+            msg.get("temperature_c"),
+            msg.get("temperature_assignment_id"),
+            msg.get("temperature_at"),
+        )
+    )
+    try:
+        pressure = pressure_bar(msg["pressure_bar"])
+        domain, service, key = (
+            ("number", "set_value", "value")
+            if kind == "setpoint"
+            else ("brewery", RECORD_PRESSURE, "pressure")
+        )
+        await hass.services.async_call(
+            domain,
+            service,
+            {"entity_id": entity_id, key: pressure},
+            blocking=True,
+            context=Context(user_id=connection.user.id),
+        )
+    except Unauthorized:
+        connection.send_error(
+            msg["id"], "unauthorized", "Spunding entity control denied"
+        )
+        return
+    except AssignmentConflict:
+        connection.send_error(
+            msg["id"], "spunding_assignment_conflict", "Spunding assignment changed"
+        )
+        return
+    except RevisionConflictError:
+        connection.send_error(msg["id"], "revision_conflict", "The batch changed")
+        return
+    except HomeAssistantError, ValueError:
+        connection.send_error(
+            msg["id"], "invalid_carbonation", "Could not publish the pressure"
+        )
+        return
+    finally:
+        LIVE_PRESSURE_REQUEST.reset(token)
+    connection.send_result(msg["id"])
+
+
+def _spunding_devices(hass: HomeAssistant) -> dict[str, dict[str, Any]]:
+    registry = er.async_get(hass)
+    devices: dict[str, dict[str, Any]] = {}
+    for entry in hass.config_entries.async_entries("brewery"):
+        for subentry in entry.get_subentries_of_type(SPUNDING):
+            source_id = subentry.subentry_id
+            device: dict[str, Any] = {"id": source_id, "name": subentry.title}
+            for platform, kind in (("number", "setpoint"), ("sensor", "reading")):
+                entity_id = registry.async_get_entity_id(
+                    platform, "brewery", f"{source_id}_{kind}"
+                )
+                if entity_id is not None:
+                    device[f"{kind}_entity"] = entity_id
+            if (maximum := subentry.data.get(MAX_PRESSURE)) is not None:
+                device["maximum_bar"] = maximum
+            devices[source_id] = device
+    return devices
+
+
+def _regulator_intervals(batch: Batch) -> dict[str, list[dict[str, object]]]:
+    now = datetime.now(UTC)
+    return {
+        session["id"]: [
+            {
+                "started_at": interval.started_at.isoformat(),
+                "ended_at": interval.ended_at.isoformat(),
+                "pressure_bar": interval.pressure_bar,
+            }
+            for interval in regulator_segments(
+                (
+                    RegulatorSetting(
+                        datetime.fromisoformat(fact["at"]),
+                        fact.get("pressure_bar"),
+                    )
+                    for fact in session.get("facts", ())
+                    if fact["kind"] in {"regulator_setting", "regulator_disconnected"}
+                ),
+                until=datetime.fromisoformat(session["ended_at"])
+                if "ended_at" in session
+                else now,
+            )
+        ]
+        for session in batch.get("carbonations", ())
+        if "started_at" in session
+    }
+
+
+def _carbonation_estimates(batch: Batch) -> dict[str, float]:
+    estimates: dict[str, float] = {}
+    for session in batch.get("carbonations", ()):
+        final = session.get("final_measurements")
+        if (
+            "ended_at" not in session
+            or not final
+            or not {"pressure_bar", "temperature_c"} <= final.keys()
+        ):
+            continue
+        with suppress(TypeError, ValueError):
+            estimates[session["id"]] = equilibrium_carbonation_vols(
+                {"value": final["temperature_c"], "unit": "C"},
+                GaugePressure({"value": final["pressure_bar"], "unit": "bar"}),
+            )
+    return estimates
+
+
+@websocket_api.async_response
+async def _async_carbonation(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    msg_id = msg["id"]
+    if (storage := _storage(hass, connection, msg_id)) is None:
+        return
+    batch_id = msg["batch_id"]
+    saving = msg["type"] == "brewery/carbonation/save"
+    if saving and any(
+        group.id == GROUP_ID_READ_ONLY for group in connection.user.groups
+    ):
+        connection.send_error(
+            msg_id, "unauthorized", "Batch changes require write access"
+        )
+        return
+
+    devices = _spunding_devices(hass)
+    sensors = {
+        state.entity_id
+        for state in hass.states.async_all("sensor")
+        if state.attributes.get("device_class") == "temperature"
+    }
+
+    def operation(store: DocumentStore) -> object:
+        history = CarbonationSessions(store, _loader())
+        if saving:
+            document = history.save(
+                batch_id,
+                msg["session_id"],
+                msg.get("session"),
+                expected_revision=msg["expected_revision"],
+                available_valves=set(devices),
+                available_sensors=sensors,
+            )
+        else:
+            stored = store.read("batch", batch_id)
+            if stored is None:
+                return None
+            document = StoredDocument(
+                _loader().batch_payload(stored.payload), stored.revision
+            )
+        for source_id, owner in history.current_owners(datetime.now(UTC)).items():
+            if source_id in devices:
+                devices[source_id]["occupied_by"] = owner
+        result: dict[str, object] = {
+            "regulator_intervals": _regulator_intervals(document.payload),
+            "final_estimates_vols": _carbonation_estimates(document.payload),
+            "batch": document.payload,
+            "revision": document.revision,
+            "devices": list(devices.values()),
+        }
+        brew = document.payload["brew"]
+        if "recipe" in brew and len(transfers(brew)) == 1:
+            if (volume := transferred_volume_l(brew)) is not None:
+                result["transferred_volume_l"] = volume
+        return result
+
+    try:
+        result = await storage.async_run(operation)
+    except AssignmentConflict:
+        connection.send_error(
+            msg_id, "spunding_assignment_conflict", "Spunding device already assigned"
+        )
+        return
+    except RevisionConflictError:
+        connection.send_error(msg_id, "revision_conflict", "The batch changed")
+        return
+    except (ValueError, KeyError) as error:
+        connection.send_error(msg_id, "invalid_carbonation", str(error))
+        return
+    if result is None:
+        connection.send_error(msg_id, "batch_not_found", "Batch not found")
+    else:
+        connection.send_result(msg_id, result)
+
+
 def _command_schemas() -> dict[str, VolDictType]:
     definitions = json.loads(_SCHEMA.read_text(encoding="utf-8"))["$defs"]
     calculation = Draft202012Validator(definitions["WaterCalculationRequest"])
@@ -1752,6 +2026,7 @@ def _command_schemas() -> dict[str, VolDictType]:
     )
 
     fields = {
+        ("$ref", "batch.json#/properties/carbonations/items"): dict,
         ("$ref", "#/$defs/HopPackageRevision"): definition_validator(
             "HopPackageRevision", "Expected a positive hop package revision"
         ),
@@ -1780,6 +2055,10 @@ def _command_schemas() -> dict[str, VolDictType]:
         ("type", "integer"): int,
         ("type", "boolean"): bool,
         ("type", "number"): probatio.Any(int, float),
+        ("$ref", "#/$defs/CarbonationTemperatureSeries"): schema_validator(
+            definitions["CarbonationTemperatureSeries"],
+            "Expected up to 256 temperatures",
+        ),
         ("$ref", "#/$defs/WaterCalculationRequest"): validate_calculation,
         ("$ref", "#/$defs/WaterTargetValues"): dict,
         ("$ref", "ions.json"): validate_diagnostic_targets,
@@ -1883,6 +2162,10 @@ async def async_register_commands(hass: HomeAssistant) -> None:
         "brewery/batches/preview_water_plan": _async_planning,
         "brewery/batches/accept_water_plan": _async_planning,
         "brewery/batches/start": _async_planning,
+        "brewery/carbonation/get": _async_carbonation,
+        "brewery/carbonation/save": _async_carbonation,
+        "brewery/carbonation/calculate": _async_carbonation_calculate,
+        "brewery/carbonation/pressure": _async_carbonation_pressure,
         "brewery/brews/get": _async_brew,
         "brewery/brews/report": _async_brew,
         "brewery/brews/calculate_hop_refinement": _async_calculate_hop_refinement,

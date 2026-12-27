@@ -46,4 +46,16 @@ The report reads HA entity states as Fermentation and its sources update them. Y
 
 HA entity control permissions apply. Enter gauge pressure in bar from 0 to 10 in increments of 0.01. Zero is a valid entry. Leave unknown initial values blank. If the pressure exceeds the declared maximum, the entity attributes show a warning and HA accepts the entry. Establish the system’s allowable pressure separately.
 
-HA restores both values independently of Recorder. Recorder can show their history when enabled for these entities. The values are manual records. Brewery does not operate the valve or associate these readings with a batch in this feature.
+HA restores both values independently of Recorder. Recorder can show their history when enabled for these entities. The values are manual records. Brewery records these values in the batch when the valve has an active carbonation assignment.
+
+<a name="carbonation"></a>
+
+## Record forced carbonation
+
+Open **Carbonation** in the overview of a completed batch. Start a session or record one that already ended. Adjust the recipe target and check the volume if you are carbonating one portion. You can use forced carbonation with a manual beer temperature and no selected equipment.
+
+Record regulator settings, disconnections, gauge readings and CO₂ additions as they happen. A disconnection ends the regulator trace until the next setting. A CO₂ addition appears as a timed event even without pressure readings. If you have an assigned spunding valve, use **Record through Home Assistant** for the current setpoint or gauge reading. Native HA changes also go into the current assignment. If the assignment changes while a command waits to be recorded, HA rejects it. Check the assignment before retrying. Corrections in the session history leave the valve’s current values alone.
+
+You can change the valve or beer-temperature sensor during the session. The temperature chart uses Recorder for each assignment interval. Manual facts remain in the batch even if a device or Recorder history is removed. Finish each session explicitly and optionally record its final pressure and beer temperature. The result is an estimate assuming equilibrium. Use the original recipe target for BeerJSON export.
+
+For a current reading, the form shows the assigned sensor’s latest available temperature and reading time. You can enter the temperature manually. For a historical reading, enter the time in HA’s time zone and add the temperature if known. When editing an interval, enter an unambiguous date and time in the HA time zone. A blank, nonexistent, or ambiguous new time blocks saving. After a revision conflict, read the saved session and reopen the form before making changes again. Older sessions without a start time are available to view and explicitly delete.

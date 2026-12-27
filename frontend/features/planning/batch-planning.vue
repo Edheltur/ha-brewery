@@ -15,6 +15,7 @@ import { isTerminalStage } from "./overview/batch-calendar";
 import { useBatchOverview, type ExportLease } from "./overview/use-batch-overview";
 import BatchOverviewActions from "./overview/batch-overview-actions.vue";
 import BatchOverview from "./overview/batch-overview.vue";
+import BatchCarbonation from "./overview/batch-carbonation.vue";
 import BatchCreationForm from "./creation/batch-creation-form.vue";
 import BatchHopPlan from "./technology/hops/batch-hop-plan.vue";
 import BatchTechnology from "./technology/batch-technology.vue";
@@ -868,6 +869,12 @@ watch(technologyEditable, (editable) => {
             </ContextMessage>
           </StartBrewForm>
         </template>
+        <BatchCarbonation
+          v-if="batchState === 'completed'"
+          :batch-id="batch.batch.id"
+          :sessions="batch.batch.carbonations"
+          :visible="tab === 'overview'"
+        />
         <BatchOverviewActions
           :batch="batch"
           :batch-state="batchState"

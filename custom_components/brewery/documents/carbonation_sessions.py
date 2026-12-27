@@ -1,0 +1,444 @@
+"""Transactional batch carbonation history."""
+
+# ruff: noqa: TID252
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Literal
+from uuid import uuid4
+
+from ..domain.carbonation_history import AssignmentInterval
+from ..domain.storage.sqlite import RevisionConflictError, StoredDocument
+from .catalog_projection import batch_summary
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterator
+
+    from ..domain.storage.sqlite import DocumentStore
+    from ..models.generated.batch import (
+        Batch,
+        CarbonationAssignment,
+        CarbonationFact,
+        CarbonationLivePressure,
+        CarbonationSession,
+    )
+    from .schema_loader import DocumentLoader
+
+type PressureKind = Literal["setpoint", "reading"]
+
+
+@dataclass(frozen=True, slots=True)
+class LivePressureRequest:
+    """Bind a card action to the reviewed batch, assignment and revision."""
+
+    batch_id: str
+    session_id: str
+    assignment_id: str
+    revision: int
+    fact_id: str
+    temperature_c: float | None = None
+    temperature_assignment_id: str | None = None
+    temperature_at: str | None = None
+
+
+class AssignmentConflict(ValueError):
+    """The device is already assigned during part of the interval."""
+
+
+def _instant(value: str) -> datetime:
+    instant = datetime.fromisoformat(value)
+    if instant.utcoffset() is None:
+        raise ValueError("An explicit time zone is required")
+    return instant
+
+
+def _interval(assignment: CarbonationAssignment) -> AssignmentInterval:
+    end = assignment.get("ended_at")
+    return AssignmentInterval(
+        assignment["source_id"],
+        _instant(assignment["started_at"]),
+        _instant(end) if end is not None else None,
+    )
+
+
+def _active_assignments(
+    session: CarbonationSession, at: datetime
+) -> Iterator[CarbonationAssignment]:
+    if "started_at" not in session or "ended_at" in session:
+        return
+    for assignment in session.get("spunding_assignments", ()):
+        if "ended_at" not in assignment and _interval(assignment).contains(at):
+            yield assignment
+
+
+def _validate_fact_values(fact: CarbonationFact) -> None:
+    values = fact.keys() & {
+        "pressure_bar",
+        "pressure_before_bar",
+        "pressure_after_bar",
+        "temperature_c",
+    }
+    match fact["kind"]:
+        case "pressure_reading":
+            valid = "pressure_bar" in values and values <= {
+                "pressure_bar",
+                "temperature_c",
+            }
+        case "spunding_setting" | "regulator_setting":
+            valid = values == {"pressure_bar"}
+        case "temperature_reading":
+            valid = values == {"temperature_c"}
+        case "regulator_disconnected":
+            valid = not values
+        case "co2_added":
+            valid = "pressure_bar" not in values
+    if not valid:
+        raise ValueError("The measurement values do not match the carbonation fact")
+
+
+class CarbonationSessions:
+    """Apply changes and device facts against one batch document store."""
+
+    def __init__(self, store: DocumentStore, loader: DocumentLoader) -> None:
+        self._store = store
+        self._loader = loader
+
+    def _batches(self) -> Iterator[tuple[Batch, int]]:
+        for document in self._store.list_documents("batch"):
+            yield self._loader.batch_payload(document.payload), document.revision
+
+    def _current_assignment(
+        self, source_id: str, at: datetime
+    ) -> tuple[Batch, int, CarbonationSession, CarbonationAssignment] | None:
+        for batch, revision in self._batches():
+            for session in batch.get("carbonations", ()):
+                for assignment in _active_assignments(session, at):
+                    if assignment["source_id"] == source_id:
+                        return batch, revision, session, assignment
+        return None
+
+    def current_owners(self, at: datetime) -> dict[str, str]:
+        """Resolve the current device occupancy and its display label."""
+        owners: dict[str, str] = {}
+        for batch, _ in self._batches():
+            for session in batch.get("carbonations", ()):
+                for assignment in _active_assignments(session, at):
+                    summary = batch_summary(batch)
+                    owners[assignment["source_id"]] = (
+                        summary.get("recipe_name") or batch["id"]
+                    )
+        return owners
+
+    def restored_pressure(
+        self, source_id: str, kind: PressureKind, at: datetime
+    ) -> CarbonationLivePressure | None:
+        """Read the confirmed live value of the current assignment only."""
+        with self._store.read_transaction():
+            current = self._current_assignment(source_id, at)
+            if current is None:
+                return None
+            assignment = current[3]
+            if kind == "setpoint":
+                return assignment.get("live_setpoint")
+            return assignment.get("live_reading")
+
+    def record_pressure(
+        self,
+        source_id: str,
+        kind: PressureKind,
+        pressure_bar: float,
+        submitted_at: datetime,
+        *,
+        request: LivePressureRequest | None = None,
+        clock: Callable[[], datetime],
+        assignment_unchanged: Callable[[], bool] | None = None,
+    ) -> datetime:
+        """Commit exact history and its recovery value before HA publishes."""
+        with self._store.transaction():
+            if assignment_unchanged is not None and not assignment_unchanged():
+                raise AssignmentConflict(
+                    "The spunding assignment changed before recording"
+                )
+            at = clock()
+            current = self._current_assignment(source_id, at)
+            if request is not None:
+                if current is None or (
+                    current[0]["id"],
+                    current[2]["id"],
+                    current[3]["id"],
+                ) != (request.batch_id, request.session_id, request.assignment_id):
+                    raise AssignmentConflict("The spunding assignment changed")
+                if current[1] != request.revision:
+                    raise RevisionConflictError(
+                        request.revision, self._store.read("batch", request.batch_id)
+                    )
+            if current is None:
+                return at
+            batch, revision, session, assignment = current
+            if _instant(assignment["started_at"]) > submitted_at:
+                raise AssignmentConflict(
+                    "The spunding assignment changed before recording"
+                )
+            timestamp = at.isoformat()
+            confirmed: CarbonationLivePressure = {
+                "pressure_bar": pressure_bar,
+                "at": timestamp,
+            }
+            if kind == "setpoint":
+                assignment["live_setpoint"] = confirmed
+            else:
+                assignment["live_reading"] = confirmed
+            fact: CarbonationFact = {
+                "id": request.fact_id if request is not None else uuid4().hex,
+                "kind": "spunding_setting"
+                if kind == "setpoint"
+                else "pressure_reading",
+                "at": timestamp,
+                "pressure_bar": pressure_bar,
+                "spunding_assignment_id": assignment["id"],
+            }
+            if (
+                request is not None
+                and kind == "reading"
+                and request.temperature_c is not None
+            ):
+                fact["temperature_c"] = request.temperature_c
+                if request.temperature_assignment_id is not None:
+                    active_sensor = next(
+                        (
+                            row
+                            for row in session.get("temperature_assignments", ())
+                            if row["id"] == request.temperature_assignment_id
+                            and "ended_at" not in row
+                            and _instant(row["started_at"]) <= at
+                        ),
+                        None,
+                    )
+                    if active_sensor is None:
+                        raise AssignmentConflict("The temperature assignment changed")
+                    fact["temperature_assignment_id"] = active_sensor["id"]
+                    if request.temperature_at is not None:
+                        if (
+                            not _instant(active_sensor["started_at"])
+                            <= _instant(request.temperature_at)
+                            <= at
+                        ):
+                            raise ValueError(
+                                "The temperature sample is outside its assignment"
+                            )
+                        fact["temperature_at"] = request.temperature_at
+            facts = session.setdefault("facts", [])
+            if any(row["id"] == fact["id"] for row in facts):
+                raise ValueError("This pressure fact already exists")
+            facts.append(fact)
+            self._replace(batch, revision)
+            return at
+
+    def save(
+        self,
+        batch_id: str,
+        session_id: str,
+        candidate: CarbonationSession | None,
+        *,
+        expected_revision: int,
+        available_valves: set[str] | None = None,
+        available_sensors: set[str] | None = None,
+    ) -> StoredDocument[Batch]:
+        """Replace one session after CAS and global reservation checks."""
+        with self._store.transaction():
+            document = self._store.read("batch", batch_id)
+            if document is None or document.revision != expected_revision:
+                raise RevisionConflictError(expected_revision, document)
+            batch = self._loader.batch_payload(document.payload)
+            if batch_summary(batch)["status"] != "completed":
+                raise ValueError("The brew day must be completed")
+            sessions = batch.setdefault("carbonations", [])
+            previous = next((row for row in sessions if row["id"] == session_id), None)
+            if candidate is None:
+                if previous is None:
+                    raise ValueError("The carbonation session does not exist")
+                sessions.remove(previous)
+            else:
+                candidate = self._loader.batch_payload(
+                    {**batch, "carbonations": [candidate]}
+                )["carbonations"][0]
+                if candidate["id"] != session_id or candidate["method"] != "forced":
+                    raise ValueError("Invalid forced carbonation session")
+                if previous is not None and (
+                    "started_at" not in previous
+                    or previous["method"] != candidate["method"]
+                ):
+                    raise ValueError("This existing session cannot be edited")
+                if (
+                    previous is not None
+                    and "ended_at" in previous
+                    and "ended_at" not in candidate
+                ):
+                    raise ValueError("A completed session must remain completed")
+                self._validate_times(candidate)
+                self._validate_sources(
+                    previous, candidate, available_valves, available_sensors
+                )
+                self._check_availability(batch_id, session_id, candidate)
+                self._preserve_live_values(previous, candidate)
+                if previous is None:
+                    sessions.append(candidate)
+                else:
+                    sessions[sessions.index(previous)] = candidate
+            return self._replace(batch, expected_revision)
+
+    def _replace(self, batch: Batch, revision: int) -> StoredDocument[Batch]:
+        updated = self._loader.batch_payload(batch)
+        return StoredDocument(
+            updated,
+            self._store.replace(
+                "batch",
+                updated["id"],
+                updated,
+                expected_revision=revision,
+                summary=batch_summary(updated),
+            ),
+        )
+
+    @staticmethod
+    def _validate_times(session: CarbonationSession) -> None:
+        start = _instant(session["started_at"])
+        finish = _instant(session["ended_at"]) if "ended_at" in session else None
+        now = datetime.now(UTC)
+        if start > now or (finish is not None and not start <= finish <= now):
+            raise ValueError("Invalid actual session dates")
+        for assignments in (
+            session.get("spunding_assignments", ()),
+            session.get("temperature_assignments", ()),
+        ):
+            previous_end: datetime | None = start
+            used_ids: set[str] = set()
+            for assignment in assignments:
+                begin = _instant(assignment["started_at"])
+                until = (
+                    _instant(assignment["ended_at"])
+                    if "ended_at" in assignment
+                    else None
+                )
+                if (
+                    assignment["id"] in used_ids
+                    or previous_end is None
+                    or begin < previous_end
+                    or begin > now
+                    or (until is not None and not begin <= until <= now)
+                    or (finish is not None and (until is None or until > finish))
+                ):
+                    raise ValueError("Invalid assignment timeline")
+                used_ids.add(assignment["id"])
+                previous_end = until
+        spunding = {
+            row["id"]: _interval(row) for row in session.get("spunding_assignments", ())
+        }
+        temperatures = {
+            row["id"]: AssignmentInterval(
+                row["source_id"],
+                _instant(row["started_at"]),
+                _instant(row["ended_at"]) if "ended_at" in row else None,
+            )
+            for row in session.get("temperature_assignments", ())
+        }
+        used_facts: set[str] = set()
+        for fact in session.get("facts", ()):
+            timestamp = _instant(fact["at"])
+            if (
+                fact["id"] in used_facts
+                or not start <= timestamp <= now
+                or (finish is not None and timestamp > finish)
+            ):
+                raise ValueError("Invalid fact timeline")
+            used_facts.add(fact["id"])
+            if "spunding_assignment_id" in fact:
+                interval = spunding.get(fact["spunding_assignment_id"])
+                if interval is None or not interval.contains(timestamp):
+                    raise ValueError("The pressure fact is outside its assignment")
+            if "temperature_at" in fact and (
+                "temperature_assignment_id" not in fact or "temperature_c" not in fact
+            ):
+                raise ValueError("The temperature sample needs a source and value")
+            if "temperature_assignment_id" in fact:
+                interval = temperatures.get(fact["temperature_assignment_id"])
+                sample_at = (
+                    _instant(fact["temperature_at"])
+                    if "temperature_at" in fact
+                    else timestamp
+                )
+                if (
+                    interval is None
+                    or sample_at > timestamp
+                    or not interval.contains(sample_at)
+                    or not interval.contains(timestamp)
+                ):
+                    raise ValueError("The temperature fact is outside its assignment")
+            _validate_fact_values(fact)
+
+    @staticmethod
+    def _validate_sources(
+        previous: CarbonationSession | None,
+        candidate: CarbonationSession,
+        valves: set[str] | None,
+        sensors: set[str] | None,
+    ) -> None:
+        original: CarbonationSession = previous or {"id": "", "method": "forced"}
+        pairs = (
+            (
+                original.get("spunding_assignments", ()),
+                candidate.get("spunding_assignments", ()),
+                valves,
+            ),
+            (
+                original.get("temperature_assignments", ()),
+                candidate.get("temperature_assignments", ()),
+                sensors,
+            ),
+        )
+        for before, after, available in pairs:
+            if available is None:
+                continue
+            existing = {(row["id"], row["source_id"]) for row in before}
+            if any(
+                (row["id"], row["source_id"]) not in existing
+                and row["source_id"] not in available
+                for row in after
+            ):
+                raise ValueError("The chosen source is unavailable")
+
+    def _check_availability(
+        self, batch_id: str, session_id: str, candidate: CarbonationSession
+    ) -> None:
+        proposed = [_interval(row) for row in candidate.get("spunding_assignments", ())]
+        if not proposed:
+            return
+        for batch, _ in self._batches():
+            for session in batch.get("carbonations", ()):
+                if "started_at" not in session or (
+                    batch["id"] == batch_id and session["id"] == session_id
+                ):
+                    continue
+                for assignment in session.get("spunding_assignments", ()):
+                    if any(span.overlaps(_interval(assignment)) for span in proposed):
+                        raise AssignmentConflict(
+                            "The spunding device is already assigned"
+                        )
+
+    @staticmethod
+    def _preserve_live_values(
+        previous: CarbonationSession | None, candidate: CarbonationSession
+    ) -> None:
+        old = {
+            (row["id"], row["source_id"]): row
+            for row in (previous.get("spunding_assignments", ()) if previous else ())
+        }
+        for row in candidate.get("spunding_assignments", ()):
+            row.pop("live_setpoint", None)
+            row.pop("live_reading", None)
+            confirmed = old.get((row["id"], row["source_id"]))
+            if confirmed is None or "ended_at" in confirmed or "ended_at" in row:
+                continue
+            if "live_setpoint" in confirmed:
+                row["live_setpoint"] = confirmed["live_setpoint"]
+            if "live_reading" in confirmed:
+                row["live_reading"] = confirmed["live_reading"]

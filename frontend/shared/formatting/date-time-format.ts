@@ -63,3 +63,18 @@ export function relativeSeconds(origin: string, occurredAt: string) {
   const milliseconds = Date.parse(occurredAt) - Date.parse(origin);
   return (milliseconds * 1000 + submillisecond(occurredAt) - submillisecond(origin)) / 1e6;
 }
+
+/** ISO wall time in the selected Home Assistant zone, without a UTC offset. */
+export function zonedWallTime(timestamp: string, timeZone: string): string {
+  const format = new Intl.DateTimeFormat("sv-SE", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  });
+  return format.format(new Date(timestamp)).replace(" ", "T");
+}

@@ -1,7 +1,10 @@
-from asyncio import Event, create_task, wait_for
+import json
+from asyncio import Event, create_task, gather, get_running_loop, wait_for
+from copy import deepcopy
 from datetime import timedelta
 from functools import partial
 from pathlib import Path
+from threading import Event as ThreadEvent
 from unittest.mock import AsyncMock, patch
 
 from homeassistant import auth, loader
@@ -9,6 +12,7 @@ from homeassistant.auth.const import GROUP_ID_READ_ONLY
 from homeassistant.bootstrap import async_load_base_functionality
 from homeassistant.components.recorder import get_instance
 from homeassistant.components.recorder.history import get_significant_states
+from homeassistant.components.recorder.tasks import SynchronizeTask
 from homeassistant.config_entries import SOURCE_USER, ConfigEntries
 from homeassistant.const import (
     CONF_UNIT_OF_MEASUREMENT,
@@ -16,7 +20,7 @@ from homeassistant.const import (
     EVENT_STATE_CHANGED,
     UnitOfPressure,
 )
-from homeassistant.core import Context, HomeAssistant
+from homeassistant.core import Context, HomeAssistant, callback
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import (
     HomeAssistantError,
@@ -33,6 +37,12 @@ from homeassistant.util.unit_conversion import PressureConverter
 from ws_support import WebSocketTestCase, receive
 
 from custom_components.brewery import DOMAIN
+from custom_components.brewery.documents.carbonation_sessions import (
+    AssignmentConflict,
+    CarbonationSessions,
+)
+from custom_components.brewery.documents.catalog_projection import batch_summary
+from custom_components.brewery.documents.schema_loader import DocumentLoader
 from custom_components.brewery.number import SpundingSetpoint
 from custom_components.brewery.sensor import SpundingReading
 
@@ -298,13 +308,16 @@ class SpundingTest(WebSocketTestCase):
         _, sensor = self.entities(valve)
         start = dt_util.utcnow()
         times = [start, start + timedelta(seconds=1)]
-        with patch("custom_components.brewery.sensor.dt_util") as clock:
+        with patch("custom_components.brewery.adapters.spunding.dt_util") as clock:
             clock.utcnow.side_effect = times
             await self.record(sensor, 1.25)
             await self.record(sensor, 1.25)
         await self.hass.async_block_till_done()
         recorder = get_instance(self.hass)
-        await recorder.async_block_till_done()
+        # Queue a barrier even if the worker has just dequeued the last state.
+        committed = get_running_loop().create_future()
+        recorder.queue_task(SynchronizeTask(committed))
+        await wait_for(committed, 5)
         read_history = partial(
             get_significant_states,
             self.hass,
@@ -354,6 +367,7 @@ class SpundingTest(WebSocketTestCase):
         second = Context(user_id=owner.id)
         published = []
 
+        @callback
         def observe(event):
             if event.data["entity_id"] == sensor:
                 state = event.data["new_state"]
@@ -398,3 +412,570 @@ class SpundingTest(WebSocketTestCase):
         await self.hass.async_block_till_done()
         self.assertEqual(writer.await_count, 2)
         self.assertEqual(published, [(2, first.id), (3, second.id)])
+
+    async def _complete_for_carbonation(self, batch_id, *, legacy_sessions=None):
+        def make_completed(store):
+            with store.transaction():
+                current = store.read("batch", batch_id)
+                batch = current.payload
+                batch["brew"]["process"]["initial_stage"] = "completed"
+                if legacy_sessions is not None:
+                    batch["carbonations"] = legacy_sessions
+                return store.replace(
+                    "batch",
+                    batch_id,
+                    batch,
+                    summary=batch_summary(batch),
+                    expected_revision=current.revision,
+                )
+
+        return await self.entry.runtime_data.async_run(make_completed)
+
+    async def test_native_pressure_orders_with_finish_swap_and_deletion(self):
+        first = await self._start_brew_for_ws()
+        second = await self._start_brew_for_ws()
+        batch_a, batch_b = first["batch"]["id"], second["batch"]["id"]
+        for batch in (batch_a, batch_b):
+            await self._complete_for_carbonation(batch)
+
+        async def read(batch):
+            result = await self._command("get", namespace="carbonation", batch_id=batch)
+            self.assertTrue(result["success"], result)
+            return result["result"]
+
+        async def save(batch, session_id, candidate=None):
+            data = await read(batch)
+            payload = {} if candidate is None else {"session": candidate}
+            result = await self._command(
+                "save",
+                namespace="carbonation",
+                batch_id=batch,
+                session_id=session_id,
+                expected_revision=data["revision"],
+                **payload,
+            )
+            self.assertTrue(result["success"], result)
+            return result["result"]
+
+        def assigned(source, name, started_at):
+            return {
+                "id": name,
+                "method": "forced",
+                "started_at": started_at,
+                "spunding_assignments": [
+                    {
+                        "id": name + "-valve",
+                        "source_id": source,
+                        "started_at": started_at,
+                    }
+                ],
+            }
+
+        original_record = CarbonationSessions.record_pressure
+        for change in ("finish", "swap", "delete", "backdated", "free_to_equal"):
+            with self.subTest(change=change):
+                valve = await self.add_valve(
+                    name=change, initial_setpoint=1, initial_reading=1.5
+                )
+                number, sensor = self.entities(valve)
+                first_id, second_id = change + "-a", change + "-b"
+                active = assigned(
+                    valve.subentry_id, first_id, dt_util.utcnow().isoformat()
+                )
+                if change != "free_to_equal":
+                    await save(batch_a, first_id, active)
+                barrier = ThreadEvent()
+                entered = {kind: Event() for kind in ("setpoint", "reading")}
+                loop = get_running_loop()
+
+                def blocked(
+                    store,
+                    source,
+                    kind,
+                    value,
+                    submitted_at,
+                    *,
+                    _loop=loop,
+                    _entered=entered,
+                    _barrier=barrier,
+                    **kwargs,
+                ):
+                    _loop.call_soon_threadsafe(_entered[kind].set)
+                    if not _barrier.wait(10):
+                        raise RuntimeError("Timed out waiting for assignment change")
+                    return original_record(
+                        store, source, kind, value, submitted_at, **kwargs
+                    )
+
+                submitted = dt_util.utcnow()
+                with patch.object(CarbonationSessions, "record_pressure", blocked):
+                    pending = [
+                        create_task(self.set_pressure(number, 2)),
+                        create_task(self.record(sensor, 2.5)),
+                    ]
+                    try:
+                        with patch.object(dt_util, "utcnow", return_value=submitted):
+                            await wait_for(
+                                gather(*(event.wait() for event in entered.values())), 5
+                            )
+                        cutoff = dt_util.utcnow().isoformat()
+                        if change in {"delete", "backdated"}:
+                            await save(batch_a, first_id)
+                        elif change != "free_to_equal":
+                            closed = deepcopy(active)
+                            closed["ended_at"] = cutoff
+                            closed["spunding_assignments"][0]["ended_at"] = cutoff
+                            await save(batch_a, first_id, closed)
+                        if change != "finish":
+                            if change == "backdated":
+                                cutoff = (submitted - timedelta(seconds=1)).isoformat()
+                            elif change in {"delete", "free_to_equal"}:
+                                cutoff = submitted.isoformat()
+                            await save(
+                                batch_b,
+                                second_id,
+                                assigned(valve.subentry_id, second_id, cutoff),
+                            )
+                        self.assertEqual(float(self.hass.states.get(number).state), 1)
+                        self.assertEqual(float(self.hass.states.get(sensor).state), 1.5)
+                    finally:
+                        barrier.set()
+                        outcomes = await gather(*pending, return_exceptions=True)
+
+                a = (await read(batch_a))["batch"].get("carbonations", [])
+                b = (await read(batch_b))["batch"].get("carbonations", [])
+                self.assertTrue(all(not row.get("facts") for row in [*a, *b]))
+                self.assertTrue(
+                    all(
+                        isinstance(result, ServiceValidationError)
+                        for result in outcomes
+                    ),
+                    outcomes,
+                )
+                self.assertEqual(float(self.hass.states.get(number).state), 1)
+                self.assertEqual(float(self.hass.states.get(sensor).state), 1.5)
+                await self.rename_valve(valve)
+                self.assertEqual(float(self.hass.states.get(number).state), 1)
+                self.assertEqual(float(self.hass.states.get(sensor).state), 1.5)
+
+                if change == "finish":
+                    await self.set_pressure(number, 2)
+                    await self.record(sensor, 2.5)
+                    a = (await read(batch_a))["batch"]["carbonations"]
+                    self.assertTrue(all(not row.get("facts") for row in a))
+                    await self.rename_valve(valve)
+                    self.assertEqual(float(self.hass.states.get(number).state), 2)
+                    self.assertEqual(float(self.hass.states.get(sensor).state), 2.5)
+
+    async def test_reservations_are_atomic_across_batches(self):
+        first = await self._start_brew_for_ws()
+        second = await self._start_brew_for_ws()
+        ids = [first["batch"]["id"], second["batch"]["id"]]
+        valve = await self.add_valve(name="Concurrent")
+        revisions = [await self._complete_for_carbonation(batch_id) for batch_id in ids]
+        storage = self.entry.runtime_data
+        boundary = dt_util.parse_datetime("2026-12-26T07:00:00Z")
+        self.assertIsNotNone(boundary)
+        active = {
+            "id": "session",
+            "method": "forced",
+            "started_at": boundary.isoformat(),
+            "spunding_assignments": [
+                {
+                    "id": "assignment",
+                    "source_id": valve.subentry_id,
+                    "started_at": boundary.isoformat(),
+                }
+            ],
+        }
+
+        async def save(index, candidate):
+            return await storage.async_run(
+                lambda store: CarbonationSessions(store, DocumentLoader()).save(
+                    ids[index],
+                    candidate["id"],
+                    candidate,
+                    expected_revision=revisions[index],
+                )
+            )
+
+        outcomes = await gather(
+            *(save(index, deepcopy(active)) for index in range(2)),
+            return_exceptions=True,
+        )
+        self.assertEqual(
+            sum(isinstance(result, AssignmentConflict) for result in outcomes), 1
+        )
+        loser = next(
+            index
+            for index, result in enumerate(outcomes)
+            if isinstance(result, AssignmentConflict)
+        )
+        winner = 1 - loser
+        self.assertEqual(outcomes[winner].revision, revisions[winner] + 1)
+
+        async def read(index):
+            return await storage.async_run(
+                lambda store: store.read("batch", ids[index])
+            )
+
+        unchanged = await read(loser)
+        self.assertEqual(unchanged.revision, revisions[loser])
+        self.assertFalse(unchanged.payload.get("carbonations"))
+        historical = deepcopy(active)
+        earlier = (boundary - timedelta(hours=2)).isoformat()
+        historical["started_at"] = earlier
+        historical["ended_at"] = "2026-12-26T12:00:00+05:00"
+        historical["spunding_assignments"][0].update(
+            started_at=earlier, ended_at=historical["ended_at"]
+        )
+        saved = await save(loser, historical)
+        revisions[loser] = saved.revision
+        revisions[winner] = outcomes[winner].revision
+        overlapping = deepcopy(active)
+        earlier_start = "2026-12-26T06:59:59Z"
+        overlapping["started_at"] = earlier_start
+        overlapping["spunding_assignments"][0]["started_at"] = earlier_start
+        with self.assertRaises(AssignmentConflict):
+            await save(winner, overlapping)
+        self.assertEqual(await read(winner), outcomes[winner])
+        historical["ended_at"] = "2026-12-26T12:00:01+05:00"
+        historical["spunding_assignments"][0]["ended_at"] = historical["ended_at"]
+        with self.assertRaises(AssignmentConflict):
+            await save(loser, historical)
+        self.assertEqual((await read(loser)).payload, saved.payload)
+
+    async def test_legacy_sessions_are_readable_but_can_only_be_deleted(self):
+        started = await self._start_brew_for_ws()
+        batch_id = started["batch"]["id"]
+        valve = await self.add_valve(name="Legacy valve", initial_setpoint=1.5)
+        number, _ = self.entities(valve)
+        legacy = [
+            {"id": "legacy-a", "method": "forced"},
+            {
+                "id": "legacy-b",
+                "method": "forced",
+                "ended_at": "2026-12-26T12:00:00+05:00",
+            },
+        ]
+        revision = await self._complete_for_carbonation(
+            batch_id, legacy_sessions=legacy
+        )
+
+        async def command(name, **values):
+            return await self._command(
+                name, namespace="carbonation", batch_id=batch_id, **values
+            )
+
+        before = (await command("get"))["result"]
+        self.assertEqual(before["batch"]["carbonations"], legacy)
+        self.assertNotIn("occupied_by", before["devices"][0])
+        begins = dt_util.utcnow().isoformat()
+        active = {
+            "id": "live",
+            "method": "forced",
+            "started_at": begins,
+            "spunding_assignments": [
+                {
+                    "id": "live assignment",
+                    "source_id": valve.subentry_id,
+                    "started_at": begins,
+                }
+            ],
+        }
+        live = (
+            await command(
+                "save", session_id="live", session=active, expected_revision=revision
+            )
+        )["result"]
+        await self.set_pressure(number, 2)
+        live = (await command("get"))["result"]
+        active = live["batch"]["carbonations"][-1]
+        self.assertEqual(active["facts"][0]["pressure_bar"], 2)
+        live_revision = live["revision"]
+        for row in legacy:
+            altered = {**row, "started_at": "2026-12-26T06:00:00Z"}
+            for candidate in (row, altered):
+                rejected = await command(
+                    "save",
+                    session_id=row["id"],
+                    session=candidate,
+                    expected_revision=live_revision,
+                )
+                self.assertEqual(rejected["error"]["code"], "invalid_carbonation")
+        stale = await command("save", session_id="legacy-a", expected_revision=revision)
+        self.assertEqual(stale["error"]["code"], "revision_conflict")
+        self.assertEqual((await command("get"))["result"], live)
+
+        previous_state = self.hass.states.get(number)
+        for index, row in enumerate(legacy):
+            removed = (
+                await command(
+                    "save", session_id=row["id"], expected_revision=live_revision
+                )
+            )["result"]
+            self.assertEqual(removed["revision"], live_revision + 1)
+            self.assertEqual(
+                removed["batch"]["carbonations"], [*legacy[index + 1 :], active]
+            )
+            self.assertEqual(removed["devices"], live["devices"])
+            self.assertIs(self.hass.states.get(number), previous_state)
+            live_revision = removed["revision"]
+
+    async def test_forced_without_equipment_keeps_a_disconnected_regulator_gap(self):
+        started = await self._start_brew_for_ws()
+        batch_id = started["batch"]["id"]
+        revision = await self._complete_for_carbonation(batch_id)
+        monday = dt_util.utcnow() - timedelta(days=4)
+        tuesday = monday + timedelta(days=1)
+        wednesday = tuesday + timedelta(days=1)
+        thursday = wednesday + timedelta(days=1)
+        friday = thursday + timedelta(minutes=5)
+        dates = [
+            value.isoformat()
+            for value in (monday, tuesday, wednesday, thursday, friday)
+        ]
+        session = {
+            "id": "forced",
+            "method": "forced",
+            "target_vols": 2.4,
+            "started_at": dates[0],
+            "ended_at": dates[-1],
+            "facts": [
+                {
+                    "id": "temp",
+                    "at": dates[0],
+                    "kind": "temperature_reading",
+                    "temperature_c": 4,
+                },
+                {
+                    "id": "draw",
+                    "at": dates[0],
+                    "kind": "regulator_setting",
+                    "pressure_bar": 1.2,
+                },
+                {"id": "off", "at": dates[1], "kind": "regulator_disconnected"},
+                {
+                    "id": "gas",
+                    "at": dates[2],
+                    "kind": "co2_added",
+                    "pressure_after_bar": 0.9,
+                },
+                {
+                    "id": "on",
+                    "at": dates[3],
+                    "kind": "regulator_setting",
+                    "pressure_bar": 0,
+                },
+            ],
+            "final_measurements": {"pressure_bar": 0.8, "temperature_c": 4},
+        }
+        command = {
+            "namespace": "carbonation",
+            "batch_id": batch_id,
+            "session_id": "forced",
+        }
+        result = await self._command(
+            "save", **command, session=session, expected_revision=revision
+        )
+        self.assertTrue(result["success"], result)
+        self.assertEqual(result["result"]["devices"], [])
+        self.assertEqual(result["result"]["batch"]["carbonations"], [session])
+        expected = [
+            {"started_at": dates[0], "ended_at": dates[1], "pressure_bar": 1.2},
+            {"started_at": dates[3], "ended_at": dates[-1], "pressure_bar": 0},
+        ]
+        self.assertEqual(result["result"]["regulator_intervals"]["forced"], expected)
+        corrected = deepcopy(session)
+        corrected["facts"][2]["at"] = dates[2]
+        changed = await self._command(
+            "save",
+            **command,
+            session=corrected,
+            expected_revision=result["result"]["revision"],
+        )
+        expected[0]["ended_at"] = dates[2]
+        self.assertEqual(changed["result"]["regulator_intervals"]["forced"], expected)
+        self.assertEqual(
+            changed["result"]["batch"]["carbonations"][0]["facts"][3],
+            session["facts"][3],
+        )
+
+        calculation = await self._command(
+            "calculate",
+            namespace="carbonation",
+            temperature_c=4,
+            target_vols=2.4,
+            pressure_bar=0.8,
+        )
+        self.assertTrue(calculation["success"], calculation)
+        self.assertGreater(calculation["result"]["recommended_pressure_bar"], 0)
+        self.assertGreater(calculation["result"]["equilibrium_estimate_vols"], 1.5)
+        series = await self._command(
+            "calculate",
+            namespace="carbonation",
+            target_vols=2.4,
+            temperatures_c=[4, -1],
+        )
+        self.assertEqual(
+            series["result"]["pressure_series_bar"],
+            [calculation["result"]["recommended_pressure_bar"], None],
+        )
+        self.assertEqual(
+            changed["result"]["final_estimates_vols"]["forced"],
+            calculation["result"]["equilibrium_estimate_vols"],
+        )
+
+    async def test_recovers_committed_pressure_only_for_current_assignment(self):
+        self.original["carbonation"] = 2.4
+        started = await self._start_brew_for_ws()
+        valve = await self.add_valve(name="Recovery", initial_setpoint=1)
+        setpoint, _ = self.entities(valve)
+        batch_id = started["batch"]["id"]
+        began = dt_util.utcnow() - timedelta(minutes=10)
+        session = {
+            "id": "forced",
+            "method": "forced",
+            "target_vols": 2.1,
+            "started_at": began.isoformat(),
+            "spunding_assignments": [
+                {
+                    "id": "assignment",
+                    "source_id": valve.subentry_id,
+                    "started_at": began.isoformat(),
+                }
+            ],
+        }
+
+        async def change(candidate, revision):
+            return await self.entry.runtime_data.async_run(
+                lambda store: CarbonationSessions(store, DocumentLoader()).save(
+                    batch_id, session["id"], candidate, expected_revision=revision
+                )
+            )
+
+        revision = await self._complete_for_carbonation(batch_id)
+        result = await self._command(
+            "save",
+            namespace="carbonation",
+            batch_id=batch_id,
+            session_id=session["id"],
+            expected_revision=revision,
+            session=session,
+        )
+        self.assertTrue(result["success"], result)
+        request = {
+            "batch_id": batch_id,
+            "session_id": session["id"],
+            "assignment_id": "assignment",
+            "source_id": valve.subentry_id,
+            "expected_revision": result["result"]["revision"],
+            "fact_id": "card-action",
+            "kind": "setpoint",
+            "pressure_bar": 1.5,
+        }
+        self.client.user = await self.hass.auth.async_create_user("Owner")
+        published = await self._command("pressure", namespace="carbonation", **request)
+        self.assertTrue(published["success"], published)
+        self.assertEqual(float(self.hass.states.get(setpoint).state), 1.5)
+        stale = await self._command("pressure", namespace="carbonation", **request)
+        self.assertFalse(stale["success"], stale)
+        self.assertEqual(stale["error"]["code"], "revision_conflict")
+        readback = await self._command(
+            "get", namespace="carbonation", batch_id=batch_id
+        )
+        self.assertEqual(
+            [
+                row["id"]
+                for row in readback["result"]["batch"]["carbonations"][0]["facts"]
+            ],
+            ["card-action"],
+        )
+
+        restore_path = Path(self.hass.config.path(".storage", "core.restore_state"))
+        await RestoreStateData.async_save_persistent_states(self.hass)
+        before_crash = await self.hass.async_add_executor_job(restore_path.read_bytes)
+
+        with (
+            patch.object(
+                SpundingSetpoint,
+                "async_write_ha_state",
+                side_effect=HomeAssistantError("publication failed"),
+            ),
+            self.assertRaisesRegex(HomeAssistantError, "publication failed"),
+        ):
+            await self.set_pressure(setpoint, 2)
+        self.assertEqual(float(self.hass.states.get(setpoint).state), 1.5)
+
+        async def restart(native_cache=None):
+            entry_id = self.entry.entry_id
+            directory = Path(self.hass.config.config_dir)
+            if native_cache is None:
+                await RestoreStateData.async_save_persistent_states(self.hass)
+            await self.hass.config_entries.async_unload(entry_id)
+            await self.hass.async_stop(force=True)
+            if native_cache is not None:
+                # Restore the cache from before the failed publication. A normal
+                # unload may persist the newer in-memory value despite the failure.
+                await self.hass.async_add_executor_job(
+                    restore_path.write_bytes, native_cache
+                )
+            await self.start_core(directory)
+            self.entry = self.hass.config_entries.async_get_known_entry(entry_id)
+            await self.hass.async_block_till_done()
+
+        async def read():
+            return await self.entry.runtime_data.async_run(
+                lambda store: store.read("batch", batch_id)
+            )
+
+        committed = await read()
+        adjusted = deepcopy(committed.payload["carbonations"][0])
+        adjusted["facts"][-1]["pressure_bar"] = 4
+        await change(adjusted, committed.revision)
+        committed = await read()
+        self.assertEqual(len(committed.payload["carbonations"][0]["facts"]), 2)
+        native_cache_values = []
+        get_native_cache = SpundingSetpoint.async_get_last_number_data
+
+        async def observe_native_cache(entity):
+            cached = await get_native_cache(entity)
+            native_cache_values.append(
+                cached.native_value if cached is not None else None
+            )
+            return cached
+
+        with (
+            patch.object(
+                SpundingSetpoint, "async_set_native_value", AsyncMock()
+            ) as setter,
+            patch.object(
+                SpundingSetpoint, "async_get_last_number_data", observe_native_cache
+            ),
+        ):
+            await restart(before_crash)
+            setter.assert_not_awaited()
+        self.assertEqual(native_cache_values, [1.5])
+        self.assertEqual(float(self.hass.states.get(setpoint).state), 2)
+        self.assertEqual(await read(), committed)
+        self.client = self._connect(admin=True)
+        export = await self._batch_command("export", batch_id=batch_id)
+        self.assertTrue(export["success"], export)
+        [recipe] = json.loads(export["result"]["document"])["beerjson"]["recipes"]
+        self.assertEqual(recipe["carbonation"], 2.4)
+        self.assertNotIn("carbonations", recipe)
+
+        closed = deepcopy(committed.payload["carbonations"][0])
+        ended = dt_util.utcnow().isoformat()
+        closed["ended_at"] = ended
+        closed["spunding_assignments"][0]["ended_at"] = ended
+        saved = await change(closed, committed.revision)
+        await self.set_pressure(setpoint, 3)
+        closed["spunding_assignments"][0]["started_at"] = (
+            began + timedelta(seconds=1)
+        ).isoformat()
+        closed["facts"][0]["pressure_bar"] = 4
+        corrected = await change(closed, saved.revision)
+        await restart()
+        self.assertEqual(float(self.hass.states.get(setpoint).state), 3)
+        self.assertEqual((await read()).revision, corrected.revision)

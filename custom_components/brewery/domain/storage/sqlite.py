@@ -2,7 +2,7 @@
 
 import sqlite3
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import closing, contextmanager
+from contextlib import AbstractContextManager, ExitStack, closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -13,6 +13,9 @@ type _Migration = Callable[[sqlite3.Connection], None]
 type SummaryChanges = Mapping[tuple[str, str], tuple[str | None, str | None]]
 type PrepareSummaryCommit = Callable[
     [DocumentStore, SummaryChanges], Callable[[], None] | None
+]
+type ObserveBatchCommit = Callable[
+    [Mapping[str, tuple[str | None, str | None]]], AbstractContextManager[None]
 ]
 type DocumentValidator = Callable[[str, str], None]
 
@@ -49,8 +52,11 @@ class DocumentStore:
         self,
         connection: sqlite3.Connection,
         prepare_summary_commit: PrepareSummaryCommit | None = None,
+        observe_batch_commit: ObserveBatchCommit | None = None,
     ) -> None:
         self._connection = connection
+        self._observe_batch_commit = observe_batch_commit
+        self._batch_changes: dict[str, tuple[str | None, str | None]] = {}
         self._prepare_summary_commit = prepare_summary_commit
         self._summary_changes: dict[tuple[str, str], tuple[str | None, str | None]] = {}
         self._read_revisions: dict[tuple[str, str], int] | None = None
@@ -59,17 +65,37 @@ class DocumentStore:
     def transaction(self) -> Iterator[None]:
         """Run one command, including its reads, within a write transaction."""
         publish = None
-        with _write_transaction(self._connection):
+        with ExitStack() as commit_observers, _write_transaction(self._connection):
             self._read_revisions = {}
             try:
                 yield
                 if self._summary_changes and self._prepare_summary_commit is not None:
                     publish = self._prepare_summary_commit(self, self._summary_changes)
+                if self._batch_changes and self._observe_batch_commit is not None:
+                    commit_observers.enter_context(
+                        self._observe_batch_commit(self._batch_changes)
+                    )
             finally:
                 self._read_revisions = None
                 self._summary_changes.clear()
+                self._batch_changes.clear()
         if publish is not None:
             publish()
+
+    def _record_batch(
+        self, document_type: str, document_id: str, payload: str | None
+    ) -> None:
+        if document_type != "batch" or self._observe_batch_commit is None:
+            return
+        if document_id in self._batch_changes:
+            previous = self._batch_changes[document_id][0]
+        else:
+            row = self._connection.execute(
+                "SELECT payload FROM documents WHERE document_type = ? AND document_id = ?",
+                (document_type, document_id),
+            ).fetchone()
+            previous = row[0] if row is not None else None
+        self._batch_changes[document_id] = previous, payload
 
     def _record_summary(
         self, document_type: str, document_id: str, summary: str | None
@@ -158,6 +184,7 @@ class DocumentStore:
     ) -> None:
         encoded_summary = strict_json.dumps(dict(summary))
         self._record_summary(document_type, document_id, encoded_summary)
+        self._record_batch(document_type, document_id, encoded)
         self._connection.execute(
             """
             UPDATE documents SET payload = ?, summary = ?, revision = ?
@@ -180,6 +207,7 @@ class DocumentStore:
             document_type, document_id, expected_revision
         )
         self._record_summary(document_type, document_id, None)
+        self._record_batch(document_type, document_id, None)
         self._connection.execute(
             "DELETE FROM documents WHERE document_type = ? AND document_id = ?",
             (document_type, document_id),
@@ -195,8 +223,10 @@ class DocumentStore:
         summary: Mapping[str, object],
     ) -> None:
         """Insert a new document at revision 1."""
+        encoded = strict_json.dumps(dict(payload))
         encoded_summary = strict_json.dumps(dict(summary))
         self._record_summary(document_type, document_id, encoded_summary)
+        self._record_batch(document_type, document_id, encoded)
         self._connection.execute(
             """
             INSERT INTO documents (document_type, document_id, payload, summary, revision)
@@ -205,7 +235,7 @@ class DocumentStore:
             (
                 document_type,
                 document_id,
-                strict_json.dumps(dict(payload)),
+                encoded,
                 encoded_summary,
             ),
         )
@@ -293,11 +323,12 @@ def open_document_store(
     *,
     validate_document: DocumentValidator | None = None,
     prepare_summary_commit: PrepareSummaryCommit | None = None,
+    observe_batch_commit: ObserveBatchCommit | None = None,
 ) -> Iterator[DocumentStore]:
     """Open or migrate a document store before allowing access to it."""
     with closing(sqlite3.connect(path, autocommit=True)) as connection:
         _migrate(connection, path, validate_document)
-        yield DocumentStore(connection, prepare_summary_commit)
+        yield DocumentStore(connection, prepare_summary_commit, observe_batch_commit)
 
 
 def _migrate(

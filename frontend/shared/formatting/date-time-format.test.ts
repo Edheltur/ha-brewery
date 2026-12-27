@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { createEventTimeFormatter, formatDateTime } from "./date-time-format";
+import { createEventTimeFormatter, formatDateTime, zonedWallTime } from "./date-time-format";
 
 const hass = {
   language: "en-GB",
@@ -88,4 +88,8 @@ it("keeps local event labels at minute precision at midnight and during DST over
   const overlap = createEventTimeFormatter("en-US", "Europe/Berlin");
   expect(overlap("2026-10-25T00:30:01Z")).toBe("02:30");
   expect(overlap("2026-10-25T01:30:59Z")).toBe("02:30");
+});
+
+it("projects an absolute timestamp into Home Assistant wall time", () => {
+  expect(zonedWallTime("2026-12-26T07:00:00Z", "Asia/Yekaterinburg")).toBe("2026-12-26T12:00:00");
 });
