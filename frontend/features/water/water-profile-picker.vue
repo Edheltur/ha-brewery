@@ -21,8 +21,13 @@ const props = defineProps<{
 const emit = defineEmits<{ save: [targets?: Targets]; cancel: []; dirty: [changed: boolean] }>();
 const { hass, i18n } = useRecipeScreenUi();
 const id = useId();
-const tabs = ["functional", "historical", "custom"] as const;
-type Tab = (typeof tabs)[number];
+type Tab = "functional" | "historical" | "custom";
+const tabs = computed<Tab[]>(() => {
+  const sections: Tab[] = [];
+  if (props.water.catalog.some(({ kind }) => kind === "functional")) sections.push("functional");
+  if (props.water.catalog.some(({ kind }) => kind === "historical")) sections.push("historical");
+  return [...sections, "custom"];
+});
 
 const photos = import.meta.glob<string>("../../assets/cities/*.webp", {
   eager: true,
@@ -40,7 +45,8 @@ const columnLabels = ["malty", "balanced", "hoppy"] as const;
 
 const recognized = recognizeProfile(props.water.targets, props.water.catalog);
 const initialTab =
-  recognized?.kind ?? (Object.keys(props.water.targets).length ? "custom" : "functional");
+  recognized?.kind ??
+  (Object.keys(props.water.targets).length ? "custom" : (tabs.value[0] ?? "custom"));
 const tab = ref<Tab>(initialTab);
 const selected = ref(recognized?.name ?? (initialTab === "custom" ? "custom" : undefined));
 type Ion = (typeof ions)[number];
@@ -105,7 +111,7 @@ watch(
 );
 
 function selectTab(name: string) {
-  const next = tabs.find((entry) => entry === name);
+  const next = tabs.value.find((entry) => entry === name);
   if (!props.disabled && next && next !== tab.value) openTab(next);
 }
 

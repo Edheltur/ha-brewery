@@ -1,9 +1,10 @@
 import json
+from unittest.mock import patch
 
 from ws_support import WebSocketTestCase
 
 from custom_components import brewery
-from custom_components.brewery.adapters.websocket import STORAGE
+from custom_components.brewery.adapters.websocket import STORAGE, _diagnostic_salts
 from custom_components.brewery.documents.catalog_projection import (
     recipe_summary,
 )
@@ -794,6 +795,29 @@ class RecipeWebSocketTest(WebSocketTestCase):
         self.assertEqual(set(impossible["result"]), {"calcium"})
         self.assertLess(impossible["result"]["calcium"], 75)
         self.assertEqual((await self._command("list"))["result"], [])
+
+    async def test_potassium_diagnosis_accepts_exactly_five_mg_l_deviation(
+        self,
+    ) -> None:
+        catalog = {
+            "salts": [
+                salt
+                for salt in _diagnostic_salts()["salts"]
+                if salt["name"] != "potassium_bicarbonate"
+            ]
+        }
+        with patch(
+            "custom_components.brewery.adapters.websocket._diagnostic_salts",
+            return_value=catalog,
+        ):
+            at_limit = await self._command(
+                "diagnose_water_targets", values={"potassium": 5}
+            )
+            outside = await self._command(
+                "diagnose_water_targets", values={"potassium": 5.001}
+            )
+        self.assertEqual(at_limit["result"], {})
+        self.assertEqual(outside["result"], {"potassium": 0})
 
     async def test_missing_yeast_rejects_import_reimport_and_legacy_start(self) -> None:
         recipe_id = await self._import_plannable_recipe()

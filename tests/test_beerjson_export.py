@@ -920,31 +920,107 @@ class BeerJsonExportTest(TestCase):
             {ion: _quantity(amount, "mg/l") for ion, amount in target.items()},
         )
 
-    def test_optional_potassium_survives_water_export_and_reimport(self) -> None:
-        for potassium in (None, 0, 23):
-            with self.subTest(potassium=potassium):
-                raw = stock_example("recipe.json")
-                targets = dict.fromkeys(
-                    (
-                        "calcium",
-                        "magnesium",
-                        "sodium",
-                        "chloride",
-                        "sulfate",
-                        "bicarbonate",
-                    ),
-                    0,
-                )
-                if potassium is not None:
-                    targets["potassium"] = potassium
-                raw["target_ions"] = {"unit": "mg/l", "values": targets}
-                result = export_recipe(
-                    self.loader.recipe_payload(raw), loader=self.loader
-                )
-                recipe = import_recipe(dumps(result.document), 0, loader=self.loader)
-                [water] = recipe["ingredients"]["water_additions"]
-                self.assertEqual(water_addition_mg_l(water), targets)
-                self.assertEqual(
-                    water.get("potassium"),
-                    None if potassium is None else _quantity(potassium, "mg/l"),
-                )
+    def test_potassium_salt_removed_only_when_export_replaces_its_contribution(
+        self,
+    ) -> None:
+        potassium_salt = _water_agent("Potassium bicarbonate", 0.6, "g")
+        gypsum = _water_agent("Gypsum", 3, "g")
+        six = dict.fromkeys(
+            ("calcium", "magnesium", "sodium", "chloride", "sulfate", "bicarbonate"),
+            0,
+        )
+        for mode in ("catalog", "accepted", "pinned"):
+            for complete in (False, True):
+                for potassium in (None, 0, 23):
+                    with self.subTest(
+                        mode=mode, complete=complete, potassium=potassium
+                    ):
+                        raw = stock_example("recipe.json")
+                        ingredients = raw["beerjson"]["ingredients"]
+                        ingredients["miscellaneous_additions"] = [
+                            gypsum,
+                            potassium_salt,
+                        ]
+                        ingredients["water_additions"] = [
+                            {
+                                "name": "Author",
+                                **{ion: _quantity(1, "mg/l") for ion in six},
+                            }
+                        ]
+                        values = six.copy() if complete else {"calcium": 0}
+                        if potassium is not None:
+                            values["potassium"] = potassium
+                        raw["target_ions"] = {
+                            "unit": "mg/l",
+                            "values": values
+                            if mode == "catalog" or not complete
+                            else {"calcium": 0},
+                        }
+                        source = self.loader.recipe_payload(raw)
+                        if mode == "catalog":
+                            result = export_recipe(source, loader=self.loader)
+                        else:
+                            profiles = (
+                                {"mash": values, "sparge": values} if complete else {}
+                            )
+                            batch = _planned() if mode == "accepted" else _batch()
+                            batch["water_plan"] = _planned()["water_plan"]
+                            batch["water_plan"]["calculated_profiles_mg_l"] = profiles
+                            if mode == "pinned":
+                                batch["brew"]["recipe"] = raw
+                            document = self.loader.batch_payload(batch)
+                            before = deepcopy(document)
+                            result = export_batch(
+                                document,
+                                source,
+                                profiles=profiles,
+                                observed_at=_OBSERVED,
+                                loader=self.loader,
+                            )
+                            self.assertEqual(document, before)
+                        recipe = import_recipe(
+                            dumps(result.document), 0, loader=self.loader
+                        )
+                        exported = recipe["ingredients"]
+                        self.assertEqual(
+                            [
+                                item
+                                for item in exported["miscellaneous_additions"]
+                                if item["name"]
+                                in {gypsum["name"], potassium_salt["name"]}
+                            ],
+                            []
+                            if complete and potassium is not None
+                            else [potassium_salt]
+                            if complete
+                            else [gypsum, potassium_salt],
+                        )
+                        for water in exported["water_additions"]:
+                            self.assertEqual(
+                                water_addition_mg_l(water),
+                                values if complete else dict.fromkeys(six, 1),
+                            )
+
+    def test_batch_keeps_author_potassium_salt_when_only_one_vessel_has_known_k(
+        self,
+    ) -> None:
+        raw = stock_example("recipe.json")
+        raw.pop("target_ions", None)
+        salt = _water_agent("Potassium bicarbonate", 0.6, "g")
+        raw["beerjson"]["ingredients"]["miscellaneous_additions"] = [salt]
+        six = dict.fromkeys(
+            ("calcium", "magnesium", "sodium", "chloride", "sulfate", "bicarbonate"), 0
+        )
+        result = export_batch(
+            self.loader.batch_payload(_planned()),
+            self.loader.recipe_payload(raw),
+            profiles={"mash": six | {"potassium": 0}, "sparge": six},
+            observed_at=_OBSERVED,
+            loader=self.loader,
+        )
+        recipe = import_recipe(dumps(result.document), 0, loader=self.loader)
+        ingredients = recipe["ingredients"]
+        mash, sparge = ingredients["water_additions"]
+        self.assertEqual(mash["potassium"], _quantity(0, "mg/l"))
+        self.assertNotIn("potassium", sparge)
+        self.assertEqual(ingredients["miscellaneous_additions"], [salt])

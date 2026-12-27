@@ -5,12 +5,14 @@ import unittest
 from custom_components.brewery.documents.schema_loader import DocumentLoader
 from custom_components.brewery.domain.calculations.mineralization import (
     POTASSIUM_BICARBONATE,
+    Ion,
     calculate_mineralization_plan,
 )
 from custom_components.brewery.domain.calculations.salt_optimization import (
     suggest_mineralization,
 )
 from custom_components.brewery.domain.quantities import Volume
+from custom_components.brewery.models.generated.ions import Ions
 from scripts.catalog_validation.schemas import DATA
 
 _VOLUME_ZERO = Volume({"value": 0, "unit": "l"})
@@ -32,18 +34,24 @@ class MeadWaterProfilesTest(unittest.TestCase):
         )
 
     def test_matrix_is_reachable_and_charge_balanced_after_weighing(self) -> None:
-        equivalents = (20.039, 12.153, 22.990, -35.453, -48.03, -61.016, 39.098)
+        equivalents: dict[Ion, float] = {
+            "calcium": 20.039,
+            "magnesium": 12.153,
+            "sodium": 22.990,
+            "chloride": -35.453,
+            "sulfate": -48.03,
+            "bicarbonate": -61.016,
+            "potassium": 39.098,
+        }
+
+        def charge(profile: Ions) -> float:
+            return sum(
+                profile[ion] / equivalent for ion, equivalent in equivalents.items()
+            )
+
         for profile in self.profiles["profiles"]:
             targets = profile["ions"]["values"]
-            self.assertLess(
-                abs(
-                    sum(
-                        x / e
-                        for x, e in zip(targets.values(), equivalents, strict=True)
-                    )
-                ),
-                0.019,
-            )
+            self.assertLess(abs(charge(targets)), 0.019)
             for form in ("calcium_chloride_dihydrate", "calcium_chloride_anhydrous"):
                 for liters in (2, 10, 25):
                     with self.subTest(
@@ -61,17 +69,7 @@ class MeadWaterProfilesTest(unittest.TestCase):
                             max(map(abs, vessel.deviations_mg_l.values())), 0.439
                         )
                         self.assertLess(
-                            abs(
-                                sum(
-                                    x / e
-                                    for x, e in zip(
-                                        vessel.concentrations_mg_l.values(),
-                                        equivalents,
-                                        strict=True,
-                                    )
-                                )
-                            ),
-                            0.00009,
+                            abs(charge(vessel.concentrations_mg_l)), 0.00009
                         )
 
     def test_potassium_goal_gates_salt_and_keeps_reserve_in_second_vessel(self) -> None:

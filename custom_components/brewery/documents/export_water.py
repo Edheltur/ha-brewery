@@ -29,8 +29,6 @@ _SALTS = frozenset(
         "magnesium_sulfate_heptahydrate",
         "epsom_salt",
         "sodium_bicarbonate",
-        "potassium_bicarbonate",
-        "гидрокарбонат_калия",
         "baking_soda",
         "sodium_chloride",
         "table_salt",
@@ -51,15 +49,18 @@ _SALTS = frozenset(
     }
 )
 
+_POTASSIUM_SALTS = frozenset({"potassium_bicarbonate", "гидрокарбонат_калия"})
+
 
 def ingredient_key(name: str) -> str:
     """Normalize spelling separators for exact ingredient-name matching."""
     return "_".join(name.casefold().replace("_", " ").replace("-", " ").split())
 
 
-def is_preparation_salt(name: str) -> bool:
-    """Recognize recipe salts by their explicit names."""
-    return ingredient_key(name) in _SALTS
+def is_replaced_preparation_salt(name: str, *, potassium_replaced: bool) -> bool:
+    """Recognize salts represented by the exported water additions."""
+    key = ingredient_key(name)
+    return key in _SALTS or (potassium_replaced and key in _POTASSIUM_SALTS)
 
 
 def _reconcile(targets: Ions, calculated: Ions) -> Ions:

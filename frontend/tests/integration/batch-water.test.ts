@@ -473,6 +473,86 @@ it("accepts only the latest automatic water preview after a failure and retry", 
   );
 });
 
+it("tracks available potassium forms through revisions, reconnect and a late quote", async () => {
+  const plan = planningReviewFixture("water-potassium", "water-potassium");
+  plan.state.waterTargets = { sulfate: 50 };
+  await plan.open();
+  const salt = "potassium_bicarbonate";
+  const checkbox = () =>
+    [
+      ...plan
+        .root()
+        .querySelectorAll<HTMLElement & { checked: boolean }>(".mineralization ha-checkbox"),
+    ].find((field) => field.textContent?.trim() === "Potassium bicarbonate");
+  async function check(revision: number, selected: boolean, visible: boolean) {
+    await vi.waitFor(() => {
+      const request = plan.requests("brewery/batches/preview_draft_water_plan").at(-1);
+      expect(request?.expected_recipe_revision).toBe(revision);
+      const forms = (request!.calculation as { preferred_forms: string[] }).preferred_forms;
+      expect(forms.includes(salt)).toBe(selected);
+      expect(!!checkbox()).toBe(visible);
+      if (visible) expect(checkbox()?.checked).toBe(selected);
+      expect(
+        plan
+          .root()
+          .querySelector<HTMLElement & { header: string }>(".mineralization ha-expansion-panel")
+          ?.header,
+      ).toBe(`Salt forms selected: ${forms.length}`);
+    });
+  }
+  function update(potassium?: number) {
+    plan.state.waterTargets = { sulfate: 50, ...(potassium === undefined ? {} : { potassium }) };
+    plan.state.revision++;
+    plan.reconnect();
+  }
+  await check(1, false, false);
+  update(0);
+  await check(2, true, true);
+  update(23);
+  await check(3, true, true);
+  checkbox()!.checked = false;
+  checkbox()!.dispatchEvent(new Event("change"));
+  await check(3, false, true);
+  update();
+  await check(4, false, false);
+  update(0);
+  await check(5, false, true);
+  plan.waterPreviews[0]!.resolve({
+    confirmation: "obsolete",
+    doses_g_l: {},
+    mash: null,
+    sparge: null,
+  });
+  await nextTick();
+  expect(plan.confirm().disabled).toBe(true);
+  expect(plan.writes()).toHaveLength(0);
+});
+
+it("restores ordered salt preferences and parks selected KHCO₃ until available", async () => {
+  const user = "water-potassium-restore";
+  const scope = sessionKey(user, location.pathname, "brewery-card");
+  const key = `ha-brewery/planning:${JSON.stringify([1, scope, "water", user])}`;
+  const forms = [
+    "calcium_chloride_anhydrous",
+    "potassium_bicarbonate",
+    "calcium_chloride_dihydrate",
+  ];
+  sessionStorage.setItem(key, JSON.stringify({ mineralization: { forms } }));
+  onTestFinished(() => sessionStorage.removeItem(key));
+  const plan = planningReviewFixture(user, user);
+  plan.state.waterTargets = { sulfate: 50 };
+  await plan.open(false);
+  const preview = () => plan.requests("brewery/batches/preview_draft_water_plan").at(-1);
+  await vi.waitFor(() =>
+    expect(preview()?.calculation).toEqual({ preferred_forms: [forms[0], forms[2]] }),
+  );
+  plan.state.waterTargets = { sulfate: 50, potassium: 0 };
+  plan.state.revision++;
+  plan.reconnect();
+  await vi.waitFor(() => expect(preview()?.calculation).toEqual({ preferred_forms: forms }));
+  expect(plan.writes()).toHaveLength(0);
+});
+
 it("discards a preview on reconnect and keeps volume edits on local cancellation", async () => {
   const plan = planningReviewFixture("water-cancel", "water-cancel");
   plan.state.waterTargets = { sulfate: 50 };
