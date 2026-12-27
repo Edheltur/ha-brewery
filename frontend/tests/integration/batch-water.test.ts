@@ -45,57 +45,69 @@ const storedWater = (mash = 23) => ({
     temperature: { value: 20, unit: "C" },
   },
 });
-it("saves an independent non-grain dilution volume once and reconciles a lost ACK", async () => {
-  const submitted = Promise.withResolvers<never>();
-  const plan = planningReviewFixture("mead-water", "mead-water", 0, (request) => {
-    plan.state.savedMash = request.mash_water_volume as number;
-    plan.state.savedSparge = request.sparge_water_volume as number;
-    plan.state.savedScale = request.recipe_scale as number;
-    plan.state.batchRevision++;
-    return submitted.promise;
-  });
-  plan.state.nonGrain = true;
-  plan.state.basis = { mash: 20, sparge: 0 };
-  plan.state.savedMash = 12;
-  plan.state.savedSparge = 8;
-  plan.state.savedScale = 1;
-  await plan.open();
-  const mash = 'input[id$="-mash_water_volume"]';
-  const dilution = 'input[id$="-sparge_water_volume"]';
-  await vi.waitFor(() => expect(plan.input(dilution)?.value).toBe("8"));
-  plan.enter(mash, "16");
-  plan.enter(dilution, "4");
-  await vi.waitFor(() =>
-    expect(plan.requests("brewery/batches/preview_scaling").at(-1)).toMatchObject({
-      enabled: true,
-      mash: 16,
-      sparge: 4,
-      reserve: 2,
-    }),
-  );
-  plan.previews.at(-1)!.resolve({
-    recipe_revision: 1,
-    recipe_scale: 1,
-    volumes: { mash: 16, sparge: 4 },
-    original: stout.recipe,
-    effective: stout.recipe,
-  });
-  await vi.waitFor(() => expect(plan.confirm().disabled).toBe(false));
-  plan.confirm().click();
-  await vi.waitFor(() => expect(plan.writes()).toHaveLength(1));
-  submitted.reject(new Error("Lost ACK"));
-  await vi.waitFor(() => expect(plan.input(dilution)).toBeNull());
-  expect(plan.writes()).toEqual([
-    expect.objectContaining({
-      expected_recipe_revision: 1,
-      expected_revision: 10,
-      mash_water_volume: 16,
-      sparge_water_volume: 4,
-      sparge_water_reserve_volume: 2,
+it.each([1, undefined])(
+  "reconciles an unacknowledged non-grain water plan using the saved scale %s",
+  async (storedScale) => {
+    const submitted = Promise.withResolvers<never>();
+    const plan = planningReviewFixture("mead-water", "mead-water", 0, (request) => {
+      plan.state.savedMash = request.mash_water_volume as number;
+      plan.state.savedSparge = request.sparge_water_volume as number;
+      plan.state.savedScale = storedScale;
+      plan.state.batchRevision++;
+      return submitted.promise;
+    });
+    plan.state.nonGrain = true;
+    plan.state.basis = { mash: 20, sparge: 0 };
+    plan.state.savedMash = 12;
+    plan.state.savedSparge = 8;
+    plan.state.savedScale = 1;
+    await plan.open();
+    const mash = 'input[id$="-mash_water_volume"]';
+    const dilution = 'input[id$="-sparge_water_volume"]';
+    await vi.waitFor(() => expect(plan.input(dilution)?.value).toBe("8"));
+    plan.enter(mash, "16");
+    plan.enter(dilution, "4");
+    await vi.waitFor(() =>
+      expect(plan.requests("brewery/batches/preview_scaling").at(-1)).toMatchObject({
+        enabled: true,
+        mash: 16,
+        sparge: 4,
+        reserve: 2,
+      }),
+    );
+    const preview = {
+      recipe_revision: 1,
       recipe_scale: 1,
-    }),
-  ]);
-});
+      volumes: { mash: 16, sparge: 4 },
+      original: stout.recipe,
+      effective: stout.recipe,
+    };
+    plan.previews.at(-1)!.resolve(preview);
+    await vi.waitFor(() => expect(plan.confirm().disabled).toBe(false));
+    plan.confirm().click();
+    await vi.waitFor(() => expect(plan.writes()).toHaveLength(1));
+    const previewCount = plan.previews.length;
+    submitted.reject(new Error("Lost ACK"));
+    if (storedScale === 1) {
+      await vi.waitFor(() => expect(plan.input(dilution)).toBeNull());
+    } else {
+      await vi.waitFor(() => expect(plan.previews).toHaveLength(previewCount + 1));
+      plan.previews.at(-1)!.resolve(preview);
+      await vi.waitFor(() => expect(plan.confirm().disabled).toBe(false));
+      expect(plan.input(dilution).value).toBe("4");
+    }
+    expect(plan.writes()).toEqual([
+      expect.objectContaining({
+        expected_recipe_revision: 1,
+        expected_revision: 10,
+        mash_water_volume: 16,
+        sparge_water_volume: 4,
+        sparge_water_reserve_volume: 2,
+        recipe_scale: 1,
+      }),
+    ]);
+  },
+);
 
 const storedMineralization = {
   salt_additions: { gypsum: { mash: { value: 1, unit: "g" } } },

@@ -1770,6 +1770,7 @@
       "scale_basis_unknown": "Could not determine the original water volumes for scaling",
       "scale_mash_unknown": "Could not determine the original mash water volume",
       "scale_sparge_unknown": "Could not determine the original sparge water volume",
+      "scale_total_zero": "The recipe’s original total water volume is zero",
       "scale_basis_zero": "The original mash and sparge water volumes are both zero",
       "scale_unavailable": "Scaling is unavailable for the original water volumes",
       "save_water_preparation": "Save water preparation",

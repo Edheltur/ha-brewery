@@ -120,6 +120,10 @@ export function useWaterVolumeEditor({
   const scaleUnavailableReason = computed(() => {
     if (!unavailableScale.value || reloadRequired.value || refreshing.value) return undefined;
     const basis = batch.value?.original_water_volumes;
+    if (usesTotalWater.value) {
+      if (basis?.mash === null) return "ui.planning.scale_basis_unknown";
+      if (basis?.mash === 0) return "ui.planning.scale_total_zero";
+    }
     if (basis?.mash === null && basis.sparge === null) return "ui.planning.scale_basis_unknown";
     if (basis?.mash === null) return "ui.planning.scale_mash_unknown";
     if (basis?.sparge === null) return "ui.planning.scale_sparge_unknown";

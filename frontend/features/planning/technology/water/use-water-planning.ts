@@ -209,12 +209,16 @@ export function useWaterPlanning({
                   latest.batch.clarifications?.expected_kettle_residual_volume?.volume.value ??
                   null;
                 const expectedScale =
-                  "recipe_scale" in scalingFields ? scalingFields.recipe_scale : 1;
+                  "recipe_scale" in scalingFields ? scalingFields.recipe_scale : undefined;
+                const sameScale =
+                  current.water_scaling_mode === "total"
+                    ? latest.batch.recipe_scale === expectedScale
+                    : (latest.batch.recipe_scale ?? 1) === (expectedScale ?? 1);
                 const confirmed =
                   latest.revision === current.revision + 1 &&
                   latest.recipe_revision === expectedRecipeRevision &&
                   latestResidual === residual &&
-                  (latest.batch.recipe_scale ?? 1) === expectedScale &&
+                  sameScale &&
                   Object.entries(water).every(
                     ([name, value]) => latest.edit_form?.data[name] === value,
                   ) &&
