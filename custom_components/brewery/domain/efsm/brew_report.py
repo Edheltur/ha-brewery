@@ -1501,7 +1501,7 @@ def _non_grain_issues(
         issues.append(ConclusionIssue("final_density", "fermenters", *gravity_cause))
     mass_cause: Cause | None = None
     if final.mass_kg is None:
-        mass_cause = (
+        missing_mass_cause: Cause = (
             (
                 "missing_fact"
                 if volumes.final_output_issue == "missing"
@@ -1511,7 +1511,10 @@ def _non_grain_issues(
             if volumes.final_output_l is None
             else individual_density_cause or ("unusable_pair", "fermenter_density")
         )
-        issues.append(ConclusionIssue("extract_mass", "fermenters", *mass_cause))
+        issues.append(
+            ConclusionIssue("extract_mass", "fermenters", *missing_mass_cause)
+        )
+        mass_cause = missing_mass_cause
     if final.potential_kg is None:
         issues.append(
             ConclusionIssue("extract_potential", "fermenters", *potential_cause)
