@@ -1588,7 +1588,7 @@ it("offers an empty manual ingredient form without a gravity recommendation", as
             {
               name: "amount",
               label_key: "brew.journal.fields.amount",
-              selector: { number: { unit_of_measurement: "g", mode: "box" } },
+              selector: { number: { unit_of_measurement: "g", mode: "box", step: "any" } },
               required: true,
             },
           ],

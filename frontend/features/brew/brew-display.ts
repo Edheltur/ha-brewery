@@ -122,7 +122,7 @@ export function brewDisplay(
 
   function command(stage: string, name: string, amount?: string) {
     if (name === "add_gravity_ingredient")
-      return i18n.t("brew.journal.types.gravity_ingredient_added.title");
+      return requiredLabel("brew.journal.types.gravity_ingredient_added.title", name);
     const values = { amount: amount ?? "" };
     if (name === "add_sparge_water" && !amount)
       return i18n.t("brew.actions.add_sparge_water") ?? name;
