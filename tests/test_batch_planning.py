@@ -1536,6 +1536,89 @@ class BatchPlanningTest(unittest.TestCase):
         self.catalog.delete(second, expected_revision=1)
         self.assertEqual(self.catalog.list(), [])
 
+    def test_create_rejects_process_confirmation_even_with_recipe_cas(self) -> None:
+        source = json.loads(self._beerjson())
+        beer = source["beerjson"]["recipes"][0]
+        beer["type"] = "extract"
+        beer.pop("boil", None)
+        without_boil = self.catalog.import_new(json.dumps(source), 0)
+        beer["boil"] = {"name": "Boil", "boil_time": {"unit": "min", "value": 15}}
+        with_boil = self.catalog.import_new(json.dumps(source), 0)
+
+        for recipe, cas in (
+            (without_boil, {}),
+            (without_boil, {"expected_recipe_revision": without_boil.revision}),
+            (with_boil, {"expected_recipe_revision": with_boil.revision}),
+        ):
+            recipe_id = recipe.payload["id"]
+            with (
+                self.subTest(recipe_id=recipe_id, cas=cas),
+                self.assertRaisesRegex(
+                    ProcessSelectionError, "Confirm the process after creating"
+                ),
+            ):
+                self.planning.create(
+                    recipe_id,
+                    _PLANNED_AT,
+                    **_VOLUMES,
+                    **cas,
+                    clarifications={
+                        "process": {
+                            "recipe_id": recipe_id,
+                            "recipe_revision": recipe.revision,
+                            "mode": "mix",
+                        }
+                    },
+                )
+        self.assertEqual(self.planning.list(), [])
+        batch = self.planning.create(
+            without_boil.payload["id"], _PLANNED_AT, **_VOLUMES
+        )
+        self.assertNotIn("process", batch.payload["clarifications"])
+
+    def test_process_selection_accepts_explicit_heat_and_boil_parameters(self) -> None:
+        source = json.loads(self._beerjson())
+        beer = source["beerjson"]["recipes"][0]
+        beer["type"] = "extract"
+        beer.pop("boil", None)
+        recipe = self.catalog.import_new(json.dumps(source), 0)
+        for mode, duration, temperature, status in (
+            ("heat", 30, 65, "unavailable"),
+            ("boil", 30, None, "unavailable"),
+            ("other", 30, None, "incompatible_mode"),
+            ("boil", 0, None, "parameters_required"),
+            ("heat", -1, 65, "parameters_required"),
+            ("heat", 30, "65", "parameters_required"),
+            ("heat", 30, True, "parameters_required"),
+            ("heat", 30, float("inf"), "parameters_required"),
+            ("heat", 30, float("nan"), "parameters_required"),
+        ):
+            with self.subTest(mode=mode, duration=duration, temperature=temperature):
+                clarification = {
+                    "recipe_id": recipe.payload["id"],
+                    "recipe_revision": recipe.revision,
+                    "mode": mode,
+                    "duration_seconds": duration,
+                    "temperature_c": temperature,
+                }
+                selected = select_process(
+                    self.loader, recipe.payload, recipe.revision, clarification
+                )
+                expected = {"status": status}
+                if mode != "other":
+                    expected["mode"] = mode
+                self.assertEqual(selected.selection, expected)
+                self.assertIsNone(selected.process)
+
+        beer["type"] = "partial mash"
+        unsupported = self.catalog.import_new(json.dumps(source), 0)
+        self.assertEqual(
+            select_process(
+                self.loader, unsupported.payload, unsupported.revision
+            ).selection,
+            {"status": "unsupported_type"},
+        )
+
     def test_process_confirmation_checks_both_revisions_and_reimport(self) -> None:
         source = json.loads(self._beerjson())
         beer = source["beerjson"]["recipes"][0]

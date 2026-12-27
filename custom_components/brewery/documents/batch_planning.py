@@ -298,6 +298,8 @@ class BatchPlanning:
         mineralization: WaterPlanAcceptance | None = None,
     ) -> StoredDocument[Batch]:
         """Schedule one brew and accept its reviewed water preparation together."""
+        if clarifications is not None and "process" in clarifications:
+            raise ProcessSelectionError("Confirm the process after creating the batch")
         batch_id = str(uuid4())
         batch = self._loader.batch_payload(
             {

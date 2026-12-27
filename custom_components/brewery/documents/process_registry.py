@@ -1,7 +1,7 @@
 """Resolve a recipe's technology and load enabled process configurations."""
 
 from dataclasses import dataclass
-from math import isfinite
+from math import inf
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -53,6 +53,8 @@ def select_process(
     if stale:
         clarification = None
     explicit = clarification["mode"] if clarification is not None else None
+    if explicit is not None and explicit != "all_grain" and explicit not in _NON_GRAIN:
+        return SelectedProcess({"status": "incompatible_mode"})
     if recipe_type == "all grain":
         if explicit is not None and explicit != "all_grain":
             return SelectedProcess({"status": "incompatible_mode", "mode": explicit})
@@ -79,7 +81,11 @@ def select_process(
                 or duration <= 0
                 or (
                     mode == "heat"
-                    and (temperature is None or not isfinite(temperature))
+                    and (
+                        isinstance(temperature, bool)
+                        or not isinstance(temperature, (int, float))
+                        or not -inf < temperature < inf
+                    )
                 )
             ):
                 return SelectedProcess({"status": "parameters_required", "mode": mode})

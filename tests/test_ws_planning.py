@@ -28,32 +28,102 @@ from scripts.catalog_validation.schemas import DATA, read_json
 
 
 class PlanningWebSocketTest(WebSocketTestCase):
-    async def test_unconfirmed_extract_has_identical_catalog_and_planned_selection(
+    async def test_process_confirmation_follows_recipe_id_and_full_revision(
         self,
     ) -> None:
         self.original["type"] = "extract"
         self.original.pop("boil", None)
-        recipe_id = await self._import_plannable_recipe()
-        batch_id = await self._create_batch_id(recipe_id, "2026-07-12T21:30:00Z")
-        recipe = (await self._command("get", recipe_id=recipe_id))["result"]
-        planned = (await self._batch_command("get", batch_id=batch_id))["result"]
-        self.assertEqual(
-            recipe["process_selection"],
-            {"status": "confirmation_required", "mode": "mix"},
-        )
-        self.assertEqual(planned["process_selection"], recipe["process_selection"])
+        a = await self._import_plannable_recipe()
+        self.original["name"] += " B"
+        b = await self._import_plannable_recipe()
+        self.assertNotEqual(a, b)
+        batch_id = await self._create_batch_id(a, "2026-07-12T21:30:00Z")
+        storage = self.hass.data[STORAGE]
+
+        async def read():
+            return (await self._batch_command("get", batch_id=batch_id))["result"]
+
+        async def recipe(recipe_id):
+            return (await self._command("get", recipe_id=recipe_id))["result"]
+
+        async def confirm(planned):
+            return await storage.async_run(
+                lambda store: BatchPlanning(store, DocumentLoader()).confirm_process(
+                    batch_id,
+                    expected_revision=planned["revision"],
+                    expected_recipe_revision=planned["recipe_revision"],
+                    mode="mix",
+                )
+            )
+
+        async def relink(planned, recipe_id):
+            return await storage.async_run(
+                lambda store: BatchPlanning(store, DocumentLoader()).change_recipe(
+                    batch_id, recipe_id, expected_revision=planned["revision"]
+                )
+            )
+
+        async def assert_start_rejected(planned):
+            before = await storage.async_run(
+                lambda store: store.read("batch", batch_id)
+            )
+            reply = await self._batch_command(
+                "start",
+                batch_id=batch_id,
+                expected_revision=planned["revision"],
+                expected_recipe_revision=planned["recipe_revision"],
+            )
+            self.assertEqual(reply["error"]["code"], "process_unavailable")
+            self.assertEqual(
+                await storage.async_run(lambda store: store.read("batch", batch_id)),
+                before,
+            )
+
+        unconfirmed = {"status": "confirmation_required", "mode": "mix"}
+        a_recipe, b_recipe = await recipe(a), await recipe(b)
+        self.assertEqual((a_recipe["revision"], b_recipe["revision"]), (1, 1))
+        self.assertEqual(a_recipe["process_selection"], unconfirmed)
+        planned = await read()
+        self.assertEqual(planned["process_selection"], unconfirmed)
         self.assertNotIn("start_form", planned)
-        result = await self._batch_command(
-            "start",
-            batch_id=batch_id,
-            expected_revision=planned["revision"],
-            expected_recipe_revision=recipe["revision"],
-        )
-        self.assertEqual(result["error"]["code"], "process_unavailable")
+
+        accepted = await confirm(planned)
+        same_recipe = await relink(await read(), a)
         self.assertEqual(
-            (await self._batch_command("get", batch_id=batch_id))["result"]["revision"],
-            planned["revision"],
+            same_recipe.payload["clarifications"]["process"],
+            accepted.payload["clarifications"]["process"],
         )
+        self.assertEqual(
+            (await read())["process_selection"],
+            {"status": "unavailable", "mode": "mix"},
+        )
+
+        await relink(await read(), b)
+        planned = await read()
+        self.assertEqual(planned["recipe_revision"], b_recipe["revision"])
+        self.assertEqual(planned["process_selection"], unconfirmed)
+        self.assertNotIn("process", planned["batch"]["clarifications"])
+        await assert_start_rejected(planned)
+        await relink(planned, a)
+        planned = await read()
+        self.assertEqual(planned["process_selection"], unconfirmed)
+        self.assertNotIn("process", planned["batch"]["clarifications"])
+
+        await confirm(planned)
+        updated = (
+            await self._command(
+                "set_water_targets",
+                recipe_id=a,
+                expected_revision=a_recipe["revision"],
+                values={"calcium": 40},
+            )
+        )["result"]
+        self.assertEqual(updated["recipe"]["beerjson"], a_recipe["recipe"]["beerjson"])
+        self.assertGreater(updated["revision"], a_recipe["revision"])
+        planned = await read()
+        self.assertEqual(planned["recipe_revision"], updated["revision"])
+        self.assertEqual(planned["process_selection"], unconfirmed)
+        await assert_start_rejected(planned)
 
     async def test_manual_hop_plan_round_trip_and_explicit_aging(self) -> None:
         def hop(name, value, unit, use, minutes):
