@@ -57,6 +57,13 @@ const { hass } = useRecipeScreenUi();
       @discard="emit('discard', 'grain')"
     />
     <BatchMashPh
+      v-if="
+        batch.water_scaling_mode !== 'total' &&
+        !(
+          'recipe' in batch.batch.brew &&
+          ['extract', 'mead'].includes(batch.batch.brew.recipe.beerjson.type)
+        )
+      "
       :batch="batch"
       :editor="mashPhEditor"
       :technology-editable="editable"
@@ -69,6 +76,7 @@ const { hass } = useRecipeScreenUi();
       @discard="emit('discard', 'mash_ph')"
     />
     <BatchCoolingPlan
+      v-if="batch.process_selection?.mode !== 'mix'"
       :batch="batch"
       :editor="coolingEditor"
       :technology-editable="editable"

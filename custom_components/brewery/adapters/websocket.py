@@ -31,9 +31,11 @@ from ..documents.batch_planning import (
     BatchStartedError,
     HopPlanDraft,
     HopPlanPassportConflictError,
+    LiquidBaseRequiredError,
     MillingSelectionOutdatedError,
     WaterPlanOutdatedError,
     WaterPlanRequiredError,
+    WaterPlanUnreachableError,
     WaterVolumesRequiredError,
 )
 from ..documents.beerjson_export import (
@@ -702,6 +704,10 @@ _PLANNING_ERRORS: dict[type[Exception], tuple[str, str]] = {
         "unsupported_mash",
         "The recipe contains an unsupported mash step",
     ),
+    LiquidBaseRequiredError: (
+        "liquid_base_required",
+        "Confirm a suitable liquid base or enter a positive main water volume",
+    ),
     WaterVolumesRequiredError: (
         "water_volumes_required",
         "Enter all three water volumes",
@@ -709,6 +715,10 @@ _PLANNING_ERRORS: dict[type[Exception], tuple[str, str]] = {
     MillingSelectionOutdatedError: (
         "milling_selection_outdated",
         "Confirm the current selection of grain for milling",
+    ),
+    WaterPlanUnreachableError: (
+        "water_plan_unreachable",
+        "Rounded doses miss water targets in a preparation vessel",
     ),
     WaterPlanRequiredError: (
         "water_plan_required",

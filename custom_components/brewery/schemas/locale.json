@@ -930,9 +930,14 @@
             "mash_water_volume",
             "sparge_water_volume",
             "sparge_water_reserve_volume",
-            "salt_additions"
+            "salt_additions",
+            "main_water_volume",
+            "dilution_water_volume",
+            "reserve_water_volume",
+            "main_water_vessel",
+            "dilution_water_vessel"
           ],
-          "maxProperties": 13
+          "maxProperties": 18
         },
         "chiller_types": {
           "description": "Типы чиллера из batch.json.",

@@ -2896,6 +2896,7 @@
         "glass": { "$ref": "beer-glassware.json#/$defs/BeerGlass" },
         "bjcp_style": { "$ref": "#/$defs/RecipeBjcpStyle" },
         "recipe_name": { "type": "string" },
+        "water_scaling_mode": {"const": "total"},
         "original_water_volumes": { "$ref": "#/$defs/OriginalWaterVolumes" },
         "fermenter_target_l": {"type": "number"},
         "planned_kettle_post_boil_l": {"type": "number"},

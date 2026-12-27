@@ -110,6 +110,7 @@ export function useWaterPlanning({
       const previousResidual =
         current.batch.clarifications?.expected_kettle_residual_volume?.volume.value ?? null;
       const residualChanged = residual !== previousResidual;
+      const reconcileWrite = residualChanged || current.water_scaling_mode === "total";
       const previousWater = current.batch.water_plan;
       const sameWater = Object.entries(water).every(
         ([name, value]) => current.edit_form?.data[name] === value,
@@ -162,7 +163,7 @@ export function useWaterPlanning({
           ...scalingFields,
           ...acceptedFields,
         });
-        if (residualChanged) {
+        if (reconcileWrite) {
           await Promise.race([
             write,
             new Promise<never>((_, reject) => {
@@ -174,12 +175,12 @@ export function useWaterPlanning({
           ]);
         } else await write;
         if (session.disposed) {
-          if (residualChanged) return;
+          if (reconcileWrite) return;
           clearConfirmed?.();
           mark?.(current.batch.id, "confirmed");
           return;
         }
-        if (residualChanged && (epoch !== session.connectionEpoch || user !== currentUser()))
+        if (reconcileWrite && (epoch !== session.connectionEpoch || user !== currentUser()))
           throw new Error("Water save connection changed");
         confirm();
       } catch (error) {
@@ -198,7 +199,7 @@ export function useWaterPlanning({
           if (!session.disposed) {
             technologyFailure.value = { group: "volumes", uncertain: true };
             reloadRequired.value = true;
-            if (residualChanged) {
+            if (reconcileWrite) {
               reconcileTechnology.value = () => {
                 if (session.disposed || user !== currentUser()) return;
                 const latest = batch.value;

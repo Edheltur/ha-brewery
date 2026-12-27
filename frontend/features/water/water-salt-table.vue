@@ -10,6 +10,7 @@ type Mass = { value: number; unit: keyof typeof gramsPerUnit };
 
 const props = defineProps<{
   doses: readonly { salt: string; vessel: Vessel; mass: Mass }[];
+  vesselLabels?: Record<Vessel, string>;
   volumes?: Partial<Record<Vessel, string | undefined>>;
 }>();
 const { i18n, formatting } = useRecipeScreenUi();
@@ -39,7 +40,7 @@ const rows = computed(() => {
         <tr role="row">
           <th scope="col" role="columnheader">{{ i18n.t("ui.planning.salt") }}</th>
           <th v-for="vessel in vessels" :key="vessel" scope="col" role="columnheader">
-            <span>{{ i18n.t(`ui.planning.${vessel}`) }}</span>
+            <span>{{ vesselLabels?.[vessel] ?? i18n.t(`ui.planning.${vessel}`) }}</span>
             <small v-if="volumes?.[vessel]">{{
               volumes[vessel]?.replace(/(\d) (?=\S)/g, "$1 ")
             }}</small>
@@ -53,7 +54,7 @@ const rows = computed(() => {
           </th>
           <td role="cell" v-for="vessel in vessels" :key="vessel">
             <span class="vessel-label" aria-hidden="true">{{
-              i18n.t(`ui.planning.${vessel}`)
+              vesselLabels?.[vessel] ?? i18n.t(`ui.planning.${vessel}`)
             }}</span>
             <span>{{ amounts[vessel] ?? "—" }}</span>
           </td>

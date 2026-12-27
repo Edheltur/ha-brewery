@@ -3,7 +3,7 @@
 from math import fsum
 from typing import TYPE_CHECKING, NamedTuple
 
-from ..quantities import Volume  # noqa: TID252
+from ..quantities import Volume, is_mass  # noqa: TID252
 
 if TYPE_CHECKING:
     from custom_components.brewery.models.generated.recipe import Recipe
@@ -24,8 +24,34 @@ class WaterVolumeDefaults(NamedTuple):
     sparge_water_reserve_volume: float = 2
 
 
+def uses_total_water(recipe: Recipe) -> bool:
+    """Identify recipes whose water allocation can be edited independently."""
+    return recipe["beerjson"]["type"] in {"extract", "mead"}
+
+
+def has_juice_base(recipe: Recipe) -> bool:
+    """Recognize explicitly quantified juice as a liquid base in mead."""
+    if recipe["beerjson"]["type"] != "mead":
+        return False
+    return any(
+        entry["type"] == "juice"
+        and not is_mass(amount := entry["amount"])
+        and Volume(amount).magnitude_in("l") > 0
+        for entry in recipe["beerjson"]["ingredients"]["fermentable_additions"]
+    )
+
+
 def water_volume_defaults(recipe: Recipe) -> WaterVolumeDefaults:
-    """Derive complete volume suggestions from supported BeerJSON mash steps."""
+    """Derive complete water volume suggestions in liters from the recipe."""
+    if uses_total_water(recipe):
+        additions = recipe["beerjson"]["ingredients"].get("water_additions", [])
+        amounts = []
+        for addition in additions:
+            if (amount := addition.get("amount")) is None or amount["value"] < 0:
+                return WaterVolumeDefaults(None, 0)
+            amounts.append(Volume(amount).magnitude_in("l"))
+        return WaterVolumeDefaults(fsum(amounts) if amounts else None, 0)
+
     mash = recipe["beerjson"].get("mash")
     mash_amounts: list[float] = []
     sparge_amounts: list[float] = []

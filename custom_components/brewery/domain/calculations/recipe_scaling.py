@@ -1,11 +1,11 @@
 """Scale recipe quantities and derive linked water volumes from the original."""
 
 from copy import deepcopy
-from math import isclose, isfinite
+from math import fsum, isclose, isfinite
 from typing import TYPE_CHECKING, Literal, NamedTuple
 
 from ..quantities import Mass, Volume  # noqa: TID252
-from .water_volumes import liters, water_volume_defaults
+from .water_volumes import liters, uses_total_water, water_volume_defaults
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
@@ -92,11 +92,23 @@ def scale_water_volumes(
     return ScaledWaterVolumes(_scaled_volume(mash, scale), volume, scale)
 
 
+def scale_total_water(recipe: Recipe, mash: float, sparge: float) -> float:
+    """Scale by the sum of the two independently entered water portions."""
+    original, _ = scaling_basis(*water_volume_defaults(recipe)[:2])
+    scale = fsum((liters(mash)["value"], liters(sparge)["value"])) / original
+    _validate_scale(scale)
+    return scale
+
+
 def validate_scaled_water_volumes(
     recipe: Recipe, scale: float, mash: float, sparge: float
 ) -> None:
     """Check that the saved volumes still match the current original recipe."""
     _validate_scale(scale)
+    if uses_total_water(recipe):
+        if not isclose(scale_total_water(recipe, mash, sparge), scale, rel_tol=1e-14):
+            raise RecipeScalingError("Water volumes no longer match the recipe scale")
+        return
     originals = scaling_basis(*water_volume_defaults(recipe)[:2])
     for original, actual in zip(originals, (mash, sparge), strict=True):
         expected = _scaled_volume(original, scale)

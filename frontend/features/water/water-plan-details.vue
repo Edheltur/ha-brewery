@@ -20,6 +20,7 @@ const props = defineProps<{
   animatePreview?: boolean;
   plan?: Plan;
   targets?: Targets;
+  vesselLabels?: Record<"mash" | "sparge", string>;
   volumes?: Partial<Record<"mash" | "sparge", string | undefined>>;
 }>();
 const previewSection = useTemplateRef<InstanceType<typeof ExpandableSection>>("previewSection");
@@ -47,7 +48,9 @@ const doses = computed(() =>
 const referenceProfiles = catalog.profiles.map(({ ions }) => ({ values: targetsMgL(ions) }));
 const individualTargets = computed(() => {
   const targets = props.targets;
-  return targets && !recognizeProfile(targets, referenceProfiles) ? targets : undefined;
+  return targets && (props.vesselLabels || !recognizeProfile(targets, referenceProfiles))
+    ? targets
+    : undefined;
 });
 const profiles = computed(() => {
   const format = createQuantityFormatter(
@@ -55,34 +58,37 @@ const profiles = computed(() => {
     formatting.value.language,
     formatting.value.numberFormat,
   );
-  return vessels.map((vessel) => {
-    const concentrations: Partial<Record<(typeof ions)[number], number>> | undefined = props.preview
-      ? props.preview[vessel]?.concentrations_mg_l
-      : props.plan?.calculated_profiles_mg_l?.[vessel];
-    return {
-      vessel,
-      available: concentrations !== undefined,
-      outsideTolerance: ions.filter((ion) => {
-        const actual = concentrations?.[ion];
-        const target = individualTargets.value?.[ion];
-        return (
-          actual !== undefined &&
-          target !== undefined &&
-          Math.abs(actual - target) > tolerances[ion]
-        );
-      }),
-      values: ions.map((ion) => {
-        const value = concentrations?.[ion];
-        return value === undefined ? undefined : format.waterPlanIon(value, "concentration");
-      }),
-    };
-  });
+  return vessels
+    .map((vessel) => {
+      const concentrations: Partial<Record<(typeof ions)[number], number>> | undefined =
+        props.preview
+          ? props.preview[vessel]?.concentrations_mg_l
+          : props.plan?.calculated_profiles_mg_l?.[vessel];
+      return {
+        vessel,
+        available: concentrations !== undefined,
+        outsideTolerance: ions.filter((ion) => {
+          const actual = concentrations?.[ion];
+          const target = individualTargets.value?.[ion];
+          return (
+            actual !== undefined &&
+            target !== undefined &&
+            Math.abs(actual - target) > tolerances[ion]
+          );
+        }),
+        values: ions.map((ion) => {
+          const value = concentrations?.[ion];
+          return value === undefined ? undefined : format.waterPlanIon(value, "concentration");
+        }),
+      };
+    })
+    .filter((profile) => !props.vesselLabels || profile.available);
 });
 const shared = computed(() => {
   const [mash, sparge] = profiles.value;
   return (
-    mash.available &&
-    sparge.available &&
+    mash?.available &&
+    sparge?.available &&
     mash.values.every((value, i) => value === sparge.values[i])
   );
 });
@@ -96,7 +102,7 @@ const shared = computed(() => {
       class="water-warning"
       severity="warning"
     >
-      {{ i18n.t(`water.vessels.${profile.vessel}.title`) }} ·
+      {{ vesselLabels?.[profile.vessel] ?? i18n.t(`water.vessels.${profile.vessel}.title`) }} ·
       {{ i18n.t("water.messages.unreachable") }} ·
       {{ profile.outsideTolerance.map((ion) => ionScales[ion].symbol).join(", ") }}
     </ContextMessage>
@@ -107,22 +113,32 @@ const shared = computed(() => {
     :open="Boolean(preview)"
     :animate="Boolean(animatePreview)"
   >
-    <WaterSaltTable :doses="doses" :volumes="volumes" />
+    <WaterSaltTable :doses="doses" :volumes="volumes" :vessel-labels="vesselLabels" />
   </ExpandableSection>
-  <WaterSaltTable v-else-if="preview" :doses="doses" :volumes="volumes" />
+  <WaterSaltTable
+    v-else-if="preview"
+    :doses="doses"
+    :volumes="volumes"
+    :vessel-labels="vesselLabels"
+  />
   <ha-expansion-panel
     v-if="preview || !livePreview"
     :header="preview ? concentrationHeader : i18n.t('ui.planning.water_details')"
     @expanded-will-change="previewSection?.finish()"
   >
-    <WaterSaltTable v-if="!preview" :doses="doses" :volumes="volumes" />
+    <WaterSaltTable
+      v-if="!preview"
+      :doses="doses"
+      :volumes="volumes"
+      :vessel-labels="vesselLabels"
+    />
     <h4 v-if="!preview">{{ concentrationHeader }}</h4>
     <section v-for="profile in shared ? profiles.slice(0, 1) : profiles" :key="profile.vessel">
       <h5>
         {{
           shared
             ? i18n.t("ui.planning.both_vessels")
-            : i18n.t(`water.vessels.${profile.vessel}.title`)
+            : (vesselLabels?.[profile.vessel] ?? i18n.t(`water.vessels.${profile.vessel}.title`))
         }}
       </h5>
       <dl v-if="profile.available" class="ions">

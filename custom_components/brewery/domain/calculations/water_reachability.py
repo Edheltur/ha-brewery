@@ -12,6 +12,8 @@ if TYPE_CHECKING:
     from custom_components.brewery.models.generated.ions import Ions
     from custom_components.brewery.models.generated.salts import SaltCatalog
 
+    from .mineralization import Mineralization
+
 _REFERENCE_VOLUME = Volume({"value": 10, "unit": "l"})
 _STANDARD_FORMS = (
     "calcium_chloride_dihydrate",
@@ -40,6 +42,11 @@ def unreachable_ions(
     ).mash
     if result is None:
         raise ValueError("Reachability requires a positive preparation volume")
+    return ions_outside_tolerance(result)
+
+
+def ions_outside_tolerance(result: Mineralization) -> Ions:
+    """Find targets missed by the actual rounded mineralization."""
     outside: Ions = {}
     for ion, deviation in result.deviations_mg_l.items():
         if abs(deviation) > _TOLERANCE_MG_L[ion]:

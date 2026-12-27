@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed } from "vue";
 import BreweryForm from "../../../../shared/forms/brewery-form.vue";
 import ContextMessage from "../../../../shared/components/context-message.vue";
 import { useRecipeScreenUi } from "../../../../shared/components/recipe-screen-ui";
@@ -67,6 +68,8 @@ const {
   targets,
   hasTargets,
   waterVolumeLabels,
+  mineralizationApplicable,
+  usesTotalWater,
   form,
   unavailableScale,
   scaleReasonId,
@@ -108,6 +111,14 @@ const {
   mineralizationTrigger,
   restoreIcon,
 } = props.editor;
+const vesselLabels = computed(() =>
+  usesTotalWater.value
+    ? {
+        mash: i18n.value.t("batch.fields.main_water_vessel") ?? "",
+        sparge: i18n.value.t("batch.fields.dilution_water_vessel") ?? "",
+      }
+    : undefined,
+);
 </script>
 
 <template>
@@ -169,7 +180,7 @@ const {
         </div>
       </dl>
       <dl v-if="batch && entry !== 'volumes'" class="water-metrics">
-        <div>
+        <div v-if="!usesTotalWater">
           <dt>{{ i18n.t("ui.planning.water_ratio") }}</dt>
           <dd>{{ ratio(mashRatio(savedWater, savedRecipe)) }}</dd>
         </div>
@@ -332,7 +343,7 @@ const {
                 <dt>{{ i18n.t("ui.planning.water_total") }}</dt>
                 <dd>{{ liters(draftTotal) }}</dd>
               </div>
-              <div>
+              <div v-if="!usesTotalWater">
                 <dt>{{ i18n.t("ui.planning.water_ratio") }}</dt>
                 <dd>{{ ratio(draftRatio) }}</dd>
               </div>
@@ -363,7 +374,7 @@ const {
                 :i18n="i18n"
               />
             </ha-expansion-panel>
-            <section class="mineralization">
+            <section v-if="mineralizationApplicable" class="mineralization">
               <ExpandableSection
                 swap
                 :open="Boolean(mineralization)"
@@ -386,7 +397,11 @@ const {
                   {{ i18n.t("ui.planning.no_water_target") }}
                 </ContextMessage>
                 <template v-if="legacySalts">
-                  <WaterSaltTable :doses="savedDoses" :volumes="vesselVolumes(savedWater)" />
+                  <WaterSaltTable
+                    :doses="savedDoses"
+                    :volumes="vesselVolumes(savedWater)"
+                    :vessel-labels="vesselLabels"
+                  />
                   <ContextMessage v-if="removeLegacySalts" severity="warning">
                     {{ i18n.t("ui.planning.remove_salts_on_save") }}
                   </ContextMessage>
@@ -450,7 +465,11 @@ const {
                     <ContextMessage severity="warning">
                       {{ i18n.t("ui.planning.replace_salts_on_save") }}
                     </ContextMessage>
-                    <WaterSaltTable :doses="savedDoses" :volumes="vesselVolumes(savedWater)" />
+                    <WaterSaltTable
+                      :doses="savedDoses"
+                      :volumes="vesselVolumes(savedWater)"
+                      :vessel-labels="vesselLabels"
+                    />
                   </template>
                   <WaterPlanDetails
                     live-preview
@@ -458,6 +477,7 @@ const {
                     :preview="currentQuote?.preview"
                     :targets="targets"
                     :volumes="vesselVolumes(draftWater)"
+                    :vessel-labels="vesselLabels"
                   />
                 </template>
                 <ha-button
@@ -491,6 +511,7 @@ const {
         :plan="displayVolumes"
         :targets="targets"
         :volumes="vesselVolumes(savedWater)"
+        :vessel-labels="vesselLabels"
       />
     </ExpandableSection>
     <TechnologySaveStatus

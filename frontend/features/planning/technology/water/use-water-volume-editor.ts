@@ -85,11 +85,23 @@ export function useWaterVolumeEditor({
       ? state
       : undefined;
   });
-  const waterVolumeLabels = [
-    "ui.planning.water_mash_label",
-    "ui.planning.water_sparge_label",
-    "ui.planning.water_reserve_label",
-  ] as const;
+  const usesTotalWater = computed(() => {
+    const type = savedRecipe.value?.beerjson.type;
+    return type === "extract" || type === "mead" || batch.value?.water_scaling_mode === "total";
+  });
+  const waterVolumeLabels = computed(() =>
+    usesTotalWater.value
+      ? ([
+          "batch.fields.main_water_volume",
+          "batch.fields.dilution_water_volume",
+          "batch.fields.reserve_water_volume",
+        ] as const)
+      : ([
+          "ui.planning.water_mash_label",
+          "ui.planning.water_sparge_label",
+          "ui.planning.water_reserve_label",
+        ] as const),
+  );
   const form = computed<FormDefinition | undefined>(() => {
     const base = batch.value?.edit_form;
     if (!base || entry.value !== "volumes") return undefined;
@@ -137,6 +149,7 @@ export function useWaterVolumeEditor({
   );
   const planningVolumes = computed(() => entry.value === "volumes");
   const scaledDraft = shallowRef<FormValues>({});
+  const mineralizationApplicable = computed(() => !usesTotalWater.value || draftTotal.value !== 0);
   const waterTouched = ref(false);
   const waterDirty = computed(() => {
     const view = formView.value;
@@ -239,6 +252,7 @@ export function useWaterVolumeEditor({
     onlineContext,
     hasTargets,
     hasPotassiumTarget,
+    applicable: mineralizationApplicable,
     scaledDraft,
     planningVolumes,
     blocked: () => blocked(),
@@ -256,6 +270,7 @@ export function useWaterVolumeEditor({
 
   const incompatibleVolumes = computed(
     () =>
+      !usesTotalWater.value &&
       scaledDraft.value.scale_recipe === true &&
       (["mash_water_volume", "sparge_water_volume"] as const).some((field) => {
         const volume = scaledDraft.value[field];
@@ -264,7 +279,7 @@ export function useWaterVolumeEditor({
   );
 
   function positiveOriginal(field: WaterField) {
-    const volume = originalVolumes.value[field];
+    const volume = originalVolumes.value[usesTotalWater.value ? "mash_water_volume" : field];
     return typeof volume === "number" && volume > 0;
   }
 
@@ -513,6 +528,8 @@ export function useWaterVolumeEditor({
     targets,
     hasTargets,
     waterVolumeLabels,
+    mineralizationApplicable,
+    usesTotalWater,
     form,
     unavailableScale,
     scaleReasonId,
