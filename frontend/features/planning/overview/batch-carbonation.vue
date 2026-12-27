@@ -519,9 +519,11 @@ const missingStatistics = computed(() => {
   const id = fields.value?.sensor;
   return Boolean(id && hass.value?.states?.[id]?.attributes?.state_class !== "measurement");
 });
-const manualTemperature = computed(
-  () => latest.value.find((row) => row.kind === "temperature_reading")?.temperature_c,
+const manualTemperatureReading = computed(() =>
+  latest.value.find((row) => row.kind === "temperature_reading"),
 );
+const manualTemperature = computed(() => manualTemperatureReading.value?.temperature_c);
+const displayedTemperature = computed(() => sensorTemperature.value ?? manualTemperature.value);
 const recommendationInputs = computed(() => {
   let temperature: number | undefined;
   let target: number | undefined;
@@ -637,6 +639,15 @@ function duration(start?: string, end = now()) {
       <p>{{ t("duration") }} · {{ duration(session.started_at, session.ended_at) }}</p>
       <p v-if="session.target_vols !== undefined">
         {{ t("target") }} · {{ formatNumber(session.target_vols, 1) }}
+      </p>
+      <p v-if="live && !form && displayedTemperature !== undefined">
+        {{ t("temperature") }} · {{ formatNumber(displayedTemperature, 1) }}
+        <template v-if="sensorTemperature !== undefined && currentSensor">
+          · {{ currentSensor.source_id }}
+        </template>
+        <template v-else-if="manualTemperatureReading">
+          · {{ formatTime(manualTemperatureReading.at) }}
+        </template>
       </p>
       <p v-if="lastPressure?.pressure_bar !== undefined">
         {{ t("last_pressure") }} · {{ formatNumber(lastPressure.pressure_bar) }} bar ·
