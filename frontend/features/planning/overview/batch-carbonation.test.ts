@@ -495,6 +495,12 @@ it("clears incompatible evidence and discards the previous source response", asy
   expect(ui.field(/^Volume/).value).toBe("27");
   expect(ui.field(/^Target/).value).toBe("2.4");
   late.resolve({ residual_vols: 0.8422111503, mass_g: 186.4584786 });
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  await nextTick();
+  expect(ui.root.textContent).not.toContain("0.842211 vols");
+  expect(ui.root.textContent).not.toContain("186 g");
+  expect(ui.root.textContent).toContain("Closed fermentation estimate · Unknown");
+  expect(ui.root.textContent).toContain("Calculated dose · Unknown");
   ui.input(/^Evidence time$/, "2026-01-01T12:00");
   ui.input(/^Measured beer temperature$/, "12");
   ui.input(/^Measured gauge pressure$/, "1");
