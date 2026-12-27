@@ -330,6 +330,14 @@ def _empty_ranges(result: HopCalculation, effective: Recipe) -> None:
     }
 
 
+def _unavailable_calculation(
+    result: HopCalculation, effective: Recipe, range_requested: bool
+) -> HopCalculation:
+    if range_requested:
+        _empty_ranges(result, effective)
+    return result
+
+
 def calculate_hop_draft(
     draft: HopPlanDraft,
     search: bool,
@@ -355,6 +363,11 @@ def calculate_hop_draft(
         "current": {"status": "missing_input"},
         "original": {"status": "missing_input"},
     }
+    if recipe["type"] == "extract":
+        result["target"] = result["current"] = result["original"] = {
+            "status": "outside_model"
+        }
+        return _unavailable_calculation(result, effective, range_requested)
     boil = recipe.get("boil")
     gravity = recipe.get("original_gravity")
     chiller = plan["basis"]["conditions"].get("chiller_type")
@@ -384,9 +397,7 @@ def calculate_hop_draft(
             ("extract_contribution", extract_contribution),
         )
         result["missing_inputs"] = [reason for reason, absent in missing if absent]
-        if range_requested:
-            _empty_ranges(result, effective)
-        return result
+        return _unavailable_calculation(result, effective, range_requested)
     minutes = duration_seconds(boil["boil_time"]) / 60
     volume = planned_post_boil_l(
         recipe["batch_size"],
@@ -401,9 +412,7 @@ def calculate_hop_draft(
         result["target"] = result["current"] = result["original"] = {
             "status": "unsupported_addition"
         }
-        if range_requested:
-            _empty_ranges(result, effective)
-        return result
+        return _unavailable_calculation(result, effective, range_requested)
     additions = plan["additions"]
     grams = tuple(
         Mass(amount).magnitude_in("g") if is_mass(amount) else None
@@ -427,16 +436,12 @@ def calculate_hop_draft(
         kinetics = prepare_hot_kinetics(profile, budget=budget)
     except BudgetExhausted:
         result["target"] = result["current"] = result["original"] = {"status": "budget"}
-        if range_requested:
-            _empty_ranges(result, effective)
-        return result
+        return _unavailable_calculation(result, effective, range_requested)
     except ValueError, ProfileUnavailable, OverflowError:
         result["target"] = result["current"] = result["original"] = {
             "status": "outside_model"
         }
-        if range_requested:
-            _empty_ranges(result, effective)
-        return result
+        return _unavailable_calculation(result, effective, range_requested)
     result["post_boil_l"] = volume
     result["evaporation_l"] = evaporation
     context = PlanningForecast(

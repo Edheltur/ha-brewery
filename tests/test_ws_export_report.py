@@ -34,6 +34,52 @@ class ExportReportWebSocketTest(WebSocketTestCase):
     async def test_extract_boil_start_through_export_and_recipe_creation(self) -> None:
         await self._extract_through_export("boil")
 
+    def _extract_ingredients(self, mode: str) -> list[dict]:
+        dry = mode == "heat"
+        extract = {
+            "name": "Dry extract"
+            if dry
+            else "Pre-hopped liquid extract"
+            if mode == "mix"
+            else "Liquid extract",
+            "type": "dry extract" if dry else "extract",
+            "color": {"unit": "EBC", "value": 10},
+            "amount": {"unit": "kg" if dry else "l", "value": 18},
+            "yield": {"fine_grind": {"unit": "%", "value": 75}},
+            **(
+                {"timing": {"use": "add_to_boil", "time": {"unit": "min", "value": 5}}}
+                if mode == "boil"
+                else {}
+            ),
+        }
+        fermentables = [extract]
+        if dry:
+            fermentables.append(
+                {
+                    "name": "Caramel malt",
+                    "type": "grain",
+                    "color": {"unit": "EBC", "value": 100},
+                    "amount": {"unit": "kg", "value": 0.4},
+                    "yield": {"fine_grind": {"unit": "%", "value": 75}},
+                }
+            )
+        self.original["ingredients"]["fermentable_additions"] = fermentables
+        if mode == "boil":
+            self.original["ingredients"]["hop_additions"] = [
+                {
+                    "name": "Cascade",
+                    "alpha_acid": {"unit": "%", "value": 6},
+                    "amount": {"unit": "g", "value": 20},
+                    "timing": {
+                        "use": "add_to_boil",
+                        "time": {"unit": "min", "value": 5},
+                    },
+                }
+            ]
+        else:
+            self.original["ingredients"].pop("hop_additions", None)
+        return fermentables
+
     async def _extract_through_export(self, mode: str) -> None:
         self.original["type"] = "extract"
         if mode == "boil":
@@ -41,15 +87,8 @@ class ExportReportWebSocketTest(WebSocketTestCase):
         else:
             self.original.pop("boil", None)
         self.original["batch_size"] = {"unit": "l", "value": 20}
-        liquid = {
-            "name": "Liquid extract",
-            "type": "extract",
-            "color": {"unit": "EBC", "value": 10},
-            "amount": {"unit": "l", "value": 18},
-            "yield": {"fine_grind": {"unit": "%", "value": 75}},
-        }
-        self.original["ingredients"]["fermentable_additions"] = [liquid]
-        self.original["ingredients"].pop("hop_additions", None)
+        dry = mode == "heat"
+        fermentables = self._extract_ingredients(mode)
         water = {
             "name": "Source water",
             "amount": {"unit": "l", "value": 4},
@@ -94,6 +133,21 @@ class ExportReportWebSocketTest(WebSocketTestCase):
                 planned["process_selection"], {"status": "ready", "mode": "boil"}
             )
             confirmed = planned
+            forecast = await batch(
+                "preview_hop_calculation",
+                **basis,
+                package_revisions={},
+                additions=[
+                    {
+                        "recipe_addition_index": 0,
+                        "variety": "Cascade",
+                        "grams": 20,
+                        "in_correction_group": True,
+                    }
+                ],
+                refresh_aging=False,
+            )
+            self.assertEqual(forecast["current"], {"status": "outside_model"})
         else:
             self.assertNotIn("start_form", planned)
             thermal = (
@@ -104,6 +158,15 @@ class ExportReportWebSocketTest(WebSocketTestCase):
                 "confirm_process", batch_id=batch_id, mode=mode, **basis, **thermal
             )
             self.assertEqual(obsolete["error"]["code"], "planning_conflict")
+        planned_export = await batch("export")
+        planned_beer = import_recipe(
+            planned_export["document"], 0, loader=DocumentLoader()
+        )
+        self.assertEqual(planned_beer["batch_size"], {"value": 20, "unit": "l"})
+        self.assertEqual(
+            planned_beer["ingredients"]["water_additions"][0]["amount"],
+            {"value": 17 if mode == "boil" else 10, "unit": "l"},
+        )
         started = await batch(
             "start",
             expected_revision=confirmed["revision"],
@@ -126,6 +189,8 @@ class ExportReportWebSocketTest(WebSocketTestCase):
             revision = state["revision"]
             return state
 
+        if dry:
+            await execute("prepare_grain")
         await execute("prepare_brewery")
         await execute("prepare_instruments")
         await execute("start_mixing")
@@ -133,6 +198,19 @@ class ExportReportWebSocketTest(WebSocketTestCase):
         portion_id = state["journal"][-1]["entries"][-1]["entry"]["id"]
         for _ in range(5):
             await execute("add_main_water")
+        if dry:
+            await execute(
+                "clarify_steeping",
+                ingredient_index="1",
+                suitable=True,
+                temperature_c=68,
+                duration_seconds=900,
+            )
+            await execute("record_steeping", ingredient_index="1")
+        if mode == "boil":
+            await execute("start_boil_heating")
+            await execute("start_boil")
+            await execute("add_hop", recipe_addition_index="0")
         state = await execute("add_fermentable", recipe_addition_index="0")
         dose_id = state["journal"][-1]["entries"][-1]["entry"]["id"]
         correction = await self._command(
@@ -149,8 +227,6 @@ class ExportReportWebSocketTest(WebSocketTestCase):
             await execute("start_heating")
             await execute("finish_heating")
         elif mode == "boil":
-            await execute("start_boil_heating")
-            await execute("start_boil")
             await execute("finish_boil")
         await execute("prepare_fermenter")
         if mode == "boil":
@@ -196,20 +272,29 @@ class ExportReportWebSocketTest(WebSocketTestCase):
             self.assertEqual(result["batch_size"], {"value": 19, "unit": "l"})
             self.assertEqual(
                 result["ingredients"]["fermentable_additions"][0]["amount"],
-                {"value": 17, "unit": "l"},
+                {"value": 17, "unit": "kg" if dry else "l"},
             )
             self.assertNotIn("ibu_estimate", result)
             self.assertEqual(
                 result["ingredients"]["water_additions"][0]["amount"],
                 {"value": 17 if mode == "boil" else 10, "unit": "l"},
             )
+        imported = await self._command(
+            "import",
+            document=self._document({**beer, "name": f"Reimported {mode} extract"}),
+            position=0,
+        )
+        self.assertTrue(imported["success"], imported)
+        imported_id = imported["result"]["recipe"]["id"]
+        replan = await self._batch_command("create_form", recipe_id=imported_id)
+        self.assertTrue(replan["success"], replan)
         if mode == "boil":
             self.assertGreater(beer["boil"]["boil_time"]["value"], 0)
         elif mode == "heat":
             self.assertIn("Planned heat temperature: 72 °C", beer["notes"])
         original = (await self._command("get", recipe_id=recipe_id))["result"]["recipe"]
         self.assertEqual(
-            original["beerjson"]["ingredients"]["fermentable_additions"], [liquid]
+            original["beerjson"]["ingredients"]["fermentable_additions"], fermentables
         )
         self.assertEqual(
             original["beerjson"]["ingredients"]["water_additions"], [water]

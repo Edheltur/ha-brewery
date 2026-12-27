@@ -190,7 +190,7 @@ def project_non_grain_water(
     plan: WaterPlan | None,
     actual: VolumeBalance | None,
     notes: list[str],
-) -> None:
+) -> bool:
     """Represent only a complete added-water total with a compatible profile."""
     volume = actual.total_water_l if actual is not None else None
     source = "recorded"
@@ -207,7 +207,7 @@ def project_non_grain_water(
                 volume = main + dilution
     if volume is None:
         notes.append("Complete added-water plan unavailable. Recipe water retained.")
-        return
+        return False
 
     notes.append(f"Total added water at 20 °C: {volume:g} L ({source}).")
     ingredients = recipe["ingredients"]
@@ -222,19 +222,20 @@ def project_non_grain_water(
         ingredients["water_additions"] = [
             _water_addition("Recipe water target", targets, volume)
         ]
-        return
+        return volume > 0
     if profiles and (len(profiles) == 1 or volume == 0):
         for entry in profiles:
             entry["amount"] = liters(volume)
         ingredients["water_additions"] = profiles
         notes.append("Water composition retained from the source recipe.")
-        return
+        return False
     if profiles:
         ingredients["water_additions"] = profiles
     notes.append(
         "Added-water volume cannot be represented with a complete compatible "
         "BeerJSON profile. Earlier amounts omitted."
     )
+    return False
 
 
 def _apply_catalog_water(recipe: RecipeType, targets: Ions, notes: list[str]) -> bool:

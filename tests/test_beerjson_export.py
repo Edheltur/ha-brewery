@@ -896,13 +896,44 @@ class BeerJsonExportTest(TestCase):
             ),
         ]
         original = deepcopy(beer)
-        result = self._batch_recipe(raw)
-        exported = import_recipe(json.dumps(result.document), 0, loader=self.loader)
-        self.assertEqual(exported["batch_size"], _quantity(19, "l"))
+        for reserve in (0, 2):
+            with self.subTest(reserve=reserve):
+                raw["water_plan"]["sparge_water_reserve_volume"] = _volume(reserve, 20)
+                result = self._batch_recipe(raw)
+                exported = import_recipe(
+                    json.dumps(result.document), 0, loader=self.loader
+                )
+                self.assertEqual(exported["batch_size"], _quantity(19, "l"))
+                self.assertEqual(
+                    exported["ingredients"]["water_additions"][0]["amount"],
+                    _quantity(0, "l"),
+                )
+                self.assertEqual(beer, original)
+
+        draft = deepcopy(raw)
+        draft["brew"]["journal"].pop()
+        [planned] = self._batch_recipe(draft).document["beerjson"]["recipes"]
+        self.assertEqual(planned["batch_size"], _quantity(20, "l"))
         self.assertEqual(
-            exported["ingredients"]["water_additions"][0]["amount"], _quantity(0, "l")
+            planned["ingredients"]["water_additions"][0]["amount"], _quantity(0, "l")
         )
-        self.assertEqual(beer, original)
+        self.assertIn("0 L (plan)", planned["notes"])
+
+        split = deepcopy(raw)
+        split["brew"]["journal"].insert(
+            -1,
+            _entry(
+                6,
+                "prepare_in_fermenter",
+                "operation_completed",
+                action="register_portion",
+                portion_name="B",
+                id="portion-b",
+            ),
+        )
+        [incomplete] = self._batch_recipe(split).document["beerjson"]["recipes"]
+        self.assertEqual(incomplete["batch_size"], _quantity(20, "l"))
+        self.assertIn("planned batch size retained", incomplete["notes"])
 
         batch = self.loader.batch_payload(raw)
         saved_brew = batch["brew"]

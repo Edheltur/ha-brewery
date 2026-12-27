@@ -124,16 +124,15 @@ def _export(
     targets = recipe_targets_mg_l(source)
     volumes = report.volumes if report is not None else None
     if non_grain:
-        project_non_grain_water(recipe, targets, plan, volumes, notes)
-        replaced = False
+        replaced = project_non_grain_water(recipe, targets, plan, volumes, notes)
     else:
         targets, replaced = project_water(
             recipe, targets, plan, profiles, volumes, notes
         )
     if batch is not None:
         clarifications = batch.get("clarifications", {})
-        if non_grain and (process := clarifications.get("process")) is not None:
-            _apply_process_plan(recipe, process, notes)
+        if non_grain and "recipe" in batch["brew"]:
+            _apply_process_plan(recipe, clarifications.get("process"), notes)
         chiller = clarifications.get("chiller_type")
         if chiller is not None:
             notes.append(f"Chiller: {chiller}.")
@@ -184,8 +183,10 @@ def _export(
 
 
 def _apply_process_plan(
-    recipe: RecipeType, process: ProcessClarification, notes: list[str]
+    recipe: RecipeType, process: ProcessClarification | None, notes: list[str]
 ) -> None:
+    if process is None:
+        return
     mode = process["mode"]
     notes.append(f"Saved batch preparation mode: {mode}.")
     if (duration := process.get("duration_seconds")) is not None:

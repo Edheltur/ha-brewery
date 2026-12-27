@@ -38,6 +38,7 @@ from ..domain.calculations.water_volumes import (
 )
 from ..domain.efsm.addition_timing import boil_addition_remaining, is_cooling_addition
 from ..domain.efsm.brew_report import non_grain_planned_ratios
+from ..domain.efsm.non_grain import is_non_grain
 from ..domain.quantities import Mass, Volume, is_mass
 from ..domain.storage.sqlite import RevisionConflictError
 from ..domain.tempered_volumes import (
@@ -542,7 +543,13 @@ def _project_hops(
         if "recipe_id" in batch["brew"]:
             result["effective_recipe"] = scaled
         return
-    if forecast := plan.get("forecast"):
+    brew = batch["brew"]
+    extract_route = (
+        is_non_grain(brew)
+        if "recipe" in brew
+        else original["beerjson"]["type"] == "extract"
+    )
+    if not extract_route and (forecast := plan.get("forecast")) is not None:
         result["effective_hop_ibu"] = forecast["baseline_ibu"]
         if scenario_range := forecast.get("range"):
             result["effective_hop_range"] = scenario_range
