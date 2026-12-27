@@ -493,6 +493,96 @@ class SpundingTest(WebSocketTestCase):
             await save(loser, historical)
         self.assertEqual((await read(loser)).payload, saved.payload)
 
+    async def test_forced_without_equipment_keeps_a_disconnected_regulator_gap(self):
+        started = await self._start_brew_for_ws()
+        batch_id = started["batch"]["id"]
+        revision = await self._complete_for_carbonation(batch_id)
+        monday = dt_util.utcnow() - timedelta(days=4)
+        tuesday = monday + timedelta(days=1)
+        wednesday = tuesday + timedelta(days=1)
+        thursday = wednesday + timedelta(days=1)
+        friday = thursday + timedelta(minutes=5)
+        dates = [
+            value.isoformat()
+            for value in (monday, tuesday, wednesday, thursday, friday)
+        ]
+        session = {
+            "id": "forced",
+            "method": "forced",
+            "target_vols": 2.4,
+            "started_at": dates[0],
+            "ended_at": dates[-1],
+            "facts": [
+                {
+                    "id": "temp",
+                    "at": dates[0],
+                    "kind": "temperature_reading",
+                    "temperature_c": 4,
+                },
+                {
+                    "id": "draw",
+                    "at": dates[0],
+                    "kind": "regulator_setting",
+                    "pressure_bar": 1.2,
+                },
+                {"id": "off", "at": dates[1], "kind": "regulator_disconnected"},
+                {
+                    "id": "gas",
+                    "at": dates[2],
+                    "kind": "co2_added",
+                    "pressure_after_bar": 0.9,
+                },
+                {
+                    "id": "on",
+                    "at": dates[3],
+                    "kind": "regulator_setting",
+                    "pressure_bar": 0,
+                },
+            ],
+            "final_measurements": {"pressure_bar": 0.8, "temperature_c": 4},
+        }
+        command = {
+            "namespace": "carbonation",
+            "batch_id": batch_id,
+            "session_id": "forced",
+        }
+        result = await self._command(
+            "save", **command, session=session, expected_revision=revision
+        )
+        self.assertTrue(result["success"], result)
+        self.assertEqual(result["result"]["devices"], [])
+        self.assertEqual(result["result"]["batch"]["carbonations"], [session])
+        expected = [
+            {"started_at": dates[0], "ended_at": dates[1], "pressure_bar": 1.2},
+            {"started_at": dates[3], "ended_at": dates[-1], "pressure_bar": 0},
+        ]
+        self.assertEqual(result["result"]["regulator_intervals"]["forced"], expected)
+        corrected = deepcopy(session)
+        corrected["facts"][2]["at"] = dates[2]
+        changed = await self._command(
+            "save",
+            **command,
+            session=corrected,
+            expected_revision=result["result"]["revision"],
+        )
+        expected[0]["ended_at"] = dates[2]
+        self.assertEqual(changed["result"]["regulator_intervals"]["forced"], expected)
+        self.assertEqual(
+            changed["result"]["batch"]["carbonations"][0]["facts"][3],
+            session["facts"][3],
+        )
+
+        calculation = await self._command(
+            "calculate",
+            namespace="carbonation",
+            temperature_c=4,
+            target_vols=2.4,
+            pressure_bar=0.8,
+        )
+        self.assertTrue(calculation["success"], calculation)
+        self.assertGreater(calculation["result"]["recommended_pressure_bar"], 0)
+        self.assertGreater(calculation["result"]["equilibrium_estimate_vols"], 1.5)
+
     async def test_recovers_committed_pressure_only_for_current_assignment(self):
         self.original["carbonation"] = 2.4
         started = await self._start_brew_for_ws()
