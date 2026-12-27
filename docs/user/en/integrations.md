@@ -1,0 +1,32 @@
+[Русский](../ru/integrations.md) · **English** · [Contents](README.md) · [Brewery](../../../README.md)
+
+# Integrations
+
+<a name="lists"></a>
+
+## Shopping and preparation tasks
+
+- **Shopping.** In a [saved batch](planning.md), select items and choose **Add to shopping list**. You need an accessible HA Shopping list. Select **Open shopping list** to check the result.
+- **Preparation.** In the planned batch overview, review **Preparation tasks**, select the items you need and choose **Add tasks**. For example, collect reverse-osmosis water according to the plan or freeze ice for a pre-chiller 3–4 days before brewing.
+
+An administrator creates the shared **Brewery** Local to-do list by sending the first items. Anyone with permission to manage the list can then send tasks. The list name depends on the HA system language. Adding a task does not mark it complete. Rescheduling a brew leaves existing tasks unchanged. Edit them in HA.
+
+If only some items failed, retry just those rows. If the response was lost, check the HA list first. Retrying can create duplicates.
+
+<a name="fermentation"></a>
+
+## Link a transfer to Fermentation
+
+You need [Fermentation](https://github.com/Edheltur/ha-fermentation) installed, a RAPT Pill with its SG sensor enabled and HA administrator permissions. You can finish brewing without a link and create it later.
+
+1. On a saved [transfer](brew-day.md#transfer), select **Create fermentation**. For an older unnamed transfer, enter a name in the log first. Brewery opens the Fermentation page in HA with a prepared request.
+2. Select **Add** on that request. Check the suggested name, any initial readings and the delay before observation starts. The default is 10 minutes after creation. You can adjust the delay.
+3. Select the RAPT Pill and confirm setup. For several fermenters, repeat these steps for each transfer.
+
+If the form is open, select **Continue setup**. If the outcome is unknown or the device exists but the link was not saved, return to that same request and select **Recover link** when available. Do not create another batch.
+
+**The link is permanent.** Each transfer creates one new device. You cannot select an existing device, unlink it, replace it or create it again for the same transfer. Initial measurements are sent once. Later log corrections do not change Fermentation data.
+
+The report reads HA entity states as Fermentation and its sources update them. You can open the device if authorized. An unavailable reading or device leaves the value missing. **No data** does not mean zero or remove the link.
+
+[Gas Management](https://github.com/Edheltur/ha-gas-management) tracks CO₂ independently. It does not exchange data with Brewery.

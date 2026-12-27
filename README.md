@@ -1,80 +1,60 @@
+**English** · **[Русский](README.ru.md)**
+
+[User guide](docs/user/en/README.md) · [Руководство пользователя](docs/user/ru/README.md)
+
 # Brewery
 
-[![Открыть Brewery в Marketplace Home Assistant](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=Edheltur&repository=ha-brewery&category=integration)
+Plan and log all-grain brews in Home Assistant. Import a BeerJSON recipe, scale the ingredients, prepare reverse-osmosis water and follow the brew from mash to yeast pitch. Brewery records what you do. You control the equipment.
 
-Интеграция Home Assistant для домашнего пивоварения: от импорта рецепта и планирования партии до сопровождения варочного дня и анализа фактических результатов.
+<a name="возможности"></a>
 
-## Возможности
+- Manage recipes and batches. Send shopping items and preparation tasks to Home Assistant. Since the v1.2.0 release, the development branch has added [hop dose adjustments](docs/user/en/hopping.md).
+- Record additions, temperatures, volumes, gravity and pH. Compare the plan with the brew report, including efficiency, charts and instrument readings.
+- Export BeerJSON or turn a completed batch into a new recipe.
 
-- Каталог рецептов BeerJSON и история партий.
-- Масштабирование рецептуры и планирование объёмов воды.
-- Расчёт водоподготовки для осмотической воды, подготовка сырья и списки покупок Home Assistant.
-- Пошаговое сопровождение цельнозерновой варки, регистрация операций и измерений.
-- Отчёт о варке: хронометраж, баланс объёмов, эффективность, графики измерений и метрология.
-- Экспорт BeerJSON и создание уточнённого рецепта по завершённой варке.
-- Связь переливов с устройствами [Fermentation](https://github.com/Edheltur/ha-fermentation).
+The cards follow your Home Assistant profile language (English or Russian). [Check which features are in your version](docs/user/en/README.md#versions).
 
-Интерфейс доступен на русском и английском языках; язык определяется профилем Home Assistant.
+<a name="установка"></a>
 
-## Установка
+## Installation
 
-Требуется **Home Assistant 2026.11 или новее**.
+[![Open Brewery in the Home Assistant Marketplace](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=Edheltur&repository=ha-brewery&category=integration)
 
-Откройте Marketplace кнопкой выше или добавьте `Edheltur/ha-brewery` через **Настройки → Marketplace → Добавить по ссылке**. Выберите **Brewery → Установить**.
+Requires **Home Assistant 2026.11.0 or later** and an administrator for setup. Open the badge or go to **Settings → Marketplace → Add from link** and enter `Edheltur/ha-brewery`. Connect GitHub if prompted. Select **Brewery → Install** and complete [integration setup](docs/user/en/installation.md). Restart if prompted.
 
-После установки перезапустите Home Assistant и добавьте **Brewery** через **Настройки → Устройства и службы → Добавить интеграцию**.
+<a name="дашборд"></a>
 
-## Дашборд
+## Dashboard
 
-В редакторе дашборда выберите **Добавить карточку → Brewery** для каталога рецептов и партий. Для оперативного доступа к варке добавьте **Brewery — Current brew**. В стандартном режиме хранения ресурсов интеграция сама зарегистрирует общий JavaScript-модуль.
+Add **Brewery** for the catalog and optionally **Brewery — Current brew** for quick access on brew day. See [setup, Panel example and YAML resources](docs/user/en/installation.md#cards).
 
-Рекомендуется разместить карточки в отдельных представлениях Panel. Пример YAML:
+<a name="первая-варка"></a>
 
-```yaml
-views:
-  - type: panel
-    title: Каталог
-    path: catalog
-    icon: mdi:library-shelves
-    cards:
-      - type: custom:brewery-card
-  - type: panel
-    title: Варка
-    path: brewery
-    icon: mdi:pot-steam-outline
-    cards:
-      - type: custom:brewery-current-brew-card
-```
+## First brew
 
-Подробности настройки, включая ресурсы Lovelace в YAML, — в [руководстве пользователя](docs/user-guide.md#карточки-lovelace).
+[Import a recipe](docs/user/en/recipes.md), [plan a batch](docs/user/en/planning.md), then [start brewing](docs/user/en/brew-day.md). Record each transfer and yeast pitch before finishing. [Review the report](docs/user/en/reports.md) to plan your next brew.
 
-## Первая варка
+<a name="ограничения"></a>
 
-1. Импортируйте рецепт из файла BeerJSON в каталоге.
-2. Откройте рецепт, создайте партию, уточните масштаб, воду и технологию.
-3. Начните варку и выполняйте действия, предложенные на текущем этапе. Регистрируйте фактические операции и измерения.
-4. После перелива и внесения дрожжей завершите варку. Изучите отчёт, при необходимости исправьте записи журнала и экспортируйте уточнённый рецепт.
+Prepare recipes in an external editor. Supported mash steps are `infusion`, `temperature` and `sparge`. See [scope and limitations](docs/user/en/README.md#scope).
 
-## Ограничения
+<a name="связанные-интеграции"></a>
 
-Поддерживается цельнозерновое пивоварение с этапами затирания infusion, temperature и sparge. Встроенного редактора рецептур, профилей оборудования и рецептурного прогноза OG, FG, ABV, EBC и IBU пока нет. Интеграция сопровождает и документирует варку, а не управляет пивоварней.
+## Related integrations
 
-Подробнее — [поддерживаемые возможности и ограничения](docs/ha-brewery.md#18-поддерживаемые-возможности-и-ограничения).
+- [Fermentation](https://github.com/Edheltur/ha-fermentation) tracks fermentation and can link to individual transfers.
+- [Gas Management](https://github.com/Edheltur/ha-gas-management) tracks CO₂ cylinders independently.
 
-## Документация
+<a name="документация"></a>
 
-- [Руководство пользователя](docs/user-guide.md).
-- [Разработка и проверки](CONTRIBUTING.md).
-- [Сопровождение и выпуск версий](docs/release.md).
-- [Функциональная спецификация](docs/ha-brewery.md).
+## Project documentation
 
-## Связанные интеграции
+[Development](CONTRIBUTING.md) · [Releases](docs/release.md) · [Functional specification](docs/ha-brewery.md) (in Russian)
 
-- [Fermentation](https://github.com/Edheltur/ha-fermentation) — наблюдение за брожением и расчёт его показателей; поддерживается связь с Brewery.
-- [Gas Management](https://github.com/Edheltur/ha-gas-management) — независимый учёт остатка CO₂ в баллонах.
+<a name="лицензия"></a>
 
-## Лицензия
+## License
 
-Собственные материалы проекта распространяются под [MIT-0](LICENSE). Лицензия не изменяет условия использования сторонних материалов, в том числе внешних справочников. См. [THIRD_PARTY.md](custom_components/brewery/THIRD_PARTY.md).
+The project's own material is released under [MIT-0](LICENSE). Third-party materials, including external catalogs, remain subject to their own terms. See [THIRD_PARTY.md](custom_components/brewery/THIRD_PARTY.md).
 
-Карточка поставляет ApexCharts.js по [Open-Source Project Exception](https://apexcharts.com/legal/terms/). Условия использования ApexCharts определяет [лицензия Apex](https://apexcharts.com/license/).
+The card distributes ApexCharts.js under the [Open-Source Project Exception](https://apexcharts.com/legal/terms/). Use of ApexCharts is governed by the [Apex license](https://apexcharts.com/license/).

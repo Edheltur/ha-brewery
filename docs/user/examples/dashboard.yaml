@@ -1,0 +1,13 @@
+views:
+  - type: panel
+    title: Brewery
+    path: catalog
+    icon: mdi:library-shelves
+    cards:
+      - type: custom:brewery-card
+  - type: panel
+    title: Current brew
+    path: brewery
+    icon: mdi:pot-steam-outline
+    cards:
+      - type: custom:brewery-current-brew-card

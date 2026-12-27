@@ -1,6 +1,6 @@
 # Разработка ha-brewery
 
-[Описание продукта и установка](README.md) · [Сопровождение и выпуск](docs/release.md) · [Регламент работы](AGENTS.md).
+[Описание продукта и установка](README.ru.md) · [Сопровождение и выпуск](docs/release.md) · [Регламент работы](AGENTS.md).
 
 ## Карта репозитория
 
@@ -47,7 +47,7 @@ just build check-package
 
 Исходники карточки на Vue 3 находятся в [frontend/](frontend/). `just build-frontend` собирает ES-модуль, CSS для Shadow DOM и отдельные модули локалей в `dist/card/`. HACS ZIP включает эти файлы.
 
-Настройка карточек для пользователя — в [руководстве](docs/user-guide.md#карточки-lovelace). Технические контракты — в [T15](docs/adr/T15_01-frontend.md).
+Настройка карточек для пользователя — в [руководстве](docs/user/ru/installation.md#cards). Технические контракты — в [T15](docs/adr/T15_01-frontend.md).
 
 ### Качество Python-кода
 
@@ -58,6 +58,14 @@ just build check-package
 Изменяя dev-зависимости, выполните `uv lock` и закоммитьте `pyproject.toml` и `uv.lock`. Runtime-зависимости — `manifest.json` (управляет HA).
 
 В корне `custom_components/brewery/` оставляйте Python-модули, которые Home Assistant загружает по имени. [Список для Home Assistant 2026.11.0](scripts/check_integration_layout.py) включает платформы сущностей и точки входа интеграции, например `sensor.py`, `config_flow.py` и `backup.py`. Адаптеры к API Home Assistant размещайте в `adapters/`, остальные модули — в пакетах по назначению. Сверяйте список с Home Assistant при повышении минимальной поддерживаемой версии.
+
+## Пользовательская документация
+
+[README.ru.md](README.ru.md) и [README.md](README.md) знакомят с продуктом. Подробные инструкции пишите в [docs/user/ru/](docs/user/ru/README.md) и переводите в [docs/user/en/](docs/user/en/README.md) под теми же именами. Сверяйте подписи с локалями карточки. Правило для PR и ревью — [AGENTS.md § 3](AGENTS.md#3-реализация-и-проверки).
+
+Используйте относительные ссылки на конкретные файлы, включая `README.md` в оглавлениях. Так GitHub и Marketplace сохраняют контекст версии. Для переходов к разделам задавайте одинаковые `<a name="…"></a>` в обеих главах. Сохраняйте старые адреса в [указателе](docs/user-guide.md). Общие примеры YAML и BeerJSON размещайте один раз в [docs/user/examples/](docs/user/examples/).
+
+Скриншоты храните парами в `docs/user/assets/ru/` и `docs/user/assets/en/` под одинаковыми именами. Повторяйте демонстрационные данные, состояние интерфейса, размеры экрана и тему. Для общих иллюстраций используйте `docs/user/assets/shared/`. Предпочтительны WebP для снимков и SVG для схем. Локализуйте alt-текст, исключите персональные данные. Создавайте каталоги по мере появления файлов. Руководство, примеры и иллюстрации остаются вне `brewery.zip`.
 
 ## Документация проекта
 

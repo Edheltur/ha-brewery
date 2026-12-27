@@ -1,0 +1,26 @@
+[Русский](../ru/hopping.md) · **English** · [Contents](README.md) · [Brewery](../../../README.md)
+
+# Hopping
+
+**After v1.2.0.** Use **Technology** in a saved batch to select hops and estimate bitterness. Calculations are optional. If inputs are missing, keep the recipe doses or save a manual plan without a forecast.
+
+## From package to plan
+
+1. Open **Hopping → Edit hop plan**. For an addition, select **Choose package**. Pick a saved package, select **New passport** to record a new one or continue without a package.
+2. Copy the name, hop form and alpha acid content (AA) from the label. Leave unknown AA unknown instead of copying a variety average. For aging estimates, check the harvest year, packing and purchase dates, and storage conditions at the retailer and at home. Record the precision and source of each date. If you reschedule the brew, check the assessment date and use **Refresh aging estimate** if needed.
+3. Check the grams for each addition. Select **Correction group** for eligible rows the search may adjust. Select **Find hop doses**. Compare recipe and current doses, **By label** and **With aging** options, the target and the day-42 forecast.
+4. If the recommendation suits you, select **Apply doses** to copy the amounts into the editor. Check the forecast again and select **Save**. If the package record or plan has changed, reload it and review your selection before confirming.
+
+## Interpret IBU estimates
+
+Brewery estimates whole-batch bitterness with the SMPH model. Distinguish the author's estimate from the target calculated from the original recipe. Results depend on hop properties, volume, gravity, boil and cooling. Without an aging estimate, a label-based forecast may be conditional. An unreachable target differs from an exhausted calculation budget. In the latter case the search was inconclusive.
+
+**Calculate IBU range** explores additional raw material scenarios. Check the coverage. The bounds describe the scenarios evaluated. They give no measure of forecast accuracy or guarantee of a laboratory result.
+
+<a name="refine"></a>
+
+## Before the first hop addition
+
+After lautering, while heating the wort or early in the boil, enter the volume, gravity and pH measured before the boil, if available. With a starting forecast and usable readings, select **Refine hop doses** before the first hop addition and before its scheduled time passes. The target is now the forecast from the plan accepted at brew start.
+
+Check grams and IBU. Choose **Apply** or **Keep current doses**. Measurements alone leave the doses unchanged. Until the same cutoff, use **Restore start-plan doses** to undo an accepted adjustment. You can skip refinement. After brewing, compare the plan with the [estimate based on the log](reports.md#ibu).
