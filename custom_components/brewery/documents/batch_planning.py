@@ -29,7 +29,6 @@ from ..domain.calculations.recipe_scaling import (
     validate_scaled_water_volumes,
 )
 from ..domain.calculations.salt_optimization import suggest_mineralization
-from ..domain.calculations.water_reachability import ions_outside_tolerance
 from ..domain.calculations.water_volumes import (
     has_juice_base,
     liters,
@@ -122,10 +121,6 @@ class WaterPlanOutdatedError(ValueError):
 
 class LiquidBaseRequiredError(ValueError):
     """The recipe needs a suitable liquid base when primary water is zero."""
-
-
-class WaterPlanUnreachableError(ValueError):
-    """Rounded doses miss at least one target in an active vessel."""
 
 
 class WaterVolumesRequiredError(ValueError):
@@ -1056,13 +1051,6 @@ class BatchPlanning:
             acceptance.calculation,
             confirmation=acceptance.confirmation,
         )
-        if uses_total_water(recipe) and any(
-            result is not None and ions_outside_tolerance(result)
-            for result in (preview.mineralization.mash, preview.mineralization.sparge)
-        ):
-            raise WaterPlanUnreachableError(
-                "Rounded doses miss water targets in a preparation vessel"
-            )
         plan.update(preview.water_plan)
 
     @cached_property

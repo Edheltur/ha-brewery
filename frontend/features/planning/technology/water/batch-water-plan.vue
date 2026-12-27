@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { computed } from "vue";
 import BreweryForm from "../../../../shared/forms/brewery-form.vue";
 import ContextMessage from "../../../../shared/components/context-message.vue";
 import { useRecipeScreenUi } from "../../../../shared/components/recipe-screen-ui";
@@ -70,6 +69,7 @@ const {
   waterVolumeLabels,
   mineralizationApplicable,
   usesTotalWater,
+  vesselLabels,
   form,
   unavailableScale,
   scaleReasonId,
@@ -111,14 +111,6 @@ const {
   mineralizationTrigger,
   restoreIcon,
 } = props.editor;
-const vesselLabels = computed(() =>
-  usesTotalWater.value
-    ? {
-        mash: i18n.value.t("batch.fields.main_water_vessel") ?? "",
-        sparge: i18n.value.t("batch.fields.dilution_water_vessel") ?? "",
-      }
-    : undefined,
-);
 </script>
 
 <template>

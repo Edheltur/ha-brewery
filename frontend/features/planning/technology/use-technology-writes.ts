@@ -41,7 +41,6 @@ export const definiteWaterRejections = new Set([
   "planning_conflict",
   "unscalable_ingredient",
   "water_plan_outdated",
-  "water_plan_unreachable",
   "salt_optimization_failed",
 ]);
 

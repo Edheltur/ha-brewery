@@ -966,6 +966,7 @@ watch(technologyEditable, (editable) => {
         :batch="batch"
         :saved-recipe="savedRecipe"
         :saved-doses="savedDoses"
+        :vessel-labels="waterEditor.vesselLabels.value"
         :visible="tab === 'ingredients'"
         :stale="reloadRequired || refreshingShopping"
         :disabled="

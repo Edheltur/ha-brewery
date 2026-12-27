@@ -18,7 +18,6 @@ from custom_components.brewery.documents.batch_planning import (
     WaterPlanOutdatedError,
     WaterPlanRequiredError,
     WaterPlanStatus,
-    WaterPlanUnreachableError,
     WaterVolumesRequiredError,
 )
 from custom_components.brewery.documents.brew_journal import BrewJournal
@@ -192,6 +191,32 @@ class BatchPlanningTest(unittest.TestCase):
             )
             self.planning.create(recipe_id, _PLANNED_AT, **_VOLUMES)
 
+    def test_extract_plans_from_water_additions(self) -> None:
+        source, ingredients = self._mead_source()
+        source["beerjson"]["recipes"][0]["type"] = "extract"
+        ingredients["fermentable_additions"][0].update(
+            name="Liquid malt extract", type="extract"
+        )
+        recipe = self.catalog.import_new(json.dumps(source), 0)
+        recipe_id = recipe.payload["id"]
+        batch = self.planning.create(
+            recipe_id,
+            _PLANNED_AT,
+            expected_recipe_revision=recipe.revision,
+            recipe_scale=1.5,
+            mash_water_volume=18,
+            sparge_water_volume=12,
+            sparge_water_reserve_volume=2,
+        )
+        self.assertEqual(self.planning.defaults(recipe_id), (20, 0, 2))
+        [extract] = self.planning.recipe(batch.payload)["beerjson"]["ingredients"][
+            "fermentable_additions"
+        ]
+        self.assertEqual(extract["amount"]["value"], 7.5)
+        self.assertEqual(
+            preparation_tasks(batch.payload, recipe.payload)[0].water_l, 32
+        )
+
     def test_non_grain_zero_water_requires_juice_and_only_mineralizes_reserve(
         self,
     ) -> None:
@@ -265,6 +290,15 @@ class BatchPlanningTest(unittest.TestCase):
                             expected_recipe_revision=recipe_revision,
                         )
 
+                    if not juice:
+                        with self.assertRaises(LiquidBaseRequiredError):
+                            self.planning.confirm_process(
+                                batch_id,
+                                expected_revision=batch.revision,
+                                expected_recipe_revision=recipe.revision,
+                                mode="mix",
+                                liquid_base_confirmed=True,
+                            )
                     if not confirmed:
                         with self.assertRaises(LiquidBaseRequiredError):
                             start(batch.revision)
@@ -273,28 +307,16 @@ class BatchPlanningTest(unittest.TestCase):
                     if reserve:
                         with self.assertRaises(WaterPlanRequiredError):
                             start(batch.revision)
-                        impossible = InverseWaterCalculation(())
-                        rejected = self.planning.preview_water_plan(
-                            batch_id, impossible, expected_revision=batch.revision
-                        )
-                        with self.assertRaises(WaterPlanUnreachableError):
-                            self.planning.accept_water_plan(
-                                batch_id,
-                                impossible,
-                                confirmation=rejected.confirmation,
-                                expected_revision=batch.revision,
-                            )
-                        self.assertEqual(self.planning.read(batch_id), batch)
-                        calculation = InverseWaterCalculation(
-                            ("calcium_chloride_dihydrate",)
-                        )
+                        calculation = InverseWaterCalculation(())
                         quote = self.planning.preview_water_plan(
                             batch_id,
                             calculation,
                             expected_revision=batch.revision,
                         )
                         self.assertIsNone(quote.mineralization.mash)
-                        self.assertIsNotNone(quote.mineralization.sparge)
+                        self.assertEqual(
+                            quote.mineralization.sparge.deviations_mg_l["calcium"], -40
+                        )
                         batch = self.planning.accept_water_plan(
                             batch_id,
                             calculation,
@@ -307,10 +329,65 @@ class BatchPlanningTest(unittest.TestCase):
                             WaterPlanStatus.MANUAL,
                         )
                     started = start(batch.revision).payload
+                    if reserve:
+                        self.assertEqual(
+                            started["water_plan"]["calculated_profiles_mg_l"]["sparge"][
+                                "calcium"
+                            ],
+                            0,
+                        )
                     self.assertEqual(started["recipe_scale"], 1)
                     self.assertEqual(
                         "salt_additions" in started["water_plan"], bool(reserve)
                     )
+
+    def test_liquid_confirmation_requires_current_recipe_identity(self) -> None:
+        source, ingredients = self._mead_source()
+        juice = dict(ingredients["fermentable_additions"][0])
+        juice.update(
+            name="Apple juice", type="juice", amount={"value": 20, "unit": "l"}
+        )
+        ingredients["fermentable_additions"].append(juice)
+        raw = json.dumps(source)
+        first = self.catalog.import_new(raw, 0)
+        second = self.catalog.import_new(raw, 0)
+        first_id = first.payload["id"]
+        batch = self.planning.create(
+            first_id,
+            _PLANNED_AT,
+            mash_water_volume=0,
+            sparge_water_volume=0,
+            sparge_water_reserve_volume=0,
+        )
+        batch_id = batch.payload["id"]
+        confirmed = self.planning.confirm_process(
+            batch_id,
+            expected_revision=batch.revision,
+            expected_recipe_revision=first.revision,
+            mode="mix",
+            liquid_base_confirmed=True,
+        )
+        revised = self.catalog.reimport(
+            first_id, raw, 0, expected_revision=first.revision
+        )
+        with self.assertRaisesRegex(ProcessSelectionError, "confirmation_required"):
+            self.planning.start(
+                batch_id,
+                expected_revision=confirmed.revision,
+                expected_recipe_revision=revised.revision,
+            )
+        relinked = self.planning.change_recipe(
+            batch_id,
+            second.payload["id"],
+            expected_revision=confirmed.revision,
+        )
+        self.assertNotIn("process", relinked.payload["clarifications"])
+        with self.assertRaisesRegex(ProcessSelectionError, "confirmation_required"):
+            self.planning.start(
+                batch_id,
+                expected_revision=relinked.revision,
+                expected_recipe_revision=second.revision,
+            )
 
     def test_draft_freshness_is_local_to_volumes_and_shared_for_recipe_targets(
         self,

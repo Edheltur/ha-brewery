@@ -18,6 +18,7 @@ import { targetsMgL, type Targets } from "../../../water/water-profile-selection
 import type { PlanningDraft } from "../../session/planning-draft";
 import type { useBatchSession } from "../../session/use-batch-session";
 import { useMineralizationPreview } from "./use-mineralization-preview";
+import { processPresentation } from "../process-presentation";
 import { useScalingPreview } from "./use-scaling-preview";
 import { volumes, waterVolumes } from "./water-volumes";
 
@@ -85,10 +86,15 @@ export function useWaterVolumeEditor({
       ? state
       : undefined;
   });
-  const usesTotalWater = computed(() => {
-    const type = savedRecipe.value?.beerjson.type;
-    return type === "extract" || type === "mead" || batch.value?.water_scaling_mode === "total";
-  });
+  const usesTotalWater = computed(() => !processPresentation(batch.value).grain);
+  const vesselLabels = computed(() =>
+    usesTotalWater.value
+      ? {
+          mash: i18n.value.t("batch.fields.main_water_vessel") ?? "",
+          sparge: i18n.value.t("batch.fields.dilution_water_vessel") ?? "",
+        }
+      : undefined,
+  );
   const waterVolumeLabels = computed(() =>
     usesTotalWater.value
       ? ([
@@ -534,6 +540,7 @@ export function useWaterVolumeEditor({
     waterVolumeLabels,
     mineralizationApplicable,
     usesTotalWater,
+    vesselLabels,
     form,
     unavailableScale,
     scaleReasonId,

@@ -114,6 +114,31 @@ const storedMineralization = {
   salt_additions_basis: "a".repeat(64),
   calculated_profiles_mg_l: { mash: { sulfate: 50 } },
 };
+it("uses the same reserve-only salt column in technology and ingredients", async () => {
+  const plan = planningReviewFixture("reserve-salts", "reserve-salts", 0);
+  plan.state.nonGrain = true;
+  plan.state.canStart = true;
+  plan.state.savedMash = 0;
+  plan.state.waterPlan = {
+    ...storedWater(0),
+    sparge_water_volume: { volume: { value: 0, unit: "l" }, temperature: { value: 20, unit: "C" } },
+    salt_additions: { gypsum: { sparge: { value: 0.12, unit: "g" } } },
+  };
+  await plan.open(false);
+  plan.root().querySelector<HTMLElement>("#batch-tab-ingredients")!.click();
+  const labels = (panel: string) =>
+    Array.from(
+      plan.root().querySelectorAll(`#batch-panel-${panel} .salt-doses th[scope="col"] span`),
+    ).map((cell) => cell.textContent?.trim());
+  await vi.waitFor(() => expect(labels("ingredients")).toEqual(["Dilution and reserve vessel"]));
+  plan.root().querySelector<HTMLElement>("#batch-tab-technology")!.click();
+  const details = plan
+    .root()
+    .querySelector<HTMLElement>("#batch-panel-technology ha-expansion-panel");
+  expect(details).toBeTruthy();
+  await vi.waitFor(() => expect(labels("technology")).toEqual(labels("ingredients")));
+});
+
 const residueInput = 'input[id$="-expected_kettle_residual_volume"]';
 
 it.each([
