@@ -78,23 +78,3 @@ export function zonedWallTime(timestamp: string, timeZone: string): string {
   });
   return format.format(new Date(timestamp)).replace(" ", "T");
 }
-
-/** Resolve explicit wall time in HA's zone. Reject gaps and ambiguous new input. */
-export function instantFromWallTime(value: string, timeZone: string, previous?: string): string {
-  const wall = value.length === 16 ? `${value}:00` : value;
-  if (previous && zonedWallTime(previous, timeZone) === wall) return previous;
-  const utc = Date.parse(`${wall}Z`);
-  if (!Number.isFinite(utc)) throw new Error("Invalid wall time");
-  const day = 86_400_000;
-  const offsets = new Set(
-    [-day, 0, day].map((delta) => {
-      const probe = new Date(utc + delta).toISOString();
-      return Date.parse(`${zonedWallTime(probe, timeZone)}Z`) - utc - delta;
-    }),
-  );
-  const matches = [...offsets]
-    .map((offset) => new Date(utc - offset).toISOString())
-    .filter((candidate) => zonedWallTime(candidate, timeZone) === wall);
-  if (matches.length !== 1) throw new Error("Ambiguous or nonexistent wall time");
-  return matches[0]!;
-}

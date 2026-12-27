@@ -13,6 +13,7 @@ import {
 } from "../../../shared/formatting/date-time-format";
 import { callBreweryWS, wsErrorCode } from "../../../websocket/home-assistant";
 import type { Commands } from "../../../websocket/models.jsonschema";
+import { planningTimestamp } from "../planning-date";
 import CarbonationTraces from "./carbonation-traces.vue";
 import { degreesC } from "./carbonation-history";
 
@@ -142,7 +143,11 @@ function localDate(value?: string) {
   return value ? zonedWallTime(value, timeZone.value) : "";
 }
 function iso(value: string, previous?: string) {
-  return instantFromWallTime(value, timeZone.value, previous);
+  const wall = value.length === 16 ? `${value}:00` : value;
+  if (previous && localDate(previous) === wall) return previous;
+  const instant = planningTimestamp(wall, timeZone.value);
+  if (!instant) throw new Error("Ambiguous or nonexistent wall time");
+  return instant;
 }
 function numeric(value?: string) {
   if (!value?.trim()) return undefined;

@@ -6,6 +6,9 @@ import type { Commands } from "../../../websocket/models.jsonschema";
 import type { HomeAssistant } from "../../../websocket/home-assistant";
 import BatchCarbonation from "./batch-carbonation.vue";
 
+// The chart has independent trace and Chromium checks. Keep form timing deterministic here.
+vi.mock("./carbonation-traces.vue", () => ({ default: { render: () => null } }));
+
 const started = "2026-12-26T07:00:00Z";
 const row = {
   id: "original",
@@ -110,7 +113,9 @@ function mount(records: Row[] = [row]) {
     );
   }
   async function click(label: RegExp) {
-    await vi.waitFor(() => expect(button(label)).toBeTruthy());
+    await vi.waitFor(() =>
+      expect(button(label), `Missing ${label}: ${root.textContent}`).toBeTruthy(),
+    );
     button(label)!.click();
     await nextTick();
   }
@@ -320,7 +325,7 @@ it("clears the current temperature suggestion on backdated entry and keeps a man
   ui.input(/^Beer temperature/, "3");
   await ui.click(/^Save$/);
   const fact = ui.writes().at(-1)?.session?.facts?.at(-1);
-  expect(fact).toMatchObject({ at: "2026-12-26T07:15:00.000Z", temperature_c: 3 });
+  expect(fact).toMatchObject({ at: "2026-12-26T12:15:00+05:00", temperature_c: 3 });
   expect(fact?.temperature_at).toBeUndefined();
   expect(fact?.temperature_assignment_id).toBeUndefined();
 });
