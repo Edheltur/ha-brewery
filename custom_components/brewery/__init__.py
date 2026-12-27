@@ -11,7 +11,11 @@ from homeassistant.helpers.service import async_register_platform_entity_service
 from .adapters.frontend import async_register_card
 from .adapters.spunding import PRESSURE, RECORD_PRESSURE
 from .adapters.storage import BreweryStorage
-from .adapters.websocket import STORAGE, async_register_commands
+from .adapters.websocket import (
+    STORAGE,
+    async_notify_active_brews,
+    async_register_commands,
+)
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
@@ -47,8 +51,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: BreweryConfigEntry) -> b
     )
     await storage.async_initialize()
     entry.runtime_data = storage
-    hass.data[STORAGE] = storage
     await hass.config_entries.async_forward_entry_setups(entry, _PLATFORMS)
+    hass.data[STORAGE] = storage
+    async_notify_active_brews(hass)
     entry.async_on_unload(entry.add_update_listener(_async_reload_entry))
     return True
 
@@ -63,5 +68,6 @@ async def async_unload_entry(hass: HomeAssistant, entry: BreweryConfigEntry) -> 
     if not await hass.config_entries.async_unload_platforms(entry, _PLATFORMS):
         return False
     hass.data.pop(STORAGE)
+    async_notify_active_brews(hass)
     await entry.runtime_data.async_close()
     return True

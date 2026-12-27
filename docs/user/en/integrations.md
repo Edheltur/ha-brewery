@@ -37,7 +37,7 @@ The report reads HA entity states as Fermentation and its sources update them. Y
 
 ## Track spunding valves
 
-**After v1.2.0.** Open **Settings → Devices & services → Brewery** as an administrator and choose **Add spunding valve**. Each valve has its own device and two entities. Enter a name and optionally a declared maximum, an initial setpoint and an initial gauge reading. Use the valve’s entry in Brewery to reconfigure or delete it.
+**After v1.2.0.** Open **Settings → Devices & services → Brewery** as an administrator and choose **Add spunding valve**. Each valve has its own device and two entities. Enter a name and optionally a declared maximum, an initial setpoint and an initial gauge reading. Use the valve’s entry in Brewery to reconfigure or delete it. When Brewery reloads after you change a valve, the active brew list refreshes on the existing dashboard connection.
 
 - Edit **Spunding setpoint** in HA or use `number.set_value` to record the setting you made on the physical valve.
 - To enter a reading, open **Developer tools → Actions**, choose **Record spunding gauge reading** (`brewery.record_spunding_pressure`), and target the valve’s **Manual gauge reading** sensor. The sensor shows the latest entry and its server timestamp. An initial reading receives the time when you add the valve.

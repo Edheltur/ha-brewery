@@ -35,6 +35,7 @@ class StorageLifecycleTest(IsolatedAsyncioTestCase):
         loop = asyncio.get_running_loop()
         self.hass = SimpleNamespace(
             data={},
+            verify_event_loop_thread=Mock(),
             loop=loop,
             config=SimpleNamespace(path=self.root.joinpath),
             config_entries=SimpleNamespace(

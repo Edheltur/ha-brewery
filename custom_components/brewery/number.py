@@ -6,7 +6,7 @@ from typing import override
 from homeassistant.components.number import NumberMode, RestoreNumber
 from homeassistant.config_entries import ConfigEntry, ConfigSubentry
 from homeassistant.const import UnitOfPressure
-from homeassistant.core import HomeAssistant
+from homeassistant.core import Context, HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
 
@@ -82,4 +82,6 @@ class SpundingSetpoint(RestoreNumber):
                     context,
                 )
             self._attr_native_value = pressure
+            # Another call may have set the entity context while its write waited.
+            self.async_set_context(context if context is not None else Context())
             self.async_write_ha_state()

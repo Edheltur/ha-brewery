@@ -12,6 +12,7 @@ from homeassistant.components.websocket_api.commands import handle_unsubscribe_e
 from schema_support import stock_validators
 from ws_support import _START_MASH, DelayedStorageReply, WebSocketTestCase, receive
 
+from custom_components import brewery
 from custom_components.brewery.adapters.planning import active_brews
 from custom_components.brewery.adapters.websocket import STORAGE
 
@@ -708,6 +709,37 @@ class SubscriptionWebSocketTest(WebSocketTestCase):
             )
             self.assertTrue(tablet_replies.empty())
         tablet.async_handle_close()
+
+    async def test_active_subscription_discards_read_from_unloaded_storage(
+        self,
+    ) -> None:
+        socket = self._connect(admin=True)
+        replies = self.replies
+        self.addCleanup(socket.async_handle_close)
+        captured, release = asyncio.Event(), asyncio.Event()
+        previous = self.hass.data[STORAGE]
+        delayed = DelayedStorageReply(previous.async_run, captured, release)
+
+        with patch.object(previous, "async_run", side_effect=delayed.hold_reply):
+            socket.async_handle({"id": 1, "type": "brewery/brews/subscribe_active"})
+            self.assertTrue((await receive(replies))["success"])
+            await asyncio.wait_for(captured.wait(), 5)
+            try:
+                self.assertTrue(await brewery.async_unload_entry(self.hass, self.entry))
+                self.assertTrue(replies.empty())
+                self.assertTrue(await brewery.async_setup_entry(self.hass, self.entry))
+                self.client = self._connect(admin=True)
+                started = await self._start_brew_for_ws()
+                self.assertTrue(replies.empty())
+            finally:
+                release.set()
+
+            event = (await receive(replies))["event"]
+            self.assertEqual(
+                [row["batch_id"] for row in event["brews"]],
+                [started["batch"]["id"]],
+            )
+            self.assertTrue(replies.empty())
 
     async def test_brew_subscription_keeps_latest_revision_and_unsubscribes(
         self,
