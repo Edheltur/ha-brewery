@@ -175,8 +175,23 @@ def pre_boil_checkpoint_stage(brew: StartedBrew) -> str:
     )
 
 
+def _checkpoint_matches(
+    entry: Mapping[str, object],
+    checkpoint: str,
+    portion_id: str | None,
+    untagged: bool,
+) -> bool:
+    return entry.get("checkpoint") == (None if untagged else checkpoint) and (
+        portion_id is None or entry.get("portion_id") == portion_id
+    )
+
+
 def boil_checkpoint(
-    brew: StartedBrew, checkpoint: Literal["start", "end"]
+    brew: StartedBrew,
+    checkpoint: Literal["start", "end"],
+    *,
+    portion_id: str | None = None,
+    untagged_pre_boil: bool = False,
 ) -> BoilCheckpoint:
     """Prefer a same-interval pair, while retaining independent facts if needed."""
     volume: Measurement1 | None = None
@@ -187,11 +202,28 @@ def boil_checkpoint(
     volume_fact = None
     density_fact = None
     profiles = density_profiles(brew["instruments"])
-    stage = pre_boil_checkpoint_stage(brew) if checkpoint == "start" else "boil"
+    stage = (
+        "pre_boil"
+        if untagged_pre_boil
+        else pre_boil_checkpoint_stage(brew)
+        if checkpoint == "start"
+        else "boil"
+    )
     separated = False
-    for time, index, entry in reversed(journal_order(brew)):
-        if entry["stage"] != stage:
-            continue
+    ordered = (
+        (time, index, entry)
+        for time, index, entry in reversed(journal_order(brew))
+        if entry["stage"] == stage
+        and (portion_id is None or entry.get("portion_id") in {None, portion_id})
+    )
+    for time, index, entry in ordered:
+        if untagged_pre_boil and entry["type"] in {
+            "ingredient_added",
+            "mash_water_added",
+            "sparge_water_added",
+            "top_up_water_added",
+        }:
+            break
         if stage != "boil" and entry["type"] == "sparge_water_added":
             separated |= volume is not None or density_seen
             continue
@@ -213,7 +245,7 @@ def boil_checkpoint(
             density_seen = False
             volume_order = density_order = None
             continue
-        if entry.get("checkpoint") != checkpoint:
+        if not _checkpoint_matches(entry, checkpoint, portion_id, untagged_pre_boil):
             continue
         if (
             entry["type"] == "measurement"

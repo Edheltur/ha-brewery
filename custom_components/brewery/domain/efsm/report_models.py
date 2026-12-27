@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Literal
 if TYPE_CHECKING:
     from ...models.generated.brew import BoilConditions, IngredientAdded  # noqa: TID252
     from ..density_pairs import ProfileWcf  # noqa: TID252
+    from .final_volume import VolumeIssue
 
 
 Conclusion = Literal[
@@ -101,6 +102,15 @@ class VolumeBalance:
     evaporation_pct_per_hour: float | None
     mash_water_source: Literal["plan", "recorded"] | None = None
     mash_water_unusable: bool = False
+    thermal_stage: Literal["boil", "heating"] | None = None
+    final_output_l: float | None = None
+    final_output_issue: VolumeIssue | None = None
+    planned_output_l: float | None = None
+    output_delta_l: float | None = None
+    initial_ratio_l_per_kg: float | None = None
+    planned_initial_ratio_l_per_kg: float | None = None
+    final_ratio_l_per_kg: float | None = None
+    planned_final_ratio_l_per_kg: float | None = None
 
 
 @dataclass(frozen=True, slots=True)

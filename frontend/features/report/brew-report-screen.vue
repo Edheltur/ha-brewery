@@ -242,8 +242,22 @@ const duration = computed(() => {
       <ReportVolumes :report="snapshot.report" />
       <ReportExtract :report="snapshot.report" />
       <ReportChemistry :report="snapshot.report" :state="snapshot.state" />
-      <ReportBoil :report="snapshot.report" :state="snapshot.state" />
-      <ReportCooling :report="snapshot.report" :state="snapshot.state" />
+      <ReportBoil
+        v-if="
+          snapshot.report.volumes.thermal_stage != null ||
+          snapshot.report.volumes.final_output_l === undefined
+        "
+        :report="snapshot.report"
+        :state="snapshot.state"
+      />
+      <ReportCooling
+        v-if="
+          snapshot.report.volumes.thermal_stage != null ||
+          snapshot.report.volumes.final_output_l === undefined
+        "
+        :report="snapshot.report"
+        :state="snapshot.state"
+      />
       <ReportHops
         v-if="snapshot.report.factual_ibu || snapshot.report.planned_hops?.length"
         :snapshot="snapshot"

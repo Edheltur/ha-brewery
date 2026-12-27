@@ -176,6 +176,16 @@ const {
           <dt>{{ i18n.t("ui.planning.water_ratio") }}</dt>
           <dd>{{ ratio(mashRatio(savedWater, savedRecipe)) }}</dd>
         </div>
+        <template v-else-if="batch.non_grain_ratios">
+          <div>
+            <dt>{{ i18n.t("brew.report.initial_ratio") }}</dt>
+            <dd>{{ ratio(batch.non_grain_ratios.initial ?? undefined) }}</dd>
+          </div>
+          <div>
+            <dt>{{ i18n.t("brew.report.final_ratio") }}</dt>
+            <dd>{{ ratio(batch.non_grain_ratios.final ?? undefined) }}</dd>
+          </div>
+        </template>
         <div>
           <dt>{{ i18n.t("ui.planning.water_scale") }}</dt>
           <dd>{{ scaleLabel(batch.batch.recipe_scale ?? 1) }}</dd>

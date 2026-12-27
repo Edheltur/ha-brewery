@@ -5,6 +5,13 @@ import { useReportFormat } from "./report-format";
 
 const props = defineProps<{ report: BrewReport }>();
 const { i18n, value, checkpointText } = useReportFormat();
+const initialFinal = computed(() => {
+  const v = props.report.volumes;
+  return [
+    ["initial_ratio", v.initial_ratio_l_per_kg, v.planned_initial_ratio_l_per_kg],
+    ["final_ratio", v.final_ratio_l_per_kg, v.planned_final_ratio_l_per_kg],
+  ] as const;
+});
 const groups = computed(() => {
   const { volumes: v, extract: e } = props.report;
   return [
@@ -44,7 +51,32 @@ const groups = computed(() => {
   <section>
     <h3>{{ i18n.t("brew.report.volumes") }}</h3>
     <p class="hint">{{ i18n.t("brew.report.reference") }}</p>
-    <template v-for="{ title, rows } in groups" :key="title">
+    <dl v-if="report.volumes.final_output_l !== undefined">
+      <template v-for="[key, fact, plan] in initialFinal" :key="key">
+        <dt>{{ checkpointText(report, key) }}</dt>
+        <dd>
+          {{ value(fact ?? null, "l/kg") }}
+          <span class="hint"
+            >{{ i18n.t("brew.report.plan") }} · {{ value(plan ?? null, "l/kg") }}</span
+          >
+        </dd>
+      </template>
+      <dt>{{ checkpointText(report, "total_water") }}</dt>
+      <dd>{{ value(report.volumes.total_water_l, "l") }}</dd>
+      <dt>{{ checkpointText(report, "water_yield") }}</dt>
+      <dd>{{ value(report.volumes.water_yield_pct, "%") }}</dd>
+      <template v-if="report.volumes.thermal_stage === 'boil'">
+        <dt>{{ checkpointText(report, "boil_start") }}</dt>
+        <dd>{{ value(report.volumes.boil_start_l, "l") }}</dd>
+        <dt>{{ checkpointText(report, "boil_end") }}</dt>
+        <dd>{{ value(report.volumes.boil_end_l, "l") }}</dd>
+      </template>
+      <template v-if="report.volumes.transferred_l != null">
+        <dt>{{ checkpointText(report, "transferred") }}</dt>
+        <dd>{{ value(report.volumes.transferred_l, "l") }}</dd>
+      </template>
+    </dl>
+    <template v-else v-for="{ title, rows } in groups" :key="title">
       <h4>{{ i18n.t(`brew.report.${title}`) }}</h4>
       <dl>
         <template v-for="[key, amount, unit, dependsOnMashWater] in rows" :key="key">
@@ -71,6 +103,8 @@ const groups = computed(() => {
         </template>
       </dl>
     </template>
-    <p class="hint">{{ i18n.t("brew.report.water_loss_note") }}</p>
+    <p v-if="report.volumes.final_output_l === undefined" class="hint">
+      {{ i18n.t("brew.report.water_loss_note") }}
+    </p>
   </section>
 </template>

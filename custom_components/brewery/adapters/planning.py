@@ -37,6 +37,7 @@ from ..domain.calculations.water_volumes import (
     water_volume_defaults,
 )
 from ..domain.efsm.addition_timing import boil_addition_remaining, is_cooling_addition
+from ..domain.efsm.brew_report import non_grain_planned_ratios
 from ..domain.quantities import Mass, Volume, is_mass
 from ..domain.storage.sqlite import RevisionConflictError
 from ..domain.tempered_volumes import (
@@ -286,6 +287,20 @@ def _project_process_and_diagnostics(
     if effective is None:
         return
     plan = result["batch"].get("water_plan", {})
+    if selected.process is not None and uses_total_water(effective):
+        main = plan.get("mash_water_volume")
+        dilution = plan.get("sparge_water_volume")
+        initial, final = non_grain_planned_ratios(
+            effective["beerjson"],
+            selected.process,
+            TemperedVolume(main).liters_at(REFERENCE_TEMPERATURE_C)
+            if main is not None
+            else None,
+            TemperedVolume(dilution).liters_at(REFERENCE_TEMPERATURE_C)
+            if dilution is not None
+            else None,
+        )
+        result["non_grain_ratios"] = {"initial": initial, "final": final}
     diagnostics = recipe_diagnostics(
         effective,
         selected.process,

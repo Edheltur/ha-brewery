@@ -42,6 +42,235 @@ class BrewReportTest(TestCase):
         assert "started_at" in brew
         return calculate_brew_report(batch, brew, _START + timedelta(hours=5))
 
+    def _non_grain(self, route: str) -> dict:
+        raw = _batch()
+        brew = raw["brew"]
+        brew["process"] = json.loads(
+            (SCHEMAS.parent / "data" / "processes" / f"{route}.json").read_text()
+        )
+        recipe = brew["recipe"]["beerjson"]
+        recipe["type"] = "mead"
+        recipe["ingredients"]["fermentable_additions"] = [
+            {
+                "name": "Honey",
+                "color": _quantity(1, "SRM"),
+                "type": "honey",
+                "amount": _quantity(4, "kg"),
+                "yield": {"fine_grind": _quantity(80, "%")},
+            },
+            {
+                "name": "Apple juice",
+                "color": _quantity(1, "SRM"),
+                "type": "juice",
+                "timing": {"use": "add_to_mash"},
+                "amount": _quantity(18, "l"),
+                "yield": {"fine_grind": _quantity(10, "%")},
+            },
+        ]
+        raw["water_plan"] = {
+            "mash_water_volume": _volume(0, 20),
+            "sparge_water_volume": _volume(0, 20),
+            "sparge_water_reserve_volume": _volume(2, 20),
+        }
+        brew["journal"] = [
+            _entry(1, "preparation", "transition", to="mixing", id="mix"),
+            _entry(
+                2,
+                "mixing",
+                "operation_completed",
+                action="register_portion",
+                portion_name="A",
+                id="portion",
+            ),
+            _entry(
+                3,
+                "mixing",
+                "ingredient_added",
+                ingredient_kind="fermentable",
+                recipe_addition_index=0,
+                amount=_quantity(4, "kg"),
+                id="honey",
+            ),
+            _entry(
+                4,
+                "mixing",
+                "ingredient_added",
+                ingredient_kind="fermentable",
+                recipe_addition_index=1,
+                amount=_quantity(18, "l"),
+                id="juice",
+            ),
+        ]
+        return raw
+
+    def test_cyser_water_balance_and_zero_mass(self) -> None:
+        raw = self._non_grain("mix")
+        journal = raw["brew"]["journal"]
+        journal.extend(
+            [
+                _entry(
+                    5, "mixing", "transition", to="prepare_in_fermenter", id="prepare"
+                ),
+                _entry(
+                    6,
+                    "prepare_in_fermenter",
+                    "fermenter_preparation",
+                    portion_id="portion",
+                    name="A",
+                    id="anchor",
+                    yeast_index=None,
+                ),
+                _entry(
+                    7,
+                    "prepare_in_fermenter",
+                    "measurement",
+                    metric="volume",
+                    portion_id="portion",
+                    value=_volume(19, 20),
+                    id="volume",
+                ),
+            ]
+        )
+        report = self._report(raw)
+        self.assertEqual(report.volumes.final_output_l, 19)
+        self.assertEqual(report.volumes.initial_ratio_l_per_kg, 0)
+        self.assertEqual(report.volumes.final_ratio_l_per_kg, 0)
+        self.assertEqual(report.volumes.planned_initial_ratio_l_per_kg, 0)
+        self.assertEqual(report.volumes.planned_final_ratio_l_per_kg, 0)
+        self.assertEqual(report.volumes.total_water_l, 0)
+        self.assertIsNone(report.volumes.water_yield_pct)
+        self.assertIsNone(report.extract.fermenters_estimate.potential_kg)
+        journal[2]["amount"] = _quantity(0, "kg")
+        self.assertIsNone(self._report(raw).volumes.final_ratio_l_per_kg)
+        journal[2]["amount"] = _quantity(4, "l")
+        raw["brew"]["recipe"]["beerjson"]["ingredients"]["fermentable_additions"][0][
+            "amount"
+        ] = _quantity(4, "l")
+        self.assertIsNone(self._report(raw).volumes.final_ratio_l_per_kg)
+
+        batch = DocumentLoader().batch_payload(raw)
+        brew = batch["brew"]
+        assert "started_at" in brew
+        brew["journal"].append(
+            _entry(
+                8,
+                "prepare_in_fermenter",
+                "measurement",
+                metric="volume",
+                portion_id="portion",
+                value={
+                    "volume": _quantity(19, "l"),
+                    "temperature": _quantity(103, "C"),
+                },
+                id="unusable",
+            )
+        )
+        report = calculate_brew_report(batch, brew, _START + timedelta(hours=5))
+        self.assertIsNone(report.volumes.final_output_l)
+        self.assertEqual(report.volumes.final_output_issue, "unusable")
+
+    def test_heat_evaporation_needs_comparable_boundary_volumes(self) -> None:
+        raw = self._non_grain("heat")
+        journal = raw["brew"]["journal"]
+        journal.extend(
+            [
+                _entry(
+                    5,
+                    "mixing",
+                    "measurement",
+                    metric="volume",
+                    portion_id="portion",
+                    value=_volume(20, 20),
+                    id="before",
+                ),
+                _entry(6, "mixing", "transition", to="heating", id="heat"),
+                _entry(16, "heating", "transition", to="cooling", id="cool"),
+            ]
+        )
+        self.assertIsNone(self._report(raw).volumes.evaporation_balance_l)
+        journal.append(
+            _entry(
+                17,
+                "cooling",
+                "measurement",
+                metric="volume",
+                portion_id="portion",
+                value=_volume(19, 20),
+                id="after",
+            )
+        )
+        volumes = self._report(raw).volumes
+        self.assertEqual(volumes.evaporation_balance_l, 1)
+        self.assertEqual(volumes.evaporation_l_per_hour, 5)
+        self.assertIsNone(volumes.boil_start_l)
+
+    def test_non_grain_boil_uses_pre_boil_observations(self) -> None:
+        raw = self._non_grain("boil")
+        brew = raw["brew"]
+        recipe = brew["recipe"]["beerjson"]
+        recipe["ingredients"]["fermentable_additions"].append(
+            {
+                "name": "Late honey",
+                "color": _quantity(1, "SRM"),
+                "type": "honey",
+                "amount": _quantity(2, "kg"),
+                "yield": {"fine_grind": _quantity(80, "%")},
+                "timing": {"use": "add_to_boil", "time": _quantity(10, "min")},
+            }
+        )
+        raw["water_plan"]["mash_water_volume"] = _volume(8, 20)
+        journal = brew["journal"]
+        journal.extend(
+            [
+                _entry(
+                    5, "mixing", "mash_water_added", volume=_volume(8, 20), id="water"
+                ),
+                _entry(6, "mixing", "transition", to="pre_boil", id="heat"),
+                _entry(
+                    7,
+                    "pre_boil",
+                    "measurement",
+                    metric="volume",
+                    portion_id="portion",
+                    value=_volume(20, 40),
+                    id="before",
+                ),
+                _entry(
+                    8,
+                    "pre_boil",
+                    "sample",
+                    portion_id="portion",
+                    id="before-density",
+                    hydrometer={
+                        "instrument": "hydrometer_sg_20c",
+                        "value": _quantity(1.050, "sg"),
+                        "temperature": _quantity(20, "C"),
+                    },
+                ),
+                _entry(9, "pre_boil", "transition", to="boil", id="boil"),
+                _entry(
+                    10,
+                    "boil",
+                    "ingredient_added",
+                    ingredient_kind="fermentable",
+                    recipe_addition_index=2,
+                    amount=_quantity(2, "kg"),
+                    id="late",
+                ),
+            ]
+        )
+        journal.extend(
+            {**entry, "portion_id": "portion", "id": f"end-{index}"}
+            for index, entry in enumerate(_readings(69, "end", 18, 1.080))
+        )
+        report = self._report(raw)
+        self.assertAlmostEqual(report.volumes.boil_start_l, 20)
+        self.assertAlmostEqual(report.volumes.boil_end_l, 18)
+        self.assertIsNotNone(report.extract.boil_extract_balance_kg)
+        self.assertIsNone(report.extract.fermenters_estimate.density)
+        self.assertEqual(report.volumes.initial_ratio_l_per_kg, 2)
+        self.assertAlmostEqual(report.volumes.final_ratio_l_per_kg, 8 / 6)
+
     def test_initial_grain_uses_the_pinned_heating_transition(self) -> None:
         raw = _batch()
         brew = raw["brew"]

@@ -19,7 +19,7 @@ from scripts.catalog_validation.schemas import DATA
 
 
 class MeasurementWebSocketTest(WebSocketTestCase):
-    async def _start_portioned_mix(self):
+    async def _start_portioned_mix(self, *, report_fixture=False):
         started = await self._start_brew_for_ws(instruments=("hydrometer_sg_20c",))
         batch_id = started["batch"]["id"]
         path = DATA / "processes" / "mix.json"
@@ -31,6 +31,11 @@ class MeasurementWebSocketTest(WebSocketTestCase):
                 payload = stored.payload
                 brew = payload["brew"]
                 brew["recipe"]["beerjson"]["type"] = "extract"
+                if report_fixture:
+                    brew["recipe"]["beerjson"]["batch_size"] = {
+                        "value": 20,
+                        "unit": "l",
+                    }
                 brew["process"] = json.loads(path.read_text(encoding="utf-8"))
                 brew["process"]["initial_stage"] = "mixing"
                 return store.update(
@@ -43,6 +48,86 @@ class MeasurementWebSocketTest(WebSocketTestCase):
 
         stored = await self.hass.data[STORAGE].async_run(pin)
         return batch_id, stored.revision
+
+    async def test_report_final_volume_without_transfer(self) -> None:
+        await self._report_final_volume("prepare_in_fermenter")
+
+    async def test_report_final_volume_supersedes_transferred_volume(self) -> None:
+        await self._report_final_volume("transfer")
+
+    async def _report_final_volume(self, stage: str) -> None:
+        batch_id, revision = await self._start_portioned_mix(report_fixture=True)
+
+        async def execute(action, **values):
+            nonlocal revision
+            reply = await self._execute_brew(
+                batch_id,
+                action,
+                expected_revision=revision,
+                confirm_skips=True,
+                values=values,
+            )
+            self.assertTrue(reply["success"], reply)
+            state = reply["result"]["state"]
+            revision = state["revision"]
+            return state
+
+        async def volumes():
+            report = await self._command("report", namespace="brews", batch_id=batch_id)
+            self.assertTrue(report["success"], report)
+            return report["result"]["volumes"]
+
+        state = await execute("register_portion", portion_name="A")
+        portion_id = state["journal"][-1]["entries"][-1]["entry"]["id"]
+        await execute("prepare_fermenter")
+        if stage == "transfer":
+            await execute("finish_to_transfer")
+            await execute(
+                "record_transfer",
+                portion_id=portion_id,
+                name="A",
+                yeast_index="none",
+                volume=12,
+                temperature=20,
+            )
+            self.assertEqual((await volumes())["final_output_l"], 12)
+            await execute(
+                "add_top_up_water", portion_id=portion_id, volume=7, temperature=20
+            )
+        else:
+            await execute("finish_to_fermenter_preparation")
+            await execute(
+                "record_fermenter_preparation",
+                portion_id=portion_id,
+                name="A",
+                yeast_index="none",
+            )
+        before_measurement = await volumes()
+        self.assertIsNone(before_measurement["final_output_l"])
+        self.assertEqual(
+            before_measurement["final_output_issue"],
+            "stale" if stage == "transfer" else "missing",
+        )
+        await execute("observe_wort", portion_id=portion_id, value=19, temperature=20)
+        report = await volumes()
+        self.assertEqual(report["final_output_l"], 19)
+        self.assertEqual(report["planned_output_l"], 20)
+        self.assertEqual(report["output_delta_l"], -1)
+        self.assertEqual(report["transferred_l"], 12 if stage == "transfer" else None)
+
+        state = await execute("register_portion", portion_name="A")
+        other = state["journal"][-1]["entries"][-1]["entry"]["id"]
+        await execute(
+            "record_transfer"
+            if stage == "transfer"
+            else "record_fermenter_preparation",
+            portion_id=other,
+            name="A",
+            yeast_index="none",
+        )
+        self.assertIsNone((await volumes())["final_output_l"])
+        await execute("observe_wort", portion_id=other, value=5, temperature=20)
+        self.assertEqual((await volumes())["final_output_l"], 24)
 
     async def test_equal_portion_names_have_distinct_native_choices_and_cas_corrections(
         self,

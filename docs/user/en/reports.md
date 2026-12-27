@@ -10,6 +10,8 @@ Open **Log**, find the entry and choose an available action. For example, correc
 
 The report is read-only. Compare actual results, elapsed times, volume balance, efficiency and the pH, gravity, boil and cooling charts. Use the metrology section to compare instruments. Check the timeline against the log. **Analysis limitations** explains which missing records prevent individual results from being calculated.
 
+For extract and mead, the report shows initial and final water-to-ingredient ratios and compares measured output at 20 °C with the planned volume. The final ratio includes recorded reserve use. Juice is excluded from the water total. Each portion needs a usable volume after its last change and before pitching. When any portion lacks this reading, the batch total stays unknown.
+
 <a name="ibu"></a>
 
 ## Bitterness estimates
