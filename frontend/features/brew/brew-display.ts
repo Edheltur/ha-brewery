@@ -451,6 +451,8 @@ export function journalDisplay(
         return "mdi:fire";
       case "transfer":
         return "mdi:transfer";
+      case "fermenter_preparation":
+        return "mdi:beaker-outline";
     }
   }
 
@@ -460,7 +462,8 @@ export function journalDisplay(
     if (entry.type === "transition") return display.stage(entry.to);
     if (entry.type === "measurement" && "automatic" in entry && entry.automatic)
       return t("brew.preparation.automatic_temperature");
-    if (entry.type === "transfer" && entry.name) return entry.name;
+    if ((entry.type === "transfer" || entry.type === "fermenter_preparation") && entry.name)
+      return entry.name;
     if (entry.type === "operation_completed" && entry.action === "insert_chiller")
       return t("brew.preparation.chiller_installed");
     if (entry.type === "operation_completed") return display.command(entry.stage, entry.action);
@@ -643,11 +646,12 @@ export function journalDisplay(
           ...(includeDensity ? densityFacts() : []),
         ];
       case "transfer":
+      case "fermenter_preparation":
         return [
-          ...(entry.volume
+          ...(entry.type === "transfer" && entry.volume
             ? volume(entry.volume)
             : [quantity(entry.measured_volume), quantity(entry.temperature)]),
-          compact ? undefined : entry.fermentation_device_id,
+          compact || entry.type !== "transfer" ? undefined : entry.fermentation_device_id,
           row.yeast_name ??
             (entry.yeast_index === null ? t("brew.journal.fields.yeast_unpitched") : undefined),
           entry.yeast_occurred_at ? display.eventTime(entry.yeast_occurred_at) : undefined,

@@ -30,7 +30,12 @@ if TYPE_CHECKING:
 _VOLUME_UNITS = get_args(VolumeUnitType.__value__)
 _ACIDS = {"citric_acid": "mg", "lactic_acid_80_percent": "ml"}
 _INDEX = "recipe_addition_index"
-_VOLUME_FACTS = {"sparge_water_added", "top_up_water_added", "transfer"}
+_VOLUME_FACTS = {
+    "sparge_water_added",
+    "top_up_water_added",
+    "transfer",
+    "fermenter_preparation",
+}
 
 
 def field(name: str, selector: FormSelector, *, required: bool = True) -> FormField:
@@ -41,6 +46,13 @@ def field(name: str, selector: FormSelector, *, required: bool = True) -> FormFi
         "required": required,
         "selector": selector,
     }
+
+
+def _anchor_name_field(kind: str, *, required: bool = True) -> FormField:
+    control = field("name", {"text": {}}, required=required)
+    if kind == "fermenter_preparation":
+        control["label_key"] = "brew.journal.fields.fermenter_name"
+    return control
 
 
 def _select(name: str, options: Mapping[str, str]) -> FormField:
@@ -275,9 +287,9 @@ def action_form(action: AvailableAction, stage: str) -> FormDefinition:
     match action.action_type:
         case "measurement":
             return _measurement_form(params, stage)
-        case "wort_transfer":
-            form["schema"].append(field("name", {"text": {}}))
-            _transfer_readings(form, {"temperature": params["default_temperature"]})
+        case "wort_transfer" | "fermenter_preparation":
+            form["schema"].append(_anchor_name_field(action.action_type))
+            _transfer_readings(form, {"temperature": params.get("default_temperature")})
             form["schema"].append(
                 _yeast_selector(
                     cast("list[str]", params["yeast_choices"]), allow_unpitched=True
@@ -372,8 +384,10 @@ def _volume_edit_control(
     yeast_choices: list[str] | None,
     zone: ZoneInfo,
 ) -> None:
-    if entry["type"] == "transfer":
-        form["schema"].append(field("name", {"text": {}}, required="name" in entry))
+    if entry["type"] in {"transfer", "fermenter_preparation"}:
+        form["schema"].append(
+            _anchor_name_field(entry["type"], required="name" in entry)
+        )
         if "name" in entry:
             form["data"]["name"] = cast("str", entry["name"])
     if "yeast_index" in entry:
@@ -564,7 +578,7 @@ def _transfer_action_payload(
     index = _yeast_index(
         values.get("yeast_index"), cast("list[str]", parameters["yeast_choices"])
     )
-    if action.action_type == "wort_transfer":
+    if action.action_type in {"wort_transfer", "fermenter_preparation"}:
         return {
             **{
                 key: value
@@ -596,7 +610,7 @@ def action_payload(
     match action.action_type:
         case "measurement":
             return _measurement_payload(params, stage, values)
-        case "wort_transfer" | "transfer_yeast":
+        case "wort_transfer" | "fermenter_preparation" | "transfer_yeast":
             return _transfer_action_payload(action, values)
         case "portioned_addition" | "top_up_water" | "transfer":
             if action.action_type == "portioned_addition" and not params.get("manual"):
@@ -668,7 +682,7 @@ def _volume_edit_payload(
         if "yeast_index" in entry
         else {"volume": _tempered(values, "volume")}
     )
-    if entry["type"] == "transfer" and "name" in values:
+    if entry["type"] in {"transfer", "fermenter_preparation"} and "name" in values:
         result["name"] = values["name"]
     return result
 

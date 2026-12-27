@@ -595,9 +595,12 @@ def build_actual_smph_context(
     None flags a known loss of unknown size. Planned volumes are never used.
     With prepare_profile=False, check structural inputs without modeling cooling.
     """
-    ordered = journal_order(brew)
-    entries = [entry for _, _, entry in ordered]
-    times = [time for time, _, _ in ordered]
+    entries: list[Entry] = []
+    times: list[datetime] = []
+    for time, _, entry in journal_order(brew):
+        if entry["type"] != "fermenter_preparation":
+            entries.append(entry)
+            times.append(time)
     boil = next(
         (
             i

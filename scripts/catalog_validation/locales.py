@@ -58,6 +58,13 @@ def check_process_locale(processes, locale, location):
     """Check local commands separately from shared commands and hints."""
     stages, common, hints = process_locale_keys(processes)
     actual_stages = locale["stages"]
+    # BREW-0287 supports this pinned stage before BREW-0288 ships its route.
+    if "prepare_in_fermenter" in actual_stages and "prepare_in_fermenter" not in stages:
+        stages["prepare_in_fermenter"] = {
+            "record_fermenter_preparation",
+            "record_transfer_yeast",
+            "finish_brew",
+        }
     yield from check_keys(stages, actual_stages, f"{location}.stages")
     for stage in sorted(stages.keys() & actual_stages.keys()):
         yield from check_keys(

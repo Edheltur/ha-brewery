@@ -258,6 +258,20 @@
           }
         }
       },
+      "prepare_in_fermenter": {
+        "title": "Prepare in fermenter",
+        "commands": {
+          "record_fermenter_preparation": {
+            "title": "Record fermenter preparation"
+          },
+          "record_transfer_yeast": {
+            "title": "Record yeast"
+          },
+          "finish_brew": {
+            "title": "Finish brew day"
+          }
+        }
+      },
       "transfer": {
         "title": "Transfer to fermenters",
         "commands": {
@@ -997,6 +1011,9 @@
         "top_up_water_added": {
           "title": "Water top-up"
         },
+        "fermenter_preparation": {
+          "title": "Wort prepared in fermenter"
+        },
         "transfer": {
           "title": "Transfer"
         },
@@ -1009,6 +1026,7 @@
       },
       "fields": {
         "name": "Transfer name",
+        "fermenter_name": "Fermenter name",
         "value_unit": "Reading unit",
         "volume_unit": "Volume unit",
         "temperature_unit": "Temperature unit",

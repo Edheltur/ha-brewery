@@ -8,7 +8,7 @@ import { actionFocusAvailable, restoreDeletionFocus } from "../../../shared/ha/h
 import { breweryWsError, callBreweryWS } from "../../../websocket/home-assistant";
 import { useDeletion } from "../../catalog/use-deletion";
 import type { CardDeletion } from "../../catalog/write-operations";
-import { hasFermentation } from "../../fermentation/fermentation-data";
+import { isFermentationAnchor, hasFermentation } from "../../fermentation/fermentation-data";
 import type RecipeExportActions from "../../recipe/recipe-export-actions.vue";
 import type { BatchTab } from "../batch-tabs";
 import type { useBatchSession } from "../session/use-batch-session";
@@ -151,7 +151,7 @@ export function useBatchOverview({
       isTerminalStage(state) &&
       currentBrew.journal?.some(
         (entry) =>
-          entry.type === "transfer" && entry.fermentation_batch_id && !hasFermentation(entry),
+          isFermentationAnchor(entry) && entry.fermentation_batch_id && !hasFermentation(entry),
       );
     const prompt = preparedFermentation
       ? `${text} ${i18n.value.t("ui.deletion.prepared_fermentation_warning")}`

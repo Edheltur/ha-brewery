@@ -7,7 +7,7 @@ from jsonschema import Draft202012Validator, FormatChecker  # type: ignore[impor
 from typing_extensions import TypedDict
 
 from ..domain.efsm.journal import restored_stage_fact  # noqa: TID252
-from ..domain.efsm.transfer import transfers  # noqa: TID252
+from ..domain.efsm.transfer import fermentation_anchors  # noqa: TID252
 from ..domain.storage.sqlite import StorageFormatError  # noqa: TID252
 from .schema_loader import DocumentLoader, is_document_name
 
@@ -56,6 +56,7 @@ class StartedSummary(TypedDict, closed=True):
     recipe_name: str
     ended_at: NotRequired[str]
     transfers: NotRequired[list[TransferSummary]]
+    fermenter_preparations: NotRequired[list[TransferSummary]]
 
 
 type BatchSummary = PlannedSummary | StartedSummary
@@ -105,21 +106,21 @@ def batch_summary(batch: Batch) -> BatchSummary:
     }
     if stage in _TERMINAL:
         result["ended_at"] = entered_at
-    if rows := transfers(brew):
-        keys = {
-            "id",
-            "name",
-            "fermentation_batch_id",
-            "fermentation_entry_id",
-            "fermentation_device_id",
-        }
-        result["transfers"] = [
-            cast(
-                "TransferSummary",
-                {key: value for key, value in row.items() if key in keys},
-            )
-            for row in rows
-        ]
+    keys = {
+        "id",
+        "name",
+        "fermentation_batch_id",
+        "fermentation_entry_id",
+        "fermentation_device_id",
+    }
+    for row in fermentation_anchors(brew):
+        link = cast(
+            "TransferSummary", {key: value for key, value in row.items() if key in keys}
+        )
+        if row["type"] == "transfer":
+            result.setdefault("transfers", []).append(link)
+        else:
+            result.setdefault("fermenter_preparations", []).append(link)
     return result
 
 
@@ -186,9 +187,10 @@ def _read_batch_summary(batch_id: str, summary: object) -> BatchSummary:
         } if (
             recipe_id
             and is_document_name(stage)
-            and extra.keys() <= {"transfers", "ended_at"}
+            and extra.keys() <= {"transfers", "fermenter_preparations", "ended_at"}
             and _valid_end(status, extra)
             and _valid_transfers(extra.get("transfers", []))
+            and _valid_transfers(extra.get("fermenter_preparations", []))
             and status == _started_status(stage)
             and _DATES.conforms(planned, "date-time")
             and _DATES.conforms(started, "date-time")

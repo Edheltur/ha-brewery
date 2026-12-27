@@ -8,8 +8,13 @@ from homeassistant.data_entry_flow import FlowResultType, UnknownHandler, Unknow
 from homeassistant.loader import IntegrationNotFound, async_get_integration
 
 from ..documents.brew_journal import BrewJournal
-from ..domain.density import density_profiles
-from ..domain.efsm.report_measurements import transfer_observation
+from ..domain.density import NormalizedDensity, density_profiles
+from ..domain.efsm.report_measurements import (
+    journal_order,
+    observed_density,
+    transfer_observation,
+)
+from ..domain.efsm.transfer import fermentation_anchors
 
 if TYPE_CHECKING:
     from collections.abc import Coroutine
@@ -19,17 +24,71 @@ if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
 
     from ..documents.schema_loader import DocumentLoader
-    from ..models.generated.brew import StartedBrew, Transfer
+    from ..domain.efsm.transfer import FermentationAnchor
+    from ..models.generated.brew import Sample, StartedBrew
     from .storage import BreweryStorage
 
 
-def _proposals(brew: StartedBrew, name: str) -> dict[str, object]:
+def _anchor_observation(
+    brew: StartedBrew, anchor: FermentationAnchor
+) -> tuple[NormalizedDensity, Sample | None] | None:
+    anchors = fermentation_anchors(brew)
+    if anchor["type"] == "transfer":
+        if len(anchors) > 1:
+            # Require one density attempt before sharing the report's homogeneous
+            # transfer observation across multiple devices.
+            if any(row["type"] != "transfer" for row in anchors):
+                return None
+            attempts = sum(
+                1
+                for entry in brew["journal"]
+                if entry["stage"] == "transfer"
+                and entry.get("checkpoint") == "end"
+                and (
+                    (entry["type"] == "measurement" and entry["metric"] == "density")
+                    or (
+                        entry["type"] == "sample"
+                        and ("hydrometer" in entry or "refractometer" in entry)
+                    )
+                )
+            )
+            if attempts != 1:
+                return None
+        return transfer_observation(brew)
+    if len(anchors) != 1:
+        return None
+    profiles = density_profiles(brew["instruments"])
+    candidate = None
+    for _, _, entry in journal_order(brew):
+        if entry["stage"] != anchor["stage"]:
+            continue
+        if entry["type"] in {
+            "ingredient_added",
+            "top_up_water_added",
+            "fermenter_preparation",
+        }:
+            candidate = None
+        elif entry.get("checkpoint") == "end":
+            reading = observed_density(entry, profiles)
+            if reading is not None:
+                candidate = (
+                    (reading, entry if entry["type"] == "sample" else None)
+                    if isinstance(reading, NormalizedDensity)
+                    else None
+                )
+    return candidate
+
+
+def _proposals(brew: StartedBrew, anchor: FermentationAnchor) -> dict[str, object]:
+    name = anchor.get("name")
     batch_name = brew["recipe"]["beerjson"]["name"]
     result: dict[str, object] = {
-        "name": batch_name if name == batch_name else f"{batch_name} — {name}",
+        "name": batch_name
+        if not name or name == batch_name
+        else f"{batch_name} — {name}",
         "start_delay_minutes": 10,
     }
-    if selected := transfer_observation(brew):
+    if selected := _anchor_observation(brew, anchor):
         gravity, sample = selected
         if 0.8 <= gravity.sg <= 1.5:
             result["initial_sg"] = float(
@@ -90,7 +149,7 @@ async def async_transfer_flow(
 
     def target(
         confirmed: tuple[str, str, float | None] | None = None,
-    ) -> Coroutine[Any, Any, tuple[StartedBrew, Transfer]]:
+    ) -> Coroutine[Any, Any, tuple[StartedBrew, FermentationAnchor]]:
         return storage.async_run(
             lambda store: BrewJournal(store, loader, {}).fermentation_target(
                 batch_id, transfer_id, confirmed=confirmed, reserve=action == "open"
@@ -131,7 +190,7 @@ async def async_transfer_flow(
             },
         )
     )
-    proposals = _proposals(brew, transfer["name"]) if opening else {}
+    proposals = _proposals(brew, transfer) if opening else {}
     context = cast(
         "ConfigFlowContext",
         {"source": "prefill", "user_id": user_id},

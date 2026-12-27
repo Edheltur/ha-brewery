@@ -49,9 +49,10 @@ if TYPE_CHECKING:
     from ..documents.brew_journal import BrewJournal
     from ..domain.efsm import AvailableAction
     from ..domain.efsm.addition_timing import PlannedActionTime
+    from ..domain.efsm.transfer import FermentationAnchor
     from ..domain.storage.sqlite import StoredDocument
     from ..models.generated.batch import Batch
-    from ..models.generated.brew import StartedBrew, Transfer
+    from ..models.generated.brew import StartedBrew
     from ..models.generated.brew_context import BrewContext
     from ..models.generated.forms import FormDefinition
     from ..models.generated.tempered_volume import TemperedVolumeType
@@ -121,8 +122,8 @@ def _project_volume_and_yeast(
     view: dict[str, object], brew: StartedBrew, entry: Mapping[str, object]
 ) -> None:
     pair = None
-    if entry["type"] == "transfer":
-        transfer = cast("Transfer", entry)
+    if entry["type"] in {"transfer", "fermenter_preparation"}:
+        transfer = cast("FermentationAnchor", entry)
         pair = transfer_pair(transfer)
         if (yeast_index := transfer.get("yeast_index")) is not None:
             view["yeast_name"] = yeast_names(brew)[yeast_index]
@@ -268,7 +269,7 @@ def project(
                 tuple(brew["instruments"]),
                 dose=recipe_dose(brew, entry),
                 yeast_choices=yeast_names(brew)
-                if entry["type"] == "transfer"
+                if entry["type"] in {"transfer", "fermenter_preparation"}
                 else None,
             ),
             "can_delete": entry["type"] != "transition",

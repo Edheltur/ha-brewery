@@ -216,7 +216,8 @@ def _kettle_entries(brew: StartedBrew) -> Iterable[Entry]:
     for _, _, entry in journal_order(brew):
         if entry["stage"] == "boil" and entry["type"] == "transition":
             break
-        yield entry
+        if entry["type"] != "fermenter_preparation":
+            yield entry
 
 
 def _controls(brew: StartedBrew, ordered: Sequence[Entry]) -> _Controls:

@@ -26,9 +26,9 @@ export function brewFixture(
   const socket = Object.assign(connection, {
     connected: true,
     subscribeMessage: (callback: (value: BrewState) => void, request: { type: string }) =>
-      request.type === "brewery/catalog/subscribe"
-        ? Promise.resolve(async () => {})
-        : subscribeMessage(callback),
+      request.type === "brewery/brews/subscribe"
+        ? subscribeMessage(callback)
+        : Promise.resolve(async () => {}),
   });
   const callWS = vi.fn(async (request: Record<string, unknown>) => {
     switch (request.type) {

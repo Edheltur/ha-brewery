@@ -278,9 +278,7 @@ const quantity = computed(() =>
   ),
 );
 
-const fermentationData = useFermentations(() =>
-  batches.value.flatMap((batch) => batch.transfers ?? []),
-);
+const fermentationData = useFermentations(() => batches.value.flatMap(batchFermentations));
 type Batch = Commands["brewery/batches/list"]["result"][number];
 
 function batchStatus(batch: Batch) {
@@ -292,9 +290,12 @@ function batchStatus(batch: Batch) {
   return label === key ? stage : (label ?? stage);
 }
 
+function batchFermentations(batch: Batch) {
+  return [...(batch.transfers ?? []), ...(batch.fermenter_preparations ?? [])];
+}
+
 function fermentationLine(batch: Batch) {
-  const transfers = batch.transfers ?? [];
-  const statuses = transfers.map((link) =>
+  const statuses = batchFermentations(batch).map((link) =>
     fermentationStatus(fermentationData.value, link, Date.now() / 1000),
   );
   const t = i18n.value.t;
@@ -463,7 +464,7 @@ function fermentationLine(batch: Batch) {
                 :hass="hass"
                 :time-zone="batchTimeZone"
               >
-                <div v-if="batch.transfers?.length" class="fermentation-line">
+                <div v-if="batchFermentations(batch).length" class="fermentation-line">
                   {{ fermentationLine(batch) }}
                 </div>
               </BatchCalendar>

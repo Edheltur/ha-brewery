@@ -2,7 +2,7 @@
 import ContextMessage from "../../shared/components/context-message.vue";
 import { vDescribe } from "../../shared/ha/ha-button-description";
 import FermentationAction from "../fermentation/fermentation-action.vue";
-import { useFermentations } from "../fermentation/fermentation-data";
+import { isFermentationAnchor, useFermentations } from "../fermentation/fermentation-data";
 import { computed, nextTick, onScopeDispose, shallowRef, useId, useTemplateRef, watch } from "vue";
 import {
   actionFocusAvailable,
@@ -704,6 +704,7 @@ function actionIcon(command: BrewAction) {
       if (command.parameters.ingredient_kind === "hop") return "mdi:hops";
       return;
     case "wort_transfer":
+    case "fermenter_preparation":
       return "mdi:plus";
     case "transfer_readings":
       return "mdi:beaker-outline";
@@ -916,15 +917,15 @@ function toggleAddition(row: (typeof additions.value)[number]) {
   }
 }
 
-const transfers = computed(
+const anchors = computed(
   () =>
     props.state.journal
-      .find(({ stage }) => stage === "transfer")
+      .find(({ stage }) => stage === props.state.stage)
       ?.entries.flatMap((row) =>
-        row.entry.type === "transfer" ? [{ ...row, entry: row.entry }] : [],
+        isFermentationAnchor(row.entry) ? [{ ...row, entry: row.entry }] : [],
       ) ?? [],
 );
-const fermentationData = useFermentations(() => transfers.value.map(({ entry }) => entry));
+const fermentationData = useFermentations(() => anchors.value.map(({ entry }) => entry));
 const yeastCommand = computed(() =>
   props.state.commands.find(
     (command): command is BrewAction =>
@@ -934,6 +935,10 @@ const yeastCommand = computed(() =>
 
 function transferLabel(index: number) {
   return `${i18n.value.t("brew.journal.types.transfer.title")} ${index + 1}`;
+}
+
+function yeastAnchorLabel(entry: (typeof anchors.value)[number]["entry"], index: number) {
+  return entry.type === "fermenter_preparation" ? entry.name : transferLabel(index);
 }
 
 function executeYeast(command: BrewAction, revision: number, id: string, values: FormValues) {
@@ -951,7 +956,7 @@ function executeYeast(command: BrewAction, revision: number, id: string, values:
   );
 }
 
-function toggleYeast(row: (typeof transfers.value)[number], label: string) {
+function toggleYeast(row: (typeof anchors.value)[number], label: string) {
   const command = yeastCommand.value;
   if (!command || disabled.value) return;
   const choices = command.parameters.yeast_choices;
@@ -1150,13 +1155,26 @@ function toggleOperation(row: (typeof operations.value)[number]) {
         <dt>{{ i18n.t("brew.fields.residual_volume") }}</dt>
         <dd>{{ state.residual_l === null ? "—" : display.volumeAtReference(state.residual_l) }}</dd>
       </dl>
-      <ol v-if="transfers.length" class="operations">
-        <li v-for="(row, index) in transfers" :key="row.entry.id" class="transfer-operation">
+    </template>
+    <template v-if="anchors.length">
+      <ol class="operations">
+        <li v-for="(row, index) in anchors" :key="row.entry.id" class="transfer-operation">
           <span>
             {{ row.entry.name ?? transferLabel(index) }} ·
             {{ display.eventTime(row.entry.occurred_at) }} ·
-            {{ display.measurement(row.entry.volume?.volume ?? row.entry.measured_volume) }} ·
-            {{ display.measurement(row.entry.volume?.temperature ?? row.entry.temperature) }}
+            {{
+              display.measurement(
+                (row.entry.type === "transfer" ? row.entry.volume?.volume : undefined) ??
+                  row.entry.measured_volume,
+              )
+            }}
+            ·
+            {{
+              display.measurement(
+                (row.entry.type === "transfer" ? row.entry.volume?.temperature : undefined) ??
+                  row.entry.temperature,
+              )
+            }}
           </span>
           <BrewAdditionRow
             v-if="row.entry.yeast_index !== undefined"
@@ -1168,10 +1186,10 @@ function toggleOperation(row: (typeof operations.value)[number]) {
                 : undefined
             "
             :pressed="row.entry.yeast_index !== null"
-            :accessible-label="`${transferLabel(index)} · ${row.yeast_name ?? i18n.t('brew.journal.fields.yeast_unpitched')}`"
+            :accessible-label="`${yeastAnchorLabel(row.entry, index)} · ${row.yeast_name ?? i18n.t('brew.journal.fields.yeast_unpitched')}`"
             :pending="inFlight === row.entry.id"
             :disabled="disabled || !yeastCommand"
-            @toggle="toggleYeast(row, transferLabel(index))"
+            @toggle="toggleYeast(row, yeastAnchorLabel(row.entry, index))"
           />
           <FermentationAction
             :batch-id="state.batch_id"

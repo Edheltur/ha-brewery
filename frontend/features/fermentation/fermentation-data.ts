@@ -9,6 +9,12 @@ export interface TransferLink {
   fermentation_device_id?: string;
 }
 
+export function isFermentationAnchor<T extends { type: string }>(
+  entry: T,
+): entry is Extract<T, { type: "transfer" | "fermenter_preparation" }> {
+  return entry.type === "transfer" || entry.type === "fermenter_preparation";
+}
+
 interface FermentationBatch {
   id: string;
   device: string | null;

@@ -32,7 +32,10 @@ from ..domain.efsm.measurement import MeasurementHandler
 from ..domain.efsm.note import NoteHandler, note_fields
 from ..domain.efsm.sparge import SpargeWaterHandler
 from ..domain.efsm.top_up import TopUpWaterHandler
-from ..domain.efsm.transfer import TransferHandler, transfers
+from ..domain.efsm.transfer import (
+    TransferHandler,
+    fermentation_anchors,
+)
 from ..domain.quantities import temperature_c
 from ..domain.storage.sqlite import RevisionConflictError, StoredDocument
 from .catalog_projection import batch_summary
@@ -44,9 +47,10 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping
 
     from ..domain.efsm import ActionHandler, CommandAvailability
+    from ..domain.efsm.transfer import FermentationAnchor
     from ..domain.storage.sqlite import DocumentStore
     from ..models.generated.batch import Batch, HopCorrection
-    from ..models.generated.brew import StartedBrew, Transfer
+    from ..models.generated.brew import StartedBrew
     from ..models.generated.vendor.beerjson.measureable_units import TemperatureType
     from .schema_loader import DocumentLoader
 
@@ -87,6 +91,7 @@ class BrewJournal:
             "top_up_water": TopUpWaterHandler(),
             "transfer": TransferHandler(),
             "wort_transfer": TransferHandler(),
+            "fermenter_preparation": TransferHandler(),
             "transfer_yeast": TransferHandler(),
             "transfer_readings": TransferHandler(),
             **handlers,
@@ -125,8 +130,8 @@ class BrewJournal:
         *,
         confirmed: tuple[str, str, float | None] | None = None,
         reserve: bool = True,
-    ) -> tuple[StartedBrew, Transfer]:
-        """Read a transfer, reserve its identity or record its confirmed flow result."""
+    ) -> tuple[StartedBrew, FermentationAnchor]:
+        """Read an anchor, reserve its identity or record its confirmed flow result."""
         transaction = (
             self._store.transaction
             if reserve or confirmed
@@ -137,10 +142,11 @@ class BrewJournal:
             batch = document.payload
             brew = self._started_brew(batch)
             transfer = next(
-                (row for row in transfers(brew) if row["id"] == transfer_id), None
+                (row for row in fermentation_anchors(brew) if row["id"] == transfer_id),
+                None,
             )
             if transfer is None or not transfer.get("name"):
-                raise ValueError("A named transfer is required")
+                raise ValueError("A named fermentation anchor is required")
             if (
                 "fermentation_device_id" in transfer
                 or "fermentation_entry_id" in transfer

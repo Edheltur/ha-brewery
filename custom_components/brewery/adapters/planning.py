@@ -242,6 +242,8 @@ def _list(store: DocumentStore) -> list[BatchListEntry]:
                 entry["ended_at"] = summary["ended_at"]
             if "transfers" in summary:
                 entry["transfers"] = summary["transfers"]
+            if "fermenter_preparations" in summary:
+                entry["fermenter_preparations"] = summary["fermenter_preparations"]
         entries.append(entry)
 
     now = datetime.now(UTC)

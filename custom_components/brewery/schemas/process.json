@@ -425,6 +425,21 @@
           }
         },
         {
+          "title": "ActionFermenterPreparation",
+          "properties": {
+            "type": {
+              "const": "fermenter_preparation"
+            },
+            "on_stage_exit": {"const": "block"}
+          },
+          "not": {
+            "required": [
+              "parameters"
+            ]
+          },
+          "dependentSchemas": {"applicable_when": false}
+        },
+        {
           "title": "ActionTransferYeast",
           "properties": {
             "type": {
