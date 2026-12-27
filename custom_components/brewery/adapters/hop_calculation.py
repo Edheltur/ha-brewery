@@ -37,6 +37,7 @@ from ..domain.calculations.smph_range import (
     RangeIncomplete,
     count_ibu_scenarios,
     forecast_ibu_range,
+    nominal_range_rows,
 )
 from ..domain.density import gravity_sg
 from ..domain.efsm.addition_timing import (
@@ -225,42 +226,49 @@ def _calculate_ranges(
     if aged is not None:
         sets.append((tuple(aged["grams"]), False))
 
-    budget.spend()
-    result["target"] = _forecast(context.forecast(rows))
-    bases = {}
-    for masses, as_labeled in dict.fromkeys(sets):
+    @cache
+    def direct(portions: tuple[HopPortion, ...]) -> Forecast:
         budget.spend()
-        selected = (
-            tuple(replace(package, retention=1) for package in chemistry)
-            if as_labeled
-            else chemistry
+        return context.forecast(portions)
+
+    def ordinary(masses: tuple[float | None, ...]) -> Forecast:
+        return direct(
+            tuple(
+                package.portion(replace(row, grams=mass))
+                for row, mass, package in zip(rows, masses, chemistry, strict=True)
+            )
         )
-        bases[masses, as_labeled] = context.manual(rows, selected, masses).forecast
+
+    result["target"] = _forecast(direct(rows))
+    result["current"] = _forecast(ordinary(grams))
+    result["original"] = _forecast(ordinary(original_grams))
+
+    @cache
+    def prepare(
+        masses: tuple[float | None, ...], as_labeled: bool
+    ) -> tuple[tuple[FixedHopPortion, ...], Forecast | None]:
+        fixed = tuple(
+            FixedHopPortion(key, row.use, row.minute, mass, package.form)
+            for key, row, mass, package in zip(
+                package_ids, rows, masses, chemistry, strict=True
+            )
+            if mass != 0
+        )
+        nominal = nominal_range_rows(fixed, packages, as_labeled=as_labeled)
+        return fixed, None if nominal is None else direct(nominal)
+
+    for masses, as_labeled in sets:
+        prepare(masses, as_labeled)
 
     @cache
     def evaluate(
         masses: tuple[float | None, ...], *, as_labeled: bool = False
     ) -> IbuRange:
-        base = bases[masses, as_labeled]
-        if isinstance(base, BatchForecast):
-            base = replace(
-                base,
-                portions=tuple(
-                    part
-                    for mass, part in zip(masses, base.portions, strict=True)
-                    if mass != 0
-                ),
-            )
+        fixed, base = prepare(masses, as_labeled)
         return forecast_ibu_range(
             context.profile,
             context.kinetics,
-            tuple(
-                FixedHopPortion(key, row.use, row.minute, mass, package.form)
-                for key, row, mass, package in zip(
-                    package_ids, rows, masses, chemistry, strict=True
-                )
-                if mass != 0
-            ),
+            fixed,
             packages,
             og=context.og,
             budget=budget,
@@ -270,8 +278,6 @@ def _calculate_ranges(
 
     current = evaluate(grams)
     original = current if original_grams == grams else evaluate(original_grams)
-    result["current"] = _forecast(bases[grams, False])
-    result["original"] = _forecast(bases[original_grams, False])
     result["scenario_ranges"] = {
         "current": _range_result(current),
         "original": _range_result(original),

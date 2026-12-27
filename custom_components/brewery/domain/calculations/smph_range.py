@@ -406,6 +406,33 @@ def count_ibu_scenarios(
     return None if choices is None else _scenario_total(choices)
 
 
+def _nominal_rows(
+    portions: Sequence[FixedHopPortion], choices: Mapping[str, _Package]
+) -> tuple[HopPortion, ...]:
+    return tuple(
+        _portion(
+            row,
+            choices[row.package_id],
+            choices[row.package_id].aging[0],
+            choices[row.package_id].beta[0],
+        )
+        for row in portions
+    )
+
+
+def nominal_range_rows(
+    portions: Sequence[FixedHopPortion],
+    packages: Mapping[str, ScenarioPackage],
+    *,
+    as_labeled: bool = False,
+) -> tuple[HopPortion, ...] | None:
+    """Return the exact base inputs used by the discrete forecast."""
+    choices = _scenario_choices(
+        (row.package_id for row in portions), packages, as_labeled
+    )
+    return None if choices is None else _nominal_rows(portions, choices)
+
+
 def forecast_ibu_range(
     profile: HotProfile | None,
     kinetics: HotKinetics | None,
@@ -465,15 +492,7 @@ def forecast_ibu_range(
                 raise
             return ForecastUnavailable.OUTSIDE_MODEL
 
-    base_rows = tuple(
-        _portion(
-            row,
-            choices[row.package_id],
-            choices[row.package_id].aging[0],
-            choices[row.package_id].beta[0],
-        )
-        for row in portions
-    )
+    base_rows = _nominal_rows(portions, choices)
     base = _evaluate_base(direct, base_rows, total, prepaid_base)
     if isinstance(base, IbuRange):
         return base

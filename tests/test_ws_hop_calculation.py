@@ -38,7 +38,13 @@ from custom_components.brewery.serialization.strict_json import loads
 
 class HopCalculationWebSocketTest(WebSocketTestCase):
     async def _draft(
-        self, *, scaled=False, pre_boil_l=28, hop_minutes=60, known_aging=True
+        self,
+        *,
+        scaled=False,
+        pre_boil_l=28,
+        hop_minutes=60,
+        known_aging=True,
+        extra_hop=False,
     ):
         scale = 2 if scaled else 1
         self.original["batch_size"] = {"unit": "l", "value": 25 / scale}
@@ -58,6 +64,11 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
                 },
             }
         ]
+        if extra_hop:
+            [first] = self.original["ingredients"]["hop_additions"]
+            self.original["ingredients"]["hop_additions"].append(
+                {**first, "name": "C", "amount": {"unit": "g", "value": 0}}
+            )
         if scaled:
             temperature = {"unit": "C", "value": 65}
             self.original["mash"] = {
@@ -1046,6 +1057,100 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
                 response["result"]["scenario_ranges"][key],
                 {"coverage": "0/?", "reason": "budget"},
             )
+
+    async def test_range_base_uses_positive_portions_and_does_not_confirm_missing_preview(
+        self,
+    ):
+        request, _ = await self._draft(pre_boil_l=31.5)
+        reference = await self._batch_command("range_hop_calculation", **request)
+        self.assertTrue(reference["success"], reference)
+        request, _ = await self._draft(pre_boil_l=31.5, extra_hop=True)
+        [first] = request["additions"]
+        extra = {
+            "recipe_addition_index": 1,
+            "grams": 0,
+            "variety": "C",
+            "in_correction_group": False,
+        }
+
+        def with_columns(draft, search, **kwargs):
+            comparison = calculate_hop_draft(draft, False)
+            for key, grams in (("label", 31.5), ("aged", 20)):
+                comparison[key] = {
+                    "grams": [grams, 0],
+                    "status": "confirmed",
+                    "factor": 1,
+                    "forecast": comparison["current"],
+                    "scenario_forecast": comparison["current"],
+                }
+            return calculate_hop_draft(
+                draft, search, **{**kwargs, "comparison": comparison}
+            )
+
+        for assigned, mass in ((False, 0), (True, 0), (False, 1)):
+            with self.subTest(assigned=assigned, mass=mass):
+                extra["grams"] = mass
+                extra["variety"] = first["variety"] if assigned else "C"
+                if assigned:
+                    extra["package_id"] = first["package_id"]
+                else:
+                    extra.pop("package_id", None)
+                request["additions"] = [first, extra]
+                preview = await self._batch_command(
+                    "preview_hop_calculation", **request
+                )
+                with patch.object(
+                    websocket, "calculate_hop_draft", side_effect=with_columns
+                ):
+                    expanded = await self._batch_command(
+                        "range_hop_calculation", **request
+                    )
+                self.assertTrue(expanded["success"], expanded)
+                result = expanded["result"]
+                self.assertEqual(result["current"], preview["result"]["current"])
+                self.assertEqual(result["original"], preview["result"]["original"])
+                for key in ("current", "original"):
+                    got = result["scenario_ranges"][key]
+                    if mass and key == "current":
+                        self.assertEqual(
+                            got, {"coverage": "0/?", "reason": "missing_input"}
+                        )
+                    else:
+                        self.assertEqual(
+                            got, reference["result"]["scenario_ranges"][key]
+                        )
+                ranges = result["scenario_ranges"]
+                self.assertEqual(ranges["aged"], ranges["original"])
+                self.assertEqual(ranges["label"]["coverage"], "9/9")
+                snapshot = result["draft"]["packages"][first["package_id"]]["aging"]
+                profile = build_hot_profile(
+                    boil_minutes=60,
+                    post_boil_l=25,
+                    evaporation_l_hour=6.5,
+                    method=CoolingMethod.PLATE,
+                    event_minutes=(0,),
+                )
+                nominal = forecast_batch(
+                    profile,
+                    prepare_hot_kinetics(profile),
+                    (
+                        HopPortion(
+                            HopUse.BOIL,
+                            0,
+                            31.5,
+                            0.05,
+                            snapshot["ba"]["base"],
+                            1,
+                            snapshot["loss"]["base"],
+                            HopForm.PELLET,
+                        ),
+                    ),
+                    og=1.05,
+                )
+                label = ranges["label"]["bounds"]
+                self.assertLessEqual(label["lower_ibu"], nominal.ibu_42)
+                self.assertGreaterEqual(label["upper_ibu"], nominal.ibu_42)
+                self.assertEqual("confirmation_id" in result, assigned)
 
     async def test_exact_confirmation_is_session_scoped_and_never_recalculates(self):
         request, _ = await self._draft(pre_boil_l=31.5)
