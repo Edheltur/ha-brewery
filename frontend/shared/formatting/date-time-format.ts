@@ -1,20 +1,26 @@
 import type { HomeAssistant } from "../../websocket/home-assistant";
 
+export function createCalendarDateFormatter(timeZone: string) {
+  return new Intl.DateTimeFormat("sv-SE", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  });
+}
+
 export function formatDateTime(
   timestamp: string,
-  hass: Pick<HomeAssistant, "language" | "config" | "locale">,
+  hass: Pick<HomeAssistant, "language" | "config"> & {
+    locale?: { time_format?: NonNullable<HomeAssistant["locale"]>["time_format"] };
+  },
   now = new Date(),
   timeZone = hass.config?.time_zone ?? "UTC",
 ): string | undefined {
   const instant = new Date(timestamp);
   if (!Number.isFinite(instant.getTime())) return undefined;
 
-  const calendar = new Intl.DateTimeFormat("sv-SE", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  });
+  const calendar = createCalendarDateFormatter(timeZone);
   // Project each local calendar date onto UTC before subtracting, so DST cannot skew the count.
   const day = (date: Date) => Date.parse(calendar.format(date) + "T00:00:00Z");
   const nearby = Math.abs(day(instant) - day(now)) < 14 * 86_400_000;

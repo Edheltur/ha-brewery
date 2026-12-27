@@ -15,6 +15,7 @@ import {
 import BatchCalendar from "../planning/overview/batch-calendar.vue";
 import { batchDate } from "../planning/overview/batch-calendar";
 import type { Commands } from "../../websocket/models.jsonschema";
+import { createCalendarDateFormatter } from "../../shared/formatting/date-time-format";
 import { createQuantityFormatter } from "../../shared/formatting/quantity-format";
 import { colorSwatch } from "../recipe/recipe-color";
 import BreweryEmptyState from "../../shared/components/brewery-empty-state.vue";
@@ -59,6 +60,18 @@ const {
   hass,
   computed(() => active.value && onlineContext.value),
 );
+
+const batchLanguage = computed(() => hass.value?.language);
+const batchTimeFormat = computed(() => hass.value?.locale?.time_format);
+const batchDateZone = computed(() => batchTimeZone.value ?? hass.value?.config?.time_zone ?? "UTC");
+const batchCalendarDate = computed(() => createCalendarDateFormatter(batchDateZone.value));
+const batchDateNow = computed<number | undefined>((previous) => {
+  // Check for a new local day on HA updates, once for the whole catalog.
+  if (!hass.value) return undefined;
+  const now = Date.now();
+  const { format } = batchCalendarDate.value;
+  return previous !== undefined && format(previous) === format(now) ? previous : now;
+});
 
 const catalog = useTemplateRef<HTMLElement>("catalog");
 const subscriptionError = useTemplateRef<HTMLElement>("subscriptionError");
@@ -461,8 +474,10 @@ function fermentationLine(batch: Batch) {
                 :date="batchDate(batch)"
                 :status="batchStatus(batch)"
                 :unavailable="i18n.t('ui.states.no_data')"
-                :hass="hass"
-                :time-zone="batchTimeZone"
+                :language="batchLanguage"
+                :time-format="batchTimeFormat"
+                :time-zone="batchDateZone"
+                :now="batchDateNow"
               >
                 <div v-if="batchFermentations(batch).length" class="fermentation-line">
                   {{ fermentationLine(batch) }}
