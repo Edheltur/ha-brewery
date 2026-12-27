@@ -3,6 +3,8 @@ const assert = require("node:assert/strict");
 async function open(page, url, language, dark) {
   const params = new URLSearchParams({ batch: "planned", hopRange: "", lang: language });
   if (dark) params.set("dark", "");
+  const unknown = (await page.evaluate(() => innerWidth)) < 400;
+  if (unknown) params.set("unknownRangeF", "");
   await page.goto(new URL("?" + params, url).href);
   const card = page.locator("brewery-card");
   await card.locator(".batches ha-list-item-button").click();
@@ -28,6 +30,23 @@ async function open(page, url, language, dark) {
   assert.equal(await range.isDisabled(), true);
   await page.evaluate(() => window.fixture.finishRange());
   await result.waitFor();
+  const conditional = card.getByText(
+    ru ? /Условный диапазон:.*9\/9.*F=1/ : /Conditional range:.*9\/9.*F=1/,
+  );
+  const labelColumn = conditional.locator("..");
+  await conditional.waitFor();
+  const lines = await labelColumn.locator("p").allTextContents();
+  assert.ok(
+    lines.findIndex((line) => line.includes("36")) <
+      lines.findIndex((line) => line.includes("F=1")),
+  );
+  assert.ok(
+    lines.findIndex((line) => line.includes("F=1")) <
+      lines.findIndex((line) =>
+        line.includes(ru ? "Прогноз на выбранном сырье" : "Forecast with selected hops"),
+      ),
+  );
+  assert.match(lines.at(-1), unknown ? (ru ? /данн/i : /input/i) : /22[.,]8/);
   assert.equal(await expandedCalls(), 1);
   const fore = card.locator(".forecasts");
   assert.ok(await fore.evaluate((node) => node.scrollWidth <= node.clientWidth));

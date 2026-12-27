@@ -447,7 +447,7 @@ function ibuText(ibu: number) {
   return `${format.value(Math.round(ibu * 10) / 10)} IBU`;
 }
 
-function rangeText(range: ScenarioRange) {
+function rangeText(range: ScenarioRange, labelOnly = false) {
   const { bounds, coverage, reason } = range;
   const lower = bounds && ibuText(bounds.lower_ibu);
   const upper = bounds && ibuText(bounds.upper_ibu);
@@ -457,7 +457,10 @@ function rangeText(range: ScenarioRange) {
         ? lower
         : `${lower} – ${upper}`
       : (t("hop_plan.range_unavailable") ?? "");
-  const label = t("hop_plan.range_result", { value, coverage: coverage ?? "0/?" });
+  const label = t(labelOnly ? "hop_plan.range_label_result" : "hop_plan.range_result", {
+    value,
+    coverage: coverage ?? "0/?",
+  });
   const [covered, total] = coverage?.split("/") ?? [];
   if (reason) return `${label} · ${t(`hop_plan.${reason}`)}`;
   return covered !== total ? `${label} · ${t("hop_plan.range_partial")}` : label;
@@ -937,6 +940,9 @@ function unavailableAging(row: Row) {
                   {{ t("hop_plan.conditional") }} ·
                   {{ forecastText(calculation[kind].scenario_forecast) }}
                 </p>
+                <p v-if="kind === 'label' && calculation.scenario_ranges?.label">
+                  {{ rangeText(calculation.scenario_ranges.label, true) }}
+                </p>
                 <ul class="summary">
                   <li v-for="(grams, index) in calculation[kind].grams" :key="index">
                     {{ rows[index]?.dose.variety }} ·
@@ -946,8 +952,8 @@ function unavailableAging(row: Row) {
                 <p>
                   {{ t("hop_plan.real_forecast") }} · {{ forecastText(calculation[kind].forecast) }}
                 </p>
-                <p v-if="calculation.scenario_ranges?.[kind]">
-                  {{ rangeText(calculation.scenario_ranges[kind]!) }}
+                <p v-if="kind === 'aged' && calculation.scenario_ranges?.aged">
+                  {{ rangeText(calculation.scenario_ranges.aged) }}
                 </p>
                 <ha-button
                   v-if="applicable(kind, calculation[kind])"

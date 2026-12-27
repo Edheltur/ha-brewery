@@ -919,7 +919,17 @@ const callWS = async (msg) => {
         current: result,
         original: result,
         ...(expanded && {
+          label: {
+            grams: [31.5],
+            status: "confirmed",
+            scenario_forecast: { status: "available", ibu_42: 36.1 },
+            forecast: params.has("unknownRangeF") ? { status: "missing_input" } : result,
+          },
           scenario_ranges: {
+            label: {
+              bounds: { lower_ibu: 35.2, upper_ibu: 37.4, coverage: "9/9" },
+              coverage: "9/9",
+            },
             current: { bounds: rangeBounds, coverage: "3/27", reason: "budget" },
             original: { coverage: "0/27", reason: "budget" },
           },

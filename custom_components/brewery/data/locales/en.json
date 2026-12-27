@@ -1406,6 +1406,7 @@
     "range_pending": "Calculating scenario range…",
     "range_result": "Raw material scenarios: {value} · {coverage}",
     "range_unavailable": "Unavailable",
+    "range_label_result": "Conditional range: {value} · {coverage} · F=1, retail exposure held fixed",
     "range_partial": "Partial coverage",
     "range_explanation": "Coverage counts discrete beta-acid, reference loss and retail temperature scenarios. The bounds cover the evaluated scenarios and do not express beer measurement accuracy.",
     "original_comparison": "Recipe doses with selected hops",

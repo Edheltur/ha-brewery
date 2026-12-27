@@ -852,13 +852,6 @@ async def _async_hop_calculation(
             require_current_session()
             if compare_ticket is not None and not compare_ticket.is_current():
                 raise HopConfirmationStaleError
-            if range_requested and "scenario_ranges" not in result:
-                status = result["current"]["status"]
-                if status != "available":
-                    result["scenario_ranges"] = {
-                        "current": {"coverage": "0/?", "reason": status},
-                        "original": {"coverage": "0/?", "reason": status},
-                    }
             _cache_hop_confirmation(hass, connection, storage, time_zone, draft, result)
             return result
 

@@ -37,7 +37,9 @@ from custom_components.brewery.serialization.strict_json import loads
 
 
 class HopCalculationWebSocketTest(WebSocketTestCase):
-    async def _draft(self, *, scaled=False, pre_boil_l=28, hop_minutes=60):
+    async def _draft(
+        self, *, scaled=False, pre_boil_l=28, hop_minutes=60, known_aging=True
+    ):
         scale = 2 if scaled else 1
         self.original["batch_size"] = {"unit": "l", "value": 25 / scale}
         self.original["original_gravity"] = {"unit": "sg", "value": 1.05}
@@ -111,11 +113,17 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
                     "precision": "day",
                     "source": "label",
                 },
-                "industrial_packed": {
-                    "value": "2026-01-01",
-                    "precision": "day",
-                    "source": "label",
-                },
+                **(
+                    {
+                        "industrial_packed": {
+                            "value": "2026-01-01",
+                            "precision": "day",
+                            "source": "label",
+                        }
+                    }
+                    if known_aging
+                    else {}
+                ),
             },
         )
         self.assertTrue(passport["success"], passport)
@@ -980,7 +988,7 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
         self.assertTrue(preview["success"], preview)
         self.assertNotIn("scenario_ranges", preview["result"])
         with patch(
-            "custom_components.brewery.adapters.hop_calculation._SEARCH_EVALUATIONS", 3
+            "custom_components.brewery.adapters.hop_calculation._SEARCH_EVALUATIONS", 4
         ):
             expanded = await self._batch_command("range_hop_calculation", **request)
         self.assertTrue(expanded["success"], expanded)
@@ -990,12 +998,24 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
         current = scenarios["current"]
         self.assertEqual(current["reason"], "budget")
         bounds = current["bounds"]
-        self.assertEqual(bounds["lower_ibu"], bounds["upper_ibu"])
+        self.assertLess(bounds["lower_ibu"], bounds["upper_ibu"])
         covered, total = map(int, current["coverage"].split("/"))
-        self.assertEqual(covered, 1)
+        self.assertGreater(covered, 1)
         self.assertGreater(total, covered)
-        self.assertEqual(scenarios["original"]["coverage"], f"0/{total}")
-        self.assertNotIn("bounds", scenarios["original"])
+        self.assertEqual(result["original"], preview["result"]["original"])
+        self.assertEqual(scenarios["original"]["coverage"], f"1/{total}")
+        self.assertEqual(
+            scenarios["original"]["bounds"]["lower_ibu"], result["original"]["ibu_42"]
+        )
+        with patch(
+            "custom_components.brewery.adapters.hop_calculation._KINETIC_WORK", 0
+        ):
+            refused = await self._batch_command("range_hop_calculation", **request)
+        self.assertTrue(refused["success"], refused)
+        self.assertEqual(
+            refused["result"]["scenario_ranges"]["current"],
+            {"coverage": f"0/{total}", "reason": "budget"},
+        )
 
         confirmation = {"confirmation_id": result["confirmation_id"]}
         changed = {**request, "additions": [{**request["additions"][0], "grams": 32}]}
@@ -1013,6 +1033,19 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
         )
         overview = await self._batch_command("get", batch_id=request["batch_id"])
         self.assertEqual(overview["result"]["effective_hop_range"], bounds)
+
+    async def test_kinetic_refusal_keeps_unknown_aging_coverage_unknown(self):
+        request, _ = await self._draft(known_aging=False)
+        with patch(
+            "custom_components.brewery.adapters.hop_calculation._KINETIC_WORK", 0
+        ):
+            response = await self._batch_command("range_hop_calculation", **request)
+        self.assertTrue(response["success"], response)
+        for key in ("current", "original"):
+            self.assertEqual(
+                response["result"]["scenario_ranges"][key],
+                {"coverage": "0/?", "reason": "budget"},
+            )
 
     async def test_exact_confirmation_is_session_scoped_and_never_recalculates(self):
         request, _ = await self._draft(pre_boil_l=31.5)

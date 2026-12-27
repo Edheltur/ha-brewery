@@ -18,7 +18,7 @@ from .smph_forecast import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping, Sequence
+    from collections.abc import Callable, Iterable, Mapping, Sequence
 
     from .hop_aging import AcidChoices, Exposure
     from .hot_wort_profile import HotProfile
@@ -352,9 +352,10 @@ def _evaluate_base(
     direct: Callable[[Sequence[HopPortion]], BatchForecast | ForecastUnavailable],
     base_rows: Sequence[HopPortion],
     total: int,
+    prepaid_base: BatchForecast | ForecastUnavailable | None,
 ) -> BatchForecast | ForecastUnavailable | IbuRange:
     try:
-        base = direct(base_rows)
+        base = direct(base_rows) if prepaid_base is None else prepaid_base
     except BudgetExhausted:
         reason = RangeIncomplete.BUDGET
         return IbuRange(reason, None, None, 0, total, reason)
@@ -378,6 +379,33 @@ def _evaluate_base(
     return base
 
 
+def _scenario_choices(
+    ids: Iterable[str], packages: Mapping[str, ScenarioPackage], as_labeled: bool
+) -> dict[str, _Package] | None:
+    choices = {}
+    for key in dict.fromkeys(ids):
+        package = packages.get(key)
+        if package is None or (not as_labeled and not package.exposures):
+            return None
+        choices[key] = _Package.from_estimate(package, as_labeled=as_labeled)
+    return choices
+
+
+def _scenario_total(choices: Mapping[str, _Package]) -> int:
+    return prod(len(package.aging) * len(package.beta) for package in choices.values())
+
+
+def count_ibu_scenarios(
+    ids: Iterable[str],
+    packages: Mapping[str, ScenarioPackage],
+    *,
+    as_labeled: bool = False,
+) -> int | None:
+    """Count combinations without a hot profile or any direct evaluations."""
+    choices = _scenario_choices(ids, packages, as_labeled)
+    return None if choices is None else _scenario_total(choices)
+
+
 def forecast_ibu_range(
     profile: HotProfile | None,
     kinetics: HotKinetics | None,
@@ -392,6 +420,7 @@ def forecast_ibu_range(
     max_evaluations: int = 1024,
     as_labeled: bool = False,
     budget: WorkBudget | None = None,
+    prepaid_base: BatchForecast | ForecastUnavailable | None = None,
 ) -> IbuRange:
     """Forecast the base plus a bounded number of alternative block forecasts.
 
@@ -399,21 +428,19 @@ def forecast_ibu_range(
     of alternatives. A shared budget additionally counts every direct forecast,
     including the base and diagnostic calls. Missing aging inputs leave the
     product size unknown.
+    A prepaid base must use the identical nominal inputs and shared budget.
     As-labeled comparison fixes F to one while still varying reference loss.
     """
     if max_evaluations < 0:
         raise ValueError("The alternative forecast budget cannot be negative")
-    ids = tuple(dict.fromkeys(row.package_id for row in portions))
-    if any(
-        key not in packages or (not as_labeled and not packages[key].exposures)
-        for key in ids
-    ):
+    choices = _scenario_choices(
+        (row.package_id for row in portions), packages, as_labeled
+    )
+    if choices is None:
         reason = ForecastUnavailable.MISSING_INPUT
         return IbuRange(reason, None, None, 0, None, reason)
-    choices = {
-        key: _Package.from_estimate(packages[key], as_labeled=as_labeled) for key in ids
-    }
-    total = prod(len(package.aging) * len(package.beta) for package in choices.values())
+    ids = tuple(choices)
+    total = _scenario_total(choices)
 
     def direct(rows: Sequence[HopPortion]) -> BatchForecast | ForecastUnavailable:
         if budget is not None:
@@ -447,7 +474,7 @@ def forecast_ibu_range(
         )
         for row in portions
     )
-    base = _evaluate_base(direct, base_rows, total)
+    base = _evaluate_base(direct, base_rows, total, prepaid_base)
     if isinstance(base, IbuRange):
         return base
 

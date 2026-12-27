@@ -1,7 +1,8 @@
 """Calculate transient SMPH planning results from a detached manual draft."""
 
 # ruff: noqa: TID252
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from functools import cache
 from math import isfinite
 from time import monotonic
 from typing import TYPE_CHECKING, cast
@@ -34,6 +35,7 @@ from ..domain.calculations.smph_range import (
     FixedHopPortion,
     IbuRange,
     RangeIncomplete,
+    count_ibu_scenarios,
     forecast_ibu_range,
 )
 from ..domain.density import gravity_sg
@@ -46,11 +48,12 @@ from ..domain.efsm.brew_report import extract_phase
 from ..domain.quantities import Mass, Volume, is_mass
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Sequence
 
     from ..documents.batch_planning import HopPlanDraft
     from ..domain.calculations.hop_recommendation import Column, Forecast
     from ..models.generated.hop_plan import HopPlanPackage, HopPlanRange
+    from ..models.generated.recipe import Recipe
     from ..models.generated.vendor.beerjson.hop import HopAdditionType
     from ..models.generated.vendor.beerjson.recipe import RecipeType
     from ..models.generated.websocket import (
@@ -213,9 +216,41 @@ def _calculate_ranges(
     package_ids = tuple(row.get("package_id", "") for row in plan["additions"])
     budget = WorkBudget(_SEARCH_EVALUATIONS)
 
+    original_grams = tuple(row.grams for row in rows)
+    columns = comparison or result
+    label, aged = columns.get("label"), columns.get("aged")
+    sets = [(grams, False), (original_grams, False)]
+    if label is not None:
+        sets.append((tuple(label["grams"]), True))
+    if aged is not None:
+        sets.append((tuple(aged["grams"]), False))
+
+    budget.spend()
+    result["target"] = _forecast(context.forecast(rows))
+    bases = {}
+    for masses, as_labeled in dict.fromkeys(sets):
+        budget.spend()
+        selected = (
+            tuple(replace(package, retention=1) for package in chemistry)
+            if as_labeled
+            else chemistry
+        )
+        bases[masses, as_labeled] = context.manual(rows, selected, masses).forecast
+
+    @cache
     def evaluate(
         masses: tuple[float | None, ...], *, as_labeled: bool = False
     ) -> IbuRange:
+        base = bases[masses, as_labeled]
+        if isinstance(base, BatchForecast):
+            base = replace(
+                base,
+                portions=tuple(
+                    part
+                    for mass, part in zip(masses, base.portions, strict=True)
+                    if mass != 0
+                ),
+            )
         return forecast_ibu_range(
             context.profile,
             context.kinetics,
@@ -230,17 +265,13 @@ def _calculate_ranges(
             og=context.og,
             budget=budget,
             as_labeled=as_labeled,
+            prepaid_base=base,
         )
 
-    budget.spend()
-    result["target"] = _forecast(context.forecast(rows))
-    budget.spend()
-    baseline = context.manual(rows, chemistry, grams).forecast
     current = evaluate(grams)
-    original_grams = tuple(row.grams for row in rows)
     original = current if original_grams == grams else evaluate(original_grams)
-    result["current"] = _forecast(baseline)
-    result["original"] = _forecast(original.base)
+    result["current"] = _forecast(bases[grams, False])
+    result["original"] = _forecast(bases[original_grams, False])
     result["scenario_ranges"] = {
         "current": _range_result(current),
         "original": _range_result(original),
@@ -259,6 +290,38 @@ def _calculate_ranges(
             result["scenario_ranges"]["aged"] = _range_result(
                 current if masses == grams else evaluate(masses)
             )
+
+
+def _empty_ranges(result: HopCalculation, effective: Recipe) -> None:
+    status = result["current"]["status"]
+    if status == "available":
+        return
+    plan = result["draft"]
+    packages = {key: _range_package(value) for key, value in plan["packages"].items()}
+    keys = tuple(row.get("package_id", "") for row in plan["additions"])
+
+    def empty(amounts: Sequence[HopAdditionType]) -> HopScenarioRange:
+        total = count_ibu_scenarios(
+            (
+                key
+                for key, hop in zip(keys, amounts, strict=True)
+                if hop["amount"]["value"] > 0
+            ),
+            packages,
+        )
+        return {
+            "coverage": f"0/{total if total is not None else '?'}",
+            "reason": status,
+        }
+
+    result["scenario_ranges"] = {
+        "current": empty(
+            tuple(hop.addition for hop in effective_hops(effective, plan))
+        ),
+        "original": empty(
+            effective["beerjson"]["ingredients"].get("hop_additions", [])
+        ),
+    }
 
 
 def calculate_hop_draft(
@@ -315,6 +378,8 @@ def calculate_hop_draft(
             ("extract_contribution", extract_contribution),
         )
         result["missing_inputs"] = [reason for reason, absent in missing if absent]
+        if range_requested:
+            _empty_ranges(result, effective)
         return result
     minutes = duration_seconds(boil["boil_time"]) / 60
     volume = planned_post_boil_l(
@@ -330,6 +395,8 @@ def calculate_hop_draft(
         result["target"] = result["current"] = result["original"] = {
             "status": "unsupported_addition"
         }
+        if range_requested:
+            _empty_ranges(result, effective)
         return result
     additions = plan["additions"]
     grams = tuple(
@@ -354,11 +421,15 @@ def calculate_hop_draft(
         kinetics = prepare_hot_kinetics(profile, budget=budget)
     except BudgetExhausted:
         result["target"] = result["current"] = result["original"] = {"status": "budget"}
+        if range_requested:
+            _empty_ranges(result, effective)
         return result
     except ValueError, ProfileUnavailable, OverflowError:
         result["target"] = result["current"] = result["original"] = {
             "status": "outside_model"
         }
+        if range_requested:
+            _empty_ranges(result, effective)
         return result
     result["post_boil_l"] = volume
     result["evaporation_l"] = evaporation
