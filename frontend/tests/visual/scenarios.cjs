@@ -187,6 +187,7 @@ async function recipe(page, url, language, dark) {
 }
 
 module.exports = {
+  "extract-planning": require("./extract-planning.cjs"),
   "priming-editor": require("./priming-editor.cjs"),
   "hop-range": require("./hop-range.cjs"),
   "non-grain-transfer": require("./non-grain-report.cjs")("transfer"),

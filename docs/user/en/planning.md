@@ -4,6 +4,14 @@
 
 Open the recipe, select **Plan a batch**, enter the planned start and supply any missing water volumes. Select **Create batch**. The initial scale factor is ×1. Valid suggestions from the recipe, including zero, may be hidden during creation. Check them under **Technology** in the saved batch.
 
+<a name="extract"></a>
+
+## Plan an extract batch
+
+**After v1.2.0.** Open **Technology → Wort preparation** in the saved batch. A positive boil duration in the recipe selects boiling. Otherwise choose mixing, heat treatment or boiling and confirm the mode. Enter a duration for heat treatment or boiling and a target temperature for heat treatment. Review and confirm the mode again if the recipe changes.
+
+Plan main and dilution water separately. A reserve is independent and only actual top-ups consume it. Water-based scaling requires a known positive original total of main and dilution water. A recipe with unknown original water can still be planned manually.
+
 <a name="water"></a>
 
 ## Prepare grain and water

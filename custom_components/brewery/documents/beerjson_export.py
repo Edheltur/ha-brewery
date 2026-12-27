@@ -1,26 +1,37 @@
 """Build and validate a BeerJSON copy of a recipe or a batch."""
 
 # ruff: noqa: TID252
+from collections import defaultdict
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime
-from math import floor
+from math import floor, fsum
 from sys import float_info
 from typing import TYPE_CHECKING, TypeGuard
 
 from ..domain.efsm.addition_timing import is_cooling_addition
 from ..domain.efsm.brew_report import calculate_brew_report
 from ..domain.efsm.journal import restore_stage
-from ..domain.quantities import is_mass
+from ..domain.efsm.non_grain import is_non_grain
+from ..domain.quantities import Mass, Volume, is_mass
 from .actual_smph_context import Issue
-from .export_water import ingredient_key, is_replaced_preparation_salt, project_water
+from .export_water import (
+    ingredient_key,
+    is_replaced_preparation_salt,
+    project_non_grain_water,
+    project_water,
+)
 from .factual_ibu import factual_input_basis
 from .hop_projection import effective_hops, effective_plan, same_variety
 from .recipe_water import recipe_targets_mg_l
 
 if TYPE_CHECKING:
     from ..domain.efsm.brew_report import BrewReport, StageDuration
-    from ..models.generated.batch import Batch, CalculatedProfilesMgL
+    from ..models.generated.batch import (
+        Batch,
+        CalculatedProfilesMgL,
+        ProcessClarification,
+    )
     from ..models.generated.brew import IngredientAdded
     from ..models.generated.hop_plan import HopPlan
     from ..models.generated.recipe import (
@@ -104,16 +115,25 @@ def _export(
     plan = batch.get("water_plan") if batch is not None else None
     if plan is None and report is not None:
         plan = {}
-    targets, replaced = project_water(
-        recipe,
-        recipe_targets_mg_l(source),
-        plan,
-        profiles,
-        report.volumes if report is not None else None,
-        notes,
-    )
+    non_grain = False
+    if batch is not None:
+        brew = batch["brew"]
+        non_grain = (
+            is_non_grain(brew) if "recipe" in brew else recipe["type"] == "extract"
+        )
+    targets = recipe_targets_mg_l(source)
+    volumes = report.volumes if report is not None else None
+    if non_grain:
+        project_non_grain_water(recipe, targets, plan, volumes, notes)
+        replaced = False
+    else:
+        targets, replaced = project_water(
+            recipe, targets, plan, profiles, volumes, notes
+        )
     if batch is not None:
         clarifications = batch.get("clarifications", {})
+        if non_grain and (process := clarifications.get("process")) is not None:
+            _apply_process_plan(recipe, process, notes)
         chiller = clarifications.get("chiller_type")
         if chiller is not None:
             notes.append(f"Chiller: {chiller}.")
@@ -128,10 +148,11 @@ def _export(
                 f"Grain conditioning: {conditioning['value']:g} {conditioning['unit']}."
             )
     if report is not None:
-        _apply_report(recipe, report, notes)
+        _apply_report(recipe, report, notes, non_grain=non_grain)
     if batch is not None:
         _apply_hops(recipe, source, planned_hops, report, notes)
-        _apply_ibu(recipe, batch, planned_hops, notes, completed=report is not None)
+        if not non_grain:
+            _apply_ibu(recipe, batch, planned_hops, notes, completed=report is not None)
     ingredients = recipe["ingredients"]
     if replaced and "miscellaneous_additions" in ingredients:
         potassium_replaced = all(
@@ -160,6 +181,19 @@ def _export(
         {"unit": "mg/l", "values": targets} if targets else None,
         report is not None,
     )
+
+
+def _apply_process_plan(
+    recipe: RecipeType, process: ProcessClarification, notes: list[str]
+) -> None:
+    mode = process["mode"]
+    notes.append(f"Saved batch preparation mode: {mode}.")
+    if (duration := process.get("duration_seconds")) is not None:
+        notes.append(f"Planned {mode} duration: {duration:g} s.")
+        if mode == "boil" and "boil" not in recipe:
+            recipe["boil"] = {"boil_time": {"unit": "sec", "value": duration}}
+    if (temperature := process.get("temperature_c")) is not None:
+        notes.append(f"Planned heat temperature: {temperature:g} °C.")
 
 
 def _apply_ibu(
@@ -302,25 +336,42 @@ def _boil_remaining(boil: StageDuration, instant: str) -> int | None:
     return None
 
 
-def _apply_report(recipe: RecipeType, report: BrewReport, notes: list[str]) -> None:
+def _apply_report(
+    recipe: RecipeType, report: BrewReport, notes: list[str], *, non_grain: bool
+) -> None:
     volumes, extract = report.volumes, report.extract
     transferred = volumes.transferred_l
-    if transferred is not None:
+    if non_grain:
+        if volumes.final_output_l is not None:
+            recipe["batch_size"] = {"unit": "l", "value": volumes.final_output_l}
+            notes.append(
+                f"Recorded final fermenter output at 20 °C: {volumes.final_output_l:g} L."
+            )
+        else:
+            notes.append(
+                f"Final fermenter output unavailable ({volumes.final_output_issue}); "
+                "planned batch size retained."
+            )
+    elif transferred is not None:
         recipe["batch_size"] = {"unit": "l", "value": transferred}
     final = extract.fermenters_estimate
     if final.density is not None:
         recipe["original_gravity"] = {"unit": "sg", "value": final.density.sg}
-        notes.append("Fermenter OG estimated from the comparable transfer sample.")
+        notes.append(
+            "Fermenter OG estimated from comparable pre-fermentation measurements."
+            if non_grain
+            else "Fermenter OG estimated from the comparable transfer sample."
+        )
     else:
         notes.append(
             "Comparable fermenter gravity unavailable. Original gravity retained if present as an unmeasured recipe target."
         )
-    if extract.boil_start.efficiency_pct is not None:
+    if not non_grain and extract.boil_start.efficiency_pct is not None:
         recipe["efficiency"]["mash"] = {
             "unit": "%",
             "value": extract.boil_start.efficiency_pct,
         }
-    if transferred and final.efficiency_pct is not None:
+    if not non_grain and transferred and final.efficiency_pct is not None:
         if final.potential_kg == extract.boil_start.potential_kg:
             recipe["efficiency"]["brewhouse"] = {
                 "unit": "%",
@@ -335,7 +386,7 @@ def _apply_report(recipe: RecipeType, report: BrewReport, notes: list[str]) -> N
         (stage for stage in report.stages if stage.stage == "boil" and stage.finished),
         None,
     )
-    if boil is not None:
+    if boil is not None and (not non_grain or boil.elapsed_seconds >= 1):
         recipe.setdefault("boil", {"boil_time": {"unit": "sec", "value": 0}})
         recipe["boil"]["boil_time"] = {
             "unit": "sec",
@@ -352,7 +403,9 @@ def _apply_report(recipe: RecipeType, report: BrewReport, notes: list[str]) -> N
         notes.append(f"Recorded {point.stage} pH: {point.ph:g}.")
 
     unambiguous_boil = not boil_steps or step is not None
-    _apply_additions(recipe, report, boil if unambiguous_boil else None, notes)
+    _apply_additions(
+        recipe, report, boil if unambiguous_boil else None, notes, non_grain=non_grain
+    )
     for label, value, unit in (
         (
             "Pre-boil volume before heating"
@@ -461,7 +514,12 @@ _ACID_NAMES = frozenset(
 
 
 def _apply_additions(
-    recipe: RecipeType, report: BrewReport, boil: StageDuration | None, notes: list[str]
+    recipe: RecipeType,
+    report: BrewReport,
+    boil: StageDuration | None,
+    notes: list[str],
+    *,
+    non_grain: bool,
 ) -> None:
     ingredients = recipe["ingredients"]
     misc = ingredients.get("miscellaneous_additions", [])
@@ -487,6 +545,7 @@ def _apply_additions(
             notes.append(
                 f"{ingredient['name']} (fermentable #{index + 1}): no recorded addition; original plan retained."
             )
+    dose_groups = _non_grain_dose_groups(report) if non_grain else {}
     ambiguous = False
     for fact in report.additions:
         if fact["ingredient_kind"] == "hop":
@@ -527,6 +586,8 @@ def _apply_additions(
                     f"Recorded {acid['name']}: {dose['value']:g} {dose['unit']} in {fact['stage']}. Exact step timing unavailable."
                 )
             actual_acids.append(acid)
+        elif non_grain and fact["ingredient_kind"] == "fermentable":
+            _apply_non_grain_dose(recipe, fact, timing, dose_groups, notes)
         else:
             _apply_recipe_addition(recipe, fact, timing, notes)
     if ambiguous and acid_positions - replaced:
@@ -544,6 +605,74 @@ def _apply_additions(
         ingredients["miscellaneous_additions"] = [
             item for index, item in enumerate(misc) if index not in replaced
         ] + actual_acids
+
+
+def _non_grain_dose_groups(
+    report: BrewReport,
+) -> dict[int, list[MassType | VolumeType]]:
+    result: dict[int, list[MassType | VolumeType]] = defaultdict(list)
+    for fact in report.additions:
+        if fact["ingredient_kind"] == "fermentable":
+            result[fact["recipe_addition_index"]].append(fact["amount"])
+    return result
+
+
+def _apply_non_grain_dose(
+    recipe: RecipeType,
+    fact: IngredientAdded,
+    timing: TimingType,
+    dose_groups: dict[int, list[MassType | VolumeType]],
+    notes: list[str],
+) -> None:
+    if fact["ingredient_kind"] != "fermentable":
+        return
+    index = fact["recipe_addition_index"]
+    doses = dose_groups.pop(index, None)
+    additions = recipe["ingredients"]["fermentable_additions"]
+    if doses is None or not 0 <= index < len(additions):
+        return
+    addition = additions[index]
+    if addition["type"] == "grain":
+        return
+    dose = _combined_dose(addition["amount"], doses)
+    if dose is None:
+        notes.append(
+            f"{addition['name']} (fermentable #{index + 1}): "
+            "recorded doses incompatible with the recipe amount; plan retained."
+        )
+    elif len(doses) == 1:
+        _apply_recipe_addition(recipe, fact, timing, notes)
+    else:
+        addition["amount"] = dose
+        notes.append(
+            f"{addition['name']} (fermentable #{index + 1}): "
+            "recorded doses combined; recipe timing retained."
+        )
+
+
+def _combined_dose(
+    planned: MassType | VolumeType, doses: list[MassType | VolumeType]
+) -> MassType | VolumeType | None:
+    try:
+        if is_mass(planned):
+            amounts = [
+                Mass(dose).magnitude_in(planned["unit"])
+                for dose in doses
+                if is_mass(dose)
+            ]
+            if len(amounts) == len(doses) and all(value >= 0 for value in amounts):
+                return {"unit": planned["unit"], "value": fsum(amounts)}
+        else:
+            volumes = [
+                Volume(dose).magnitude_in(planned["unit"])
+                for dose in doses
+                if not is_mass(dose)
+            ]
+            if len(volumes) == len(doses) and all(value >= 0 for value in volumes):
+                return {"unit": planned["unit"], "value": fsum(volumes)}
+    except TypeError, ValueError, OverflowError:
+        return None
+    return None
 
 
 def _apply_hops(

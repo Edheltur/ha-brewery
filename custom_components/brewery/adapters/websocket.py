@@ -2051,7 +2051,21 @@ def _command_schemas() -> dict[str, VolDictType]:
         _SCHEMA.with_name("hop-package.json").read_text(encoding="utf-8")
     )
 
+    process = json.loads(
+        _SCHEMA.with_name("process_selection.json").read_text(encoding="utf-8")
+    )
+
     fields = {
+        ("$ref", "process_selection.json#/$defs/ProcessMode"): schema_validator(
+            process["$defs"]["ProcessMode"], "Expected a supported process mode"
+        ),
+        (
+            "$ref",
+            "batch.json#/properties/clarifications/properties/process/properties/duration_seconds",
+        ): schema_validator(
+            clarifications["process"]["properties"]["duration_seconds"],
+            "Expected a positive duration in seconds",
+        ),
         ("$ref", "batch.json#/properties/carbonations/items"): dict,
         ("$ref", "#/$defs/HopPackageRevision"): definition_validator(
             "HopPackageRevision", "Expected a positive hop package revision"
@@ -2182,6 +2196,7 @@ async def async_register_commands(hass: HomeAssistant) -> None:
         "brewery/batches/preview_hop_calculation": _async_planning,
         "brewery/batches/search_hop_calculation": _async_planning,
         "brewery/batches/range_hop_calculation": _async_planning,
+        "brewery/batches/confirm_process": _async_planning,
         "brewery/batches/set_water_volumes": _async_planning,
         "brewery/batches/preview_grain": _async_planning,
         "brewery/batches/send_preparation": _async_preparation,

@@ -904,6 +904,18 @@ def _update_batch(planning: BatchPlanning, msg: dict[str, Any]) -> object:
                     conditioning=_conditioning(msg.get("grain_conditioning")),
                 )
             )
+        case "brewery/batches/confirm_process":
+            return _result(
+                planning.confirm_process(
+                    batch_id,
+                    expected_revision=revision,
+                    expected_recipe_revision=msg["expected_recipe_revision"],
+                    mode=msg["mode"],
+                    duration_seconds=msg.get("duration_seconds"),
+                    temperature_c=msg.get("temperature_c"),
+                    liquid_base_confirmed=msg.get("liquid_base_confirmed", False),
+                )
+            )
         case "brewery/batches/set_water_volumes":
             return _result(
                 planning.update_water_volumes(

@@ -1375,6 +1375,15 @@
         "planning": {
           "type": "object",
           "properties": {
+            "process_title": {"type": "string"},
+            "process_author_boil": {"type": "string"},
+            "process_mix": {"type": "string"},
+            "process_heat": {"type": "string"},
+            "process_boil": {"type": "string"},
+            "process_duration": {"type": "string"},
+            "process_temperature": {"type": "string"},
+            "process_confirm": {"type": "string"},
+            "process_confirmation_required": {"type": "string"},
             "tabs": {
               "type": "object",
               "properties": {
@@ -1537,6 +1546,15 @@
             }
           },
           "required": [
+            "process_title",
+            "process_author_boil",
+            "process_mix",
+            "process_heat",
+            "process_boil",
+            "process_duration",
+            "process_temperature",
+            "process_confirm",
+            "process_confirmation_required",
             "tabs",
             "batch_states",
             "recipe_targets",

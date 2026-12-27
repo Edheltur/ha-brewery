@@ -2018,6 +2018,15 @@
       "unauthorized": "Only administrators can delete Brewery items"
     },
     "planning": {
+      "process_title": "Wort preparation",
+      "process_author_boil": "Boil according to the recipe",
+      "process_mix": "Mix without thermal treatment",
+      "process_heat": "Heat without boiling",
+      "process_boil": "Boil",
+      "process_duration": "Duration, s",
+      "process_temperature": "Temperature, °C",
+      "process_confirm": "Confirm preparation mode",
+      "process_confirmation_required": "Confirm the preparation mode before starting.",
       "tabs": {
         "overview": "Overview",
         "technology": "Technology",

@@ -47,6 +47,8 @@ const exportDates = params.has("exportDates");
 const timeZone = exportDates && batchStatus === "planned" ? "Pacific/Honolulu" : "Europe/Riga";
 const startedAt = exportDates ? "2026-10-26T22:30:00Z" : date;
 const endedAt = exportDates ? "2026-10-28T01:00:00Z" : date;
+const extractPlanning = params.has("extractPlanning");
+let extractProcess;
 const primingVisual = params.has("primingVisual");
 if (primingVisual) {
   window.registerPrimingControls = async () => {
@@ -1065,6 +1067,17 @@ const callWS = async (msg) => {
             limited_estimate: true,
           }
         : { model: "priming-v1", reason: "missing_inputs" };
+    case "brewery/batches/confirm_process":
+      if (!extractPlanning || msg.expected_revision !== 5 || msg.expected_recipe_revision !== 1)
+        throw Error(msg.type);
+      extractProcess = {
+        mode: msg.mode,
+        recipe_id: recipe.id,
+        recipe_revision: 1,
+        duration_seconds: msg.duration_seconds,
+        temperature_c: msg.temperature_c,
+      };
+      return { batch: { id: msg.batch_id }, revision: 6 };
     case "brewery/batches/get":
       if (waterPlanning) return waterBatch();
       if (failBatchRead) {
@@ -1074,6 +1087,7 @@ const callWS = async (msg) => {
       return {
         batch: {
           id: hopReport ? msg.batch_id : "batch-1",
+          ...(extractProcess && { clarifications: { process: extractProcess } }),
           ...(savedRangePlan && { hop_plan: savedRangePlan }),
           ...(notesMode && params.has("scale") && { recipe_scale: Number(params.get("scale")) }),
           ...(hopRefinementReport && {
@@ -1106,7 +1120,19 @@ const callWS = async (msg) => {
                       : [],
                 },
         },
-        revision: savedRangePlan ? 6 : 5,
+        revision: savedRangePlan || extractProcess ? 6 : 5,
+        ...(extractPlanning && {
+          effective_recipe: {
+            ...recipe,
+            beerjson: { ...recipe.beerjson, type: "extract", boil: undefined },
+          },
+          recipe_revision: 1,
+          water_scaling_mode: "total",
+          water_plan_status: "manual",
+          process_selection: extractProcess
+            ? { mode: extractProcess.mode, status: "ready" }
+            : { mode: "mix", status: "confirmation_required" },
+        }),
         ...(hopRange && {
           effective_recipe: recipe,
           recipe_revision: 1,

@@ -326,7 +326,7 @@ class ProcessTest(unittest.TestCase):
                         {anchor, "transfer_yeast", "top_up_water"} <= actions
                     )
 
-    def test_heat_duration_and_temperature_are_pinned_without_public_start(
+    def test_extract_heat_duration_and_temperature_are_pinned(
         self,
     ) -> None:
         loader = DocumentLoader(SCHEMAS)
@@ -341,9 +341,10 @@ class ProcessTest(unittest.TestCase):
             "temperature_c": 72,
         }
         selected = select_process(loader, recipe, 5, clarification)
-        self.assertEqual(selected.selection, {"status": "unavailable", "mode": "heat"})
-        self.assertIsNone(selected.process)
-        pinned = load_process_configuration(loader, "heat", clarification)
+        self.assertEqual(selected.selection, {"status": "ready", "mode": "heat"})
+        pinned = selected.process
+        self.assertIsNotNone(pinned)
+        assert pinned is not None
         stage = next(stage for stage in pinned["stages"] if stage["name"] == "heating")
         clarification["duration_seconds"] = 1200
         self.assertEqual(

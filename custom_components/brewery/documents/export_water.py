@@ -184,6 +184,59 @@ def project_water(
     return targets, False
 
 
+def project_non_grain_water(
+    recipe: RecipeType,
+    targets: Ions,
+    plan: WaterPlan | None,
+    actual: VolumeBalance | None,
+    notes: list[str],
+) -> None:
+    """Represent only a complete added-water total with a compatible profile."""
+    volume = actual.total_water_l if actual is not None else None
+    source = "recorded"
+    if volume is None:
+        if actual is not None:
+            notes.append(
+                "Complete added-water facts unavailable. Using the water plan."
+            )
+        source = "plan"
+        if plan is not None:
+            main = _planned_volume(plan, "mash")
+            dilution = _planned_volume(plan, "sparge")
+            if main is not None and dilution is not None:
+                volume = main + dilution
+    if volume is None:
+        notes.append("Complete added-water plan unavailable. Recipe water retained.")
+        return
+
+    notes.append(f"Total added water at 20 °C: {volume:g} L ({source}).")
+    ingredients = recipe["ingredients"]
+    original = ingredients.get("water_additions", [])
+    if targets:
+        notes.append(f"Known water targets (mg/L): {_ion_text(targets)}.")
+    profiles = [entry.copy() for entry in original]
+    for entry in profiles:
+        entry.pop("amount", None)
+
+    if all(ion in targets for ion in REQUIRED_WATER_IONS):
+        ingredients["water_additions"] = [
+            _water_addition("Recipe water target", targets, volume)
+        ]
+        return
+    if profiles and (len(profiles) == 1 or volume == 0):
+        for entry in profiles:
+            entry["amount"] = liters(volume)
+        ingredients["water_additions"] = profiles
+        notes.append("Water composition retained from the source recipe.")
+        return
+    if profiles:
+        ingredients["water_additions"] = profiles
+    notes.append(
+        "Added-water volume cannot be represented with a complete compatible "
+        "BeerJSON profile. Earlier amounts omitted."
+    )
+
+
 def _apply_catalog_water(recipe: RecipeType, targets: Ions, notes: list[str]) -> bool:
     if not targets:
         return False

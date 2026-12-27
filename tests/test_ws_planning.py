@@ -46,14 +46,14 @@ class PlanningWebSocketTest(WebSocketTestCase):
         catalog = (await self._command("get", recipe_id=recipe_id))["result"]
         batch_id = await self._create_batch_id(recipe_id, "2026-07-12T21:30:00Z")
         planned = (await self._batch_command("get", batch_id=batch_id))["result"]
-        await self.hass.data[STORAGE].async_run(
-            lambda store: BatchPlanning(store, DocumentLoader()).confirm_process(
-                batch_id,
-                expected_revision=planned["revision"],
-                expected_recipe_revision=planned["recipe_revision"],
-                mode="mix",
-            )
+        accepted = await self._batch_command(
+            "confirm_process",
+            batch_id=batch_id,
+            expected_revision=planned["revision"],
+            expected_recipe_revision=planned["recipe_revision"],
+            mode="mix",
         )
+        self.assertTrue(accepted["success"], accepted)
         confirmed = (await self._batch_command("get", batch_id=batch_id))["result"]
         for result in (catalog, planned, confirmed):
             self.assertFalse(
@@ -89,14 +89,15 @@ class PlanningWebSocketTest(WebSocketTestCase):
             return (await self._command("get", recipe_id=recipe_id))["result"]
 
         async def confirm(planned):
-            return await storage.async_run(
-                lambda store: BatchPlanning(store, DocumentLoader()).confirm_process(
-                    batch_id,
-                    expected_revision=planned["revision"],
-                    expected_recipe_revision=planned["recipe_revision"],
-                    mode="mix",
-                )
+            reply = await self._batch_command(
+                "confirm_process",
+                batch_id=batch_id,
+                expected_revision=planned["revision"],
+                expected_recipe_revision=planned["recipe_revision"],
+                mode="mix",
             )
+            self.assertTrue(reply["success"], reply)
+            return reply["result"]["batch"]
 
         async def relink(planned, recipe_id):
             return await storage.async_run(
@@ -133,11 +134,11 @@ class PlanningWebSocketTest(WebSocketTestCase):
         same_recipe = await relink(await read(), a)
         self.assertEqual(
             same_recipe.payload["clarifications"]["process"],
-            accepted.payload["clarifications"]["process"],
+            accepted["clarifications"]["process"],
         )
         self.assertEqual(
             (await read())["process_selection"],
-            {"status": "unavailable", "mode": "mix"},
+            {"status": "ready", "mode": "mix"},
         )
 
         await relink(await read(), b)
