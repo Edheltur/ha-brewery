@@ -1,5 +1,5 @@
 import json
-from asyncio import Event, create_task, gather, wait_for
+from asyncio import Event, create_task, gather, get_running_loop, wait_for
 from copy import deepcopy
 from datetime import timedelta
 from functools import partial
@@ -11,6 +11,7 @@ from homeassistant.auth.const import GROUP_ID_READ_ONLY
 from homeassistant.bootstrap import async_load_base_functionality
 from homeassistant.components.recorder import get_instance
 from homeassistant.components.recorder.history import get_significant_states
+from homeassistant.components.recorder.tasks import SynchronizeTask
 from homeassistant.config_entries import SOURCE_USER, ConfigEntries
 from homeassistant.const import (
     CONF_UNIT_OF_MEASUREMENT,
@@ -312,7 +313,10 @@ class SpundingTest(WebSocketTestCase):
             await self.record(sensor, 1.25)
         await self.hass.async_block_till_done()
         recorder = get_instance(self.hass)
-        await recorder.async_block_till_done()
+        # Queue a barrier even if the worker has just dequeued the last state.
+        committed = get_running_loop().create_future()
+        recorder.queue_task(SynchronizeTask(committed))
+        await wait_for(committed, 5)
         read_history = partial(
             get_significant_states,
             self.hass,
@@ -649,6 +653,10 @@ class SpundingTest(WebSocketTestCase):
             ["card-action"],
         )
 
+        restore_path = Path(self.hass.config.path(".storage", "core.restore_state"))
+        await RestoreStateData.async_save_persistent_states(self.hass)
+        before_crash = await self.hass.async_add_executor_job(restore_path.read_bytes)
+
         with (
             patch.object(
                 SpundingSetpoint,
@@ -660,12 +668,19 @@ class SpundingTest(WebSocketTestCase):
             await self.set_pressure(setpoint, 2)
         self.assertEqual(float(self.hass.states.get(setpoint).state), 1.5)
 
-        async def restart():
+        async def restart(native_cache=None):
             entry_id = self.entry.entry_id
             directory = Path(self.hass.config.config_dir)
-            await RestoreStateData.async_save_persistent_states(self.hass)
+            if native_cache is None:
+                await RestoreStateData.async_save_persistent_states(self.hass)
             await self.hass.config_entries.async_unload(entry_id)
             await self.hass.async_stop(force=True)
+            if native_cache is not None:
+                # Restore the cache from before the failed publication. A normal
+                # unload may persist the newer in-memory value despite the failure.
+                await self.hass.async_add_executor_job(
+                    restore_path.write_bytes, native_cache
+                )
             await self.start_core(directory)
             self.entry = self.hass.config_entries.async_get_known_entry(entry_id)
             await self.hass.async_block_till_done()
@@ -681,11 +696,27 @@ class SpundingTest(WebSocketTestCase):
         await change(adjusted, committed.revision)
         committed = await read()
         self.assertEqual(len(committed.payload["carbonations"][0]["facts"]), 2)
-        with patch.object(
-            SpundingSetpoint, "async_set_native_value", AsyncMock()
-        ) as setter:
-            await restart()
+        native_cache_values = []
+        get_native_cache = SpundingSetpoint.async_get_last_number_data
+
+        async def observe_native_cache(entity):
+            cached = await get_native_cache(entity)
+            native_cache_values.append(
+                cached.native_value if cached is not None else None
+            )
+            return cached
+
+        with (
+            patch.object(
+                SpundingSetpoint, "async_set_native_value", AsyncMock()
+            ) as setter,
+            patch.object(
+                SpundingSetpoint, "async_get_last_number_data", observe_native_cache
+            ),
+        ):
+            await restart(before_crash)
             setter.assert_not_awaited()
+        self.assertEqual(native_cache_values, [1.5])
         self.assertEqual(float(self.hass.states.get(setpoint).state), 2)
         self.assertEqual(await read(), committed)
         self.client = self._connect(admin=True)
