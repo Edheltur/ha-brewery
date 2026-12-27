@@ -272,7 +272,9 @@ def _project_process_and_diagnostics(
         original,
         recipe_revision,
         result["batch"].get("clarifications", {}).get("process"),
+        include_preview=True,
     )
+    process = selected.process or selected.preview
     result["process_selection"] = selected.selection
     if uses_total_water(original):
         result["water_scaling_mode"] = "total"
@@ -287,12 +289,12 @@ def _project_process_and_diagnostics(
     if effective is None:
         return
     plan = result["batch"].get("water_plan", {})
-    if selected.process is not None and uses_total_water(effective):
+    if process is not None and uses_total_water(effective):
         main = plan.get("mash_water_volume")
         dilution = plan.get("sparge_water_volume")
         initial, final = non_grain_planned_ratios(
             effective["beerjson"],
-            selected.process,
+            process,
             TemperedVolume(main).liters_at(REFERENCE_TEMPERATURE_C)
             if main is not None
             else None,
@@ -303,7 +305,7 @@ def _project_process_and_diagnostics(
         result["non_grain_ratios"] = {"initial": initial, "final": final}
     diagnostics = recipe_diagnostics(
         effective,
-        selected.process,
+        process,
         mode=selected.selection.get("mode"),
         original=original,
         saved_volumes=("mash_water_volume" in plan, "sparge_water_volume" in plan),

@@ -43,24 +43,23 @@ if TYPE_CHECKING:
     )
 
 
-def journal_order(
-    brew: StartedBrew,
-) -> list[
-    tuple[
-        datetime,
-        int,
-        Transition
-        | Measurement
-        | IngredientAdded
-        | BoilConditions
-        | WaterAddition
-        | Transfer
-        | FermenterPreparation
-        | Sample
-        | Note
-        | OperationCompleted,
-    ]
-]:
+type JournalRow = tuple[
+    datetime,
+    int,
+    Transition
+    | Measurement
+    | IngredientAdded
+    | BoilConditions
+    | WaterAddition
+    | Transfer
+    | FermenterPreparation
+    | Sample
+    | Note
+    | OperationCompleted,
+]
+
+
+def journal_order(brew: StartedBrew) -> list[JournalRow]:
     """Order facts by observation time, then by append order."""
     return sorted(
         (datetime.fromisoformat(entry["occurred_at"].upper()), index, entry)

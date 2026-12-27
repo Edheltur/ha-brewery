@@ -35,6 +35,7 @@ class SelectedProcess:
 
     selection: ProcessSelection
     process: Process | None = None
+    preview: Process | None = None
 
 
 class ProcessSelectionError(ValueError):
@@ -66,6 +67,8 @@ def select_process(
     recipe: Recipe,
     revision: int,
     clarification: ProcessClarification | None = None,
+    *,
+    include_preview: bool = False,
 ) -> SelectedProcess:
     """Resolve the same inputs for catalog diagnostics, planning and start."""
     beer = recipe["beerjson"]
@@ -117,7 +120,14 @@ def select_process(
             ):
                 return SelectedProcess({"status": "parameters_required", "mode": mode})
     if mode not in _START_ENABLED:
-        return SelectedProcess({"status": "unavailable", "mode": mode})
+        return SelectedProcess(
+            {"status": "unavailable", "mode": mode},
+            preview=load_process_configuration(
+                loader, mode, clarification, author_boil=author_boil
+            )
+            if include_preview
+            else None,
+        )
     return SelectedProcess(
         {"status": "ready", "mode": mode},
         load_process_configuration(

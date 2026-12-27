@@ -229,10 +229,27 @@ def _addition_issues(
     return result
 
 
-def _extract_issues(beer: RecipeType) -> list[RecipeDiagnostic]:
+def _extract_issues(
+    beer: RecipeType, process: Process | None
+) -> list[RecipeDiagnostic]:
     result: list[RecipeDiagnostic] = []
     potential_groups: dict[tuple[str, ...], RecipeDiagnostic] = {}
     volume_groups: dict[tuple[str, ...], RecipeDiagnostic] = {}
+    stages = (
+        {stage["name"] for stage in process["stages"]} if process is not None else set()
+    )
+    non_grain = "mixing" in stages or (
+        not stages and beer["type"] in {"extract", "mead"}
+    )
+    planned = (
+        {
+            row.addition.index: row.stage
+            for row in recipe_action_time_plan(beer, process)
+            if row.addition is not None and row.addition.kind == "fermentable"
+        }
+        if process is not None and non_grain
+        else {}
+    )
     for index, ingredient in enumerate(beer["ingredients"]["fermentable_additions"]):
         timing = ingredient.get("timing", {})
         phase = extract_phase(timing)
@@ -241,15 +258,24 @@ def _extract_issues(beer: RecipeType) -> list[RecipeDiagnostic]:
         amount = ingredient["amount"]
         grain = ingredient["type"] == "grain"
         volume_grain = grain and not is_mass(amount) and amount["value"] != 0
-        points: list[Literal["mash", "boil", "transfer"]] = []
+        points: list[Literal["mash", "boil", "transfer", "final"]] = []
         if amount["value"] > 0 and extract_potential_kg(ingredient) is None:
-            if phase == "mashing" or (
-                phase is None and (not grain or "use" not in timing)
-            ):
-                points.append("mash")
-            if phase != "cooling":
-                points.append("boil")
-            points.append("transfer")
+            if non_grain:
+                if "boil" in stages and planned.get(index) in {
+                    "mixing",
+                    "pre_boil",
+                    "boil",
+                }:
+                    points.append("boil")
+                points.append("final")
+            elif stages or beer["type"] == "all grain":
+                if phase == "mashing" or (
+                    phase is None and (not grain or "use" not in timing)
+                ):
+                    points.append("mash")
+                if phase != "cooling":
+                    points.append("boil")
+                points.append("transfer")
         if not volume_grain and not points:
             continue
         groups = volume_groups if volume_grain else potential_groups
@@ -338,16 +364,23 @@ def recipe_diagnostics(
             [
                 *_ingredient_issues(recipe),
                 *_addition_issues(beer, process, mode),
-                *_extract_issues(beer),
+                *_extract_issues(beer, process),
             ],
             beer,
         ),
     ]
-    if "boil" not in beer:
+    stages = (
+        {stage["name"] for stage in process["stages"]} if process is not None else set()
+    )
+    if (
+        process is not None
+        and "boil" in stages
+        and process_boil_time(process, beer) is None
+    ):
         result.append({"code": "boil_time", "severity": "info"})
     if target_density(beer) is None:
         result.append({"code": "original_gravity", "severity": "info"})
-    if planned_efficiency(beer) is None:
+    if planned_efficiency(beer) is None and "mashing" in stages:
         result.append({"code": "efficiency", "severity": "info"})
     try:
         report_unavailable = planned_liters(beer.get("batch_size")) is None

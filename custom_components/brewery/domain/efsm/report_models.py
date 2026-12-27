@@ -48,6 +48,10 @@ Subject = Literal[
     "boil_end_volume",
     "boil_end_density",
     "transfer_volume",
+    "final_wort_volume",
+    "confirmed_og_basis",
+    "separate_portion_gravities",
+    "added_water",
     "fermenter_density",
     "extract_potential",
     "fermentable_additions",
@@ -102,6 +106,7 @@ class VolumeBalance:
     evaporation_pct_per_hour: float | None
     mash_water_source: Literal["plan", "recorded"] | None = None
     mash_water_unusable: bool = False
+    has_transfer: bool = False
     thermal_stage: Literal["boil", "heating"] | None = None
     final_output_l: float | None = None
     final_output_issue: VolumeIssue | None = None
@@ -212,6 +217,7 @@ class BrewReport:
     wcf: tuple[ProfileWcf, ...]
     conclusion_issues: list[ConclusionIssue]
     start_before_heating: bool
+    mixed_series: list[str] | None = None
 
 
 @dataclass(frozen=True, slots=True)

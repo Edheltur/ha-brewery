@@ -132,7 +132,7 @@ forbidden_modules = [
 name = "Brewery domain layers"
 type = "layers"
 containers = ["custom_components.brewery.domain"]
-layers = ["calculations | efsm | storage", "density_pairs | samples", "tempered_volumes | density", "quantities | interpolation"]
+layers = ["calculations | efsm | storage", "density_pairs | samples", "tempered_volumes | density", "quantities | interpolation | carbonation_history"]
 exhaustive = true
 
 [[tool.importlinter.contracts]]

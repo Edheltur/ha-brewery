@@ -17,21 +17,25 @@ from .adapters.spunding import (
     PRESSURE_STEP,
     SPUNDING,
     PressureFactWriter,
+    SpundingHistory,
     device_info,
     pressure_attributes,
     pressure_bar,
 )
+from .adapters.storage import BreweryStorage
 
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
+    entry: ConfigEntry[BreweryStorage],
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Add one setpoint per configured spunding device."""
+    history = SpundingHistory(entry.runtime_data)
     for subentry in entry.get_subentries_of_type(SPUNDING):
         async_add_entities(
-            [SpundingSetpoint(subentry)], config_subentry_id=subentry.subentry_id
+            [SpundingSetpoint(subentry, history=history)],
+            config_subentry_id=subentry.subentry_id,
         )
 
 
@@ -48,10 +52,17 @@ class SpundingSetpoint(RestoreNumber):
     _attr_native_step = PRESSURE_STEP
 
     def __init__(
-        self, subentry: ConfigSubentry, write_fact: PressureFactWriter | None = None
+        self,
+        subentry: ConfigSubentry,
+        write_fact: PressureFactWriter | None = None,
+        *,
+        history: SpundingHistory | None = None,
     ) -> None:
         self._subentry = subentry
-        self._write_fact = write_fact
+        self._write_fact = (
+            history.async_record if history and write_fact is None else write_fact
+        )
+        self._history = history
         self._write_lock = Lock()
         self._attr_device_info = device_info(subentry)
         self._attr_unique_id = f"{subentry.subentry_id}_setpoint"
@@ -62,6 +73,16 @@ class SpundingSetpoint(RestoreNumber):
         await super().async_added_to_hass()
         if (previous := await self.async_get_last_number_data()) is not None:
             self._attr_native_value = previous.native_value
+        if (
+            self._history is not None
+            and (
+                confirmed := await self._history.async_restore(
+                    self._subentry.subentry_id, "setpoint", dt_util.utcnow()
+                )
+            )
+            is not None
+        ):
+            self._attr_native_value = confirmed["pressure_bar"]
 
     @property
     @override

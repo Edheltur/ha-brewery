@@ -10,6 +10,7 @@ from custom_components.brewery.adapters.websocket import STORAGE
 from custom_components.brewery.documents.catalog_projection import (
     batch_summary,
 )
+from custom_components.brewery.documents.schema_loader import DocumentLoader
 from custom_components.brewery.domain.storage.sqlite import (
     DocumentStore,
     StoredDocument,
@@ -19,10 +20,14 @@ from scripts.catalog_validation.schemas import DATA
 
 
 class MeasurementWebSocketTest(WebSocketTestCase):
-    async def _start_portioned_mix(self, *, report_fixture=False):
-        started = await self._start_brew_for_ws(instruments=("hydrometer_sg_20c",))
+    async def _start_portioned_mix(
+        self, *, report_fixture=False, route="mix", water_plan=None
+    ):
+        started = await self._start_brew_for_ws(
+            instruments=("hydrometer_sg_20c", "ph818")
+        )
         batch_id = started["batch"]["id"]
-        path = DATA / "processes" / "mix.json"
+        path = DATA / "processes" / f"{route}.json"
 
         def pin(store: DocumentStore) -> StoredDocument:
             with store.transaction():
@@ -30,12 +35,26 @@ class MeasurementWebSocketTest(WebSocketTestCase):
                 assert stored is not None
                 payload = stored.payload
                 brew = payload["brew"]
+                if water_plan is not None:
+                    payload["water_plan"] = water_plan
                 brew["recipe"]["beerjson"]["type"] = "extract"
                 if report_fixture:
                     brew["recipe"]["beerjson"]["batch_size"] = {
                         "value": 20,
                         "unit": "l",
                     }
+                if route == "boil":
+                    brew["recipe"]["beerjson"]["ingredients"][
+                        "fermentable_additions"
+                    ].append(
+                        {
+                            "name": "Unconfirmed extract",
+                            "type": "extract",
+                            "color": {"value": 10, "unit": "EBC"},
+                            "amount": {"value": 1, "unit": "kg"},
+                            "yield": {"fine_grind": {"value": 75, "unit": "%"}},
+                        }
+                    )
                 brew["process"] = json.loads(path.read_text(encoding="utf-8"))
                 brew["process"]["initial_stage"] = "mixing"
                 return store.update(
@@ -48,6 +67,207 @@ class MeasurementWebSocketTest(WebSocketTestCase):
 
         stored = await self.hass.data[STORAGE].async_run(pin)
         return batch_id, stored.revision
+
+    async def test_report_water_confirmation_closes_short_plan_at_pitch(self) -> None:
+        await self._report_water_confirmation(12, 7, 0)
+
+    async def test_report_counts_only_used_reserve(self) -> None:
+        await self._report_water_confirmation(12, 7, 1, split=True)
+
+    async def test_report_water_confirmation_can_establish_zero(self) -> None:
+        await self._report_water_confirmation(0, 0, 0)
+
+    async def _report_water_confirmation(self, main, dilution, reserve, *, split=False):
+        def water(value):
+            return {
+                "volume": {"value": value, "unit": "l"},
+                "temperature": {"value": 20, "unit": "C"},
+            }
+
+        batch_id, revision = await self._start_portioned_mix(
+            report_fixture=True,
+            water_plan={
+                "mash_water_volume": water(12),
+                "sparge_water_volume": water(8),
+                "sparge_water_reserve_volume": water(2),
+            },
+        )
+        execute, report = self._report_actions(batch_id, revision)
+        state = await execute("register_portion", portion_name="A")
+        portion = state["journal"][-1]["entries"][-1]["entry"]["id"]
+        for _ in range(main // 2):
+            await execute("add_main_water")
+        for _ in range(dilution // 2):
+            await execute("add_dilution_water")
+        if dilution % 2:
+            await execute(
+                "add_top_up_water", portion_id=portion, volume=1, temperature=20
+            )
+        await execute("prepare_fermenter")
+        await execute("finish_to_fermenter_preparation")
+        self.assertIsNone((await report())["volumes"]["total_water_l"])
+        await execute("confirm_og_basis", portion_id=portion, comparable=True)
+        await execute("observe_wort", portion_id=portion, value=19, temperature=20)
+        await execute(
+            "record_fermenter_preparation",
+            portion_id=portion,
+            name="A",
+            yeast_index="0",
+        )
+        if split:
+            state = await execute("register_portion", portion_name="A")
+            second = state["journal"][-1]["entries"][-1]["entry"]["id"]
+            await execute(
+                "add_top_up_water",
+                portion_id=second,
+                volume=reserve,
+                temperature=20,
+                from_reserve=True,
+            )
+            self.assertIsNone((await report())["volumes"]["total_water_l"])
+            await execute("confirm_og_basis", portion_id=second, comparable=True)
+            await execute("observe_wort", portion_id=second, value=5, temperature=20)
+            await execute(
+                "record_fermenter_preparation",
+                portion_id=second,
+                name="A",
+                yeast_index="0",
+            )
+        await execute("finish_brew")
+        finished = await report()
+        self.assertEqual(finished["stage"], "completed")
+        self.assertEqual(
+            finished["volumes"]["total_water_l"], main + dilution + reserve
+        )
+        self.assertEqual(finished["volumes"]["final_output_l"], 24 if split else 19)
+
+    def _report_actions(self, batch_id, revision):
+        async def execute(action, **values):
+            nonlocal revision
+            reply = await self._execute_brew(
+                batch_id,
+                action,
+                expected_revision=revision,
+                confirm_skips=True,
+                values=values,
+            )
+            self.assertTrue(reply["success"], reply)
+            state = reply["result"]["state"]
+            revision = state["revision"]
+            return state
+
+        async def report():
+            reply = await self._command("report", namespace="brews", batch_id=batch_id)
+            self.assertTrue(reply["success"], reply)
+            return reply["result"]
+
+        return execute, report
+
+    async def test_report_heat_separates_same_named_portions(self) -> None:
+        batch_id, revision = await self._start_portioned_mix(route="heat")
+        execute, report = self._report_actions(batch_id, revision)
+        state = await execute("register_portion", portion_name="A")
+        first = state["journal"][-1]["entries"][-1]["entry"]["id"]
+        await execute("start_heating")
+        await execute("finish_heating")
+        await execute("observe_wort", portion_id=first, temperature=60)
+        await execute("observe_wort", portion_id=first, temperature=50)
+        self.assertIsNotNone((await report())["cooling_c_per_minute"])
+        state = await execute("register_portion", portion_name="A")
+        second = state["journal"][-1]["entries"][-1]["entry"]["id"]
+        await execute("observe_wort", portion_id=second, temperature=20)
+        for portion in (first, second, first):
+            await execute(
+                "measure_sample",
+                portion_id=portion,
+                hydrometer=1.060,
+                hydrometer_temperature=20,
+                ph=5.4,
+            )
+        result = await report()
+        self.assertIsNone(result["cooling_c_per_minute"])
+        self.assertEqual(set(result["mixed_series"]), {"cooling", "density", "ph"})
+        self.assertEqual(result["volumes"]["thermal_stage"], "heating")
+        self.assertEqual(len(result["cooling"]), 3)
+
+    async def test_report_boil_measured_mass_survives_unknown_potential(self) -> None:
+        batch_id, revision = await self._start_portioned_mix(route="boil")
+        execute, report = self._report_actions(batch_id, revision)
+        state = await execute("register_portion", portion_name="A")
+        portion = state["journal"][-1]["entries"][-1]["entry"]["id"]
+        await execute("start_boil_heating")
+        await execute("observe_wort", portion_id=portion, value=20, temperature=20)
+        await execute(
+            "measure_sample",
+            portion_id=portion,
+            hydrometer=1.050,
+            hydrometer_temperature=20,
+        )
+        await execute("start_boil")
+        await execute(
+            "measure_end_volume", portion_id=portion, value=18, temperature=20
+        )
+        await execute(
+            "measure_end_sample",
+            portion_id=portion,
+            hydrometer=1.060,
+            hydrometer_temperature=20,
+        )
+        await execute("finish_boil")
+        result = await report()
+        self.assertEqual(result["volumes"]["thermal_stage"], "boil")
+        self.assertIsNone(result["extract"]["boil_start"]["potential_kg"])
+        self.assertIsNone(result["extract"]["boil_end"]["potential_kg"])
+        self.assertIsNotNone(result["extract"]["boil_start"]["mass_kg"])
+        self.assertIsNotNone(result["extract"]["boil_end"]["mass_kg"])
+        self.assertIsNone(result["extract"]["fermenters_estimate"]["density"])
+
+    async def test_report_does_not_fall_back_after_unusable_latest_volume(self) -> None:
+        batch_id, revision = await self._start_portioned_mix(report_fixture=True)
+        execute, report = self._report_actions(batch_id, revision)
+        state = await execute("register_portion", portion_name="A")
+        portion = state["journal"][-1]["entries"][-1]["entry"]["id"]
+        await execute("prepare_fermenter")
+        await execute("finish_to_fermenter_preparation")
+        await execute("observe_wort", portion_id=portion, value=19, temperature=20)
+        state = await execute(
+            "observe_wort", portion_id=portion, value=20, temperature=20
+        )
+        newest = state["journal"][-1]["entries"][-1]["entry"]["id"]
+        await execute(
+            "record_fermenter_preparation",
+            portion_id=portion,
+            name="A",
+            yeast_index="0",
+        )
+        await execute("finish_brew")
+
+        # Restore a schema-valid finite reading whose conversion from 0 to 20 °C overflows.
+        def restore(store: DocumentStore):
+            with store.transaction():
+                stored = store.read("batch", batch_id)
+                assert stored is not None
+                payload = stored.payload
+                entry = next(
+                    row for row in payload["brew"]["journal"] if row["id"] == newest
+                )
+                entry["value"] = {
+                    "volume": {"value": 1.7976931348623157e308, "unit": "l"},
+                    "temperature": {"value": 0, "unit": "C"},
+                }
+                payload = DocumentLoader().batch_payload(payload)
+                return store.update(
+                    "batch",
+                    batch_id,
+                    payload,
+                    summary=batch_summary(payload),
+                    expected_revision=stored.revision,
+                )
+
+        await self.hass.data[STORAGE].async_run(restore)
+        result = await report()
+        self.assertIsNone(result["volumes"]["final_output_l"])
+        self.assertEqual(result["volumes"]["final_output_issue"], "unusable")
 
     async def test_report_final_volume_without_transfer(self) -> None:
         await self._report_final_volume("prepare_in_fermenter")
@@ -80,9 +300,10 @@ class MeasurementWebSocketTest(WebSocketTestCase):
         state = await execute("register_portion", portion_name="A")
         portion_id = state["journal"][-1]["entries"][-1]["entry"]["id"]
         await execute("prepare_fermenter")
+        anchor_ids = []
         if stage == "transfer":
             await execute("finish_to_transfer")
-            await execute(
+            recorded = await execute(
                 "record_transfer",
                 portion_id=portion_id,
                 name="A",
@@ -96,12 +317,13 @@ class MeasurementWebSocketTest(WebSocketTestCase):
             )
         else:
             await execute("finish_to_fermenter_preparation")
-            await execute(
+            recorded = await execute(
                 "record_fermenter_preparation",
                 portion_id=portion_id,
                 name="A",
                 yeast_index="none",
             )
+        anchor_ids.append(recorded["journal"][-1]["entries"][-1]["entry"]["id"])
         before_measurement = await volumes()
         self.assertIsNone(before_measurement["final_output_l"])
         self.assertEqual(
@@ -117,7 +339,7 @@ class MeasurementWebSocketTest(WebSocketTestCase):
 
         state = await execute("register_portion", portion_name="A")
         other = state["journal"][-1]["entries"][-1]["entry"]["id"]
-        await execute(
+        recorded = await execute(
             "record_transfer"
             if stage == "transfer"
             else "record_fermenter_preparation",
@@ -125,9 +347,20 @@ class MeasurementWebSocketTest(WebSocketTestCase):
             name="A",
             yeast_index="none",
         )
+        anchor_ids.append(recorded["journal"][-1]["entries"][-1]["entry"]["id"])
         self.assertIsNone((await volumes())["final_output_l"])
         await execute("observe_wort", portion_id=other, value=5, temperature=20)
         self.assertEqual((await volumes())["final_output_l"], 24)
+        if stage == "transfer":
+            await execute("measure_residual", value=7, temperature=20)
+        for anchor in anchor_ids:
+            await execute("record_transfer_yeast", entry_id=anchor, yeast_index="0")
+        await execute("finish_brew")
+        finished = await volumes()
+        self.assertEqual(finished["final_output_l"], 24)
+        self.assertEqual(finished["has_transfer"], stage == "transfer")
+        if stage == "transfer":
+            self.assertEqual(finished["residual_l"], 7)
 
     async def test_equal_portion_names_have_distinct_native_choices_and_cas_corrections(
         self,
@@ -240,6 +473,13 @@ class MeasurementWebSocketTest(WebSocketTestCase):
 
             return await self.hass.data[STORAGE].async_run(read)
 
+        async def report_sg():
+            reply = await self._command("report", namespace="brews", batch_id=batch_id)
+            self.assertTrue(reply["success"], reply)
+            final = reply["result"]["extract"]["fermenters_estimate"]
+            self.assertIsNone(final["mass_kg"])
+            return final["density"]["sg"] if final["density"] is not None else None
+
         state = await execute("register_portion", portion_name="A")
         portion_id = state["journal"][-1]["entries"][-1]["entry"]["id"]
         await execute(
@@ -277,6 +517,7 @@ class MeasurementWebSocketTest(WebSocketTestCase):
         entry = state["journal"][-1]["entries"][-1]["entry"]
         self.assertNotIn("yeast_at_recording", entry)
         self.assertAlmostEqual((await prefill(entry["id"]))["initial_sg"], 1.060)
+        self.assertAlmostEqual(await report_sg(), 1.060)
         state = await command(
             "add_historical",
             stage=stage,
@@ -285,9 +526,11 @@ class MeasurementWebSocketTest(WebSocketTestCase):
             values={"portion_id": portion_id, "volume": 2, "temperature": 20},
         )
         self.assertNotIn("initial_sg", await prefill(entry["id"]))
+        self.assertIsNone(await report_sg())
         top_up = state["journal"][-1]["entries"][-1]["entry"]
         await command("delete_entry", entry_id=top_up["id"])
         self.assertAlmostEqual((await prefill(entry["id"]))["initial_sg"], 1.060)
+        self.assertAlmostEqual(await report_sg(), 1.060)
         await command("delete_entry", entry_id=entry["id"])
         await command("delete_entry", entry_id=same_time_sample)
 
@@ -298,6 +541,7 @@ class MeasurementWebSocketTest(WebSocketTestCase):
             pitch = live["yeast_occurred_at"]
             anchor_id = live["id"]
             self.assertAlmostEqual((await prefill(anchor_id))["initial_sg"], 1.060)
+            self.assertAlmostEqual(await report_sg(), 1.060)
             with patch(
                 "custom_components.brewery.adapters.brew_commands.datetime",
                 wraps=datetime,
@@ -310,6 +554,7 @@ class MeasurementWebSocketTest(WebSocketTestCase):
             self.assertEqual(live_water["occurred_at"], pitch)
             self.assertNotIn("pitch_order_uncertain", live_water)
             self.assertAlmostEqual((await prefill(anchor_id))["initial_sg"], 1.060)
+            self.assertAlmostEqual(await report_sg(), 1.060)
             snapshot = await command(
                 "add_historical",
                 stage=stage,
@@ -319,6 +564,7 @@ class MeasurementWebSocketTest(WebSocketTestCase):
             )
             historical_b = snapshot["journal"][-1]["entries"][-1]["entry"]
             self.assertAlmostEqual((await prefill(anchor_id))["initial_sg"], 1.060)
+            self.assertAlmostEqual(await report_sg(), 1.060)
             await command("delete_entry", entry_id=historical_b["id"])
             snapshot = await command(
                 "add_historical",
@@ -330,8 +576,10 @@ class MeasurementWebSocketTest(WebSocketTestCase):
             historical_a = snapshot["journal"][-1]["entries"][-1]["entry"]
             self.assertTrue(historical_a["pitch_order_uncertain"])
             self.assertNotIn("initial_sg", await prefill(anchor_id))
+            self.assertIsNone(await report_sg())
             await command("delete_entry", entry_id=historical_a["id"])
             self.assertAlmostEqual((await prefill(anchor_id))["initial_sg"], 1.060)
+            self.assertAlmostEqual(await report_sg(), 1.060)
             snapshot = await execute(
                 "add_top_up_water", portion_id=portion_id, volume=2, temperature=20
             )
@@ -343,6 +591,7 @@ class MeasurementWebSocketTest(WebSocketTestCase):
                 values={"portion_id": portion_id, "volume": 2, "temperature": 20},
             )
             self.assertNotIn("initial_sg", await prefill(anchor_id))
+            self.assertIsNone(await report_sg())
             await command("delete_entry", entry_id=edited["id"])
             with patch(
                 "custom_components.brewery.adapters.brew_commands.datetime",
@@ -354,12 +603,14 @@ class MeasurementWebSocketTest(WebSocketTestCase):
                 )
             edited = snapshot["journal"][-1]["entries"][-1]["entry"]
             self.assertAlmostEqual((await prefill(anchor_id))["initial_sg"], 1.060)
+            self.assertAlmostEqual(await report_sg(), 1.060)
             await command(
                 "correct_entry",
                 entry_id=edited["id"],
                 values={"portion_id": portion_id, "volume": 2, "temperature": 20},
             )
             self.assertNotIn("initial_sg", await prefill(anchor_id))
+            self.assertIsNone(await report_sg())
             await command("delete_entry", entry_id=edited["id"])
             await command("delete_entry", entry_id=live_water["id"])
 

@@ -15,21 +15,25 @@ from .adapters.spunding import (
     MEASURED_AT,
     SPUNDING,
     PressureFactWriter,
+    SpundingHistory,
     device_info,
     pressure_attributes,
     pressure_bar,
 )
+from .adapters.storage import BreweryStorage
 
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    entry: ConfigEntry,
+    entry: ConfigEntry[BreweryStorage],
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Add one gauge reading per configured spunding device."""
+    history = SpundingHistory(entry.runtime_data)
     for subentry in entry.get_subentries_of_type(SPUNDING):
         async_add_entities(
-            [SpundingReading(subentry)], config_subentry_id=subentry.subentry_id
+            [SpundingReading(subentry, history=history)],
+            config_subentry_id=subentry.subentry_id,
         )
 
 
@@ -45,10 +49,17 @@ class SpundingReading(RestoreSensor):
     _attr_suggested_display_precision = 2
 
     def __init__(
-        self, subentry: ConfigSubentry, write_fact: PressureFactWriter | None = None
+        self,
+        subentry: ConfigSubentry,
+        write_fact: PressureFactWriter | None = None,
+        *,
+        history: SpundingHistory | None = None,
     ) -> None:
         self._subentry = subentry
-        self._write_fact = write_fact
+        self._write_fact = (
+            history.async_record if history and write_fact is None else write_fact
+        )
+        self._history = history
         self._write_lock = Lock()
         self._attr_device_info = device_info(subentry)
         self._attr_unique_id = f"{subentry.subentry_id}_reading"
@@ -68,6 +79,17 @@ class SpundingReading(RestoreSensor):
             self._pressure = float(value) if isinstance(value, (int, float)) else None
             if (state := await self.async_get_last_state()) is not None:
                 self._measured_at = state.attributes.get(MEASURED_AT)
+        if (
+            self._history is not None
+            and (
+                confirmed := await self._history.async_restore(
+                    self._subentry.subentry_id, "reading", dt_util.utcnow()
+                )
+            )
+            is not None
+        ):
+            self._pressure = confirmed["pressure_bar"]
+            self._measured_at = confirmed["at"]
 
     @property
     @override
@@ -84,13 +106,15 @@ class SpundingReading(RestoreSensor):
         async with self._write_lock:
             measured_at = dt_util.utcnow()
             if self._write_fact is not None:
-                await self._write_fact(
+                committed_at = await self._write_fact(
                     self._subentry.subentry_id,
                     "reading",
                     pressure,
                     measured_at,
                     context,
                 )
+                if committed_at is not None:
+                    measured_at = committed_at
             self._pressure = pressure
             self._measured_at = measured_at.isoformat()
             # Another call may have set the entity context while its write waited.

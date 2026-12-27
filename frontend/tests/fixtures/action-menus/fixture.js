@@ -287,6 +287,32 @@ if (params.has("spacingJournal")) {
 
 if (batchStatus === "completed") state = { ...state, stage: "completed", commands: [] };
 const hopReport = params.has("hopReport");
+const nonGrainReport = params.get("nonGrainReport");
+if (nonGrainReport === "split") {
+  state = {
+    ...state,
+    journal: [
+      {
+        stage: "prepare_in_fermenter",
+        entered_at: state.started_at,
+        duration_seconds: 120,
+        entries: ["portion-a", "portion-b"].map((portion) => ({
+          entry: {
+            id: "anchor-" + portion,
+            type: "fermenter_preparation",
+            stage: "prepare_in_fermenter",
+            portion_id: portion,
+            name: "A",
+            occurred_at: state.started_at,
+            yeast_index: 0,
+          },
+          can_delete: false,
+          form: { schema: [], data: {} },
+        })),
+      },
+    ],
+  };
+}
 const brewHopRefinement = params.has("brewHopRefinement");
 const brewHopBasis = {
   post_boil_l: 28,
@@ -1226,6 +1252,45 @@ const callWS = async (msg) => {
           fermenters_estimate: unknownExtract,
         },
       };
+      if (nonGrainReport) {
+        const heat = nonGrainReport === "heat";
+        const split = nonGrainReport === "split";
+        const transfer = nonGrainReport === "transfer";
+        Object.assign(report, {
+          mixed_series: split ? ["ph", "density"] : [],
+          conclusion_issues: [
+            {
+              conclusion: "extract_mass",
+              point: "fermenters",
+              reason: "missing_fact",
+              subject: "fermenter_density",
+            },
+            {
+              conclusion: "water_yield",
+              point: "fermenters",
+              reason: "zero_denominator",
+              subject: "added_water",
+            },
+          ],
+          volumes: {
+            final_output_l: split ? null : 19,
+            final_output_issue: split ? "missing" : null,
+            planned_output_l: 20,
+            total_water_l: 0,
+            water_yield_pct: null,
+            has_transfer: transfer,
+            transferred_l: transfer ? 12 : null,
+            thermal_stage: heat ? "heating" : null,
+            final_ratio_l_per_kg: 0,
+            initial_ratio_l_per_kg: 0,
+            planned_initial_ratio_l_per_kg: 0,
+            planned_final_ratio_l_per_kg: 0,
+            evaporation_balance_l: heat ? 1 : null,
+            evaporation_l_per_hour: heat ? 5 : null,
+            evaporation_pct_per_hour: heat ? 25 : null,
+          },
+        });
+      }
       if (hopReport && msg.batch_id === "batch-1" && holdCalendarRead) {
         holdCalendarRead = false;
         return new Promise((resolve) => {

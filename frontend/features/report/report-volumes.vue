@@ -71,8 +71,8 @@ const groups = computed(() => {
         <dt>{{ checkpointText(report, "boil_end") }}</dt>
         <dd>{{ value(report.volumes.boil_end_l, "l") }}</dd>
       </template>
-      <template v-if="report.volumes.transferred_l != null">
-        <dt>{{ checkpointText(report, "transferred") }}</dt>
+      <template v-if="report.volumes.has_transfer ?? report.volumes.transferred_l != null">
+        <dt>{{ checkpointText(report, "physical_transfer") }}</dt>
         <dd>{{ value(report.volumes.transferred_l, "l") }}</dd>
       </template>
     </dl>

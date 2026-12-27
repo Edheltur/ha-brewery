@@ -45,6 +45,7 @@ from .report_models import (
     BrewReport as BrewReport,
 )
 from .report_models import (
+    ConclusionIssue,
     Density,
     DensityPoint,
     ExtractBalance,
@@ -60,7 +61,12 @@ from .report_models import (
     VolumeBalance as VolumeBalance,
 )
 from .top_up import affects_pitch_composition, portion_readings
-from .transfer import current_residual_l, fermentation_anchors, transferred_volume_l
+from .transfer import (
+    current_residual_l,
+    fermentation_anchors,
+    transferred_volume_l,
+    transfers,
+)
 
 if TYPE_CHECKING:
     from ...models.generated.batch import Batch
@@ -70,6 +76,8 @@ if TYPE_CHECKING:
     from ...models.generated.vendor.beerjson.recipe import RecipeType
     from ...models.generated.vendor.beerjson.timing import TimingType
     from .final_volume import FinalVolume
+    from .report_measurements import JournalRow
+    from .report_models import Cause, Subject
 
 
 def _difference(left: float | None, right: float | None) -> float | None:
@@ -839,10 +847,11 @@ def _non_grain_final_extract(
     final: FinalVolume,
     observed_at: datetime,
     potential: float | None,
-) -> ExtractPoint:
+) -> tuple[ExtractPoint, Cause | None]:
     anchors = fermentation_anchors(brew)
     output = final.liters
-    final_densities = []
+    cause: Cause | None = ("missing_fact", "fermenter_density")
+    final_densities: list[Density | None] = []
     final_masses_measured: list[float | None] = []
     for anchor, portion in zip(
         (
@@ -854,6 +863,7 @@ def _non_grain_final_extract(
         strict=True,
     ):
         if portion.portion_id is None:
+            final_densities.append(None)
             final_masses_measured.append(None)
             continue
         pitch = anchor.get("yeast_occurred_at")
@@ -866,6 +876,12 @@ def _non_grain_final_extract(
             if pitch is not None
             else None,
         )
+        if readings is None:
+            cause = ("missing_fact", "confirmed_og_basis")
+        elif readings.density is not None and not isinstance(
+            readings.density, NormalizedDensity
+        ):
+            cause = ("unusable_pair", "fermenter_density")
         density = (
             _density(readings.density.sg)
             if readings is not None and isinstance(readings.density, NormalizedDensity)
@@ -873,38 +889,29 @@ def _non_grain_final_extract(
         )
         final_densities.append(density)
         final_masses_measured.append(_measurement_mass(portion.liters, density))
-    final_density = (
-        final_densities[0] if output is not None and len(final_densities) == 1 else None
-    )
+    final_density = final_densities[0] if len(final_densities) == 1 else None
+    if len(final.portions) > 1:
+        cause = ("unusable_pair", "separate_portion_gravities")
+    elif final_density is not None:
+        cause = None
     return _point(
         final_density,
         _sum_known(final_masses_measured) if output is not None else None,
         potential,
         None,
-    )
+    ), cause
 
 
-def _non_grain_balances(
-    batch: Batch, brew: StartedBrew, observed_at: datetime
-) -> tuple[VolumeBalance, ExtractBalance]:
-    """Project preparation facts and compare them with the effective recipe."""
-    final = final_volume(brew, observed_at)
-    output = final.liters
-    recipe = brew["recipe"]["beerjson"]
-    plan = planned_liters(recipe.get("batch_size"))
-    anchors = fermentation_anchors(brew)
-    ordered = [row for row in journal_order(brew) if row[0] <= observed_at]
-    mix_end = next(
-        (
-            (moment, index)
-            for moment, index, entry in ordered
-            if entry["type"] == "transition" and entry["stage"] == "mixing"
-        ),
-        None,
-    )
+type PitchBoundaries = dict[str | None, tuple[datetime, int]]
+
+
+def _pre_pitch_material(
+    brew: StartedBrew, ordered: list[JournalRow]
+) -> tuple[list[JournalRow], PitchBoundaries, bool]:
+    """Collect observable inputs without assigning unscoped facts across pitches."""
     pitches = [
         (datetime.fromisoformat(pitch_text), anchor)
-        for anchor in anchors
+        for anchor in fermentation_anchors(brew)
         if (pitch_text := anchor.get("yeast_occurred_at")) is not None
     ]
     # Unscoped additions between distinct pitches cannot be attributed safely.
@@ -918,8 +925,12 @@ def _non_grain_balances(
             "sparge_water_added",
             "top_up_water_added",
         }
+        or (
+            entry["type"] == "operation_completed"
+            and entry["action"] == "record_steeping"
+        )
     ]
-    material = []
+    material: list[JournalRow] = []
     uncertain = False
     boundaries = {
         anchor.get("portion_id"): (moment, pitch_index(brew, anchor, moment))
@@ -948,6 +959,60 @@ def _non_grain_balances(
                 continue
         material.append((moment, index, entry))
 
+    return material, boundaries, uncertain
+
+
+def _water_account_confirmed(
+    brew: StartedBrew,
+    ordered: list[JournalRow],
+    material: list[JournalRow],
+    boundaries: PitchBoundaries,
+) -> bool:
+    """Require a current declaration for each registered portion before its pitch."""
+    registered = set(portion_labels(brew))
+    confirmed = set()
+    for moment, index, entry in ordered:
+        if (
+            entry["type"] != "operation_completed"
+            or entry["action"] != "confirm_og_basis"
+        ):
+            continue
+        portion = entry.get("portion_id")
+        if portion not in registered:
+            continue
+        order = (moment, index)
+        boundary = boundaries.get(portion)
+        if boundary is not None and order >= boundary:
+            continue
+        if not any(
+            (time, position) > order
+            and fact.get("portion_id") in {None, portion}
+            and affects_pitch_composition(fact)
+            for time, position, fact in material
+        ):
+            confirmed.add(portion)
+    return bool(registered) and registered == confirmed
+
+
+def _non_grain_balances(
+    batch: Batch, brew: StartedBrew, observed_at: datetime
+) -> tuple[VolumeBalance, ExtractBalance, Cause | None]:
+    """Project preparation facts and compare them with the effective recipe."""
+    final = final_volume(brew, observed_at)
+    output = final.liters
+    recipe = brew["recipe"]["beerjson"]
+    plan = planned_liters(recipe.get("batch_size"))
+    ordered = [row for row in journal_order(brew) if row[0] <= observed_at]
+    mix_end = next(
+        (
+            (moment, index)
+            for moment, index, entry in ordered
+            if entry["type"] == "transition" and entry["stage"] == "mixing"
+        ),
+        None,
+    )
+    material, boundaries, uncertain = _pre_pitch_material(brew, ordered)
+
     water_plan = batch.get("water_plan", {})
     main_plan = _liters(
         TemperedVolume(value)
@@ -969,8 +1034,6 @@ def _non_grain_balances(
             in {"mash_water_added", "sparge_water_added", "top_up_water_added"}
         ]
     )
-    if mix_end is None or (not initial_water and main_plan != 0):
-        initial_water = None
     water = _sum_known(
         [
             _liters(TemperedVolume(entry["volume"]))
@@ -990,13 +1053,21 @@ def _non_grain_balances(
         if entry["type"] == "sparge_water_added"
         or (entry["type"] == "top_up_water_added" and not entry.get("from_reserve"))
     )
+    planned_charges_accounted = (
+        main_plan is not None
+        and dilution_plan is not None
+        and main_used + 1e-9 >= main_plan
+        and dilution_used + 1e-9 >= dilution_plan
+    )
+    declared_complete = _water_account_confirmed(brew, ordered, material, boundaries)
+    if mix_end is None or (
+        not initial_water and main_plan != 0 and not declared_complete
+    ):
+        initial_water = None
     if (
         uncertain
         or mix_end is None
-        or main_plan is None
-        or dilution_plan is None
-        or main_used + 1e-9 < main_plan
-        or dilution_used + 1e-9 < dilution_plan
+        or not (planned_charges_accounted or declared_complete)
     ):
         water = None
 
@@ -1012,8 +1083,22 @@ def _non_grain_balances(
         if entry["type"] == "ingredient_added"
         and entry["ingredient_kind"] == "fermentable"
     }
-    initial_masses, final_masses, potentials = [], [], []
-    extract_facts: list[tuple[tuple[datetime, int], float | None]] = []
+    initial_masses, final_masses = [], []
+    potentials: list[float | None] = []
+    extract_facts: list[tuple[tuple[datetime, int], float | None]] = [
+        ((moment, index), None)
+        for moment, index, entry in material
+        if entry["type"] == "operation_completed"
+        and entry["action"] == "record_steeping"
+    ]
+    if extract_facts:
+        potentials.append(None)
+    intended = {
+        row.addition.index: row.stage
+        for row in build_action_time_plan(brew)
+        if row.addition is not None and row.addition.kind == "fermentable"
+    }
+    missing_stages: set[str | None] = set()
     for index, ingredient in enumerate(recipe_additions):
         fact = facts.get(index)
         if ingredient["type"] == "grain" or (
@@ -1029,6 +1114,8 @@ def _non_grain_balances(
         )
         if fact is not None:
             extract_facts.append((fact[0], potentials[-1]))
+        elif amount["value"] > 0:
+            missing_stages.add(intended.get(index))
         if ingredient["type"] not in kinds:
             continue
         actual_mass = (
@@ -1046,7 +1133,7 @@ def _non_grain_balances(
                 else None
             )
 
-    final_point = _non_grain_final_extract(
+    final_point, gravity_cause = _non_grain_final_extract(
         brew, final, observed_at, _sum_known(potentials) if not uncertain else None
     )
     has_boil = any(stage["name"] == "boil" for stage in brew["process"]["stages"])
@@ -1075,6 +1162,8 @@ def _non_grain_balances(
             ]
         )
         if start.order is not None
+        and not uncertain
+        and not missing_stages.intersection({None, "mixing", "pre_boil"})
         else None
     )
     end_potential = (
@@ -1086,6 +1175,8 @@ def _non_grain_balances(
             ]
         )
         if end.order is not None
+        and not uncertain
+        and not missing_stages.intersection({None, "mixing", "pre_boil", "boil"})
         else None
     )
     start_point = _point(
@@ -1110,7 +1201,10 @@ def _non_grain_balances(
                 and start.order < order <= end.order
             ]
         )
-        if start.order is not None and end.order is not None
+        if start.order is not None
+        and end.order is not None
+        and not uncertain
+        and not missing_stages.intersection({None, "boil"})
         else None
     )
     boil_balance = _difference(
@@ -1161,6 +1255,7 @@ def _non_grain_balances(
         post_boil_volume_difference_l=None,
         transferred_wort_pct=None,
         thermal_stage=thermal_stage,
+        has_transfer=bool(transfers(brew)),
         evaporation_balance_l=evaporation,
         evaporation_l_per_hour=evaporation_rate,
         evaporation_pct_per_hour=evaporation_pct,
@@ -1182,7 +1277,78 @@ def _non_grain_balances(
         planned_brewhouse_efficiency_pct=None,
         brewhouse_efficiency_delta_pp=None,
     )
-    return volumes, extract
+    return volumes, extract, gravity_cause
+
+
+def _non_grain_issues(
+    volumes: VolumeBalance, extract: ExtractBalance, gravity_cause: Cause | None
+) -> list[ConclusionIssue]:
+    final = extract.fermenters_estimate
+    issues = []
+    if gravity_cause is not None:
+        issues.append(ConclusionIssue("final_density", "fermenters", *gravity_cause))
+    if final.mass_kg is None:
+        subject: Subject = (
+            "final_wort_volume"
+            if volumes.final_output_l is None
+            else "fermenter_density"
+        )
+        issues.append(
+            ConclusionIssue("extract_mass", "fermenters", "missing_fact", subject)
+        )
+    if final.potential_kg is None:
+        issues.append(
+            ConclusionIssue(
+                "efficiency",
+                "fermenters",
+                "missing_characteristics",
+                "extract_potential",
+            )
+        )
+    if volumes.water_yield_pct is None:
+        if volumes.total_water_l == 0:
+            issues.append(
+                ConclusionIssue(
+                    "water_yield", "fermenters", "zero_denominator", "added_water"
+                )
+            )
+        elif volumes.total_water_l is None:
+            issues.append(
+                ConclusionIssue(
+                    "water_yield", "fermenters", "missing_fact", "added_water"
+                )
+            )
+        else:
+            issues.append(
+                ConclusionIssue(
+                    "water_yield", "fermenters", "missing_fact", "final_wort_volume"
+                )
+            )
+    return issues
+
+
+def _mixed_series(brew: StartedBrew, observed_at: datetime) -> list[str]:
+    scopes: dict[str, set[str | None]] = {
+        "ph": set(),
+        "density": set(),
+        "cooling": set(),
+    }
+    for moment, _, entry in journal_order(brew):
+        if moment > observed_at:
+            break
+        scope = entry.get("portion_id")
+        if entry["type"] == "sample":
+            if "ph" in entry:
+                scopes["ph"].add(scope)
+            if "hydrometer" in entry or "refractometer" in entry:
+                scopes["density"].add(scope)
+        elif entry["type"] == "measurement":
+            metric = entry["metric"]
+            if metric in {"ph", "density"}:
+                scopes[metric].add(scope)
+            if entry["stage"] == "cooling" and metric in {"volume", "temperature"}:
+                scopes["cooling"].add(scope)
+    return [series for series, ids in scopes.items() if len(ids) > 1]
 
 
 def calculate_brew_report(
@@ -1199,8 +1365,8 @@ def calculate_brew_report(
         else wort_correction_factors(brew)
     )
     if non_grain:
-        volumes, extract = _non_grain_balances(batch, brew, observed_at)
-        issues = []
+        volumes, extract, gravity_cause = _non_grain_balances(batch, brew, observed_at)
+        issues = _non_grain_issues(volumes, extract, gravity_cause)
     else:
         start, end = boil_checkpoint(brew, "start"), boil_checkpoint(brew, "end")
         potential = _recipe_extract(brew, start, end)
@@ -1225,7 +1391,11 @@ def calculate_brew_report(
             cooling_rate(cooling),
             wcf,
         )
-    average_cooling_rate = cooling_rate(cooling)
+    mixed = _mixed_series(brew, observed_at) if non_grain else None
+    average_cooling_rate = (
+        None if mixed and "cooling" in mixed else cooling_rate(cooling)
+    )
+    has_cooling = any(stage["name"] == "cooling" for stage in brew["process"]["stages"])
     clarifications = batch.get("clarifications", {})
     return BrewReport(
         current,
@@ -1235,7 +1405,9 @@ def calculate_brew_report(
         extract,
         clarifications.get("use_prechiller"),
         clarifications.get("chiller_type"),
-        _cooling_target(brew["recipe"]["beerjson"]),
+        _cooling_target(brew["recipe"]["beerjson"])
+        if has_cooling or not non_grain
+        else None,
         average_cooling_rate,
         cooling,
         ph,
@@ -1246,4 +1418,5 @@ def calculate_brew_report(
         issues,
         start_before_heating=not non_grain
         and pre_boil_checkpoint_stage(brew) != "boil",
+        mixed_series=mixed,
     )

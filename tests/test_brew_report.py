@@ -287,6 +287,60 @@ class BrewReportTest(TestCase):
         self.assertEqual(report.volumes.initial_ratio_l_per_kg, 2)
         self.assertAlmostEqual(report.volumes.final_ratio_l_per_kg, 8 / 6)
 
+        # Volume-based juice leaves the initial potential open despite valid SG and volume.
+        self.assertIsNone(report.extract.boil_start.potential_kg)
+        self.assertIsNotNone(report.extract.boil_start.mass_kg)
+        juice = recipe["ingredients"]["fermentable_additions"][1]
+        juice["amount"] = _quantity(1, "kg")
+        next(entry for entry in journal if entry["id"] == "juice")["amount"] = juice[
+            "amount"
+        ]
+        complete = self._report(raw)
+        self.assertAlmostEqual(complete.extract.boil_start.potential_kg, 3.3)
+        self.assertAlmostEqual(complete.extract.boil_end.potential_kg, 4.9)
+        self.assertAlmostEqual(complete.extract.boil_added_extract_kg, 1.6)
+        for omitted in ("honey", "late"):
+            with self.subTest(omitted=omitted):
+                brew["journal"] = [entry for entry in journal if entry["id"] != omitted]
+                partial = self._report(raw).extract
+                self.assertIsNone(partial.boil_end.potential_kg)
+                self.assertIsNotNone(partial.boil_end.mass_kg)
+                if omitted == "honey":
+                    self.assertIsNone(partial.boil_start.potential_kg)
+                else:
+                    self.assertIsNone(partial.boil_added_extract_kg)
+                    self.assertIsNone(partial.boil_extract_balance_kg)
+        brew["journal"] = journal
+        recipe["ingredients"]["fermentable_additions"].append(
+            {
+                "name": "Steeped grain",
+                "type": "grain",
+                "color": _quantity(10, "SRM"),
+                "amount": _quantity(1, "kg"),
+                "yield": {"fine_grind": _quantity(75, "%")},
+            }
+        )
+        journal.append(
+            _entry(
+                5,
+                "mixing",
+                "operation_completed",
+                action="record_steeping",
+                id="steeped",
+                steeping={
+                    "ingredient_index": 3,
+                    "suitable": True,
+                    "temperature_c": 68,
+                    "duration_seconds": 900,
+                },
+            )
+        )
+        steeped = self._report(raw).extract
+        self.assertIsNone(steeped.boil_start.potential_kg)
+        self.assertIsNone(steeped.boil_end.potential_kg)
+        self.assertIsNone(steeped.fermenters_estimate.potential_kg)
+        self.assertIsNotNone(steeped.boil_end.mass_kg)
+
     def test_legacy_extract_keeps_pinned_grain_report(self) -> None:
         raw = _batch()
         raw["brew"]["recipe"]["beerjson"]["type"] = "extract"

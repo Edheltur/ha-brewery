@@ -1,0 +1,393 @@
+// @vitest-environment happy-dom
+import { createApp, h, nextTick, shallowRef } from "vue";
+import { expect, it, onTestFinished, vi } from "vitest";
+import { provideRecipeScreenUi } from "../../../shared/components/recipe-screen-ui";
+import type { Commands } from "../../../websocket/models.jsonschema";
+import type { HomeAssistant } from "../../../websocket/home-assistant";
+import BatchCarbonation from "./batch-carbonation.vue";
+
+// The chart has independent trace and Chromium checks. Keep form timing deterministic here.
+vi.mock("./carbonation-traces.vue", () => ({ default: { render: () => null } }));
+
+const started = "2026-12-26T07:00:00Z";
+const row = {
+  id: "original",
+  method: "forced" as const,
+  started_at: started,
+  destination: "A",
+  target_vols: 2,
+  volume_l: 15,
+};
+type Row = NonNullable<Commands["brewery/carbonation/save"]["request"]["session"]>;
+type Request = {
+  type: string;
+  batch_id: string;
+  expected_revision?: number;
+  session_id?: string;
+  session?: Row;
+  fact_id?: string;
+  pressure_bar?: number;
+  temperature_c?: number;
+  temperature_at?: string;
+  temperature_assignment_id?: string;
+};
+function mount(records: Row[] = [row]) {
+  const viewId = shallowRef("A");
+  const rows = new Map<string, Row[]>([
+    ["A", structuredClone(records)],
+    ["B", []],
+  ]);
+  let revision = 1;
+  let lose: (() => Promise<never>) | undefined;
+  const callWS = vi.fn(async (request: Request): Promise<unknown> => {
+    request = JSON.parse(JSON.stringify(request)) as Request;
+    const sessions = rows.get(request.batch_id) ?? [];
+    const read = () => ({
+      revision,
+      devices: sessions.some((item) => item.spunding_assignments?.length)
+        ? [{ id: "valve", name: "Valve" }]
+        : [],
+      batch: {
+        id: request.batch_id,
+        brew: { recipe: { beerjson: {} } },
+        carbonations: structuredClone(sessions),
+      },
+    });
+    if (request.type === "brewery/carbonation/get") return read();
+    if (request.type === "brewery/carbonation/calculate") return {};
+    if (
+      request.type !== "brewery/carbonation/save" &&
+      request.type !== "brewery/carbonation/pressure"
+    )
+      return {};
+    if (request.expected_revision !== revision) throw { code: "revision_conflict" };
+    const position = sessions.findIndex((entry) => entry.id === request.session_id);
+    if (request.type === "brewery/carbonation/pressure") {
+      const session = sessions[position]!;
+      session.facts = [
+        ...(session.facts ?? []),
+        {
+          id: request.fact_id!,
+          kind: "pressure_reading",
+          pressure_bar: request.pressure_bar!,
+          at: started,
+        },
+      ];
+    } else if (position === -1 && request.session) sessions.push(structuredClone(request.session));
+    else if (request.session) sessions[position] = structuredClone(request.session);
+    else sessions.splice(position, 1);
+    revision++;
+    if (lose) {
+      const drop = lose;
+      lose = undefined;
+      return drop();
+    }
+    return read();
+  });
+  const client = shallowRef<HomeAssistant>({
+    language: "en",
+    config: { time_zone: "Asia/Yekaterinburg" },
+    callWS: callWS as HomeAssistant["callWS"],
+  });
+  const root = document.createElement("main");
+  document.body.append(root);
+  const app = createApp({
+    setup() {
+      provideRecipeScreenUi(() => client.value);
+      return () =>
+        h(BatchCarbonation, {
+          batchId: viewId.value,
+          visible: true,
+          sessions: rows.get(viewId.value),
+        });
+    },
+  });
+  app.mount(root);
+  onTestFinished(() => {
+    app.unmount();
+    root.remove();
+  });
+  function button(label: RegExp) {
+    return [...root.querySelectorAll<HTMLButtonElement>("button")].find((item) =>
+      label.test(item.textContent?.trim() ?? ""),
+    );
+  }
+  async function click(label: RegExp) {
+    await vi.waitFor(() =>
+      expect(button(label), `Missing ${label}: ${root.textContent}`).toBeTruthy(),
+    );
+    button(label)!.click();
+    await nextTick();
+  }
+  function field(label: RegExp) {
+    const element = [...root.querySelectorAll<HTMLInputElement>("input")].find((item) =>
+      label.test(item.getAttribute("aria-label") ?? item.labels?.[0]?.textContent?.trim() ?? ""),
+    );
+    expect(element).toBeTruthy();
+    return element!;
+  }
+  function input(label: RegExp, value: string) {
+    const element = field(label);
+    element.value = value;
+    element.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+  const writes = () =>
+    callWS.mock.calls
+      .map(([request]) => request)
+      .filter(
+        ({ type }) =>
+          type === "brewery/carbonation/save" || type === "brewery/carbonation/pressure",
+      );
+  return {
+    root,
+    click,
+    button,
+    input,
+    field,
+    viewId,
+    client,
+    writes,
+    rows,
+    setConcurrent(update: Partial<Row>) {
+      Object.assign(rows.get("A")![0]!, update);
+      revision++;
+    },
+    loseNext(
+      fn: () => Promise<never> = async () => {
+        throw { code: "connection_lost" };
+      },
+    ) {
+      lose = fn;
+    },
+  };
+}
+
+it("does not rebase a full stale draft over another client's volume and assignments", async () => {
+  const ui = mount();
+  await ui.click(/#original/);
+  await ui.click(/^Correct session$/);
+  ui.input(/^Target/, "2.5");
+  const temp = [{ id: "sensor assignment", source_id: "sensor.beer", started_at: started }];
+  ui.setConcurrent({ volume_l: 20, temperature_assignments: temp });
+  await ui.click(/^Save$/);
+  await ui.click(/^Read saved session$/);
+  await vi.waitFor(() => expect(ui.root.textContent).toContain("Saved changes differ"));
+  expect(ui.button(/^Save$/)?.closest("fieldset")?.disabled).toBe(true);
+  expect(ui.writes()).toHaveLength(1);
+  await ui.click(/^Discard draft/);
+  await ui.click(/^Correct session$/);
+  ui.input(/^Target/, "2.5");
+  await ui.click(/^Save$/);
+  expect(ui.writes().at(-1)?.session).toMatchObject({
+    volume_l: 20,
+    target_vols: 2.5,
+    temperature_assignments: temp,
+  });
+});
+
+it.each(["create", "edit", "native", "delete"] as const)(
+  "reads back a lost %s acknowledgement without a repeat write",
+  async (operation) => {
+    const records =
+      operation === "native"
+        ? [
+            {
+              ...row,
+              spunding_assignments: [{ id: "assignment", source_id: "valve", started_at: started }],
+            },
+          ]
+        : undefined;
+    const ui = mount(records);
+    if (operation === "create") {
+      await ui.click(/^Start a session$/);
+    } else {
+      await ui.click(/#original/);
+      if (operation === "edit") {
+        await ui.click(/^Correct session$/);
+        ui.input(/^Target/, "2.5");
+      } else if (operation === "delete") {
+        await ui.click(/^Delete session$/);
+      } else {
+        await ui.click(/^Pressure reading$/);
+        ui.input(/^Gauge pressure/, "1.5");
+      }
+    }
+    ui.loseNext();
+    await ui.click(operation === "delete" ? /^Confirm deletion$/ : /^Save$/);
+    await ui.click(/^Read saved session$/);
+    await vi.waitFor(() => expect(ui.button(/^Read saved session$/)).toBeUndefined());
+    expect(ui.writes()).toHaveLength(1);
+    expect(ui.root.querySelector("form")).toBeNull();
+    const recordsAfter = ui.rows.get("A")!;
+    if (operation === "create") expect(recordsAfter).toHaveLength(2);
+    if (operation === "edit") expect(recordsAfter[0]?.target_vols).toBe(2.5);
+    if (operation === "delete") expect(recordsAfter).toHaveLength(0);
+    if (operation === "native") expect(recordsAfter[0]?.facts).toHaveLength(1);
+  },
+);
+
+it("blocks related controls while saving and discards a late result after navigation", async () => {
+  const ui = mount();
+  await ui.click(/#original/);
+  await ui.click(/^Correct session$/);
+  const late = Promise.withResolvers<never>();
+  ui.loseNext(() => late.promise);
+  await ui.click(/^Save$/);
+  expect(ui.button(/^All sessions$/)?.closest("fieldset")?.disabled).toBe(true);
+  expect(ui.button(/^Cancel$/)?.closest("fieldset")?.disabled).toBe(true);
+  ui.viewId.value = "B";
+  await nextTick();
+  late.reject({ code: "connection_lost" });
+  await nextTick();
+  expect(ui.root.querySelector('[role="alert"]')).toBeNull();
+  expect(ui.writes()).toHaveLength(1);
+});
+
+it.each([true, false])(
+  "refreshes the current beer-temperature suggestion with valve=%s",
+  async (valve) => {
+    const ui = mount([
+      {
+        ...row,
+        temperature_assignments: [{ id: "beer", source_id: "sensor.beer", started_at: started }],
+        ...(valve
+          ? {
+              spunding_assignments: [{ id: "assignment", source_id: "valve", started_at: started }],
+            }
+          : {}),
+      },
+    ]);
+    const updated = "2026-12-26T08:03:00Z";
+    const setSensor = (state: string) => {
+      ui.client.value = {
+        ...ui.client.value,
+        states: {
+          "sensor.beer": {
+            state,
+            last_updated: updated,
+            attributes: { unit_of_measurement: "°C" },
+          },
+        },
+      };
+    };
+    setSensor("5");
+    await ui.click(/#original/);
+    await ui.click(/^Pressure reading$/);
+    expect(ui.field(/^Beer temperature/).value).toBe("5");
+    expect(ui.root.querySelector("form")?.textContent).toContain("sensor.beer");
+    setSensor("6");
+    await nextTick();
+    expect(ui.field(/^Beer temperature/).value).toBe("6");
+    setSensor("unavailable");
+    await nextTick();
+    expect(ui.field(/^Beer temperature/).value).toBe("");
+    setSensor("7");
+    await nextTick();
+    ui.input(/^Gauge pressure/, "1.5");
+    await ui.click(/^Save$/);
+    const write = ui.writes().at(-1)!;
+    const sample = valve ? write : write.session?.facts?.at(-1);
+    expect(sample).toMatchObject({
+      temperature_c: 7,
+      temperature_at: updated,
+      temperature_assignment_id: "beer",
+    });
+  },
+);
+
+it("clears the current temperature suggestion on backdated entry and keeps a manual override", async () => {
+  const ui = mount([
+    {
+      ...row,
+      temperature_assignments: [{ id: "beer", source_id: "sensor.beer", started_at: started }],
+    },
+  ]);
+  ui.client.value = {
+    ...ui.client.value,
+    states: {
+      "sensor.beer": {
+        state: "5",
+        last_updated: "2026-12-26T08:03:00Z",
+        attributes: { unit_of_measurement: "°C" },
+      },
+    },
+  };
+  await ui.click(/#original/);
+  await ui.click(/^Pressure reading$/);
+  const current = ui.root.querySelector<HTMLInputElement>("form input[type=checkbox]")!;
+  current.click();
+  await nextTick();
+  expect(ui.field(/^Beer temperature/).value).toBe("");
+  const date = ui.root.querySelector<HTMLInputElement>("form input[type=datetime-local]")!;
+  date.value = "2026-12-26T12:15:00";
+  date.dispatchEvent(new Event("input", { bubbles: true }));
+  ui.input(/^Gauge pressure/, "1.5");
+  ui.input(/^Beer temperature/, "3");
+  await ui.click(/^Save$/);
+  const fact = ui.writes().at(-1)?.session?.facts?.at(-1);
+  expect(fact).toMatchObject({ at: "2026-12-26T12:15:00+05:00", temperature_c: 3 });
+  expect(fact?.temperature_at).toBeUndefined();
+  expect(fact?.temperature_assignment_id).toBeUndefined();
+});
+
+it("blocks invalid interval drafts in HA time and preserves an unchanged overlap instant", async () => {
+  const ambiguous = "2026-10-25T02:30:00+01:00";
+  const ui = mount([
+    {
+      ...row,
+      started_at: "2026-03-01T00:00:00Z",
+      ended_at: "2026-12-27T00:00:00Z",
+      spunding_assignments: [
+        {
+          id: "valve-a",
+          source_id: "valve",
+          started_at: "2026-03-28T01:00:00Z",
+          ended_at: "2026-03-30T00:00:00Z",
+        },
+      ],
+      temperature_assignments: [
+        { id: "beer", source_id: "sensor.beer", started_at: ambiguous, ended_at: started },
+      ],
+    },
+  ]);
+  ui.client.value = { ...ui.client.value, config: { time_zone: "Europe/Berlin" } };
+  await ui.click(/#original/);
+  await ui.click(/^Correct session$/);
+  const fields = [...ui.root.querySelectorAll("legend")]
+    .filter((legend) => ["Valve", "sensor.beer"].includes(legend.textContent?.trim() ?? ""))
+    .flatMap((legend) => [
+      ...legend.parentElement!.querySelectorAll<HTMLInputElement>("input[type=datetime-local]"),
+    ]);
+  expect(fields).toHaveLength(4);
+  expect(fields[2]!.value).toMatch(/^2026-10-25T02:30/);
+  const change = async (input: HTMLInputElement, value: string) => {
+    input.value = value;
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    await nextTick();
+  };
+  for (const [field, value] of [
+    [fields[0]!, "2026-03-29T02:30"],
+    [fields[0]!, "2026-10-25T02:30"],
+    [fields[1]!, ""],
+  ] as const) {
+    await change(field, value);
+    expect(field.value).toBe(value);
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+    expect(ui.root.querySelector('[role="alert"]')?.textContent).toMatch(/unambiguous/);
+    expect(ui.button(/^Save$/)?.disabled).toBe(true);
+    ui.button(/^Save$/)?.click();
+    expect(ui.writes()).toHaveLength(0);
+  }
+  await change(fields[0]!, "2026-03-29T03:00:00");
+  await change(fields[1]!, "2026-03-30T00:00:00");
+  expect(ui.root.querySelector('[role="alert"]')).toBeNull();
+  await ui.click(/^Save$/);
+  const candidate = ui.writes()[0]?.session;
+  expect(candidate?.temperature_assignments?.[0]?.started_at).toBe(ambiguous);
+  expect(new Date(candidate!.spunding_assignments![0]!.started_at).toISOString()).toBe(
+    "2026-03-29T01:00:00.000Z",
+  );
+  expect(new Date(candidate!.spunding_assignments![0]!.ended_at!).toISOString()).toBe(
+    "2026-03-29T22:00:00.000Z",
+  );
+});

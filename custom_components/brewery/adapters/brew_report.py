@@ -29,6 +29,7 @@ def report_result(
     if not is_non_grain(brew):
         for field in (
             "thermal_stage",
+            "has_transfer",
             "final_output_l",
             "final_output_issue",
             "planned_output_l",
@@ -45,6 +46,8 @@ def report_result(
             restore_stage(brew).stage,
             observed_at=observed_at,
         )
+    if report.mixed_series is None:
+        del payload["mixed_series"]
     del payload["volumes"]["mash_water_unusable"]
     if report.volumes.mash_water_source is None:
         del payload["volumes"]["mash_water_source"]
