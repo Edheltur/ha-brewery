@@ -87,6 +87,7 @@ export function planningReviewFixture(
     batchRevision: 10,
     basis: { mash: 23, sparge: originalSparge } as { mash: number | null; sparge: number | null },
     scaleAvailable: true,
+    nonGrain: false,
     waterTargets: undefined as { sulfate: number; potassium?: number } | undefined,
     legacySalts: false,
     externallyStarted: false,
@@ -205,6 +206,7 @@ export function planningReviewFixture(
           hop_plan_outdated: state.hopPlanOutdated,
           start_form: state.canStart ? { schema: [], data: {} } : undefined,
           original_water_volumes: state.basis,
+          ...(state.nonGrain ? { water_scaling_mode: "total" } : {}),
         };
       }
       case "brewery/batches/preview_grain": {

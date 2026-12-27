@@ -24,11 +24,17 @@ from ..domain.calculations.mineralization import (
 from ..domain.calculations.recipe_scaling import (
     RecipeScalingError,
     scale_recipe,
+    scale_total_water,
     scale_water_volumes,
     validate_scaled_water_volumes,
 )
 from ..domain.calculations.salt_optimization import suggest_mineralization
-from ..domain.calculations.water_volumes import liters, water_volume_defaults
+from ..domain.calculations.water_volumes import (
+    has_juice_base,
+    liters,
+    uses_total_water,
+    water_volume_defaults,
+)
 from ..domain.efsm import InvalidProcess
 from ..domain.efsm.journal import restore_stage
 from ..domain.quantities import Volume
@@ -111,6 +117,10 @@ def validate_milling_selection(recipe: Recipe, indices: list[int]) -> None:
 
 class WaterPlanOutdatedError(ValueError):
     """The preview or accepted plan no longer matches its inputs."""
+
+
+class LiquidBaseRequiredError(ValueError):
+    """The recipe needs a suitable liquid base when primary water is zero."""
 
 
 class WaterVolumesRequiredError(ValueError):
@@ -257,6 +267,7 @@ class BatchPlanning:
         enabled: bool,
         restore: bool,
         expected_recipe_revision: int | None,
+        water: tuple[float | None, float | None] = (None, None),
         batch_id: str | None = None,
         expected_revision: int | None = None,
     ) -> ScalingPreview:
@@ -276,6 +287,12 @@ class BatchPlanning:
             mash, sparge, _ = water_volume_defaults(original)
             if enabled:
                 validate_scaled_water_volumes(original, 1, mash or 0, sparge or 0)
+            volumes = (mash, sparge)
+        elif enabled and uses_total_water(original):
+            mash, sparge = water
+            if mash is None or sparge is None:
+                raise RecipeScalingError("Scaling requires both planned water volumes")
+            scale = scale_total_water(original, mash, sparge)
             volumes = (mash, sparge)
         elif enabled:
             if anchor is None or volume is None:
@@ -331,6 +348,8 @@ class BatchPlanning:
                 )
             current = self._current_recipe(recipe_id, expected_recipe_revision)
             water_volume_defaults(current)
+            if uses_total_water(current):
+                batch["clarifications"].pop("mash_ph_target", None)
             if clarifications is not None and "milling_indices" in clarifications:
                 validate_milling_selection(current, clarifications["milling_indices"])
             if recipe_scale is not None:
@@ -769,6 +788,7 @@ class BatchPlanning:
         mode: ProcessMode,
         duration_seconds: int | None = None,
         temperature_c: float | None = None,
+        liquid_base_confirmed: bool = False,
     ) -> StoredDocument[Batch]:
         """Confirm a technology for the exact planned recipe and batch revisions."""
         with self._store.transaction():
@@ -783,6 +803,10 @@ class BatchPlanning:
                 confirmed["duration_seconds"] = duration_seconds
             if temperature_c is not None:
                 confirmed["temperature_c"] = temperature_c
+            if liquid_base_confirmed:
+                if mode == "all_grain" or not has_juice_base(recipe):
+                    raise LiquidBaseRequiredError(batch_id)
+                confirmed["liquid_base_confirmed"] = True
             selected = select_process(
                 self._loader, recipe, expected_recipe_revision, confirmed
             )
@@ -826,11 +850,24 @@ class BatchPlanning:
             volumes = _volumes(plan)
             scale = batch.get("recipe_scale", 1)
             recipe = original
-            if scale != 1:
+            total_water = uses_total_water(original)
+            if total_water and volumes[0] == 0:
+                clarification = batch.get("clarifications", {}).get("process")
+                if not (
+                    clarification
+                    and clarification.get("liquid_base_confirmed")
+                    and clarification["recipe_revision"] == expected_recipe_revision
+                    and clarification["recipe_id"] == original["id"]
+                    and has_juice_base(original)
+                ):
+                    raise LiquidBaseRequiredError(batch_id)
+            if scale != 1 or (total_water and "recipe_scale" in batch):
                 validate_scaled_water_volumes(original, scale, volumes[0], volumes[1])
                 recipe = scale_recipe(original, scale)
             require_yeast(recipe["beerjson"], "$.beerjson")
             status = self._water_plan_status(recipe, plan, volumes)
+            if total_water and not any(volumes):
+                batch["water_plan"] = _water_plan(*volumes)
             if status is WaterPlanStatus.REQUIRED:
                 raise WaterPlanRequiredError(batch_id)
             if status is WaterPlanStatus.OUTDATED:
@@ -859,10 +896,11 @@ class BatchPlanning:
                 "journal": [],
                 "instruments": select_instruments(self._loader, instruments),
             }
-            target = batch.setdefault("clarifications", {}).setdefault(
-                "mash_ph_target", default_mash_ph_target()
-            )
-            _validate_mash_ph_target(target)
+            if not total_water:
+                target = batch.setdefault("clarifications", {}).setdefault(
+                    "mash_ph_target", default_mash_ph_target()
+                )
+                _validate_mash_ph_target(target)
             batch["recipe_scale"] = scale
             batch["brew"] = started
             return self._update(batch, expected_revision)
@@ -870,7 +908,9 @@ class BatchPlanning:
     def scaling_outdated(self, batch: Batch, original: Recipe) -> bool:
         """Tell the planner when reimport requires reconfirming the saved scale."""
         scale = batch.get("recipe_scale", 1)
-        if scale == 1:
+        if scale == 1 and (
+            not uses_total_water(original) or "recipe_scale" not in batch
+        ):
             return False
         try:
             mash, sparge, _ = _volumes(batch.get("water_plan", {}))
@@ -919,6 +959,8 @@ class BatchPlanning:
         plan: WaterPlan,
         volumes: tuple[float, float, float],
     ) -> WaterPlanStatus:
+        if uses_total_water(recipe) and not any(volumes):
+            return WaterPlanStatus.MANUAL
         if "salt_additions" not in plan:
             return (
                 WaterPlanStatus.REQUIRED

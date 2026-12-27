@@ -609,20 +609,22 @@ window.fixture = {
   },
 };
 const waterPlanning = params.get("waterPlanning");
+const nonGrainWater = waterPlanning === "mead";
 const technologyInline = params.has("technologyInline");
 let recipeWater = { revision: 1, targets: { calcium: 55 } };
 let waterTargets = waterPlanning === "target" ? { sulfate: 50 } : {};
 const salt = "calcium_chloride_dihydrate";
 const liters = {
-  mash_water_volume: 23,
-  sparge_water_volume: 15,
+  mash_water_volume: nonGrainWater ? 12 : 23,
+  sparge_water_volume: nonGrainWater ? 8 : 15,
   sparge_water_reserve_volume: 2,
 };
 const kettleResidualFixture = params.has("kettleResidual");
 const kettleScaleOutdated = params.has("kettleScaleOutdated");
 let kettleResidual = kettleScaleOutdated ? 3 : null;
 let waterRevision = 5;
-let waterSalts = { [salt]: { mash: { value: 1.15, unit: "g" } } };
+let waterSalts = nonGrainWater ? undefined : { [salt]: { mash: { value: 1.15, unit: "g" } } };
+let meadScale = 1;
 const waterReplies = [];
 const quotedSalts = new Map();
 const scalingReplies = [];
@@ -635,6 +637,7 @@ function waterBatch() {
       id: "batch-1",
       brew: { recipe_id: recipe.id, planned_at: date },
       ...(kettleScaleOutdated && { recipe_scale: 0.5 }),
+      ...(nonGrainWater && { recipe_scale: meadScale }),
       ...(technologyInline && {
         clarifications: {
           chiller_type: "immersion",
@@ -675,14 +678,15 @@ function waterBatch() {
     recipe_revision: 1,
     effective_recipe: kettleScaleOutdated ? undefined : recipe,
     water_targets: waterTargets,
-    original_water_volumes: { mash: 23, sparge: 15 },
+    ...(nonGrainWater && { water_scaling_mode: "total" }),
+    original_water_volumes: nonGrainWater ? { mash: 20, sparge: 0 } : { mash: 23, sparge: 15 },
     water_plan_status: waterSalts ? "accepted" : "manual",
     edit_form: {
       data: {
         ...liters,
         ...(kettleResidualFixture &&
           kettleResidual !== null && { expected_kettle_residual_volume: kettleResidual }),
-        scale_recipe: kettleScaleOutdated,
+        scale_recipe: kettleScaleOutdated || nonGrainWater,
         ...(params.has("spacingPh") && { mash_ph_lower: 5.2, mash_ph_upper: 5.6 }),
         ...(technologyInline && {
           mash_ph_lower: 5.25,
@@ -694,9 +698,13 @@ function waterBatch() {
         }),
       },
       schema: [
-        ...Object.keys(liters).map((field) => ({
+        ...Object.keys(liters).map((field, index) => ({
           name: field,
-          label_key: `batch.fields.${field}`,
+          label_key: `batch.fields.${
+            nonGrainWater
+              ? ["main_water_volume", "dilution_water_volume", "reserve_water_volume"][index]
+              : field
+          }`,
           required: true,
           selector: { number: { mode: "box", step: "any" } },
         })),
@@ -881,6 +889,20 @@ const callWS = async (msg) => {
         water_targets: {},
       };
     case "brewery/batches/preview_scaling":
+      if (nonGrainWater) {
+        const { mash, sparge } = msg;
+        const scale = (mash + sparge) / 20;
+        return {
+          recipe_revision: 1,
+          recipe_scale: scale,
+          volumes: { mash, sparge },
+          original: recipe,
+          effective: {
+            ...recipe,
+            beerjson: { ...recipe.beerjson, batch_size: { value: 20 * scale, unit: "l" } },
+          },
+        };
+      }
       return new Promise((resolve) => {
         scalingReplies.push(() => {
           const scale = msg.volume / 23;
@@ -930,6 +952,7 @@ const callWS = async (msg) => {
       if (Object.hasOwn(msg, "expected_kettle_residual_volume"))
         kettleResidual = msg.expected_kettle_residual_volume;
       for (const field of Object.keys(liters)) liters[field] = msg[field];
+      if (nonGrainWater) meadScale = msg.recipe_scale;
       waterRevision++;
       return waterBatch();
     case "brewery/batches/preview_hop_calculation":

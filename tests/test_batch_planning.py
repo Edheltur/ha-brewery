@@ -13,6 +13,7 @@ from custom_components.brewery.documents.batch_planning import (
     BatchStartedError,
     DirectWaterCalculation,
     InverseWaterCalculation,
+    LiquidBaseRequiredError,
     WaterPlanAcceptance,
     WaterPlanOutdatedError,
     WaterPlanRequiredError,
@@ -38,6 +39,7 @@ from custom_components.brewery.domain.calculations.brew_context import (
 from custom_components.brewery.domain.calculations.kettle_volume import (
     planned_post_boil_l,
 )
+from custom_components.brewery.domain.calculations.preparation import preparation_tasks
 from custom_components.brewery.domain.calculations.recipe_scaling import (
     RecipeScalingError,
     scale_recipe,
@@ -80,6 +82,312 @@ class BatchPlanningTest(unittest.TestCase):
         self.store = self.enterContext(open_document_store(self.path))
         self.catalog = RecipeCatalog(self.store, self.loader)
         self.planning = BatchPlanning(self.store, self.loader)
+
+    def _mead_source(self):
+        source = json.loads(self._beerjson())
+        beer = source["beerjson"]["recipes"][0]
+        beer["type"] = "mead"
+        beer.pop("boil", None)
+        ingredients = beer["ingredients"]
+        ingredients["fermentable_additions"] = [
+            {
+                "name": "Honey",
+                "type": "honey",
+                "amount": {"unit": "kg", "value": 5},
+                "color": {"unit": "EBC", "value": 6},
+                "yield": {"potential": {"unit": "sg", "value": 1.035}},
+            },
+        ]
+        water = {
+            "name": "Water",
+            **{
+                ion: {"unit": "ppm", "value": 0}
+                for ion in (
+                    "calcium",
+                    "magnesium",
+                    "sodium",
+                    "chloride",
+                    "sulfate",
+                    "bicarbonate",
+                )
+            },
+        }
+        ingredients["water_additions"] = [
+            water | {"amount": {"unit": "l", "value": 12}},
+            water | {"amount": {"unit": "ml", "value": 8000}},
+        ]
+        return source, ingredients
+
+    def test_non_grain_total_water_scaling_and_reimport(self) -> None:
+        source, ingredients = self._mead_source()
+        recipe = self.catalog.import_new(json.dumps(source), 0)
+        recipe_id = recipe.payload["id"]
+        self.assertEqual(self.planning.defaults(recipe_id), (20, 0, 2))
+
+        def preview(mash, sparge, *, restore=False):
+            return self.planning.preview_scaling(
+                recipe_id,
+                None,
+                None,
+                enabled=True,
+                restore=restore,
+                expected_recipe_revision=recipe.revision,
+                water=(mash, sparge),
+            )
+
+        for mash, sparge, scale in ((12, 8, 1), (16, 4, 1), (18, 12, 1.5)):
+            with self.subTest(mash=mash, sparge=sparge):
+                quote = preview(mash, sparge)
+                self.assertEqual((quote.volumes, quote.scale), ((mash, sparge), scale))
+                batch = self.planning.create(
+                    recipe_id,
+                    _PLANNED_AT,
+                    expected_recipe_revision=recipe.revision,
+                    recipe_scale=scale,
+                    mash_water_volume=mash,
+                    sparge_water_volume=sparge,
+                    sparge_water_reserve_volume=3,
+                )
+                effective = self.planning.recipe(batch.payload)
+                [honey] = effective["beerjson"]["ingredients"]["fermentable_additions"]
+                self.assertEqual(honey["amount"]["value"], 5 * scale)
+                [task] = preparation_tasks(batch.payload, recipe.payload)
+                self.assertEqual(task.water_l, mash + sparge + 3)
+        update = {
+            "expected_recipe_revision": recipe.revision,
+            "expected_revision": batch.revision,
+            "recipe_scale": 1,
+            "mash_water_volume": 20,
+            "sparge_water_volume": 0,
+            "sparge_water_reserve_volume": 3,
+        }
+        restored = self.planning.update_water_volumes(batch.payload["id"], **update)
+        self.assertEqual(restored.revision, batch.revision + 1)
+        self.assertEqual(
+            preparation_tasks(restored.payload, recipe.payload)[0].water_l, 23
+        )
+        with self.assertRaises(RevisionConflictError):
+            self.planning.update_water_volumes(batch.payload["id"], **update)
+        self.assertEqual(self.planning.read(batch.payload["id"]), restored)
+        batch = restored
+        self.assertEqual(preview(None, None, restore=True).volumes, (20, 0))
+        with self.assertRaises(RecipeScalingError):
+            preview(0, 0)
+
+        for amount, expected in ((None, None), ({"unit": "l", "value": 0}, 0)):
+            water = ingredients["water_additions"][0]
+            water.pop("amount", None)
+            if amount is not None:
+                water["amount"] = amount
+            ingredients["water_additions"] = [water]
+            recipe = self.catalog.reimport(
+                recipe_id, json.dumps(source), 0, expected_revision=recipe.revision
+            )
+            self.assertEqual(self.planning.defaults(recipe_id), (expected, 0, 2))
+            with self.assertRaises(RecipeScalingError):
+                preview(16, 0)
+            self.assertTrue(
+                self.planning.scaling_outdated(batch.payload, recipe.payload)
+            )
+            self.planning.create(recipe_id, _PLANNED_AT, **_VOLUMES)
+
+    def test_extract_plans_from_water_additions(self) -> None:
+        source, ingredients = self._mead_source()
+        source["beerjson"]["recipes"][0]["type"] = "extract"
+        ingredients["fermentable_additions"][0].update(
+            name="Liquid malt extract", type="extract"
+        )
+        recipe = self.catalog.import_new(json.dumps(source), 0)
+        recipe_id = recipe.payload["id"]
+        batch = self.planning.create(
+            recipe_id,
+            _PLANNED_AT,
+            expected_recipe_revision=recipe.revision,
+            recipe_scale=1.5,
+            mash_water_volume=18,
+            sparge_water_volume=12,
+            sparge_water_reserve_volume=2,
+        )
+        self.assertEqual(self.planning.defaults(recipe_id), (20, 0, 2))
+        [extract] = self.planning.recipe(batch.payload)["beerjson"]["ingredients"][
+            "fermentable_additions"
+        ]
+        self.assertEqual(extract["amount"]["value"], 7.5)
+        self.assertEqual(
+            preparation_tasks(batch.payload, recipe.payload)[0].water_l, 32
+        )
+
+    def test_non_grain_zero_water_requires_juice_and_only_mineralizes_reserve(
+        self,
+    ) -> None:
+        source, ingredients = self._mead_source()
+        del ingredients["water_additions"]
+        ingredients["fermentable_additions"].append(
+            {
+                "name": "Apple juice",
+                "type": "juice",
+                "color": {"unit": "EBC", "value": 6},
+                "yield": {"potential": {"unit": "sg", "value": 1.045}},
+                "amount": {"unit": "l", "value": 20},
+            }
+        )
+        process = {
+            "initial_stage": "preparation",
+            "stages": [
+                {
+                    "name": "preparation",
+                    "commands": [{"name": "finish_test", "to": "completed"}],
+                },
+                {"name": "completed"},
+            ],
+        }
+        path = self.path.with_name("test-mix.json")
+        path.write_text(json.dumps(process), encoding="utf-8")
+        with patch.dict(
+            "custom_components.brewery.documents.process_registry._CONFIGURATIONS",
+            {"mix": path},
+        ):
+            for juice, confirmed, reserve in (
+                (True, True, 0),
+                (True, True, 2),
+                (True, False, 0),
+                (False, False, 0),
+            ):
+                with self.subTest(juice=juice, confirmed=confirmed, reserve=reserve):
+                    ingredients["fermentable_additions"][-1]["name"] = (
+                        "Grape juice" if reserve else "Apple juice"
+                    )
+                    ingredients["fermentable_additions"][-1]["amount"]["value"] = (
+                        20 if juice else 0
+                    )
+                    recipe = self.catalog.import_new(json.dumps(source), 0)
+                    recipe_id = recipe.payload["id"]
+                    recipe = self.catalog.set_water_targets(
+                        recipe_id, {"calcium": 40}, expected_revision=recipe.revision
+                    )
+                    batch = self.planning.create(
+                        recipe_id,
+                        _PLANNED_AT,
+                        mash_water_volume=0,
+                        sparge_water_volume=0,
+                        sparge_water_reserve_volume=reserve,
+                    )
+                    batch_id = batch.payload["id"]
+                    batch = self.planning.confirm_process(
+                        batch_id,
+                        expected_revision=batch.revision,
+                        expected_recipe_revision=recipe.revision,
+                        mode="mix",
+                        liquid_base_confirmed=confirmed,
+                    )
+
+                    def start(
+                        revision, batch_id=batch_id, recipe_revision=recipe.revision
+                    ):
+                        return self.planning.start(
+                            batch_id,
+                            expected_revision=revision,
+                            expected_recipe_revision=recipe_revision,
+                        )
+
+                    if not juice:
+                        with self.assertRaises(LiquidBaseRequiredError):
+                            self.planning.confirm_process(
+                                batch_id,
+                                expected_revision=batch.revision,
+                                expected_recipe_revision=recipe.revision,
+                                mode="mix",
+                                liquid_base_confirmed=True,
+                            )
+                    if not confirmed:
+                        with self.assertRaises(LiquidBaseRequiredError):
+                            start(batch.revision)
+                        self.assertEqual(self.planning.read(batch_id), batch)
+                        continue
+                    if reserve:
+                        with self.assertRaises(WaterPlanRequiredError):
+                            start(batch.revision)
+                        calculation = InverseWaterCalculation(())
+                        quote = self.planning.preview_water_plan(
+                            batch_id,
+                            calculation,
+                            expected_revision=batch.revision,
+                        )
+                        self.assertIsNone(quote.mineralization.mash)
+                        self.assertEqual(
+                            quote.mineralization.sparge.deviations_mg_l["calcium"], -40
+                        )
+                        batch = self.planning.accept_water_plan(
+                            batch_id,
+                            calculation,
+                            confirmation=quote.confirmation,
+                            expected_revision=batch.revision,
+                        )
+                    else:
+                        self.assertEqual(
+                            self.planning.water_plan_status(batch.payload),
+                            WaterPlanStatus.MANUAL,
+                        )
+                    started = start(batch.revision).payload
+                    if reserve:
+                        self.assertEqual(
+                            started["water_plan"]["calculated_profiles_mg_l"]["sparge"][
+                                "calcium"
+                            ],
+                            0,
+                        )
+                    self.assertEqual(started["recipe_scale"], 1)
+                    self.assertEqual(
+                        "salt_additions" in started["water_plan"], bool(reserve)
+                    )
+
+    def test_liquid_confirmation_requires_current_recipe_identity(self) -> None:
+        source, ingredients = self._mead_source()
+        juice = dict(ingredients["fermentable_additions"][0])
+        juice.update(
+            name="Apple juice", type="juice", amount={"value": 20, "unit": "l"}
+        )
+        ingredients["fermentable_additions"].append(juice)
+        raw = json.dumps(source)
+        first = self.catalog.import_new(raw, 0)
+        second = self.catalog.import_new(raw, 0)
+        first_id = first.payload["id"]
+        batch = self.planning.create(
+            first_id,
+            _PLANNED_AT,
+            mash_water_volume=0,
+            sparge_water_volume=0,
+            sparge_water_reserve_volume=0,
+        )
+        batch_id = batch.payload["id"]
+        confirmed = self.planning.confirm_process(
+            batch_id,
+            expected_revision=batch.revision,
+            expected_recipe_revision=first.revision,
+            mode="mix",
+            liquid_base_confirmed=True,
+        )
+        revised = self.catalog.reimport(
+            first_id, raw, 0, expected_revision=first.revision
+        )
+        with self.assertRaisesRegex(ProcessSelectionError, "confirmation_required"):
+            self.planning.start(
+                batch_id,
+                expected_revision=confirmed.revision,
+                expected_recipe_revision=revised.revision,
+            )
+        relinked = self.planning.change_recipe(
+            batch_id,
+            second.payload["id"],
+            expected_revision=confirmed.revision,
+        )
+        self.assertNotIn("process", relinked.payload["clarifications"])
+        with self.assertRaisesRegex(ProcessSelectionError, "confirmation_required"):
+            self.planning.start(
+                batch_id,
+                expected_revision=relinked.revision,
+                expected_recipe_revision=second.revision,
+            )
 
     def test_draft_freshness_is_local_to_volumes_and_shared_for_recipe_targets(
         self,

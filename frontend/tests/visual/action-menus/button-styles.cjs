@@ -260,6 +260,7 @@ async function recipeAndWater(page, origin, profile) {
   const params = new URLSearchParams({
     buttonStyles: "",
     numericEditors: "",
+    spacingProfiles: "",
     lang,
     size: String(size),
   });

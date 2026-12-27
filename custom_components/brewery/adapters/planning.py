@@ -33,6 +33,7 @@ from ..domain.calculations.recipe_style import resolve_bjcp_style
 from ..domain.calculations.water_volumes import (
     WaterVolumeDefaults,
     liters,
+    uses_total_water,
     water_volume_defaults,
 )
 from ..domain.efsm.addition_timing import boil_addition_remaining, is_cooling_addition
@@ -93,6 +94,7 @@ def _form(
     *,
     scaling_available: bool,
     scaling_enabled: bool = False,
+    total_water: bool = False,
     clarifications: Clarifications | None = None,
 ) -> FormDefinition:
     fields: list[FormSchemaField] = [
@@ -115,11 +117,18 @@ def _form(
             }
         )
         form["data"]["scale_recipe"] = scaling_enabled
-    for name, value in zip(WaterVolumeDefaults._fields, volumes, strict=True):
+    labels = (
+        ("main_water_volume", "dilution_water_volume", "reserve_water_volume")
+        if total_water
+        else WaterVolumeDefaults._fields
+    )
+    for name, label, value in zip(
+        WaterVolumeDefaults._fields, labels, volumes, strict=True
+    ):
         fields.append(
             {
                 "name": name,
-                "label_key": f"batch.fields.{name}",
+                "label_key": f"batch.fields.{label}",
                 "required": True,
                 "selector": {
                     "number": {
@@ -262,6 +271,8 @@ def _project_process_and_diagnostics(
         result["batch"].get("clarifications", {}).get("process"),
     )
     result["process_selection"] = selected.selection
+    if uses_total_water(original):
+        result["water_scaling_mode"] = "total"
     if selected.selection["status"] == "ready":
         result["start_form"] = {
             "schema": [
@@ -403,7 +414,12 @@ def _get(
             ),
             planned_at.isoformat(timespec="seconds")[:19],
             scaling_available=_scalable(original_mash, original_sparge),
-            scaling_enabled=batch.get("recipe_scale", 1) != 1,
+            scaling_enabled=(
+                "recipe_scale" in batch
+                if uses_total_water(recipe.payload)
+                else batch.get("recipe_scale", 1) != 1
+            ),
+            total_water=uses_total_water(recipe.payload),
             clarifications=batch.get("clarifications"),
         )
         _add_kettle_residual_field(result["edit_form"], batch)
@@ -608,6 +624,10 @@ def _preview_scaling(
         msg["recipe_id"],
         anchor if anchor in {"mash", "sparge"} else None,
         _number(msg["volume"]) if "volume" in msg else None,
+        water=(
+            _number(msg["mash"]) if "mash" in msg else None,
+            _number(msg["sparge"]) if "sparge" in msg else None,
+        ),
         enabled=msg["enabled"],
         restore=anchor == "restore",
         batch_id=msg.get("batch_id"),
@@ -664,7 +684,11 @@ def _create_form(
         raise RecipeNotFoundError(recipe_id)
     defaults = water_volume_defaults(recipe.payload)
     return {
-        "form": _form(defaults, scaling_available=_scalable(*defaults[:2])),
+        "form": _form(
+            defaults,
+            scaling_available=_scalable(*defaults[:2]),
+            total_water=uses_total_water(recipe.payload),
+        ),
         "recipe_name": recipe.payload["beerjson"]["name"],
         "recipe_heading": recipe_heading(recipe_id, recipe.revision, recipe.payload),
         "batch_size": recipe.payload["beerjson"]["batch_size"],

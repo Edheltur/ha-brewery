@@ -18,6 +18,7 @@ import { targetsMgL, type Targets } from "../../../water/water-profile-selection
 import type { PlanningDraft } from "../../session/planning-draft";
 import type { useBatchSession } from "../../session/use-batch-session";
 import { useMineralizationPreview } from "./use-mineralization-preview";
+import { processPresentation } from "../process-presentation";
 import { useScalingPreview } from "./use-scaling-preview";
 import { volumes, waterVolumes } from "./water-volumes";
 
@@ -85,11 +86,28 @@ export function useWaterVolumeEditor({
       ? state
       : undefined;
   });
-  const waterVolumeLabels = [
-    "ui.planning.water_mash_label",
-    "ui.planning.water_sparge_label",
-    "ui.planning.water_reserve_label",
-  ] as const;
+  const usesTotalWater = computed(() => !processPresentation(batch.value).grain);
+  const vesselLabels = computed(() =>
+    usesTotalWater.value
+      ? {
+          mash: i18n.value.t("batch.fields.main_water_vessel") ?? "",
+          sparge: i18n.value.t("batch.fields.dilution_water_vessel") ?? "",
+        }
+      : undefined,
+  );
+  const waterVolumeLabels = computed(() =>
+    usesTotalWater.value
+      ? ([
+          "batch.fields.main_water_volume",
+          "batch.fields.dilution_water_volume",
+          "batch.fields.reserve_water_volume",
+        ] as const)
+      : ([
+          "ui.planning.water_mash_label",
+          "ui.planning.water_sparge_label",
+          "ui.planning.water_reserve_label",
+        ] as const),
+  );
   const form = computed<FormDefinition | undefined>(() => {
     const base = batch.value?.edit_form;
     if (!base || entry.value !== "volumes") return undefined;
@@ -108,6 +126,10 @@ export function useWaterVolumeEditor({
   const scaleUnavailableReason = computed(() => {
     if (!unavailableScale.value || reloadRequired.value || refreshing.value) return undefined;
     const basis = batch.value?.original_water_volumes;
+    if (usesTotalWater.value) {
+      if (basis?.mash === null) return "ui.planning.scale_basis_unknown";
+      if (basis?.mash === 0) return "ui.planning.scale_total_zero";
+    }
     if (basis?.mash === null && basis.sparge === null) return "ui.planning.scale_basis_unknown";
     if (basis?.mash === null) return "ui.planning.scale_mash_unknown";
     if (basis?.sparge === null) return "ui.planning.scale_sparge_unknown";
@@ -137,6 +159,7 @@ export function useWaterVolumeEditor({
   );
   const planningVolumes = computed(() => entry.value === "volumes");
   const scaledDraft = shallowRef<FormValues>({});
+  const mineralizationApplicable = computed(() => !usesTotalWater.value || draftTotal.value !== 0);
   const waterTouched = ref(false);
   const waterDirty = computed(() => {
     const view = formView.value;
@@ -239,6 +262,7 @@ export function useWaterVolumeEditor({
     onlineContext,
     hasTargets,
     hasPotassiumTarget,
+    applicable: mineralizationApplicable,
     scaledDraft,
     planningVolumes,
     blocked: () => blocked(),
@@ -256,6 +280,7 @@ export function useWaterVolumeEditor({
 
   const incompatibleVolumes = computed(
     () =>
+      !usesTotalWater.value &&
       scaledDraft.value.scale_recipe === true &&
       (["mash_water_volume", "sparge_water_volume"] as const).some((field) => {
         const volume = scaledDraft.value[field];
@@ -264,7 +289,7 @@ export function useWaterVolumeEditor({
   );
 
   function positiveOriginal(field: WaterField) {
-    const volume = originalVolumes.value[field];
+    const volume = originalVolumes.value[usesTotalWater.value ? "mash_water_volume" : field];
     return typeof volume === "number" && volume > 0;
   }
 
@@ -513,6 +538,9 @@ export function useWaterVolumeEditor({
     targets,
     hasTargets,
     waterVolumeLabels,
+    mineralizationApplicable,
+    usesTotalWater,
+    vesselLabels,
     form,
     unavailableScale,
     scaleReasonId,

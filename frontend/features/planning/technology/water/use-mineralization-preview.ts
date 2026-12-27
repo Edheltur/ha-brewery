@@ -24,6 +24,7 @@ export function useMineralizationPreview({
   onlineContext,
   hasTargets,
   hasPotassiumTarget,
+  applicable,
   scaledDraft,
   planningVolumes,
   blocked,
@@ -40,6 +41,7 @@ export function useMineralizationPreview({
   onlineContext: Readonly<Ref<boolean>>;
   hasTargets: Readonly<Ref<boolean>>;
   hasPotassiumTarget: Readonly<Ref<boolean>>;
+  applicable: Readonly<Ref<boolean>>;
   scaledDraft: Readonly<Ref<FormValues>>;
   planningVolumes: Readonly<Ref<boolean>>;
   blocked: () => boolean;
@@ -98,7 +100,9 @@ export function useMineralizationPreview({
   }
   const calculation = computed(() => {
     const editor = mineralization.value;
-    return hasTargets.value && editor ? { preferred_forms: editor.forms } : undefined;
+    return applicable.value && hasTargets.value && editor
+      ? { preferred_forms: editor.forms }
+      : undefined;
   });
   const mineralizationRequest = computed(() => {
     const water = waterVolumes(scaledDraft.value);

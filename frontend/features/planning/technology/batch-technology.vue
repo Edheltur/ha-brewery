@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useRecipeScreenUi } from "../../../shared/components/recipe-screen-ui";
 import type { Commands } from "../../../websocket/models.jsonschema";
+import { processPresentation } from "./process-presentation";
 import BatchGrainPlan from "./grain/batch-grain-plan.vue";
 import BatchMashPh from "./mash-ph/batch-mash-ph.vue";
 import BatchCoolingPlan from "./cooling/batch-cooling-plan.vue";
@@ -57,6 +58,7 @@ const { hass } = useRecipeScreenUi();
       @discard="emit('discard', 'grain')"
     />
     <BatchMashPh
+      v-if="processPresentation(batch).grain"
       :batch="batch"
       :editor="mashPhEditor"
       :technology-editable="editable"
@@ -69,6 +71,7 @@ const { hass } = useRecipeScreenUi();
       @discard="emit('discard', 'mash_ph')"
     />
     <BatchCoolingPlan
+      v-if="processPresentation(batch).cooling"
       :batch="batch"
       :editor="coolingEditor"
       :technology-editable="editable"

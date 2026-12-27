@@ -45,11 +45,100 @@ const storedWater = (mash = 23) => ({
     temperature: { value: 20, unit: "C" },
   },
 });
+it.each([1, undefined])(
+  "reconciles an unacknowledged non-grain water plan using the saved scale %s",
+  async (storedScale) => {
+    const submitted = Promise.withResolvers<never>();
+    const plan = planningReviewFixture("mead-water", "mead-water", 0, (request) => {
+      plan.state.savedMash = request.mash_water_volume as number;
+      plan.state.savedSparge = request.sparge_water_volume as number;
+      plan.state.savedScale = storedScale;
+      plan.state.batchRevision++;
+      return submitted.promise;
+    });
+    plan.state.nonGrain = true;
+    plan.state.basis = { mash: 20, sparge: 0 };
+    plan.state.savedMash = 12;
+    plan.state.savedSparge = 8;
+    plan.state.savedScale = 1;
+    await plan.open();
+    const mash = 'input[id$="-mash_water_volume"]';
+    const dilution = 'input[id$="-sparge_water_volume"]';
+    await vi.waitFor(() => expect(plan.input(dilution)?.value).toBe("8"));
+    plan.enter(mash, "16");
+    plan.enter(dilution, "4");
+    await vi.waitFor(() =>
+      expect(plan.requests("brewery/batches/preview_scaling").at(-1)).toMatchObject({
+        enabled: true,
+        mash: 16,
+        sparge: 4,
+        reserve: 2,
+      }),
+    );
+    const preview = {
+      recipe_revision: 1,
+      recipe_scale: 1,
+      volumes: { mash: 16, sparge: 4 },
+      original: stout.recipe,
+      effective: stout.recipe,
+    };
+    plan.previews.at(-1)!.resolve(preview);
+    await vi.waitFor(() => expect(plan.confirm().disabled).toBe(false));
+    plan.confirm().click();
+    await vi.waitFor(() => expect(plan.writes()).toHaveLength(1));
+    const previewCount = plan.previews.length;
+    submitted.reject(new Error("Lost ACK"));
+    if (storedScale === 1) {
+      await vi.waitFor(() => expect(plan.input(dilution)).toBeNull());
+    } else {
+      await vi.waitFor(() => expect(plan.previews).toHaveLength(previewCount + 1));
+      plan.previews.at(-1)!.resolve(preview);
+      await vi.waitFor(() => expect(plan.confirm().disabled).toBe(false));
+      expect(plan.input(dilution).value).toBe("4");
+    }
+    expect(plan.writes()).toEqual([
+      expect.objectContaining({
+        expected_recipe_revision: 1,
+        expected_revision: 10,
+        mash_water_volume: 16,
+        sparge_water_volume: 4,
+        sparge_water_reserve_volume: 2,
+        recipe_scale: 1,
+      }),
+    ]);
+  },
+);
+
 const storedMineralization = {
   salt_additions: { gypsum: { mash: { value: 1, unit: "g" } } },
   salt_additions_basis: "a".repeat(64),
   calculated_profiles_mg_l: { mash: { sulfate: 50 } },
 };
+it("uses the same reserve-only salt column in technology and ingredients", async () => {
+  const plan = planningReviewFixture("reserve-salts", "reserve-salts", 0);
+  plan.state.nonGrain = true;
+  plan.state.canStart = true;
+  plan.state.savedMash = 0;
+  plan.state.waterPlan = {
+    ...storedWater(0),
+    sparge_water_volume: { volume: { value: 0, unit: "l" }, temperature: { value: 20, unit: "C" } },
+    salt_additions: { gypsum: { sparge: { value: 0.12, unit: "g" } } },
+  };
+  await plan.open(false);
+  plan.root().querySelector<HTMLElement>("#batch-tab-ingredients")!.click();
+  const labels = (panel: string) =>
+    Array.from(
+      plan.root().querySelectorAll(`#batch-panel-${panel} .salt-doses th[scope="col"] span`),
+    ).map((cell) => cell.textContent?.trim());
+  await vi.waitFor(() => expect(labels("ingredients")).toEqual(["Dilution and reserve vessel"]));
+  plan.root().querySelector<HTMLElement>("#batch-tab-technology")!.click();
+  const details = plan
+    .root()
+    .querySelector<HTMLElement>("#batch-panel-technology ha-expansion-panel");
+  expect(details).toBeTruthy();
+  await vi.waitFor(() => expect(labels("technology")).toEqual(labels("ingredients")));
+});
+
 const residueInput = 'input[id$="-expected_kettle_residual_volume"]';
 
 it.each([

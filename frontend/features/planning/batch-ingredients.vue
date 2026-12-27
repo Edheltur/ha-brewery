@@ -12,6 +12,7 @@ defineProps<{
   batch: Batch;
   savedRecipe?: Batch["effective_recipe"];
   savedDoses: InstanceType<typeof WaterSaltTable>["$props"]["doses"];
+  vesselLabels?: InstanceType<typeof WaterSaltTable>["$props"]["vesselLabels"];
   visible: boolean;
   stale: boolean;
   disabled: boolean;
@@ -37,7 +38,7 @@ const { hass, i18n } = useRecipeScreenUi();
         :number-format="hass.locale?.number_format"
         :i18n="i18n"
       />
-      <WaterSaltTable v-if="savedDoses.length" :doses="savedDoses" />
+      <WaterSaltTable v-if="savedDoses.length" :doses="savedDoses" :vessel-labels="vesselLabels" />
       <RecipeShopping
         :recipe="savedRecipe.beerjson"
         :unknown-hop-aa-indices="batch.unknown_hop_aa_indices"

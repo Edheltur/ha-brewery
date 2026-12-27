@@ -85,6 +85,9 @@
     "unsupported_mash": {
       "message": "The recipe contains an unsupported mash step"
     },
+    "liquid_base_required": {
+      "message": "Confirm a suitable liquid base or enter a positive main water volume"
+    },
     "water_volumes_required": {
       "message": "Enter all three water volumes"
     },

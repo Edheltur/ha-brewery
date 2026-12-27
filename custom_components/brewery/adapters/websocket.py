@@ -31,6 +31,7 @@ from ..documents.batch_planning import (
     BatchStartedError,
     HopPlanDraft,
     HopPlanPassportConflictError,
+    LiquidBaseRequiredError,
     MillingSelectionOutdatedError,
     WaterPlanOutdatedError,
     WaterPlanRequiredError,
@@ -701,6 +702,10 @@ _PLANNING_ERRORS: dict[type[Exception], tuple[str, str]] = {
     UnsupportedMashError: (
         "unsupported_mash",
         "The recipe contains an unsupported mash step",
+    ),
+    LiquidBaseRequiredError: (
+        "liquid_base_required",
+        "Confirm a suitable liquid base or enter a positive main water volume",
     ),
     WaterVolumesRequiredError: (
         "water_volumes_required",

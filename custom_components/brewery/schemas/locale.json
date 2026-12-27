@@ -930,9 +930,14 @@
             "mash_water_volume",
             "sparge_water_volume",
             "sparge_water_reserve_volume",
-            "salt_additions"
+            "salt_additions",
+            "main_water_volume",
+            "dilution_water_volume",
+            "reserve_water_volume",
+            "main_water_vessel",
+            "dilution_water_vessel"
           ],
-          "maxProperties": 13
+          "maxProperties": 18
         },
         "chiller_types": {
           "description": "Типы чиллера из batch.json.",
@@ -1302,6 +1307,7 @@
             "scale_mash_unknown": {"type": "string"},
             "scale_sparge_unknown": {"type": "string"},
             "scale_basis_zero": {"type": "string"},
+            "scale_total_zero": {"type": "string"},
             "scale_unavailable": {"type": "string"},
             "save_water_preparation": {"type": "string"},
             "cancel_water_changes": {"type": "string"},
@@ -1443,6 +1449,7 @@
             "scale_mash_unknown",
             "scale_sparge_unknown",
             "scale_basis_zero",
+            "scale_total_zero",
             "scale_unavailable",
             "save_water_preparation",
             "cancel_water_changes",

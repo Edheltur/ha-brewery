@@ -10,8 +10,14 @@ type Mass = { value: number; unit: keyof typeof gramsPerUnit };
 
 const props = defineProps<{
   doses: readonly { salt: string; vessel: Vessel; mass: Mass }[];
+  vesselLabels?: Record<Vessel, string>;
   volumes?: Partial<Record<Vessel, string | undefined>>;
 }>();
+const shownVessels = computed(() =>
+  props.vesselLabels
+    ? vessels.filter((vessel) => props.doses.some((dose) => dose.vessel === vessel))
+    : vessels,
+);
 const { i18n, formatting } = useRecipeScreenUi();
 const rows = computed(() => {
   const format = createQuantityFormatter(
@@ -38,8 +44,8 @@ const rows = computed(() => {
       <thead role="rowgroup">
         <tr role="row">
           <th scope="col" role="columnheader">{{ i18n.t("ui.planning.salt") }}</th>
-          <th v-for="vessel in vessels" :key="vessel" scope="col" role="columnheader">
-            <span>{{ i18n.t(`ui.planning.${vessel}`) }}</span>
+          <th v-for="vessel in shownVessels" :key="vessel" scope="col" role="columnheader">
+            <span>{{ vesselLabels?.[vessel] ?? i18n.t(`ui.planning.${vessel}`) }}</span>
             <small v-if="volumes?.[vessel]">{{
               volumes[vessel]?.replace(/(\d) (?=\S)/g, "$1 ")
             }}</small>
@@ -51,9 +57,9 @@ const rows = computed(() => {
           <th scope="row" role="rowheader">
             {{ i18n.translateDynamic(`salts.${salt}.title`) ?? salt }}
           </th>
-          <td role="cell" v-for="vessel in vessels" :key="vessel">
+          <td role="cell" v-for="vessel in shownVessels" :key="vessel">
             <span class="vessel-label" aria-hidden="true">{{
-              i18n.t(`ui.planning.${vessel}`)
+              vesselLabels?.[vessel] ?? i18n.t(`ui.planning.${vessel}`)
             }}</span>
             <span>{{ amounts[vessel] ?? "—" }}</span>
           </td>

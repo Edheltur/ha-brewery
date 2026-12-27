@@ -476,6 +476,21 @@ it("counts and sends only the four selected rows in the compact batch shopping e
   ]);
 });
 
+it("shows the effective extract dose in both batch ingredients and shopping", async () => {
+  const mock = mountShopping("0", false, "en", undefined, {
+    fermentable_additions: [
+      { name: "Liquid malt extract", type: "extract", amount: { value: 7.5, unit: "kg" } },
+    ],
+    hop_additions: [],
+    culture_additions: [],
+  });
+  const shopping = await mock.openBatch();
+  const table = mock.root.querySelector("#batch-panel-ingredients .ingredient-table");
+  expect(table?.textContent).toContain("Liquid malt extract");
+  expect(table?.textContent).toMatch(/7\.5\s*kg/);
+  expect(shopping.querySelector<HTMLInputElement>('input[inputmode="decimal"]')?.value).toBe("7.5");
+});
+
 it("rounds calculated purchases after combining units and preserves close AA through retry", async () => {
   const scale = 30 / 23;
   const { openBatch, addItem } = mountShopping("0", false, "ru", undefined, {

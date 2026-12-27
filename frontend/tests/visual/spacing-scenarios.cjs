@@ -447,6 +447,52 @@ module.exports = {
       ),
     },
   },
+  "non-grain-water": {
+    async open(page, url, language, dark) {
+      const card = await openWaterPlanning(page, url, language, dark, { waterPlanning: "mead" });
+      const field = (name) => card.locator(`[data-form-field="${name}"] input`);
+      const main = field("mash_water_volume");
+      const dilution = field("sparge_water_volume");
+      const reserve = field("sparge_water_reserve_volume");
+      await main.fill("16");
+      await dilution.fill("4");
+      await page.waitForFunction(() =>
+        window.calls.some(
+          ({ type, mash, sparge, reserve }) =>
+            type === "brewery/batches/preview_scaling" &&
+            mash === 16 &&
+            sparge === 4 &&
+            reserve === 2,
+        ),
+      );
+      const form = card.locator("#batch-panel-technology form");
+      return {
+        card,
+        async check() {
+          await within(form);
+          assert.equal(await main.inputValue(), "16");
+          assert.equal(await dilution.inputValue(), "4");
+          assert.equal(await reserve.inputValue(), "2");
+          assert.ok(
+            await form
+              .locator('[data-form-field="mash_water_volume"] span[slot="start"]')
+              .filter({ hasText: language === "ru" ? "Основная вода" : "Main water" })
+              .isVisible(),
+          );
+          assert.equal(
+            await page.evaluate(
+              () =>
+                window.calls.filter(({ type }) => type === "brewery/batches/set_water_volumes")
+                  .length,
+            ),
+            0,
+          );
+        },
+      };
+    },
+    behavior: layout,
+    targets: { form: target("#batch-panel-technology form", "width") },
+  },
   "kettle-residual": {
     async open(page, url, language, dark, stale = false) {
       const card = await openWaterPlanning(page, url, language, dark, {
