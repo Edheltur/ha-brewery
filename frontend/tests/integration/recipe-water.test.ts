@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { expect, it, vi } from "vitest";
 import { nextTick } from "vue";
+import meadWaterProfiles from "../../../custom_components/brewery/data/mead_water_profiles.json";
 import type { HomeAssistant } from "../../websocket/home-assistant";
 import { installBreweryCardFixture, type ExpansionPanel } from "../fixtures/brewery-card";
 import { mountCatalog, recipeEntry, stout } from "../fixtures/brewery-card-helpers";
@@ -11,7 +12,7 @@ async function mountWaterProfileEditor(
   write?: (message: unknown, commit: () => void) => Promise<unknown>,
   options: {
     duplicateAuthor?: boolean;
-    mead?: boolean;
+    mead?: true | "M1A" | "M1B" | "M1C";
     extract?: boolean;
     noTarget?: boolean;
     nonAdmin?: boolean;
@@ -25,8 +26,17 @@ async function mountWaterProfileEditor(
     values: { sulfate: 40.5, sodium: 0, ...(options.mead ? { potassium: 23 } : {}) },
     diagnostics: {},
   };
+  const meadStyle = typeof options.mead === "string" ? options.mead : undefined;
   const recipe = {
     ...stout,
+    ...(options.mead && {
+      bjcp_style: meadStyle && {
+        family: "mead",
+        edition: 2026,
+        code: meadStyle,
+        name: { M1A: "Dry Mead", M1B: "Semi-Sweet Mead", M1C: "Sweet Mead" }[meadStyle],
+      },
+    }),
     recipe: {
       ...stout.recipe,
       beerjson: {
@@ -49,19 +59,38 @@ async function mountWaterProfileEditor(
         ? [author, { ...author, values: { sulfate: 42, sodium: 0 } }]
         : [author],
       catalog: [
-        {
-          name: "pale_hoppy",
-          kind: "functional",
-          styles: [],
-          diagnostics: { ratio: 3, chloride_sulfate: 200 },
-          values: { sulfate: 150, chloride: 50, calcium: 80 },
-          matches_style: true,
-        },
+        ...(options.mead
+          ? meadWaterProfiles.profiles.map(({ name, bjcp_styles, ions }) => ({
+              name,
+              kind: "functional",
+              styles: [],
+              diagnostics: {},
+              values: ions.values,
+              ...(meadStyle && bjcp_styles.includes(meadStyle) ? { matches_style: true } : {}),
+            }))
+          : options.extract
+            ? []
+            : [
+                {
+                  name: "pale_hoppy",
+                  kind: "functional",
+                  styles: [],
+                  diagnostics: { ratio: 3, chloride_sulfate: 200 },
+                  values: { sulfate: 150, chloride: 50, calcium: 80 },
+                  matches_style: true,
+                },
+              ]),
         {
           name: "pilsen",
           kind: "historical",
-          styles: [{ edition: 2021, code: "3A", name: "Czech Pale Lager" }],
-          diagnostics: { total: 817, alkalinity: 10.722, chloride_sulfate: 700 },
+          styles:
+            options.mead || options.extract
+              ? []
+              : [{ edition: 2021, code: "3A", name: "Czech Pale Lager" }],
+          diagnostics:
+            options.mead || options.extract
+              ? {}
+              : { total: 817, alkalinity: 10.722, chloride_sulfate: 700 },
           values: {
             calcium: 51,
             magnesium: 5,
@@ -90,10 +119,7 @@ async function mountWaterProfileEditor(
               },
             ]
           : []),
-      ].filter(
-        ({ name, kind }) =>
-          name === "extract_e00" || !(options.mead || options.extract) || kind === "historical",
-      ),
+      ],
     },
   };
   const firstDiagnosis = Promise.withResolvers<Record<string, number>>();
@@ -216,6 +242,7 @@ it("keeps extract water unset until the reverse-osmosis profile is explicitly sa
   expect(editor.querySelector('input[type="radio"]:checked')).toBeNull();
   expect(requests("set_water_targets")).toHaveLength(0);
   await choose(0);
+  expect(requests("set_water_targets")).toHaveLength(0);
   await save();
   await vi.waitFor(() => expect(overview()?.textContent).toContain("Reverse osmosis"));
   expect(requests("set_water_targets")).toEqual([
@@ -828,23 +855,61 @@ it("keeps the reopened water editor diagnosis when the closed editor responds la
   expect(editor.querySelector(".diagnosis ha-expansion-panel ul")?.textContent).toBe(deviations);
 });
 
-it("opens available water choices for imported mead without a target", async () => {
-  const { editor, expand, tab, choose, input } = await mountWaterProfileEditor(undefined, {
-    mead: true,
-    noTarget: true,
-  });
-  await expand(true);
-  expect(editor.querySelector('[role="tab"][aria-selected="true"]')?.textContent?.trim()).toBe(
-    "History",
-  );
-  expect(editor.querySelector(".matrix")).toBeNull();
-  expect(editor.querySelector('ha-tab-group-tab[panel="functional"]')).toBeNull();
-  await choose(0);
-  await tab("Custom");
-  expect(input(0).value).toBe("51");
-  expect(editor.querySelector(".author")?.textContent).toContain("Sparge water");
-  editor.querySelector<HTMLElement>(".author-preview ha-button")!.click();
-  await nextTick();
-  expect(input(4).value).toBe("40.5");
-  expect(input(6).value).toBe("23");
-});
+it.each([true, "M1A", "M1B", "M1C"] as const)(
+  "offers Mead water profiles and saves M00 explicitly (style %s)",
+  async (mead) => {
+    const { editor, overview, expand, tab, choose, input, save, requests } =
+      await mountWaterProfileEditor(undefined, { mead, noTarget: true });
+    expect(overview()?.textContent).toContain("Not set");
+    await expand(true);
+    expect(editor.querySelector('[role="tab"][aria-selected="true"]')?.textContent?.trim()).toBe(
+      "Science",
+    );
+    expect(editor.querySelector(".matrix")).toBeNull();
+    expect(editor.querySelector('input[type="radio"]:checked')).toBeNull();
+    const tiles = [...editor.querySelectorAll(".special label")];
+    const titles = tiles.map((tile) => tile.querySelector("strong")?.textContent);
+    expect(titles).toEqual([
+      "Minimal mineralization",
+      "Light mineralization",
+      "Minimal mineralization with added alkalinity",
+      "Light mineralization with added alkalinity",
+    ]);
+    expect(
+      tiles.flatMap((tile, index) => (tile.querySelector(".star") ? [titles[index]] : [])),
+    ).toEqual(mead === true ? [] : ["Minimal mineralization", "Light mineralization"]);
+
+    await tab("History");
+    expect(editor.querySelector(".cities .star")).toBeNull();
+    await choose(0);
+    await tab("Custom");
+    expect(input(0).value).toBe("51");
+    expect(editor.querySelector(".author")?.textContent).toContain("Sparge water");
+    editor.querySelector<HTMLElement>(".author-preview ha-button")!.click();
+    await nextTick();
+    expect(input(4).value).toBe("40.5");
+    expect(input(6).value).toBe("23");
+
+    await tab("Science");
+    await choose(0);
+    expect(requests("set_water_targets")).toHaveLength(0);
+    await save();
+    await vi.waitFor(() => expect(overview()?.textContent).toContain("Minimal mineralization"));
+    expect(requests("set_water_targets")).toEqual([
+      [
+        expect.objectContaining({
+          expected_revision: 1,
+          values: {
+            calcium: 0,
+            magnesium: 0,
+            sodium: 0,
+            chloride: 0,
+            sulfate: 0,
+            bicarbonate: 0,
+            potassium: 0,
+          },
+        }),
+      ],
+    ]);
+  },
+);
