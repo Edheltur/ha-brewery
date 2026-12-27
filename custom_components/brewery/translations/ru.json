@@ -108,6 +108,84 @@
     },
     "invalid_planning_field": {
       "message": "Некорректное поле плана: {path}"
+    },
+    "invalid_spunding_pressure": {
+      "message": "Введите от 0 до 10 бар избыточного давления с шагом 0,01."
+    }
+  },
+  "config_subentries": {
+    "spunding": {
+      "entry_type": "Шпунт-аппарат",
+      "initiate_flow": {
+        "user": "Добавить шпунт-аппарат"
+      },
+      "step": {
+        "user": {
+          "title": "Добавить шпунт-аппарат",
+          "description": "Заявленный максимум используется для предупреждения. Он не определяет допустимое давление контура.",
+          "data": {
+            "name": "Название",
+            "max_pressure": "Заявленный максимум (бар изб.)",
+            "initial_setpoint": "Начальный порог срабатывания (бар изб.)",
+            "initial_reading": "Начальное показание манометра (бар изб.)"
+          }
+        },
+        "reconfigure": {
+          "title": "Настроить шпунт-аппарат",
+          "description": "Заявленный максимум используется для предупреждения. Он не определяет допустимое давление контура.",
+          "data": {
+            "name": "Название",
+            "max_pressure": "Заявленный максимум (бар изб.)"
+          }
+        }
+      },
+      "error": {
+        "name_required": "Укажите название.",
+        "invalid_pressure": "Введите от 0 до 10 бар избыточного давления с шагом 0,01."
+      }
+    }
+  },
+  "entity": {
+    "number": {
+      "spunding_setpoint": {
+        "name": "Порог срабатывания",
+        "state_attributes": {
+          "declared_maximum_bar": {
+            "name": "Заявленный максимум (бар изб.)"
+          },
+          "above_declared_maximum": {
+            "name": "Выше заявленного максимума"
+          }
+        }
+      }
+    },
+    "sensor": {
+      "spunding_reading": {
+        "name": "Показание манометра",
+        "state_attributes": {
+          "declared_maximum_bar": {
+            "name": "Заявленный максимум (бар изб.)"
+          },
+          "above_declared_maximum": {
+            "name": "Выше заявленного максимума"
+          },
+          "measured_at": {
+            "name": "Время замера"
+          }
+        }
+      }
+    }
+  },
+  "services": {
+    "record_spunding_pressure": {
+      "name": "Записать показание манометра шпунта",
+      "description": "Сохраняет показание и текущее серверное время.",
+      "fields": {
+        "pressure": {
+          "name": "Давление",
+          "description": "Избыточное давление в барах."
+        }
+      }
     }
   }
 }

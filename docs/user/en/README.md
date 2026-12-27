@@ -21,7 +21,7 @@ This guide describes the branch or tag you are viewing. Match the version instal
 5. [Brew day](brew-day.md) — stages, additions and transfers.
 6. [Measurements and instruments](measurements.md) — checkpoint samples, corrections and OG.
 7. [Log, report and export](reports.md) — corrections, history and batch deletion.
-8. [Integrations](integrations.md) — HA lists and Fermentation links.
+8. [Integrations](integrations.md) — HA lists, Fermentation links and spunding valves.
 9. [Troubleshooting](troubleshooting.md) — what to check and how to report a problem.
 
 <a name="examples"></a>

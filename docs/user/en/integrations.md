@@ -32,3 +32,16 @@ If the form is open, select **Continue setup**. If the outcome is unknown or the
 The report reads HA entity states as Fermentation and its sources update them. You can open the device if authorized. An unavailable reading or device leaves the value missing. **No data** does not mean zero or remove the link.
 
 [Gas Management](https://github.com/Edheltur/ha-gas-management) tracks CO₂ independently. It does not exchange data with Brewery.
+
+<a name="spunding"></a>
+
+## Track spunding valves
+
+**After v1.2.0.** Open **Settings → Devices & services → Brewery** as an administrator and choose **Add spunding valve**. Each valve has its own device and two entities. Enter a name and optionally a declared maximum, an initial setpoint and an initial gauge reading. Use the valve’s entry in Brewery to reconfigure or delete it.
+
+- Edit **Spunding setpoint** in HA or use `number.set_value` to record the setting you made on the physical valve.
+- To enter a reading, open **Developer tools → Actions**, choose **Record spunding gauge reading** (`brewery.record_spunding_pressure`), and target the valve’s **Manual gauge reading** sensor. The sensor shows the latest entry and its server timestamp. An initial reading receives the time when you add the valve.
+
+HA entity control permissions apply. Enter gauge pressure in bar from 0 to 10 in increments of 0.01. Zero is a valid entry. Leave unknown initial values blank. If the pressure exceeds the declared maximum, the entity attributes show a warning and HA accepts the entry. Establish the system’s allowable pressure separately.
+
+HA restores both values independently of Recorder. Recorder can show their history when enabled for these entities. The values are manual records. Brewery does not operate the valve or associate these readings with a batch in this feature.
