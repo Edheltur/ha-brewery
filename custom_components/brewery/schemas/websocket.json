@@ -1244,6 +1244,39 @@
           "required": ["request", "result"],
           "additionalProperties": false
         },
+        "brewery/carbonation/priming_preview": {
+          "title": "PrimingPreviewCommand",
+          "type": "object",
+          "properties": {
+            "request": {
+              "title": "PrimingPreviewRequest",
+              "type": "object",
+              "properties": {
+                "priming": {
+                  "$ref": "batch.json#/properties/carbonations/items/properties/priming"
+                },
+                "volume_l": {
+                  "type": "number"
+                },
+                "target_vols": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "priming"
+              ],
+              "additionalProperties": false
+            },
+            "result": {
+              "$ref": "batch.json#/properties/carbonations/items/properties/priming/properties/calculation"
+            }
+          },
+          "required": [
+            "request",
+            "result"
+          ],
+          "additionalProperties": false
+        },
         "brewery/carbonation/calculate": {
           "type": "object",
           "properties": {
@@ -2506,6 +2539,7 @@
         "brewery/carbonation/get",
         "brewery/carbonation/save",
         "brewery/carbonation/calculate",
+        "brewery/carbonation/priming_preview",
         "brewery/carbonation/pressure",
         "brewery/brews/get",
         "brewery/brews/report",

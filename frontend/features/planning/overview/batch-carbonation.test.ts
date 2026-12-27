@@ -44,6 +44,7 @@ function mount(records: Row[] = [row]) {
     const sessions = rows.get(request.batch_id) ?? [];
     const read = () => ({
       revision,
+      transferred_volume_l: 30,
       devices: sessions.some((item) => item.spunding_assignments?.length)
         ? [{ id: "valve", name: "Valve" }]
         : [],
@@ -54,7 +55,11 @@ function mount(records: Row[] = [row]) {
       },
     });
     if (request.type === "brewery/carbonation/get") return read();
-    if (request.type === "brewery/carbonation/calculate") return {};
+    if (
+      request.type === "brewery/carbonation/calculate" ||
+      request.type === "brewery/carbonation/priming_preview"
+    )
+      return {};
     if (
       request.type !== "brewery/carbonation/save" &&
       request.type !== "brewery/carbonation/pressure"
@@ -73,8 +78,11 @@ function mount(records: Row[] = [row]) {
           at: started,
         },
       ];
-    } else if (position === -1 && request.session) sessions.push(structuredClone(request.session));
-    else if (request.session) sessions[position] = structuredClone(request.session);
+    } else if (position === -1 && request.session) {
+      const session = structuredClone(request.session);
+      if (session.priming) session.priming.calculation = { model: "priming-v1", mass_g: 103.49 };
+      sessions.push(session);
+    } else if (request.session) sessions[position] = structuredClone(request.session);
     else sessions.splice(position, 1);
     revision++;
     if (lose) {
@@ -390,4 +398,41 @@ it("blocks invalid interval drafts in HA time and preserves an unchanged overlap
   expect(new Date(candidate!.spunding_assignments![0]!.ended_at!).toISOString()).toBe(
     "2026-03-29T22:00:00.000Z",
   );
+});
+
+it("recovers a priming snapshot after lost acknowledgment and corrects mass after completion", async () => {
+  const ui = mount([]);
+  await ui.click(/^Start a session$/);
+  const select = await vi.waitFor(() => {
+    const element = ui.root.querySelector("option[value=priming]")?.parentElement;
+    expect(element).toBeInstanceOf(HTMLSelectElement);
+    return element as HTMLSelectElement;
+  });
+  select.value = "priming";
+  select.dispatchEvent(new Event("change", { bubbles: true }));
+  await nextTick();
+  expect(ui.root.textContent).toContain("30 L from the transfer");
+  expect(ui.field(/^Volume/).value).toBe("");
+  ui.input(/^Volume/, "15");
+  ui.input(/^Target/, "2.4");
+  ui.loseNext();
+  await ui.click(/^Save$/);
+  await ui.click(/^Read saved session$/);
+  await vi.waitFor(() => expect(ui.root.querySelector("form")).toBeNull());
+  expect(ui.writes()).toHaveLength(1);
+  const session = ui.rows.get("A")![0]!;
+  expect(session).toMatchObject({ method: "priming", volume_l: 15, target_vols: 2.4 });
+  expect(ui.root.textContent).toContain("103 g");
+  await ui.click(/^Record added mass$/);
+  ui.input(/^Added$/, "60");
+  await ui.click(/^Save$/);
+  await ui.click(/^Finish session$/);
+  await ui.click(/^Save$/);
+  await ui.click(/^Correct added mass$/);
+  ui.input(/^Added$/, "61");
+  await ui.click(/^Save$/);
+  await vi.waitFor(() => expect(ui.root.textContent).toContain("61 g"));
+  expect(ui.writes()).toHaveLength(4);
+  expect(ui.rows.get("A")![0]?.facts).toBeUndefined();
+  expect(ui.rows.get("A")![0]?.priming?.calculation?.mass_g).toBe(103.49);
 });

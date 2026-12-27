@@ -11,7 +11,7 @@ Plan and log all-grain brews in Home Assistant. Import a BeerJSON recipe, scale 
 - Manage recipes and batches. Send shopping items and preparation tasks to Home Assistant. Since the v1.2.0 release, the development branch has added [hop dose adjustments](docs/user/en/hopping.md).
 - Record additions, temperatures, volumes, gravity and pH. Compare the plan with the brew report, including efficiency, charts and instrument readings.
 - Export BeerJSON or turn a completed batch into a new recipe.
-- The development branch also supports [spunding valve records](docs/user/en/integrations.md#spunding) and [forced carbonation sessions](docs/user/en/integrations.md#carbonation).
+- The development branch also supports [spunding valve records](docs/user/en/integrations.md#spunding) and [forced carbonation sessions](docs/user/en/integrations.md#carbonation) and [priming sessions](docs/user/en/integrations.md#priming).
 
 The cards follow your Home Assistant profile language (English or Russian). [Check which features are in your version](docs/user/en/README.md#versions).
 
