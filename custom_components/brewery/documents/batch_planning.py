@@ -49,7 +49,7 @@ from .hop_plan import (
     snapshot_package,
 )
 from .instruments import select_instruments
-from .process_registry import load_all_grain_process
+from .process_registry import ProcessSelectionError, select_process
 from .recipe_catalog import RecipeCatalog, RecipeNotFoundError
 from .recipe_water import recipe_targets_mg_l
 
@@ -65,12 +65,14 @@ if TYPE_CHECKING:
         CalculatedProfilesMgL,
         Clarifications,
         MashPhTarget,
+        ProcessClarification,
         SaltAdditions,
         WaterPlan,
     )
     from ..models.generated.brew import PlannedBrew, StartedBrew
     from ..models.generated.hop_package import HopPackage
     from ..models.generated.hop_plan import HopPlan, HopPlanAddition, HopPlanRange
+    from ..models.generated.process_selection import ProcessMode
     from ..models.generated.recipe import Recipe
     from ..models.generated.salts import SaltCatalog
     from .schema_loader import DocumentLoader
@@ -755,6 +757,37 @@ class BatchPlanning:
                 )
             return self._update(batch, expected_revision)
 
+    def confirm_process(
+        self,
+        batch_id: str,
+        *,
+        expected_revision: int,
+        expected_recipe_revision: int,
+        mode: ProcessMode,
+        duration_seconds: int | None = None,
+        temperature_c: float | None = None,
+    ) -> StoredDocument[Batch]:
+        """Confirm a technology for the exact planned recipe and batch revisions."""
+        with self._store.transaction():
+            batch, brew = self._planned(batch_id, expected_revision)
+            recipe = self._current_recipe(brew["recipe_id"], expected_recipe_revision)
+            confirmed: ProcessClarification = {
+                "mode": mode,
+                "recipe_id": recipe["id"],
+                "recipe_revision": expected_recipe_revision,
+            }
+            if duration_seconds is not None:
+                confirmed["duration_seconds"] = duration_seconds
+            if temperature_c is not None:
+                confirmed["temperature_c"] = temperature_c
+            selected = select_process(
+                self._loader, recipe, expected_recipe_revision, confirmed
+            )
+            if selected.selection["status"] not in {"ready", "unavailable"}:
+                raise ProcessSelectionError(selected.selection["status"])
+            batch.setdefault("clarifications", {})["process"] = confirmed
+            return self._update(batch, expected_revision)
+
     def start(
         self,
         batch_id: str,
@@ -768,6 +801,14 @@ class BatchPlanning:
         with self._store.transaction():
             batch, brew = self._planned(batch_id, expected_revision)
             original = self._current_recipe(brew["recipe_id"], expected_recipe_revision)
+            selected = select_process(
+                self._loader,
+                original,
+                expected_recipe_revision,
+                batch.get("clarifications", {}).get("process"),
+            )
+            if (process := selected.process) is None:
+                raise ProcessSelectionError(selected.selection["status"])
             hop_status = hop_plan_status(batch, original)
             stale_hops = hop_status in {HopPlanStatus.RECONFIRM, HopPlanStatus.REASSIGN}
             if stale_hops and not use_recipe_hops:
@@ -801,7 +842,6 @@ class BatchPlanning:
 
             validate_grain_preparation(recipe)
 
-            process = load_all_grain_process(self._loader)
             if process["initial_stage"] not in {
                 stage["name"] for stage in process["stages"]
             }:
@@ -1038,6 +1078,7 @@ class BatchPlanning:
                     batch["water_plan"].pop("calculated_profiles_mg_l", None)
                 if "clarifications" in batch:
                     clarifications = batch["clarifications"]
+                    clarifications.pop("process", None)
                     if "milling_indices" in clarifications:
                         del clarifications["milling_indices"]
                         clarifications["milling_selection_outdated"] = True

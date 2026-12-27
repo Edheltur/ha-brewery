@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/Edheltur/ha-brewery/master/custom_components/brewery/schemas/process_selection.json",
+  "title": "ProcessSelection",
+  "type": "object",
+  "properties": {
+    "mode": {"$ref": "#/$defs/ProcessMode"},
+    "status": {
+      "enum": ["ready", "unsupported_type", "incompatible_mode", "recipe_conflict", "confirmation_required", "parameters_required", "unavailable"]
+    }
+  },
+  "required": ["status"],
+  "additionalProperties": false,
+  "$defs": {
+    "ProcessMode": {"enum": ["all_grain", "boil", "heat", "mix"]}
+  }
+}

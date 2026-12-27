@@ -284,7 +284,7 @@ def _combine_ingredient_issues(
 
 def recipe_diagnostics(
     recipe: Recipe,
-    process: Process,
+    process: Process | None,
     composition: RecipeComposition | None = None,
     *,
     original: Recipe | None = None,
@@ -297,7 +297,7 @@ def recipe_diagnostics(
         *_combine_ingredient_issues(
             [
                 *_ingredient_issues(recipe),
-                *_addition_issues(beer, process),
+                *(_addition_issues(beer, process) if process is not None else []),
                 *_extract_issues(beer),
             ],
             beer,
