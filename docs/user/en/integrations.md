@@ -25,6 +25,8 @@ You need [Fermentation](https://github.com/Edheltur/ha-fermentation) installed, 
 2. Select **Add** on that request. Check the suggested name, any initial readings and the delay before observation starts. The default is 10 minutes after creation. You can adjust the delay.
 3. Select the RAPT Pill and confirm setup. For several fermenters, repeat these steps for each transfer.
 
+For brews with portion identifiers, a new setup form omits the initial SG if a top-up or addition to the same portion was logged or corrected to the time of yeast pitching and the event order is unknown.
+
 If the form is open, select **Continue setup**. If the outcome is unknown or the device exists but the link was not saved, return to that same request and select **Recover link** when available. Do not create another batch.
 
 **The link is permanent.** Each transfer creates one new device. You cannot select an existing device, unlink it, replace it or create it again for the same transfer. A representative final sample can supply the same initial gravity to several fermenters filled from one kettle if the wort composition stayed the same. Brewery leaves initial gravity blank if it cannot establish that the sample represents the fermenter. Recovering a request keeps the original proposal. If you explicitly cancel the open form and start it again, Brewery uses the current applicable sample. Later log corrections do not change data already saved in Fermentation.

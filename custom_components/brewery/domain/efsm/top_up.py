@@ -135,6 +135,11 @@ def _composition_change(entry: Mapping[str, object]) -> bool:
     )
 
 
+def affects_pitch_composition(entry: Mapping[str, object]) -> bool:
+    """Identify facts that can invalidate a pre-pitch gravity."""
+    return _composition_change(entry) or entry["type"] == "top_up_water_added"
+
+
 def _portion_pitched(brew: StartedBrew, portion: str, observed_at: datetime) -> bool:
     return any(
         entry.get("portion_id") == portion
@@ -157,10 +162,11 @@ def portion_readings(
     if before_pitch_index is None and _portion_pitched(brew, portion, observed_at):
         return "yeast_pitched", None
     ordered = journal_order(brew)
-    if before_pitch_index == 0 and any(
+    if before_pitch_index is not None and any(
         moment == observed_at
         and entry.get("portion_id") in {None, portion}
-        and (_composition_change(entry) or entry["type"] == "top_up_water_added")
+        and (before_pitch_index == 0 or entry.get("pitch_order_uncertain"))
+        and affects_pitch_composition(entry)
         for moment, _, entry in ordered
     ):
         return "missing_dilution_inputs", None

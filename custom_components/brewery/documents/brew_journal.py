@@ -38,7 +38,7 @@ from ..domain.efsm.portions import (
     uses_portion_ids,
 )
 from ..domain.efsm.sparge import SpargeWaterHandler
-from ..domain.efsm.top_up import TopUpWaterHandler
+from ..domain.efsm.top_up import TopUpWaterHandler, affects_pitch_composition
 from ..domain.efsm.transfer import (
     TransferHandler,
     fermentation_anchors,
@@ -409,6 +409,8 @@ class BrewJournal:
                 executor.validate_measurement_context(
                     entry, facts=build_brew_context(batch)
                 )
+            if uses_portion_ids(brew):
+                _mark_corrected_pitch_order(previous, entry)
             journal[index] = entry
             if entry != previous:
                 self._forget_yeast_marker(journal, entry_id)
@@ -478,6 +480,8 @@ class BrewJournal:
             if text is not None:
                 entry["text"] = text
             validate_note(entry)
+            if uses_portion_ids(brew) and affects_pitch_composition(entry):
+                entry["pitch_order_uncertain"] = True
             journal.append(entry)
 
         return self._correct(batch_id, expected_revision, observed_at, addition)
@@ -705,3 +709,14 @@ def _check_residual_correction(
         )
     if is_kettle_residual(entry) and "portion_id" in changes:
         raise ValueError("A kettle residual cannot belong to a portion")
+
+
+def _mark_corrected_pitch_order(
+    previous: Mapping[str, object], entry: dict[str, object]
+) -> None:
+    if affects_pitch_composition(entry) and (
+        previous.get("portion_id") != entry.get("portion_id")
+        or datetime.fromisoformat(cast("str", previous["occurred_at"]))
+        != datetime.fromisoformat(cast("str", entry["occurred_at"]))
+    ):
+        entry["pitch_order_uncertain"] = True

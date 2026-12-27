@@ -1,5 +1,7 @@
 import json
+from datetime import datetime
 from typing import Any
+from unittest.mock import patch
 
 from ws_support import _START_MASH, WebSocketTestCase
 
@@ -168,7 +170,7 @@ class MeasurementWebSocketTest(WebSocketTestCase):
             + ("transfer" if stage == "transfer" else "fermenter_preparation")
         )
         moment = state["stage_started_at"]
-        await command(
+        state = await command(
             "add_historical",
             stage=stage,
             occurred_at=moment,
@@ -179,6 +181,7 @@ class MeasurementWebSocketTest(WebSocketTestCase):
                 "hydrometer_temperature": 20,
             },
         )
+        same_time_sample = state["journal"][-1]["entries"][-1]["entry"]["id"]
         state = await command(
             "add_historical",
             stage=stage,
@@ -201,12 +204,102 @@ class MeasurementWebSocketTest(WebSocketTestCase):
         await command("delete_entry", entry_id=top_up["id"])
         self.assertAlmostEqual((await prefill(entry["id"]))["initial_sg"], 1.060)
         await command("delete_entry", entry_id=entry["id"])
+        await command("delete_entry", entry_id=same_time_sample)
+
+        state = await execute("register_portion", portion_name="B")
+        portion_b = state["journal"][-1]["entries"][-1]["entry"]["id"]
+
+        async def check_live_order(live):
+            pitch = live["yeast_occurred_at"]
+            anchor_id = live["id"]
+            self.assertAlmostEqual((await prefill(anchor_id))["initial_sg"], 1.060)
+            with patch(
+                "custom_components.brewery.adapters.brew_commands.datetime",
+                wraps=datetime,
+            ) as clock:
+                clock.now.return_value = datetime.fromisoformat(pitch)
+                snapshot = await execute(
+                    "add_top_up_water", portion_id=portion_id, volume=2, temperature=20
+                )
+                live_water = snapshot["journal"][-1]["entries"][-1]["entry"]
+            self.assertEqual(live_water["occurred_at"], pitch)
+            self.assertNotIn("pitch_order_uncertain", live_water)
+            self.assertAlmostEqual((await prefill(anchor_id))["initial_sg"], 1.060)
+            snapshot = await command(
+                "add_historical",
+                stage=stage,
+                occurred_at=pitch,
+                action="add_top_up_water",
+                values={"portion_id": portion_b, "volume": 2, "temperature": 20},
+            )
+            historical_b = snapshot["journal"][-1]["entries"][-1]["entry"]
+            self.assertAlmostEqual((await prefill(anchor_id))["initial_sg"], 1.060)
+            await command("delete_entry", entry_id=historical_b["id"])
+            snapshot = await command(
+                "add_historical",
+                stage=stage,
+                occurred_at=pitch,
+                action="add_top_up_water",
+                values={"portion_id": portion_id, "volume": 2, "temperature": 20},
+            )
+            historical_a = snapshot["journal"][-1]["entries"][-1]["entry"]
+            self.assertTrue(historical_a["pitch_order_uncertain"])
+            self.assertNotIn("initial_sg", await prefill(anchor_id))
+            await command("delete_entry", entry_id=historical_a["id"])
+            self.assertAlmostEqual((await prefill(anchor_id))["initial_sg"], 1.060)
+            snapshot = await execute(
+                "add_top_up_water", portion_id=portion_id, volume=2, temperature=20
+            )
+            edited = snapshot["journal"][-1]["entries"][-1]["entry"]
+            await command(
+                "correct_entry",
+                entry_id=edited["id"],
+                occurred_at=pitch,
+                values={"portion_id": portion_id, "volume": 2, "temperature": 20},
+            )
+            self.assertNotIn("initial_sg", await prefill(anchor_id))
+            await command("delete_entry", entry_id=edited["id"])
+            with patch(
+                "custom_components.brewery.adapters.brew_commands.datetime",
+                wraps=datetime,
+            ) as clock:
+                clock.now.return_value = datetime.fromisoformat(pitch)
+                snapshot = await execute(
+                    "add_top_up_water", portion_id=portion_b, volume=2, temperature=20
+                )
+            edited = snapshot["journal"][-1]["entries"][-1]["entry"]
+            self.assertAlmostEqual((await prefill(anchor_id))["initial_sg"], 1.060)
+            await command(
+                "correct_entry",
+                entry_id=edited["id"],
+                values={"portion_id": portion_id, "volume": 2, "temperature": 20},
+            )
+            self.assertNotIn("initial_sg", await prefill(anchor_id))
+            await command("delete_entry", entry_id=edited["id"])
+            await command("delete_entry", entry_id=live_water["id"])
+
         state = await execute(
             anchor_action, portion_id=portion_id, name="A", yeast_index="0"
         )
         live = state["journal"][-1]["entries"][-1]["entry"]
         self.assertNotEqual(live["id"], entry["id"])
         self.assertTrue(live["yeast_at_recording"])
+        await check_live_order(live)
+        await command("delete_entry", entry_id=live["id"])
+        state = await execute(
+            anchor_action, portion_id=portion_id, name="A", yeast_index="none"
+        )
+        unpitched_id = state["journal"][-1]["entries"][-1]["entry"]["id"]
+        state = await execute(
+            "record_transfer_yeast", entry_id=unpitched_id, yeast_index="0"
+        )
+        live = next(
+            row["entry"]
+            for row in state["journal"][-1]["entries"]
+            if row["entry"]["id"] == unpitched_id
+        )
+        self.assertTrue(live["yeast_after_entry_id"])
+        await check_live_order(live)
         if stage == "transfer":
             state = await execute(
                 "observe_wort", portion_id=portion_id, value=10, temperature=20
@@ -262,7 +355,7 @@ class MeasurementWebSocketTest(WebSocketTestCase):
             if row["entry"]["id"] == live["id"]
         )
         self.assertEqual(moved["entry"]["portion_id"], other)
-        self.assertEqual(moved["portion_label"], "A · #2")
+        self.assertEqual(moved["portion_label"], "A · #3")
         self.assertNotIn("initial_sg", await prefill(live["id"]))
         state = await command("delete_entry", entry_id=live["id"])
         self.assertNotIn(
