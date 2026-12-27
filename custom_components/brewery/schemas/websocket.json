@@ -2483,6 +2483,8 @@
         "edition": { "type": "integer", "minimum": 1 },
         "code": { "type": "string" },
         "name": { "type": "string" },
+        "family": { "enum": ["beer", "mead"] },
+        "name_ru": { "type": "string", "minLength": 1 },
         "official_url": { "type": "string", "format": "uri" }
       },
       "required": ["edition", "code", "name"],

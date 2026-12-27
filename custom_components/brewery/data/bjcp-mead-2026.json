@@ -1,0 +1,214 @@
+{
+  "guide": "BJCP Mead Style Guidelines",
+  "family": "mead",
+  "edition": 2026,
+  "source_url": "https://www.bjcp.org/wp-content/uploads/2026/08/2026_Guidelines_Mead-final.pdf",
+  "copyright": "Copyright © 2026, Beer Judge Certification Program, Inc.",
+  "strength_abv": {
+    "hydromel": {
+      "min": 3.5,
+      "max": 7.5
+    },
+    "standard": {
+      "min": 7.5,
+      "max": 14
+    },
+    "sack": {
+      "min": 14,
+      "max": 18
+    }
+  },
+  "categories": [
+    {
+      "code": "M1",
+      "name": "Traditional Mead",
+      "name_ru": "Традиционная медовуха",
+      "styles": [
+        {
+          "code": "M1A",
+          "name": "Dry Mead",
+          "name_ru": "Сухая медовуха",
+          "ranges": {
+            "fg": {
+              "min": 0.99,
+              "max": 1.01
+            }
+          }
+        },
+        {
+          "code": "M1B",
+          "name": "Semi-Sweet Mead",
+          "name_ru": "Полусладкая медовуха",
+          "ranges": {
+            "fg": {
+              "min": 1.01,
+              "max": 1.025
+            }
+          }
+        },
+        {
+          "code": "M1C",
+          "name": "Sweet Mead",
+          "name_ru": "Сладкая медовуха",
+          "ranges": {
+            "fg": {
+              "min": 1.025,
+              "max": 1.05
+            }
+          }
+        }
+      ]
+    },
+    {
+      "code": "M2",
+      "name": "Melomel",
+      "name_ru": "Фруктовая медовуха",
+      "styles": [
+        {
+          "code": "M2A",
+          "name": "Cyser",
+          "name_ru": "Яблочная медовуха",
+          "ranges": {}
+        },
+        {
+          "code": "M2B",
+          "name": "Pyment",
+          "name_ru": "Виноградная медовуха",
+          "ranges": {}
+        },
+        {
+          "code": "M2C",
+          "name": "Berry Mead",
+          "name_ru": "Ягодная медовуха",
+          "ranges": {}
+        },
+        {
+          "code": "M2D",
+          "name": "Stone Fruit Mead",
+          "name_ru": "Медовуха с косточковыми плодами",
+          "ranges": {}
+        },
+        {
+          "code": "M2E",
+          "name": "Other Fruit Mead",
+          "name_ru": "Медовуха с другими фруктами",
+          "ranges": {}
+        }
+      ]
+    },
+    {
+      "code": "M3",
+      "name": "Spiced Mead",
+      "name_ru": "Пряная медовуха",
+      "styles": [
+        {
+          "code": "M3A",
+          "name": "Metheglin",
+          "name_ru": "Медовуха с травами и пряностями",
+          "ranges": {}
+        },
+        {
+          "code": "M3B",
+          "name": "Vegetable Mead",
+          "name_ru": "Овощная медовуха",
+          "ranges": {}
+        },
+        {
+          "code": "M3C",
+          "name": "Fruit and Spice Mead",
+          "name_ru": "Медовуха с фруктами и пряностями",
+          "ranges": {}
+        }
+      ]
+    },
+    {
+      "code": "M4",
+      "name": "Specialty Mead",
+      "name_ru": "Особые виды медовухи",
+      "styles": [
+        {
+          "code": "M4A",
+          "name": "Braggot",
+          "name_ru": "Браггот",
+          "ranges": {}
+        },
+        {
+          "code": "M4B",
+          "name": "Bochet",
+          "name_ru": "Медовуха на карамелизованном мёде",
+          "ranges": {}
+        },
+        {
+          "code": "M4C",
+          "name": "Polish Mead",
+          "name_ru": "Польский питный мёд",
+          "ranges": {},
+          "varieties": {
+            "Czwórniak": {
+              "og_without_fruit": 1.09,
+              "fg": {
+                "min": 1.012,
+                "max": 1.033
+              },
+              "abv": {
+                "min": 9,
+                "max": 12
+              }
+            },
+            "Trójniak": {
+              "og_without_fruit": 1.144,
+              "fg": {
+                "min": 1.024,
+                "max": 1.045
+              },
+              "abv": {
+                "min": 12,
+                "max": 15
+              }
+            },
+            "Dwójniak": {
+              "og_without_fruit": 1.215,
+              "fg": {
+                "min": 1.065,
+                "max": 1.089
+              },
+              "abv": {
+                "min": 15,
+                "max": 18
+              }
+            },
+            "Półtorak": {
+              "og_without_fruit": 1.286,
+              "fg": {
+                "min": 1.15,
+                "max": 1.17
+              },
+              "abv": {
+                "min": 15,
+                "max": 18
+              }
+            }
+          }
+        },
+        {
+          "code": "M4D",
+          "name": "Wood-Aged Mead",
+          "name_ru": "Медовуха с выдержкой на древесине",
+          "ranges": {}
+        },
+        {
+          "code": "M4E",
+          "name": "Barrel-Aged Mead",
+          "name_ru": "Медовуха с выдержкой в бочке",
+          "ranges": {}
+        },
+        {
+          "code": "M4F",
+          "name": "Experimental Mead",
+          "name_ru": "Экспериментальная медовуха",
+          "ranges": {}
+        }
+      ]
+    }
+  ]
+}

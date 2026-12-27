@@ -39,13 +39,24 @@ class StyleRange:
 
 
 def resolve_bjcp_style(
-    catalog: BjcpCatalog, style: StyleIdentity
+    catalog: BjcpCatalog,
+    style: StyleIdentity,
+    *,
+    family: Literal["beer", "mead"] = "beer",
 ) -> tuple[Style | None, str | None]:
     """Resolve the specific style and the independently usable water-profile code."""
+    if catalog.get("family", "beer") != family:
+        return None, None
     guide = style["style_guide"]
     if re.search(r"\bbjcp\b", guide, re.IGNORECASE) is None:
         return None, None
     edition = re.search(r"\b\d{4}\b", guide)
+    if family == "beer" and re.search(r"\bmead\b", guide, re.IGNORECASE):
+        return None, None
+    if family == "mead" and (
+        edition is None or re.search(r"\bbeer\b", guide, re.IGNORECASE)
+    ):
+        return None, None
     if edition and int(edition[0]) != catalog["edition"]:
         return None, None
 
@@ -56,11 +67,17 @@ def resolve_bjcp_style(
         entry for category in catalog["categories"] for entry in category["styles"]
     ]
     if number is not None and letter:
-        code = f"{number}{letter}".casefold()
+        prefix = "M" if family == "mead" else ""
+        code = f"{prefix}{number}{letter}".casefold()
         styles = [entry for entry in styles if entry["code"].casefold() == code]
         if len(styles) == 1:
             return styles[0], styles[0]["code"]
-    matches = [entry for entry in styles if entry["name"].casefold() == name]
+    matches = [
+        entry
+        for entry in styles
+        if entry["name"].casefold() == name
+        or (family == "mead" and entry.get("name_ru", "").casefold() == name)
+    ]
     if len(matches) == 1:
         return matches[0], matches[0]["code"]
     if number is not None and letter and styles:

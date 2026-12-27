@@ -92,3 +92,18 @@ The adaptation selects and sorts fields, classifies acid measurements, and
 converts explicit alpha-acid retention to loss. Codes and selected aliases
 were checked against IHGC 2026 for identity. Source warnings and storage
 descriptions are retained. The catalog records the exact input hashes and URLs.
+
+## BJCP Mead 2026
+
+`data/bjcp-mead-2026.json` references the
+[official BJCP Mead Style Guidelines, 2026 edition](https://www.bjcp.org/wp-content/uploads/2026/08/2026_Guidelines_Mead-final.pdf),
+authored by Gordon Strong with Kristen England and Michael Wilcox.
+Copyright © 2026, Beer Judge Certification Program, Inc. BJCP material is
+outside the project's MIT-0 grant. The catalog contains style identifiers,
+short English names, independently written Russian names and numerical
+parameters. FG by sweetness and ABV by strength come from the introduction.
+The Polish Mead table supplies variety-specific data, with OG limited to
+versions without fruit.
+
+Permission status is pending under the
+[BJCP application use policy](https://www.bjcp.org/faq/i-want-to-use-your-style-guidelines-can-i/).

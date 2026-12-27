@@ -10,6 +10,32 @@ from .process import check_process_bindings, check_process_links
 from .schemas import CATALOG_SCHEMAS, PACKAGE, load_validators, read_json
 
 
+def check_mead_catalog(mead):
+    """Check Mead 2026 identities and comparable parameters."""
+    if (mead.get("family"), mead["edition"]) != ("mead", 2026):
+        yield "bjcp-mead-2026.json: expected mead edition 2026"
+    mead_codes = set()
+    for category in mead["categories"]:
+        if not category.get("name_ru", "").strip():
+            yield f"bjcp-mead-2026.json: missing RU name for {category['code']}"
+        for style in category["styles"]:
+            code = style["code"]
+            if code in mead_codes:
+                yield f"bjcp-mead-2026.json: duplicate style {code}"
+            mead_codes.add(code)
+            if not style.get("name_ru", "").strip():
+                yield f"bjcp-mead-2026.json: missing RU name for {code}"
+            if style["ranges"].keys() - {"og", "fg", "abv"}:
+                yield f"bjcp-mead-2026.json: unexpected metric for {code}"
+            intervals = list(style["ranges"].values())
+            for variety in style.get("varieties", {}).values():
+                intervals.extend((variety["fg"], variety["abv"]))
+            for interval in intervals:
+                bounds = [interval] if "min" in interval else interval.values()
+                if any(bound["min"] > bound["max"] for bound in bounds):
+                    yield f"bjcp-mead-2026.json: min exceeds max for {code}"
+
+
 def check_catalog_links(catalogs):
     """Check catalog rules spanning multiple entries or documents."""
     bjcp = catalogs["bjcp-2021.json"]
@@ -33,6 +59,8 @@ def check_catalog_links(catalogs):
                     suffix = f".{variant}" if variant else ""
                     if bounds["min"] > bounds["max"]:
                         yield f"{location}.ranges.{metric}{suffix}: min exceeds max"
+
+    yield from check_mead_catalog(catalogs["bjcp-mead-2026.json"])
 
     if profiles["bjcp_edition"] != bjcp["edition"]:
         yield (

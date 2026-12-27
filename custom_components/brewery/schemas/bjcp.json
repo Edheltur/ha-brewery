@@ -128,6 +128,35 @@
                   "required": [],
                   "additionalProperties": false,
                   "description": "Опубликованные числовые диапазоны стиля. Пропущенный показатель означает, что в каталоге для него нет числового диапазона."
+                },
+                "name_ru": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "varieties": {
+                  "type": "object",
+                  "minProperties": 1,
+                  "additionalProperties": {
+                    "type": "object",
+                    "properties": {
+                      "og_without_fruit": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "fg": {
+                        "$ref": "#/$defs/interval"
+                      },
+                      "abv": {
+                        "$ref": "#/$defs/interval"
+                      }
+                    },
+                    "required": [
+                      "og_without_fruit",
+                      "fg",
+                      "abv"
+                    ],
+                    "additionalProperties": false
+                  }
                 }
               },
               "required": [
@@ -139,6 +168,10 @@
               "description": "Стиль или именованный вариант стиля из руководства BJCP."
             },
             "description": "Стили и варианты стилей, отнесённые к этой категории."
+          },
+          "name_ru": {
+            "type": "string",
+            "minLength": 1
           }
         },
         "required": [
@@ -150,6 +183,19 @@
         "description": "Категория стилей в указанной редакции BJCP."
       },
       "description": "Категории руководства со списками входящих в них стилей."
+    },
+    "family": {
+      "enum": [
+        "beer",
+        "mead"
+      ]
+    },
+    "strength_abv": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": {
+        "$ref": "#/$defs/interval"
+      }
     }
   },
   "required": [
