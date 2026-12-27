@@ -590,11 +590,13 @@
       },
       "additionalProperties": false
     },
+    "AdditionPhaseReason": {"enum": ["undefined_phase", "incompatible_phase"]},
     "BrewManualAddition": {
       "type": "object",
       "properties": {
         "position": {"$ref": "#/$defs/DiagnosticPosition"},
-        "phase": {"enum": ["mash", "boil", "cooling"]},
+        "phase": {"enum": ["mash", "boil", "cooling", "mixing", "heating"]},
+        "phase_reason": {"$ref": "#/$defs/AdditionPhaseReason"},
         "timing": {"$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/timing.json#/$defs/TimingType"},
         "preparation": {"type": "boolean"},
         "missing_operation": {"type": "boolean"}
@@ -637,7 +639,7 @@
         "color": { "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/ColorType" },
         "number": {"type": "integer", "minimum": 1},
         "command": {"type": "string"},
-        "phase": {"enum": ["mash", "boil", "cooling"]},
+        "phase": {"enum": ["mash", "boil", "cooling", "mixing", "heating"]},
         "temperature": {"oneOf": [
           {"$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/TemperatureType"},
           {"type": "null"}
@@ -2714,6 +2716,7 @@
         "planned_volume_unavailable": { "type": "boolean" },
         "dose_scaling_limited": { "type": "boolean" },
         "manual_addition": { "enum": ["manual_operation", "manual_timing"] },
+        "phase_reason": {"$ref": "#/$defs/AdditionPhaseReason"},
         "extract_points": {
           "type": "array",
           "items": {

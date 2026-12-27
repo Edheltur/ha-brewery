@@ -3,6 +3,8 @@
 import unittest
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from schema_support import stock_example
 
@@ -11,14 +13,21 @@ from custom_components.brewery.adapters.brew_preparation import (
     manual_addition_rows,
     stage_program,
 )
+from custom_components.brewery.adapters.recipe_diagnostics import recipe_diagnostics
+from custom_components.brewery.documents.brew_journal import BrewJournal
 from custom_components.brewery.documents.schema_loader import DocumentLoader
 from custom_components.brewery.domain.calculations.brew_context import (
     build_brew_context,
 )
+from custom_components.brewery.domain.calculations.recipe_scaling import scale_recipe
+from custom_components.brewery.domain.efsm import ActionAvailability
 from custom_components.brewery.domain.efsm.addition_timing import (
     boil_times,
     build_action_time_plan,
+    recipe_ingredient,
 )
+from custom_components.brewery.domain.efsm.extract_yield import extract_potential_kg
+from custom_components.brewery.domain.storage.sqlite import open_document_store
 from custom_components.brewery.models.generated.brew import StartedBrew
 from scripts.catalog_validation.schemas import DATA, read_json
 
@@ -50,6 +59,254 @@ class AdditionTimingTest(unittest.TestCase):
             }
             for timing in timings
         ]
+
+    def test_volume_addition_keeps_distinct_indices_across_reload_and_edit(
+        self,
+    ) -> None:
+        self.recipe["type"] = "mead"
+        items = self.recipe["ingredients"]["fermentable_additions"]
+        honey = {
+            **items[0],
+            "name": "Honey",
+            "type": "honey",
+            "amount": {"unit": "ml", "value": 500},
+        }
+        honey.pop("timing", None)
+        items.extend((honey, {**honey, "timing": {"use": "add_to_mash"}}))
+        self.brew["process"] = {
+            "initial_stage": "mixing",
+            "stages": [
+                {
+                    "name": "mixing",
+                    "commands": [
+                        {
+                            "name": "add_fermentable",
+                            "type": "recipe_addition",
+                            "on_stage_exit": "allow",
+                            "parameters": {
+                                "ingredient_kind": "fermentable",
+                                "phase": "mixing",
+                            },
+                        },
+                        {"name": "start_heating", "to": "heating"},
+                    ],
+                },
+                {"name": "heating"},
+            ],
+        }
+        pinned = self._started()
+        self.brew["recipe"] = scale_recipe(pinned["recipe"], 1.5)
+        brew = self._started()
+        left, right = len(items) - 2, len(items) - 1
+        rows = addition_rows(brew, build_action_time_plan(brew), "mixing")
+        self.assertEqual([row["index"] for row in rows], [left, right])
+        self.assertEqual([row["phase"] for row in rows], ["mixing", "mixing"])
+        self.assertEqual(rows[1]["author_condition"], {"use": "add_to_mash"})
+        self.assertEqual(rows[0]["amount"], {"unit": "ml", "value": 750})
+        self.assertIsNone(
+            extract_potential_kg(
+                brew["recipe"]["beerjson"]["ingredients"]["fermentable_additions"][left]
+            )
+        )
+
+        path = Path(self.enterContext(TemporaryDirectory())) / "brew.db"
+        at = datetime.fromisoformat(brew["started_at"]) + timedelta(seconds=1)
+        with open_document_store(path) as store:
+            batch = self.loader.batch_payload({"id": "test", "brew": brew})
+            store.insert("batch", "test", batch, summary={})
+            journal = BrewJournal(store, self.loader, {})
+            for invalid in (
+                {"recipe_addition_index": left - 1},
+                {"recipe_addition_index": left, "amount": {"unit": "ml", "value": 1}},
+            ):
+                with self.assertRaisesRegex(ValueError, "position is unavailable"):
+                    journal.execute(
+                        "test",
+                        "add_fermentable",
+                        invalid,
+                        expected_revision=1,
+                        occurred_at=at,
+                    )
+            saved = journal.execute(
+                "test",
+                "add_fermentable",
+                {"recipe_addition_index": left},
+                expected_revision=1,
+                occurred_at=at,
+            )
+        with open_document_store(path) as store:
+            journal = BrewJournal(store, self.loader, {})
+            document = journal.read("test")
+            self.assertEqual(document.revision, saved.revision)
+            reloaded = document.payload["brew"]
+            assert "recipe" in reloaded
+            [fact] = reloaded["journal"]
+            self.assertEqual(fact["recipe_addition_index"], left)
+            self.assertEqual(fact["amount"], {"unit": "ml", "value": 750})
+            [offer] = [
+                item.command
+                for item in journal.inspect_commands("test", observed_at=at).payload
+                if isinstance(item, ActionAvailability) and item.command is not None
+            ]
+            self.assertEqual(offer.parameters["recipe_addition_indices"], (right,))
+            corrected = journal.correct_entry(
+                "test",
+                fact["id"],
+                {"amount": {"unit": "ml", "value": 725}},
+                expected_revision=document.revision,
+                observed_at=at,
+            )
+            after = corrected.payload["brew"]
+            assert "recipe" in after
+            [entry] = after["journal"]
+            self.assertEqual(entry["amount"], {"unit": "ml", "value": 725})
+            self.assertEqual(
+                recipe_ingredient(after, "fermentable", right)["amount"],
+                {"unit": "ml", "value": 750},
+            )
+            self.assertEqual(items[left]["amount"], {"unit": "ml", "value": 500})
+
+    def test_non_grain_conditions_share_phase_resolution(self) -> None:
+        self.recipe["type"] = "extract"
+        items = self.recipe["ingredients"]["fermentable_additions"]
+        conditions = (
+            ("Dry concentrate", "dry extract", {}),
+            ("Sugar", "sugar", {}),
+            ("Fruit juice", "juice", {}),
+            (
+                "Late extract",
+                "extract",
+                {"use": "add_to_boil", "time": {"value": 15, "unit": "min"}},
+            ),
+            ("Mash step", "sugar", {"use": "add_to_mash", "step": 99}),
+            (
+                "Mix by pH",
+                "sugar",
+                {"use": "add_to_mash", "pH": {"value": 5, "unit": "pH"}},
+            ),
+        )
+        for name, kind, condition in conditions:
+            item = {**items[0], "name": name, "type": kind}
+            item.pop("timing", None)
+            if condition:
+                item["timing"] = condition
+            items.append(item)
+        self._hops(
+            {
+                "use": "add_to_boil",
+                "time": {"value": 0, "unit": "min"},
+                "duration": {"value": 20, "unit": "min"},
+            },
+            {"use": "add_to_boil", "specific_gravity": {"value": 1.05, "unit": "sg"}},
+        )
+        self.recipe["ingredients"]["hop_additions"][1]["name"] = "Boil by SG"
+        self.recipe["ingredients"]["miscellaneous_additions"] = [
+            {
+                "name": "Nutrient",
+                "type": "other",
+                "amount": {"value": 2, "unit": "g"},
+                "timing": {
+                    "use": "add_to_fermentation",
+                    "time": {"value": 24, "unit": "hr"},
+                },
+            }
+        ]
+        mixing = {
+            "name": "mixing",
+            "commands": [
+                {
+                    "name": "add_fermentable",
+                    "type": "recipe_addition",
+                    "on_stage_exit": "allow",
+                    "parameters": {"ingredient_kind": "fermentable", "phase": "mixing"},
+                }
+            ],
+        }
+        finish = {"name": "finish_mixing", "to": "completed"}
+        mixing["commands"].append(finish)
+        stages = [
+            {
+                "name": "preparation",
+                "commands": [{"name": "start_mixing", "to": "mixing"}],
+            },
+            mixing,
+            {"name": "completed"},
+        ]
+        self.brew["process"] = {"initial_stage": "preparation", "stages": stages}
+        brew = self._started()
+        plan = build_action_time_plan(brew)
+        rows = {row.addition.name: row for row in plan if row.addition is not None}
+        self.assertEqual(rows["Dry concentrate"].phase, "mixing")
+        self.assertEqual(rows["Sugar"].phase, "mixing")
+        self.assertIsNone(rows["Mix by pH"].timing)
+        self.assertIsNone(rows["Nutrient"].command)
+        self.assertIsNone(rows["Nutrient"].phase_reason)
+        self.assertEqual(rows["Late extract"].phase_reason, "incompatible_phase")
+        self.assertEqual(rows["Cascade"].phase_reason, "incompatible_phase")
+        self.assertEqual(rows["Fruit juice"].phase_reason, "undefined_phase")
+        self.assertEqual(rows["Mash step"].phase_reason, "incompatible_phase")
+        self.assertEqual(rows["Mash step"].addition.timing["step"], 99)
+        hints = {
+            row["position"]["name"]: row for row in manual_addition_rows(brew, plan)
+        }
+        self.assertEqual(hints["Late extract"]["phase_reason"], "incompatible_phase")
+        self.assertNotIn("Mix by pH", hints)
+        self.assertFalse(hints["Nutrient"]["missing_operation"])
+        self.assertEqual(
+            hints["Nutrient"]["timing"]["time"], {"value": 24, "unit": "hr"}
+        )
+        batch = self.loader.batch_payload({"id": "test", "brew": brew})
+        program = stage_program(
+            batch,
+            brew,
+            "preparation",
+            plan,
+            build_brew_context(batch),
+            list(hints.values()),
+        )
+        self.assertEqual(program["other_additions"][0]["stage"], "mixing")
+        for process in (None, brew["process"]):
+            diagnostics = recipe_diagnostics(brew["recipe"], process, mode="mix")
+            self.assertTrue(
+                any(
+                    issue.get("phase_reason") == "undefined_phase"
+                    for issue in diagnostics
+                )
+            )
+        finish["to"] = "boil"
+        next_stage = {"boil": "cooling", "cooling": "completed"}
+        stages[-1:-1] = [
+            {
+                "name": stage["name"],
+                "commands": [
+                    command
+                    for command in stage["commands"]
+                    if command.get("type") == "recipe_addition"
+                ]
+                + [
+                    {"name": f"finish_{stage['name']}", "to": next_stage[stage["name"]]}
+                ],
+            }
+            for stage in self.process["stages"]
+            if stage["name"] in next_stage
+        ]
+        plan = build_action_time_plan(self._started())
+        rows = {row.addition.name: row for row in plan if row.addition is not None}
+        self.assertEqual(boil_times(rows["Late extract"], None), (None, 900))
+        self.assertEqual(rows["Cascade"].elapsed_seconds, 0)
+        self.assertEqual(
+            rows["Cascade"].addition.timing["duration"], {"value": 20, "unit": "min"}
+        )
+        self.assertIsNone(rows["Boil by SG"].timing)
+        mixing["commands"].pop(0)
+        unplaced = build_action_time_plan(self._started())
+        [sugar] = [
+            row
+            for row in unplaced
+            if row.addition is not None and row.addition.name == "Sugar"
+        ]
+        self.assertIsNone(sugar.command)
+        self.assertEqual(sugar.phase, "mixing")
 
     def test_manual_hints_follow_actual_placement_in_pinned_process(self) -> None:
         self._hops(

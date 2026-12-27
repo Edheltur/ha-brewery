@@ -626,3 +626,81 @@ it.each([{ choices: ["US-05"] }, { choices: ["US-05", "S-04"] }])(
     expect(yeastButton("US-05", 1)).toHaveProperty("checked", true);
   },
 );
+
+it.each([
+  [
+    "en",
+    "Mashing",
+    "From start",
+    "Step 99",
+    "The specified mash step is unavailable",
+    "Wort preparation",
+    "interpreted as a wort preparation addition",
+    "No separate operation",
+  ],
+  [
+    "ru",
+    "Затирание",
+    "От начала",
+    "Шаг 99",
+    "указанный шаг затирания недоступен",
+    "Приготовление сусла",
+    "перенесено в приготовление сусла",
+    "Отдельная операция недоступна",
+  ],
+])(
+  "explains an unavailable mash step and an interpreted manual addition (%s)",
+  async (language, mash, anchor, step, unavailable, mixing, interpreted, manual) => {
+    const snapshot = brewSnapshot({
+      stage: "mixing",
+      commands: [],
+      manual_additions: [
+        {
+          position: {
+            array: "fermentable_additions",
+            index: 3,
+            name: "Blocked honey",
+            amount: { value: 500, unit: "ml" },
+          },
+          phase: "mash",
+          phase_reason: "incompatible_phase",
+          timing: { use: "add_to_mash", step: 99, time: { value: 4, unit: "min" } },
+          preparation: false,
+          missing_operation: true,
+        },
+        {
+          position: {
+            array: "miscellaneous_additions",
+            index: 0,
+            name: "Manual spice",
+            amount: { value: 10, unit: "g" },
+          },
+          phase: "mixing",
+          timing: { use: "add_to_mash", time: { value: 4, unit: "min" } },
+          preparation: false,
+          missing_operation: true,
+        },
+      ],
+    });
+    const fixture = brewFixture(snapshot, () => undefined, language);
+    await fixture.open();
+    await vi.waitFor(() => {
+      const messages = Array.from(fixture.root.querySelectorAll(".message"), (row) =>
+        (row.textContent ?? "").replaceAll("\u00a0", " "),
+      );
+      const blocked = messages.filter((row) => row.includes("Blocked honey"));
+      const missing = messages.filter((row) => row.includes("Manual spice"));
+      expect(blocked).toHaveLength(1);
+      expect(missing).toHaveLength(1);
+      for (const text of [mash, `${anchor} 4`, step, unavailable]) {
+        expect(blocked[0]).toContain(text);
+      }
+      for (const text of [mixing, `${anchor} 4`, interpreted, manual]) {
+        expect(missing[0]).toContain(text);
+      }
+    });
+    expect(
+      fixture.callWS.mock.calls.some(([request]) => request.type === "brewery/brews/execute"),
+    ).toBe(false);
+  },
+);

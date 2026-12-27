@@ -197,6 +197,7 @@ def _confirmed_extract(
         entry["stage"] == "mashing"
         and extract_phase(ingredient.get("timing", {})) == "mashing"
         and is_mass(planned)
+        and is_mass(amount)
         and Mass(planned).magnitude_in("kg") == Mass(amount).magnitude_in("kg")
     )
     if amount["value"] == 0:

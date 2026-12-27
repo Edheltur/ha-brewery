@@ -135,7 +135,13 @@ watch(
                 (group.code !== 'batch_size' || group.planned_volume_unavailable !== false)
               "
             >
-              {{ i18n.t(`recipe.diagnostics.detail_${group.code}`) }}
+              {{
+                group.phase_reason === "incompatible_phase"
+                  ? i18n.t("brew.preparation.manual_incompatible_phase")
+                  : group.phase_reason === "undefined_phase"
+                    ? i18n.t("brew.preparation.manual_unknown_phase")
+                    : i18n.t(`recipe.diagnostics.detail_${group.code}`)
+              }}
             </span>
             <span v-if="group.mash_type" class="diagnostic-line">
               {{

@@ -34,7 +34,10 @@ if TYPE_CHECKING:
     from ...models.generated.vendor.beerjson.timing import TimingType  # noqa: TID252
 
 type IngredientKind = Literal["malt", "fermentable", "hop", "miscellaneous"]
-type Phase = Literal["mash", "boil", "cooling"]
+type Phase = Literal["mash", "boil", "cooling", "mixing", "heating"]
+type PhaseReason = Literal["undefined_phase", "incompatible_phase"]
+
+_MIXING_DEFAULTS = frozenset({"honey", "dry extract", "extract", "sugar"})
 
 _SECONDS = {"sec": 1, "min": 60, "hr": 3600, "day": 86400, "week": 604800}
 
@@ -49,6 +52,8 @@ class RecipeAddition:
     name: str
     amount: MassType | VolumeType | UnitType
     supported: bool = True
+    fermentable_type: str | None = None
+    has_author_timing: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,6 +67,8 @@ class PlannedActionTime:
     addition: RecipeAddition | None = None
     phase: Phase | None = None
     temperature: TemperatureType | None = None
+    phase_reason: PhaseReason | None = None
+    non_grain: bool = False
 
     def due_at(self, entered_at: datetime) -> datetime | None:
         """Resolve the time using the actual entry instant of this action's stage."""
@@ -135,12 +142,16 @@ def has_mash_water_heating(process: Process) -> bool:
 
 
 def _recipe_additions(
-    recipe: RecipeType, *, include_finings: bool, include_extract: bool
+    recipe: RecipeType,
+    *,
+    include_finings: bool,
+    include_extract: bool,
+    non_grain: bool = False,
 ) -> Iterator[RecipeAddition]:
     ingredients = recipe["ingredients"]
     for index, ingredient in enumerate(ingredients["fermentable_additions"]):
         grain = ingredient["type"] == "grain"
-        if grain or include_extract:
+        if grain or include_extract or non_grain:
             yield RecipeAddition(
                 "malt" if grain else "fermentable",
                 index,
@@ -149,8 +160,11 @@ def _recipe_additions(
                 ingredient["amount"].copy(),
                 grain
                 or (
-                    is_mass(ingredient["amount"]) and ingredient["amount"]["value"] >= 0
+                    (non_grain or is_mass(ingredient["amount"]))
+                    and ingredient["amount"]["value"] >= 0
                 ),
+                fermentable_type=ingredient["type"],
+                has_author_timing="timing" in ingredient,
             )
     for index, hop in enumerate(ingredients.get("hop_additions", [])):
         yield RecipeAddition(
@@ -159,11 +173,14 @@ def _recipe_additions(
             deepcopy(hop.get("timing", {})),
             hop["name"],
             hop["amount"].copy(),
+            has_author_timing="timing" in hop,
         )
     for index, misc in enumerate(ingredients.get("miscellaneous_additions", [])):
         supported = misc["type"] == "spice" or (
             include_finings and misc["type"] == "fining"
         )
+        if non_grain and misc["type"] != "water agent":
+            supported = True
         if supported or (include_finings and misc["type"] != "water agent"):
             yield RecipeAddition(
                 "miscellaneous",
@@ -172,6 +189,7 @@ def _recipe_additions(
                 misc["name"],
                 misc["amount"].copy(),
                 supported,
+                has_author_timing="timing" in misc,
             )
 
 
@@ -194,6 +212,56 @@ def _phase(addition: RecipeAddition) -> Phase | None:
     if not addition.supported:
         return None
     return author_phase(addition)
+
+
+def _non_grain_phase(addition: RecipeAddition) -> Phase | None:
+    timing = addition.timing
+    if timing.get("use") == "add_to_mash" and "step" in timing:
+        return "mash"
+    if addition.kind == "malt":
+        # Steeping has a separate contract.
+        return None
+    if not addition.has_author_timing and addition.fermentable_type in _MIXING_DEFAULTS:
+        return "mixing"
+    if timing.get("use") == "add_to_mash":
+        return "mixing"
+    return author_phase(addition)
+
+
+def _non_grain_phase_reason(
+    phase: Phase | None, phases: set[str]
+) -> PhaseReason | None:
+    if phase is None:
+        return "undefined_phase"
+    if (
+        phase == "mash"
+        or phase not in phases
+        or (phase == "cooling" and "boil" not in phases)
+    ):
+        return "incompatible_phase"
+    return None
+
+
+def non_grain_phase_issues(
+    recipe: RecipeType, mode: str
+) -> Iterator[tuple[RecipeAddition, PhaseReason]]:
+    """Describe recipe conditions when the planned graph is not yet available."""
+    phases = {"mixing"}
+    if mode == "boil":
+        phases.update(("boil", "cooling"))
+    elif mode == "heat":
+        phases.update(("heating", "cooling"))
+    for addition in _recipe_additions(
+        recipe, include_finings=False, include_extract=True, non_grain=True
+    ):
+        if _is_in_process(addition) and (
+            reason := _non_grain_phase_reason(_non_grain_phase(addition), phases)
+        ):
+            yield addition, reason
+
+
+def _is_in_process(addition: RecipeAddition) -> bool:
+    return addition.timing.get("use") not in {"add_to_fermentation", "add_to_package"}
 
 
 def author_phase(addition: RecipeAddition) -> Phase | None:
@@ -264,6 +332,8 @@ def _normalize(recipe: RecipeType, timing: TimingType, phase: Phase) -> Timing |
         return {"relative_to": "stage_start", "offset": {"value": 0, "unit": "sec"}}
 
     time = timing["time"]
+    if phase in {"mixing", "heating"} and time["value"] < 0:
+        return None
     boil = phase == "boil"
     if "step" in timing:
         steps: Sequence[MashStepType | BoilStepType]
@@ -409,11 +479,16 @@ def recipe_action_time_plan(
     """Project the planned operations from a recipe and process alone."""
     boil_time = recipe["boil"]["boil_time"] if "boil" in recipe else None
     heating = has_mash_water_heating(process)
+    phases = {stage["name"] for stage in process["stages"]}
+    non_grain = "mixing" in phases and not heating
     include_extract = supports_fermentable_additions(process)
     additions = [
-        (addition, _phase(addition))
+        (addition, _non_grain_phase(addition) if non_grain else _phase(addition))
         for addition in _recipe_additions(
-            recipe, include_finings=heating, include_extract=include_extract
+            recipe,
+            include_finings=heating,
+            include_extract=include_extract,
+            non_grain=non_grain,
         )
     ]
     placed: set[tuple[IngredientKind, int]] = set()
@@ -442,19 +517,38 @@ def recipe_action_time_plan(
                     if (
                         (heating and _initial_charge(addition, phase))
                         or phase != parameters["phase"]
+                        or not addition.supported
+                        or (
+                            non_grain
+                            and (
+                                (addition.kind, addition.index) in placed
+                                or _non_grain_phase_reason(phase, phases) is not None
+                            )
+                        )
                         or addition.kind != parameters["ingredient_kind"]
                     ):
                         continue
                     timing = _normalize(recipe, addition.timing, phase)
+                    if non_grain and phase == "cooling" and "step" in addition.timing:
+                        steps = (
+                            recipe["boil"].get("boil_steps", [])
+                            if "boil" in recipe
+                            else []
+                        )
+                        if not steps or addition.timing["step"] != len(steps):
+                            timing = None
                     stage_plan.append(
                         PlannedActionTime(
                             stage["name"],
                             command["name"],
                             timing,
-                            _addition_elapsed(timing, duration, phase, strict=heating),
+                            _addition_elapsed(
+                                timing, duration, phase, strict=heating or non_grain
+                            ),
                             addition,
                             phase,
                             _steep_temperature(recipe, addition.timing, phase),
+                            non_grain=non_grain,
                         )
                     )
                     placed.add((addition.kind, addition.index))
@@ -469,13 +563,26 @@ def recipe_action_time_plan(
                     )
                 )
         plan.extend(
-            _ordered_stage_plan(stage_plan, relative_boil=heating and duration is None)
+            _ordered_stage_plan(
+                stage_plan, relative_boil=(heating or non_grain) and duration is None
+            )
         )
     plan.extend(
-        PlannedActionTime(None, None, None, None, addition)
+        PlannedActionTime(
+            None,
+            None,
+            None,
+            None,
+            addition,
+            phase=phase if non_grain else None,
+            phase_reason=_non_grain_phase_reason(phase, phases)
+            if non_grain and _is_in_process(addition)
+            else None,
+            non_grain=non_grain,
+        )
         for addition, phase in additions
         if (addition.kind, addition.index) not in placed
-        and addition.timing.get("use") not in {"add_to_fermentation", "add_to_package"}
+        and (non_grain or _is_in_process(addition))
     )
     return tuple(plan)
 
@@ -504,6 +611,12 @@ def manual_additions(
 
 def requires_manual_timing(row: PlannedActionTime, boil_time: TimeType | None) -> bool:
     """Use the same timing limitation for the overview and the operation row."""
+    if row.non_grain and row.addition is not None:
+        conditions = row.addition.timing
+        if not conditions.keys() - {"use", "continuous"} and not conditions.get(
+            "continuous"
+        ):
+            return False
     return row.command is not None and (
         row.timing is None
         or (row.phase == "boil" and boil_times(row, boil_time) == (None, None))
@@ -515,7 +628,7 @@ def validate_extract_additions(brew: Brew) -> None:
     if "recipe_id" in brew:
         return
     facts = [
-        (entry["stage"], entry["recipe_addition_index"])
+        entry
         for entry in brew["journal"]
         if entry["type"] == "ingredient_added"
         and entry["ingredient_kind"] == "fermentable"
@@ -523,13 +636,19 @@ def validate_extract_additions(brew: Brew) -> None:
     if not facts:
         return
     allowed = {
-        (row.stage, row.addition.index)
+        (row.stage, row.addition.index): is_mass(row.addition.amount)
         for row in build_action_time_plan(brew)
         if row.command is not None
         and row.addition is not None
         and row.addition.kind == "fermentable"
     }
-    if len(set(facts)) != len(facts) or not set(facts) <= allowed:
+    if len(
+        {(entry["stage"], entry["recipe_addition_index"]) for entry in facts}
+    ) != len(facts) or any(
+        allowed.get((entry["stage"], entry["recipe_addition_index"]))
+        != is_mass(entry["amount"])
+        for entry in facts
+    ):
         raise ValueError(
             "Extract addition does not match the pinned recipe and process"
         )

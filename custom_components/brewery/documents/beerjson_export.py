@@ -689,12 +689,7 @@ def _apply_recipe_addition(
         if position >= len(additions) or additions[position]["type"] == "grain":
             return
         extract = additions[position]
-        if actual is not None and is_mass(actual):
-            extract["amount"] = actual.copy()
-        else:
-            notes.append(
-                f"{extract['name']} (fermentable #{position + 1}): compatible actual dose unavailable; original amount retained."
-            )
+        extract["amount"] = fact["amount"].copy()
         if fact["stage"] == "boil":
             original = extract.get("timing", {})
             recorded = timing

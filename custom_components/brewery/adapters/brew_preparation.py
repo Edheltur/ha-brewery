@@ -60,7 +60,11 @@ def stage_program(
     if stage not in {"preparation", "mash_water_heating", "mashing"}:
         return None
     if not has_mash_water_heating(brew["process"]):
-        return None
+        if stage != "preparation" or not any(
+            item["name"] == "mixing" for item in brew["process"]["stages"]
+        ):
+            return None
+        return {"other_additions": _group_additions(brew, plan)}
     recipe = brew["recipe"]["beerjson"]
     steps = recipe["mash"]["mash_steps"] if "mash" in recipe else []
     if stage == "mashing":
@@ -124,13 +128,7 @@ def stage_program(
         "seconds": duration_seconds(boil_time) if boil_time is not None else None,
         "additions": addition_rows(brew, plan, "boil"),
     }
-    result["other_additions"] = [
-        {"stage": name, "additions": rows}
-        for name in dict.fromkeys(
-            row.stage for row in plan if row.stage not in {None, "boil"}
-        )
-        if name is not None and (rows := addition_rows(brew, plan, name))
-    ]
+    result["other_additions"] = _group_additions(brew, plan, excluded="boil")
     described = [row["position"] for row in manual_rows if row["missing_operation"]]
     result["incomplete_additions"] = any(
         row.stage is None
@@ -138,6 +136,21 @@ def stage_program(
         for row in plan
     )
     return result
+
+
+def _group_additions(
+    brew: StartedBrew,
+    plan: tuple[PlannedActionTime, ...],
+    *,
+    excluded: str | None = None,
+) -> list[dict[str, object]]:
+    return [
+        {"stage": name, "additions": rows}
+        for name in dict.fromkeys(row.stage for row in plan)
+        if name is not None
+        and name != excluded
+        and (rows := addition_rows(brew, plan, name))
+    ]
 
 
 def addition_rows(
@@ -171,6 +184,16 @@ def addition_rows(
                 **(
                     {"author_condition": addition.timing}
                     if requires_manual_timing(row, boil_time)
+                    or (
+                        row.non_grain
+                        and (
+                            row.phase == "cooling"
+                            or (
+                                row.phase == "mixing"
+                                and addition.timing.get("use") == "add_to_mash"
+                            )
+                        )
+                    )
                     else {}
                 ),
                 **(
@@ -209,7 +232,19 @@ def manual_addition_rows(
         (addition.kind, addition.index): addition
         for addition in manual_additions(recipe, plan)
     }
+    projected = {
+        (row.addition.kind, row.addition.index): row
+        for row in plan
+        if row.non_grain and row.addition is not None
+    }
     exceptions = dict(missing)
+    for identity, row in projected.items():
+        addition = row.addition
+        if addition is not None and addition.timing.get("use") in {
+            "add_to_fermentation",
+            "add_to_package",
+        }:
+            exceptions[identity] = addition
     for row in plan:
         addition = row.addition
         if addition is not None and addition.kind == "malt":
@@ -224,7 +259,11 @@ def manual_addition_rows(
             "preparation": addition.kind == "malt" and not is_mass(addition.amount),
             "missing_operation": identity in missing,
         }
-        if (phase := author_phase(addition)) is not None:
+        placement = projected.get(identity)
+        if placement is not None and placement.phase_reason is not None:
+            hint["phase_reason"] = placement.phase_reason
+        phase = placement.phase if placement is not None else author_phase(addition)
+        if phase is not None:
             hint["phase"] = phase
         rows.append(hint)
     return rows
