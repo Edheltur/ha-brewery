@@ -9,7 +9,7 @@ from math import floor, fsum
 from sys import float_info
 from typing import TYPE_CHECKING, TypeGuard
 
-from ..domain.efsm.addition_timing import is_cooling_addition
+from ..domain.efsm.addition_timing import duration_seconds, is_cooling_addition
 from ..domain.efsm.brew_report import calculate_brew_report
 from ..domain.efsm.journal import restore_stage
 from ..domain.efsm.non_grain import is_non_grain
@@ -124,7 +124,9 @@ def _export(
     targets = recipe_targets_mg_l(source)
     volumes = report.volumes if report is not None else None
     if non_grain:
-        replaced = project_non_grain_water(recipe, targets, plan, volumes, notes)
+        replaced = project_non_grain_water(
+            recipe, targets, plan, profiles, volumes, notes
+        )
     else:
         targets, replaced = project_water(
             recipe, targets, plan, profiles, volumes, notes
@@ -191,8 +193,11 @@ def _apply_process_plan(
     notes.append(f"Saved batch preparation mode: {mode}.")
     if (duration := process.get("duration_seconds")) is not None:
         notes.append(f"Planned {mode} duration: {duration:g} s.")
-        if mode == "boil" and "boil" not in recipe:
-            recipe["boil"] = {"boil_time": {"unit": "sec", "value": duration}}
+        if mode == "boil":
+            if (boil := recipe.get("boil")) is None:
+                recipe["boil"] = {"boil_time": {"unit": "sec", "value": duration}}
+            elif duration_seconds(boil["boil_time"]) <= 0:
+                boil["boil_time"] = {"unit": "sec", "value": duration}
     if (temperature := process.get("temperature_c")) is not None:
         notes.append(f"Planned heat temperature: {temperature:g} °C.")
 

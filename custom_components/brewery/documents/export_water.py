@@ -188,12 +188,14 @@ def project_non_grain_water(
     recipe: RecipeType,
     targets: Ions,
     plan: WaterPlan | None,
+    calculated: CalculatedProfilesMgL | None,
     actual: VolumeBalance | None,
     notes: list[str],
 ) -> bool:
     """Represent only a complete added-water total with a compatible profile."""
     volume = actual.total_water_l if actual is not None else None
     source = "recorded"
+    planned_vessels: dict[Vessel, float] = {}
     if volume is None:
         if actual is not None:
             notes.append(
@@ -205,12 +207,24 @@ def project_non_grain_water(
             dilution = _planned_volume(plan, "sparge")
             if main is not None and dilution is not None:
                 volume = main + dilution
+                planned_vessels = {"mash": main, "sparge": dilution}
     if volume is None:
         notes.append("Complete added-water plan unavailable. Recipe water retained.")
         return False
 
     notes.append(f"Total added water at 20 °C: {volume:g} L ({source}).")
     ingredients = recipe["ingredients"]
+    if volume > 0 and planned_vessels and calculated is not None and plan is not None:
+        additions = _planned_non_grain_profiles(targets, planned_vessels, calculated)
+        if additions:
+            ingredients["water_additions"] = additions
+            notes.append(
+                "Calculated concentrations describe planned prepared water before "
+                "ingredients and acid."
+            )
+            _note_salt_doses(plan, notes)
+            return True
+
     original = ingredients.get("water_additions", [])
     if targets:
         notes.append(f"Known water targets (mg/L): {_ion_text(targets)}.")
@@ -236,6 +250,26 @@ def project_non_grain_water(
         "BeerJSON profile. Earlier amounts omitted."
     )
     return False
+
+
+def _planned_non_grain_profiles(
+    targets: Ions, planned: dict[Vessel, float], calculated: CalculatedProfilesMgL
+) -> list[WaterAdditionType]:
+    additions: list[WaterAdditionType] = []
+    for vessel, volume in planned.items():
+        if volume == 0:
+            continue
+        concentration = (
+            calculated.get("mash", {})
+            if vessel == "mash"
+            else calculated.get("sparge", {})
+        )
+        profile = _reconcile(targets, concentration)
+        if any(ion not in profile for ion in REQUIRED_WATER_IONS):
+            return []
+        name = "Main water" if vessel == "mash" else "Dilution water"
+        additions.append(_water_addition(name, profile, volume))
+    return additions
 
 
 def _apply_catalog_water(recipe: RecipeType, targets: Ions, notes: list[str]) -> bool:

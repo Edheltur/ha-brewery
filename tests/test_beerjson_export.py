@@ -919,6 +919,43 @@ class BeerJsonExportTest(TestCase):
         )
         self.assertIn("0 L (plan)", planned["notes"])
 
+        draft["water_plan"].update(
+            mash_water_volume=_volume(5, 20),
+            sparge_water_volume=_volume(7, 20),
+            salt_additions={},
+            salt_additions_basis="a" * 64,
+            calculated_profiles_mg_l={
+                vessel: dict.fromkeys(
+                    (
+                        "calcium",
+                        "magnesium",
+                        "sodium",
+                        "chloride",
+                        "sulfate",
+                        "bicarbonate",
+                    ),
+                    25,
+                )
+                for vessel in ("mash", "sparge")
+            },
+        )
+        [prepared] = self._batch_recipe(draft).document["beerjson"]["recipes"]
+        self.assertEqual(
+            [water["amount"] for water in prepared["ingredients"]["water_additions"]],
+            [_quantity(5, "l"), _quantity(7, "l")],
+        )
+
+        partial = deepcopy(raw)
+        partial_recipe = partial["brew"]["recipe"]
+        partial_recipe["target_ions"] = {"unit": "mg/l", "values": {"chloride": 25}}
+        partial_recipe["beerjson"]["ingredients"].pop("water_additions")
+        [unrepresentable] = self._batch_recipe(partial).document["beerjson"]["recipes"]
+        self.assertNotIn("water_additions", unrepresentable["ingredients"])
+        self.assertIn("0 L (recorded)", unrepresentable["notes"])
+        self.assertIn("Earlier amounts omitted", unrepresentable["notes"])
+
+        self._assert_extract_export_keeps_incompatible_dose_on_plan(raw)
+
         split = deepcopy(raw)
         split["brew"]["journal"].insert(
             -1,
@@ -959,6 +996,39 @@ class BeerJsonExportTest(TestCase):
         [exported] = result.document["beerjson"]["recipes"]
         self.assertEqual(exported["batch_size"], _quantity(20, "l"))
         self.assertIn("planned batch size retained", exported["notes"])
+
+    def _assert_extract_export_keeps_incompatible_dose_on_plan(self, raw):
+        raw = deepcopy(raw)
+        brew = raw["brew"]
+        planned = {
+            "name": "Liquid extract",
+            "type": "extract",
+            "color": _quantity(10, "EBC"),
+            "amount": _quantity(18, "l"),
+            "yield": {"fine_grind": _quantity(75, "%")},
+        }
+        brew["recipe"]["beerjson"]["ingredients"]["fermentable_additions"] = [planned]
+        batch = self.loader.batch_payload(raw)
+        saved_brew = batch["brew"]
+        assert "recipe" in saved_brew
+        saved_brew["journal"].insert(
+            2,
+            _entry(
+                2,
+                "mixing",
+                "ingredient_added",
+                id="incompatible-dose",
+                ingredient_kind="fermentable",
+                recipe_addition_index=0,
+                amount=_quantity(17, "kg"),
+            ),
+        )
+        result = export_batch(
+            batch, None, profiles=None, observed_at=_OBSERVED, loader=self.loader
+        )
+        [exported] = result.document["beerjson"]["recipes"]
+        self.assertEqual(exported["ingredients"]["fermentable_additions"], [planned])
+        self.assertIn("recorded doses incompatible", exported["notes"])
 
     def test_export_copy_is_independent_of_source_and_sibling_export(self) -> None:
         source = self.loader.recipe_payload(stock_example("recipe.json"))
