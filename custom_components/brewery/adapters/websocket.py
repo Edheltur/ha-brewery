@@ -691,20 +691,21 @@ def _export_command(
     else:
         with store.read_transaction():
             batch = _read_export_batch(planning, msg["batch_id"])
-            original = (
-                planning.original_recipe(batch)
-                if "recipe_id" in batch["brew"]
-                else None
-            )
-        effective = profiles = None
-        if original is not None:
-            if planning.scaling_outdated(batch, original):
-                raise RecipeScaleOutdatedError
-            effective = planning.effective_recipe(batch, original)
-            profiles = planning.calculated_water_profiles(batch, original=original)
+            brew = batch["brew"]
+            saved = catalog.read(brew["recipe_id"]) if "recipe_id" in brew else None
+            if "recipe_id" in brew and saved is None:
+                raise RecipeNotFoundError(brew["recipe_id"])
+            original = saved.payload if saved is not None else None
+            effective = profiles = None
+            if original is not None:
+                if planning.scaling_outdated(batch, original):
+                    raise RecipeScaleOutdatedError
+                effective = planning.effective_recipe(batch, original)
+                profiles = planning.calculated_water_profiles(batch, original=original)
         exported = export_batch(
             batch,
             effective,
+            recipe_revision=saved.revision if saved is not None else None,
             planned_hops=effective_plan(batch, original)
             if original is not None
             else None,

@@ -191,39 +191,29 @@ def project_non_grain_water(
     calculated: CalculatedProfilesMgL | None,
     actual: VolumeBalance | None,
     notes: list[str],
-) -> bool:
+) -> tuple[Ions, bool]:
     """Represent only a complete added-water total with a compatible profile."""
-    volume = actual.total_water_l if actual is not None else None
-    source = "recorded"
-    planned_vessels: dict[Vessel, float] = {}
-    if volume is None:
-        if actual is not None:
-            notes.append(
-                "Complete added-water facts unavailable. Using the water plan."
-            )
-        source = "plan"
-        if plan is not None:
-            main = _planned_volume(plan, "mash")
-            dilution = _planned_volume(plan, "sparge")
-            if main is not None and dilution is not None:
-                volume = main + dilution
-                planned_vessels = {"mash": main, "sparge": dilution}
+    volume, source, vessels = _non_grain_water_basis(plan, actual, notes)
     if volume is None:
         notes.append("Complete added-water plan unavailable. Recipe water retained.")
-        return False
+        return targets, False
 
     notes.append(f"Total added water at 20 °C: {volume:g} L ({source}).")
     ingredients = recipe["ingredients"]
-    if volume > 0 and planned_vessels and calculated is not None and plan is not None:
-        additions = _planned_non_grain_profiles(targets, planned_vessels, calculated)
-        if additions:
-            ingredients["water_additions"] = additions
-            notes.append(
-                "Calculated concentrations describe planned prepared water before "
-                "ingredients and acid."
+    if volume > 0 and vessels and calculated is not None and plan is not None:
+        additions, complete = _non_grain_profiles(targets, vessels, calculated)
+        if additions and (complete or source == "recorded"):
+            return _apply_non_grain_profiles(
+                recipe,
+                targets,
+                plan,
+                additions,
+                complete,
+                notes,
+                unattributed=actual is not None
+                and source == "recorded"
+                and actual.has_unattributed_added_water,
             )
-            _note_salt_doses(plan, notes)
-            return True
 
     original = ingredients.get("water_additions", [])
     if targets:
@@ -232,31 +222,60 @@ def project_non_grain_water(
     for entry in profiles:
         entry.pop("amount", None)
 
+    if volume > 0 and source == "recorded":
+        notes.append("Used water composition is incomplete. Earlier amounts omitted.")
+        if profiles:
+            ingredients["water_additions"] = profiles
+        return targets, False
+
     if all(ion in targets for ion in REQUIRED_WATER_IONS):
         ingredients["water_additions"] = [
             _water_addition("Recipe water target", targets, volume)
         ]
-        return volume > 0
+        return targets, volume > 0
     if profiles and (len(profiles) == 1 or volume == 0):
         for entry in profiles:
             entry["amount"] = liters(volume)
         ingredients["water_additions"] = profiles
         notes.append("Water composition retained from the source recipe.")
-        return False
+        return targets, False
     if profiles:
         ingredients["water_additions"] = profiles
     notes.append(
         "Added-water volume cannot be represented with a complete compatible "
         "BeerJSON profile. Earlier amounts omitted."
     )
-    return False
+    return targets, False
 
 
-def _planned_non_grain_profiles(
-    targets: Ions, planned: dict[Vessel, float], calculated: CalculatedProfilesMgL
-) -> list[WaterAdditionType]:
-    additions: list[WaterAdditionType] = []
-    for vessel, volume in planned.items():
+def _non_grain_water_basis(
+    plan: WaterPlan | None, actual: VolumeBalance | None, notes: list[str]
+) -> tuple[float | None, str, dict[Vessel, float]]:
+    if actual is not None and actual.total_water_l is not None:
+        return (
+            actual.total_water_l,
+            "recorded",
+            {
+                "mash": actual.prepared_main_used_l,
+                "sparge": actual.prepared_secondary_used_l,
+            },
+        )
+    if actual is not None:
+        notes.append("Complete added-water facts unavailable. Using the water plan.")
+    if plan is not None:
+        main = _planned_volume(plan, "mash")
+        dilution = _planned_volume(plan, "sparge")
+        if main is not None and dilution is not None:
+            return main + dilution, "plan", {"mash": main, "sparge": dilution}
+    return None, "plan", {}
+
+
+def _non_grain_profiles(
+    targets: Ions, used: dict[Vessel, float], calculated: CalculatedProfilesMgL
+) -> tuple[list[tuple[WaterAdditionType, Ions]], bool]:
+    additions: list[tuple[WaterAdditionType, Ions]] = []
+    complete = True
+    for vessel, volume in used.items():
         if volume == 0:
             continue
         concentration = (
@@ -264,12 +283,45 @@ def _planned_non_grain_profiles(
             if vessel == "mash"
             else calculated.get("sparge", {})
         )
+        if any(ion not in concentration for ion in REQUIRED_WATER_IONS):
+            complete = False
+            continue
         profile = _reconcile(targets, concentration)
-        if any(ion not in profile for ion in REQUIRED_WATER_IONS):
-            return []
-        name = "Main water" if vessel == "mash" else "Dilution water"
-        additions.append(_water_addition(name, profile, volume))
-    return additions
+        if "potassium" not in concentration:
+            profile.pop("potassium", None)
+        name = "Main water" if vessel == "mash" else "Dilution or reserve water"
+        additions.append((_water_addition(name, profile, volume), profile))
+    return additions, complete
+
+
+def _apply_non_grain_profiles(
+    recipe: RecipeType,
+    targets: Ions,
+    plan: WaterPlan,
+    additions: list[tuple[WaterAdditionType, Ions]],
+    complete: bool,
+    notes: list[str],
+    *,
+    unattributed: bool,
+) -> tuple[Ions, bool]:
+    recipe["ingredients"]["water_additions"] = [row for row, _ in additions]
+    notes.append(
+        "Accepted calculated concentrations describe prepared water before "
+        "ingredients and acid."
+    )
+    if not complete or unattributed:
+        for row, _ in additions:
+            row.pop("amount", None)
+        notes.append("Used water composition is incomplete. Earlier amounts omitted.")
+        return targets, False
+    _note_salt_doses(plan, notes)
+    first = additions[0][1]
+    if all(profile == first for _, profile in additions):
+        return first, True
+    notes.append(
+        "Used vessels have different profiles. Shared recipe targets retained."
+    )
+    return targets, True
 
 
 def _apply_catalog_water(recipe: RecipeType, targets: Ions, notes: list[str]) -> bool:

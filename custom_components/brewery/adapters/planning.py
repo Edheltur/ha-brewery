@@ -18,7 +18,7 @@ from ..documents.catalog_projection import batch_summaries
 from ..documents.hop_plan import HopPlanStatus, hop_plan_status
 from ..documents.hop_projection import effective_hops, effective_plan, project_recipe
 from ..documents.instruments import instrument_profiles
-from ..documents.process_registry import select_process
+from ..documents.process_registry import select_process, supports_planned_cooling
 from ..documents.recipe_catalog import RecipeCatalog, RecipeNotFoundError
 from ..documents.recipe_water import recipe_targets_mg_l
 from ..domain.calculations.brew_context import (
@@ -405,9 +405,12 @@ def _get(
         _project_process_and_diagnostics(
             loader, result, recipe.payload, recipe.revision, match
         )
-        result["suggest_ice"] = suggests_ice(batch.get("clarifications", {}))
+        cooling = supports_planned_cooling(result["process_selection"])
+        result["suggest_ice"] = cooling and suggests_ice(
+            batch.get("clarifications", {})
+        )
         rows: list[PreparationTask] = []
-        for task in preparation_tasks(batch, recipe.payload):
+        for task in preparation_tasks(batch, recipe.payload, cooling=cooling):
             row: PreparationTask = {
                 "kind": task.kind,
                 "recipe_name": task.recipe_name,

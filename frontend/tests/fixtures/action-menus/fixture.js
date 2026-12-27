@@ -49,6 +49,7 @@ const startedAt = exportDates ? "2026-10-26T22:30:00Z" : date;
 const endedAt = exportDates ? "2026-10-28T01:00:00Z" : date;
 const extractPlanning = params.has("extractPlanning");
 let extractProcess;
+let extractRevision = 5;
 const primingVisual = params.has("primingVisual");
 if (primingVisual) {
   window.registerPrimingControls = async () => {
@@ -1078,8 +1079,9 @@ const callWS = async (msg) => {
           }
         : { model: "priming-v1", reason: "missing_inputs" };
     case "brewery/batches/confirm_process":
-      if (!extractPlanning || msg.expected_revision !== 5 || msg.expected_recipe_revision !== 1)
-        throw Error(msg.type);
+      if (!extractPlanning || msg.expected_recipe_revision !== 1) throw Error(msg.type);
+      if (extractRevision === 6) extractRevision++;
+      if (msg.expected_revision !== extractRevision) throw { code: "planning_conflict" };
       extractProcess = {
         mode: msg.mode,
         recipe_id: recipe.id,
@@ -1087,7 +1089,7 @@ const callWS = async (msg) => {
         duration_seconds: msg.duration_seconds,
         temperature_c: msg.temperature_c,
       };
-      return { batch: { id: msg.batch_id }, revision: 6 };
+      return { batch: { id: msg.batch_id }, revision: ++extractRevision };
     case "brewery/batches/get":
       if (waterPlanning) return waterBatch();
       if (failBatchRead) {
@@ -1130,7 +1132,7 @@ const callWS = async (msg) => {
                       : [],
                 },
         },
-        revision: savedRangePlan || extractProcess ? 6 : 5,
+        revision: extractPlanning ? extractRevision : savedRangePlan ? 6 : 5,
         ...(extractPlanning && {
           effective_recipe: {
             ...recipe,

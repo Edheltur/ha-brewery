@@ -134,3 +134,12 @@ def select_process(
             loader, mode, clarification, author_boil=author_boil
         ),
     )
+
+
+def supports_planned_cooling(selection: ProcessSelection) -> bool:
+    """Apply cooling preparation only to a currently resolved cooling route."""
+    return selection["status"] == "ready" and selection.get("mode") in {
+        "all_grain",
+        "boil",
+        "heat",
+    }

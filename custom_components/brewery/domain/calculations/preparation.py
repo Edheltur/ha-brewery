@@ -30,12 +30,14 @@ def suggests_ice(clarifications: Clarifications) -> bool:
     )
 
 
-def preparation_tasks(batch: Batch, recipe: Recipe) -> list[PreparationSuggestion]:
+def preparation_tasks(
+    batch: Batch, recipe: Recipe, *, cooling: bool = True
+) -> list[PreparationSuggestion]:
     """Derive ice and water tasks from the saved plan and its recipe basis."""
     name = recipe["beerjson"]["name"]
     tasks: list[PreparationSuggestion] = []
     brew = batch["brew"]
-    if suggests_ice(batch.get("clarifications", {})):
+    if cooling and suggests_ice(batch.get("clarifications", {})):
         planned = datetime.fromisoformat(brew["planned_at"].replace("z", "Z"))
         due_ordinal = planned.date().toordinal() - 4
         tasks.append(

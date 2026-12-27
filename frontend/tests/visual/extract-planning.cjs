@@ -21,6 +21,25 @@ module.exports = {
     await temperature.fill("72");
     await save.click();
     await editor.getByRole("status").waitFor({ state: "hidden" });
+    await mode.selectOption("mix");
+    await save.click();
+    await duration.waitFor();
+    assert.equal(await mode.inputValue(), "heat");
+    await mode.selectOption("mix");
+    await save.click();
+    await page.waitForFunction(
+      () =>
+        window.calls.filter((call) => call.type === "brewery/batches/confirm_process").length === 3,
+    );
+    await editor.locator("ha-button[disabled]").waitFor({ state: "hidden" });
+    await mode.selectOption("heat");
+    await duration.fill("900");
+    await temperature.fill("72");
+    await save.click();
+    await page.waitForFunction(() => {
+      const writes = window.calls.filter((call) => call.type === "brewery/batches/confirm_process");
+      return writes.length === 4 && writes[3].expected_revision === 8;
+    });
     async function check() {
       assert.equal(await mode.inputValue(), "heat");
       assert.equal(await duration.inputValue(), "900");

@@ -18,6 +18,7 @@ from homeassistant.util import slugify
 from homeassistant.util.hass_dict import HassKey
 
 from ..documents.batch_planning import BatchPlanning, BatchStartedError
+from ..documents.process_registry import select_process, supports_planned_cooling
 from ..documents.recipe_catalog import RecipeCatalog, RecipeNotFoundError
 from ..domain.calculations.preparation import preparation_tasks
 from ..domain.storage.sqlite import RevisionConflictError, StoredDocument
@@ -65,9 +66,17 @@ def selected_preparation(
                 msg["expected_recipe_revision"],
                 StoredDocument(dict(recipe.payload), recipe.revision),
             )
+        selected = select_process(
+            loader,
+            recipe.payload,
+            recipe.revision,
+            batch.get("clarifications", {}).get("process"),
+        )
     tasks = [
         task
-        for task in preparation_tasks(batch, recipe.payload)
+        for task in preparation_tasks(
+            batch, recipe.payload, cooling=supports_planned_cooling(selected.selection)
+        )
         if task.kind in msg["selected"]
     ]
     if len(tasks) != len(msg["selected"]):

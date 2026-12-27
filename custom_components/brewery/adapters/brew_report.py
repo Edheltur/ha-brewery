@@ -26,6 +26,12 @@ def report_result(
     brew = started(batch)
     report = calculate_brew_report(batch, brew, observed_at)
     payload = asdict(report)
+    for field in (
+        "prepared_main_used_l",
+        "prepared_secondary_used_l",
+        "has_unattributed_added_water",
+    ):
+        del payload["volumes"][field]
     if not is_non_grain(brew):
         for field in (
             "thermal_stage",

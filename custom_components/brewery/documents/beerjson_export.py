@@ -23,6 +23,7 @@ from .export_water import (
 )
 from .factual_ibu import factual_input_basis
 from .hop_projection import effective_hops, effective_plan, same_variety
+from .process_registry import select_process, supports_planned_cooling
 from .recipe_water import recipe_targets_mg_l
 
 if TYPE_CHECKING:
@@ -76,6 +77,7 @@ def export_batch(
     *,
     profiles: CalculatedProfilesMgL | None,
     planned_hops: HopPlan | None = None,
+    recipe_revision: int | None = None,
     observed_at: datetime,
     loader: DocumentLoader,
 ) -> RecipeExport:
@@ -94,7 +96,9 @@ def export_batch(
             report = calculate_brew_report(batch, brew, observed_at)
     if effective_recipe is None:
         raise ValueError("A planned batch requires its effective recipe")
-    return _export(effective_recipe, batch, profiles, report, loader, planned_hops)
+    return _export(
+        effective_recipe, batch, profiles, report, loader, planned_hops, recipe_revision
+    )
 
 
 def _export(
@@ -104,6 +108,7 @@ def _export(
     report: BrewReport | None,
     loader: DocumentLoader,
     planned_hops: HopPlan | None = None,
+    recipe_revision: int | None = None,
 ) -> RecipeExport:
     recipe = deepcopy(source["beerjson"])
     origin = (
@@ -124,7 +129,7 @@ def _export(
     targets = recipe_targets_mg_l(source)
     volumes = report.volumes if report is not None else None
     if non_grain:
-        replaced = project_non_grain_water(
+        targets, replaced = project_non_grain_water(
             recipe, targets, plan, profiles, volumes, notes
         )
     else:
@@ -132,27 +137,20 @@ def _export(
             recipe, targets, plan, profiles, volumes, notes
         )
     if batch is not None:
-        clarifications = batch.get("clarifications", {})
-        if non_grain and "recipe" in batch["brew"]:
-            _apply_process_plan(recipe, clarifications.get("process"), notes)
-        chiller = clarifications.get("chiller_type")
-        if chiller is not None:
-            notes.append(f"Chiller: {chiller}.")
-            _apply_chilling_type(recipe, chiller)
-        if "use_prechiller" in clarifications:
-            notes.append(
-                f"Prechiller: {'yes' if clarifications['use_prechiller'] else 'no'}."
-            )
-        if "grain_conditioning" in clarifications:
-            conditioning = clarifications["grain_conditioning"]
-            notes.append(
-                f"Grain conditioning: {conditioning['value']:g} {conditioning['unit']}."
-            )
+        _apply_batch_conditions(
+            recipe, source, batch, non_grain, recipe_revision, loader, notes
+        )
     if report is not None:
         _apply_report(recipe, report, notes, non_grain=non_grain)
     if batch is not None:
         _apply_hops(recipe, source, planned_hops, report, notes)
-        if not non_grain:
+        if non_grain:
+            notes.append(
+                "IBU: author estimate retained. SMPH is not applicable to extract."
+                if "ibu_estimate" in recipe
+                else "IBU: source recipe has no estimate. SMPH is not applicable to extract."
+            )
+        else:
             _apply_ibu(recipe, batch, planned_hops, notes, completed=report is not None)
     ingredients = recipe["ingredients"]
     if replaced and "miscellaneous_additions" in ingredients:
@@ -184,6 +182,53 @@ def _export(
     )
 
 
+def _apply_batch_conditions(
+    recipe: RecipeType,
+    source: Recipe,
+    batch: Batch,
+    non_grain: bool,
+    revision: int | None,
+    loader: DocumentLoader,
+    notes: list[str],
+) -> None:
+    clarifications = batch.get("clarifications", {})
+    process = clarifications.get("process")
+    brew = batch["brew"]
+    cooling = True
+    if non_grain:
+        if "recipe" in brew:
+            cooling = any(
+                stage["name"] == "cooling" for stage in brew["process"]["stages"]
+            )
+        elif revision is not None:
+            selection = select_process(loader, source, revision, process).selection
+            cooling = supports_planned_cooling(selection)
+            if (
+                selection["status"] != "ready"
+                or process is None
+                or process["recipe_revision"] != revision
+                or process["recipe_id"] != source["id"]
+            ):
+                process = None
+        else:
+            cooling = False
+            process = None
+        _apply_process_plan(recipe, process, notes)
+    chiller = clarifications.get("chiller_type")
+    if cooling and chiller is not None:
+        notes.append(f"Chiller: {chiller}.")
+        _apply_chilling_type(recipe, chiller)
+    if cooling and "use_prechiller" in clarifications:
+        notes.append(
+            f"Prechiller: {'yes' if clarifications['use_prechiller'] else 'no'}."
+        )
+    if "grain_conditioning" in clarifications:
+        conditioning = clarifications["grain_conditioning"]
+        notes.append(
+            f"Grain conditioning: {conditioning['value']:g} {conditioning['unit']}."
+        )
+
+
 def _apply_process_plan(
     recipe: RecipeType, process: ProcessClarification | None, notes: list[str]
 ) -> None:
@@ -191,14 +236,20 @@ def _apply_process_plan(
         return
     mode = process["mode"]
     notes.append(f"Saved batch preparation mode: {mode}.")
-    if (duration := process.get("duration_seconds")) is not None:
+    authored = recipe.get("boil")
+    author_boil = (
+        mode == "boil"
+        and authored is not None
+        and duration_seconds(authored["boil_time"]) > 0
+    )
+    if not author_boil and (duration := process.get("duration_seconds")) is not None:
         notes.append(f"Planned {mode} duration: {duration:g} s.")
         if mode == "boil":
             if (boil := recipe.get("boil")) is None:
                 recipe["boil"] = {"boil_time": {"unit": "sec", "value": duration}}
             elif duration_seconds(boil["boil_time"]) <= 0:
                 boil["boil_time"] = {"unit": "sec", "value": duration}
-    if (temperature := process.get("temperature_c")) is not None:
+    if mode == "heat" and (temperature := process.get("temperature_c")) is not None:
         notes.append(f"Planned heat temperature: {temperature:g} °C.")
 
 
