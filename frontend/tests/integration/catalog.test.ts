@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { expect, it, onTestFinished, vi } from "vitest";
 import { nextTick } from "vue";
+import * as dateTimeFormatting from "../../shared/formatting/date-time-format";
 import type { HomeAssistant } from "../../websocket/home-assistant";
 import type { ActiveBrewEvent, BrewState } from "../../websocket/models.jsonschema";
 import {
@@ -678,6 +679,13 @@ it.each([
 );
 
 it("renders catalog status, pinned stages and HA dates in both languages", async () => {
+  const formatDateTime = vi.spyOn(dateTimeFormatting, "formatDateTime");
+  const beforeMidnight = Date.parse("2027-01-02T18:55:00Z");
+  vi.setSystemTime(beforeMidnight);
+  onTestFinished(() => {
+    formatDateTime.mockRestore();
+    vi.useRealTimers();
+  });
   const planned = {
     batch_id: "planned",
     recipe_id: "stout",
@@ -701,7 +709,7 @@ it("renders catalog status, pinned stages and HA dates in both languages", async
   ];
   const startedAt = "2026-11-02T10:30:00Z";
   const endedAt = "2026-12-19T20:17:42Z";
-  const entries = [
+  let entries = [
     planned,
     ...labels.map(([stage]) => ({
       ...planned,
@@ -729,8 +737,38 @@ it("renders catalog status, pinned stages and HA dates in both languages", async
     config: { time_zone: "Asia/Yekaterinburg" },
     locale: { number_format: "language", time_format: "24" as const },
   };
-  card.hass = { ...zone, language: "en", callWS, connection };
+  const en = { ...zone, language: "en", callWS, connection };
+  card.hass = en;
   document.body.append(card);
+  const renderedDates = () => rows().map((row) => row.querySelector("time")?.textContent);
+  await vi.waitFor(() => expect(renderedDates().filter(Boolean)).toHaveLength(entries.length));
+  expect(formatDateTime).toHaveBeenCalledTimes(entries.length);
+  const initialDates = renderedDates();
+  expect(initialDates[0]).toContain("15:00");
+  expect(initialDates.at(-1)).toMatch(/Sunday, December 20.*01:17/);
+  formatDateTime.mockClear();
+  for (let update = 0; update < 100; update++) {
+    vi.setSystemTime(beforeMidnight + (update + 1) * 1000);
+    card.hass = {
+      ...en,
+      config: { ...zone.config },
+      locale: { ...zone.locale },
+      states: { "sensor.unrelated": { state: String(update) } },
+    };
+    await nextTick();
+  }
+  expect(renderedDates()).toEqual(initialDates);
+  expect(formatDateTime).toHaveBeenCalledTimes(0);
+
+  // Local midnight crosses the 14-day boundary while the UTC day stays the same.
+  vi.setSystemTime(new Date("2027-01-02T19:00:00Z"));
+  card.hass = { ...en };
+  await nextTick();
+  expect(renderedDates().at(-1)).toMatch(/December 20, 2026.*01:17/);
+  card.hass = { ...en, locale: { ...zone.locale, time_format: "12" } };
+  await nextTick();
+  expect(renderedDates()[0]).toMatch(/3:00\s*PM/);
+
   for (const [language, index, plannedLabel] of [
     ["en", 1, "Planned"],
     ["ru", 2, "Запланирована"],
@@ -754,11 +792,24 @@ it("renders catalog status, pinned stages and HA dates in both languages", async
   const terminal = () => rows().at(-1)?.querySelector("time");
   expect(terminal()?.textContent).toMatch(/20 декабря.*01:17/);
   card.hass = { ...zone, config: { time_zone: "UTC" }, language: "ru", callWS, connection };
+  await nextTick();
+  expect(terminal()?.textContent).toMatch(/20 декабря.*01:17/);
   expect(terminal()?.dateTime).toBe(endedAt);
   catalogListeners[0]({ catalogs: ["batches"] });
   await vi.waitFor(() => expect(terminal()?.textContent).toMatch(/19 декабря.*20:17/));
   expect(terminal()?.dateTime).toBe(endedAt);
   expect(callWS).toHaveBeenCalledTimes(3);
+  const changedDate = "2026-11-01T11:00:00Z";
+  entries = [{ ...planned, planned_at: changedDate }, ...entries.slice(1)];
+  catalogListeners[0]({ catalogs: ["batches"] });
+  await vi.waitFor(() => expect(renderedDates()[0]).toContain("11:00"));
+  expect(rows()[0].querySelector("time")?.dateTime).toBe(changedDate);
+  Object.assign(card, { hass: undefined });
+  await nextTick();
+  expect(renderedDates()).toEqual(entries.map(() => undefined));
+  expect(rows()[0].textContent).toContain("Нет данных");
+  card.hass = { ...en, config: { time_zone: "UTC" } };
+  await vi.waitFor(() => expect(renderedDates()[0]).toContain("11:00"));
 });
 
 it("catches up catalog events, retries with the focused row intact and ignores the previous connection", async () => {
