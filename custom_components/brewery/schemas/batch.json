@@ -122,6 +122,7 @@
     "carbonations": {
       "type": "array",
       "items": {
+        "title": "CarbonationSession",
         "type": "object",
         "properties": {
           "id": {
@@ -141,6 +142,175 @@
           "ended_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "target_vols": {
+            "type": "number",
+            "minimum": 0
+          },
+          "volume_l": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          },
+          "destination": {
+            "type": "string"
+          },
+          "spunding_assignments": {
+            "type": "array",
+            "items": {
+              "title": "CarbonationAssignment",
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "source_id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "started_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "ended_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "live_setpoint": {
+                  "title": "CarbonationLivePressure",
+                  "type": "object",
+                  "properties": {
+                    "pressure_bar": {
+                      "type": "number",
+                      "minimum": 0
+                    },
+                    "at": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  },
+                  "required": [
+                    "pressure_bar",
+                    "at"
+                  ],
+                  "additionalProperties": false
+                },
+                "live_reading": {
+                  "$ref": "#/properties/carbonations/items/properties/spunding_assignments/items/properties/live_setpoint"
+                }
+              },
+              "required": [
+                "id",
+                "source_id",
+                "started_at"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "temperature_assignments": {
+            "type": "array",
+            "items": {
+              "title": "CarbonationTemperatureAssignment",
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "source_id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "started_at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "ended_at": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              },
+              "required": [
+                "id",
+                "source_id",
+                "started_at"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "facts": {
+            "type": "array",
+            "items": {
+              "title": "CarbonationFact",
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "at": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "kind": {
+                  "enum": [
+                    "pressure_reading",
+                    "temperature_reading",
+                    "regulator_setting",
+                    "regulator_disconnected",
+                    "spunding_setting",
+                    "co2_added"
+                  ]
+                },
+                "pressure_bar": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "pressure_before_bar": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "pressure_after_bar": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "temperature_c": {
+                  "type": "number"
+                },
+                "temperature_assignment_id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "spunding_assignment_id": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "required": [
+                "id",
+                "at",
+                "kind"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "final_measurements": {
+            "title": "CarbonationFinalMeasurements",
+            "type": "object",
+            "properties": {
+              "pressure_bar": {
+                "type": "number",
+                "minimum": 0
+              },
+              "temperature_c": {
+                "type": "number"
+              },
+              "note": {
+                "type": "string"
+              }
+            },
+            "required": [],
+            "additionalProperties": false
           }
         },
         "required": [

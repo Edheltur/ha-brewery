@@ -5,6 +5,7 @@ import type { FormField } from "../forms/models.jsonschema";
 type FormSelector = FormField["selector"];
 export type HaSelectorConfig =
   | Extract<FormSelector, { text: unknown } | { boolean: unknown }>
+  | { entity: { filter: { domain: string; device_class: string } } }
   | {
       select: {
         options: { value: string; label: string }[];

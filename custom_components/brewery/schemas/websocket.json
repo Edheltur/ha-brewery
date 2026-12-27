@@ -1170,6 +1170,89 @@
     "Commands": {
       "type": "object",
       "properties": {
+        "brewery/carbonation/get": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "object",
+              "properties": {"batch_id": {"type": "string"}},
+              "required": ["batch_id"],
+              "additionalProperties": false
+            },
+            "result": {"$ref": "#/$defs/CarbonationResult"}
+          },
+          "required": ["request", "result"],
+          "additionalProperties": false
+        },
+        "brewery/carbonation/save": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "object",
+              "properties": {
+                "batch_id": {"type": "string"},
+                "session_id": {"type": "string"},
+                "expected_revision": {"type": "integer"},
+                "session": {"$ref": "batch.json#/properties/carbonations/items"}
+              },
+              "required": ["batch_id", "session_id", "expected_revision"],
+              "additionalProperties": false
+            },
+            "result": {"$ref": "#/$defs/CarbonationResult"}
+          },
+          "required": ["request", "result"],
+          "additionalProperties": false
+        },
+        "brewery/carbonation/pressure": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "object",
+              "properties": {
+                "batch_id": {"type": "string"},
+                "session_id": {"type": "string"},
+                "source_id": {"type": "string"},
+                "assignment_id": {"type": "string"},
+                "expected_revision": {"type": "integer"},
+                "fact_id": {"type": "string"},
+                "kind": {"type": "string"},
+                "pressure_bar": {"type": "number"},
+                "temperature_c": {"type": "number"},
+                "temperature_assignment_id": {"type": "string"}
+              },
+              "required": ["batch_id", "session_id", "source_id", "assignment_id", "expected_revision", "fact_id", "kind", "pressure_bar"],
+              "additionalProperties": false
+            },
+            "result": {"type": "null"}
+          },
+          "required": ["request", "result"],
+          "additionalProperties": false
+        },
+        "brewery/carbonation/calculate": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "object",
+              "properties": {
+                "temperature_c": {"type": "number"},
+                "target_vols": {"type": "number"},
+                "pressure_bar": {"type": "number"}
+              },
+              "required": ["temperature_c"],
+              "additionalProperties": false
+            },
+            "result": {
+              "type": "object",
+              "properties": {
+                "recommended_pressure_bar": {"type": "number"},
+                "equilibrium_estimate_vols": {"type": "number"}
+              },
+              "additionalProperties": false
+            }
+          },
+          "required": ["request", "result"],
+          "additionalProperties": false
+        },
         "brewery/brews/get": {
           "type": "object",
           "properties": {
@@ -2401,6 +2484,10 @@
         "brewery/batches/preview_water_plan",
         "brewery/batches/accept_water_plan",
         "brewery/batches/start",
+        "brewery/carbonation/get",
+        "brewery/carbonation/save",
+        "brewery/carbonation/calculate",
+        "brewery/carbonation/pressure",
         "brewery/brews/get",
         "brewery/brews/report",
         "brewery/brews/calculate_hop_refinement",
@@ -2795,6 +2882,48 @@
         "recipe",
         "revision"
       ],
+      "additionalProperties": false
+    },
+    "CarbonationResult": {
+      "type": "object",
+      "properties": {
+        "batch": {"$ref": "batch.json"},
+        "revision": {"type": "integer"},
+        "transferred_volume_l": {"type": "number"},
+        "regulator_intervals": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "started_at": {"type": "string"},
+                "ended_at": {"type": "string"},
+                "pressure_bar": {"type": "number"}
+              },
+              "required": ["started_at", "ended_at", "pressure_bar"],
+              "additionalProperties": false
+            }
+          }
+        },
+        "devices": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {"type": "string"},
+              "name": {"type": "string"},
+              "setpoint_entity": {"type": "string"},
+              "reading_entity": {"type": "string"},
+              "maximum_bar": {"type": "number"},
+              "occupied_by": {"type": "string"}
+            },
+            "required": ["id", "name"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["batch", "revision", "devices"],
       "additionalProperties": false
     },
     "BatchResult": {

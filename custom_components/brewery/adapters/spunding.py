@@ -1,14 +1,25 @@
 """Home Assistant adapter for manually recorded spunding pressures."""
 
 from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
 from datetime import datetime
 from decimal import Decimal
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from homeassistant.config_entries import ConfigSubentry
 from homeassistant.core import Context
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import device_registry as dr
+
+from ..documents.carbonation_sessions import (  # noqa: TID252
+    CarbonationSessions,
+    LivePressureRequest,
+)
+from ..documents.schema_loader import DocumentLoader  # noqa: TID252
+
+if TYPE_CHECKING:
+    from ..models.generated.batch import CarbonationLivePressure  # noqa: TID252
+    from .storage import BreweryStorage
 
 SPUNDING = "spunding"
 NAME = "name"
@@ -28,6 +39,44 @@ type PressureFactWriter = Callable[
     [str, Literal["setpoint", "reading"], float, datetime, Context | None],
     Awaitable[None],
 ]
+
+
+LIVE_PRESSURE_REQUEST: ContextVar[LivePressureRequest | None] = ContextVar(
+    "brewery_live_pressure_request", default=None
+)
+
+
+class SpundingHistory:
+    """Bridge the native HA entities to the batch transaction."""
+
+    def __init__(self, storage: BreweryStorage) -> None:
+        self._storage = storage
+
+    async def async_record(
+        self,
+        source_id: str,
+        kind: Literal["setpoint", "reading"],
+        pressure: float,
+        at: datetime,
+        _context: Context | None,
+    ) -> None:
+        """Persist a confirmed change after HA grants entity control."""
+        request = LIVE_PRESSURE_REQUEST.get()
+        await self._storage.async_run(
+            lambda store: CarbonationSessions(store, DocumentLoader()).record_pressure(
+                source_id, kind, pressure, at, request=request
+            )
+        )
+
+    async def async_restore(
+        self, source_id: str, kind: Literal["setpoint", "reading"], at: datetime
+    ) -> CarbonationLivePressure | None:
+        """Read a recovery value without recording a measurement."""
+        return await self._storage.async_run(
+            lambda store: CarbonationSessions(
+                store, DocumentLoader()
+            ).restored_pressure(source_id, kind, at)
+        )
 
 
 def pressure_bar(value: float) -> float:

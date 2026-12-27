@@ -7,7 +7,10 @@ export interface HomeAssistant {
   devices?: Readonly<Record<string, unknown>>;
   entities?: Readonly<Record<string, unknown>>;
   states?: Readonly<
-    Record<string, { state: string; attributes?: { unit_of_measurement?: string } }>
+    Record<
+      string,
+      { state: string; attributes?: { unit_of_measurement?: string; state_class?: string } }
+    >
   >;
   user?: { id?: string; is_admin: boolean };
   themes?: { darkMode: boolean };
