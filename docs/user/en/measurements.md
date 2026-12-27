@@ -2,7 +2,9 @@
 
 # Measurements and instruments
 
-Before starting, open **Technology → Measuring instruments** and select your models. The brew keeps those profiles from the start. Enter raw readings using the instrument's scale. Keep planned values in the plan.
+On the batch **Overview** tab, select **Start brew**. In the form that opens, expand the relevant groups under **Measuring instruments** and choose your models. Select **Start brew** again to begin brewing. Your selection is fixed for the entire brew. You need instruments to record samples.
+
+Enter raw readings from the instrument’s scale. Do not substitute planned values for measurements.
 
 ## Enter readings
 

@@ -9,7 +9,9 @@
 - **Shopping.** In a [saved batch](planning.md), select items and choose **Add to shopping list**. You need an accessible HA Shopping list. Select **Open shopping list** to check the result.
 - **Preparation.** In the planned batch overview, review **Preparation tasks**, select the items you need and choose **Add tasks**. For example, collect reverse-osmosis water according to the plan or freeze ice for a pre-chiller 3–4 days before brewing.
 
-An administrator creates the shared **Brewery** Local to-do list by sending the first items. Anyone with permission to manage the list can then send tasks. The list name depends on the HA system language. Adding a task does not mark it complete. Rescheduling a brew leaves existing tasks unchanged. Edit them in HA.
+If the shared Local to-do list doesn’t exist yet, ask an administrator to send the first preparation tasks. Brewery creates the list under the name **Пивоварение** (Russian for “Brewing”), even when HA is in English. Anyone with permission to manage the list can then send tasks. The HA system language determines the task text and how water volumes are formatted.
+
+Adding a task does not mark it complete. Rescheduling a brew leaves existing tasks unchanged. Edit them in HA.
 
 If only some items failed, retry just those rows. If the response was lost, check the HA list first. Retrying can create duplicates.
 

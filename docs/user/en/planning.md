@@ -18,8 +18,10 @@ Open the recipe, select **Plan a batch**, enter the planned start and supply any
 
 ## Before you start
 
-- In **Technology**, select grain for milling, the moistening percentage, chiller, pre-chiller and [instruments](measurements.md). Check the target pH range for a cooled sample. Set up [hopping](hopping.md) if needed.
+- In **Technology**, select grain for milling, the moistening percentage, chiller and pre-chiller. Check the target pH range for a cooled sample. Set up [hopping](hopping.md) if needed.
 - Under **Ingredients → Shopping list**, review the scaled quantities. Adjust the quantity to buy or exclude an item. The list includes grain, flakes, lactose, other extract sources, hops, yeast and additions such as vanilla. It excludes water and water treatment salts and acids. You can [send shopping items](integrations.md#lists) before accepting mineralization.
 - **After v1.2.0.** Diagnostics on **Overview** refer to the saved plan. Saving manual water volumes clears the input reminder. Scaling still needs both original volumes with at least one positive. If prompted, select **Recalculate scale** and confirm the plan to refresh diagnostics. Fermentation and packaging notes are also available here.
 
-Select **Start brew** after checking the plan. Brewery takes a snapshot of the recipe, process, water plan and instruments. From then on, notes come from the snapshot and overview diagnostics only flag its targets outside BJCP ranges. Use the batch plan for quantities and targets. [Continue to brew day](brew-day.md).
+Once you’ve checked the plan, open **Overview** and select **Start brew**. Choose your [measuring instruments](measurements.md) in the form that opens. Select **Start brew** again to confirm. At that point, Brewery takes a snapshot of the recipe, process, water plan and instruments.
+
+From then on, notes come from the snapshot and overview diagnostics only flag its targets outside BJCP ranges. Use the batch plan for quantities and targets. [Continue to brew day](brew-day.md).
