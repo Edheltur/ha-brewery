@@ -8,14 +8,24 @@ const props = defineProps<{
   status: string | undefined;
   unavailable: string | undefined;
   hass?: HomeAssistant;
+  language?: string | undefined;
+  timeFormat?: NonNullable<HomeAssistant["locale"]>["time_format"];
+  now?: number | undefined;
   timeZone?: string | undefined;
   name?: string;
 }>();
 
 const formatted = computed(() => {
-  const { date, hass, timeZone } = props;
-  if (!hass || !date || !/(?:Z|[+-]\d{2}:\d{2})$/i.test(date)) return undefined;
-  return formatDateTime(date, hass, undefined, timeZone);
+  const { date, hass, language, timeFormat, timeZone, now } = props;
+  if (!date || !/(?:Z|[+-]\d{2}:\d{2})$/i.test(date)) return undefined;
+  if (hass) return formatDateTime(date, hass, undefined, timeZone);
+  if (language === undefined) return undefined;
+  return formatDateTime(
+    date,
+    { language, locale: { time_format: timeFormat } },
+    now === undefined ? undefined : new Date(now),
+    timeZone,
+  );
 });
 </script>
 

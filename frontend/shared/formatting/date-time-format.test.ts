@@ -44,7 +44,7 @@ it("honors the HA hour preference independently of the language", () => {
       timestamp,
       {
         ...russian,
-        locale: { number_format: "language", time_format: "12" },
+        locale: { time_format: "12" },
       },
       now,
     ),
@@ -55,7 +55,7 @@ it("honors the HA hour preference independently of the language", () => {
       {
         language: "en-US",
         config,
-        locale: { number_format: "language", time_format: "24" },
+        locale: { time_format: "24" },
       },
       now,
     ),
@@ -68,7 +68,7 @@ it("projects the same read timestamp into the renewed HA zone across midnight", 
   const local = {
     language: "ru",
     config: { time_zone: "Asia/Yekaterinburg" },
-    locale: { number_format: "language", time_format: "24" } as const,
+    locale: { time_format: "24" } as const,
   };
   const reread = { ...local, config: { time_zone: "UTC" } };
   expect(formatDateTime(timestamp, local, now)).toMatch(/20 декабря.*01:17$/);
