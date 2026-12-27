@@ -24,7 +24,10 @@ const formatter = computed(() =>
   >
     <h5 v-if="inline">{{ title }}</h5>
     <dl>
-      <div v-for="ion in ions" :key="ion">
+      <div
+        v-for="ion in ions.filter((key) => key !== 'potassium' || targets.potassium !== undefined)"
+        :key="ion"
+      >
         <dt :aria-label="i18n.translateDynamic(`water.ions.${ion}.title`) ?? ion">
           {{ ionScales[ion].symbol }}
         </dt>

@@ -11,6 +11,7 @@ async function mountWaterProfileEditor(
   write?: (message: unknown, commit: () => void) => Promise<unknown>,
   options: {
     duplicateAuthor?: boolean;
+    mead?: boolean;
     noTarget?: boolean;
     nonAdmin?: boolean;
     custom?: boolean;
@@ -18,13 +19,18 @@ async function mountWaterProfileEditor(
     connection?: HomeAssistant["connection"];
   } = {},
 ) {
-  const author = { name: "Sparge water", values: { sulfate: 40.5, sodium: 0 }, diagnostics: {} };
+  const author = {
+    name: "Sparge water",
+    values: { sulfate: 40.5, sodium: 0, ...(options.mead ? { potassium: 23 } : {}) },
+    diagnostics: {},
+  };
   const recipe = {
     ...stout,
     recipe: {
       ...stout.recipe,
       beerjson: {
         ...stout.recipe.beerjson,
+        ...(options.mead ? { type: "mead" } : {}),
         ingredients: {
           fermentable_additions: [
             { ...stout.recipe.beerjson.ingredients.fermentable_additions[0], type: "grain" },
@@ -64,7 +70,7 @@ async function mountWaterProfileEditor(
             bicarbonate: 61,
           },
         },
-      ],
+      ].filter(({ kind }) => !options.mead || kind === "historical"),
     },
   };
   const firstDiagnosis = Promise.withResolvers<Record<string, number>>();
@@ -773,4 +779,25 @@ it("keeps the reopened water editor diagnosis when the closed editor responds la
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(status()).toContain("Outside tolerance");
   expect(editor.querySelector(".diagnosis ha-expansion-panel ul")?.textContent).toBe(deviations);
+});
+
+it("opens available water choices for imported mead without a target", async () => {
+  const { editor, expand, tab, choose, input } = await mountWaterProfileEditor(undefined, {
+    mead: true,
+    noTarget: true,
+  });
+  await expand(true);
+  expect(editor.querySelector('[role="tab"][aria-selected="true"]')?.textContent?.trim()).toBe(
+    "History",
+  );
+  expect(editor.querySelector(".matrix")).toBeNull();
+  expect(editor.querySelector('ha-tab-group-tab[panel="functional"]')).toBeNull();
+  await choose(0);
+  await tab("Custom");
+  expect(input(0).value).toBe("51");
+  expect(editor.querySelector(".author")?.textContent).toContain("Sparge water");
+  editor.querySelector<HTMLElement>(".author-preview ha-button")!.click();
+  await nextTick();
+  expect(input(4).value).toBe("40.5");
+  expect(input(6).value).toBe("23");
 });

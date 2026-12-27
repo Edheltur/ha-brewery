@@ -8,7 +8,12 @@ import daqp  # type: ignore[import-not-found]
 import numpy as np
 from numpy.typing import NDArray
 
-from .mineralization import ION_NAMES, MineralizationPlan, calculate_mineralization_plan
+from .mineralization import (
+    ION_NAMES,
+    MineralizationPlan,
+    calculate_mineralization_plan,
+    salt_available,
+)
 
 if TYPE_CHECKING:
     from custom_components.brewery.models.generated.ions import Ions
@@ -64,7 +69,7 @@ def _fit_salt_doses(
             raise ValueError(f"Unknown salt form: {name}")
         salt = by_name[name]
         ions = salt["ions"]
-        if ions is not None:
+        if ions is not None and salt_available(name, targets):
             selected.setdefault(salt["base_salt_name"], (name, ions["values"]))
 
     target = np.array(target_values, dtype=np.float64)

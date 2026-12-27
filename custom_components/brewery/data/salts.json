@@ -70,6 +70,17 @@
       "name": "calcium_carbonate",
       "base_salt_name": "calcium_carbonate",
       "ions": null
+    },
+    {
+      "name": "potassium_bicarbonate",
+      "base_salt_name": "potassium_bicarbonate",
+      "ions": {
+        "unit": "mg/g",
+        "values": {
+          "potassium": 390.5,
+          "bicarbonate": 609.5
+        }
+      }
     }
   ]
 }

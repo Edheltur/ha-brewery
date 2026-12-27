@@ -178,7 +178,8 @@ def _water_options(
 ) -> RecipeWaterOptions:
     beerjson = recipe["beerjson"]
     profiles = _water_profiles()
-    if edition != profiles["bjcp_edition"]:
+    mead = beerjson["type"] == "mead"
+    if mead or edition != profiles["bjcp_edition"]:
         style_code = None
     bjcp = _bjcp_catalog()
     styles: dict[str, list[str]] = {}
@@ -188,6 +189,8 @@ def _water_options(
                 styles.setdefault(style["code"], []).append(style["name"])
     catalog: list[CatalogWaterProfileOption] = []
     for profile in profiles["profiles"]:
+        if mead and profile["kind"] != "historical":
+            continue
         ions = profile["ions"]
         values = concentrations_mg_l(ions["values"], ions["unit"])
         option: CatalogWaterProfileOption = {
@@ -200,10 +203,10 @@ def _water_options(
                 for code in profile["bjcp_styles"]
                 if (names := styles.get(code))
             ]
-            if profile["kind"] == "historical"
+            if not mead and profile["kind"] == "historical"
             else [],
             "values": values,
-            "diagnostics": water_diagnostics(values),
+            "diagnostics": {} if mead else water_diagnostics(values),
         }
         if style_code is not None and style_code in profile["bjcp_styles"]:
             option["matches_style"] = True
@@ -214,7 +217,7 @@ def _water_options(
             {
                 "name": addition["name"],
                 "values": author_values,
-                "diagnostics": water_diagnostics(author_values),
+                "diagnostics": {} if mead else water_diagnostics(author_values),
             }
             for addition in beerjson["ingredients"].get("water_additions", [])
             if (author_values := water_addition_mg_l(addition)) is not None

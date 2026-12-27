@@ -18,7 +18,10 @@ function concentration(ion: (typeof ions)[number]) {
 <template>
   <div class="ion-grid">
     <dl>
-      <div v-for="ion in ions" :key="ion">
+      <div
+        v-for="ion in ions.filter((key) => key !== 'potassium' || targets.potassium !== undefined)"
+        :key="ion"
+      >
         <dt>{{ ionScales[ion].symbol }}</dt>
         <dd>{{ concentration(ion) }}</dd>
       </div>

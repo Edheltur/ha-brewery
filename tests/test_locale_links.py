@@ -22,6 +22,7 @@ class LocaleLinksTest(unittest.TestCase):
             "salts.json": {"salts": [{"name": "test_salt"}]},
             "instruments.json": {"profiles": []},
             "water_profiles.json": {"profiles": [{"name": "test_profile"}]},
+            "mead_water_profiles.json": {"profiles": [{"name": "test_mead"}]},
             "processes/all_grain.json": {
                 "stages": [
                     {
@@ -52,7 +53,10 @@ class LocaleLinksTest(unittest.TestCase):
         self.locale = {
             "salts": {"test_salt": {"title": "test"}},
             "instruments": {},
-            "water_profiles": {"test_profile": {"title": "test"}},
+            "water_profiles": {
+                "test_profile": {"title": "test"},
+                "test_mead": {"title": "test"},
+            },
             "process": {
                 "stages": {
                     "prepare": {
@@ -168,6 +172,7 @@ class LocaleCatalogTest(unittest.TestCase):
                 "salts.json",
                 "instruments.json",
                 "water_profiles.json",
+                "mead_water_profiles.json",
                 "processes/all_grain.json",
                 "bjcp-2021.json",
             )

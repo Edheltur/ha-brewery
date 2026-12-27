@@ -49,6 +49,11 @@ def check_catalog_links(catalogs):
 
     for filename, key, entries in (
         ("water_profiles.json", "profiles", profiles["profiles"]),
+        (
+            "mead_water_profiles.json",
+            "profiles",
+            catalogs["mead_water_profiles.json"]["profiles"],
+        ),
         ("salts.json", "salts", salts["salts"]),
     ):
         names = set()

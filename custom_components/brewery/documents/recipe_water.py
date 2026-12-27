@@ -36,6 +36,8 @@ def water_addition_mg_l(addition: WaterAdditionType) -> Ions | None:
     """Copy representable ion concentrations without the author's water volume."""
     result: Ions = {}
     for ion in ION_NAMES:
+        if ion not in addition:
+            continue
         amount = addition[ion]
         try:
             value = _mg_l(amount["value"], amount["unit"])

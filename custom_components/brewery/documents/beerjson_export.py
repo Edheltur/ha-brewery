@@ -13,7 +13,7 @@ from ..domain.efsm.brew_report import calculate_brew_report
 from ..domain.efsm.journal import restore_stage
 from ..domain.quantities import is_mass
 from .actual_smph_context import Issue
-from .export_water import ingredient_key, is_preparation_salt, project_water
+from .export_water import ingredient_key, is_replaced_preparation_salt, project_water
 from .factual_ibu import factual_input_basis
 from .hop_projection import effective_hops, effective_plan, same_variety
 from .recipe_water import recipe_targets_mg_l
@@ -134,12 +134,17 @@ def _export(
         _apply_ibu(recipe, batch, planned_hops, notes, completed=report is not None)
     ingredients = recipe["ingredients"]
     if replaced and "miscellaneous_additions" in ingredients:
+        potassium_replaced = all(
+            "potassium" in water for water in ingredients["water_additions"]
+        )
         ingredients["miscellaneous_additions"] = [
             addition
             for addition in ingredients["miscellaneous_additions"]
             if not (
                 addition["type"] == "water agent"
-                and is_preparation_salt(addition["name"])
+                and is_replaced_preparation_salt(
+                    addition["name"], potassium_replaced=potassium_replaced
+                )
             )
         ]
     original = recipe.get("notes")

@@ -15,9 +15,9 @@ if TYPE_CHECKING:
 
 _SALT_MASS_STEP = Decimal("0.01")
 type Ion = Literal[
-    "calcium", "magnesium", "sodium", "chloride", "sulfate", "bicarbonate"
+    "calcium", "magnesium", "sodium", "chloride", "sulfate", "bicarbonate", "potassium"
 ]
-ION_NAMES: tuple[Ion, ...] = (
+REQUIRED_WATER_IONS: tuple[Ion, ...] = (
     "calcium",
     "magnesium",
     "sodium",
@@ -25,6 +25,16 @@ ION_NAMES: tuple[Ion, ...] = (
     "sulfate",
     "bicarbonate",
 )
+
+ION_NAMES: tuple[Ion, ...] = (*REQUIRED_WATER_IONS, "potassium")
+POTASSIUM_BICARBONATE = "potassium_bicarbonate"
+
+
+def salt_available(name: str, targets: Ions | None) -> bool:
+    """Only enable potassium bicarbonate for a declared potassium target."""
+    return name != POTASSIUM_BICARBONATE or (
+        targets is not None and "potassium" in targets
+    )
 
 
 class Mineralization(NamedTuple):
@@ -83,6 +93,8 @@ def _calculate_mineralization(
         "sulfate": concentration("sulfate"),
         "bicarbonate": concentration("bicarbonate"),
     }
+    if targets is not None and "potassium" in targets:
+        concentrations["potassium"] = concentration("potassium")
     deviations = {
         ion: concentrations[ion] - targets[ion]
         for ion in ION_NAMES
@@ -111,7 +123,7 @@ def calculate_mineralization_plan(
     """Apply the same doses per liter to each vessel and round by vessel."""
     available = {salt["name"] for salt in catalog["salts"] if salt["ions"] is not None}
     for name, dose in doses.items():
-        if name not in available:
+        if name not in available or not salt_available(name, targets):
             raise ValueError(f"No ion contributions for salt form: {name}")
         if not isfinite(dose) or dose < 0:
             raise ValueError(

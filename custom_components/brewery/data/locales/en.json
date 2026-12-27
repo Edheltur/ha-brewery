@@ -351,6 +351,9 @@
     "magnesium_sulfate_heptahydrate": {
       "title": "Magnesium sulfate heptahydrate"
     },
+    "potassium_bicarbonate": {
+      "title": "Potassium bicarbonate"
+    },
     "sodium_bicarbonate": {
       "title": "Sodium bicarbonate (baking soda)"
     },
@@ -363,6 +366,22 @@
     }
   },
   "water_profiles": {
+    "mead_m00": {
+      "title": "Minimal mineralization",
+      "description": "Reverse-osmosis baseline."
+    },
+    "mead_m10": {
+      "title": "Light mineralization",
+      "description": "Light calcium and magnesium additions."
+    },
+    "mead_m01": {
+      "title": "Minimal mineralization with added alkalinity",
+      "description": "Reverse-osmosis baseline with potassium bicarbonate."
+    },
+    "mead_m11": {
+      "title": "Light mineralization with added alkalinity",
+      "description": "Light calcium and magnesium additions with potassium bicarbonate."
+    },
     "pale_malty": {
       "title": "Pale malty",
       "description": "Pale beer with a rounded malt accent."
@@ -1335,6 +1354,9 @@
       "sulfate": {
         "title": "Sulfate"
       },
+      "potassium": {
+        "title": "Potassium"
+      },
       "bicarbonate": {
         "title": "Bicarbonate"
       }
@@ -1345,6 +1367,7 @@
       "sodium": "Sodium Na⁺",
       "chloride": "Chloride Cl⁻",
       "sulfate": "Sulfate SO₄²⁻",
+      "potassium": "Potassium K⁺",
       "bicarbonate": "Bicarbonate HCO₃⁻"
     },
     "vessels": {

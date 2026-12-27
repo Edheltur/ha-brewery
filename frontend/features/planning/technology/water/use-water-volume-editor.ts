@@ -10,7 +10,10 @@ import {
 } from "../../../../shared/formatting/quantity-format";
 import { useHaComponents } from "../../../../shared/ha/ha-components";
 import type { Commands } from "../../../../websocket/models.jsonschema";
-import { mineralizationDraft } from "../../../water/mineralization-draft";
+import {
+  mineralizationDraft,
+  normalizeMineralizationDraft,
+} from "../../../water/mineralization-draft";
 import { targetsMgL, type Targets } from "../../../water/water-profile-selection";
 import type { PlanningDraft } from "../../session/planning-draft";
 import type { useBatchSession } from "../../session/use-batch-session";
@@ -71,6 +74,7 @@ export function useWaterVolumeEditor({
     const planned = batch.value?.water_targets;
     return planned ?? targetsMgL(savedRecipe.value?.target_ions);
   });
+  const hasPotassiumTarget = computed(() => targets.value.potassium !== undefined);
   const hasTargets = computed(() => Object.keys(targets.value).length > 0);
   const status = computed(() => batch.value?.water_plan_status);
   const waterBlock = computed(() => {
@@ -234,6 +238,7 @@ export function useWaterVolumeEditor({
     hass,
     onlineContext,
     hasTargets,
+    hasPotassiumTarget,
     scaledDraft,
     planningVolumes,
     blocked: () => blocked(),
@@ -282,19 +287,20 @@ export function useWaterVolumeEditor({
       mineralizationStale.value = false;
       const previous = restored.value?.form;
       waterTouched.value = Boolean(previous && Object.keys(previous.edits ?? {}).length);
-      initialMineralization.value = mineralizationDraft(previous);
+      initialMineralization.value = mineralizationDraft(hasPotassiumTarget.value, previous);
       if (formView.value && planningVolumes.value) restoreLegacySaltRemoval();
       else selectedRemovalContext.value = undefined;
       const editResidualIndependently =
         batch.value?.scaling_outdated &&
         form.value?.schema.some(({ name }) => name === "expected_kettle_residual_volume");
+      const savedMineralization = restored.value?.mineralization;
       mineralization.value =
-        formView.value &&
-        planningVolumes.value &&
-        hasTargets.value &&
-        restored.value?.mineralization !== null
-          ? (restored.value?.mineralization ??
-            (editResidualIndependently ? undefined : initialMineralization.value))
+        formView.value && planningVolumes.value && hasTargets.value && savedMineralization !== null
+          ? savedMineralization
+            ? normalizeMineralizationDraft(savedMineralization, hasPotassiumTarget.value)
+            : editResidualIndependently
+              ? undefined
+              : initialMineralization.value
           : undefined;
       const savedPreview = restored.value?.scalePreview;
       scaleRequired.value = Boolean(
@@ -458,9 +464,19 @@ export function useWaterVolumeEditor({
       if (formView.value && planningVolumes.value) restoreLegacySaltRemoval();
     });
 
-    watch(hasTargets, (available) => {
+    watch([hasTargets, hasPotassiumTarget], ([available, potassium], [wasAvailable]) => {
       if (!planningVolumes.value || !formView.value) return;
-      setMineralization(available ? mineralizationDraft() : undefined);
+      if (initialMineralization.value) {
+        initialMineralization.value = normalizeMineralizationDraft(
+          initialMineralization.value,
+          potassium,
+        );
+      }
+      if (available !== wasAvailable) {
+        setMineralization(available ? mineralizationDraft(potassium) : undefined);
+      } else if (mineralization.value) {
+        setMineralization(normalizeMineralizationDraft(mineralization.value, potassium));
+      }
     });
 
     watchMineralization();

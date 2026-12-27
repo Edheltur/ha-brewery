@@ -69,7 +69,10 @@ function validDraft(value: unknown): value is PlanningDraft {
       value.mineralization,
       (draft) =>
         draft === null ||
-        (record(draft) && Array.isArray(draft.forms) && draft.forms.every(string)),
+        (record(draft) &&
+          Array.isArray(draft.forms) &&
+          draft.forms.every(string) &&
+          optional(draft.potassiumIndex, (value) => value === null || index(value))),
     ) &&
     optional(value.removeSaltsContext, string) &&
     optional(value.focus, string) &&

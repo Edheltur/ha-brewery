@@ -87,7 +87,7 @@ export function planningReviewFixture(
     batchRevision: 10,
     basis: { mash: 23, sparge: originalSparge } as { mash: number | null; sparge: number | null },
     scaleAvailable: true,
-    waterTargets: undefined as { sulfate: number } | undefined,
+    waterTargets: undefined as { sulfate: number; potassium?: number } | undefined,
     legacySalts: false,
     externallyStarted: false,
     canStart: false,

@@ -126,12 +126,14 @@ const shared = computed(() => {
         }}
       </h5>
       <dl v-if="profile.available" class="ions">
-        <div v-for="(ion, i) in ions" :key="ion">
-          <dt :aria-label="i18n.translateDynamic(`water.ions.${ion}.title`) ?? ion">
-            {{ ionScales[ion].symbol }}
-          </dt>
-          <dd>{{ profile.values[i] ?? "—" }}</dd>
-        </div>
+        <template v-for="(ion, i) in ions" :key="ion">
+          <div v-if="ion !== 'potassium' || profile.values[i] !== undefined">
+            <dt :aria-label="i18n.translateDynamic(`water.ions.${ion}.title`) ?? ion">
+              {{ ionScales[ion].symbol }}
+            </dt>
+            <dd>{{ profile.values[i] ?? "—" }}</dd>
+          </div>
+        </template>
       </dl>
       <p v-else>{{ i18n.t("ui.planning.concentrations_unavailable") }}</p>
     </section>

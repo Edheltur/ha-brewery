@@ -3,7 +3,7 @@
 # ruff: noqa: TID252
 from typing import TYPE_CHECKING, Literal
 
-from ..domain.calculations.mineralization import ION_NAMES
+from ..domain.calculations.mineralization import ION_NAMES, REQUIRED_WATER_IONS
 from ..domain.calculations.water_volumes import liters
 from ..domain.tempered_volumes import REFERENCE_TEMPERATURE_C, TemperedVolume
 
@@ -49,15 +49,18 @@ _SALTS = frozenset(
     }
 )
 
+_POTASSIUM_SALTS = frozenset({"potassium_bicarbonate", "гидрокарбонат_калия"})
+
 
 def ingredient_key(name: str) -> str:
     """Normalize spelling separators for exact ingredient-name matching."""
     return "_".join(name.casefold().replace("_", " ").replace("-", " ").split())
 
 
-def is_preparation_salt(name: str) -> bool:
-    """Recognize recipe salts by their explicit names."""
-    return ingredient_key(name) in _SALTS
+def is_replaced_preparation_salt(name: str, *, potassium_replaced: bool) -> bool:
+    """Recognize salts represented by the exported water additions."""
+    key = ingredient_key(name)
+    return key in _SALTS or (potassium_replaced and key in _POTASSIUM_SALTS)
 
 
 def _reconcile(targets: Ions, calculated: Ions) -> Ions:
@@ -87,6 +90,8 @@ def _water_addition(
         "sulfate": {"unit": "mg/l", "value": profile["sulfate"]},
         "bicarbonate": {"unit": "mg/l", "value": profile["bicarbonate"]},
     }
+    if "potassium" in profile:
+        result["potassium"] = {"unit": "mg/l", "value": profile["potassium"]}
     if volume is not None:
         result["amount"] = liters(volume)
     return result
@@ -153,7 +158,7 @@ def project_water(
         recipe, targets, plan, profiles, actual, notes
     ):
         selected.append(profile)
-        if len(profile) == len(ION_NAMES):
+        if all(ion in profile for ion in REQUIRED_WATER_IONS):
             additions.append(
                 _water_addition(f"{vessel.capitalize()} water", profile, volume)
             )
@@ -185,7 +190,7 @@ def _apply_catalog_water(recipe: RecipeType, targets: Ions, notes: list[str]) ->
     notes.append(f"Known water targets (mg/L): {_ion_text(targets)}.")
     ingredients = recipe["ingredients"]
     original = ingredients.get("water_additions", [])
-    if len(targets) != len(ION_NAMES):
+    if any(ion not in targets for ion in REQUIRED_WATER_IONS):
         notes.append(
             "Six ion concentrations are required per water addition. Original BeerJSON water retained."
         )
