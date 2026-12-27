@@ -195,6 +195,12 @@ it("recovers a direct preparation from the finished report using its journal ID"
     occurred_at: brewStart,
     fermentation_batch_id: "request-a",
   } as const;
+  const second = {
+    ...entry,
+    id: "preparation-b",
+    name: "Tank B",
+    fermentation_batch_id: "request-b",
+  };
   const state = (linked: boolean) =>
     brewSnapshot({
       revision: linked ? 3 : 2,
@@ -210,22 +216,54 @@ it("recovers a direct preparation from the finished report using its journal ID"
               can_delete: false,
               form: { schema: [], data: {} },
             },
+            { entry: second, can_delete: false, form: { schema: [], data: {} } },
           ],
         },
       ],
     });
-  const fixture = brewFixture(state(false), ({ type, action }) => {
-    if (type === "brewery/brews/report") return brewReport(2, { stage: "completed" });
+  let linked = false;
+  const fixture = brewFixture(state(false), ({ type, action, entry_id }) => {
+    if (type === "brewery/brews/report") {
+      return brewReport(linked ? 3 : 2, { stage: "completed" });
+    }
     if (type === "config_entries/flow/progress") return [];
     if (type === "fermentation/batches") return { batches: [] };
     if (type === "brewery/brews/fermentation") {
-      if (action === "status") return { status: "entry_exists" };
-      return { status: "linked", entry_id: "device-a", state: state(true) };
+      if (action === "status") {
+        return entry_id === second.id ? { status: "unconfirmed" } : { status: "entry_exists" };
+      }
+      linked = true;
+      return { status: "linked", entry_id: "device-a" };
     }
     throw new Error(String(type));
   });
+  fixture.card.hass = {
+    ...fixture.client,
+    callWS: async <T>(request: { type: string }) => {
+      const result = await fixture.client.callWS<T>(request);
+      if (request.type !== "brewery/batches/list" || !Array.isArray(result)) return result;
+      return result.map((row) => ({
+        ...row,
+        fermenter_preparations: [
+          {
+            id: entry.id,
+            name: entry.name,
+            fermentation_batch_id: entry.fermentation_batch_id,
+            fermentation_entry_id: "device-a",
+          },
+        ],
+      })) as T;
+    },
+  };
+  await vi.waitFor(() =>
+    expect(fixture.root.querySelector(".fermentation-line")?.textContent).toContain("No data"),
+  );
+  expect(fixture.callWS).not.toHaveBeenCalledWith(
+    expect.objectContaining({ type: "brewery/batches/get" }),
+  );
   await fixture.openBatch();
   await fixture.click("Brew report");
+  await vi.waitFor(() => expect(fixture.subscribers.length).toBeGreaterThan(0));
   await fixture.click("Recover link");
   expect(fixture.callWS).toHaveBeenCalledWith({
     type: "brewery/brews/fermentation",
@@ -233,10 +271,27 @@ it("recovers a direct preparation from the finished report using its journal ID"
     entry_id: entry.id,
     action: "recover",
   });
+  fixture.push(state(true));
   await vi.waitFor(() =>
-    expect(fixture.root.querySelector(".report .fermentation-row")?.textContent).toContain(
-      "Tank A",
-    ),
+    expect(
+      fixture.callWS.mock.calls.filter(([r]) => r.type === "brewery/brews/report"),
+    ).toHaveLength(2),
+  );
+  await vi.waitFor(() => {
+    const [a, b] = fixture.root.querySelectorAll(".report .fermentation-row");
+    expect(a?.querySelector(".fermentation-summary")?.textContent).toContain("Tank A");
+    expect(a?.querySelector(".fermentation-status")?.textContent).toBe("No data");
+    expect(a?.textContent).not.toContain("Recover link");
+    expect(b?.textContent).toContain("Tank B");
+    expect(b?.querySelector(".fermentation-summary")).toBeNull();
+    expect(b?.textContent).toContain("Recover link");
+  });
+  expect(fixture.callWS).not.toHaveBeenCalledWith(
+    expect.objectContaining({
+      type: "brewery/brews/fermentation",
+      entry_id: second.id,
+      action: "recover",
+    }),
   );
 });
 

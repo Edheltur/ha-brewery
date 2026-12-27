@@ -32,10 +32,31 @@ if TYPE_CHECKING:
 def _anchor_observation(
     brew: StartedBrew, anchor: FermentationAnchor
 ) -> tuple[NormalizedDensity, Sample | None] | None:
-    if len(fermentation_anchors(brew)) != 1:
-        return None
+    anchors = fermentation_anchors(brew)
     if anchor["type"] == "transfer":
+        if len(anchors) > 1:
+            # Require one density attempt before sharing the report's homogeneous
+            # transfer observation across multiple devices.
+            if any(row["type"] != "transfer" for row in anchors):
+                return None
+            attempts = sum(
+                1
+                for entry in brew["journal"]
+                if entry["stage"] == "transfer"
+                and entry.get("checkpoint") == "end"
+                and (
+                    (entry["type"] == "measurement" and entry["metric"] == "density")
+                    or (
+                        entry["type"] == "sample"
+                        and ("hydrometer" in entry or "refractometer" in entry)
+                    )
+                )
+            )
+            if attempts != 1:
+                return None
         return transfer_observation(brew)
+    if len(anchors) != 1:
+        return None
     profiles = density_profiles(brew["instruments"])
     candidate = None
     for _, _, entry in journal_order(brew):
