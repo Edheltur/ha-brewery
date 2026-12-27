@@ -1659,6 +1659,17 @@ class MeasurementWebSocketTest(WebSocketTestCase):
             **{**hydro, "hydrometer": 1.06, "hydrometer_temperature": 20},
         )
         self.assertEqual((await kettle_density())["sg"], 1.06)
+        boil_end = (await command("report"))["result"]["extract"]["boil_end"]
+        self.assertGreater(boil_end["mass_kg"], 0)
+        self.assertIsNone(boil_end["potential_kg"])
+        self.assertIsNone(boil_end["efficiency_pct"])
+        exported = await self._batch_command("export", batch_id=batch_id)
+        self.assertTrue(exported["success"], exported)
+        [recipe] = json.loads(exported["result"]["document"])["beerjson"]["recipes"]
+        self.assertEqual(
+            recipe["ingredients"]["fermentable_additions"],
+            self.original["ingredients"]["fermentable_additions"],
+        )
         await record("measure_end_sample", ph=5.1)
         self.assertEqual((await kettle_density())["sg"], 1.06)
         await record("measure_end_sample", **invalid_density)
