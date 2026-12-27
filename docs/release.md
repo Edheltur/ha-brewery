@@ -19,4 +19,4 @@
 
 Для Python dev-зависимостей — [порядок обновления](../CONTRIBUTING.md#качество-python-кода). Для frontend сохраняйте согласованные изменения `package.json` и `package-lock.json`. Runtime-зависимости определяет [manifest.json](../custom_components/brewery/manifest.json).
 
-При повышении минимальной версии HA согласуйте требования, сверяйте `hacs.json`, настройки окружения, проверки и список точек входа интеграции по [CONTRIBUTING.md](../CONTRIBUTING.md). Обновите пользовательское требование в [README](../README.md#установка). Изменение версии интеграции — по явному указанию владельца.
+При повышении минимальной версии HA согласуйте требования, сверяйте `hacs.json`, настройки окружения, проверки и список точек входа интеграции по [CONTRIBUTING.md](../CONTRIBUTING.md). Обновите пользовательское требование в [README](../README.md#installation), [README.ru.md](../README.ru.md#установка) и обеих главах об установке ([RU](user/ru/installation.md), [EN](user/en/installation.md)). Изменение версии интеграции — по явному указанию владельца.

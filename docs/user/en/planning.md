@@ -1,0 +1,27 @@
+[Русский](../ru/planning.md) · **English** · [Contents](README.md) · [Brewery](../../../README.md)
+
+# Batch planning
+
+Open the recipe, select **Plan a batch**, enter the planned start and supply any missing water volumes. Select **Create batch**. The initial scale factor is ×1. Valid suggestions from the recipe, including zero, may be hidden during creation. Check them under **Technology** in the saved batch.
+
+<a name="water"></a>
+
+## Prepare grain and water
+
+1. Check the water target in the recipe. For reverse-osmosis water, choose a profile or enter concentrations in mg/L. After changing the target, recheck all planned batches using that recipe.
+2. In the batch, open **Technology → Water preparation**. Check mash water, sparge water and reserve in liters at 20 °C. If you plan to skip sparging, enter 0 L of sparge water. A blank field does not mean zero.
+3. To adjust ingredient amounts, enable **Scale recipe**. Change one volume whose original value was positive. For example, increasing mash water from 20 to 25 L gives a scale factor of ×1.25. Review the other volume and the recipe comparison. The reserve stays independent. Switching scaling off restores the original doses and leaves water volumes independent. Use **Restore original water volumes** to reset both.
+4. With a target set, select **Set up mineralization**. Select the salt forms you have. Check the automatically calculated doses for mash and sparge water, including the reserve, and any deviations from target. Match each salt form to its label. Avoid adding the author's reference doses twice. Concentrations are estimates.
+5. Select **Save water preparation** to accept the current calculation. Check deviations even if you can start the brew. Changing volumes or targets may require a new calculation. Without a target you can start without mineralization.
+
+**After v1.2.0.** The water editor accepts an **Expected kettle residue**. A target of 25 L in the fermenters plus 3 L left behind gives a planned post-boil kettle volume of 28 L at 20 °C. This field neither adds water nor rescales the recipe. Leave it blank if unknown. Enter 0 only for a known zero residue.
+
+## Before you start
+
+- In **Technology**, select grain for milling, the moistening percentage, chiller and pre-chiller. Check the target pH range for a cooled sample. Set up [hopping](hopping.md) if needed.
+- Under **Ingredients → Shopping list**, review the scaled quantities. Adjust the quantity to buy or exclude an item. The list includes grain, flakes, lactose, other extract sources, hops, yeast and additions such as vanilla. It excludes water and water treatment salts and acids. You can [send shopping items](integrations.md#lists) before accepting mineralization.
+- **After v1.2.0.** Diagnostics on **Overview** refer to the saved plan. Saving manual water volumes clears the input reminder. Scaling still needs both original volumes with at least one positive. If prompted, select **Recalculate scale** and confirm the plan to refresh diagnostics. Fermentation and packaging notes are also available here.
+
+Once you’ve checked the plan, open **Overview** and select **Start brew**. Choose your [measuring instruments](measurements.md) in the form that opens. Select **Start brew** again to confirm. At that point, Brewery takes a snapshot of the recipe, process, water plan and instruments.
+
+From then on, notes come from the snapshot and overview diagnostics only flag its targets outside BJCP ranges. Use the batch plan for quantities and targets. [Continue to brew day](brew-day.md).

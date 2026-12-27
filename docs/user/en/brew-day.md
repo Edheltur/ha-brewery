@@ -1,0 +1,29 @@
+[Русский](../ru/brew-day.md) · **English** · [Contents](README.md) · [Brewery](../../../README.md)
+
+# Brew day
+
+Start the brew from the [reviewed plan](planning.md). The card shows the current stage, recorded events and available actions. Confirm each operation after carrying it out. Complete the required steps and review any warnings about missing measurements before moving on.
+
+## From preparation to cooling
+
+1. **Preparation.** Check manual additions, weigh ingredients, and condition and mill the grain as planned. Mark the grain, brewery and instruments ready. If using salts, weigh them separately for each vessel and confirm **Add water salts** once all water is ready.
+2. **Heating mash water → Mashing.** Check the actual water volume, mash in and follow the rest schedule. Record samples and any acid additions.
+3. **Lautering and sparging → Pre-boil.** Record the water portions actually added. Once the wort is collected, enter [pre-boil readings](measurements.md#checkpoints). [Refine hop doses](hopping.md#refine) if needed.
+4. **Boiling.** Confirm each addition separately. Record any top-up water. Take end-of-boil readings after the final top-up and thorough mixing.
+5. **Cooling.** Record additions and wort temperatures. If chilling the entire batch in the kettle, it helps to record when the wort reaches 90, 80, 70, 60 and 50 °C. Leave missed readings blank. Confirm the fermenter is ready.
+
+## What to confirm
+
+- For a regular addition, confirm the displayed dose after adding it. If only the author's timing is available, track the moment yourself. Correct the actual amount or time in the [log](reports.md).
+- In new all-grain batches, sugar, lactose, honey and malt extracts with a mass and a supported addition stage need individual confirmation, even when added at mash-in. Without confirmation, dependent estimates remain unknown and the export retains the original plan with an explanation.
+- **After v1.2.0.** A reference row for a manual addition gives the batch dose and recipe condition during preparation and brewing. These rows have no separate confirmation.
+
+**After v1.2.0.** The notes icon in the header opens the full notes from the recipe snapshot. Mash, sparge and boil operations show the corresponding profile notes. Rest descriptions are available beside schedule entries. **Finish reading** takes you back to where you opened the notes. Use the batch plan for current amounts.
+
+<a name="transfer"></a>
+
+## Transfer to fermenters
+
+1. Select **Measure OG sample** if you have a representative sample. Use **Record transfer** for each fermenter. Give it a name and enter volume and temperature if measured.
+2. Select the yeast actually pitched when recording the transfer or use **Record yeast** on that transfer later. Each transfer takes one yeast entry from the recipe. Check the pitch time. Record kettle residue after the final transfer if known.
+3. **Finish brew day** requires at least one transfer and a yeast pitch for every transfer. [Linking Fermentation](integrations.md#fermentation) is optional. Finishing opens the [report](reports.md).
