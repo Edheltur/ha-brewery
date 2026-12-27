@@ -27,7 +27,7 @@ class AdditionTimingTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.loader = DocumentLoader()
-        cls.process = read_json(DATA / "process.json")
+        cls.process = read_json(DATA / "processes" / "all_grain.json")
 
     def setUp(self) -> None:
         self.brew = stock_example("brew.json")

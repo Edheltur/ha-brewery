@@ -22,7 +22,7 @@ class LocaleLinksTest(unittest.TestCase):
             "salts.json": {"salts": [{"name": "test_salt"}]},
             "instruments.json": {"profiles": []},
             "water_profiles.json": {"profiles": [{"name": "test_profile"}]},
-            "process.json": {
+            "processes/all_grain.json": {
                 "stages": [
                     {
                         "name": "prepare",
@@ -69,6 +69,21 @@ class LocaleLinksTest(unittest.TestCase):
         return list(check_locale_links(self.catalogs, self.locale, language, **kwargs))
 
     def test_complete_live_keys(self) -> None:
+        self.assertEqual(self.errors(), [])
+
+    def test_additional_process_requires_its_own_stage_keys(self) -> None:
+        self.catalogs["processes/test.json"] = {
+            "stages": [{"name": "alternative"}],
+        }
+        for language in ("en", "ru"):
+            with self.subTest(language=language):
+                self.assertTrue(
+                    any("alternative" in error for error in self.errors(language))
+                )
+        self.locale["process"]["stages"]["alternative"] = {
+            "title": "Alternative",
+            "commands": {},
+        }
         self.assertEqual(self.errors(), [])
 
     def test_missing_and_unknown_salt(self) -> None:
@@ -153,7 +168,7 @@ class LocaleCatalogTest(unittest.TestCase):
                 "salts.json",
                 "instruments.json",
                 "water_profiles.json",
-                "process.json",
+                "processes/all_grain.json",
                 "bjcp-2021.json",
             )
         }

@@ -19,6 +19,11 @@ from custom_components.brewery.documents.batch_planning import (
     WaterPlanStatus,
     WaterVolumesRequiredError,
 )
+from custom_components.brewery.documents.brew_journal import BrewJournal
+from custom_components.brewery.documents.process_registry import (
+    ProcessSelectionError,
+    select_process,
+)
 from custom_components.brewery.documents.recipe_catalog import (
     RecipeCatalog,
     RecipeInUseError,
@@ -43,6 +48,7 @@ from custom_components.brewery.domain.calculations.water_volumes import (
     UnsupportedMashError,
     water_volume_defaults,
 )
+from custom_components.brewery.domain.efsm import InvalidProcess
 from custom_components.brewery.domain.efsm.addition_timing import build_action_time_plan
 from custom_components.brewery.domain.storage.sqlite import (
     DocumentStore,
@@ -639,7 +645,9 @@ class BatchPlanningTest(unittest.TestCase):
         self.assertEqual(brew["planned_at"], _PLANNED_AT)
         self.assertEqual(brew["journal"], [])
         process = self.loader.process(
-            (SCHEMAS.parent / "data" / "process.json").read_text(encoding="utf-8")
+            (SCHEMAS.parent / "data" / "processes" / "all_grain.json").read_text(
+                encoding="utf-8"
+            )
         )
         self.assertEqual(brew["process"], process)
         self.assertLessEqual(before, datetime.fromisoformat(brew["started_at"]))
@@ -1527,6 +1535,282 @@ class BatchPlanningTest(unittest.TestCase):
         self.planning.delete(batch_id, expected_revision=relinked.revision)
         self.catalog.delete(second, expected_revision=1)
         self.assertEqual(self.catalog.list(), [])
+
+    def test_create_rejects_process_confirmation_even_with_recipe_cas(self) -> None:
+        source = json.loads(self._beerjson())
+        beer = source["beerjson"]["recipes"][0]
+        beer["type"] = "extract"
+        beer.pop("boil", None)
+        without_boil = self.catalog.import_new(json.dumps(source), 0)
+        beer["boil"] = {"name": "Boil", "boil_time": {"unit": "min", "value": 15}}
+        with_boil = self.catalog.import_new(json.dumps(source), 0)
+
+        for recipe, cas in (
+            (without_boil, {}),
+            (without_boil, {"expected_recipe_revision": without_boil.revision}),
+            (with_boil, {"expected_recipe_revision": with_boil.revision}),
+        ):
+            recipe_id = recipe.payload["id"]
+            with (
+                self.subTest(recipe_id=recipe_id, cas=cas),
+                self.assertRaisesRegex(
+                    ProcessSelectionError, "Confirm the process after creating"
+                ),
+            ):
+                self.planning.create(
+                    recipe_id,
+                    _PLANNED_AT,
+                    **_VOLUMES,
+                    **cas,
+                    clarifications={
+                        "process": {
+                            "recipe_id": recipe_id,
+                            "recipe_revision": recipe.revision,
+                            "mode": "mix",
+                        }
+                    },
+                )
+        self.assertEqual(self.planning.list(), [])
+        batch = self.planning.create(
+            without_boil.payload["id"], _PLANNED_AT, **_VOLUMES
+        )
+        self.assertNotIn("process", batch.payload["clarifications"])
+
+    def test_process_selection_accepts_explicit_heat_and_boil_parameters(self) -> None:
+        source = json.loads(self._beerjson())
+        beer = source["beerjson"]["recipes"][0]
+        beer["type"] = "extract"
+        beer.pop("boil", None)
+        recipe = self.catalog.import_new(json.dumps(source), 0)
+        for mode, duration, temperature, status in (
+            ("heat", 30, 65, "unavailable"),
+            ("boil", 30, None, "unavailable"),
+            ("other", 30, None, "incompatible_mode"),
+            ("boil", 0, None, "parameters_required"),
+            ("heat", -1, 65, "parameters_required"),
+            ("heat", 30, "65", "parameters_required"),
+            ("heat", 30, True, "parameters_required"),
+            ("heat", 30, float("inf"), "parameters_required"),
+            ("heat", 30, float("nan"), "parameters_required"),
+        ):
+            with self.subTest(mode=mode, duration=duration, temperature=temperature):
+                clarification = {
+                    "recipe_id": recipe.payload["id"],
+                    "recipe_revision": recipe.revision,
+                    "mode": mode,
+                    "duration_seconds": duration,
+                    "temperature_c": temperature,
+                }
+                selected = select_process(
+                    self.loader, recipe.payload, recipe.revision, clarification
+                )
+                expected = {"status": status}
+                if mode != "other":
+                    expected["mode"] = mode
+                self.assertEqual(selected.selection, expected)
+                self.assertIsNone(selected.process)
+
+        beer["type"] = "partial mash"
+        unsupported = self.catalog.import_new(json.dumps(source), 0)
+        self.assertEqual(
+            select_process(
+                self.loader, unsupported.payload, unsupported.revision
+            ).selection,
+            {"status": "unsupported_type"},
+        )
+
+    def test_process_confirmation_checks_both_revisions_and_reimport(self) -> None:
+        source = json.loads(self._beerjson())
+        beer = source["beerjson"]["recipes"][0]
+        beer["type"] = "extract"
+        beer.pop("boil", None)
+        recipe = self.catalog.import_new(json.dumps(source), 0)
+        recipe_id = recipe.payload["id"]
+        batch = self.planning.create(recipe_id, _PLANNED_AT, **_VOLUMES)
+        batch_id = batch.payload["id"]
+
+        def confirm(batch_revision, recipe_revision, **selection):
+            return self.planning.confirm_process(
+                batch_id,
+                expected_revision=batch_revision,
+                expected_recipe_revision=recipe_revision,
+                **selection,
+            )
+
+        with self.assertRaisesRegex(ProcessSelectionError, "parameters_required"):
+            confirm(batch.revision, recipe.revision, mode="heat", duration_seconds=30)
+        with self.assertRaisesRegex(ProcessSelectionError, "parameters_required"):
+            confirm(batch.revision, recipe.revision, mode="boil")
+        with self.assertRaisesRegex(ProcessSelectionError, "incompatible_mode"):
+            confirm(batch.revision, recipe.revision, mode="all_grain")
+        self.assertEqual(self.planning.read(batch_id), batch)
+
+        accepted = confirm(batch.revision, recipe.revision, mode="mix")
+        clarification = accepted.payload["clarifications"]["process"]
+        self.assertEqual(clarification["recipe_revision"], recipe.revision)
+        self.assertEqual(
+            select_process(
+                self.loader, recipe.payload, recipe.revision, clarification
+            ).selection,
+            {"status": "unavailable", "mode": "mix"},
+        )
+        with self.assertRaisesRegex(ProcessSelectionError, "unavailable"):
+            self.planning.start(
+                batch_id,
+                expected_revision=accepted.revision,
+                expected_recipe_revision=recipe.revision,
+            )
+        with self.assertRaises(RevisionConflictError):
+            confirm(batch.revision, recipe.revision, mode="mix")
+        revised = self.catalog.reimport(
+            recipe_id, json.dumps(source), 0, expected_revision=recipe.revision
+        )
+        with self.assertRaises(RevisionConflictError):
+            confirm(accepted.revision, recipe.revision, mode="mix")
+        with self.assertRaisesRegex(ProcessSelectionError, "confirmation_required"):
+            self.planning.start(
+                batch_id,
+                expected_revision=accepted.revision,
+                expected_recipe_revision=revised.revision,
+            )
+        self.assertEqual(self.planning.read(batch_id), accepted)
+        confirmed_again = confirm(accepted.revision, revised.revision, mode="mix")
+        self.assertEqual(
+            confirmed_again.payload["clarifications"]["process"]["recipe_revision"],
+            revised.revision,
+        )
+
+        alternate = {
+            "initial_stage": "preparation",
+            "stages": [
+                {
+                    "name": "preparation",
+                    "commands": [{"name": "finish_test", "to": "completed"}],
+                },
+                {"name": "completed"},
+            ],
+        }
+        path = self.path.with_name("test-process.json")
+        path.write_text(json.dumps(alternate), encoding="utf-8")
+        calculation = DirectWaterCalculation({"calcium_chloride_dihydrate": 0.1})
+        draft = self.planning.preview_water_plan(
+            batch_id, calculation, expected_revision=confirmed_again.revision
+        )
+        reviewed = self.planning.accept_water_plan(
+            batch_id,
+            calculation,
+            confirmation=draft.confirmation,
+            expected_revision=confirmed_again.revision,
+        )
+        with patch.dict(
+            "custom_components.brewery.documents.process_registry._CONFIGURATIONS",
+            {"mix": path},
+        ):
+            preview = select_process(
+                self.loader,
+                revised.payload,
+                revised.revision,
+                reviewed.payload["clarifications"]["process"],
+            )
+            started = self.planning.start(
+                batch_id,
+                expected_revision=reviewed.revision,
+                expected_recipe_revision=revised.revision,
+            )
+        self.assertEqual(preview.selection, {"status": "ready", "mode": "mix"})
+        self.assertEqual(started.payload["brew"]["process"], preview.process)
+        self.assertEqual(started.payload["brew"]["process"], alternate)
+        with open_document_store(self.path) as reopened:
+            self.assertEqual(
+                BrewJournal(reopened, self.loader, {}).read(batch_id), started
+            )
+
+    def test_mead_with_author_boil_rejects_heat_and_mix(self) -> None:
+        source = json.loads(self._beerjson())
+        beer = source["beerjson"]["recipes"][0]
+        beer["type"] = "mead"
+        beer["boil"] = {"name": "Boil", "boil_time": {"unit": "min", "value": 15}}
+        recipe = self.catalog.import_new(json.dumps(source), 0)
+        batch = self.planning.create(recipe.payload["id"], _PLANNED_AT, **_VOLUMES)
+        self.assertEqual(
+            select_process(self.loader, recipe.payload, recipe.revision).selection,
+            {"status": "unavailable", "mode": "boil"},
+        )
+        for mode, parameters in (
+            ("mix", {}),
+            ("heat", {"duration_seconds": 180, "temperature_c": 70}),
+        ):
+            with (
+                self.subTest(mode=mode),
+                self.assertRaisesRegex(ProcessSelectionError, "recipe_conflict"),
+            ):
+                self.planning.confirm_process(
+                    batch.payload["id"],
+                    expected_revision=batch.revision,
+                    expected_recipe_revision=recipe.revision,
+                    mode=mode,
+                    **parameters,
+                )
+
+    def test_restart_executes_each_pinned_graph_including_legacy_extract(self) -> None:
+        example = json.loads((SCHEMAS / "brew.json").read_text())["examples"][-1]
+        example["recipe"]["beerjson"]["type"] = "extract"
+        alternative = {
+            "initial_stage": "preparation",
+            "stages": [
+                {
+                    "name": "preparation",
+                    "commands": [{"name": "finish_test", "to": "completed"}],
+                },
+                {"name": "completed"},
+            ],
+        }
+        for batch_id, snapshot in (
+            ("completed", example),
+            (
+                "legacy",
+                {
+                    **example,
+                    "journal": [],
+                    "process": self.loader.process(
+                        (
+                            SCHEMAS.parent / "data" / "processes" / "all_grain.json"
+                        ).read_text(encoding="utf-8")
+                    ),
+                },
+            ),
+            ("alternate", {**example, "journal": [], "process": alternative}),
+            (
+                "invalid",
+                {
+                    **example,
+                    "journal": [],
+                    "process": {**alternative, "initial_stage": "absent"},
+                },
+            ),
+        ):
+            batch = self.loader.batch_payload({"id": batch_id, "brew": snapshot})
+            self.store.insert("batch", batch_id, batch, summary={})
+
+        with open_document_store(self.path) as reopened:
+            journal = BrewJournal(reopened, self.loader, {})
+            self.assertEqual(journal.read("completed").payload["brew"], example)
+            self.assertEqual(
+                [
+                    command.name
+                    for command in journal.inspect_commands("alternate").payload
+                ],
+                ["finish_test"],
+            )
+            self.assertNotIn(
+                "finish_test",
+                {
+                    command.name
+                    for command in journal.inspect_commands("legacy").payload
+                },
+            )
+            with self.assertRaisesRegex(InvalidProcess, "Unknown initial stage"):
+                journal.inspect_commands("invalid")
 
     def test_completed_batch_keeps_snapshot_and_rejects_planning_changes(self) -> None:
         recipe = self.catalog.import_new(self._beerjson(), 0).payload

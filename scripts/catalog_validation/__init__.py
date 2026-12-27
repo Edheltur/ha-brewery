@@ -63,9 +63,13 @@ def main(package: Path = PACKAGE) -> int:
     """Return a nonzero exit status if any validation fails."""
     try:
         validators = load_validators(package)
+        schemas = CATALOG_SCHEMAS | {
+            path.relative_to(package / "data").as_posix(): "process.json"
+            for path in sorted((package / "data" / "processes").glob("*.json"))
+        }
         catalogs = {
             filename: read_json(package / "data" / filename, package=package)
-            for filename in CATALOG_SCHEMAS
+            for filename in schemas
         }
     except ValueError as error:
         print(error, file=sys.stderr)
@@ -73,7 +77,7 @@ def main(package: Path = PACKAGE) -> int:
 
     errors = [
         f"{filename}: {error.json_path}: {error.message}"
-        for filename, schema in CATALOG_SCHEMAS.items()
+        for filename, schema in schemas.items()
         for error in validators[schema].iter_errors(catalogs[filename])
     ]
     if not errors:
@@ -94,12 +98,19 @@ def main(package: Path = PACKAGE) -> int:
         except ValueError as error:
             errors.append(f"beer-glassware.json: {error}")
         errors.extend(check_catalog_links(catalogs))
-        errors.extend(check_process_links(catalogs["process.json"]))
-        errors.extend(
-            check_process_bindings(
-                catalogs["process.json"], validators["brew_context.json"].schema
+        for filename, schema in schemas.items():
+            if schema != "process.json":
+                continue
+            process = catalogs[filename]
+            errors.extend(
+                f"{filename}: {error}"
+                for error in (
+                    *check_process_links(process),
+                    *check_process_bindings(
+                        process, validators["brew_context.json"].schema
+                    ),
+                )
             )
-        )
     if not errors:
         locale_schema = validators["locale.json"].schema
         units = locale_schema["properties"]["units"]["properties"]

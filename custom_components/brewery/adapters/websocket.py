@@ -55,6 +55,7 @@ from ..documents.hop_packages import (
 )
 from ..documents.hop_plan import HopPlanOutdatedError
 from ..documents.hop_projection import effective_plan
+from ..documents.process_registry import ProcessSelectionError, select_process
 from ..documents.recipe_catalog import (
     RecipeCatalog,
     RecipeInUseError,
@@ -255,9 +256,8 @@ def _read_recipe_result(store: DocumentStore, recipe_id: str) -> RecipeResult | 
             result["bjcp_style"] = confirmed
             result["glass"] = _glassware()[f"{match['code']}:{match['name']}"]
     result["water"] = _water_options(document.payload, style_code, edition)
-    process = _loader().process(
-        (_SCHEMA.parent.parent / "data" / "process.json").read_text(encoding="utf-8")
-    )
+    selected = select_process(_loader(), document.payload, document.revision)
+    result["process_selection"] = selected.selection
     composition = recipe_composition(beerjson)
     result["normalized_ingredients"] = [
         {
@@ -268,7 +268,7 @@ def _read_recipe_result(store: DocumentStore, recipe_id: str) -> RecipeResult | 
         }
         for dose in composition.doses
     ]
-    diagnostics = recipe_diagnostics(document.payload, process, composition)
+    diagnostics = recipe_diagnostics(document.payload, selected.process, composition)
     ranges = recipe_style_ranges(beerjson, match)
     if ranges:
         result["style_ranges"] = [
@@ -677,6 +677,10 @@ async def _async_export(
 _PLANNING_ERRORS: dict[type[Exception], tuple[str, str]] = {
     BatchNotFoundError: ("batch_not_found", "Batch was not found"),
     BatchStartedError: ("batch_started", "The brew has already started"),
+    ProcessSelectionError: (
+        "process_unavailable",
+        "The recipe and batch do not identify an enabled process",
+    ),
     RecipeNotFoundError: ("recipe_not_found", "Recipe was not found"),
     RevisionConflictError: (
         "planning_conflict",

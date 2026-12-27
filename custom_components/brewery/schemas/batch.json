@@ -22,6 +22,19 @@
     "clarifications": {
       "type": "object",
       "properties": {
+        "process": {
+          "title": "ProcessClarification",
+          "type": "object",
+          "properties": {
+            "recipe_id": {"type": "string", "minLength": 1},
+            "recipe_revision": {"type": "integer", "minimum": 1},
+            "mode": {"$ref": "process_selection.json#/$defs/ProcessMode"},
+            "duration_seconds": {"type": "integer", "exclusiveMinimum": 0},
+            "temperature_c": {"type": "number"}
+          },
+          "required": ["recipe_id", "recipe_revision", "mode"],
+          "additionalProperties": false
+        },
         "expected_kettle_residual_volume": {
           "$ref": "tempered_volume.json",
           "properties": {

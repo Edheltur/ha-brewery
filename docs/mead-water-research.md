@@ -171,15 +171,17 @@ import numpy as np
 from scipy.optimize import nnls
 from decimal import Decimal, ROUND_HALF_UP
 
-A = np.array([
-    [272.6, 232.8, 0, 0, 0, 0],
-    [0, 0, 98.6, 0, 0, 0],
-    [0, 0, 0, 273.7, 393.4, 0],
-    [482.3, 0, 0, 0, 606.6, 0],
-    [0, 557.9, 389.7, 0, 0, 0],
-    [0, 0, 0, 726.3, 0, 609.5],
-    [0, 0, 0, 0, 0, 390.5],
-])
+A = np.array(
+    [
+        [272.6, 232.8, 0, 0, 0, 0],
+        [0, 0, 98.6, 0, 0, 0],
+        [0, 0, 0, 273.7, 393.4, 0],
+        [482.3, 0, 0, 0, 606.6, 0],
+        [0, 557.9, 389.7, 0, 0, 0],
+        [0, 0, 0, 726.3, 0, 609.5],
+        [0, 0, 0, 0, 0, 390.5],
+    ]
+)
 targets = {
     "M00": [0, 0, 0, 0, 0, 0, 0],
     "M01": [0, 0, 0, 0, 0, 37, 23],
@@ -188,17 +190,16 @@ targets = {
 }
 seeds = {
     "M00": [0, 0, 0, 0, 0, 0],
-    "M01": [0, 0, 0, 0, 0, .06],
-    "M10": [.06, .04, .03, 0, 0, 0],
-    "M11": [.06, .04, .03, 0, 0, .06],
+    "M01": [0, 0, 0, 0, 0, 0.06],
+    "M10": [0.06, 0.04, 0.03, 0, 0, 0],
+    "M11": [0.06, 0.04, 0.03, 0, 0, 0.06],
 }
-q = 1 / np.array([20.039, 12.153, 22.990, -35.453,
-                  -48.03, -61.016, 39.098])
+q = 1 / np.array([20.039, 12.153, 22.990, -35.453, -48.03, -61.016, 39.098])
 # Последний допуск K — исследовательский, не действующий контракт.
 tol = np.array([5, 2, 5, 5, 5, 10, 5])
 for name, t in targets.items():
     c = A @ seeds[name]
-    assert np.array_equal(np.floor(c + .5), t)
+    assert np.array_equal(np.floor(c + 0.5), t)
     print(name, c, q @ c, q @ t)
 for form in ("dihydrate", "anhydrous"):
     B = A.copy()
@@ -210,11 +211,16 @@ for form in ("dihydrate", "anhydrous"):
         x, _ = nnls(B / d[:, None], t / d)
         print(form, name, x)
         for V in (2, 10, 25):
-            m = np.array([
-                float(Decimal(str(z * V)).quantize(
-                    Decimal("0.01"), rounding=ROUND_HALF_UP))
-                for z in x
-            ])
+            m = np.array(
+                [
+                    float(
+                        Decimal(str(z * V)).quantize(
+                            Decimal("0.01"), rounding=ROUND_HALF_UP
+                        )
+                    )
+                    for z in x
+                ]
+            )
             c = B @ m / V
             assert np.all(np.abs(c - t) <= tol)
             print(V, m, c, max(abs(c - t)), q @ c)

@@ -3,7 +3,6 @@
 # ruff: noqa: TID252
 from datetime import UTC, datetime, timedelta
 from math import isfinite
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
@@ -19,6 +18,7 @@ from ..documents.catalog_projection import batch_summaries
 from ..documents.hop_plan import HopPlanStatus, hop_plan_status
 from ..documents.hop_projection import effective_hops, effective_plan, project_recipe
 from ..documents.instruments import instrument_profiles
+from ..documents.process_registry import select_process
 from ..documents.recipe_catalog import RecipeCatalog, RecipeNotFoundError
 from ..documents.recipe_water import recipe_targets_mg_l
 from ..domain.calculations.brew_context import (
@@ -248,21 +248,34 @@ def _list(store: DocumentStore) -> list[BatchListEntry]:
     return sorted(entries, key=order)
 
 
-def _add_plan_diagnostics(
+def _project_process_and_diagnostics(
     loader: DocumentLoader,
     result: BatchPlanningResult,
     original: Recipe,
+    recipe_revision: int,
     style: Style | None,
 ) -> None:
+    selected = select_process(
+        loader,
+        original,
+        recipe_revision,
+        result["batch"].get("clarifications", {}).get("process"),
+    )
+    result["process_selection"] = selected.selection
+    if selected.selection["status"] == "ready":
+        result["start_form"] = {
+            "schema": [
+                instrument_field(instrument_profiles(loader).values(), multiple=True)
+            ],
+            "data": {"instruments": []},
+        }
     effective = result.get("effective_recipe")
     if effective is None:
         return
     plan = result["batch"].get("water_plan", {})
-    process_path = Path(__file__).resolve().parents[1] / "data" / "process.json"
-    process = loader.process(process_path.read_text(encoding="utf-8"))
     diagnostics = recipe_diagnostics(
         effective,
-        process,
+        selected.process,
         original=original,
         saved_volumes=("mash_water_volume" in plan, "sparge_water_volume" in plan),
     )
@@ -357,7 +370,9 @@ def _get(
                 hop_plan_status(batch, recipe.payload),
                 batch.get("hop_plan"),
             )
-        _add_plan_diagnostics(loader, result, recipe.payload, match)
+        _project_process_and_diagnostics(
+            loader, result, recipe.payload, recipe.revision, match
+        )
         result["suggest_ice"] = suggests_ice(batch.get("clarifications", {}))
         rows: list[PreparationTask] = []
         for task in preparation_tasks(batch, recipe.payload):
@@ -374,12 +389,6 @@ def _get(
         result["water_plan_status"] = planning.water_plan_status(
             batch, original=recipe.payload
         ).value
-        result["start_form"] = {
-            "schema": [
-                instrument_field(instrument_profiles(loader).values(), multiple=True)
-            ],
-            "data": {"instruments": []},
-        }
         result["edit_form"] = _form(
             (
                 TemperedVolume(mash).liters_at(REFERENCE_TEMPERATURE_C)

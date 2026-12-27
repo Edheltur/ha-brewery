@@ -88,7 +88,10 @@ class ProcessTest(unittest.TestCase):
     def test_documented_process_diagram(self) -> None:
         doc = (ROOT / "docs" / "ha-brewery.md").read_text(encoding="utf-8")
         locale = read_json(DATA / "locales" / "ru.json")
-        self.assertIn(process_diagram(read_json(DATA / "process.json"), locale), doc)
+        self.assertIn(
+            process_diagram(read_json(DATA / "processes" / "all_grain.json"), locale),
+            doc,
+        )
 
     def test_invalid_hint_references(self) -> None:
         context = self.validators["brew_context.json"].schema

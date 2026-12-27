@@ -2766,6 +2766,7 @@
       "title": "RecipeResult",
       "type": "object",
       "properties": {
+        "process_selection": {"$ref": "process_selection.json"},
         "recipe": {
           "$ref": "recipe.json"
         },
@@ -2884,6 +2885,7 @@
       "title": "BatchPlanningResult",
       "type": "object",
       "properties": {
+        "process_selection": {"$ref": "process_selection.json"},
         "diagnostics": {"type": "array", "items": {"$ref": "#/$defs/RecipeDiagnostic"}},
         "batch": { "$ref": "batch.json" },
         "revision": { "type": "integer" },
