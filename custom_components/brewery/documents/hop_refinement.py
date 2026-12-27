@@ -17,6 +17,7 @@ from ..domain.calculations.smph_search import SearchUnavailable
 from ..domain.efsm import CommandUnavailable
 from ..domain.efsm.addition_timing import build_action_time_plan
 from ..domain.efsm.journal import restore_stage
+from ..domain.efsm.non_grain import is_non_grain
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -106,9 +107,13 @@ def require_refinement_window(
 ) -> datetime | None:
     """Admit changes only during heating or before the first due boil addition."""
     stage = restore_stage(brew)
-    if stage.stage not in {"pre_boil", "boil"} or any(
-        entry["type"] == "ingredient_added" and entry["ingredient_kind"] == "hop"
-        for entry in brew["journal"]
+    if (
+        is_non_grain(brew)
+        or stage.stage not in {"pre_boil", "boil"}
+        or any(
+            entry["type"] == "ingredient_added" and entry["ingredient_kind"] == "hop"
+            for entry in brew["journal"]
+        )
     ):
         raise CommandUnavailable("hop_refinement_closed")
     exited = {
