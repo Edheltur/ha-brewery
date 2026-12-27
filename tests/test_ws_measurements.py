@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 from ws_support import _START_MASH, WebSocketTestCase
 
+from custom_components.brewery import async_setup_entry, async_unload_entry
 from custom_components.brewery.adapters.fermentation import _proposals
 from custom_components.brewery.adapters.websocket import STORAGE
 from custom_components.brewery.documents.catalog_projection import (
@@ -107,6 +108,9 @@ class MeasurementWebSocketTest(WebSocketTestCase):
         await execute("finish_to_fermenter_preparation")
         self.assertIsNone((await report())["volumes"]["total_water_l"])
         await execute("confirm_og_basis", portion_id=portion, comparable=True)
+        await execute(
+            "add_gravity_ingredient", portion_id=portion, name="Extract", amount=500
+        )
         await execute("observe_wort", portion_id=portion, value=19, temperature=20)
         await execute(
             "record_fermenter_preparation",
@@ -782,6 +786,11 @@ class MeasurementWebSocketTest(WebSocketTestCase):
         await execute("observe_wort", portion_id=b, value=20, temperature=20)
         await execute("confirm_og_basis", portion_id=b, comparable=True)
         await execute("measure_sample", portion_id=b, hydrometer=1.09, **paired)
+        await execute("confirm_og_basis", portion_id=a, comparable=True)
+        unpitched = await execute(
+            "record_fermenter_preparation", portion_id=a, name="A", yeast_index="none"
+        )
+        anchor = unpitched["journal"][-1]["entries"][-1]["entry"]
         added = await execute(
             "add_gravity_ingredient", portion_id=a, name="Honey", amount=500
         )
@@ -833,16 +842,40 @@ class MeasurementWebSocketTest(WebSocketTestCase):
         revision = historical["result"]["state"]["revision"]
         self.assertEqual(await preview(a, 82), {"outcome": "unavailable"})
         self.assertEqual((await preview(b, 82))["outcome"], "calculated")
-        await execute("confirm_og_basis", portion_id=a, comparable=True)
         await execute("measure_sample", portion_id=a, hydrometer=1.099, **paired)
         self.assertEqual(await preview(a, 82), {"outcome": "unavailable"})
         await execute("observe_wort", portion_id=a, value=20.4, temperature=20)
         self.assertEqual((await preview(a, 82))["outcome"], "calculated")
+        second = await execute(
+            "add_gravity_ingredient", portion_id=a, name="Honey", amount=10
+        )
+        second_fact = second["journal"][-1]["entries"][-1]["entry"]
+        await execute("observe_wort", portion_id=a, value=20.41, temperature=20)
+        self.assertEqual(await preview(a, 82), {"outcome": "unavailable"})
+        await execute("measure_sample", portion_id=a, hydrometer=1.101, **paired)
+        self.assertEqual((await preview(a, 82))["outcome"], "calculated")
+        self.assertEqual((await preview(b, 82))["outcome"], "calculated")
+        for timestamp in (fact["occurred_at"], second_fact["occurred_at"]):
+            refused = await self._command(
+                "correct_entry",
+                namespace="brews",
+                batch_id=batch_id,
+                entry_id=anchor["id"],
+                expected_revision=revision,
+                values={"yeast_index": "0", "yeast_occurred_at": timestamp},
+            )
+            self.assertFalse(refused["success"], refused)
+            self.assertEqual((await preview(a, 82))["outcome"], "calculated")
         pitched = await execute(
-            "record_fermenter_preparation", portion_id=a, name="A", yeast_index="0"
+            "record_transfer_yeast", entry_id=anchor["id"], yeast_index="0"
         )
         self.assertEqual(await preview(a, 82), {"outcome": "unavailable"})
-        anchor = pitched["journal"][-1]["entries"][-1]["entry"]
+        anchor = next(
+            row["entry"]
+            for stage in pitched["journal"]
+            for row in stage["entries"]
+            if row["entry"]["id"] == anchor["id"]
+        )
         after_pitch = await self._command(
             "add_historical",
             namespace="brews",
@@ -856,6 +889,40 @@ class MeasurementWebSocketTest(WebSocketTestCase):
         self.assertFalse(after_pitch["success"])
         await execute("add_gravity_ingredient", portion_id=b, name="Honey", amount=10)
         self.assertEqual(await preview(b, 82), {"outcome": "unavailable"})
+
+        await execute("observe_wort", portion_id=b, value=20, temperature=20)
+        await execute("measure_sample", portion_id=b, hydrometer=1.09, **paired)
+        await execute(
+            "record_fermenter_preparation", portion_id=b, name="B", yeast_index="0"
+        )
+        await execute("finish_brew")
+        self.assertTrue(await async_unload_entry(self.hass, self.entry))
+        self.assertTrue(await async_setup_entry(self.hass, self.entry))
+        report = await self._command("report", namespace="brews", batch_id=batch_id)
+        self.assertTrue(report["success"], report)
+        result = report["result"]
+        final = result["extract"]["fermenters_estimate"]
+        self.assertAlmostEqual(result["volumes"]["final_output_l"], 40.41)
+        self.assertIsNone(final["density"])
+        self.assertGreater(final["mass_kg"], 0)
+        self.assertIsNone(final["potential_kg"])
+        self.assertIsNone(final["efficiency_pct"])
+        self.assertIn(
+            {
+                "conclusion": "extract_potential",
+                "point": "fermenters",
+                "reason": "missing_characteristics",
+                "subject": "extract_potential",
+            },
+            result["conclusion_issues"],
+        )
+        exported = await self._batch_command("export", batch_id=batch_id)
+        self.assertTrue(exported["success"], exported)
+        [recipe] = json.loads(exported["result"]["document"])["beerjson"]["recipes"]
+        self.assertEqual(
+            recipe["ingredients"]["fermentable_additions"],
+            self.original["ingredients"]["fermentable_additions"],
+        )
 
     async def test_historical_transfer_has_no_live_pitch_order(self) -> None:
         await self._check_historical_pitch_order("transfer", "record_transfer")
@@ -1432,9 +1499,9 @@ class MeasurementWebSocketTest(WebSocketTestCase):
                 if action["name"] == "add_top_up_water"
             )
 
-        async def record(name: str, **values: object) -> dict:
+        async def record(action: str, **values: object) -> dict:
             nonlocal revision
-            reply = await execute(name, values)
+            reply = await execute(action, values)
             self.assertTrue(reply["success"], reply)
             state = reply["result"]["state"]
             revision = state["revision"]
@@ -1514,6 +1581,20 @@ class MeasurementWebSocketTest(WebSocketTestCase):
         self.assertTrue(reverse["success"], reverse)
         self.assertEqual(reverse["result"]["outcome"], "calculated")
         self.assertTrue(reverse["result"]["close_to_target"])
+        await record("add_gravity_ingredient", name="Extract", amount=20)
+        await record(
+            "measure_sample",
+            **{**hydro, "hydrometer": 1.049, "hydrometer_temperature": 20},
+        )
+        reverse = await command(
+            "preview_gravity_raise", expected_revision=revision, extract_percent=97
+        )
+        self.assertEqual(reverse["result"], {"outcome": "unavailable"})
+        await record("observe_wort", value=20, temperature=20)
+        reverse = await command(
+            "preview_gravity_raise", expected_revision=revision, extract_percent=97
+        )
+        self.assertEqual(reverse["result"]["outcome"], "calculated")
 
         state = await record(
             "measure_sample",

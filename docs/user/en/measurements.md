@@ -37,3 +37,5 @@ Brewery uses a dissolved-extract mass balance to suggest a water dose. Both curr
 For mead, use a usable hydrometer reading at 20 °C. Brewery keeps the raw optical reading. The beer WCF does not provide an automatic correction for mead.
 
 If SG is below target, open **Raise gravity**, select the portion and enter the soluble extract percentage of the ingredient as supplied. Use a known value for that ingredient. The calculator estimates a dose in grams and the final volume at 20 °C. Check vessel capacity and stock, record the ingredient name and actual mass in **Add ingredient for gravity correction**, then mix and take both measurements again. The percentage is cleared when you switch portions, update the measurements, or reopen the calculator.
+
+A manual gravity correction requires fresh SG and volume readings. Your previous confirmation that planned additions are complete still applies.

@@ -173,7 +173,6 @@ def kettle_readings(
 def _composition_change(entry: Mapping[str, object]) -> bool:
     return entry["type"] in {
         "ingredient_added",
-        "gravity_ingredient_added",
         "mash_water_added",
         "sparge_water_added",
     } or (
@@ -184,7 +183,10 @@ def _composition_change(entry: Mapping[str, object]) -> bool:
 
 def affects_pitch_composition(entry: Mapping[str, object]) -> bool:
     """Identify facts that can invalidate a pre-pitch gravity."""
-    return _composition_change(entry) or entry["type"] == "top_up_water_added"
+    return _composition_change(entry) or entry["type"] in {
+        "top_up_water_added",
+        "gravity_ingredient_added",
+    }
 
 
 def _portion_pitched(brew: StartedBrew, portion: str, observed_at: datetime) -> bool:
@@ -241,7 +243,7 @@ def portion_readings(
             can_confirm = False
             fresh = False
         elif (
-            kind == "top_up_water_added"
+            kind in {"top_up_water_added", "gravity_ingredient_added"}
             or (
                 kind == "transfer"
                 and entry.get("portion_id") == portion

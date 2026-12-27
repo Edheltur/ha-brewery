@@ -1077,6 +1077,7 @@ def _water_account_confirmed(
         if not any(
             (time, position) > order
             and fact.get("portion_id") in {None, portion}
+            and fact["type"] != "gravity_ingredient_added"
             and affects_pitch_composition(fact)
             for time, position, fact in material
         ):

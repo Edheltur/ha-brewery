@@ -366,8 +366,6 @@ class BrewJournal:
             and "yeast_occurred_at" in entry
         ):
             entry["yeast_at_recording"] = True
-        if entry["type"] == "gravity_ingredient_added":
-            validate_gravity_ingredient(brew, entry, journal_index=len(brew["journal"]))
         journal = [*brew["journal"], entry]
         if fields.get("type") == "transition" and fields.get("to") == "cooling":
             cooling_stage = next(
@@ -438,8 +436,6 @@ class BrewJournal:
                 )
             if uses_portion_ids(brew):
                 _mark_corrected_pitch_order(previous, entry)
-            if entry["type"] == "gravity_ingredient_added":
-                validate_gravity_ingredient(brew, entry, journal_index=index)
             journal[index] = entry
             if entry != previous:
                 self._forget_yeast_marker(journal, entry_id)
@@ -511,8 +507,6 @@ class BrewJournal:
             validate_note(entry)
             if uses_portion_ids(brew) and affects_pitch_composition(entry):
                 entry["pitch_order_uncertain"] = True
-            if entry["type"] == "gravity_ingredient_added":
-                validate_gravity_ingredient(brew, entry, journal_index=len(journal))
             journal.append(entry)
 
         return self._correct(batch_id, expected_revision, observed_at, addition)
@@ -666,9 +660,13 @@ class BrewJournal:
         if fermentation_link_only:
             # The fermentation reservation already holds a write transaction.
             return self._replace(updated, expected_revision)
+        candidate = self._started_brew(updated)
+        for index, entry in enumerate(candidate["journal"]):
+            if entry["type"] == "gravity_ingredient_added":
+                validate_gravity_ingredient(candidate, entry, journal_index=index)
         if preserve_transitions:
-            self._validate_accepted_exits(updated, self._started_brew(updated))
-        factual = completed_ibu_update(updated, brew, self._started_brew(updated))
+            self._validate_accepted_exits(updated, candidate)
+        factual = completed_ibu_update(updated, brew, candidate)
         if factual is not None:
             updated = self._loader.batch_payload({**updated, "factual_ibu": factual})
         return self._commit(updated, expected_revision)

@@ -47,6 +47,22 @@ const exportDates = params.has("exportDates");
 const timeZone = exportDates && batchStatus === "planned" ? "Pacific/Honolulu" : "Europe/Riga";
 const startedAt = exportDates ? "2026-10-26T22:30:00Z" : date;
 const endedAt = exportDates ? "2026-10-28T01:00:00Z" : date;
+const primingVisual = params.has("primingVisual");
+if (primingVisual) {
+  window.registerPrimingControls = async () => {
+    const { load } = await import("./runtime.js");
+    const context = load(97403);
+    const values = new Map([
+      [context.D5, { localize: (key) => key, language, loadBackendTranslation: async () => {} }],
+      [context.iN, {}],
+      [context.WF, { userData: {} }],
+    ]);
+    document.addEventListener("context-request", (event) => {
+      if (values.has(event.context)) event.callback(values.get(event.context));
+    });
+    for (const id of [41420, 14616, 7108, 15785, 66640, 59810, 29470]) load(id);
+  };
+}
 const recipe = {
   id: "stout",
   target_ions: { unit: "mg/l", values: { calcium: 55 } },
@@ -1037,6 +1053,28 @@ const callWS = async (msg) => {
         forecast: { baseline_ibu: 22.8, range: rangeBounds, model_version: "smph-1" },
       };
       return { batch: { id: "batch-1", hop_plan: savedRangePlan }, revision: 6 };
+    case "brewery/carbonation/get":
+      if (!primingVisual) throw Error(msg.type);
+      return {
+        revision: 5,
+        devices: [],
+        transferred_volume_l: 30,
+        batch: { id: msg.batch_id, brew: { recipe }, carbonations: [] },
+      };
+    case "brewery/carbonation/priming_preview":
+      if (!primingVisual) throw Error(msg.type);
+      return msg.priming.source === "atmospheric" &&
+        msg.priming.temperature_c === 20 &&
+        msg.priming.source_at &&
+        msg.volume_l === 15 &&
+        msg.target_vols === 2.4
+        ? {
+            model: "priming-v1",
+            residual_vols: 0.8422111503247287,
+            mass_g: 103.5880436795848,
+            limited_estimate: true,
+          }
+        : { model: "priming-v1", reason: "missing_inputs" };
     case "brewery/batches/get":
       if (waterPlanning) return waterBatch();
       if (failBatchRead) {
