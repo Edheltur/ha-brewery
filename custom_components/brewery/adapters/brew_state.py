@@ -27,7 +27,7 @@ from ..domain.efsm.journal_corrections import (
     historical_stage,
     stage_intervals,
 )
-from ..domain.efsm.portions import portion_labels
+from ..domain.efsm.portions import portion_labels, uses_portion_ids
 from ..domain.efsm.report_measurements import observed_density
 from ..domain.efsm.sparge import sparge_progress
 from ..domain.efsm.transfer import (
@@ -288,7 +288,7 @@ def project(
                 zone,
                 tuple(brew["instruments"]),
                 dose=recipe_dose(brew, entry),
-                portions=portions,
+                portions=portions if uses_portion_ids(brew) else None,
                 yeast_choices=yeast_names(brew)
                 if entry["type"] in {"transfer", "fermenter_preparation"}
                 else None,

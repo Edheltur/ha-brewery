@@ -41,6 +41,7 @@ from custom_components.brewery.domain.efsm.journal import restore_stage
 from custom_components.brewery.domain.efsm.report_measurements import (
     actual_mash_water,
 )
+from custom_components.brewery.domain.efsm.top_up import portion_readings
 from custom_components.brewery.domain.efsm.transfer import (
     current_residual_l,
     transferred_volume_l,
@@ -145,6 +146,7 @@ class JournalMeasurementsTest(JournalTestCase):
             grain = beer["ingredients"]["fermentable_additions"][0]
             beer["ingredients"]["fermentable_additions"] = [
                 grain,
+                dict(grain),
                 {
                     "name": "DME",
                     "color": {"unit": "EBC", "value": 0},
@@ -218,6 +220,17 @@ class JournalMeasurementsTest(JournalTestCase):
             portion_a = current.payload["brew"]["journal"][-1]["id"]
             execute("register_portion", {"portion_name": "A"})
             portion_b = current.payload["brew"]["journal"][-1]["id"]
+            choices = next(
+                row.command.parameters["grain_positions"]
+                for row in journal.commands(current.payload, observed_at=_FIRST)
+                if isinstance(row, ActionAvailability)
+                and row.command is not None
+                and row.name == "clarify_steeping"
+            )
+            self.assertEqual(
+                choices, {"0": f"{grain['name']} · #1", "1": f"{grain['name']} · #2"}
+            )
+            execute("clarify_steeping", {"ingredient_index": "1", "suitable": False})
             execute(
                 "clarify_steeping",
                 {
@@ -227,6 +240,14 @@ class JournalMeasurementsTest(JournalTestCase):
                     "duration_seconds": 900,
                 },
             )
+            choices = next(
+                row.command.parameters["grain_positions"]
+                for row in journal.commands(current.payload, observed_at=_FIRST)
+                if isinstance(row, ActionAvailability)
+                and row.command is not None
+                and row.name == "record_steeping"
+            )
+            self.assertEqual(choices, {"0": f"{grain['name']} · #1 · 68 °C · 900 s"})
             execute("record_steeping", {"ingredient_index": "0"})
             brew = current.payload["brew"]
             self.assertEqual(
@@ -235,7 +256,7 @@ class JournalMeasurementsTest(JournalTestCase):
             )
             self.assertEqual(brew["journal"][-1]["steeping"]["duration_seconds"], 900)
             sg(portion_a)
-            execute("add_fermentable", {"recipe_addition_index": 1})
+            execute("add_fermentable", {"recipe_addition_index": 2})
             execute("add_dilution_water", {})
             volume(portion_a)
             self.assertEqual(offer(portion_a), {"reason": "unconfirmed_og_basis"})
@@ -272,6 +293,16 @@ class JournalMeasurementsTest(JournalTestCase):
                 _proposals(b_brew, b_brew["journal"][-1])["initial_sg"], 1.070
             )
             b_anchor = b_brew["journal"][-1]
+            self._assert_ambiguous_restored_portion(
+                current.payload, b_brew, b_anchor, _FIRST
+            )
+            with self.assertRaisesRegex(ValueError, "still referenced"):
+                journal.delete_entry(
+                    self.batch_id,
+                    portion_b,
+                    expected_revision=current.revision,
+                    observed_at=_FIRST,
+                )
             legacy = {
                 key: value for key, value in b_anchor.items() if key != "portion_id"
             }
@@ -311,6 +342,28 @@ class JournalMeasurementsTest(JournalTestCase):
             self.assertAlmostEqual(
                 _proposals(current.payload["brew"], anchor)["initial_sg"], 1.060
             )
+
+    def _assert_ambiguous_restored_portion(self, batch, brew, anchor, observed_at):
+        portion = anchor["portion_id"]
+        registration = next(
+            entry for entry in brew["journal"] if entry["id"] == portion
+        )
+        for ambiguous in (
+            {**registration, "portion_name": "Duplicate"},
+            {**anchor, "id": "00000000-0000-4000-8000-000000000001"},
+        ):
+            restored = self.loader.batch_payload(
+                {
+                    **batch,
+                    "brew": {**brew, "journal": [*brew["journal"], ambiguous]},
+                }
+            )
+            self.assertNotIn("initial_sg", _proposals(restored["brew"], anchor))
+            reason, readings = portion_readings(
+                restored["brew"], portion, observed_at=observed_at
+            )
+            self.assertEqual(reason, "unconfirmed_og_basis")
+            self.assertIsNone(readings)
 
     def test_boil_concentrate_is_not_comparable_before_cooling_and_dilution(
         self,
@@ -435,13 +488,59 @@ class JournalMeasurementsTest(JournalTestCase):
             )
             anchor = current.payload["brew"]["journal"][-1]
             execute("measure_residual", {"value": _tempered(10, 20)})
-            self.assertNotIn("portion_id", current.payload["brew"]["journal"][-1])
+            residual = current.payload["brew"]["journal"][-1]
+            self.assertNotIn("portion_id", residual)
+            with self.assertRaisesRegex(ValueError, "separate measurements"):
+                journal.correct_entry(
+                    self.batch_id,
+                    residual["id"],
+                    {"checkpoint": None},
+                    expected_revision=current.revision,
+                    observed_at=_FIRST,
+                )
+            with self.assertRaises(ValueError):
+                journal.add_historical(
+                    self.batch_id,
+                    "transfer",
+                    "measure_residual",
+                    {"value": _tempered(8, 20), "portion_id": portion_a},
+                    expected_revision=current.revision,
+                    occurred_at=_FIRST,
+                    observed_at=_FIRST,
+                )
             measure_sg()
             self.assertEqual(
                 parameters()["add_top_up_water"]["portion_offers"][portion_a]["reason"],
                 "missing_dilution_inputs",
             )
+            restored_batch = self.loader.batch_payload(
+                {
+                    **current.payload,
+                    "brew": {
+                        **current.payload["brew"],
+                        "journal": [
+                            {**entry, "portion_id": portion_a}
+                            if entry["id"] == residual["id"]
+                            else entry
+                            for entry in current.payload["brew"]["journal"]
+                        ],
+                    },
+                }
+            )
+            _, readings = portion_readings(
+                restored_batch["brew"], portion_a, observed_at=_FIRST
+            )
+            self.assertIsNone(readings.volume_l)
             execute("observe_wort", {"portion_id": portion_a, **_tempered(10, 20)})
+            scoped = current.payload["brew"]["journal"][-1]
+            with self.assertRaisesRegex(ValueError, "separate measurements"):
+                journal.correct_entry(
+                    self.batch_id,
+                    scoped["id"],
+                    {"checkpoint": "end"},
+                    expected_revision=current.revision,
+                    observed_at=_FIRST,
+                )
             self.assertEqual(
                 parameters()["add_top_up_water"]["portion_offers"][portion_a][
                     "recommended_top_up_volume"
@@ -468,6 +567,19 @@ class JournalMeasurementsTest(JournalTestCase):
                     },
                 ),
             )
+            current = journal.correct_entry(
+                self.batch_id,
+                scoped["id"],
+                {"value": _tempered(9, 20)},
+                expected_revision=current.revision,
+                observed_at=_FIRST,
+            )
+            corrected = current.payload["brew"]
+            pitched = next(
+                entry for entry in corrected["journal"] if entry["id"] == anchor["id"]
+            )
+            self.assertNotIn("yeast_after_entry_id", pitched)
+            self.assertNotIn("initial_sg", _proposals(corrected, pitched))
             execute("finish_brew", {})
             self.assertEqual(current.payload["brew"]["journal"][-1]["to"], "completed")
 

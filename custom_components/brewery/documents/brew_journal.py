@@ -31,7 +31,12 @@ from ..domain.efsm.journal_corrections import (
 from ..domain.efsm.measurement import MeasurementHandler
 from ..domain.efsm.non_grain import NonGrainOperationHandler
 from ..domain.efsm.note import NoteHandler, note_fields
-from ..domain.efsm.portions import portion_labels, require_portion
+from ..domain.efsm.portions import (
+    is_kettle_residual,
+    portion_labels,
+    require_portion,
+    uses_portion_ids,
+)
 from ..domain.efsm.sparge import SpargeWaterHandler
 from ..domain.efsm.top_up import TopUpWaterHandler
 from ..domain.efsm.transfer import (
@@ -330,6 +335,12 @@ class BrewJournal:
             "stage": state.stage,
             "occurred_at": occurred_at.isoformat(),
         }
+        if (
+            entry["type"] in {"transfer", "fermenter_preparation"}
+            and entry.get("portion_id") is not None
+            and "yeast_occurred_at" in entry
+        ):
+            entry["yeast_at_recording"] = True
         journal = [*brew["journal"], entry]
         if fields.get("type") == "transition" and fields.get("to") == "cooling":
             cooling_stage = next(
@@ -391,12 +402,16 @@ class BrewJournal:
                 cast("TemperatureType", entry["value"])
             ) != temperature_c(cast("TemperatureType", previous["value"])):
                 entry.pop("automatic", None)
+            if uses_portion_ids(brew):
+                _check_residual_correction(previous, entry, changes)
             if entry["type"] in {"measurement", "sample"}:
                 executor = ProcessExecutor(brew["process"], self._handlers)
                 executor.validate_measurement_context(
                     entry, facts=build_brew_context(batch)
                 )
             journal[index] = entry
+            if entry != previous:
+                self._forget_yeast_marker(journal, entry_id)
             if (
                 previous.get("instrument") != entry.get("instrument")
                 or previous.get("checkpoint") != entry.get("checkpoint")
@@ -425,6 +440,7 @@ class BrewJournal:
             if any(row.get("portion_id") == entry_id for row in journal):
                 raise ValueError("This portion is still referenced in the journal")
             del journal[index]
+            self._forget_yeast_marker(journal, entry_id)
             self._unlink_sample(journal, entry_id)
 
         return self._correct(batch_id, expected_revision, observed_at, deletion)
@@ -512,6 +528,18 @@ class BrewJournal:
             if entry["id"] == entry_id:
                 return index
         raise ValueError(f"Unknown journal entry {entry_id!r}")
+
+    @staticmethod
+    def _forget_yeast_marker(
+        journal: list[Mapping[str, object]], entry_id: str
+    ) -> None:
+        for index, entry in enumerate(journal):
+            if entry.get("yeast_after_entry_id") == entry_id:
+                journal[index] = {
+                    key: value
+                    for key, value in entry.items()
+                    if key != "yeast_after_entry_id"
+                }
 
     @staticmethod
     def _unlink_sample(journal: list[Mapping[str, object]], entry_id: str) -> None:
@@ -664,3 +692,16 @@ class BrewJournal:
         if self._prepare_result is not None:
             self._prepare_result(document)
         return document
+
+
+def _check_residual_correction(
+    previous: Mapping[str, object],
+    entry: Mapping[str, object],
+    changes: Mapping[str, object],
+) -> None:
+    if is_kettle_residual(previous) != is_kettle_residual(entry):
+        raise ValueError(
+            "Record kettle residual and portion volume as separate measurements"
+        )
+    if is_kettle_residual(entry) and "portion_id" in changes:
+        raise ValueError("A kettle residual cannot belong to a portion")

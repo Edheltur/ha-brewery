@@ -321,11 +321,6 @@ class TransferHandler:
                 **entered,
                 "name": name,
                 **portion,
-                **(
-                    {"yeast_at_recording": True}
-                    if portion and "yeast_occurred_at" in entered
-                    else {}
-                ),
             }
         if kind == "transfer_yeast":
             if payload.keys() != {"entry_id", "yeast_index"}:

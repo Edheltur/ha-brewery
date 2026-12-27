@@ -6,6 +6,7 @@ from datetime import datetime
 from math import isfinite
 from typing import TYPE_CHECKING, cast, get_args
 
+from ..domain.efsm.portions import is_kettle_residual
 from ..domain.quantities import temperature_c
 from ..models.generated.vendor.beerjson.measureable_units import VolumeUnitType
 from .boil_conditions import boil_conditions_form, boil_conditions_from_form
@@ -498,10 +499,32 @@ def _edit_portion_fields(
     if "portion_name" in entry:
         form["schema"].append(field("portion_name", {"text": {}}))
         form["data"]["portion_name"] = cast("str", entry["portion_name"])
-    if portions and ("portion_id" in entry or "portion" in entry):
+    if (
+        portions
+        and not is_kettle_residual(entry)
+        and ("portion_id" in entry or "portion" in entry)
+    ):
         form["schema"].insert(0, _portion_field(portions))
         if entry.get("portion_id") in portions:
             form["data"]["portion_id"] = cast("str", entry["portion_id"])
+
+
+def _compatible_checkpoints(
+    entry: Mapping[str, object],
+    checkpoints: tuple[str | None, ...],
+    portions: Mapping[str, str] | None,
+) -> tuple[str | None, ...]:
+    if (
+        portions is not None
+        and entry.get("stage") == "transfer"
+        and entry.get("metric") == "volume"
+    ):
+        return tuple(
+            point
+            for point in checkpoints
+            if (point == "end") == is_kettle_residual(entry)
+        )
+    return checkpoints
 
 
 def edit_form(
@@ -546,6 +569,7 @@ def edit_form(
         else:
             _quantity(form, "value", entry["value"], "pH", "units.acidity")
     _edit_portion_fields(form, entry, portions)
+    checkpoints = _compatible_checkpoints(entry, checkpoints, portions)
     if len(checkpoints) > 1:
         form["schema"].append(
             _select(

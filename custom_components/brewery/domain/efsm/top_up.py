@@ -18,7 +18,12 @@ from custom_components.brewery.domain.tempered_volumes import (
 )
 
 from .non_grain import final_composition_stage, is_non_grain
-from .portions import portion_labels, portion_parameters, require_portion
+from .portions import (
+    is_kettle_residual,
+    portion_labels,
+    portion_parameters,
+    require_portion,
+)
 from .report_measurements import journal_order, observed_density
 from .transfer import fermentation_anchors
 
@@ -119,6 +124,17 @@ def kettle_readings(
     )
 
 
+def _composition_change(entry: Mapping[str, object]) -> bool:
+    return entry["type"] in {
+        "ingredient_added",
+        "mash_water_added",
+        "sparge_water_added",
+    } or (
+        entry["type"] == "operation_completed"
+        and entry.get("action") == "record_steeping"
+    )
+
+
 def _portion_pitched(brew: StartedBrew, portion: str, observed_at: datetime) -> bool:
     return any(
         entry.get("portion_id") == portion
@@ -140,6 +156,14 @@ def portion_readings(
         return "unconfirmed_og_basis", None
     if before_pitch_index is None and _portion_pitched(brew, portion, observed_at):
         return "yeast_pitched", None
+    ordered = journal_order(brew)
+    if before_pitch_index == 0 and any(
+        moment == observed_at
+        and entry.get("portion_id") in {None, portion}
+        and (_composition_change(entry) or entry["type"] == "top_up_water_added")
+        for moment, _, entry in ordered
+    ):
+        return "missing_dilution_inputs", None
     profiles = density_profiles(brew["instruments"])
     is_mead = brew["recipe"]["beerjson"]["type"] == "mead"
     confirmed = False
@@ -147,7 +171,7 @@ def portion_readings(
     fresh = True
     volume = None
     density = None
-    for moment, index, entry in reversed(journal_order(brew)):
+    for moment, index, entry in reversed(ordered):
         if (
             moment > observed_at
             or (
@@ -159,10 +183,7 @@ def portion_readings(
         ):
             continue
         kind = entry["type"]
-        if kind in {"ingredient_added", "mash_water_added", "sparge_water_added"} or (
-            entry["type"] == "operation_completed"
-            and entry["action"] == "record_steeping"
-        ):
+        if _composition_change(entry):
             can_confirm = False
             fresh = False
         elif (
@@ -191,6 +212,7 @@ def portion_readings(
                 entry["type"] == "measurement"
                 and entry["metric"] == "volume"
                 and volume is None
+                and not is_kettle_residual(entry)
             ):
                 volume = TemperedVolume(entry["value"]).liters_at(
                     REFERENCE_TEMPERATURE_C

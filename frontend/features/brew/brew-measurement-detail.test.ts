@@ -128,3 +128,57 @@ it.each([
     }
   },
 );
+
+it.each(["en", "ru"])(
+  "distinguishes same-name historical anchors and grain positions in %s",
+  async (language) => {
+    const localization = createBreweryLocalization();
+    await localization.setLocale(language);
+    const display = journalDisplay(localization.state.get(), { language }, "UTC");
+    const occurred_at = "2026-12-15T17:50:00Z";
+    const base = { name: "A", occurred_at, yeast_index: null };
+    const anchors = [
+      {
+        ...fact({ ...base, type: "transfer", stage: "transfer", id: "one" }),
+        portion_label: "A · #1",
+      },
+      {
+        ...fact({
+          ...base,
+          type: "fermenter_preparation",
+          stage: "prepare_in_fermenter",
+          id: "two",
+        }),
+        portion_label: "A · #2",
+      },
+    ];
+    expect(anchors.map(display.label)).toEqual(["A · #1", "A · #2"]);
+    const grain = { kind: "malt" as const, name: "Crystal" };
+    const unsuitable = {
+      ...fact({
+        type: "operation_completed",
+        action: "clarify_steeping",
+        id: "one",
+        stage: "mixing",
+        occurred_at,
+        steeping: { ingredient_index: 0, suitable: false },
+      }),
+      ingredient: grain,
+    };
+    const steeped = {
+      ...fact({
+        type: "operation_completed",
+        action: "record_steeping",
+        id: "two",
+        stage: "mixing",
+        occurred_at,
+        steeping: { ingredient_index: 1, suitable: true, temperature_c: 68, duration_seconds: 900 },
+      }),
+      ingredient: grain,
+    };
+    expect(display.summary(unsuitable)).toContain("Crystal · #1");
+    expect(display.summary(unsuitable)).toContain(language === "ru" ? "Не подходит" : "Unsuitable");
+    expect(display.summary(steeped)).toContain("Crystal · #2");
+    expect(display.summary(steeped)).toContain("68");
+  },
+);

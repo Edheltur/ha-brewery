@@ -81,7 +81,7 @@ class NonGrainOperationHandler:
         if state.stage != "mixing":
             return None
         positions = {
-            str(index): addition["name"]
+            str(index): f"{addition['name']} · #{index + 1}"
             for index, addition in enumerate(
                 brew["recipe"]["beerjson"]["ingredients"].get(
                     "fermentable_additions", []

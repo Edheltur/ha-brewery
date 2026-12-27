@@ -1,5 +1,6 @@
 """Resolve stable portion references from the existing journal."""
 
+from collections import Counter
 from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
@@ -17,6 +18,12 @@ def uses_portion_ids(brew: StartedBrew) -> bool:
 
 def portion_labels(brew: StartedBrew) -> dict[str, str]:
     """Build distinct selector labels, even when two portions share a name."""
+    entry_counts = Counter(entry["id"] for entry in brew["journal"])
+    anchor_counts = Counter(
+        entry.get("portion_id")
+        for entry in brew["journal"]
+        if entry["type"] in {"transfer", "fermenter_preparation"}
+    )
     return {
         entry["id"]: f"{entry['portion_name']} · #{index}"
         for index, entry in enumerate(
@@ -29,6 +36,7 @@ def portion_labels(brew: StartedBrew) -> dict[str, str]:
             ),
             1,
         )
+        if entry_counts[entry["id"]] == 1 and anchor_counts[entry["id"]] <= 1
     }
 
 
@@ -46,3 +54,13 @@ def require_portion(value: object, options: object) -> str:
     ):
         raise ValueError("Select a portion from this brew")
     return value
+
+
+def is_kettle_residual(entry: Mapping[str, object]) -> bool:
+    """Identify the transfer checkpoint that belongs to the source kettle."""
+    return (
+        entry.get("type") == "measurement"
+        and entry.get("metric") == "volume"
+        and entry.get("stage") == "transfer"
+        and entry.get("checkpoint") == "end"
+    )

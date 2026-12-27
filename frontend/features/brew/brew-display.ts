@@ -461,10 +461,9 @@ export function journalDisplay(
     const title = entryLabel(row);
     const { entry } = row;
     const portion = row.portion_label ?? entry.portion;
-    return portion &&
-      entry.type !== "transfer" &&
-      entry.type !== "fermenter_preparation" &&
-      !("portion_name" in entry)
+    if ((entry.type === "transfer" || entry.type === "fermenter_preparation") && row.portion_label)
+      return row.portion_label;
+    return portion && !("portion_name" in entry)
       ? [title, portion].filter(Boolean).join(" · ")
       : title;
   }
@@ -703,7 +702,9 @@ export function journalDisplay(
             ];
       case "operation_completed":
         if (!entry.steeping) return [];
-        const position = row.ingredient?.name ?? `#${entry.steeping.ingredient_index + 1}`;
+        const position = [row.ingredient?.name, `#${entry.steeping.ingredient_index + 1}`]
+          .filter(Boolean)
+          .join(" · ");
         return entry.steeping.suitable
           ? [
               position,
