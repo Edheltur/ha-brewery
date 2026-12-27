@@ -195,7 +195,12 @@ const cancelPending = computed(
   () => cancelling.value !== undefined && inFlight.value === cancelling.value.name,
 );
 // Completed confirmations leave the command list. Keep their row and details while this stage is open.
-const repeatableOperations = new Set(["clarify_steeping", "record_steeping", "confirm_og_basis"]);
+const repeatableOperations = new Set([
+  "clarify_steeping",
+  "record_steeping",
+  "confirm_og_basis",
+  "register_portion",
+]);
 const operationCommands = shallowRef(new Map<string, BrewAction | undefined>());
 const operations = computed(() => {
   const available = new Set(props.state.commands.map(({ name }) => name));
@@ -430,7 +435,7 @@ function rowDetails(row: (typeof commandRows.value)[number]) {
                 amount: display.value.temperedVolume(recommendation, "topUp") ?? "",
               })
             : i18n.value.translateOptional(`brew.messages.${offer.reason}`);
-          if (detail) instructions.push({ text: `${portion} · ${detail}` });
+          if (detail) instructions.push({ text: `${offer.label ?? portion} · ${detail}` });
         }
       } else {
         const detail = topUpDetail(command);
@@ -959,8 +964,12 @@ function transferLabel(index: number) {
   return `${i18n.value.t("brew.journal.types.transfer.title")} ${index + 1}`;
 }
 
-function yeastAnchorLabel(entry: (typeof anchors.value)[number]["entry"], index: number) {
-  return entry.type === "fermenter_preparation" ? entry.name : transferLabel(index);
+function yeastAnchorLabel(row: (typeof anchors.value)[number], index: number) {
+  const { entry } = row;
+  return (
+    row.portion_label ??
+    (entry.type === "fermenter_preparation" ? entry.name : transferLabel(index))
+  );
 }
 
 function executeYeast(command: BrewAction, revision: number, id: string, values: FormValues) {
@@ -1186,7 +1195,7 @@ function toggleOperation(row: (typeof operations.value)[number]) {
       <ol class="operations">
         <li v-for="(row, index) in anchors" :key="row.entry.id" class="transfer-operation">
           <span>
-            {{ row.entry.name ?? transferLabel(index) }} ·
+            {{ row.portion_label ?? row.entry.name ?? transferLabel(index) }} ·
             {{ display.eventTime(row.entry.occurred_at) }} ·
             {{
               display.measurement(
@@ -1212,10 +1221,10 @@ function toggleOperation(row: (typeof operations.value)[number]) {
                 : undefined
             "
             :pressed="row.entry.yeast_index !== null"
-            :accessible-label="`${yeastAnchorLabel(row.entry, index)} · ${row.yeast_name ?? i18n.t('brew.journal.fields.yeast_unpitched')}`"
+            :accessible-label="`${yeastAnchorLabel(row, index)} · ${row.yeast_name ?? i18n.t('brew.journal.fields.yeast_unpitched')}`"
             :pending="inFlight === row.entry.id"
             :disabled="disabled || !yeastCommand"
-            @toggle="toggleYeast(row, yeastAnchorLabel(row.entry, index))"
+            @toggle="toggleYeast(row, yeastAnchorLabel(row, index))"
           />
           <FermentationAction
             :batch-id="state.batch_id"

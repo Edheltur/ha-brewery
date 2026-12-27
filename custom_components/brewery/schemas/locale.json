@@ -661,6 +661,7 @@
                 "name",
                 "fermenter_name",
                 "portion",
+                "portion_name",
                 "comparable",
                 "from_reserve",
                 "ingredient_index",
@@ -669,7 +670,7 @@
                 "temperature_c",
                 "duration_seconds"
               ],
-              "maxProperties": 32
+              "maxProperties": 33
             },
             "actions": {
               "description": "Операции добавления задним числом и исправления.",

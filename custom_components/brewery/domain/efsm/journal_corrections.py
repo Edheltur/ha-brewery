@@ -9,6 +9,7 @@ from custom_components.brewery.domain.tempered_volumes import REFERENCE_TEMPERAT
 from . import StageState
 from .measurement import BOIL_TEMPERATURE_C
 from .non_grain import is_non_grain
+from .portions import portion_parameters
 from .sparge import SPARGE_TEMPERATURE_C, manual_sparge_parameters
 from .transfer import transfer_name, wort_temperature_default
 
@@ -134,6 +135,16 @@ def _volume_fields(entry: Mapping[str, object]) -> tuple[str, ...]:
     return ("volume",)
 
 
+def _editable_portion_fields(entry: Mapping[str, object]) -> set[str]:
+    fields: set[str] = set()
+    kind = entry["type"]
+    if "portion_id" in entry or "portion" in entry:
+        fields.add("portion_id")
+    if kind == "operation_completed" and entry.get("action") == "register_portion":
+        fields.add("portion_name")
+    return fields
+
+
 def corrected_entry(
     entry: Mapping[str, object],
     changes: Mapping[str, object],
@@ -169,6 +180,7 @@ def corrected_entry(
         _validate_dose_correction(entry, changes, planned_dose)
     elif kind == "boil_conditions":
         editable.update(("power_w", "lid_open"))
+    editable.update(_editable_portion_fields(entry))
     if changes.keys() - editable:
         raise ValueError("The correction changes an immutable field")
 
@@ -188,7 +200,9 @@ def corrected_entry(
         elif kind == "sample" and key in {"hydrometer", "refractometer", "ph"}:
             _patch_sample_reading(updated, key, value)
         else:
-            updated[key] = transfer_name(value) if key == "name" else value
+            updated[key] = (
+                transfer_name(value) if key in {"name", "portion_name"} else value
+            )
     if occurred_at is not None:
         if kind == "transition":
             raise ValueError("An accepted transition's timestamp cannot be changed")
@@ -267,7 +281,7 @@ def historical_parameters(
             return {
                 "default_temperature": {"value": REFERENCE_TEMPERATURE_C, "unit": "C"},
                 **(
-                    {"portion_required": True}
+                    portion_parameters(brew)
                     if "recipe_id" not in brew and is_non_grain(brew)
                     else {}
                 ),
@@ -295,6 +309,7 @@ def historical_action_fields(
         and is_non_grain(brew)
         and kind
         in {
+            "register_portion",
             "confirm_og_basis",
             "clarify_steeping",
             "record_steeping",

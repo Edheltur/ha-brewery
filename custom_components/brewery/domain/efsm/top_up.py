@@ -18,8 +18,9 @@ from custom_components.brewery.domain.tempered_volumes import (
 )
 
 from .non_grain import final_composition_stage, is_non_grain
+from .portions import portion_labels, portion_parameters, require_portion
 from .report_measurements import journal_order, observed_density
-from .transfer import fermentation_anchors, transfer_name
+from .transfer import fermentation_anchors
 
 _TOP_UP_STEP_L = Decimal("0.1")
 
@@ -118,6 +119,15 @@ def kettle_readings(
     )
 
 
+def _portion_pitched(brew: StartedBrew, portion: str, observed_at: datetime) -> bool:
+    return any(
+        entry.get("portion_id") == portion
+        and (when := entry.get("yeast_occurred_at")) is not None
+        and datetime.fromisoformat(when) <= observed_at
+        for entry in fermentation_anchors(brew)
+    )
+
+
 def portion_readings(
     brew: StartedBrew,
     portion: str,
@@ -126,12 +136,9 @@ def portion_readings(
     before_pitch_index: int | None = None,
 ) -> tuple[str, KettleReadings | None]:
     """Resolve the latest comparable pair for one named portion."""
-    if before_pitch_index is None and any(
-        entry.get("portion", entry["name"]) == portion
-        and (when := entry.get("yeast_occurred_at")) is not None
-        and datetime.fromisoformat(when) <= observed_at
-        for entry in fermentation_anchors(brew)
-    ):
+    if portion not in portion_labels(brew):
+        return "unconfirmed_og_basis", None
+    if before_pitch_index is None and _portion_pitched(brew, portion, observed_at):
         return "yeast_pitched", None
     profiles = density_profiles(brew["instruments"])
     is_mead = brew["recipe"]["beerjson"]["type"] == "mead"
@@ -148,7 +155,7 @@ def portion_readings(
                 and before_pitch_index is not None
                 and index >= before_pitch_index
             )
-            or entry.get("portion") not in {None, portion}
+            or entry.get("portion_id") not in {None, portion}
         ):
             continue
         kind = entry["type"]
@@ -162,7 +169,7 @@ def portion_readings(
             kind == "top_up_water_added"
             or (
                 kind == "transfer"
-                and entry.get("portion") == portion
+                and entry.get("portion_id") == portion
                 and before_pitch_index is None
             )
             or (
@@ -175,11 +182,11 @@ def portion_readings(
         elif (
             entry["type"] == "operation_completed"
             and entry["action"] == "confirm_og_basis"
-            and entry.get("portion") == portion
+            and entry.get("portion_id") == portion
             and can_confirm
         ):
             confirmed = True
-        elif fresh and entry.get("portion") == portion:
+        elif fresh and entry.get("portion_id") == portion:
             if (
                 entry["type"] == "measurement"
                 and entry["metric"] == "volume"
@@ -199,27 +206,27 @@ def portion_readings(
         gravity_sg(target["value"], target["unit"]) if target is not None else None
     )
     readings = KettleReadings(volume, False, density, False, target_sg)
+    return _portion_status(readings), readings
+
+
+def _portion_status(readings: KettleReadings) -> str:
+    target_sg, volume, density = readings.target_sg, readings.volume_l, readings.density
     if target_sg is None or target_sg <= 1:
-        return "missing_dilution_target", readings
+        return "missing_dilution_target"
     if volume is None or density is None or isinstance(density, DensityUnavailable):
-        return "missing_dilution_inputs", readings
+        return "missing_dilution_inputs"
     if density.sg <= target_sg:
-        return "dilution_not_needed", readings
-    return "comparable", readings
+        return "dilution_not_needed"
+    return "comparable"
 
 
 def _portion_offers(
     brew: StartedBrew, stage: str, observed_at: datetime
 ) -> dict[str, object]:
-    names = {
-        name for entry in brew["journal"] if (name := entry.get("portion")) is not None
-    }
-    names.update(
-        entry.get("portion", entry["name"]) for entry in fermentation_anchors(brew)
-    )
+    names = portion_labels(brew)
     offers: dict[str, object] = {}
     ready = final_composition_stage(brew, stage)
-    for name in sorted(names):
+    for name, label in names.items():
         reason, readings = (
             portion_readings(brew, name, observed_at=observed_at)
             if ready
@@ -233,9 +240,9 @@ def _portion_offers(
                     liters.quantize(_TOP_UP_STEP_L, rounding=ROUND_HALF_UP)
                 )
         offers[name] = (
-            {"recommended_top_up_volume": recommendation}
+            {"recommended_top_up_volume": recommendation, "label": label}
             if recommendation is not None
-            else {"reason": reason}
+            else {"reason": reason, "label": label}
         )
     return offers
 
@@ -262,7 +269,7 @@ class TopUpWaterHandler:
         }
         brew = context["brew"]
         if "recipe_id" not in brew and is_non_grain(brew):
-            parameters["portion_required"] = True
+            parameters.update(portion_parameters(brew))
             parameters["portion_offers"] = _portion_offers(
                 brew, state.stage, observed_at
             )
@@ -317,8 +324,11 @@ class TopUpWaterHandler:
         fields = {"volume"}
         portion: dict[str, object] = {}
         if parameters.get("portion_required"):
-            fields.add("portion")
-            portion["portion"] = transfer_name(payload.get("portion"))
+            fields.update(payload.keys() & {"portion_id"})
+            if payload.get("portion_id") not in (None, ""):
+                portion["portion_id"] = require_portion(
+                    payload["portion_id"], parameters.get("portion_options")
+                )
             if payload.get("from_reserve") is True:
                 fields.add("from_reserve")
                 portion["from_reserve"] = True

@@ -268,6 +268,62 @@ it("names equal main and dilution portions separately in the mixing controls", a
   );
 });
 
+it("shows distinct equal-name portion choices and scoped offers on the compact brew card", async () => {
+  const commands: BrewState["commands"] = [
+    {
+      kind: "action",
+      name: "add_top_up_water",
+      action_type: "top_up_water",
+      parameters: {
+        portion_offers: {
+          first: {
+            label: "A · #1",
+            recommended_top_up_volume: {
+              volume: { value: 4, unit: "l" },
+              temperature: { value: 20, unit: "C" },
+            },
+          },
+          second: { label: "A · #2", reason: "yeast_pitched" },
+        },
+      },
+      form: {
+        schema: [
+          {
+            name: "portion_id",
+            label_key: "brew.journal.fields.portion",
+            selector: {
+              select: {
+                options: [
+                  { value: "first", label: "A · #1", label_key: "brew.journal.fields.portion" },
+                  { value: "second", label: "A · #2", label_key: "brew.journal.fields.portion" },
+                ],
+              },
+            },
+          },
+        ],
+        data: {},
+      },
+      hints: [],
+      timing: [],
+    },
+  ];
+  const state = brewSnapshot({ commands, stage: "mixing", sparge: null });
+  const fixture = brewFixture(state, () => ({ outcome: "applied", state }));
+  await fixture.open();
+  (fixture.root.host as HTMLElement).style.inlineSize = "320px";
+  const details = [...fixture.root.querySelectorAll(".command-detail")].map(
+    (row) => row.textContent,
+  );
+  expect(details).toEqual([
+    expect.stringMatching(/A · #1.*4 L/),
+    expect.stringMatching(/A · #2.*Yeast has been pitched/),
+  ]);
+  await fixture.click("Top up with water");
+  await vi.waitFor(() => expect(fixture.root.querySelector("form ha-selector")).toBeTruthy());
+  const native = fixture.root.querySelector("form ha-selector") as HTMLElement & { name: string };
+  expect(native.name).toBe("portion_id");
+});
+
 it.each([
   [0.01234, "Add 0.01234 L"],
   [0.003, "Add 0.003 L"],

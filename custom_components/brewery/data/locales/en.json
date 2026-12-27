@@ -437,6 +437,7 @@
       }
     },
     "common_commands": {
+      "register_portion": {"title": "Create portion"},
       "add_note": {
         "title": "Add note"
       },
@@ -1160,6 +1161,7 @@
         }
       },
       "fields": {
+        "portion_name": "Portion name",
         "portion": "Portion name (use the same name for the fermenter)",
         "from_reserve": "Water from reserve",
         "comparable": "All planned changes are complete or deliberately skipped",

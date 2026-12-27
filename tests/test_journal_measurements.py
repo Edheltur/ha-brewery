@@ -102,8 +102,20 @@ class JournalMeasurementsTest(JournalTestCase):
                     )
             current = journal.execute(
                 self.batch_id,
+                "register_portion",
+                {"portion_name": "A"},
+                expected_revision=current.revision,
+                occurred_at=_FIRST,
+            )
+            portion_a = current.payload["brew"]["journal"][-1]["id"]
+            current = journal.execute(
+                self.batch_id,
                 "add_top_up_water",
-                {"volume": _tempered(1, 20), "portion": "A", "from_reserve": True},
+                {
+                    "volume": _tempered(1, 20),
+                    "portion_id": portion_a,
+                    "from_reserve": True,
+                },
                 expected_revision=current.revision,
                 occurred_at=_FIRST,
             )
@@ -113,7 +125,7 @@ class JournalMeasurementsTest(JournalTestCase):
                 [entry["type"] for entry in brew["journal"]],
                 ["mash_water_added"] * 6
                 + ["sparge_water_added"] * 4
-                + ["top_up_water_added"],
+                + ["operation_completed", "top_up_water_added"],
             )
             self.assertEqual(brew["journal"][-1]["volume"], _tempered(1, 20))
             self.assertIs(brew["journal"][-1]["from_reserve"], True)
@@ -178,24 +190,34 @@ class JournalMeasurementsTest(JournalTestCase):
                     and row.name == "add_top_up_water"
                 )
                 assert top_up is not None
-                return top_up.parameters["portion_offers"][portion]
+                return {
+                    key: value
+                    for key, value in top_up.parameters["portion_offers"][
+                        portion
+                    ].items()
+                    if key != "label"
+                }
 
-            def sg(portion):
+            def sg(portion, gravity=1.060):
                 execute(
                     "measure_sample",
                     {
-                        "portion": portion,
+                        "portion_id": portion,
                         "hydrometer": {
                             "instrument": "test_hydrometer",
-                            "value": {"unit": "sg", "value": 1.060},
+                            "value": {"unit": "sg", "value": gravity},
                             "temperature": {"unit": "C", "value": 20},
                         },
                     },
                 )
 
             def volume(portion):
-                execute("observe_wort", {"portion": portion, **_tempered(20, 20)})
+                execute("observe_wort", {"portion_id": portion, **_tempered(20, 20)})
 
+            execute("register_portion", {"portion_name": "A"})
+            portion_a = current.payload["brew"]["journal"][-1]["id"]
+            execute("register_portion", {"portion_name": "A"})
+            portion_b = current.payload["brew"]["journal"][-1]["id"]
             execute(
                 "clarify_steeping",
                 {
@@ -212,38 +234,73 @@ class JournalMeasurementsTest(JournalTestCase):
                 grain,
             )
             self.assertEqual(brew["journal"][-1]["steeping"]["duration_seconds"], 900)
-            sg("A")
+            sg(portion_a)
             execute("add_fermentable", {"recipe_addition_index": 1})
             execute("add_dilution_water", {})
-            volume("A")
-            self.assertEqual(offer("A"), {"reason": "unconfirmed_og_basis"})
-            execute("confirm_og_basis", {"portion": "A", "comparable": True})
-            self.assertEqual(offer("A"), {"reason": "missing_dilution_inputs"})
-            sg("A")
-            self.assertEqual(offer("A")["recommended_top_up_volume"], _tempered(4, 20))
-            sg("B")
-            volume("B")
-            execute("confirm_og_basis", {"portion": "B", "comparable": True})
-            execute("add_top_up_water", {"portion": "A", "volume": _tempered(1, 20)})
-            sg("A")
-            self.assertEqual(offer("A"), {"reason": "missing_dilution_inputs"})
-            self.assertEqual(offer("B")["recommended_top_up_volume"], _tempered(4, 20))
-            volume("A")
-            self.assertEqual(offer("A")["recommended_top_up_volume"], _tempered(4, 20))
+            volume(portion_a)
+            self.assertEqual(offer(portion_a), {"reason": "unconfirmed_og_basis"})
+            execute("confirm_og_basis", {"portion_id": portion_a, "comparable": True})
+            self.assertEqual(offer(portion_a), {"reason": "missing_dilution_inputs"})
+            sg(portion_a)
+            self.assertEqual(
+                offer(portion_a)["recommended_top_up_volume"], _tempered(4, 20)
+            )
+            sg(portion_b, 1.070)
+            volume(portion_b)
+            execute("confirm_og_basis", {"portion_id": portion_b, "comparable": True})
+            execute(
+                "add_top_up_water",
+                {"portion_id": portion_a, "volume": _tempered(1, 20)},
+            )
+            sg(portion_a)
+            self.assertEqual(offer(portion_a), {"reason": "missing_dilution_inputs"})
+            self.assertEqual(
+                offer(portion_b)["recommended_top_up_volume"], _tempered(8, 20)
+            )
+            volume(portion_a)
+            self.assertEqual(
+                offer(portion_a)["recommended_top_up_volume"], _tempered(4, 20)
+            )
             execute("prepare_fermenter", {})
             execute("finish_to_fermenter_preparation", {})
-            execute("record_fermenter_preparation", {"name": "B", "yeast_index": 0})
-            self.assertEqual(offer("B"), {"reason": "yeast_pitched"})
-            self.assertEqual(offer("A")["recommended_top_up_volume"], _tempered(4, 20))
-            execute("record_fermenter_preparation", {"name": "A", "yeast_index": 0})
-            self.assertEqual(offer("A"), {"reason": "yeast_pitched"})
+            execute(
+                "record_fermenter_preparation",
+                {"name": "A", "yeast_index": 0, "portion_id": portion_b},
+            )
+            b_brew = current.payload["brew"]
+            self.assertAlmostEqual(
+                _proposals(b_brew, b_brew["journal"][-1])["initial_sg"], 1.070
+            )
+            b_anchor = b_brew["journal"][-1]
+            legacy = {
+                key: value for key, value in b_anchor.items() if key != "portion_id"
+            }
+            self.assertNotIn(
+                "initial_sg", _proposals(b_brew, {**legacy, "portion": "A"})
+            )
+            self.assertNotIn(
+                "initial_sg",
+                _proposals(
+                    b_brew,
+                    {**legacy, "portion_id": "00000000-0000-4000-8000-000000000001"},
+                ),
+            )
+            self.assertEqual(offer(portion_b), {"reason": "yeast_pitched"})
+            self.assertEqual(
+                offer(portion_a)["recommended_top_up_volume"], _tempered(4, 20)
+            )
+            execute(
+                "record_fermenter_preparation",
+                {"name": "A", "yeast_index": 0, "portion_id": portion_a},
+            )
+            self.assertEqual(offer(portion_a), {"reason": "yeast_pitched"})
             brew = current.payload["brew"]
             anchor = brew["journal"][-1]
             self.assertAlmostEqual(_proposals(brew, anchor)["initial_sg"], 1.060)
             execute(
                 "measure_sample",
                 {
-                    "portion": "A",
+                    "portion_id": portion_a,
                     "hydrometer": {
                         "instrument": "test_hydrometer",
                         "value": {"unit": "sg", "value": 1.080},
@@ -318,7 +375,7 @@ class JournalMeasurementsTest(JournalTestCase):
                 execute(
                     "measure_sample",
                     {
-                        "portion": "A",
+                        "portion_id": portion_a,
                         "hydrometer": {
                             "instrument": "test_hydrometer",
                             "value": {"unit": "sg", "value": 1.060},
@@ -327,6 +384,8 @@ class JournalMeasurementsTest(JournalTestCase):
                     },
                 )
 
+            execute("register_portion", {"portion_name": "A"})
+            portion_a = current.payload["brew"]["journal"][-1]["id"]
             for _ in range(6):
                 execute("add_main_water", {})
             self.assertNotIn("confirm_og_basis", parameters())
@@ -335,29 +394,29 @@ class JournalMeasurementsTest(JournalTestCase):
             execute("add_fermentable", {"recipe_addition_index": 0})
             self.assertNotIn("confirm_og_basis", parameters())
             self.assertIn("add_top_up_water", parameters())
-            execute("observe_wort", {"portion": "A", **_tempered(20, 20)})
+            execute("observe_wort", {"portion_id": portion_a, **_tempered(20, 20)})
             measure_sg()
             execute("finish_boil", {})
             self.assertEqual(
                 current.payload["brew"]["journal"][-1]["value"],
                 {"value": 100, "unit": "C"},
             )
-            execute("confirm_og_basis", {"portion": "A", "comparable": True})
+            execute("confirm_og_basis", {"portion_id": portion_a, "comparable": True})
             self.assertEqual(
-                parameters()["add_top_up_water"]["portion_offers"]["A"],
-                {"reason": "missing_dilution_inputs"},
+                parameters()["add_top_up_water"]["portion_offers"][portion_a]["reason"],
+                "missing_dilution_inputs",
             )
             for _ in range(4):
                 execute("add_dilution_water", {})
-            execute("observe_wort", {"portion": "A", **_tempered(20, 20)})
+            execute("observe_wort", {"portion_id": portion_a, **_tempered(20, 20)})
             measure_sg()
             self.assertEqual(
-                parameters()["add_top_up_water"]["portion_offers"]["A"],
-                {"reason": "unconfirmed_og_basis"},
+                parameters()["add_top_up_water"]["portion_offers"][portion_a]["reason"],
+                "unconfirmed_og_basis",
             )
-            execute("confirm_og_basis", {"portion": "A", "comparable": True})
+            execute("confirm_og_basis", {"portion_id": portion_a, "comparable": True})
             self.assertEqual(
-                parameters()["add_top_up_water"]["portion_offers"]["A"][
+                parameters()["add_top_up_water"]["portion_offers"][portion_a][
                     "recommended_top_up_volume"
                 ],
                 _tempered(4, 20),
@@ -368,6 +427,7 @@ class JournalMeasurementsTest(JournalTestCase):
                 "record_transfer",
                 {
                     "name": "A",
+                    "portion_id": portion_a,
                     "measured_volume": {"unit": "l", "value": 10},
                     "temperature": {"unit": "C", "value": 20},
                     "yeast_index": None,
@@ -375,15 +435,15 @@ class JournalMeasurementsTest(JournalTestCase):
             )
             anchor = current.payload["brew"]["journal"][-1]
             execute("measure_residual", {"value": _tempered(10, 20)})
-            self.assertNotIn("portion", current.payload["brew"]["journal"][-1])
+            self.assertNotIn("portion_id", current.payload["brew"]["journal"][-1])
             measure_sg()
             self.assertEqual(
-                parameters()["add_top_up_water"]["portion_offers"]["A"],
-                {"reason": "missing_dilution_inputs"},
+                parameters()["add_top_up_water"]["portion_offers"][portion_a]["reason"],
+                "missing_dilution_inputs",
             )
-            execute("observe_wort", {"portion": "A", **_tempered(10, 20)})
+            execute("observe_wort", {"portion_id": portion_a, **_tempered(10, 20)})
             self.assertEqual(
-                parameters()["add_top_up_water"]["portion_offers"]["A"][
+                parameters()["add_top_up_water"]["portion_offers"][portion_a][
                     "recommended_top_up_volume"
                 ],
                 _tempered(2, 20),
@@ -449,12 +509,20 @@ class JournalMeasurementsTest(JournalTestCase):
                     expected_revision=current.revision,
                 )
             journal = BrewJournal(store, self.loader, {})
+            current = journal.execute(
+                self.batch_id,
+                "register_portion",
+                {"portion_name": "A"},
+                expected_revision=current.revision,
+                occurred_at=_FIRST,
+            )
+            portion_a = current.payload["brew"]["journal"][-1]["id"]
             for name, payload in (
-                ("observe_wort", {"portion": "A", **_tempered(20, 20)}),
+                ("observe_wort", {"portion_id": portion_a, **_tempered(20, 20)}),
                 (
                     "measure_sample",
                     {
-                        "portion": "A",
+                        "portion_id": portion_a,
                         "hydrometer": {
                             "instrument": "test_hydrometer",
                             "value": {"unit": "sg", "value": 1.060},
@@ -501,7 +569,7 @@ class JournalMeasurementsTest(JournalTestCase):
             current = journal.execute(
                 self.batch_id,
                 "confirm_og_basis",
-                {"portion": "A", "comparable": True},
+                {"portion_id": portion_a, "comparable": True},
                 expected_revision=current.revision,
                 occurred_at=_FIRST,
             )
@@ -512,13 +580,13 @@ class JournalMeasurementsTest(JournalTestCase):
                 if command["name"] == "add_top_up_water"
             )
             self.assertEqual(
-                offer["portion_offers"]["A"], {"reason": "missing_dilution_inputs"}
+                offer["portion_offers"][portion_a]["reason"], "missing_dilution_inputs"
             )
             current = journal.execute(
                 self.batch_id,
                 "measure_sample",
                 {
-                    "portion": "A",
+                    "portion_id": portion_a,
                     "refractometer": {
                         "instrument": "refractometer_brix_atc_32",
                         "value": {"unit": "brix", "value": 15},

@@ -460,8 +460,12 @@ export function journalDisplay(
   function label(row: JournalEntry) {
     const title = entryLabel(row);
     const { entry } = row;
-    return entry.portion && entry.type !== "transfer" && entry.type !== "fermenter_preparation"
-      ? [title, entry.portion].filter(Boolean).join(" · ")
+    const portion = row.portion_label ?? entry.portion;
+    return portion &&
+      entry.type !== "transfer" &&
+      entry.type !== "fermenter_preparation" &&
+      !("portion_name" in entry)
+      ? [title, portion].filter(Boolean).join(" · ")
       : title;
   }
 
@@ -475,6 +479,10 @@ export function journalDisplay(
       return entry.name;
     if (entry.type === "operation_completed" && entry.action === "insert_chiller")
       return t("brew.preparation.chiller_installed");
+    if (entry.type === "operation_completed" && entry.portion_name)
+      return [display.command(entry.stage, entry.action), row.portion_label ?? entry.portion_name]
+        .filter(Boolean)
+        .join(" · ");
     if (entry.type === "operation_completed") return display.command(entry.stage, entry.action);
     if (entry.type === "measurement")
       return [

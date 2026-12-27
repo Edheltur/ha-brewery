@@ -10,6 +10,7 @@ from homeassistant.loader import IntegrationNotFound, async_get_integration
 
 from ..documents.brew_journal import BrewJournal
 from ..domain.density import NormalizedDensity, density_profiles
+from ..domain.efsm.non_grain import is_non_grain
 from ..domain.efsm.report_measurements import (
     journal_order,
     observed_density,
@@ -34,7 +35,7 @@ if TYPE_CHECKING:
 def _anchor_observation(
     brew: StartedBrew, anchor: FermentationAnchor
 ) -> tuple[NormalizedDensity, Sample | None] | None:
-    if (portion := anchor.get("portion")) is not None:
+    if (portion := anchor.get("portion_id")) is not None:
         pitched_at = anchor.get("yeast_occurred_at")
         before_pitch_index = None
         observed_at = datetime.now(UTC)
@@ -65,6 +66,8 @@ def _anchor_observation(
         )
         if readings is not None and isinstance(readings.density, NormalizedDensity):
             return readings.density, None
+        return None
+    if "portion" in anchor or is_non_grain(brew):
         return None
     anchors = fermentation_anchors(brew)
     if anchor["type"] == "transfer":

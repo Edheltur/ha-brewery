@@ -15,6 +15,7 @@ from ..domain.efsm import (
 from ..domain.efsm.addition_timing import recipe_dose
 from ..domain.efsm.journal import restore_stage
 from ..domain.efsm.journal_corrections import historical_stage, stage_intervals
+from ..domain.efsm.portions import portion_labels
 from ..domain.efsm.transfer import yeast_names
 from ..domain.storage.sqlite import RevisionConflictError
 from .brew_forms import action_payload, edit_form, edit_payload
@@ -164,7 +165,11 @@ def _mutate(
             else ()
         )
         dose = recipe_dose(brew, entry)
-        choices = yeast_names(brew) if entry["type"] == "transfer" else None
+        choices = (
+            yeast_names(brew)
+            if entry["type"] in {"transfer", "fermenter_preparation"}
+            else None
+        )
         form = edit_form(
             entry,
             profiles,
@@ -173,6 +178,7 @@ def _mutate(
             tuple(brew["instruments"]),
             dose=dose,
             yeast_choices=choices,
+            portions=portion_labels(brew),
         )
         occurred_at = _instant(msg["occurred_at"]) if "occurred_at" in msg else None
         changes = edit_payload(

@@ -442,6 +442,7 @@
           ]
         },
         "form": {"$ref": "forms.json#/$defs/FormDefinition"},
+        "portion_label": {"type": "string"},
         "can_delete": {"type": "boolean"},
         "yeast_name": {"type": "string"},
         "volume_at_20_c_l": {"type": "number"},

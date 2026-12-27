@@ -31,6 +31,7 @@ from ..domain.efsm.journal_corrections import (
 from ..domain.efsm.measurement import MeasurementHandler
 from ..domain.efsm.non_grain import NonGrainOperationHandler
 from ..domain.efsm.note import NoteHandler, note_fields
+from ..domain.efsm.portions import portion_labels, require_portion
 from ..domain.efsm.sparge import SpargeWaterHandler
 from ..domain.efsm.top_up import TopUpWaterHandler
 from ..domain.efsm.transfer import (
@@ -85,6 +86,7 @@ class BrewJournal:
         ] = {
             "acid_addition": AcidAdditionHandler(),
             "confirm_og_basis": NonGrainOperationHandler(),
+            "register_portion": NonGrainOperationHandler(),
             "clarify_steeping": NonGrainOperationHandler(),
             "record_steeping": NonGrainOperationHandler(),
             "boil_conditions": BoilConditionsHandler(),
@@ -291,7 +293,13 @@ class BrewJournal:
             fields = {"type": "transition", "to": execution.state.stage}
         elif fields.get("type") == "transition" or (
             fields.get("type") == "operation_completed"
-            and name not in {"confirm_og_basis", "clarify_steeping", "record_steeping"}
+            and name
+            not in {
+                "confirm_og_basis",
+                "clarify_steeping",
+                "record_steeping",
+                "register_portion",
+            }
         ):
             raise ValueError("A handler cannot produce a transition or confirmation")
 
@@ -310,7 +318,7 @@ class BrewJournal:
             journal[index] = (
                 {**anchor, "yeast_after_entry_id": journal[-1]["id"]}
                 if fields["yeast_index"] is not None
-                and anchor.get("portion") is not None
+                and anchor.get("portion_id") is not None
                 else anchor
             )
             validate_timeline(brew, journal, observed_at=occurred_at)
@@ -362,12 +370,23 @@ class BrewJournal:
         ) -> None:
             index = self._entry_index(journal, entry_id)
             previous = journal[index]
+            if "portion_id" in changes:
+                identity = require_portion(changes["portion_id"], portion_labels(brew))
+                if previous["type"] in {"transfer", "fermenter_preparation"} and any(
+                    row["id"] != entry_id
+                    and row["type"] in {"transfer", "fermenter_preparation"}
+                    and row.get("portion_id") == identity
+                    for row in journal
+                ):
+                    raise ValueError("This portion already has a fermenter record")
             entry = corrected_entry(
                 previous,
                 changes,
                 occurred_at=occurred_at,
                 planned_dose=recipe_dose(project_brew(batch, brew), previous),
             )
+            if "portion_id" in changes:
+                entry.pop("portion", None)
             if previous.get("automatic") and temperature_c(
                 cast("TemperatureType", entry["value"])
             ) != temperature_c(cast("TemperatureType", previous["value"])):
@@ -378,9 +397,11 @@ class BrewJournal:
                     entry, facts=build_brew_context(batch)
                 )
             journal[index] = entry
-            if previous.get("instrument") != entry.get("instrument") or previous.get(
-                "checkpoint"
-            ) != entry.get("checkpoint"):
+            if (
+                previous.get("instrument") != entry.get("instrument")
+                or previous.get("checkpoint") != entry.get("checkpoint")
+                or previous.get("portion_id") != entry.get("portion_id")
+            ):
                 self._unlink_sample(journal, entry_id)
 
         return self._correct(batch_id, expected_revision, observed_at, correction)
@@ -401,6 +422,8 @@ class BrewJournal:
             index = self._entry_index(journal, entry_id)
             if journal[index]["type"] == "transition":
                 raise ValueError("An accepted transition cannot be deleted")
+            if any(row.get("portion_id") == entry_id for row in journal):
+                raise ValueError("This portion is still referenced in the journal")
             del journal[index]
             self._unlink_sample(journal, entry_id)
 
@@ -472,7 +495,13 @@ class BrewJournal:
         )
         if fields.get("type") == "transition" or (
             fields.get("type") == "operation_completed"
-            and name not in {"confirm_og_basis", "clarify_steeping", "record_steeping"}
+            and name
+            not in {
+                "confirm_og_basis",
+                "clarify_steeping",
+                "record_steeping",
+                "register_portion",
+            }
         ):
             raise ValueError("A handler cannot produce a transition or confirmation")
         return fields

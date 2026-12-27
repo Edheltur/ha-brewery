@@ -1,3 +1,4 @@
+import json
 from typing import Any
 
 from ws_support import _START_MASH, WebSocketTestCase
@@ -11,9 +12,100 @@ from custom_components.brewery.domain.storage.sqlite import (
     StoredDocument,
 )
 from custom_components.brewery.domain.tempered_volumes import recalculate_volume_l
+from scripts.catalog_validation.schemas import DATA
 
 
 class MeasurementWebSocketTest(WebSocketTestCase):
+    async def test_equal_portion_names_have_distinct_native_choices_and_cas_corrections(
+        self,
+    ) -> None:
+        started = await self._start_brew_for_ws(instruments=("hydrometer_sg_20c",))
+        batch_id = started["batch"]["id"]
+        path = DATA / "processes" / "mix.json"
+
+        def pin(store: DocumentStore) -> StoredDocument:
+            with store.transaction():
+                stored = store.read("batch", batch_id)
+                assert stored is not None
+                payload = stored.payload
+                brew = payload["brew"]
+                brew["recipe"]["beerjson"]["type"] = "extract"
+                brew["process"] = json.loads(path.read_text(encoding="utf-8"))
+                brew["process"]["initial_stage"] = "mixing"
+                return store.update(
+                    "batch",
+                    batch_id,
+                    payload,
+                    summary=batch_summary(payload),
+                    expected_revision=stored.revision,
+                )
+
+        revision = (await self.hass.data[STORAGE].async_run(pin)).revision
+
+        async def execute(name, values):
+            nonlocal revision
+            reply = await self._execute_brew(
+                batch_id,
+                name,
+                expected_revision=revision,
+                confirm_skips=True,
+                values=values,
+            )
+            self.assertTrue(reply["success"], reply)
+            state = reply["result"]["state"]
+            revision = state["revision"]
+            return state
+
+        async def correct(entry_id, values, *, at_revision):
+            return await self._command(
+                "correct_entry",
+                namespace="brews",
+                batch_id=batch_id,
+                entry_id=entry_id,
+                expected_revision=at_revision,
+                values=values,
+            )
+
+        first = await execute("register_portion", {"portion_name": "A"})
+        a = first["journal"][-1]["entries"][-1]["entry"]["id"]
+        second = await execute("register_portion", {"portion_name": "A"})
+        b = second["journal"][-1]["entries"][-1]["entry"]["id"]
+        form = next(
+            item["form"]
+            for item in second["commands"]
+            if item["name"] == "measure_sample"
+        )
+        options = form["schema"][0]["selector"]["select"]["options"]
+        self.assertEqual(
+            [(option["value"], option["label"]) for option in options],
+            [(a, "A · #1"), (b, "A · #2")],
+        )
+
+        reading = {
+            "hydrometer": 1.06,
+            "hydrometer_temperature": 20,
+        }
+        foreign = await self._execute_brew(
+            batch_id,
+            "measure_sample",
+            expected_revision=revision,
+            confirm_skips=True,
+            values={**reading, "portion_id": "00000000-0000-4000-8000-000000000001"},
+        )
+        self.assertFalse(foreign["success"])
+        state = await execute("measure_sample", {**reading, "portion_id": a})
+        sample = state["journal"][-1]["entries"][-1]["entry"]
+        renamed = await correct(a, {"portion_name": "Renamed"}, at_revision=revision)
+        self.assertTrue(renamed["success"], renamed)
+        stale = await correct(sample["id"], {"portion_id": b}, at_revision=revision)
+        self.assertEqual(stale["result"]["outcome"], "revision_conflict")
+        revision = renamed["result"]["state"]["revision"]
+        changed = await correct(sample["id"], {"portion_id": b}, at_revision=revision)
+        self.assertTrue(changed["success"], changed)
+        rows = changed["result"]["state"]["journal"][-1]["entries"]
+        self.assertEqual(rows[-1]["entry"]["portion_id"], b)
+        self.assertEqual(rows[-1]["portion_label"], "A · #2")
+
     async def test_sample_form_writes_and_extends_one_atomic_fact(self) -> None:
         recipe = {
             name: value for name, value in self.original.items() if name != "mash"

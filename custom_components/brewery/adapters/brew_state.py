@@ -27,6 +27,7 @@ from ..domain.efsm.journal_corrections import (
     historical_stage,
     stage_intervals,
 )
+from ..domain.efsm.portions import portion_labels
 from ..domain.efsm.report_measurements import observed_density
 from ..domain.efsm.sparge import sparge_progress
 from ..domain.efsm.transfer import (
@@ -259,6 +260,7 @@ def project(
     intervals = stage_intervals(brew, list(brew["journal"]), observed_at=observed_at)
     target = batch.get("clarifications", {}).get("mash_ph_target")
     profiles = density_profiles(brew["instruments"])
+    portions = portion_labels(brew)
     is_mead = recipe["type"] == "mead"
     durations = boil_addition_durations(brew, observed_at=observed_at)
     entries: dict[str, list[dict[str, object]]] = {name: [] for name in intervals}
@@ -286,12 +288,16 @@ def project(
                 zone,
                 tuple(brew["instruments"]),
                 dose=recipe_dose(brew, entry),
+                portions=portions,
                 yeast_choices=yeast_names(brew)
                 if entry["type"] in {"transfer", "fermenter_preparation"}
                 else None,
             ),
             "can_delete": entry["type"] != "transition",
         }
+        identity = entry.get("portion_id", entry["id"])
+        if identity in portions:
+            view["portion_label"] = portions[identity]
         _project_volume_and_yeast(view, brew, entry)
         if entry["type"] == "ingredient_added" and entry["ingredient_kind"] != "acid":
             ingredient = recipe_ingredient(

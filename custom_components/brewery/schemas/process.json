@@ -477,7 +477,7 @@
         {
           "title": "ActionNonGrainOperation",
           "properties": {
-            "type": {"enum": ["confirm_og_basis", "clarify_steeping", "record_steeping"]}
+            "type": {"enum": ["confirm_og_basis", "clarify_steeping", "record_steeping", "register_portion"]}
           },
           "not": {"required": ["parameters"]}
         },

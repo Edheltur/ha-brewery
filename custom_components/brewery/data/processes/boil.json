@@ -442,6 +442,11 @@
   ],
   "common_commands": [
     {
+      "name": "register_portion",
+      "type": "register_portion",
+      "on_stage_exit": "allow"
+    },
+    {
       "name": "add_note",
       "type": "note",
       "on_stage_exit": "allow"

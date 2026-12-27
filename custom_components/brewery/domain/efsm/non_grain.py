@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from math import isfinite
 from typing import TYPE_CHECKING
 
+from .portions import portion_parameters, require_portion
 from .report_measurements import journal_order
 from .transfer import transfer_name
 
@@ -50,6 +51,7 @@ class NonGrainOperationHandler:
     def validate(self, action: Action) -> None:
         """Check that the handler is bound to a supported operation."""
         if action["type"] not in {
+            "register_portion",
             "confirm_og_basis",
             "clarify_steeping",
             "record_steeping",
@@ -68,9 +70,11 @@ class NonGrainOperationHandler:
         brew = context["brew"]
         if "recipe_id" in brew or not is_non_grain(brew):
             return None
+        if action["type"] == "register_portion":
+            return {}
         if action["type"] == "confirm_og_basis":
             return (
-                {"portion_required": True}
+                portion_parameters(brew)
                 if final_composition_stage(brew, state.stage)
                 else None
             )
@@ -118,15 +122,24 @@ class NonGrainOperationHandler:
     ) -> Mapping[str, object]:
         """Validate a declaration without recording a material addition."""
         fields = {"type": "operation_completed", "action": action["name"]}
+        if action["type"] == "register_portion":
+            if payload.keys() != {"portion_name"}:
+                raise ValueError("A portion name is required")
+            return {**fields, "portion_name": transfer_name(payload["portion_name"])}
         if action["type"] == "confirm_og_basis":
             if (
-                payload.keys() != {"portion", "comparable"}
+                payload.keys() != {"portion_id", "comparable"}
                 or payload["comparable"] is not True
             ):
                 raise ValueError(
                     "Confirm completed or deliberately skipped composition changes"
                 )
-            return {**fields, "portion": transfer_name(payload["portion"])}
+            return {
+                **fields,
+                "portion_id": require_portion(
+                    payload["portion_id"], parameters.get("portion_options")
+                ),
+            }
         positions = parameters.get("grain_positions")
         index = payload.get("ingredient_index")
         if (
