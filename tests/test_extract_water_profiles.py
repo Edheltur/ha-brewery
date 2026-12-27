@@ -4,8 +4,6 @@ import unittest
 from copy import deepcopy
 from decimal import ROUND_HALF_UP, Decimal
 
-from custom_components.brewery.models.generated.ions import Ions
-
 from custom_components.brewery.documents.schema_loader import DocumentLoader
 from custom_components.brewery.domain.calculations.mineralization import (
     POTASSIUM_BICARBONATE,
@@ -15,6 +13,7 @@ from custom_components.brewery.domain.calculations.salt_optimization import (
     suggest_mineralization,
 )
 from custom_components.brewery.domain.quantities import Volume
+from custom_components.brewery.models.generated.ions import Ions
 from scripts.catalog_validation import check_catalog_links
 from scripts.catalog_validation.schemas import (
     CATALOG_SCHEMAS,
