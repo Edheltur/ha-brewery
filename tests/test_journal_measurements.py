@@ -1,5 +1,6 @@
 """Exercise brew journal measurements against SQLite."""
 
+import json
 from collections.abc import Mapping
 from datetime import datetime, timedelta
 
@@ -22,9 +23,11 @@ from custom_components.brewery.documents.schema_loader import (
 from custom_components.brewery.domain.efsm import (
     ActionAvailability,
     AvailableTransition,
+    CommandUnavailable,
     StageExitConfirmationRequired,
     StageState,
 )
+from custom_components.brewery.domain.efsm.brew_report import cooling_history
 from custom_components.brewery.domain.efsm.journal import restore_stage
 from custom_components.brewery.domain.efsm.report_measurements import (
     actual_mash_water,
@@ -35,6 +38,7 @@ from custom_components.brewery.domain.efsm.transfer import (
     wort_temperature_default,
 )
 from custom_components.brewery.domain.storage.sqlite import (
+    RevisionConflictError,
     open_document_store,
 )
 from custom_components.brewery.models.generated.brew import StartedBrew
@@ -282,6 +286,90 @@ class JournalMeasurementsTest(JournalTestCase):
                 {"volume": 0, "temperature": 68},
             )
 
+    def test_cooling_start_uses_pinned_temperature_after_restart(self) -> None:
+        for mode in ("boil", "legacy", "heat", "mix"):
+            with self.subTest(mode=mode):
+                with open_document_store(self.path) as store:
+                    batch = (
+                        BrewJournal(store, self.loader, {}).read(self.batch_id).payload
+                    )
+                brew = batch["brew"]
+                assert "started_at" in brew
+                stage = next(
+                    stage
+                    for stage in brew["process"]["stages"]
+                    if stage["name"] == "cooling"
+                )
+                source = "boil" if mode == "legacy" else mode
+                target = "completed" if mode == "mix" else "cooling"
+                stages = [
+                    {"name": source, "commands": [{"name": "finish", "to": target}]},
+                    {"name": "completed"},
+                ]
+                if mode != "mix":
+                    if mode in {"legacy", "heat"}:
+                        del stage["default_start_temperature"]
+                    else:
+                        stage["default_start_temperature"] = {"value": 176, "unit": "F"}
+                    stages.extend([stage, {"name": "transfer"}])
+                brew["process"] = self.loader.process(
+                    json.dumps({"initial_stage": source, "stages": stages})
+                )
+                path = self.path.with_name(f"{mode}.db")
+                with open_document_store(path) as store:
+                    store.insert("batch", self.batch_id, batch, summary={})
+                    finished = BrewJournal(store, self.loader, {}).execute(
+                        self.batch_id,
+                        "finish",
+                        {},
+                        expected_revision=1,
+                        occurred_at=_FIRST,
+                    )
+
+                with open_document_store(path) as store:
+                    journal = BrewJournal(store, self.loader, {})
+                    for revision, error in (
+                        (1, RevisionConflictError),
+                        (finished.revision, CommandUnavailable),
+                    ):
+                        with self.assertRaises(error):
+                            journal.execute(
+                                self.batch_id,
+                                "finish",
+                                {},
+                                expected_revision=revision,
+                                occurred_at=_FIRST,
+                            )
+                    restored = journal.read(self.batch_id)
+                    self.assertEqual(restored, finished)
+                    brew = restored.payload["brew"]
+                    assert "started_at" in brew
+                    self.assertEqual(restore_stage(brew).stage, target)
+                    points = cooling_history(brew, observed_at=_FIRST)
+                    if mode == "boil":
+                        self.assertEqual(len(brew["journal"]), 2)
+                        entry = brew["journal"][-1]
+                        self.assertTrue(entry["automatic"])
+                        self.assertEqual(entry["value"], {"value": 176, "unit": "F"})
+                        self.assertEqual(entry["occurred_at"], _FIRST.isoformat())
+                        self.assertEqual(
+                            [point.temperature_c for point in points], [80]
+                        )
+                    else:
+                        self.assertEqual(len(brew["journal"]), 1)
+                        self.assertEqual(points, [])
+                        if mode == "legacy":
+                            measured = journal.execute(
+                                self.batch_id,
+                                "measure_temperature",
+                                {"value": {"value": 79, "unit": "C"}},
+                                expected_revision=restored.revision,
+                                occurred_at=_FIRST,
+                            )
+                            self.assertNotIn(
+                                "automatic", measured.payload["brew"]["journal"][-1]
+                            )
+
     def test_cooling_origin_survives_comment_until_temperature_changes(self) -> None:
         with open_document_store(self.path) as store:
             journal = BrewJournal(store, self.loader, {"note": NoteHandler()})
@@ -298,11 +386,33 @@ class JournalMeasurementsTest(JournalTestCase):
                 )
             point = cooling.payload["brew"]["journal"][-1]
             self.assertTrue(point["automatic"])
+            legacy = cooling.payload
+            brew = legacy["brew"]
+            assert "started_at" in brew
+            stage = next(
+                stage
+                for stage in brew["process"]["stages"]
+                if stage["name"] == "cooling"
+            )
+            del stage["default_start_temperature"]
+            with store.transaction():
+                store.update(
+                    "batch",
+                    self.batch_id,
+                    legacy,
+                    summary={},
+                    expected_revision=cooling.revision,
+                )
+
+        with open_document_store(self.path) as store:
+            journal = BrewJournal(store, self.loader, {"note": NoteHandler()})
+            restored = journal.read(self.batch_id)
+            self.assertEqual(restored.payload["brew"]["journal"][-1], point)
             commented = journal.correct_entry(
                 self.batch_id,
                 point["id"],
                 {"text": "start", "value": point["value"]},
-                expected_revision=cooling.revision,
+                expected_revision=restored.revision,
                 observed_at=_SECOND,
             )
             self.assertTrue(commented.payload["brew"]["journal"][-1]["automatic"])

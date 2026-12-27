@@ -16,6 +16,10 @@
             "const": "recipe_boil_time",
             "description": "Зарегистрированный источник плановой длительности этапа; отсутствует, если плановая длительность не задана."
           },
+          "default_start_temperature": {
+            "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/TemperatureType",
+            "description": "Условная температура при входе на этап охлаждения."
+          },
           "commands": {
             "$ref": "#/$defs/commands"
           }
