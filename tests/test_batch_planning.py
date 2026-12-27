@@ -138,6 +138,77 @@ class BatchPlanningTest(unittest.TestCase):
                 mineralization=options["mineralization"],
             )
 
+    def test_six_ion_acceptance_survives_catalog_upgrade_and_zero_k_changes_basis(
+        self,
+    ) -> None:
+        recipe = self.catalog.import_new(self._beerjson(), 0)
+        recipe_id = recipe.payload["id"]
+        targets = {
+            "calcium": 0,
+            "magnesium": 0,
+            "sodium": 14,
+            "chloride": 0,
+            "sulfate": 0,
+            "bicarbonate": 37,
+        }
+        recipe = self.catalog.set_water_targets(
+            recipe_id, targets, expected_revision=recipe.revision
+        )
+        calculation = InverseWaterCalculation(("sodium_bicarbonate",))
+        volumes = (18.5, 0.0, 3.0)
+        current_catalog = self.planning._salt_catalog
+        old_catalog = {
+            "salts": [
+                salt
+                for salt in current_catalog["salts"]
+                if salt["name"] != "potassium_bicarbonate"
+            ]
+        }
+        with patch.object(BatchPlanning, "_salt_catalog", old_catalog):
+            old = BatchPlanning(self.store, self.loader).preview_draft_water_plan(
+                recipe_id,
+                volumes,
+                calculation,
+                expected_recipe_revision=recipe.revision,
+            )
+        planned = self.planning.create(
+            recipe_id,
+            _PLANNED_AT,
+            **_VOLUMES,
+            expected_recipe_revision=recipe.revision,
+            mineralization=WaterPlanAcceptance(calculation, old.confirmation),
+        )
+        self.assertEqual(
+            self.planning.water_plan_status(planned.payload), WaterPlanStatus.ACCEPTED
+        )
+        self.assertEqual(
+            self.planning.calculated_water_profiles(planned.payload),
+            old.water_plan["calculated_profiles_mg_l"],
+        )
+
+        updated = self.catalog.set_water_targets(
+            recipe_id, targets | {"potassium": 0}, expected_revision=recipe.revision
+        )
+        self.assertEqual(
+            self.planning.water_plan_status(planned.payload), WaterPlanStatus.OUTDATED
+        )
+        with self.assertRaises(WaterPlanOutdatedError):
+            self.planning.create(
+                recipe_id,
+                _PLANNED_AT,
+                **_VOLUMES,
+                expected_recipe_revision=updated.revision,
+                mineralization=WaterPlanAcceptance(calculation, old.confirmation),
+            )
+        preview = self.planning.preview_draft_water_plan(
+            recipe_id, volumes, calculation, expected_recipe_revision=updated.revision
+        )
+        for vessel in ("mash", "sparge"):
+            self.assertEqual(
+                preview.water_plan["calculated_profiles_mg_l"][vessel]["potassium"], 0
+            )
+        self.assertEqual(self.planning.read(planned.payload["id"]), planned)
+
     def test_changed_available_salt_forms_invalidate_preview_and_planned_start(
         self,
     ) -> None:

@@ -162,6 +162,11 @@ def check_locale_links(catalogs, locale, language, *, historical_processes=()):
         ("water_profiles.json", "profiles", "water_profiles"),
     ):
         expected = {entry["name"] for entry in catalogs[filename][collection]}
+        if section == "water_profiles":
+            expected.update(
+                profile["name"]
+                for profile in catalogs["mead_water_profiles.json"]["profiles"]
+            )
         yield from check_keys(expected, locale[section], f"{location}.{section}")
     processes = (
         catalog for name, catalog in catalogs.items() if name.startswith("processes/")

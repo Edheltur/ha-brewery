@@ -437,7 +437,7 @@ async function check() {
   );
   await go(2);
   assert(
-    one<HTMLInputElement>(".custom input").value === String(firstFunctional.values[ions[0]] ?? ""),
+    one<HTMLInputElement>(".custom input").value === String(firstFunctional.values.calcium ?? ""),
     "Explicit selection did not update the custom editor",
   );
   save.click();

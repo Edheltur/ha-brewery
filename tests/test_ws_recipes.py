@@ -523,9 +523,14 @@ class RecipeWebSocketTest(WebSocketTestCase):
         )["result"]
         recipe_id = imported["recipe"]["id"]
         fields = {"recipe_id": recipe_id, "expected_revision": 1}
-        targets = {"sulfate": 120, "chloride": 0}
+        targets = {"sulfate": 120, "chloride": 0, "potassium": 0}
         self.client = self._connect(admin=False)
-        for values in ({"sulfate": -1}, {"unknown": 2}, {"sulfate": True}):
+        for values in (
+            {"sulfate": -1},
+            {"unknown": 2},
+            {"potassium": True},
+            {"potassium": -1},
+        ):
             with self.subTest(values=values):
                 invalid = await self._command(
                     "set_water_targets", **fields, values=values
@@ -580,7 +585,12 @@ class RecipeWebSocketTest(WebSocketTestCase):
                 **self.original["ingredients"],
                 "water_additions": [
                     water,
-                    {**water, "name": "Sparge", "sulfate": {"value": 0, "unit": "ppm"}},
+                    {
+                        **water,
+                        "name": "Sparge",
+                        "sulfate": {"value": 0, "unit": "ppm"},
+                        "potassium": {"value": 23_000, "unit": "ppb"},
+                    },
                     {
                         **water,
                         "name": "Invalid source",
@@ -614,10 +624,58 @@ class RecipeWebSocketTest(WebSocketTestCase):
             [("Mash", 150), ("Sparge", 0)],
         )
         self.assertEqual(sources["author"][0]["values"]["magnesium"], 0)
+        self.assertNotIn("potassium", sources["author"][0]["values"])
+        self.assertEqual(sources["author"][1]["values"]["potassium"], 23)
         self.assertIn("diagnostics", sources["author"][0])
         by_name = {profile["name"]: profile for profile in sources["catalog"]}
         self.assertEqual(by_name["pale_hoppy"]["kind"], "functional")
         self.assertEqual(by_name["pilsen"]["kind"], "historical")
+        self.assertNotIn("potassium", by_name["pilsen"]["values"])
+        self.assertNotIn("mead_m00", by_name)
+
+    async def test_mead_water_has_no_beer_diagnostics_or_recommendations(self) -> None:
+        recipe = {
+            **self.original,
+            "type": "mead",
+            "ingredients": {
+                **self.original["ingredients"],
+                "water_additions": [
+                    {
+                        "name": "Author water",
+                        **{
+                            ion: {"value": value, "unit": "mg/l"}
+                            for ion, value in {
+                                "calcium": 26,
+                                "magnesium": 3,
+                                "sodium": 0,
+                                "chloride": 29,
+                                "sulfate": 34,
+                                "bicarbonate": 37,
+                                "potassium": 23,
+                            }.items()
+                        },
+                    }
+                ],
+            },
+        }
+        recipe.pop("boil", None)
+        imported = (
+            await self._command("import", document=self._document(recipe), position=0)
+        )["result"]
+        read = (await self._command("get", recipe_id=imported["recipe"]["id"]))[
+            "result"
+        ]
+        self.assertEqual(read["process_selection"]["status"], "confirmation_required")
+        [author] = read["water"]["author"]
+        self.assertEqual(author["values"]["potassium"], 23)
+        self.assertEqual(author["diagnostics"], {})
+        historical = read["water"]["catalog"]
+        self.assertTrue(historical)
+        for option in historical:
+            self.assertEqual(option["kind"], "historical")
+            self.assertEqual(option["diagnostics"], {})
+            self.assertEqual(option["styles"], [])
+            self.assertNotIn("matches_style", option)
 
     async def test_invalid_unselected_recipe_prevents_import(self) -> None:
         bad = {**self.original, "batch_size": {"value": 20, "unit": "kg"}}

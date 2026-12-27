@@ -419,6 +419,7 @@ const {
                 <template v-if="hasTargets && mineralization">
                   <WaterTargets v-if="hasTargets" :targets="targets" inline />
                   <MineralizationFields
+                    :has-potassium-target="targets.potassium !== undefined"
                     :model-value="mineralization"
                     :disabled="pending || reloadRequired || Boolean(uncertainCreate)"
                     @update:model-value="setMineralization"

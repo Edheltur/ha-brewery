@@ -1,20 +1,24 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { useRecipeScreenUi } from "../../shared/components/recipe-screen-ui";
-import { saltForms, type MineralizationDraft } from "./mineralization-draft";
+import { availableSaltForms, type MineralizationDraft } from "./mineralization-draft";
 
-const props = defineProps<{ disabled: boolean }>();
+const props = defineProps<{ disabled: boolean; hasPotassiumTarget: boolean }>();
 const draft = defineModel<MineralizationDraft>({ required: true });
 const { i18n } = useRecipeScreenUi();
-const groups = [...Map.groupBy(saltForms, (salt) => salt.base_salt_name)];
+const saltForms = computed(() => availableSaltForms(props.hasPotassiumTarget));
+const groups = computed(() => [...Map.groupBy(saltForms.value, (salt) => salt.base_salt_name)]);
 const titles = computed(() =>
   Object.fromEntries(
-    saltForms.map(({ name }) => [name, i18n.value.translateDynamic(`salts.${name}.title`) ?? name]),
+    saltForms.value.map(({ name }) => [
+      name,
+      i18n.value.translateDynamic(`salts.${name}.title`) ?? name,
+    ]),
   ),
 );
 const preferred = computed(() =>
   Object.fromEntries(
-    groups.flatMap(([base, group]) => {
+    groups.value.flatMap(([base, group]) => {
       const selected = draft.value.forms.filter((name) => group.some((salt) => salt.name === name));
       return selected.length > 1 ? [[base, selected[0]]] : [];
     }),

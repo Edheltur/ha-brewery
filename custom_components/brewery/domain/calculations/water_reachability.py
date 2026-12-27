@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ..quantities import Volume  # noqa: TID252
+from .mineralization import POTASSIUM_BICARBONATE
 from .salt_optimization import suggest_mineralization
 
 if TYPE_CHECKING:
@@ -29,8 +30,13 @@ def unreachable_ions(
     targets: Ions, catalog: SaltCatalog, volume: Volume = _REFERENCE_VOLUME
 ) -> Ions:
     """Return calculated concentrations for targets outside tolerance after weighing."""
+    forms: tuple[str, ...] = _STANDARD_FORMS
+    if "potassium" in targets and any(
+        salt["name"] == POTASSIUM_BICARBONATE for salt in catalog["salts"]
+    ):
+        forms = (*forms, POTASSIUM_BICARBONATE)
     result = suggest_mineralization(
-        volume, Volume({"value": 0, "unit": "l"}), targets, _STANDARD_FORMS, catalog
+        volume, Volume({"value": 0, "unit": "l"}), targets, forms, catalog
     ).mash
     if result is None:
         raise ValueError("Reachability requires a positive preparation volume")

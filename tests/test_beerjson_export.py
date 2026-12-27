@@ -31,6 +31,7 @@ from custom_components.brewery.documents.beerjson_export import (
     export_recipe,
 )
 from custom_components.brewery.documents.beerjson_import import import_recipe
+from custom_components.brewery.documents.recipe_water import water_addition_mg_l
 from custom_components.brewery.documents.schema_loader import DocumentLoader
 from custom_components.brewery.domain.calculations.recipe_scaling import scale_recipe
 from custom_components.brewery.domain.efsm.addition_timing import build_action_time_plan
@@ -918,3 +919,32 @@ class BeerJsonExportTest(TestCase):
             {ion: water[ion] for ion in target},
             {ion: _quantity(amount, "mg/l") for ion, amount in target.items()},
         )
+
+    def test_optional_potassium_survives_water_export_and_reimport(self) -> None:
+        for potassium in (None, 0, 23):
+            with self.subTest(potassium=potassium):
+                raw = stock_example("recipe.json")
+                targets = dict.fromkeys(
+                    (
+                        "calcium",
+                        "magnesium",
+                        "sodium",
+                        "chloride",
+                        "sulfate",
+                        "bicarbonate",
+                    ),
+                    0,
+                )
+                if potassium is not None:
+                    targets["potassium"] = potassium
+                raw["target_ions"] = {"unit": "mg/l", "values": targets}
+                result = export_recipe(
+                    self.loader.recipe_payload(raw), loader=self.loader
+                )
+                recipe = import_recipe(dumps(result.document), 0, loader=self.loader)
+                [water] = recipe["ingredients"]["water_additions"]
+                self.assertEqual(water_addition_mg_l(water), targets)
+                self.assertEqual(
+                    water.get("potassium"),
+                    None if potassium is None else _quantity(potassium, "mg/l"),
+                )

@@ -24,6 +24,10 @@
       "type": "number",
       "minimum": 0
     },
+    "potassium": {
+      "type": "number",
+      "minimum": 0
+    },
     "bicarbonate": {
       "type": "number",
       "minimum": 0

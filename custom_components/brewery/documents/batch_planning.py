@@ -19,6 +19,7 @@ from ..domain.calculations.brew_context import (
 from ..domain.calculations.mineralization import (
     MineralizationPlan,
     calculate_mineralization_plan,
+    salt_available,
 )
 from ..domain.calculations.recipe_scaling import (
     RecipeScalingError,
@@ -929,12 +930,14 @@ class BatchPlanning:
         return WaterPlanStatus.OUTDATED
 
     def _salt_basis(self, recipe: Recipe, volumes: tuple[float, float, float]) -> str:
+        targets = recipe_targets_mg_l(recipe)
         forms = {
             salt["name"]: (salt["base_salt_name"], ions["values"])
             for salt in self._salt_catalog["salts"]
             if (ions := salt["ions"]) is not None
+            and salt_available(salt["name"], targets)
         }
-        return _fingerprint((recipe["id"], volumes, recipe_targets_mg_l(recipe), forms))
+        return _fingerprint((recipe["id"], volumes, targets, forms))
 
     def preview_draft_water_plan(
         self,

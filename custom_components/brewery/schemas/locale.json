@@ -1011,13 +1011,13 @@
         "ions": {
           "description": "Названия ионов из ions.json; химические обозначения и численные данные не переводятся.",
           "$ref": "#/$defs/title_map",
-          "required": ["calcium", "magnesium", "sodium", "chloride", "sulfate", "bicarbonate"],
-          "maxProperties": 6
+          "required": ["calcium", "magnesium", "sodium", "chloride", "sulfate", "bicarbonate", "potassium"],
+          "maxProperties": 7
         },
         "concentration_labels": {
           "$ref": "#/$defs/message_map",
-          "required": ["calcium", "magnesium", "sodium", "chloride", "sulfate", "bicarbonate"],
-          "maxProperties": 6
+          "required": ["calcium", "magnesium", "sodium", "chloride", "sulfate", "bicarbonate", "potassium"],
+          "maxProperties": 7
         },
         "vessels": {
           "description": "Ёмкости из BrewContext и плана воды.",

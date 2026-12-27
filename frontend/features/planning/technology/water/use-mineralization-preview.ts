@@ -23,6 +23,7 @@ export function useMineralizationPreview({
   hass,
   onlineContext,
   hasTargets,
+  hasPotassiumTarget,
   scaledDraft,
   planningVolumes,
   blocked,
@@ -38,6 +39,7 @@ export function useMineralizationPreview({
   hass: Readonly<Ref<HomeAssistant | undefined>>;
   onlineContext: Readonly<Ref<boolean>>;
   hasTargets: Readonly<Ref<boolean>>;
+  hasPotassiumTarget: Readonly<Ref<boolean>>;
   scaledDraft: Readonly<Ref<FormValues>>;
   planningVolumes: Readonly<Ref<boolean>>;
   blocked: () => boolean;
@@ -86,7 +88,7 @@ export function useMineralizationPreview({
     if (mineralization.value) setMineralization();
     else {
       presentedMineralization = false;
-      initialMineralization.value = mineralizationDraft();
+      initialMineralization.value = mineralizationDraft(hasPotassiumTarget.value);
       setMineralization(initialMineralization.value);
     }
     await nextTick();

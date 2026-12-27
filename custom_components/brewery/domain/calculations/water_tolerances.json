@@ -4,5 +4,6 @@
   "sodium": 5,
   "chloride": 5,
   "sulfate": 5,
-  "bicarbonate": 10
+  "bicarbonate": 10,
+  "potassium": 5
 }
