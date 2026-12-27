@@ -27,12 +27,27 @@ def report_result(
     report = calculate_brew_report(batch, brew, observed_at)
     payload = asdict(report)
     if not is_non_grain(brew):
+        for field in (
+            "thermal_stage",
+            "has_transfer",
+            "final_output_l",
+            "final_output_issue",
+            "planned_output_l",
+            "output_delta_l",
+            "initial_ratio_l_per_kg",
+            "planned_initial_ratio_l_per_kg",
+            "final_ratio_l_per_kg",
+            "planned_final_ratio_l_per_kg",
+        ):
+            del payload["volumes"][field]
         payload["factual_ibu"] = project_factual_ibu(
             batch,
             cast("StartedBrew", batch["brew"]),
             restore_stage(brew).stage,
             observed_at=observed_at,
         )
+    if report.mixed_series is None:
+        del payload["mixed_series"]
     del payload["volumes"]["mash_water_unusable"]
     if report.volumes.mash_water_source is None:
         del payload["volumes"]["mash_water_source"]

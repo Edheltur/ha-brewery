@@ -57,7 +57,15 @@ const powerTooltips = computed(() => timeline.value?.power.map(({ x }) => powerD
 
 <template>
   <section>
-    <h3>{{ text("process.stages.boil.title") }}</h3>
+    <h3>
+      {{
+        text(
+          report.volumes.thermal_stage === "heating"
+            ? "process.stages.heating.title"
+            : "process.stages.boil.title",
+        )
+      }}
+    </h3>
     <dl>
       <template v-for="[key, amount, unit, signed] in rows" :key="key">
         <dt>{{ checkpointText(report, `${key}`) }}</dt>

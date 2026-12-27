@@ -78,10 +78,15 @@ const summary = computed(() => {
                   metrics: issues
                     .map(
                       ({ conclusion, point }) =>
-                        i18n.t(`brew.report.conclusions.${conclusion}`) +
-                        (["extract_mass", "efficiency", "specific_extract_yield"].includes(
-                          conclusion,
-                        )
+                        i18n.t(
+                          `brew.report.conclusions.${conclusion === "final_density" && report.volumes.final_output_l !== undefined ? "final_og" : conclusion}`,
+                        ) +
+                        ([
+                          "extract_mass",
+                          "extract_potential",
+                          "efficiency",
+                          "specific_extract_yield",
+                        ].includes(conclusion)
                           ? " · " + checkpointText(report, `points.${point}`)
                           : ""),
                     )

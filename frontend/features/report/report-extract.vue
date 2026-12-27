@@ -7,10 +7,16 @@ const props = defineProps<{ report: BrewReport }>();
 const { i18n, value, checkpointText } = useReportFormat();
 const points = computed(() => {
   const { boil_start, boil_end, fermenters_estimate } = props.report.extract;
+  const final = { key: "points.fermenters", data: fermenters_estimate };
+  if (
+    props.report.volumes.final_output_l !== undefined &&
+    props.report.volumes.thermal_stage !== "boil"
+  )
+    return [final];
   return [
     { key: "points.boil_start", data: boil_start },
     { key: "points.boil_end", data: boil_end },
-    { key: "points.fermenters", data: fermenters_estimate },
+    final,
   ];
 });
 const commonPotential = computed(() => {
@@ -37,7 +43,13 @@ const balance = computed(() => {
           <th scope="col">{{ i18n.t("brew.report.point") }}</th>
           <th scope="col">{{ i18n.t("brew.report.extract_mass") }}</th>
           <th scope="col" :aria-label="i18n.t('brew.report.extract')">
-            {{ i18n.t("brew.report.efficiency_short") }}
+            {{
+              i18n.t(
+                report.volumes.final_output_l === undefined
+                  ? "brew.report.efficiency_short"
+                  : "brew.report.extract_recovery",
+              )
+            }}
           </th>
         </tr>
       </thead>
@@ -57,21 +69,27 @@ const balance = computed(() => {
     <p v-if="commonPotential !== null" class="hint">
       {{ i18n.t("brew.report.potential") }} · {{ value(commonPotential, "kg") }}
     </p>
-    <p class="hint">{{ i18n.t("brew.report.efficiency_note") }}</p>
-    <h4>{{ i18n.t("brew.report.specific_extract") }}</h4>
-    <dl>
-      <template v-for="{ key, data } in points" :key="key">
-        <dt>{{ checkpointText(report, key) }}</dt>
-        <dd>{{ value(data.extract_kg_per_kg, "kg/kg") }}</dd>
-      </template>
+    <dl v-if="report.volumes.thermal_stage === 'boil'">
+      <dt>{{ i18n.t("brew.report.extract_balance") }}</dt>
+      <dd>{{ value(report.extract.boil_extract_balance_kg, "kg", true) }}</dd>
     </dl>
-    <h4>{{ i18n.t("brew.report.extract_balance_title") }}</h4>
-    <dl>
-      <template v-for="[key, amount, unit, signed] in balance" :key="key">
-        <dt>{{ i18n.t(`brew.report.${key}`) }}</dt>
-        <dd>{{ value(amount, unit, signed) }}</dd>
-      </template>
-    </dl>
+    <template v-if="report.volumes.final_output_l === undefined">
+      <p class="hint">{{ i18n.t("brew.report.efficiency_note") }}</p>
+      <h4>{{ i18n.t("brew.report.specific_extract") }}</h4>
+      <dl>
+        <template v-for="{ key, data } in points" :key="key">
+          <dt>{{ checkpointText(report, key) }}</dt>
+          <dd>{{ value(data.extract_kg_per_kg, "kg/kg") }}</dd>
+        </template>
+      </dl>
+      <h4>{{ i18n.t("brew.report.extract_balance_title") }}</h4>
+      <dl>
+        <template v-for="[key, amount, unit, signed] in balance" :key="key">
+          <dt>{{ i18n.t(`brew.report.${key}`) }}</dt>
+          <dd>{{ value(amount, unit, signed) }}</dd>
+        </template>
+      </dl>
+    </template>
   </section>
 </template>
 

@@ -9,9 +9,21 @@ const rows = computed(() => {
   const { volumes, extract } = props.report;
   return [
     {
-      label: i18n.value.t("brew.report.summary_volume"),
-      plan: value(volumes.planned_transfer_l, "l"),
-      actual: value(volumes.transferred_l, "l"),
+      label: i18n.value.t(
+        volumes.final_output_l === undefined
+          ? "brew.report.summary_volume"
+          : "brew.report.final_output",
+      ),
+      plan: value(
+        volumes.planned_output_l === undefined
+          ? volumes.planned_transfer_l
+          : volumes.planned_output_l,
+        "l",
+      ),
+      actual: value(
+        volumes.final_output_l === undefined ? volumes.transferred_l : volumes.final_output_l,
+        "l",
+      ),
     },
     {
       label: "OG",
@@ -27,7 +39,11 @@ const rows = computed(() => {
       actual: props.duration,
     },
     {
-      label: i18n.value.t("brew.report.efficiency"),
+      label: i18n.value.t(
+        volumes.final_output_l === undefined
+          ? "brew.report.efficiency"
+          : "brew.report.extract_recovery",
+      ),
       actual: value(extract.fermenters_estimate.efficiency_pct, "%"),
     },
   ];
@@ -46,7 +62,15 @@ const rows = computed(() => {
         </dd>
       </div>
     </dl>
-    <p v-if="report.extract.fermenters_estimate.density" class="hint">
+    <p v-if="report.volumes.final_output_issue" class="hint">
+      {{ i18n.t(`brew.report.final_volume_${report.volumes.final_output_issue}`) }}
+    </p>
+    <p
+      v-else-if="
+        report.volumes.final_output_l === undefined && report.extract.fermenters_estimate.density
+      "
+      class="hint"
+    >
       {{ i18n.t("brew.report.og_estimate_note") }}
     </p>
   </section>
