@@ -123,11 +123,14 @@ def transferred_volume_l(brew: StartedBrew) -> float | None:
     pairs = [transfer_pair(entry) for entry in transfers(brew)]
     if not pairs or None in pairs:
         return None
-    return fsum(
-        TemperedVolume(pair).liters_at(REFERENCE_TEMPERATURE_C)
-        for pair in pairs
-        if pair is not None
-    )
+    try:
+        return fsum(
+            TemperedVolume(pair).liters_at(REFERENCE_TEMPERATURE_C)
+            for pair in pairs
+            if pair is not None
+        )
+    except ValueError, OverflowError:
+        return None
 
 
 def yeast_names(brew: StartedBrew) -> list[str]:
@@ -340,3 +343,24 @@ class TransferHandler:
         if kind != "transfer" or payload.keys() - {"volume", "fermentation_device_id"}:
             raise ValueError("Unexpected transfer payload fields")
         return {"type": "transfer", **payload}
+
+
+def pitch_index(brew: StartedBrew, anchor: FermentationAnchor, pitch: datetime) -> int:
+    """Recover the exclusive journal boundary for a pitch at the same instant."""
+    if (
+        anchor.get("yeast_at_recording")
+        and datetime.fromisoformat(anchor["occurred_at"]) == pitch
+    ):
+        return next(
+            index
+            for index, entry in enumerate(brew["journal"])
+            if entry["id"] == anchor["id"]
+        )
+    return next(
+        (
+            index + 1
+            for index, entry in enumerate(brew["journal"])
+            if entry["id"] == anchor.get("yeast_after_entry_id")
+        ),
+        0,
+    )

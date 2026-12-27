@@ -171,9 +171,8 @@ class RecipeWebSocketTest(WebSocketTestCase):
                 }
             ],
         )
-        self.assertEqual(
-            diagnostics["grain_volume"]["extract_points"], ["mash", "boil", "transfer"]
-        )
+        # The dose limitation is known, but an unsupported recipe has no resolved graph.
+        self.assertEqual(diagnostics["grain_volume"]["extract_points"], [])
         self.assertTrue(diagnostics["grain_volume"]["grain_shares_unavailable"])
         recipe["ingredients"] = {
             **recipe["ingredients"],

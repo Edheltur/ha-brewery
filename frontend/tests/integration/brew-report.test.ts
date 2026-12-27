@@ -20,6 +20,37 @@ import { brewFixture } from "../fixtures/active-brew";
 
 installBreweryCardFixture();
 
+it("shows non-grain output in the summary and leaves transfer as a separate fact", async () => {
+  const report = brewReport(1);
+  Object.assign(report.volumes, {
+    final_output_l: 19,
+    planned_output_l: 20,
+    transferred_l: 12,
+    initial_ratio_l_per_kg: 0,
+    final_ratio_l_per_kg: 0,
+    thermal_stage: null,
+  });
+  const fixture = brewFixture(brewSnapshot(), ({ type }) => {
+    if (type === "brewery/brews/report") return report;
+    throw new Error(String(type));
+  });
+  await fixture.open();
+  await fixture.click("Open report");
+  const content = () => fixture.root.querySelector(".report");
+  await vi.waitFor(() => {
+    const summary = content()?.querySelector(".summary-grid > div")?.textContent;
+    expect(summary).toContain("Final volume");
+    expect(summary).toContain("19");
+    expect(summary).toContain("20");
+    expect(summary).not.toContain("12");
+  });
+  expect(content()?.textContent).toContain("Initial water-to-ingredient ratio");
+  expect(content()?.textContent).toContain("Final water-to-ingredient ratio");
+  const headings = [...content()!.querySelectorAll("h3")].map((node) => node.textContent);
+  expect(headings).not.toContain("Boil");
+  expect(headings).not.toContain("Cooling");
+});
+
 it.each([
   ["en", "decimal_comma", "Open report", "5,3", "1 d 5 h", "0,1"],
   ["ru", "comma_decimal", "Открыть отчёт", "5.3", "1 д 5 ч", "0.1"],

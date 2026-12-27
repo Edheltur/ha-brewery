@@ -53,14 +53,19 @@ def current_end_volume(
     for index, entry in enumerate(brew["journal"]):
         if entry["stage"] != stage:
             continue
-        if entry["type"] == invalidated_by:
+        if entry["type"] in {invalidated_by, "gravity_ingredient_added"}:
             value = None
         elif (
             entry["type"] == "measurement"
             and entry["metric"] == "volume"
             and entry.get("checkpoint") == "end"
         ):
-            value = TemperedVolume(entry["value"]).liters_at(REFERENCE_TEMPERATURE_C)
+            try:
+                value = TemperedVolume(entry["value"]).liters_at(
+                    REFERENCE_TEMPERATURE_C
+                )
+            except ValueError, OverflowError:
+                value = None
         else:
             continue
         order = (datetime.fromisoformat(entry["occurred_at"].upper()), index)

@@ -324,7 +324,9 @@ def _read_recipe_result(store: DocumentStore, recipe_id: str) -> RecipeResult | 
     if beerjson["type"] == "mead" and match is None:
         style_code = None
     result["water"] = _water_options(document.payload, style_code, edition)
-    selected = select_process(_loader(), document.payload, document.revision)
+    selected = select_process(
+        _loader(), document.payload, document.revision, include_preview=True
+    )
     result["process_selection"] = selected.selection
     composition = recipe_composition(beerjson)
     result["normalized_ingredients"] = [
@@ -338,7 +340,7 @@ def _read_recipe_result(store: DocumentStore, recipe_id: str) -> RecipeResult | 
     ]
     diagnostics = recipe_diagnostics(
         document.payload,
-        selected.process,
+        selected.process or selected.preview,
         composition,
         mode=selected.selection.get("mode"),
     )

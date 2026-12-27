@@ -121,6 +121,8 @@ export function brewDisplay(
   }
 
   function command(stage: string, name: string, amount?: string) {
+    if (name === "add_gravity_ingredient")
+      return i18n.t("brew.journal.types.gravity_ingredient_added.title");
     const values = { amount: amount ?? "" };
     if (name === "add_sparge_water" && !amount)
       return i18n.t("brew.actions.add_sparge_water") ?? name;
@@ -426,6 +428,8 @@ export function journalDisplay(
         return ["volume", "mash_water_volume", "temperature"].includes(entry.metric)
           ? "mdi:thermometer-water"
           : "mdi:flask-outline";
+      case "gravity_ingredient_added":
+        return "mdi:plus";
       case "ingredient_added":
         switch (entry.ingredient_kind) {
           case "acid":
@@ -689,6 +693,8 @@ export function journalDisplay(
             ? undefined
             : t(`brew.journal.fields.lid_position_${entry.lid_open ? "open" : "closed"}`),
         ];
+      case "gravity_ingredient_added":
+        return [entry.name, quantity(entry.amount)];
       case "ingredient_added":
         return entry.ingredient_kind === "acid"
           ? [t(`brew.acids.${entry.ingredient}.title`), quantity(entry.amount, "liquidAcidDose")]

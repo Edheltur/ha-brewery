@@ -28,6 +28,48 @@ from scripts.catalog_validation.schemas import DATA, read_json
 
 
 class PlanningWebSocketTest(WebSocketTestCase):
+    async def test_non_grain_catalog_and_confirmed_mix_use_final_extraction_point(
+        self,
+    ) -> None:
+        self.original["type"] = "extract"
+        self.original.pop("boil", None)
+        self.original["ingredients"]["fermentable_additions"] = [
+            {
+                "name": "Liquid extract",
+                "type": "extract",
+                "color": {"value": 10, "unit": "EBC"},
+                "amount": {"value": 5, "unit": "l"},
+                "yield": {"fine_grind": {"value": 75, "unit": "%"}},
+            }
+        ]
+        recipe_id = await self._import_plannable_recipe()
+        catalog = (await self._command("get", recipe_id=recipe_id))["result"]
+        batch_id = await self._create_batch_id(recipe_id, "2026-07-12T21:30:00Z")
+        planned = (await self._batch_command("get", batch_id=batch_id))["result"]
+        await self.hass.data[STORAGE].async_run(
+            lambda store: BatchPlanning(store, DocumentLoader()).confirm_process(
+                batch_id,
+                expected_revision=planned["revision"],
+                expected_recipe_revision=planned["recipe_revision"],
+                mode="mix",
+            )
+        )
+        confirmed = (await self._batch_command("get", batch_id=batch_id))["result"]
+        for result in (catalog, planned, confirmed):
+            self.assertFalse(
+                {"boil_time", "efficiency"}
+                & {row["code"] for row in result["diagnostics"]}
+            )
+            points = [
+                row["extract_points"]
+                for row in result["diagnostics"]
+                if row.get("extract_points")
+            ]
+            self.assertEqual(points, [["final"]])
+        self.assertEqual(
+            confirmed["non_grain_ratios"], {"initial": None, "final": None}
+        )
+
     async def test_process_confirmation_follows_recipe_id_and_full_revision(
         self,
     ) -> None:

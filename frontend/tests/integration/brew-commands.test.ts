@@ -1567,3 +1567,43 @@ it("previews gravity raise without writing and clears input across portion and r
     fixture.callWS.mock.calls.some(([request]) => request.type === "brewery/brews/execute"),
   ).toBe(false);
 });
+
+it("offers an empty manual ingredient form without a gravity recommendation", async () => {
+  const snapshot = brewSnapshot({
+    stage: "mixing",
+    commands: [
+      {
+        kind: "action",
+        name: "add_gravity_ingredient",
+        action_type: "gravity_ingredient",
+        parameters: {},
+        form: {
+          schema: [
+            {
+              name: "name",
+              label_key: "brew.journal.fields.name",
+              selector: { text: {} },
+              required: true,
+            },
+            {
+              name: "amount",
+              label_key: "brew.journal.fields.amount",
+              selector: { number: { unit_of_measurement: "g", mode: "box" } },
+              required: true,
+            },
+          ],
+          data: {},
+        },
+        timing: [],
+        hints: [],
+      },
+    ],
+  });
+  const fixture = brewFixture(snapshot, () => undefined);
+  await fixture.open();
+  await fixture.click("Add ingredient for gravity correction");
+  expect(fixture.input("amount").value).toBe("");
+  expect(
+    fixture.callWS.mock.calls.some(([request]) => request.type === "brewery/brews/execute"),
+  ).toBe(false);
+});

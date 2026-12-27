@@ -14,6 +14,7 @@ const props = defineProps<{ report: BrewReport; state: BrewState }>();
 const { formatting, language, numberFormat, dark } = useRecipeScreenUi();
 const { i18n, text, value, timeAxis } = useReportFormat();
 const display = computed(() => journalDisplay(i18n.value, formatting.value, props.state.time_zone));
+const mixed = computed(() => props.report.mixed_series?.includes("cooling"));
 const stage = computed(() => props.report.stages.find(({ stage }) => stage === "cooling"));
 const points = computed(() =>
   stage.value ? coolingPoints(stage.value.entered_at, props.report.cooling) : [],
@@ -33,7 +34,8 @@ const chiller = computed(() =>
 <template>
   <section>
     <h3>{{ text("process.stages.cooling.title") }}</h3>
-    <dl>
+    <p v-if="mixed" class="hint">{{ text("brew.report.portion_series_unavailable") }}</p>
+    <dl v-else>
       <dt>{{ text("brew.report.first_temperature") }}</dt>
       <dd>{{ value(points[0]?.y ?? null, "C") }}</dd>
       <template v-if="points.length > 1">
@@ -56,7 +58,7 @@ const chiller = computed(() =>
       <dd>{{ value(report.cooling_target_c, "C") }}</dd>
     </dl>
     <ReportChart
-      v-if="points.length > 1"
+      v-if="!mixed && points.length > 1"
       :points="points"
       mode="pchip"
       :locale="language"

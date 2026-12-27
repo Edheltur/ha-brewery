@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     from custom_components.brewery.models.generated.brew import (
         BoilConditions,
         FermenterPreparation,
+        GravityIngredientAdded,
         IngredientAdded,
         Measurement,
         Measurement1,
@@ -43,24 +44,24 @@ if TYPE_CHECKING:
     )
 
 
-def journal_order(
-    brew: StartedBrew,
-) -> list[
-    tuple[
-        datetime,
-        int,
-        Transition
-        | Measurement
-        | IngredientAdded
-        | BoilConditions
-        | WaterAddition
-        | Transfer
-        | FermenterPreparation
-        | Sample
-        | Note
-        | OperationCompleted,
-    ]
-]:
+type JournalRow = tuple[
+    datetime,
+    int,
+    Transition
+    | Measurement
+    | GravityIngredientAdded
+    | IngredientAdded
+    | BoilConditions
+    | WaterAddition
+    | Transfer
+    | FermenterPreparation
+    | Sample
+    | Note
+    | OperationCompleted,
+]
+
+
+def journal_order(brew: StartedBrew) -> list[JournalRow]:
     """Order facts by observation time, then by append order."""
     return sorted(
         (datetime.fromisoformat(entry["occurred_at"].upper()), index, entry)
@@ -155,6 +156,7 @@ class BoilCheckpoint:
     order: tuple[datetime, int] | None
     volume_order: tuple[datetime, int] | None
     latest_volume: tuple[TemperedVolume, tuple[datetime, int]] | None
+    density_recorded: bool = False
 
 
 def pre_boil_checkpoint_stage(brew: StartedBrew) -> str:
@@ -175,8 +177,23 @@ def pre_boil_checkpoint_stage(brew: StartedBrew) -> str:
     )
 
 
+def _checkpoint_matches(
+    entry: Mapping[str, object],
+    checkpoint: str,
+    portion_id: str | None,
+    untagged: bool,
+) -> bool:
+    return entry.get("checkpoint") == (None if untagged else checkpoint) and (
+        portion_id is None or entry.get("portion_id") == portion_id
+    )
+
+
 def boil_checkpoint(
-    brew: StartedBrew, checkpoint: Literal["start", "end"]
+    brew: StartedBrew,
+    checkpoint: Literal["start", "end"],
+    *,
+    portion_id: str | None = None,
+    untagged_pre_boil: bool = False,
 ) -> BoilCheckpoint:
     """Prefer a same-interval pair, while retaining independent facts if needed."""
     volume: Measurement1 | None = None
@@ -187,11 +204,29 @@ def boil_checkpoint(
     volume_fact = None
     density_fact = None
     profiles = density_profiles(brew["instruments"])
-    stage = pre_boil_checkpoint_stage(brew) if checkpoint == "start" else "boil"
+    stage = (
+        "pre_boil"
+        if untagged_pre_boil
+        else pre_boil_checkpoint_stage(brew)
+        if checkpoint == "start"
+        else "boil"
+    )
     separated = False
-    for time, index, entry in reversed(journal_order(brew)):
-        if entry["stage"] != stage:
-            continue
+    ordered = (
+        (time, index, entry)
+        for time, index, entry in reversed(journal_order(brew))
+        if entry["stage"] == stage
+        and (portion_id is None or entry.get("portion_id") in {None, portion_id})
+    )
+    for time, index, entry in ordered:
+        if untagged_pre_boil and entry["type"] in {
+            "gravity_ingredient_added",
+            "ingredient_added",
+            "mash_water_added",
+            "sparge_water_added",
+            "top_up_water_added",
+        }:
+            break
         if stage != "boil" and entry["type"] == "sparge_water_added":
             separated |= volume is not None or density_seen
             continue
@@ -205,6 +240,7 @@ def boil_checkpoint(
             continue
         if stage == "boil" and entry["type"] in {
             "top_up_water_added",
+            "gravity_ingredient_added",
             "ingredient_added",
         }:
             if checkpoint == "end":
@@ -213,7 +249,7 @@ def boil_checkpoint(
             density_seen = False
             volume_order = density_order = None
             continue
-        if entry.get("checkpoint") != checkpoint:
+        if not _checkpoint_matches(entry, checkpoint, portion_id, untagged_pre_boil):
             continue
         if (
             entry["type"] == "measurement"
@@ -248,6 +284,7 @@ def boil_checkpoint(
                 else volume_order,
                 volume_order,
                 volume_fact,
+                density_recorded=True,
             )
     return BoilCheckpoint(
         volume_fact[0] if volume_fact is not None else None,
@@ -258,12 +295,14 @@ def boil_checkpoint(
         else (density_fact[1] if density_fact is not None else None),
         volume_fact[1] if volume_fact is not None else None,
         volume_fact,
+        density_recorded=density_fact is not None,
     )
 
 
 def observed_density(
     entry: Transition
     | Measurement
+    | GravityIngredientAdded
     | IngredientAdded
     | BoilConditions
     | WaterAddition
@@ -326,9 +365,12 @@ def transfer_observation(
         first = min(index, transfer_indices[0])
         last = max(index, transfer_indices[-1])
         if any(
-            event["type"] == "ingredient_added"
-            and event["ingredient_kind"] == "fermentable"
-            and event["amount"]["value"] > 0
+            event["type"] == "gravity_ingredient_added"
+            or (
+                event["type"] == "ingredient_added"
+                and event["ingredient_kind"] == "fermentable"
+                and event["amount"]["value"] > 0
+            )
             for event in ordered[first + 1 : last + 1]
         ):
             return None

@@ -32,7 +32,7 @@ from .portions import (
     require_portion,
 )
 from .report_measurements import journal_order, observed_density
-from .transfer import fermentation_anchors
+from .transfer import fermentation_anchors, pitch_index, transfer_name
 
 _TOP_UP_STEP_L = Decimal("0.1")
 
@@ -129,7 +129,7 @@ def kettle_readings(
                 TemperedVolume(entry["volume"]).liters_at(REFERENCE_TEMPERATURE_C)
             )
             continue
-        if (
+        if entry["type"] == "gravity_ingredient_added" or (
             entry["type"] == "ingredient_added"
             and entry["ingredient_kind"] == "fermentable"
             and entry["amount"]["value"] > 0
@@ -173,6 +173,7 @@ def kettle_readings(
 def _composition_change(entry: Mapping[str, object]) -> bool:
     return entry["type"] in {
         "ingredient_added",
+        "gravity_ingredient_added",
         "mash_water_added",
         "sparge_water_added",
     } or (
@@ -441,3 +442,87 @@ class TopUpWaterHandler:
         if payload.keys() != fields:
             raise ValueError("Expected the actual top-up volume with temperature")
         return {"type": "top_up_water_added", "volume": payload["volume"], **portion}
+
+
+def validate_gravity_ingredient(
+    brew: StartedBrew, entry: Mapping[str, object], *, journal_index: int
+) -> None:
+    """Reject an addition whose own portion has already been pitched."""
+    portion = entry.get("portion_id")
+    moment = datetime.fromisoformat(str(entry["occurred_at"]))
+    if is_non_grain(brew):
+        require_portion(portion, portion_labels(brew))
+    for anchor in fermentation_anchors(brew):
+        if anchor.get("portion_id") != portion:
+            continue
+        if stamp := anchor.get("yeast_occurred_at"):
+            pitch = datetime.fromisoformat(stamp)
+            if moment > pitch or (
+                moment == pitch
+                and (
+                    entry.get("pitch_order_uncertain")
+                    or journal_index >= pitch_index(brew, anchor, pitch)
+                )
+            ):
+                raise ValueError("Density correction ingredients must precede pitching")
+
+
+class GravityIngredientHandler:
+    """Record the actual mass independently of the calculator."""
+
+    def validate(self, action: Action) -> None:
+        """Validate the action type."""
+        if action["type"] != "gravity_ingredient":
+            raise ValueError("Expected a gravity correction ingredient action")
+
+    def offer(
+        self,
+        action: Action,
+        state: StageState,
+        context: Batch,
+        *,
+        observed_at: datetime,
+    ) -> Mapping[str, object] | None:
+        """Offer eligible portions independently of the calculator."""
+        brew = context["brew"]
+        if "recipe_id" in brew:
+            return None
+        if not is_non_grain(brew):
+            return {}
+        options = {
+            portion: label
+            for portion, label in portion_labels(brew).items()
+            if not _portion_pitched(brew, portion, observed_at)
+        }
+        return (
+            {"portion_required": True, "portion_options": options} if options else None
+        )
+
+    def is_complete(self, action: Action, state: StageState, context: Batch) -> bool:
+        """This optional operation can be repeated."""
+        return False
+
+    def execute(
+        self,
+        action: Action,
+        state: StageState,
+        context: Batch,
+        payload: Mapping[str, object],
+        *,
+        parameters: Mapping[str, object],
+        occurred_at: datetime,
+    ) -> Mapping[str, object]:
+        """Construct the actual ingredient journal entry."""
+        portion = {}
+        if parameters.get("portion_required"):
+            portion["portion_id"] = require_portion(
+                payload.get("portion_id"), parameters.get("portion_options")
+            )
+        if payload.keys() != {"name", "amount", *portion}:
+            raise ValueError("Expected ingredient name and actual mass")
+        return {
+            "type": "gravity_ingredient_added",
+            "name": transfer_name(payload["name"]),
+            "amount": payload["amount"],
+            **portion,
+        }

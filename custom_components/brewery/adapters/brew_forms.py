@@ -321,7 +321,7 @@ def _water_action_fields(form: FormDefinition, action: AvailableAction) -> None:
         )
 
 
-def action_form(action: AvailableAction, stage: str) -> FormDefinition:
+def action_form(action: AvailableAction, stage: str) -> FormDefinition:  # noqa: C901
     """Describe inputs using parameters supplied by the executor."""
     params = action.parameters
     form: FormDefinition = {"schema": [], "data": {}}
@@ -343,6 +343,8 @@ def action_form(action: AvailableAction, stage: str) -> FormDefinition:
                     cast("list[str]", params["yeast_choices"]), allow_unpitched=False
                 )
             )
+        case "gravity_ingredient":
+            form["schema"].extend((field("name", {"text": {}}), _number("amount", "g")))
         case "portioned_addition" | "transfer" | "top_up_water":
             _water_action_fields(form, action)
         case "recipe_addition":
@@ -547,6 +549,12 @@ def edit_form(
         form = boil_conditions_form(entry)
     elif kind in _VOLUME_FACTS:
         _volume_edit_control(form, entry, yeast_choices, zone)
+    elif kind == "gravity_ingredient_added":
+        form["schema"].extend((field("name", {"text": {}}), _number("amount", "g")))
+        form["data"].update(
+            name=cast("str", entry["name"]),
+            amount=cast("Mapping[str, float]", entry["amount"])["value"],
+        )
     elif kind == "ingredient_added" and entry["ingredient_kind"] == "acid":
         form["schema"].append(_dose(cast("str", entry["ingredient"])))
         form["data"]["amount"] = cast("Mapping[str, float]", entry["amount"])["value"]
@@ -732,6 +740,11 @@ def _operation_payload(
     match action.action_type:
         case "wort_transfer" | "fermenter_preparation" | "transfer_yeast":
             return _transfer_action_payload(action, values)
+        case "gravity_ingredient":
+            return {
+                "name": values.get("name"),
+                "amount": _reading(values, "amount", "g"),
+            }
         case "portioned_addition" | "top_up_water" | "transfer":
             if action.action_type == "portioned_addition" and not params.get("manual"):
                 return {}
@@ -809,7 +822,7 @@ def _volume_edit_payload(
     return result
 
 
-def edit_payload(
+def edit_payload(  # noqa: C901
     entry: Mapping[str, object],
     values: Mapping[str, object],
     profiles: Mapping[str, InstrumentProfile],
@@ -850,6 +863,8 @@ def edit_payload(
     result: dict[str, object] = {"text": text or None, **portion_patch}
     if kind == "boil_conditions":
         result.update(boil_conditions_from_form(values))
+    elif kind == "gravity_ingredient_added":
+        result.update(name=values.get("name"), amount=_reading(values, "amount", "g"))
     elif kind in _VOLUME_FACTS:
         result.update(_volume_edit_payload(entry, values, yeast_choices))
     elif kind == "ingredient_added" and entry["ingredient_kind"] == "acid":

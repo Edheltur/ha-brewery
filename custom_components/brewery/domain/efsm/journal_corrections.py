@@ -154,7 +154,9 @@ def corrected_entry(
 ) -> dict[str, object]:
     """Apply a patch restricted to editable fields of the stored fact."""
     kind = entry["type"]
-    editable = {"text"}
+    editable = (
+        {"text", "name", "amount"} if kind == "gravity_ingredient_added" else {"text"}
+    )
     if kind == "measurement":
         editable.add("value")
         if entry["metric"] in {"volume", "density"}:
@@ -315,6 +317,7 @@ def historical_action_fields(
             "record_steeping",
             "measurement",
             "top_up_water",
+            "gravity_ingredient",
         }
     ):
         offered = historical_parameters(
