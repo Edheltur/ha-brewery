@@ -23,6 +23,7 @@ class LocaleLinksTest(unittest.TestCase):
             "instruments.json": {"profiles": []},
             "water_profiles.json": {"profiles": [{"name": "test_profile"}]},
             "mead_water_profiles.json": {"profiles": [{"name": "test_mead"}]},
+            "extract_water_profiles.json": {"profiles": [{"name": "test_extract"}]},
             "processes/all_grain.json": {
                 "stages": [
                     {
@@ -56,6 +57,7 @@ class LocaleLinksTest(unittest.TestCase):
             "water_profiles": {
                 "test_profile": {"title": "test"},
                 "test_mead": {"title": "test"},
+                "test_extract": {"title": "test"},
             },
             "process": {
                 "stages": {
@@ -74,6 +76,13 @@ class LocaleLinksTest(unittest.TestCase):
 
     def test_complete_live_keys(self) -> None:
         self.assertEqual(self.errors(), [])
+
+    def test_extract_profile_requires_translation(self) -> None:
+        del self.locale["water_profiles"]["test_extract"]
+        self.assertEqual(
+            self.errors(),
+            ["data/locales/en.json.water_profiles: missing key 'test_extract'"],
+        )
 
     def test_additional_process_requires_its_own_stage_keys(self) -> None:
         self.catalogs["processes/test.json"] = {
@@ -173,6 +182,7 @@ class LocaleCatalogTest(unittest.TestCase):
                 "instruments.json",
                 "water_profiles.json",
                 "mead_water_profiles.json",
+                "extract_water_profiles.json",
                 "processes/all_grain.json",
                 "bjcp-2021.json",
             )

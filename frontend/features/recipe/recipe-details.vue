@@ -246,6 +246,7 @@ async function loadRecipe(client?: HomeAssistant, verifying?: () => boolean) {
       :read-version="readVersion"
       :reading="load.phase === 'loading'"
       :water="displayed.water"
+      :extract="displayed.recipe.beerjson.type === 'extract'"
       :blocked="deletePending || confirming || exportPending"
       :refresh="() => void loadRecipe(hass)"
       @sending="savingWater = $event"

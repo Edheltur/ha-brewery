@@ -254,9 +254,6 @@ class BatchPlanningTest(unittest.TestCase):
                 (False, False, 0),
             ):
                 with self.subTest(juice=juice, confirmed=confirmed, reserve=reserve):
-                    ingredients["fermentable_additions"][-1]["name"] = (
-                        "Grape juice" if reserve else "Apple juice"
-                    )
                     ingredients["fermentable_additions"][-1]["amount"]["value"] = (
                         20 if juice else 0
                     )
@@ -282,7 +279,7 @@ class BatchPlanningTest(unittest.TestCase):
                     )
 
                     def start(
-                        revision, batch_id=batch_id, recipe_revision=recipe.revision
+                        revision, recipe_revision=recipe.revision, *, batch_id=batch_id
                     ):
                         return self.planning.start(
                             batch_id,
@@ -323,12 +320,64 @@ class BatchPlanningTest(unittest.TestCase):
                             confirmation=quote.confirmation,
                             expected_revision=batch.revision,
                         )
+                    old_revision = recipe.revision
+                    recipe = self.catalog.set_water_targets(
+                        recipe_id, {"calcium": 50}, expected_revision=old_revision
+                    )
+                    self.assertEqual(recipe.revision, old_revision + 1)
+                    with self.assertRaises(RevisionConflictError):
+                        start(batch.revision)
+                    with self.assertRaisesRegex(
+                        ProcessSelectionError, "confirmation_required"
+                    ):
+                        start(batch.revision, recipe.revision)
+                    self.assertEqual(self.planning.read(batch_id), batch)
+
+                    batch = self.planning.confirm_process(
+                        batch_id,
+                        expected_revision=batch.revision,
+                        expected_recipe_revision=recipe.revision,
+                        mode="mix",
+                        liquid_base_confirmed=True,
+                    )
+                    if reserve:
+                        self.assertEqual(
+                            self.planning.water_plan_status(batch.payload),
+                            WaterPlanStatus.OUTDATED,
+                        )
+                        with self.assertRaises(WaterPlanOutdatedError):
+                            start(batch.revision, recipe.revision)
+                        with self.assertRaises(WaterPlanOutdatedError):
+                            self.planning.accept_water_plan(
+                                batch_id,
+                                calculation,
+                                confirmation=quote.confirmation,
+                                expected_revision=batch.revision,
+                            )
+                        self.assertEqual(self.planning.read(batch_id), batch)
+                        quote = self.planning.preview_water_plan(
+                            batch_id, calculation, expected_revision=batch.revision
+                        )
+                        self.assertIsNone(quote.mineralization.mash)
+                        self.assertEqual(
+                            quote.mineralization.sparge.deviations_mg_l["calcium"], -50
+                        )
+                        batch = self.planning.accept_water_plan(
+                            batch_id,
+                            calculation,
+                            confirmation=quote.confirmation,
+                            expected_revision=batch.revision,
+                        )
                     else:
                         self.assertEqual(
                             self.planning.water_plan_status(batch.payload),
                             WaterPlanStatus.MANUAL,
                         )
-                    started = start(batch.revision).payload
+                    started = start(batch.revision, recipe.revision).payload
+                    self.assertEqual(
+                        started["brew"]["recipe"]["target_ions"],
+                        recipe.payload["target_ions"],
+                    )
                     if reserve:
                         self.assertEqual(
                             started["water_plan"]["calculated_profiles_mg_l"]["sparge"][
@@ -340,6 +389,90 @@ class BatchPlanningTest(unittest.TestCase):
                     self.assertEqual(
                         "salt_additions" in started["water_plan"], bool(reserve)
                     )
+
+    def test_extract_zero_profile_retains_empty_accepted_plan_after_restore(
+        self,
+    ) -> None:
+        source, ingredients = self._mead_source()
+        source["beerjson"]["recipes"][0]["type"] = "extract"
+        ingredients["fermentable_additions"][0].update(name="Extract", type="extract")
+        recipe = self.catalog.import_new(json.dumps(source), 0)
+        recipe_id = recipe.payload["id"]
+        catalog = self.loader.water_profiles(
+            (SCHEMAS.parent / "data" / "extract_water_profiles.json").read_text()
+        )
+        e00 = next(
+            profile
+            for profile in catalog["profiles"]
+            if profile["name"] == "extract_e00"
+        )
+        recipe = self.catalog.set_water_targets(
+            recipe_id, e00["ions"]["values"], expected_revision=recipe.revision
+        )
+        batch = self.planning.create(recipe_id, _PLANNED_AT, **_VOLUMES)
+        batch_id = batch.payload["id"]
+        test_graph = self.path.with_name("test-extract.json")
+        test_graph.write_text(
+            json.dumps(
+                {
+                    "initial_stage": "preparation",
+                    "stages": [
+                        {
+                            "name": "preparation",
+                            "commands": [{"name": "finish_test", "to": "completed"}],
+                        },
+                        {"name": "completed"},
+                    ],
+                }
+            )
+        )
+        with patch.dict(
+            "custom_components.brewery.documents.process_registry._CONFIGURATIONS",
+            {"mix": test_graph},
+        ):
+            batch = self.planning.confirm_process(
+                batch_id,
+                expected_revision=batch.revision,
+                expected_recipe_revision=recipe.revision,
+                mode="mix",
+            )
+            self.assertNotIn("salt_additions", batch.payload["water_plan"])
+            self.assertEqual(
+                self.planning.water_plan_status(batch.payload), WaterPlanStatus.REQUIRED
+            )
+            calculation = InverseWaterCalculation(())
+            quote = self.planning.preview_water_plan(
+                batch_id, calculation, expected_revision=batch.revision
+            )
+            accepted = self.planning.accept_water_plan(
+                batch_id,
+                calculation,
+                confirmation=quote.confirmation,
+                expected_revision=batch.revision,
+            )
+            with open_document_store(self.path) as reopened:
+                planning = BatchPlanning(reopened, self.loader)
+                restored = planning.read(batch_id)
+                self.assertEqual(restored, accepted)
+                self.assertEqual(
+                    planning.water_plan_status(restored.payload),
+                    WaterPlanStatus.ACCEPTED,
+                )
+                self.assertEqual(restored.payload["water_plan"]["salt_additions"], {})
+                self.assertEqual(
+                    planning.calculated_water_profiles(restored.payload),
+                    dict.fromkeys(("mash", "sparge"), e00["ions"]["values"]),
+                )
+                started = planning.start(
+                    batch_id,
+                    expected_revision=restored.revision,
+                    expected_recipe_revision=recipe.revision,
+                )
+                self.assertEqual(started.payload["water_plan"]["salt_additions"], {})
+                self.assertEqual(
+                    planning.water_plan_status(started.payload),
+                    WaterPlanStatus.ACCEPTED,
+                )
 
     def test_liquid_confirmation_requires_current_recipe_identity(self) -> None:
         source, ingredients = self._mead_source()

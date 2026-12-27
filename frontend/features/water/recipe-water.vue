@@ -31,6 +31,7 @@ const props = defineProps<{
   writes: Map<string, WaterWrite>;
   blocked?: boolean;
   water: Water;
+  extract?: boolean;
   refresh: () => void;
 }>();
 const emit = defineEmits<{ sending: [pending: boolean] }>();
@@ -285,6 +286,10 @@ async function save(targets?: Targets) {
         i18n.t("ui.planning.unsaved_water_changes")
       }}</span>
     </div>
+
+    <p v-if="extract && !hasTargets" class="secondary">
+      {{ i18n.t("water.messages.extract_no_target") }}
+    </p>
 
     <div v-if="editor" :id="id" :hidden="!expanded" :inert="!expanded">
       <WaterProfilePicker

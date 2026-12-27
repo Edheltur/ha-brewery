@@ -160,8 +160,8 @@ def _glassware() -> dict[str, BeerGlass]:
 
 
 @cache
-def _water_profiles() -> WaterProfileCatalog:
-    path = Path(__file__).resolve().parents[1] / "data" / "water_profiles.json"
+def _water_profiles(filename: str = "water_profiles.json") -> WaterProfileCatalog:
+    path = Path(__file__).resolve().parents[1] / "data" / filename
     return _loader().water_profiles(path.read_text(encoding="utf-8"))
 
 
@@ -180,19 +180,37 @@ def _water_options(
 ) -> RecipeWaterOptions:
     beerjson = recipe["beerjson"]
     profiles = _water_profiles()
-    mead = beerjson["type"] == "mead"
-    if mead or edition != profiles["bjcp_edition"]:
+    recipe_type = beerjson["type"]
+    beer_diagnostics = recipe_type not in {"extract", "mead"}
+    if beer_diagnostics:
+        recommendations = profiles
+    else:
+        recommendations = _water_profiles(f"{recipe_type}_water_profiles.json")
+    if recipe_type == "extract" or edition != recommendations["bjcp_edition"]:
         style_code = None
-    bjcp = _bjcp_catalog()
+
     styles: dict[str, list[str]] = {}
-    if bjcp["edition"] == profiles["bjcp_edition"]:
-        for category in bjcp["categories"]:
-            for style in category["styles"]:
-                styles.setdefault(style["code"], []).append(style["name"])
+    if beer_diagnostics:
+        bjcp = _bjcp_catalog()
+        if bjcp["edition"] == profiles["bjcp_edition"]:
+            for category in bjcp["categories"]:
+                for style in category["styles"]:
+                    styles.setdefault(style["code"], []).append(style["name"])
+
+    applicable = (
+        profiles["profiles"]
+        if beer_diagnostics
+        else [
+            *recommendations["profiles"],
+            *(
+                profile
+                for profile in profiles["profiles"]
+                if profile["kind"] == "historical"
+            ),
+        ]
+    )
     catalog: list[CatalogWaterProfileOption] = []
-    for profile in profiles["profiles"]:
-        if mead and profile["kind"] != "historical":
-            continue
+    for profile in applicable:
         ions = profile["ions"]
         values = concentrations_mg_l(ions["values"], ions["unit"])
         option: CatalogWaterProfileOption = {
@@ -205,12 +223,16 @@ def _water_options(
                 for code in profile["bjcp_styles"]
                 if (names := styles.get(code))
             ]
-            if not mead and profile["kind"] == "historical"
+            if profile["kind"] == "historical"
             else [],
             "values": values,
-            "diagnostics": {} if mead else water_diagnostics(values),
+            "diagnostics": water_diagnostics(values) if beer_diagnostics else {},
         }
-        if style_code is not None and style_code in profile["bjcp_styles"]:
+        if (
+            style_code is not None
+            and (beer_diagnostics or profile["kind"] == "functional")
+            and style_code in profile["bjcp_styles"]
+        ):
             option["matches_style"] = True
         catalog.append(option)
     return {
@@ -219,7 +241,9 @@ def _water_options(
             {
                 "name": addition["name"],
                 "values": author_values,
-                "diagnostics": {} if mead else water_diagnostics(author_values),
+                "diagnostics": water_diagnostics(author_values)
+                if beer_diagnostics
+                else {},
             }
             for addition in beerjson["ingredients"].get("water_additions", [])
             if (author_values := water_addition_mg_l(addition)) is not None
@@ -268,6 +292,10 @@ def _read_recipe_result(store: DocumentStore, recipe_id: str) -> RecipeResult | 
                     confirmed["name_ru"] = match["name_ru"]
             else:
                 result["glass"] = _glassware()[f"{match['code']}:{match['name']}"]
+    # Mead water uses the identity already resolved for the recipe projection.
+    # An unconfirmed style code is sufficient only for the existing beer matrix.
+    if beerjson["type"] == "mead" and match is None:
+        style_code = None
     result["water"] = _water_options(document.payload, style_code, edition)
     selected = select_process(_loader(), document.payload, document.revision)
     result["process_selection"] = selected.selection

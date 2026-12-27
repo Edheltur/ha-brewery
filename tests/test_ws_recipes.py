@@ -690,7 +690,9 @@ class RecipeWebSocketTest(WebSocketTestCase):
                         ],
                     )
 
-    async def test_mead_water_has_no_beer_diagnostics_or_recommendations(self) -> None:
+    async def test_mead_water_recommendations_require_current_style_identity(
+        self,
+    ) -> None:
         recipe = {
             **self.original,
             "type": "mead",
@@ -716,23 +718,135 @@ class RecipeWebSocketTest(WebSocketTestCase):
             },
         }
         recipe.pop("boil", None)
+        for guide, style_type, letter, expected in (
+            (None, "mead", "A", set()),
+            ("BJCP 2026", "mead", "A", {"mead_m00", "mead_m10"}),
+            ("BJCP Mead 2026", "mead", "B", {"mead_m00", "mead_m10"}),
+            ("BJCP 2026", "mead", "C", {"mead_m00", "mead_m10"}),
+            ("BJCP 2015", "mead", "A", set()),
+            ("Custom 2026", "mead", "A", set()),
+            ("BJCP 2026", "beer", "A", set()),
+            ("BJCP 2026", "mead", "X", set()),
+        ):
+            with self.subTest(guide=guide, style_type=style_type, letter=letter):
+                if guide is not None:
+                    recipe["style"] = {
+                        "name": "Author name",
+                        "category": "Traditional Mead",
+                        "category_number": 1,
+                        "style_letter": letter,
+                        "style_guide": guide,
+                        "type": style_type,
+                    }
+                imported = (
+                    await self._command(
+                        "import", document=self._document(recipe), position=0
+                    )
+                )["result"]
+                recipe_id = imported["recipe"]["id"]
+                read = (await self._command("get", recipe_id=recipe_id))["result"]
+                self.assertEqual(
+                    read["process_selection"]["status"], "confirmation_required"
+                )
+                [author] = read["water"]["author"]
+                self.assertEqual(author["values"]["potassium"], 23)
+                self.assertEqual(author["diagnostics"], {})
+                catalog = read["water"]["catalog"]
+                self.assertEqual(
+                    {
+                        option["name"]
+                        for option in catalog
+                        if option.get("matches_style")
+                    },
+                    expected,
+                )
+                functional = {
+                    option["name"]: option
+                    for option in catalog
+                    if option["kind"] == "functional"
+                }
+                self.assertEqual(
+                    set(functional), {"mead_m00", "mead_m10", "mead_m01", "mead_m11"}
+                )
+                self.assertEqual(len(functional["mead_m00"]["values"]), 7)
+                self.assertEqual(set(functional["mead_m00"]["values"].values()), {0})
+                self.assertEqual(functional["mead_m11"]["values"]["potassium"], 23)
+                for option in catalog:
+                    self.assertEqual(option["diagnostics"], {})
+                    self.assertEqual(option["styles"], [])
+
+    async def test_extract_water_choices_preserve_beer_identity_and_explicit_zero(
+        self,
+    ) -> None:
+        recipe = {
+            **self.original,
+            "type": "extract",
+            "style": {
+                "name": "American Light Lager",
+                "category": "Standard American Beer",
+                "category_number": 1,
+                "style_letter": "A",
+                "style_guide": "BJCP 2021",
+                "type": "beer",
+            },
+            "ingredients": {
+                **self.original["ingredients"],
+                "water_additions": [
+                    {
+                        "name": "Author water",
+                        **{
+                            ion: {"value": 20, "unit": "mg/l"}
+                            for ion in (
+                                "calcium",
+                                "magnesium",
+                                "sodium",
+                                "chloride",
+                                "sulfate",
+                                "bicarbonate",
+                                "potassium",
+                            )
+                        },
+                    }
+                ],
+            },
+        }
         imported = (
             await self._command("import", document=self._document(recipe), position=0)
         )["result"]
-        read = (await self._command("get", recipe_id=imported["recipe"]["id"]))[
-            "result"
-        ]
-        self.assertEqual(read["process_selection"]["status"], "confirmation_required")
-        [author] = read["water"]["author"]
-        self.assertEqual(author["values"]["potassium"], 23)
+        recipe_id = imported["recipe"]["id"]
+        read = (await self._command("get", recipe_id=recipe_id))["result"]
+        self.assertEqual(read["bjcp_style"]["code"], "1A")
+        water = read["water"]
+        self.assertEqual(water["targets"], {})
+        [author] = water["author"]
+        self.assertEqual(author["values"]["potassium"], 20)
         self.assertEqual(author["diagnostics"], {})
-        historical = read["water"]["catalog"]
-        self.assertTrue(historical)
-        for option in historical:
-            self.assertEqual(option["kind"], "historical")
-            self.assertEqual(option["diagnostics"], {})
-            self.assertEqual(option["styles"], [])
+        self.assertTrue(
+            any(option["kind"] == "historical" for option in water["catalog"])
+        )
+        functional = {}
+        for option in water["catalog"]:
             self.assertNotIn("matches_style", option)
+            self.assertEqual(option["diagnostics"], {})
+            if option["kind"] == "functional":
+                functional[option["name"]] = option["values"]
+                self.assertNotIn("potassium", option["values"])
+        self.assertEqual(
+            set(functional),
+            {"extract_e00", "extract_e10", "extract_e01", "extract_e11"},
+        )
+        e00 = functional["extract_e00"]
+        self.assertEqual(len(e00), 6)
+        self.assertEqual(set(e00.values()), {0})
+        response = await self._command(
+            "set_water_targets",
+            recipe_id=recipe_id,
+            expected_revision=imported["revision"],
+            values=e00,
+        )
+        self.assertTrue(response["success"], response)
+        read = (await self._command("get", recipe_id=recipe_id))["result"]
+        self.assertEqual(read["water"]["targets"], e00)
 
     async def test_invalid_unselected_recipe_prevents_import(self) -> None:
         bad = {**self.original, "batch_size": {"value": 20, "unit": "kg"}}
