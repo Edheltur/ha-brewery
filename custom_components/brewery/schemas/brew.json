@@ -582,6 +582,69 @@
       ],
       "unevaluatedProperties": false
     },
+    "fermenter_preparation": {
+      "description": "Приготовление сусла непосредственно в ферментере.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "fermenter_preparation",
+          "description": "Тип записи журнала."
+        },
+        "stage": {"const": "prepare_in_fermenter"},
+        "measured_volume": {
+          "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/VolumeType",
+          "properties": {"value": {"exclusiveMinimum": 0, "maximum": 1.7976931348623157e+308}},
+          "description": "Измеренный объём сусла."
+        },
+        "temperature": {
+          "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/TemperatureType",
+          "if": {"properties": {"unit": {"const": "C"}}},
+          "then": {"properties": {"value": {"minimum": 0, "maximum": 102}}},
+          "else": {"properties": {"value": {"minimum": 32, "maximum": 215.6}}},
+          "description": "Измеренная температура сусла."
+        },
+        "yeast_index": {
+          "type": ["integer", "null"],
+          "minimum": 0,
+          "description": "Позиция внесённых дрожжей в закреплённом рецепте."
+        },
+        "yeast_occurred_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Фактическое время внесения дрожжей."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S"
+        },
+        "fermentation_batch_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "fermentation_entry_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "fermentation_initial_start": {
+          "type": ["number", "null"]
+        }
+      },
+      "required": [
+        "type", "stage", "name", "yeast_index"
+      ],
+      "allOf": [
+        {
+          "$ref": "#/$defs/journal_entry"
+        },
+        {
+          "if": {"properties": {"yeast_index": {"type": "integer"}}},
+          "then": {"required": ["yeast_occurred_at"]},
+          "else": {"not": {"required": ["yeast_occurred_at"]}}
+        }
+      ],
+      "unevaluatedProperties": false
+    },
     "note": {
       "description": "Самостоятельная текстовая заметка пивовара.",
       "type": "object",
@@ -717,6 +780,9 @@
           },
           {
             "$ref": "#/$defs/transfer"
+          },
+          {
+            "$ref": "#/$defs/fermenter_preparation"
           },
           {
             "$ref": "#/$defs/note"

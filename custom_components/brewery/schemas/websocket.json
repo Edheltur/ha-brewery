@@ -436,6 +436,7 @@
             {"$ref": "brew.json#/$defs/boil_conditions"},
             {"$ref": "brew.json#/$defs/water_addition"},
             {"$ref": "brew.json#/$defs/transfer"},
+            {"$ref": "brew.json#/$defs/fermenter_preparation"},
             {"$ref": "brew.json#/$defs/note"},
             {"$ref": "brew.json#/$defs/operation_completed"}
           ]
@@ -2459,6 +2460,7 @@
         "status": { "enum": ["planned", "active", "completed", "cancelled"] },
         "stage": { "type": "string" },
         "transfers": {"type": "array", "items": {"$ref": "#/$defs/TransferSummary"}},
+        "fermenter_preparations": {"type": "array", "items": {"$ref": "#/$defs/TransferSummary"}},
         "started_at": { "type": "string", "format": "date-time" },
         "ended_at": { "type": "string", "format": "date-time" }
       },

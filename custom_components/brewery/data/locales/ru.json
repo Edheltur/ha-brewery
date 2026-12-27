@@ -258,6 +258,20 @@
           }
         }
       },
+      "prepare_in_fermenter": {
+        "title": "Приготовление в ферментере",
+        "commands": {
+          "record_fermenter_preparation": {
+            "title": "Подтвердить приготовление в ферментере"
+          },
+          "record_transfer_yeast": {
+            "title": "Внести дрожжи"
+          },
+          "finish_brew": {
+            "title": "Завершить варочный день"
+          }
+        }
+      },
       "transfer": {
         "title": "Перелив в ферментеры",
         "commands": {
@@ -997,6 +1011,9 @@
         "top_up_water_added": {
           "title": "Долив воды"
         },
+        "fermenter_preparation": {
+          "title": "Сусло приготовлено в ферментере"
+        },
         "transfer": {
           "title": "Перелив"
         },
@@ -1009,6 +1026,7 @@
       },
       "fields": {
         "name": "Имя перелива",
+        "fermenter_name": "Имя ферментера",
         "value_unit": "Единица показания",
         "volume_unit": "Единица объёма",
         "temperature_unit": "Единица температуры",

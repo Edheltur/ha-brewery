@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     from custom_components.brewery.models.generated.batch import Batch
     from custom_components.brewery.models.generated.brew import (
         Brew,
+        FermenterPreparation,
         StartedBrew,
         Transfer,
     )
@@ -38,9 +39,12 @@ def transfer_name(value: object) -> str:
     return name
 
 
-def transfer_pair(entry: Transfer) -> TemperedVolumeType | None:
+type FermentationAnchor = Transfer | FermenterPreparation
+
+
+def transfer_pair(entry: FermentationAnchor) -> TemperedVolumeType | None:
     """Return a complete pair without filling in missing readings."""
-    if "volume" in entry:
+    if entry["type"] == "transfer" and "volume" in entry:
         return entry["volume"]
     if "measured_volume" in entry and "temperature" in entry:
         return {"volume": entry["measured_volume"], "temperature": entry["temperature"]}
@@ -56,6 +60,20 @@ def transfers(brew: StartedBrew) -> list[Transfer]:
     ]
 
 
+def fermentation_anchors(brew: StartedBrew) -> list[FermentationAnchor]:
+    """Project physical transfers and direct preparation from the accepted journal."""
+    return [
+        entry
+        for entry in brew["journal"]
+        if (entry["type"] == "transfer" and entry["stage"] == "transfer")
+        or entry["type"] == "fermenter_preparation"
+    ]
+
+
+def _stage_anchors(brew: StartedBrew, stage: str) -> list[FermentationAnchor]:
+    return [entry for entry in fermentation_anchors(brew) if entry["stage"] == stage]
+
+
 def validate_transfers(brew: Brew) -> None:
     """Check journal transfer fields against the pinned process and recipe."""
     if "recipe_id" in brew:
@@ -69,8 +87,29 @@ def validate_transfers(brew: Brew) -> None:
         for stage in brew["process"]["stages"]
     )
     choices = yeast_names(brew)
-    for entry in transfers(brew):
-        if ("yeast_index" in entry) != accepts_optional_readings:
+    preparation = next(
+        (
+            stage
+            for stage in brew["process"]["stages"]
+            if stage["name"] == "prepare_in_fermenter"
+        ),
+        None,
+    )
+    if preparation is not None and (
+        brew["recipe"]["beerjson"]["type"] not in {"extract", "mead"}
+        or not any(
+            command.get("type") == "fermenter_preparation"
+            for command in preparation.get("commands", [])
+        )
+    ):
+        raise ValueError("Invalid pinned fermenter preparation stage")
+    for entry in fermentation_anchors(brew):
+        if entry["type"] == "fermenter_preparation" and preparation is None:
+            raise ValueError("Fermenter preparation is absent from the pinned process")
+        if (
+            entry["type"] == "transfer"
+            and ("yeast_index" in entry) != accepts_optional_readings
+        ):
             raise ValueError("Transfer fields do not match the pinned process")
         index = entry.get("yeast_index")
         if index is not None and not 0 <= index < len(choices):
@@ -156,6 +195,7 @@ class TransferHandler:
         if action["type"] not in {
             "transfer",
             "wort_transfer",
+            "fermenter_preparation",
             "transfer_yeast",
             "transfer_readings",
         }:
@@ -181,8 +221,10 @@ class TransferHandler:
                 )
             }
         choices = yeast_names(brew)
+        if kind == "fermenter_preparation":
+            return {"yeast_choices": choices}
         if kind == "transfer_yeast":
-            entries = [entry["id"] for entry in transfers(brew)]
+            entries = [entry["id"] for entry in _stage_anchors(brew, state.stage)]
             return (
                 {"yeast_choices": choices, "transfer_ids": entries} if entries else None
             )
@@ -203,11 +245,17 @@ class TransferHandler:
                 entry["type"] == "transfer" and entry["stage"] == state.stage
                 for entry in brew["journal"]
             )
-        entries = transfers(brew)
+        entries = _stage_anchors(brew, state.stage)
         if action["type"] == "transfer_yeast":
-            return all(entry.get("yeast_index") is not None for entry in entries)
+            return bool(entries) and all(
+                entry.get("yeast_index") is not None for entry in entries
+            )
         if action["type"] == "transfer_readings":
             return all(transfer_pair(entry) is not None for entry in entries)
+        if action["type"] == "fermenter_preparation":
+            return bool(entries) and all(
+                entry.get("yeast_index") is not None for entry in entries
+            )
         return bool(entries)
 
     def execute(
@@ -225,7 +273,12 @@ class TransferHandler:
         brew = context["brew"]
         if "recipe_id" in brew:
             raise ValueError("Expected a started brew")
-        if kind == "wort_transfer":
+        if kind in {"wort_transfer", "fermenter_preparation"}:
+            if (
+                kind == "fermenter_preparation"
+                and state.stage != "prepare_in_fermenter"
+            ):
+                raise ValueError("Expected the fermenter preparation stage")
             if payload.keys() - {
                 "name",
                 "measured_volume",
@@ -235,8 +288,8 @@ class TransferHandler:
                 raise ValueError("Unexpected transfer payload fields")
             entered = yeast_fields(brew, payload.get("yeast_index"), occurred_at)
             return {
-                "type": "transfer",
                 **payload,
+                "type": "transfer" if kind == "wort_transfer" else kind,
                 **entered,
                 "name": transfer_name(payload.get("name")),
             }
@@ -247,7 +300,7 @@ class TransferHandler:
                 entry["id"] == payload["entry_id"]
                 and "yeast_index" in entry
                 and (entry["yeast_index"] is None) != (payload["yeast_index"] is None)
-                for entry in transfers(brew)
+                for entry in _stage_anchors(brew, state.stage)
             ):
                 raise ValueError("The yeast confirmation is unavailable")
             return {

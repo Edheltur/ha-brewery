@@ -2,7 +2,11 @@
 import RecipeHeading from "../recipe/recipe-heading.vue";
 import FermentationAction from "../fermentation/fermentation-action.vue";
 import FermentationSummary from "../fermentation/fermentation-summary.vue";
-import { hasFermentation, useFermentations } from "../fermentation/fermentation-data";
+import {
+  isFermentationAnchor,
+  hasFermentation,
+  useFermentations,
+} from "../fermentation/fermentation-data";
 import { computed, ref, shallowRef, useTemplateRef, watch } from "vue";
 import { bjcpStyleWithOriginal } from "../../shared/localization/localization";
 import type { Commands, RecipeResult } from "../../websocket/models.jsonschema";
@@ -88,13 +92,13 @@ const calendar = computed(() => {
       : `${stage} · ${i18n.value.t("brew.report.partial")}`,
   };
 });
-const transfers = computed(
+const anchors = computed(
   () =>
     snapshot.value?.state.journal.flatMap(({ entries }) =>
-      entries.flatMap(({ entry }) => (entry.type === "transfer" ? [entry] : [])),
+      entries.flatMap(({ entry }) => (isFermentationAnchor(entry) ? [entry] : [])),
     ) ?? [],
 );
-const fermentationData = useFermentations(() => transfers.value);
+const fermentationData = useFermentations(() => anchors.value);
 const recipe = shallowRef<{
   name: string;
   glass?: RecipeResult["glass"];
@@ -212,9 +216,9 @@ const duration = computed(() => {
         </ha-alert>
       </header>
       <ReportSummary :report="snapshot.report" :duration="duration" />
-      <section v-if="transfers.length">
+      <section v-if="anchors.length">
         <h4>{{ i18n.t("brew.fermentation.title") }}</h4>
-        <div v-for="(link, index) in transfers" :key="link.id" class="fermentation-row">
+        <div v-for="(link, index) in anchors" :key="link.id" class="fermentation-row">
           <strong v-if="!hasFermentation(link)">{{
             link.name ?? `${i18n.t("brew.journal.types.transfer.title")} ${index + 1}`
           }}</strong>

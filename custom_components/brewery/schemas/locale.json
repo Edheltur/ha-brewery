@@ -130,6 +130,7 @@
         "stages": {
           "description": "Названия этапов и локальных команд. Точный набор определяется текущим процессом и поддерживаемой историей.",
           "type": "object",
+          "required": ["prepare_in_fermenter"],
           "minProperties": 1,
           "propertyNames": { "$ref": "name.json" },
           "additionalProperties": {
@@ -624,10 +625,11 @@
                 "boil_conditions",
                 "top_up_water_added",
                 "transfer",
+                "fermenter_preparation",
                 "note",
                 "operation_completed"
               ],
-              "maxProperties": 10
+              "maxProperties": 11
             },
             "fields": {
               "description": "Поля редактирования и просмотра записей журнала.",
@@ -655,9 +657,10 @@
                 "yeast_unpitched",
                 "fermentation_device_id",
                 "text",
-                "name"
+                "name",
+                "fermenter_name"
               ],
-              "maxProperties": 23
+              "maxProperties": 24
             },
             "actions": {
               "description": "Операции добавления задним числом и исправления.",

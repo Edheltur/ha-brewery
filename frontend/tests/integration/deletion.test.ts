@@ -210,9 +210,10 @@ it.each([
   { status: "cancelled", link: "confirmed", acknowledged: false },
   { status: "completed", link: "prepared", acknowledged: false },
   { status: "completed", link: "confirmed", acknowledged: true },
+  { status: "completed", link: "prepared", acknowledged: false, anchor: "fermenter_preparation" },
 ] as const)(
   "checks $status batch deletion with $link fermentation with and without acknowledgment",
-  async ({ status, link, acknowledged }) => {
+  async ({ status, link, acknowledged, ...scenario }) => {
     const dialog = manageDeleteDialog(onTestFinished);
     let absent = false;
     const planned = {
@@ -249,7 +250,7 @@ it.each([
                           ? []
                           : [
                               {
-                                type: "transfer",
+                                type: "anchor" in scenario ? scenario.anchor : "transfer",
                                 fermentation_batch_id: "synthetic-request",
                                 ...(link === "confirmed"
                                   ? { fermentation_entry_id: "synthetic-entry" }

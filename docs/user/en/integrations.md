@@ -27,7 +27,7 @@ You need [Fermentation](https://github.com/Edheltur/ha-fermentation) installed, 
 
 If the form is open, select **Continue setup**. If the outcome is unknown or the device exists but the link was not saved, return to that same request and select **Recover link** when available. Do not create another batch.
 
-**The link is permanent.** Each transfer creates one new device. You cannot select an existing device, unlink it, replace it or create it again for the same transfer. Initial measurements are sent once. Later log corrections do not change Fermentation data.
+**The link is permanent.** Each transfer creates one new device. You cannot select an existing device, unlink it, replace it or create it again for the same transfer. If Brewery cannot establish which fermenter a sample belongs to, it leaves initial gravity blank. Recovering a request keeps the original proposal. If you explicitly cancel the open form and start it again, Brewery uses the current applicable sample. Later log corrections do not change data already saved in Fermentation.
 
 The report reads HA entity states as Fermentation and its sources update them. You can open the device if authorized. An unavailable reading or device leaves the value missing. **No data** does not mean zero or remove the link.
 

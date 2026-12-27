@@ -57,7 +57,7 @@ def _facts(brew: StartedBrew) -> list[object]:
             and (entry["type"] != "transfer" or key in _TRANSFER_INPUTS)
         }
         for entry in brew["journal"]
-        if entry["type"] != "note"
+        if entry["type"] not in {"note", "fermenter_preparation"}
     ]
 
 

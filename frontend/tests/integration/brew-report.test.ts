@@ -184,6 +184,62 @@ it.each([
   },
 );
 
+it("recovers a direct preparation from the finished report using its journal ID", async () => {
+  const entry = {
+    id: "preparation-a",
+    stage: "prepare_in_fermenter",
+    type: "fermenter_preparation",
+    name: "Tank A",
+    yeast_index: 0,
+    yeast_occurred_at: brewObserved,
+    occurred_at: brewStart,
+    fermentation_batch_id: "request-a",
+  } as const;
+  const state = (linked: boolean) =>
+    brewSnapshot({
+      revision: linked ? 3 : 2,
+      stage: "completed",
+      journal: [
+        {
+          stage: entry.stage,
+          entered_at: brewStart,
+          duration_seconds: null,
+          entries: [
+            {
+              entry: linked ? { ...entry, fermentation_entry_id: "device-a" } : entry,
+              can_delete: false,
+              form: { schema: [], data: {} },
+            },
+          ],
+        },
+      ],
+    });
+  const fixture = brewFixture(state(false), ({ type, action }) => {
+    if (type === "brewery/brews/report") return brewReport(2, { stage: "completed" });
+    if (type === "config_entries/flow/progress") return [];
+    if (type === "fermentation/batches") return { batches: [] };
+    if (type === "brewery/brews/fermentation") {
+      if (action === "status") return { status: "entry_exists" };
+      return { status: "linked", entry_id: "device-a", state: state(true) };
+    }
+    throw new Error(String(type));
+  });
+  await fixture.openBatch();
+  await fixture.click("Brew report");
+  await fixture.click("Recover link");
+  expect(fixture.callWS).toHaveBeenCalledWith({
+    type: "brewery/brews/fermentation",
+    batch_id: "batch-1",
+    entry_id: entry.id,
+    action: "recover",
+  });
+  await vi.waitFor(() =>
+    expect(fixture.root.querySelector(".report .fermentation-row")?.textContent).toContain(
+      "Tank A",
+    ),
+  );
+});
+
 it("marks computed water rows based on the server's plan source", async () => {
   const report = brewReport(1);
   Object.assign(report.volumes, {

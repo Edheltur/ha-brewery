@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from custom_components.brewery.models.generated.batch import Batch
     from custom_components.brewery.models.generated.brew import (
         BoilConditions,
+        FermenterPreparation,
         IngredientAdded,
         Measurement,
         Measurement1,
@@ -54,6 +55,7 @@ def journal_order(
         | BoilConditions
         | WaterAddition
         | Transfer
+        | FermenterPreparation
         | Sample
         | Note
         | OperationCompleted,
@@ -262,6 +264,7 @@ def observed_density(
     | BoilConditions
     | WaterAddition
     | Transfer
+    | FermenterPreparation
     | Note
     | OperationCompleted
     | Sample,

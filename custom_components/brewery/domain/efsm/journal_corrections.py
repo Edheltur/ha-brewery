@@ -151,9 +151,16 @@ def corrected_entry(
             editable.update(("instrument", "temperature"))
     elif kind == "sample":
         editable.update(("checkpoint", "hydrometer", "refractometer", "ph"))
-    elif kind in {"sparge_water_added", "top_up_water_added", "transfer"}:
+    elif kind in {
+        "sparge_water_added",
+        "top_up_water_added",
+        "transfer",
+        "fermenter_preparation",
+    }:
         editable.update(_volume_fields(entry))
-        editable.update({"name"} if kind == "transfer" else ())
+        editable.update(
+            {"name"} if kind in {"transfer", "fermenter_preparation"} else ()
+        )
     elif kind == "ingredient_added":
         editable.add("amount")
         editable.update(("actual_hop",) if entry["ingredient_kind"] == "hop" else ())
