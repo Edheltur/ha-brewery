@@ -101,6 +101,7 @@ def _anchor_observation(
             continue
         if entry["type"] in {
             "ingredient_added",
+            "gravity_ingredient_added",
             "top_up_water_added",
             "fermenter_preparation",
         }:

@@ -53,7 +53,7 @@ def current_end_volume(
     for index, entry in enumerate(brew["journal"]):
         if entry["stage"] != stage:
             continue
-        if entry["type"] == invalidated_by:
+        if entry["type"] in {invalidated_by, "gravity_ingredient_added"}:
             value = None
         elif (
             entry["type"] == "measurement"

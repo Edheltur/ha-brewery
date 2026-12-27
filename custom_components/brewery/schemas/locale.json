@@ -299,6 +299,7 @@
     "brew": {
       "type": "object",
       "properties": {
+        "gravity_raise": {"$ref": "#/$defs/message_map", "required": ["title", "choose_portion", "extract_percent", "calculate", "estimate", "model_note", "invalid_extract", "unreachable", "unavailable"], "maxProperties": 9},
         "hop_refinement": {
           "type": "object",
           "properties": {
@@ -648,13 +649,14 @@
                 "mash_water_added",
                 "sparge_water_added",
                 "boil_conditions",
+                "gravity_ingredient_added",
                 "top_up_water_added",
                 "transfer",
                 "fermenter_preparation",
                 "note",
                 "operation_completed"
               ],
-              "maxProperties": 12
+              "maxProperties": 13
             },
             "fields": {
               "description": "Поля редактирования и просмотра записей журнала.",
@@ -775,6 +777,9 @@
             "stale_measurement",
             "incomplete_timing",
             "missing_sparge_plan",
+            "density_correction_out_of_range",
+            "density_correction_close",
+            "density_correction_volume",
             "missing_dilution_inputs",
             "missing_dilution_target",
             "unconfirmed_og_basis",
@@ -792,7 +797,7 @@
             "warning_label",
             "normalized_density_unavailable"
           ],
-          "maxProperties": 29,
+          "maxProperties": 32,
           "additionalProperties": { "$ref": "#/$defs/message" }
         }
       },

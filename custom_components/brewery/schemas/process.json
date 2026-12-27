@@ -395,6 +395,11 @@
           }
         },
         {
+          "title": "ActionGravityIngredient",
+          "properties": {"type": {"const": "gravity_ingredient"}},
+          "not": {"required": ["parameters"]}
+        },
+        {
           "title": "ActionTopUpWater",
           "properties": {
             "type": {

@@ -152,6 +152,7 @@ const kettleProjections = {
   invalidDensity: { density_sg: null },
   noTarget: { target_sg: null, volume_l: null, density_sg: null },
   atTarget: { density_sg: 1.05, volume_l: null },
+  belowStep: { volume_l: 20, density_sg: 1.05012 },
   belowTarget: { density_sg: 1.045 },
 };
 
@@ -599,17 +600,26 @@ window.fixture = {
             },
             ...(scenario === "fresh" && {
               recommended_top_up_volume: {
-                volume: { value: 1.25, unit: "l" },
+                volume: { value: 1.3, unit: "l" },
                 temperature: spargeReference,
               },
             }),
+            ...(scenario === "belowStep" && {
+              top_up_below_step: {
+                volume: { value: 0.0482902103513, unit: "l" },
+                temperature: spargeReference,
+              },
+              close_to_target: true,
+              correction_final_volume_l: 20.048276390811,
+            }),
+            ...(scenario === "belowTarget" && { can_raise_gravity: true }),
             ...(scenario === "invalidDensity" && {
               density_unavailable: "temperature_outside_correction",
             }),
           };
           command.form = {
             schema: [volumeField, temperatureField],
-            data: scenario === "fresh" ? { volume: 1.25, temperature: 20 } : { temperature: 20 },
+            data: scenario === "fresh" ? { volume: 1.3, temperature: 20 } : { temperature: 20 },
           };
           break;
       }
@@ -1171,6 +1181,15 @@ const callWS = async (msg) => {
       };
     case "brewery/brews/get":
       return hopReport ? { ...state, batch_id: msg.batch_id } : state;
+    case "brewery/brews/preview_gravity_raise":
+      if (msg.expected_revision !== state.revision || msg.extract_percent !== 82)
+        throw Error(msg.type);
+      return {
+        outcome: "calculated",
+        dose_g: 2619.637274241,
+        final_volume_l: 21.807394869491,
+        close_to_target: false,
+      };
     case "brewery/brews/calculate_hop_refinement":
       if (!brewHopRefinement || msg.expected_revision !== state.revision) throw Error(msg.type);
       return {

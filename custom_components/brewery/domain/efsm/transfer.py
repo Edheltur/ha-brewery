@@ -343,3 +343,24 @@ class TransferHandler:
         if kind != "transfer" or payload.keys() - {"volume", "fermentation_device_id"}:
             raise ValueError("Unexpected transfer payload fields")
         return {"type": "transfer", **payload}
+
+
+def pitch_index(brew: StartedBrew, anchor: FermentationAnchor, pitch: datetime) -> int:
+    """Recover the exclusive journal boundary for a pitch at the same instant."""
+    if (
+        anchor.get("yeast_at_recording")
+        and datetime.fromisoformat(anchor["occurred_at"]) == pitch
+    ):
+        return next(
+            index
+            for index, entry in enumerate(brew["journal"])
+            if entry["id"] == anchor["id"]
+        )
+    return next(
+        (
+            index + 1
+            for index, entry in enumerate(brew["journal"])
+            if entry["id"] == anchor.get("yeast_after_entry_id")
+        ),
+        0,
+    )

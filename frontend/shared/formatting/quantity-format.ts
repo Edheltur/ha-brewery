@@ -51,6 +51,7 @@ const fractionDigits = {
   saltDose: { mg: -1, g: 2 },
   liquidAcidDose: { ml: 1 },
   topUp: { l: 1 },
+  gravityRaise: { g: 0 },
   recipeScale: { "1": 3 },
   waterPlanConcentration: { "mg/l": 0 },
   waterPlanDeviation: { "mg/l": 1 },

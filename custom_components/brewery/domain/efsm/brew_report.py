@@ -25,7 +25,7 @@ from .addition_timing import (
     supports_fermentable_additions,
 )
 from .extract_yield import extract_potential_kg, wort_extract_kg
-from .final_volume import final_volume, pitch_index
+from .final_volume import final_volume
 from .journal import current_end_volume
 from .journal_corrections import stage_intervals
 from .non_grain import is_non_grain
@@ -64,6 +64,7 @@ from .top_up import affects_pitch_composition, portion_readings
 from .transfer import (
     current_residual_l,
     fermentation_anchors,
+    pitch_index,
     transfer_pair,
     transferred_volume_l,
     transfers,
@@ -502,7 +503,34 @@ def _non_grain_extract(
             elif end.order < order:
                 result.after_boil.append(potential)
         result.final_scope_changed |= not early
+    _add_manual_extract(result, ordered, start, end, last_transfer)
     return result
+
+
+def _add_manual_extract(
+    result: _NonGrainExtract,
+    ordered: list[JournalRow],
+    start: BoilCheckpoint,
+    end: BoilCheckpoint,
+    last_transfer: tuple[datetime, int] | None,
+) -> None:
+    """A fact supplies a mass, but its contribution to extract is unknown."""
+    for time, index, entry in ordered:
+        if entry["type"] != "gravity_ingredient_added":
+            continue
+        order = (time, index)
+        if start.order is not None and order <= start.order:
+            result.mash.append(None)
+            result.pre_boil_material = True
+        if end.order is None or order <= end.order:
+            result.kettle.append(None)
+            if start.order is not None and start.order < order:
+                result.boil.append(None)
+        if last_transfer is None or order < last_transfer:
+            result.fermenters.append(None)
+            if end.order is None or end.order < order:
+                result.after_boil.append(None)
+        result.final_scope_changed = True
 
 
 def _recipe_extract(
@@ -982,6 +1010,7 @@ def _pre_pitch_material(
         if entry["type"]
         in {
             "ingredient_added",
+            "gravity_ingredient_added",
             "mash_water_added",
             "sparge_water_added",
             "top_up_water_added",
@@ -1048,11 +1077,30 @@ def _water_account_confirmed(
         if not any(
             (time, position) > order
             and fact.get("portion_id") in {None, portion}
+            and fact["type"] != "gravity_ingredient_added"
             and affects_pitch_composition(fact)
             for time, position, fact in material
         ):
             confirmed.add(portion)
     return bool(registered) and registered == confirmed
+
+
+def _add_manual_material(
+    material: list[JournalRow],
+    mix_end: tuple[datetime, int] | None,
+    initial_masses: list[float | None],
+    final_masses: list[float | None],
+    extract_facts: list[tuple[tuple[datetime, int], float | None]],
+) -> None:
+    """Add recorded masses without assuming that any given fraction is extract."""
+    for moment, index, entry in material:
+        if entry["type"] != "gravity_ingredient_added":
+            continue
+        mass_kg = entry["amount"]["value"] / 1000
+        final_masses.append(mass_kg)
+        if mix_end is not None and (moment, index) < mix_end:
+            initial_masses.append(mass_kg)
+        extract_facts.append(((moment, index), None))
 
 
 def _non_grain_balances(
@@ -1148,7 +1196,8 @@ def _non_grain_balances(
         if entry["type"] == "ingredient_added"
         and entry["ingredient_kind"] == "fermentable"
     }
-    initial_masses, final_masses = [], []
+    initial_masses: list[float | None] = []
+    final_masses: list[float | None] = []
     potentials: list[float | None] = []
     extract_facts: list[tuple[tuple[datetime, int], float | None]] = [
         ((moment, index), None)
@@ -1156,6 +1205,7 @@ def _non_grain_balances(
         if entry["type"] == "operation_completed"
         and entry["action"] == "record_steeping"
     ]
+    _add_manual_material(material, mix_end, initial_masses, final_masses, extract_facts)
     if extract_facts:
         potentials.append(None)
     intended = {

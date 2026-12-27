@@ -35,6 +35,7 @@ if TYPE_CHECKING:
 
     from ...models.generated.brew import (
         BoilConditions,
+        GravityIngredientAdded,
         IngredientAdded,
         IngredientAdded4,
         Measurement,
@@ -52,6 +53,7 @@ if TYPE_CHECKING:
 type Entry = (
     Transition
     | Measurement
+    | GravityIngredientAdded
     | IngredientAdded
     | BoilConditions
     | WaterAddition
@@ -267,6 +269,8 @@ def _actual_changes(
                     actual.append(change)
             elif stage not in {"cooling", "transfer"} and entry["amount"]["value"] != 0:
                 actual.append(_Change(position, None, None))
+        if entry["type"] == "gravity_ingredient_added" and stage == "boil":
+            actual.append(_Change(position, None, None))
         if entry["type"] == "top_up_water_added" and stage in {
             "lautering",
             "pre_boil",

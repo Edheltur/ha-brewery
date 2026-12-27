@@ -276,7 +276,7 @@ class JournalMeasurementsTest(JournalTestCase):
             sg(portion_a)
             self.assertEqual(offer(portion_a), {"reason": "missing_dilution_inputs"})
             self.assertEqual(
-                offer(portion_b)["recommended_top_up_volume"], _tempered(8, 20)
+                offer(portion_b)["recommended_top_up_volume"], _tempered(8.1, 20)
             )
             volume(portion_a)
             self.assertEqual(

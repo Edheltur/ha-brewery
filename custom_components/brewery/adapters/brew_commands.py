@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 from ..documents.brew_journal import BrewJournal
 from ..domain.density import density_profiles
 from ..domain.efsm import (
+    ActionAvailability,
     AvailableTransition,
     CommandUnavailable,
     StageExitConfirmationRequired,
@@ -16,6 +17,7 @@ from ..domain.efsm.addition_timing import recipe_dose
 from ..domain.efsm.journal import restore_stage
 from ..domain.efsm.journal_corrections import historical_stage, stage_intervals
 from ..domain.efsm.portions import portion_labels, uses_portion_ids
+from ..domain.efsm.top_up import preview_gravity_raise
 from ..domain.efsm.transfer import yeast_names
 from ..domain.storage.sqlite import RevisionConflictError
 from .brew_forms import action_payload, edit_form, edit_payload
@@ -67,6 +69,27 @@ def run_brew_command(
             return report_result(current, now)
         return historical_view(
             journal, current, msg["stage"], _instant(msg["occurred_at"]), now, zone
+        )
+
+    if command == "preview_gravity_raise":
+        current = journal.read(batch_id)
+        if current.revision != msg["expected_revision"]:
+            return {"outcome": "revision_conflict"}
+        brew = started(current.payload)
+        now = datetime.now(UTC)
+        if not any(
+            isinstance(offer, ActionAvailability)
+            and offer.command is not None
+            and offer.command.action_type == "top_up_water"
+            for offer in journal.commands(current.payload, observed_at=now)
+        ):
+            return {"outcome": "unavailable"}
+        return preview_gravity_raise(
+            brew,
+            restore_stage(brew).stage,
+            msg.get("portion_id"),
+            msg["extract_percent"],
+            observed_at=now,
         )
 
     try:

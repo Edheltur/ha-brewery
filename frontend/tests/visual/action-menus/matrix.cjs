@@ -247,6 +247,7 @@ async function checkActionDetails(page, card, lang, dark) {
   const notNeeded = await brewMessage("dilution_not_needed");
   for (const [scenario, expected] of [
     ["fresh", (await brewMessage("recommended_top_up")).split("{amount}")[0]],
+    ["belowStep", (await brewMessage("recommended_top_up")).split("{amount}")[0]],
     ["missing", missing],
     ["estimated", missing],
     ["stale", missing],
@@ -261,14 +262,20 @@ async function checkActionDetails(page, card, lang, dark) {
     });
     assert.equal(await topUp.button.locator(".command-detail").count(), 1);
     const description = await topUp.native.getAttribute("aria-description");
-    if (scenario === "fresh") assert.match(description, /1[.,]25.*20\s*°C/);
-    else if (scenario === "invalidDensity")
+    if (scenario === "fresh") assert.match(description, /1[.,]3.*20\s*°C/);
+    else if (scenario === "belowStep") {
+      assert.match(description, /<\s*0[.,]1/);
+      assert.ok(
+        description.includes((await brewMessage("density_correction_volume")).split("{amount}")[0]),
+      );
+      assert.ok(description.includes(await brewMessage("density_correction_close")));
+    } else if (scenario === "invalidDensity")
       assert.equal(
         description,
         `${warningLabel} · ${await message("ui.density.temperature_outside_correction")}`,
       );
     else assert.equal(description, expected);
-    if (scenario === "missing") {
+    if (scenario === "missing" || scenario === "belowStep") {
       await topUp.native.press("Enter");
       const inputs = card.locator("form input");
       const [volumeInput, temperatureInput] = [inputs.nth(0), inputs.nth(1)];
@@ -281,6 +288,20 @@ async function checkActionDetails(page, card, lang, dark) {
       await checkFocus(topUp.native);
     }
   }
+
+  const raise = card.locator(".gravity-raise");
+  await raise.getByRole("button", { name: await message("brew.gravity_raise.title") }).click();
+  const extract = raise.locator("input");
+  await extract.fill(ru ? "82,0" : "82");
+  await raise.getByRole("button", { name: await message("brew.gravity_raise.calculate") }).click();
+  const estimate = raise.getByRole("status");
+  await estimate.getByText(/2[\s,]?620/).waitFor();
+  assert.ok(await raise.evaluate((node) => node.scrollWidth <= node.clientWidth + 1));
+  assert.equal(await extract.inputValue(), ru ? "82,0" : "82");
+  await raise.getByRole("button", { name: await message("brew.gravity_raise.title") }).click();
+  await raise.getByRole("button", { name: await message("brew.gravity_raise.title") }).click();
+  assert.equal(await extract.inputValue(), "");
+  await raise.getByRole("button", { name: await message("brew.gravity_raise.title") }).click();
 
   const sample = await explainedAction(
     card,

@@ -33,7 +33,7 @@ Add **Brewery** for the catalog and optionally **Brewery — Current brew** for 
 
 ## First brew
 
-[Import a recipe](docs/user/en/recipes.md), [plan a batch](docs/user/en/planning.md), then [start brewing](docs/user/en/brew-day.md). Record each transfer and yeast pitch before finishing. [Review the report](docs/user/en/reports.md) to plan your next brew.
+[Import a recipe](docs/user/en/recipes.md), [plan a batch](docs/user/en/planning.md), then [start brewing](docs/user/en/brew-day.md). Record each transfer and yeast pitch before finishing. [Review the report](docs/user/en/reports.md) to plan your next brew. Use [gravity correction](docs/user/en/measurements.md#gravity-correction) to estimate a water or extract dose.
 
 <a name="ограничения"></a>
 

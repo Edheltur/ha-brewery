@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     from custom_components.brewery.models.generated.brew import (
         BoilConditions,
         FermenterPreparation,
+        GravityIngredientAdded,
         IngredientAdded,
         Measurement,
         Measurement1,
@@ -48,6 +49,7 @@ type JournalRow = tuple[
     int,
     Transition
     | Measurement
+    | GravityIngredientAdded
     | IngredientAdded
     | BoilConditions
     | WaterAddition
@@ -218,6 +220,7 @@ def boil_checkpoint(
     )
     for time, index, entry in ordered:
         if untagged_pre_boil and entry["type"] in {
+            "gravity_ingredient_added",
             "ingredient_added",
             "mash_water_added",
             "sparge_water_added",
@@ -237,6 +240,7 @@ def boil_checkpoint(
             continue
         if stage == "boil" and entry["type"] in {
             "top_up_water_added",
+            "gravity_ingredient_added",
             "ingredient_added",
         }:
             if checkpoint == "end":
@@ -298,6 +302,7 @@ def boil_checkpoint(
 def observed_density(
     entry: Transition
     | Measurement
+    | GravityIngredientAdded
     | IngredientAdded
     | BoilConditions
     | WaterAddition
@@ -360,9 +365,12 @@ def transfer_observation(
         first = min(index, transfer_indices[0])
         last = max(index, transfer_indices[-1])
         if any(
-            event["type"] == "ingredient_added"
-            and event["ingredient_kind"] == "fermentable"
-            and event["amount"]["value"] > 0
+            event["type"] == "gravity_ingredient_added"
+            or (
+                event["type"] == "ingredient_added"
+                and event["ingredient_kind"] == "fermentable"
+                and event["amount"]["value"] > 0
+            )
             for event in ordered[first + 1 : last + 1]
         ):
             return None

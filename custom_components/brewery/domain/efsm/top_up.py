@@ -2,17 +2,24 @@
 
 from dataclasses import dataclass
 from datetime import datetime
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Context, Decimal
 from math import fsum, isfinite
 from typing import TYPE_CHECKING
 
 from custom_components.brewery.domain.density import (
     DensityUnavailable,
     density_profiles,
+    extract_from_sg,
     gravity_sg,
+)
+from custom_components.brewery.domain.density_correction import (
+    close_to_target,
+    density_correction,
+    in_correction_range,
 )
 from custom_components.brewery.domain.tempered_volumes import (
     REFERENCE_TEMPERATURE_C,
+    WATER_DENSITY_AT_20_C,
     TemperedVolume,
     with_temperature,
 )
@@ -25,7 +32,7 @@ from .portions import (
     require_portion,
 )
 from .report_measurements import journal_order, observed_density
-from .transfer import fermentation_anchors
+from .transfer import fermentation_anchors, pitch_index, transfer_name
 
 _TOP_UP_STEP_L = Decimal("0.1")
 
@@ -40,9 +47,6 @@ if TYPE_CHECKING:
         StartedBrew,
     )
     from custom_components.brewery.models.generated.process import Action
-    from custom_components.brewery.models.generated.tempered_volume import (
-        TemperedVolumeType,
-    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,26 +59,54 @@ class KettleReadings:
     density_stale: bool
     target_sg: float | None
 
-    def recommendation(self) -> TemperedVolumeType | None:
-        """Calculate a dose only from fresh comparable facts."""
+    def correction_basis(self) -> str | tuple[float, float, float]:
+        """Resolve the normalized volume, source SG and target SG."""
+        target = self.target_sg
+        if target is None:
+            return "missing_dilution_target"
         if (
             self.volume_l is None
+            or not isfinite(self.volume_l)
+            or self.volume_l <= 0
             or self.volume_estimated
             or self.density_stale
             or isinstance(self.density, DensityUnavailable)
             or self.density is None
-            or self.target_sg is None
-            or self.target_sg <= 1
         ):
-            return None
-        added_l = self.volume_l * (
-            (self.density.sg - self.target_sg) / (self.target_sg - 1)
+            return "missing_dilution_inputs"
+
+        sg = self.density.sg
+        if not (in_correction_range(sg) and in_correction_range(target)):
+            return "density_correction_out_of_range"
+        return self.volume_l, sg, target
+
+    def dilution_offer(self) -> dict[str, object]:
+        """Describe the result without treating the modeled volume as a reading."""
+        basis = self.correction_basis()
+        if isinstance(basis, str):
+            return {"reason": basis}
+        volume, sg, target = basis
+        offer: dict[str, object] = {"close_to_target": close_to_target(sg, target)}
+        if sg <= target:
+            if sg < target:
+                offer["can_raise_gravity"] = True
+            return {**offer, "reason": "dilution_not_needed"}
+
+        correction = density_correction(volume, sg, target, extract_fraction=0)
+        if correction is None:
+            return {"reason": "missing_dilution_inputs"}
+        liters = Decimal(str(correction.added_kg / WATER_DENSITY_AT_20_C))
+        key = "top_up_below_step"
+        if liters >= _TOP_UP_STEP_L / 2:
+            key = "recommended_top_up_volume"
+            liters = liters.quantize(
+                _TOP_UP_STEP_L, context=Context(prec=310, rounding=ROUND_HALF_UP)
+            )
+        offer[key] = with_temperature(
+            {"value": float(liters), "unit": "l"}, REFERENCE_TEMPERATURE_C
         )
-        if not isfinite(added_l) or added_l <= 0:
-            return None
-        return with_temperature(
-            {"value": added_l, "unit": "l"}, REFERENCE_TEMPERATURE_C
-        )
+        offer["correction_final_volume_l"] = correction.final_volume_l
+        return offer
 
 
 def kettle_readings(
@@ -86,6 +118,8 @@ def kettle_readings(
     additions: list[float] = []
     volume_additions: tuple[float, ...] = ()
     density_stale = False
+    composition_changed = False
+    volume_stale = False
     profiles = density_profiles(brew["instruments"])
     for occurred_at, _, entry in reversed(journal_order(brew)):
         if entry["stage"] != stage or occurred_at > observed_at:
@@ -95,6 +129,12 @@ def kettle_readings(
                 TemperedVolume(entry["volume"]).liters_at(REFERENCE_TEMPERATURE_C)
             )
             continue
+        if entry["type"] == "gravity_ingredient_added" or (
+            entry["type"] == "ingredient_added"
+            and entry["ingredient_kind"] == "fermentable"
+            and entry["amount"]["value"] > 0
+        ):
+            composition_changed = True
         if "checkpoint" in entry:
             continue
         if (
@@ -104,10 +144,11 @@ def kettle_readings(
         ):
             volume = entry
             volume_additions = tuple(additions)
+            volume_stale = composition_changed
         if density is None:
             density = observed_density(entry, profiles)
             if density is not None:
-                density_stale = bool(additions)
+                density_stale = bool(additions) or composition_changed
         if volume is not None and density is not None:
             break
 
@@ -116,9 +157,14 @@ def kettle_readings(
         gravity_sg(target["value"], target["unit"]) if target is not None else None
     )
     volume_l = None
-    if volume is not None:
-        measured = TemperedVolume(volume["value"]).liters_at(REFERENCE_TEMPERATURE_C)
-        volume_l = fsum((measured, *volume_additions))
+    if volume is not None and not volume_stale:
+        try:
+            measured = TemperedVolume(volume["value"]).liters_at(
+                REFERENCE_TEMPERATURE_C
+            )
+            volume_l = fsum((measured, *volume_additions))
+        except ValueError, OverflowError:
+            pass
     return KettleReadings(
         volume_l, bool(volume_additions), density, density_stale, target_sg
     )
@@ -137,7 +183,10 @@ def _composition_change(entry: Mapping[str, object]) -> bool:
 
 def affects_pitch_composition(entry: Mapping[str, object]) -> bool:
     """Identify facts that can invalidate a pre-pitch gravity."""
-    return _composition_change(entry) or entry["type"] == "top_up_water_added"
+    return _composition_change(entry) or entry["type"] in {
+        "top_up_water_added",
+        "gravity_ingredient_added",
+    }
 
 
 def _portion_pitched(brew: StartedBrew, portion: str, observed_at: datetime) -> bool:
@@ -194,7 +243,7 @@ def portion_readings(
             can_confirm = False
             fresh = False
         elif (
-            kind == "top_up_water_added"
+            kind in {"top_up_water_added", "gravity_ingredient_added"}
             or (
                 kind == "transfer"
                 and entry.get("portion_id") == portion
@@ -265,19 +314,55 @@ def _portion_offers(
             if ready
             else ("unconfirmed_og_basis", None)
         )
-        recommendation = readings.recommendation() if readings is not None else None
-        if recommendation is not None:
-            liters = Decimal(str(recommendation["volume"]["value"]))
-            if liters >= _TOP_UP_STEP_L / 2:
-                recommendation["volume"]["value"] = float(
-                    liters.quantize(_TOP_UP_STEP_L, rounding=ROUND_HALF_UP)
-                )
-        offers[name] = (
-            {"recommended_top_up_volume": recommendation, "label": label}
-            if recommendation is not None
-            else {"reason": reason, "label": label}
+        offer = (
+            readings.dilution_offer() if readings is not None else {"reason": reason}
         )
+        offers[name] = {**offer, "label": label}
     return offers
+
+
+def preview_gravity_raise(
+    brew: StartedBrew,
+    stage: str,
+    portion_id: str | None,
+    extract_percent: float,
+    *,
+    observed_at: datetime,
+) -> dict[str, object]:
+    """Calculate a non-persistent addition from the same basis as dilution."""
+    if isinstance(extract_percent, bool) or not 0 <= extract_percent <= 100:
+        return {"outcome": "invalid_extract"}
+    if is_non_grain(brew):
+        if portion_id is None or not final_composition_stage(brew, stage):
+            return {"outcome": "unavailable"}
+        _, readings = portion_readings(brew, portion_id, observed_at=observed_at)
+        if readings is None:
+            return {"outcome": "unavailable"}
+    else:
+        if portion_id is not None:
+            return {"outcome": "unavailable"}
+        readings = kettle_readings(brew, stage, observed_at=observed_at)
+
+    basis = readings.correction_basis()
+    if isinstance(basis, str):
+        return {"outcome": "unavailable"}
+    volume, sg, target = basis
+    if sg >= target:
+        return {"outcome": "unavailable"}
+
+    if extract_percent <= extract_from_sg(target):
+        return {"outcome": "unreachable"}
+    result = density_correction(
+        volume, sg, target, extract_fraction=extract_percent / 100
+    )
+    if result is None or not isfinite(result.added_kg * 1000):
+        return {"outcome": "unavailable"}
+    return {
+        "outcome": "calculated",
+        "dose_g": result.added_kg * 1000,
+        "final_volume_l": result.final_volume_l,
+        "close_to_target": close_to_target(sg, target),
+    }
 
 
 class TopUpWaterHandler:
@@ -308,21 +393,12 @@ class TopUpWaterHandler:
             )
         elif "recipe_id" not in brew:
             readings = kettle_readings(brew, state.stage, observed_at=observed_at)
-            recommended = readings.recommendation()
+            parameters.update(readings.dilution_offer())
             if (
                 isinstance(readings.density, DensityUnavailable)
                 and not readings.density_stale
             ):
                 parameters["density_unavailable"] = readings.density
-            if recommended is not None:
-                liters = Decimal(str(recommended["volume"]["value"]))
-                if liters < _TOP_UP_STEP_L / 2:
-                    parameters["top_up_below_step"] = recommended
-                else:
-                    recommended["volume"]["value"] = float(
-                        liters.quantize(_TOP_UP_STEP_L, rounding=ROUND_HALF_UP)
-                    )
-                    parameters["recommended_top_up_volume"] = recommended
             parameters["kettle"] = {
                 "volume_l": readings.volume_l,
                 "volume_estimated": readings.volume_estimated,
@@ -368,3 +444,87 @@ class TopUpWaterHandler:
         if payload.keys() != fields:
             raise ValueError("Expected the actual top-up volume with temperature")
         return {"type": "top_up_water_added", "volume": payload["volume"], **portion}
+
+
+def validate_gravity_ingredient(
+    brew: StartedBrew, entry: Mapping[str, object], *, journal_index: int
+) -> None:
+    """Reject an addition whose own portion has already been pitched."""
+    portion = entry.get("portion_id")
+    moment = datetime.fromisoformat(str(entry["occurred_at"]))
+    if is_non_grain(brew):
+        require_portion(portion, portion_labels(brew))
+    for anchor in fermentation_anchors(brew):
+        if anchor.get("portion_id") != portion:
+            continue
+        if stamp := anchor.get("yeast_occurred_at"):
+            pitch = datetime.fromisoformat(stamp)
+            if moment > pitch or (
+                moment == pitch
+                and (
+                    entry.get("pitch_order_uncertain")
+                    or journal_index >= pitch_index(brew, anchor, pitch)
+                )
+            ):
+                raise ValueError("Density correction ingredients must precede pitching")
+
+
+class GravityIngredientHandler:
+    """Record the actual mass independently of the calculator."""
+
+    def validate(self, action: Action) -> None:
+        """Validate the action type."""
+        if action["type"] != "gravity_ingredient":
+            raise ValueError("Expected a gravity correction ingredient action")
+
+    def offer(
+        self,
+        action: Action,
+        state: StageState,
+        context: Batch,
+        *,
+        observed_at: datetime,
+    ) -> Mapping[str, object] | None:
+        """Offer eligible portions independently of the calculator."""
+        brew = context["brew"]
+        if "recipe_id" in brew:
+            return None
+        if not is_non_grain(brew):
+            return {}
+        options = {
+            portion: label
+            for portion, label in portion_labels(brew).items()
+            if not _portion_pitched(brew, portion, observed_at)
+        }
+        return (
+            {"portion_required": True, "portion_options": options} if options else None
+        )
+
+    def is_complete(self, action: Action, state: StageState, context: Batch) -> bool:
+        """This optional operation can be repeated."""
+        return False
+
+    def execute(
+        self,
+        action: Action,
+        state: StageState,
+        context: Batch,
+        payload: Mapping[str, object],
+        *,
+        parameters: Mapping[str, object],
+        occurred_at: datetime,
+    ) -> Mapping[str, object]:
+        """Construct the actual ingredient journal entry."""
+        portion = {}
+        if parameters.get("portion_required"):
+            portion["portion_id"] = require_portion(
+                payload.get("portion_id"), parameters.get("portion_options")
+            )
+        if payload.keys() != {"name", "amount", *portion}:
+            raise ValueError("Expected ingredient name and actual mass")
+        return {
+            "type": "gravity_ingredient_added",
+            "name": transfer_name(payload["name"]),
+            "amount": payload["amount"],
+            **portion,
+        }
