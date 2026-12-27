@@ -103,6 +103,15 @@ const groups = computed(() => {
         </template>
       </dl>
     </template>
+    <p
+      v-if="
+        report.volumes.final_output_l !== undefined &&
+        (report.volumes.final_ratio_l_per_kg === null || report.volumes.total_water_l === null)
+      "
+      class="hint"
+    >
+      {{ i18n.t("brew.report.pre_pitch_inputs") }}
+    </p>
     <p v-if="report.volumes.final_output_l === undefined" class="hint">
       {{ i18n.t("brew.report.water_loss_note") }}
     </p>

@@ -1156,7 +1156,7 @@ def _non_grain_balances(
         transfer_delta_l=None,
         water_yield_pct=_ratio(output, water, 100),
         mash_water_l_per_kg=None,
-        water_l_per_transferred_l=_ratio(water, output),
+        water_l_per_transferred_l=None,
         pre_boil_volume_difference_l=None,
         post_boil_volume_difference_l=None,
         transferred_wort_pct=None,

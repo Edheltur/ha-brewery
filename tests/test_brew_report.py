@@ -140,6 +140,22 @@ class BrewReportTest(TestCase):
         self.assertEqual(report.volumes.total_water_l, 0)
         self.assertIsNone(report.volumes.water_yield_pct)
         self.assertIsNone(report.extract.fermenters_estimate.potential_kg)
+        journal.append(
+            _entry(
+                8,
+                "prepare_in_fermenter",
+                "top_up_water_added",
+                from_reserve=True,
+                portion_id="portion",
+                volume=_volume(1, 20),
+                id="reserve",
+            )
+        )
+        reserved = self._report(raw)
+        self.assertEqual(reserved.volumes.total_water_l, 1)
+        self.assertEqual(reserved.volumes.final_ratio_l_per_kg, 0.25)
+        self.assertIsNone(reserved.volumes.final_output_l)
+        journal.pop()
         journal[2]["amount"] = _quantity(0, "kg")
         self.assertIsNone(self._report(raw).volumes.final_ratio_l_per_kg)
         journal[2]["amount"] = _quantity(4, "l")
@@ -270,6 +286,16 @@ class BrewReportTest(TestCase):
         self.assertIsNone(report.extract.fermenters_estimate.density)
         self.assertEqual(report.volumes.initial_ratio_l_per_kg, 2)
         self.assertAlmostEqual(report.volumes.final_ratio_l_per_kg, 8 / 6)
+
+    def test_legacy_extract_keeps_pinned_grain_report(self) -> None:
+        raw = _batch()
+        raw["brew"]["recipe"]["beerjson"]["type"] = "extract"
+        report = self._report(raw)
+        self.assertIsNotNone(report.volumes.mash_water_l_per_kg)
+        self.assertIsNone(report.volumes.final_output_l)
+        self.assertEqual(
+            report.volumes.transferred_l, self._report(_batch()).volumes.transferred_l
+        )
 
     def test_initial_grain_uses_the_pinned_heating_transition(self) -> None:
         raw = _batch()
