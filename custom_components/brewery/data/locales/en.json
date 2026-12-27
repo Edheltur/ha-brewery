@@ -1162,7 +1162,7 @@
       },
       "fields": {
         "portion_name": "Portion name",
-        "portion": "Portion name (use the same name for the fermenter)",
+        "portion": "Wort portion",
         "from_reserve": "Water from reserve",
         "comparable": "All planned changes are complete or deliberately skipped",
         "ingredient_index": "Recipe grain",
