@@ -9,7 +9,11 @@ export interface HomeAssistant {
   states?: Readonly<
     Record<
       string,
-      { state: string; attributes?: { unit_of_measurement?: string; state_class?: string } }
+      {
+        state: string;
+        last_updated?: string;
+        attributes?: { unit_of_measurement?: string; state_class?: string };
+      }
     >
   >;
   user?: { id?: string; is_admin: boolean };

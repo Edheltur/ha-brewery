@@ -1,8 +1,16 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch } from "vue";
+import { computed, onScopeDispose, ref, shallowRef, watch } from "vue";
+import BreweryForm from "../../../shared/forms/brewery-form.vue";
+import type { FormDefinition, FormValues } from "../../../shared/forms/models.jsonschema";
+import DecimalInput from "../../../shared/forms/decimal-input.vue";
+import { confirmDeletion, restoreDeletionFocus } from "../../../shared/ha/ha-confirm-deletion";
 import { useHaComponents } from "../../../shared/ha/ha-components";
 import { useRecipeScreenUi } from "../../../shared/components/recipe-screen-ui";
-import { formatDateTime } from "../../../shared/formatting/date-time-format";
+import {
+  formatDateTime,
+  instantFromWallTime,
+  zonedWallTime,
+} from "../../../shared/formatting/date-time-format";
 import { callBreweryWS, wsErrorCode } from "../../../websocket/home-assistant";
 import type { Commands } from "../../../websocket/models.jsonschema";
 import CarbonationTraces from "./carbonation-traces.vue";
@@ -29,11 +37,14 @@ type Fields = {
 const props = defineProps<{ batchId: string; visible: boolean; sessions?: Session[] }>();
 const { hass, i18n } = useRecipeScreenUi();
 const t = (key: string) => i18n.value.translateDynamic(`carbonation.${key}`);
-const { state: selectorState } = useHaComponents(
-  () => ["selector"],
+const fieldLabel = (key: string) => t(key)?.replace(/, (?:bar|бар|°C|vols|L|л)$/i, "");
+const { stateOf } = useHaComponents(
+  () => ["selector", "buttons", "dialog"],
   () => hass.value,
 );
 const snapshot = shallowRef<Result>();
+const selectorState = computed(() => stateOf("selector"));
+const actionButton = computed(() => (stateOf("buttons") === "ready" ? "ha-button" : "button"));
 const selected = ref<string>();
 const sessions = computed(
   () => snapshot.value?.batch.carbonations ?? (snapshot.value ? [] : (props.sessions ?? [])),
@@ -41,6 +52,7 @@ const sessions = computed(
 const session = computed(() => sessions.value.find((row) => row.id === selected.value));
 const form = ref<"new" | "historical" | "edit" | "finish" | "equipment">();
 const fields = ref<Fields>();
+const dateDefinition = shallowRef<FormDefinition>();
 const editedSpunding = ref<Assignment[]>([]);
 const editedTemperature = ref<Assignment[]>([]);
 
@@ -53,12 +65,19 @@ const fact = ref<{
   after: string;
   temperature: string;
   useNative: boolean;
-  sensorTemperatureAssignment?: string;
+  current: boolean;
+  suggestTemperature: boolean;
+  temperatureEdited: boolean;
 }>();
 const pending = ref(false);
 const error = ref<string>();
 const confirmDelete = ref(false);
+const factToDelete = shallowRef<Fact>();
+const nativeDelete = ref(false);
 const uncertain = ref(false);
+const reviewedConflict = ref(false);
+const draftRevision = ref<number>();
+let viewEpoch = 0;
 const pressureCalculation = shallowRef<Commands["brewery/carbonation/calculate"]["result"]>();
 const measuredCalculation = shallowRef<Commands["brewery/carbonation/calculate"]["result"]>();
 const finalCalculation = shallowRef<Commands["brewery/carbonation/calculate"]["result"]>();
@@ -118,13 +137,13 @@ const thermostat = {
 } as const;
 
 const now = () => new Date().toISOString();
+const timeZone = computed(() => hass.value?.config?.time_zone ?? "UTC");
 function localDate(value?: string) {
-  if (!value) return "";
-  const time = new Date(value);
-  return new Date(time.getTime() - time.getTimezoneOffset() * 60_000).toISOString().slice(0, 19);
+  return value ? zonedWallTime(value, timeZone.value) : "";
 }
-const iso = (value: string, previous?: string) =>
-  previous && localDate(previous) === value ? previous : new Date(value).toISOString();
+function iso(value: string, previous?: string) {
+  return instantFromWallTime(value, timeZone.value, previous);
+}
 function numeric(value?: string) {
   if (!value?.trim()) return undefined;
   const result = Number(value.trim().replace(",", "."));
@@ -150,6 +169,20 @@ function identity(row: Session) {
   return [...values.filter(Boolean), `#${row.id}`].join(" · ");
 }
 
+function factAssignments(item: Fact) {
+  return [
+    ...(session.value?.spunding_assignments ?? []),
+    ...(session.value?.temperature_assignments ?? []),
+  ].filter(
+    (assignment) =>
+      assignment.id === item.spunding_assignment_id ||
+      assignment.id === item.temperature_assignment_id,
+  );
+}
+
+function status(row: Session) {
+  return t(row.ended_at ? "status_finished" : row.started_at ? "status_active" : "status_legacy");
+}
 function newSessionId() {
   const existing = snapshot.value?.batch.carbonations ?? [];
   let id: string;
@@ -188,16 +221,12 @@ async function read(clearDraft = false) {
           ? stableJson(saved) === stableJson(expected.candidate)
           : false;
       if (confirmed) {
-        closeForm();
+        closeForm(true);
         selected.value = saved?.id;
-      } else if (expected && saved) {
-        // Keep the draft and require an explicit retry against the read revision.
-        selected.value = saved.id;
+      } else {
+        reviewedConflict.value = true;
+        error.value = "reopen_conflict";
       }
-      unconfirmed = undefined;
-      uncertain.value = false;
-      error.value = undefined;
-      if (!session.value) selected.value = undefined;
     }
   } catch {
     if (sequence === readSequence) error.value = "failed";
@@ -208,6 +237,14 @@ watch(
   ([id, visible], previous) => {
     if (id !== previous?.[0]) {
       ++readSequence;
+      ++viewEpoch;
+      pending.value = false;
+      error.value = undefined;
+      dateDefinition.value = undefined;
+      draftRevision.value = undefined;
+      confirmDelete.value = false;
+      factToDelete.value = undefined;
+      reviewedConflict.value = false;
       snapshot.value = undefined;
       selected.value = undefined;
       unconfirmed = undefined;
@@ -216,20 +253,32 @@ watch(
       fields.value = undefined;
       fact.value = undefined;
     }
-    if (visible && snapshot.value) void read();
+    if (
+      visible &&
+      (snapshot.value || props.sessions?.length) &&
+      !pending.value &&
+      draftRevision.value === undefined
+    )
+      void read();
   },
   { immediate: true },
 );
 
 async function openSession(id: string) {
-  selected.value = id;
+  if (pending.value || uncertain.value) return;
+  const epoch = viewEpoch;
   await read();
+  if (epoch === viewEpoch && sessions.value.some((row) => row.id === id)) selected.value = id;
 }
 async function createSession(mode: "new" | "historical") {
+  if (pending.value || uncertain.value) return;
+  const epoch = viewEpoch;
   if (!snapshot.value) await read();
-  if (snapshot.value) enter(mode);
+  if (epoch === viewEpoch && snapshot.value) enter(mode);
 }
 function enter(mode: NonNullable<typeof form.value>) {
+  if (!snapshot.value || pending.value || uncertain.value) return;
+  draftRevision.value = snapshot.value.revision;
   const row = mode === "new" || mode === "historical" ? undefined : session.value;
   const brew = snapshot.value?.batch.brew;
   const recipeTarget = brew && "recipe" in brew ? brew.recipe.beerjson.carbonation : undefined;
@@ -246,6 +295,26 @@ function enter(mode: NonNullable<typeof form.value>) {
     finalTemperature: text(row?.final_measurements?.temperature_c),
     note: row?.final_measurements?.note ?? "",
   };
+  const dates: FormDefinition = { schema: [], data: {} };
+  if (mode !== "equipment" && mode !== "finish") {
+    dates.schema.push({
+      name: "started",
+      label_key: "carbonation.started_at",
+      selector: { datetime: {} },
+      required: true,
+    });
+    dates.data.started = fields.value.started;
+  }
+  if (mode === "historical" || mode === "finish" || row?.ended_at) {
+    dates.schema.push({
+      name: "ended",
+      label_key: "carbonation.ended_at",
+      selector: { datetime: {} },
+      required: true,
+    });
+    dates.data.ended = fields.value.ended;
+  }
+  dateDefinition.value = dates;
   editedSpunding.value = (row?.spunding_assignments ?? []).map((assignment) => ({ ...assignment }));
   editedTemperature.value = (row?.temperature_assignments ?? []).map((assignment) => ({
     ...assignment,
@@ -262,17 +331,71 @@ function editAssignmentTime(
   const value = (event.target as HTMLInputElement).value;
   if (value) assignment[field] = iso(value, assignment[field]);
 }
-function closeForm() {
+function closeForm(confirmed = false) {
+  if (!confirmed && (pending.value || (uncertain.value && !reviewedConflict.value))) return;
+  unconfirmed = undefined;
+  uncertain.value = false;
+  reviewedConflict.value = false;
+  draftRevision.value = undefined;
+  error.value = undefined;
   fields.value = undefined;
+  dateDefinition.value = undefined;
   form.value = undefined;
   fact.value = undefined;
   confirmDelete.value = false;
+  factToDelete.value = undefined;
+}
+const deleteLifetime = new AbortController();
+onScopeDispose(() => deleteLifetime.abort());
+const removingLabel = computed(() =>
+  factToDelete.value
+    ? `${t(factToDelete.value.kind === "co2_added" ? "co2_fact" : factToDelete.value.kind)} · ${formatTime(factToDelete.value.at)}`
+    : undefined,
+);
+function confirmSessionDeletion(event: MouseEvent, item?: Fact) {
+  const row = session.value;
+  if (!row || !snapshot.value || pending.value || uncertain.value || confirmDelete.value) return;
+  const trigger = event.currentTarget as HTMLElement;
+  const epoch = viewEpoch;
+  draftRevision.value = snapshot.value.revision;
+  factToDelete.value = item;
+  confirmDelete.value = true;
+  nativeDelete.value = stateOf("dialog") === "ready";
+  if (!nativeDelete.value) return;
+  confirmDeletion(trigger, {
+    title: t(item ? "delete_fact" : "delete") ?? "",
+    text: [identity(row), removingLabel.value].filter(Boolean).join(" · "),
+    cancel: t("cancel") ?? "",
+    confirm: t("confirm_delete") ?? "",
+    signal: deleteLifetime.signal,
+    accept: () => {
+      if (epoch === viewEpoch) executeDeletion();
+    },
+    closed: (accepted) => {
+      if (epoch !== viewEpoch) return;
+      if (!accepted) closeForm();
+      void restoreDeletionFocus(
+        trigger,
+        () => epoch === viewEpoch && !pending.value && !uncertain.value,
+      );
+    },
+  });
+}
+function executeDeletion() {
+  const row = session.value;
+  const item = factToDelete.value;
+  if (row)
+    void mutate(
+      row.id,
+      item ? { ...row, facts: row.facts?.filter((value) => value.id !== item.id) } : undefined,
+    );
 }
 async function mutate(id: string, candidate?: Session) {
   if (!hass.value || !snapshot.value || pending.value || uncertain.value) return;
   pending.value = true;
   error.value = undefined;
   const batchId = props.batchId;
+  const epoch = viewEpoch;
   ++readSequence;
   unconfirmed = { id, candidate };
   try {
@@ -280,16 +403,16 @@ async function mutate(id: string, candidate?: Session) {
       type: "brewery/carbonation/save",
       batch_id: batchId,
       session_id: id,
-      expected_revision: snapshot.value.revision,
+      expected_revision: draftRevision.value ?? snapshot.value.revision,
       ...(candidate === undefined ? {} : { session: candidate }),
     });
-    if (batchId !== props.batchId) return;
+    if (epoch !== viewEpoch) return;
     snapshot.value = result;
     unconfirmed = undefined;
     selected.value = candidate === undefined ? undefined : id;
-    closeForm();
+    closeForm(true);
   } catch (failure) {
-    if (batchId !== props.batchId) return;
+    if (epoch !== viewEpoch) return;
     const code = wsErrorCode(failure);
     error.value =
       code === "spunding_assignment_conflict"
@@ -301,7 +424,7 @@ async function mutate(id: string, candidate?: Session) {
             : "failed";
     uncertain.value = error.value === "failed" || error.value === "conflict";
   } finally {
-    pending.value = false;
+    if (epoch === viewEpoch) pending.value = false;
   }
 }
 type Assignment = NonNullable<Session["spunding_assignments"]>[number];
@@ -321,9 +444,11 @@ function assignments(
     rows.push({ id: crypto.randomUUID(), source_id: replacement, started_at: at });
   return rows;
 }
-function submit() {
+function submit(dates: FormValues) {
   const values = fields.value;
   if (!values || !form.value) return;
+  if (typeof dates.started === "string") values.started = dates.started;
+  if (typeof dates.ended === "string") values.ended = dates.ended;
   try {
     const mode = form.value;
     const old = mode === "new" || mode === "historical" ? undefined : session.value;
@@ -379,12 +504,13 @@ function submit() {
   }
 }
 function enterFact(kind: FactKind, previous?: Fact) {
+  if (!snapshot.value || pending.value || uncertain.value) return;
+  draftRevision.value = snapshot.value.revision;
   const useNative =
     !previous &&
     live.value === true &&
     Boolean(currentValve.value) &&
     (kind === "spunding_setting" || kind === "pressure_reading");
-  const preset = useNative && kind === "pressure_reading" ? sensorTemperature.value : undefined;
   fact.value = {
     id: previous?.id ?? crypto.randomUUID(),
     kind,
@@ -392,63 +518,65 @@ function enterFact(kind: FactKind, previous?: Fact) {
     pressure: text(previous?.pressure_bar),
     before: text(previous?.pressure_before_bar),
     after: text(previous?.pressure_after_bar),
-    temperature: text(previous?.temperature_c ?? preset),
+    temperature: text(previous?.temperature_c),
     useNative,
-    sensorTemperatureAssignment: preset === undefined ? undefined : currentSensor.value?.id,
+    current: !previous && !!live.value,
+    temperatureEdited: false,
+    suggestTemperature:
+      !previous && ["pressure_reading", "temperature_reading", "co2_added"].includes(kind),
   };
 }
 function toggleNative(event: Event) {
-  const draft = fact.value;
-  if (!draft) return;
-  draft.useNative = (event.target as HTMLInputElement).checked;
-  if (!draft.useNative && draft.sensorTemperatureAssignment) {
-    draft.temperature = "";
-    draft.sensorTemperatureAssignment = undefined;
-  }
-}
-function editFactTemperature(event: Event) {
   if (!fact.value) return;
-  fact.value.temperature = (event.target as HTMLInputElement).value;
-  fact.value.sensorTemperatureAssignment = undefined;
+  fact.value.useNative = (event.target as HTMLInputElement).checked;
+  if (fact.value.useNative) fact.value.current = true;
+}
+function editFactTemperature(value: string) {
+  if (!fact.value) return;
+  fact.value.temperature = value;
+  fact.value.temperatureEdited = true;
+  fact.value.suggestTemperature = false;
 }
 async function nativePressure(draft: NonNullable<typeof fact.value>, row: Session, value: number) {
   const owner = hass.value;
   const batchId = props.batchId;
+  const epoch = viewEpoch;
   const valve = currentValve.value;
   if (!owner || !valve || !snapshot.value || pending.value || uncertain.value) return;
   pending.value = true;
   error.value = undefined;
   unconfirmed = { id: row.id, factId: draft.id };
   try {
+    const sample = suggestedTemperature.value;
+    const temperature =
+      draft.kind === "pressure_reading" ? (sample?.value ?? numeric(draft.temperature)) : undefined;
     await callBreweryWS(owner, {
       type: "brewery/carbonation/pressure",
       batch_id: batchId,
       session_id: row.id,
       source_id: valve.source_id,
       assignment_id: valve.id,
-      expected_revision: snapshot.value.revision,
+      expected_revision: draftRevision.value ?? snapshot.value.revision,
       fact_id: draft.id,
       kind: draft.kind === "spunding_setting" ? "setpoint" : "reading",
       pressure_bar: value,
-      ...(draft.kind === "pressure_reading" && draft.temperature.trim()
-        ? { temperature_c: numeric(draft.temperature) }
-        : {}),
-      ...(draft.sensorTemperatureAssignment
-        ? { temperature_assignment_id: draft.sensorTemperatureAssignment }
+      ...(temperature === undefined ? {} : { temperature_c: temperature }),
+      ...(sample
+        ? { temperature_assignment_id: sample.assignmentId, temperature_at: sample.at }
         : {}),
     });
-    if (batchId !== props.batchId) return;
+    if (epoch !== viewEpoch) return;
     await read();
-    if (batchId !== props.batchId) return;
+    if (epoch !== viewEpoch) return;
     if (session.value?.facts?.some((item) => item.id === draft.id)) {
       unconfirmed = undefined;
-      closeForm();
+      closeForm(true);
     } else {
       uncertain.value = true;
       error.value = "failed";
     }
   } catch (failure) {
-    if (batchId !== props.batchId) return;
+    if (epoch !== viewEpoch) return;
     const code = wsErrorCode(failure);
     uncertain.value = true;
     error.value =
@@ -458,7 +586,7 @@ async function nativePressure(draft: NonNullable<typeof fact.value>, row: Sessio
           ? "occupied"
           : "failed";
   } finally {
-    pending.value = false;
+    if (epoch === viewEpoch) pending.value = false;
   }
 }
 function submitFact() {
@@ -472,7 +600,8 @@ function submitFact() {
       void nativePressure(draft, row, pressure);
       return;
     }
-    const at = iso(draft.at, previous?.at);
+    const at = draft.current ? now() : iso(draft.at, previous?.at);
+    const sample = suggestedTemperature.value;
     const valveAtTime = row.spunding_assignments?.find(
       (assignment) =>
         Date.parse(assignment.started_at) <= Date.parse(at) &&
@@ -492,8 +621,13 @@ function submitFact() {
       pressure_before_bar: numeric(draft.before),
       pressure_after_bar: numeric(draft.after),
       temperature_c: ["pressure_reading", "temperature_reading", "co2_added"].includes(draft.kind)
-        ? numeric(draft.temperature)
+        ? (sample?.value ?? numeric(draft.temperature))
         : undefined,
+      temperature_assignment_id:
+        sample?.assignmentId ??
+        (!draft.temperatureEdited ? previous?.temperature_assignment_id : undefined),
+      temperature_at:
+        sample?.at ?? (!draft.temperatureEdited ? previous?.temperature_at : undefined),
     };
     void mutate(row.id, {
       ...row,
@@ -513,7 +647,19 @@ const sensorTemperature = computed(() => {
         ? currentSensor.value?.source_id
         : undefined;
   const state = id ? hass.value?.states?.[id] : undefined;
-  return state ? degreesC(Number(state.state), state.attributes?.unit_of_measurement) : undefined;
+  return state?.state.trim()
+    ? degreesC(Number(state.state), state.attributes?.unit_of_measurement)
+    : undefined;
+});
+const suggestedTemperature = computed(() => {
+  const draft = fact.value;
+  const assignment = currentSensor.value;
+  if (!draft?.current || !draft.suggestTemperature || !assignment || !live.value) return undefined;
+  const at = hass.value?.states?.[assignment.source_id]?.last_updated;
+  const value = sensorTemperature.value;
+  if (!at || value === undefined || !(Date.parse(at) >= Date.parse(assignment.started_at)))
+    return undefined;
+  return { at, value, assignmentId: assignment.id, entityId: assignment.source_id };
 });
 const missingStatistics = computed(() => {
   const id = fields.value?.sensor;
@@ -602,6 +748,10 @@ watch(
   },
   { immediate: true },
 );
+function submitHaForm(event: Event) {
+  (event.currentTarget as HTMLElement | null)?.closest("form")?.requestSubmit();
+}
+
 function duration(start?: string, end = now()) {
   return start
     ? `${formatNumber(Math.max(0, (Date.parse(end) - Date.parse(start)) / 3_600_000), 1)} ${t("hours")}`
@@ -610,14 +760,39 @@ function duration(start?: string, end = now()) {
 </script>
 
 <template>
-  <section class="carbonation">
-    <h3>{{ t("heading") }}</h3>
+  <div v-if="error">
     <p v-if="error" role="alert">{{ t(error) }}</p>
-    <button v-if="error" type="button" @click="read(true)">{{ t("retry") }}</button>
+    <button
+      v-if="uncertain && !reviewedConflict"
+      type="button"
+      :disabled="pending"
+      @click="read(true)"
+    >
+      {{ t("retry") }}
+    </button>
+    <button v-if="reviewedConflict" type="button" @click="closeForm()">
+      {{ t("discard_draft") }}
+    </button>
+  </div>
+  <fieldset class="carbonation" :disabled="pending || uncertain">
+    <h3>{{ t("heading") }}</h3>
     <template v-if="!session && !form">
       <ul v-if="sessions.length">
         <li v-for="row in sessions" :key="row.id">
           <button type="button" @click="openSession(row.id)">{{ identity(row) }}</button>
+          <p>
+            {{ status(row) }}
+            <template v-if="row.started_at">
+              · {{ duration(row.started_at, row.ended_at) }}</template
+            >
+            <template v-if="row.target_vols !== undefined">
+              · {{ t("target") }} · {{ formatNumber(row.target_vols, 1) }}</template
+            >
+            <template v-if="snapshot?.final_estimates_vols?.[row.id] !== undefined">
+              · {{ t("estimate") }} ·
+              {{ formatNumber(snapshot.final_estimates_vols[row.id]!, 1) }}</template
+            >
+          </p>
         </li>
       </ul>
       <div class="actions">
@@ -636,6 +811,7 @@ function duration(start?: string, end = now()) {
         {{ t("back") }}
       </button>
       <h4>{{ identity(session) }}</h4>
+      <p>{{ status(session) }}</p>
       <p v-if="session.started_at">
         {{ t("duration") }} · {{ duration(session.started_at, session.ended_at) }}
       </p>
@@ -673,15 +849,25 @@ function duration(start?: string, end = now()) {
           {{ t("estimate") }} ·
           {{
             finalCalculation?.equilibrium_estimate_vols === undefined
-              ? t("unknown")
+              ? t(
+                  session.final_measurements.pressure_bar === undefined ||
+                    session.final_measurements.temperature_c === undefined
+                    ? "estimate_missing"
+                    : finalCalculation
+                      ? "outside_model"
+                      : "unknown",
+                )
               : formatNumber(finalCalculation.equilibrium_estimate_vols, 1)
           }}
         </p>
         <p v-if="session.final_measurements.note">{{ session.final_measurements.note }}</p>
       </template>
+      <p v-else-if="session.ended_at && session.started_at">{{ t("estimate_missing") }}</p>
       <div v-if="!form && !fact && !confirmDelete" class="actions">
         <button v-if="live" type="button" @click="enter('finish')">{{ t("finish") }}</button>
-        <button v-if="live" type="button" @click="enter('equipment')">{{ t("equipment") }}</button>
+        <button v-if="live" type="button" @click="enter('equipment')">
+          {{ t("equipment") }}
+        </button>
         <button
           v-if="session.started_at && session.method === 'forced'"
           type="button"
@@ -689,10 +875,13 @@ function duration(start?: string, end = now()) {
         >
           {{ t("edit") }}
         </button>
-        <button type="button" @click="confirmDelete = true">{{ t("delete") }}</button>
+        <button type="button" @click="confirmSessionDeletion($event)">{{ t("delete") }}</button>
       </div>
-      <div v-if="confirmDelete" class="actions" :aria-label="identity(session)">
-        <button type="button" :disabled="pending || uncertain" @click="mutate(session.id)">
+      <div v-if="confirmDelete && !nativeDelete" class="actions" :aria-label="identity(session)">
+        <p>
+          {{ identity(session) }}<template v-if="removingLabel"> · {{ removingLabel }}</template>
+        </p>
+        <button type="button" :disabled="pending || uncertain" @click="executeDeletion">
           {{ t("confirm_delete") }}
         </button>
         <button type="button" @click="closeForm()">{{ t("cancel") }}</button>
@@ -702,6 +891,9 @@ function duration(start?: string, end = now()) {
     <p v-if="pressureCalculation?.recommended_pressure_bar !== undefined">
       {{ t("recommendation") }} ·
       {{ formatNumber(pressureCalculation.recommended_pressure_bar) }} bar
+    </p>
+    <p v-else-if="form || (session?.started_at && session.method === 'forced')">
+      {{ t(pressureCalculation?.recommendation_reason ?? "missing_inputs") }}
     </p>
     <p
       v-if="
@@ -723,104 +915,134 @@ function duration(start?: string, end = now()) {
       {{ formatNumber(lastPressure.pressure_bar - measuredCalculation.recommended_pressure_bar) }}
       bar
     </p>
-    <form v-if="fields && form" class="fields" @submit.prevent="submit">
-      <label v-if="form !== 'equipment' && form !== 'finish'"
-        >{{ t("started_at")
-        }}<input v-model="fields.started" type="datetime-local" step="1" required
-      /></label>
-      <label v-if="form === 'historical' || form === 'finish' || session?.ended_at"
-        >{{ t("ended_at") }}<input v-model="fields.ended" type="datetime-local" step="1" required
-      /></label>
-      <template v-if="form !== 'finish' && form !== 'equipment'">
-        <label>{{ t("destination") }}<input v-model="fields.destination" /></label>
-        <label>{{ t("volume") }}<input v-model="fields.volume" inputmode="decimal" /></label>
-        <p v-if="volumeFromTransfer">{{ t("volume_source") }}</p>
-        <label>{{ t("target") }}<input v-model="fields.target" inputmode="decimal" /></label>
-        <label v-if="form === 'new' || form === 'historical'"
-          >{{ t("temperature") }}<input v-model="fields.temperature" inputmode="decimal"
-        /></label>
-      </template>
-      <template v-if="form === 'edit'">
-        <fieldset
-          v-for="assignment in [...editedSpunding, ...editedTemperature]"
-          :key="assignment.id"
-        >
-          <legend>
-            {{
-              snapshot?.devices.find((device) => device.id === assignment.source_id)?.name ??
-              assignment.source_id
-            }}
-          </legend>
-          <label
-            >{{ t("started_at") }}
-            <input
-              :value="localDate(assignment.started_at)"
-              type="datetime-local"
-              step="1"
-              required
-              @change="editAssignmentTime(assignment, 'started_at', $event)"
+    <BreweryForm
+      v-if="fields && form && dateDefinition && hass"
+      :definition="dateDefinition"
+      :hass="hass"
+      :i18n="i18n"
+      :pending="pending || uncertain"
+      :confirm-label="t('save')"
+      :cancel-label="t('cancel')"
+      @confirm="submit"
+      @cancel="closeForm()"
+    >
+      <template #before-actions>
+        <div class="fields">
+          <template v-if="form !== 'finish' && form !== 'equipment'">
+            <label>{{ t("destination") }}<input v-model="fields.destination" /></label>
+            <DecimalInput
+              :value="fields.volume"
+              :label="fieldLabel('volume')"
+              unit="L"
+              :disabled="pending || uncertain"
+              @input="fields.volume = $event"
             />
-          </label>
-          <label v-if="assignment.ended_at"
-            >{{ t("ended_at") }}
-            <input
-              :value="localDate(assignment.ended_at)"
-              type="datetime-local"
-              step="1"
-              required
-              @change="editAssignmentTime(assignment, 'ended_at', $event)"
+            <p v-if="volumeFromTransfer">{{ t("volume_source") }}</p>
+            <DecimalInput
+              :value="fields.target"
+              :label="fieldLabel('target')"
+              unit="vols"
+              :disabled="pending || uncertain"
+              @input="fields.target = $event"
             />
-          </label>
-        </fieldset>
-      </template>
-      <template v-if="['new', 'historical', 'equipment'].includes(form)">
-        <label
-          >{{ t("spunding") }}
-          <select v-model="fields.valve">
-            <option value="">{{ t("none") }}</option>
-            <option
-              v-for="device in snapshot?.devices"
-              :key="device.id"
-              :value="device.id"
-              :disabled="
-                form !== 'historical' &&
-                Boolean(device.occupied_by) &&
-                device.id !== currentValve?.source_id
-              "
+            <DecimalInput
+              v-if="form === 'new' || form === 'historical'"
+              :value="fields.temperature"
+              :label="fieldLabel('temperature')"
+              unit="°C"
+              signed
+              :disabled="pending || uncertain"
+              @input="fields.temperature = $event"
+            />
+          </template>
+          <template v-if="form === 'edit'">
+            <fieldset
+              v-for="assignment in [...editedSpunding, ...editedTemperature]"
+              :key="assignment.id"
             >
-              {{ device.name }}{{ device.occupied_by ? ` · ${device.occupied_by}` : "" }}
-            </option>
-          </select>
-        </label>
-        <ha-selector
-          v-if="hass && selectorState === 'ready'"
-          name="beer-temperature-sensor"
-          :disabled.prop="pending"
-          :required.prop="false"
-          :hass.prop="hass"
-          :selector.prop="thermostat"
-          :value.prop="fields.sensor || undefined"
-          :label.prop="t('temperature_sensor')"
-          @value-changed="
-            fields.sensor = typeof $event.detail.value === 'string' ? $event.detail.value : ''
-          "
-        />
-        <p v-if="missingStatistics" role="status">{{ t("no_statistics") }}</p>
+              <legend>
+                {{
+                  snapshot?.devices.find((device) => device.id === assignment.source_id)?.name ??
+                  assignment.source_id
+                }}
+              </legend>
+              <label
+                >{{ t("started_at") }}
+                <input
+                  :value="localDate(assignment.started_at)"
+                  type="datetime-local"
+                  step="1"
+                  required
+                  @change="editAssignmentTime(assignment, 'started_at', $event)"
+                />
+              </label>
+              <label v-if="assignment.ended_at"
+                >{{ t("ended_at") }}
+                <input
+                  :value="localDate(assignment.ended_at)"
+                  type="datetime-local"
+                  step="1"
+                  required
+                  @change="editAssignmentTime(assignment, 'ended_at', $event)"
+                />
+              </label>
+            </fieldset>
+          </template>
+          <template v-if="['new', 'historical', 'equipment'].includes(form)">
+            <label
+              >{{ t("spunding") }}
+              <select v-model="fields.valve">
+                <option value="">{{ t("none") }}</option>
+                <option
+                  v-for="device in snapshot?.devices"
+                  :key="device.id"
+                  :value="device.id"
+                  :disabled="
+                    form !== 'historical' &&
+                    Boolean(device.occupied_by) &&
+                    device.id !== currentValve?.source_id
+                  "
+                >
+                  {{ device.name }}{{ device.occupied_by ? ` · ${device.occupied_by}` : "" }}
+                </option>
+              </select>
+            </label>
+            <ha-selector
+              v-if="hass && selectorState === 'ready'"
+              name="beer-temperature-sensor"
+              :disabled.prop="pending || uncertain"
+              :required.prop="false"
+              :hass.prop="hass"
+              :selector.prop="thermostat"
+              :value.prop="fields.sensor || undefined"
+              :label.prop="t('temperature_sensor')"
+              @value-changed="
+                fields.sensor = typeof $event.detail.value === 'string' ? $event.detail.value : ''
+              "
+            />
+            <p v-if="missingStatistics" role="status">{{ t("no_statistics") }}</p>
+          </template>
+          <template v-if="form === 'historical' || form === 'finish' || session?.ended_at">
+            <DecimalInput
+              :value="fields.finalPressure"
+              :label="fieldLabel('final_pressure')"
+              unit="bar"
+              :disabled="pending || uncertain"
+              @input="fields.finalPressure = $event"
+            />
+            <DecimalInput
+              :value="fields.finalTemperature"
+              :label="fieldLabel('final_temperature')"
+              unit="°C"
+              signed
+              :disabled="pending || uncertain"
+              @input="fields.finalTemperature = $event"
+            />
+            <label>{{ t("note") }}<textarea v-model="fields.note" /></label>
+          </template>
+        </div>
       </template>
-      <template v-if="form === 'historical' || form === 'finish' || session?.ended_at">
-        <label
-          >{{ t("final_pressure") }}<input v-model="fields.finalPressure" inputmode="decimal"
-        /></label>
-        <label
-          >{{ t("final_temperature") }}<input v-model="fields.finalTemperature" inputmode="decimal"
-        /></label>
-        <label>{{ t("note") }}<textarea v-model="fields.note" /></label>
-      </template>
-      <div class="actions">
-        <button type="submit" :disabled="pending || uncertain">{{ t("save") }}</button>
-        <button type="button" @click="closeForm()">{{ t("cancel") }}</button>
-      </div>
-    </form>
+    </BreweryForm>
 
     <template v-if="session?.started_at && session.method === 'forced' && !form">
       <div v-if="live && !fact" class="actions">
@@ -855,36 +1077,69 @@ function duration(start?: string, end = now()) {
             {{ t("live_pressure") }}</span
           >
         </label>
-        <label v-if="!fact.useNative"
+        <label
+          v-if="live && !fact.useNative && !session.facts?.some((item) => item.id === fact?.id)"
+        >
+          <span
+            ><input v-model="fact.current" type="checkbox" /> {{ t("current_measurement") }}</span
+          >
+        </label>
+        <label v-if="!fact.current && !fact.useNative"
           >{{ t("fact_at") }}<input v-model="fact.at" type="datetime-local" step="1" required
         /></label>
-        <label
+        <DecimalInput
           v-if="['pressure_reading', 'regulator_setting', 'spunding_setting'].includes(fact.kind)"
-        >
-          {{ t("pressure") }}<input v-model="fact.pressure" inputmode="decimal" required />
-        </label>
+          :value="fact.pressure"
+          :label="fieldLabel('pressure')"
+          unit="bar"
+          required
+          :disabled="pending || uncertain"
+          @input="fact.pressure = $event"
+        />
         <template v-if="fact.kind === 'co2_added'">
-          <label
-            >{{ t("pressure_before") }}<input v-model="fact.before" inputmode="decimal"
-          /></label>
-          <label>{{ t("pressure_after") }}<input v-model="fact.after" inputmode="decimal" /></label>
-        </template>
-        <label
-          v-if="
-            !fact.useNative &&
-            ['pressure_reading', 'temperature_reading', 'co2_added'].includes(fact.kind)
-          "
-        >
-          {{ t("temperature")
-          }}<input
-            :value="fact.temperature"
-            @input="editFactTemperature"
-            inputmode="decimal"
-            :required="fact.kind === 'temperature_reading'"
+          <DecimalInput
+            :value="fact.before"
+            :label="fieldLabel('pressure_before')"
+            unit="bar"
+            :disabled="pending || uncertain"
+            @input="fact.before = $event"
           />
-        </label>
+          <DecimalInput
+            :value="fact.after"
+            :label="fieldLabel('pressure_after')"
+            unit="bar"
+            :disabled="pending || uncertain"
+            @input="fact.after = $event"
+          />
+        </template>
+        <DecimalInput
+          v-if="['pressure_reading', 'temperature_reading', 'co2_added'].includes(fact.kind)"
+          :value="suggestedTemperature ? text(suggestedTemperature.value) : fact.temperature"
+          :label="fieldLabel('temperature')"
+          unit="°C"
+          signed
+          :disabled="pending || uncertain"
+          :required="fact.kind === 'temperature_reading'"
+          @input="editFactTemperature"
+        />
+        <p v-if="suggestedTemperature">
+          {{ suggestedTemperature.entityId }} · {{ formatTime(suggestedTemperature.at) }}
+          <button type="button" @click="editFactTemperature('')">
+            {{ t("manual_temperature") }}
+          </button>
+        </p>
+        <p v-else-if="fact.current && fact.suggestTemperature && currentSensor">
+          {{ t("sensor_temperature_unavailable") }}
+        </p>
         <div class="actions">
-          <button type="submit" :disabled="pending || uncertain">{{ t("save") }}</button>
+          <ha-button
+            v-if="actionButton === 'ha-button'"
+            variant="brand"
+            :disabled.prop="pending || uncertain"
+            @click="submitHaForm($event)"
+            >{{ t("save") }}</ha-button
+          >
+          <button v-else type="submit" :disabled="pending || uncertain">{{ t("save") }}</button>
           <button type="button" @click="closeForm()">{{ t("cancel") }}</button>
         </div>
       </form>
@@ -897,7 +1152,19 @@ function duration(start?: string, end = now()) {
         <summary>{{ t("history") }}</summary>
         <ul>
           <li v-for="item in latest" :key="item.id">
-            {{ formatTime(item.at) }} · {{ t(item.kind) }}
+            {{ formatTime(item.at) }} · {{ t(item.kind === "co2_added" ? "co2_fact" : item.kind) }}
+            <template v-for="assignment in factAssignments(item)" :key="assignment.id">
+              ·
+              {{
+                snapshot?.devices.find((device) => device.id === assignment.source_id)?.name ??
+                assignment.source_id
+              }}
+              ({{ formatTime(assignment.started_at)
+              }}<template v-if="assignment.ended_at">
+                – {{ formatTime(assignment.ended_at) }}</template
+              >)
+            </template>
+            <template v-if="item.temperature_at"> · {{ formatTime(item.temperature_at) }}</template>
             <template v-if="item.pressure_bar !== undefined">
               · {{ formatNumber(item.pressure_bar) }} bar</template
             >
@@ -915,12 +1182,7 @@ function duration(start?: string, end = now()) {
               <button
                 type="button"
                 :disabled="pending || uncertain"
-                @click="
-                  mutate(session.id, {
-                    ...session,
-                    facts: session.facts?.filter((row) => row.id !== item.id),
-                  })
-                "
+                @click="confirmSessionDeletion($event, item)"
               >
                 {{ t("delete_fact") }}
               </button>
@@ -950,11 +1212,15 @@ function duration(start?: string, end = now()) {
         </ul>
       </details>
     </template>
-  </section>
+  </fieldset>
 </template>
 
 <style scoped>
 .carbonation {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
   display: grid;
   gap: var(--ha-space-3, 12px);
   overflow-wrap: anywhere;

@@ -4,6 +4,7 @@ from copy import deepcopy
 from datetime import timedelta
 from functools import partial
 from pathlib import Path
+from threading import Event as ThreadEvent
 from unittest.mock import AsyncMock, patch
 
 from homeassistant import auth, loader
@@ -19,7 +20,7 @@ from homeassistant.const import (
     EVENT_STATE_CHANGED,
     UnitOfPressure,
 )
-from homeassistant.core import Context, HomeAssistant
+from homeassistant.core import Context, HomeAssistant, callback
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import (
     HomeAssistantError,
@@ -307,7 +308,7 @@ class SpundingTest(WebSocketTestCase):
         _, sensor = self.entities(valve)
         start = dt_util.utcnow()
         times = [start, start + timedelta(seconds=1)]
-        with patch("custom_components.brewery.sensor.dt_util") as clock:
+        with patch("custom_components.brewery.adapters.spunding.dt_util") as clock:
             clock.utcnow.side_effect = times
             await self.record(sensor, 1.25)
             await self.record(sensor, 1.25)
@@ -366,6 +367,7 @@ class SpundingTest(WebSocketTestCase):
         second = Context(user_id=owner.id)
         published = []
 
+        @callback
         def observe(event):
             if event.data["entity_id"] == sensor:
                 state = event.data["new_state"]
@@ -428,6 +430,136 @@ class SpundingTest(WebSocketTestCase):
                 )
 
         return await self.entry.runtime_data.async_run(make_completed)
+
+    async def test_native_pressure_orders_with_finish_swap_and_deletion(self):
+        first = await self._start_brew_for_ws()
+        second = await self._start_brew_for_ws()
+        batch_a, batch_b = first["batch"]["id"], second["batch"]["id"]
+        for batch in (batch_a, batch_b):
+            await self._complete_for_carbonation(batch)
+
+        async def read(batch):
+            result = await self._command("get", namespace="carbonation", batch_id=batch)
+            self.assertTrue(result["success"], result)
+            return result["result"]
+
+        async def save(batch, session_id, candidate=None):
+            data = await read(batch)
+            payload = {} if candidate is None else {"session": candidate}
+            result = await self._command(
+                "save",
+                namespace="carbonation",
+                batch_id=batch,
+                session_id=session_id,
+                expected_revision=data["revision"],
+                **payload,
+            )
+            self.assertTrue(result["success"], result)
+            return result["result"]
+
+        def assigned(source, name, started_at):
+            return {
+                "id": name,
+                "method": "forced",
+                "started_at": started_at,
+                "spunding_assignments": [
+                    {
+                        "id": name + "-valve",
+                        "source_id": source,
+                        "started_at": started_at,
+                    }
+                ],
+            }
+
+        original_record = CarbonationSessions.record_pressure
+        for change in ("finish", "swap", "delete"):
+            with self.subTest(change=change):
+                valve = await self.add_valve(
+                    name=change, initial_setpoint=1, initial_reading=1.5
+                )
+                number, sensor = self.entities(valve)
+                first_id, second_id = change + "-a", change + "-b"
+                active = assigned(
+                    valve.subentry_id, first_id, dt_util.utcnow().isoformat()
+                )
+                await save(batch_a, first_id, active)
+                barrier = ThreadEvent()
+                entered = {kind: Event() for kind in ("setpoint", "reading")}
+                loop = get_running_loop()
+
+                def blocked(
+                    store,
+                    source,
+                    kind,
+                    value,
+                    submitted_at,
+                    *,
+                    _loop=loop,
+                    _entered=entered,
+                    _barrier=barrier,
+                    **kwargs,
+                ):
+                    _loop.call_soon_threadsafe(_entered[kind].set)
+                    if not _barrier.wait(10):
+                        raise RuntimeError("Timed out waiting for assignment change")
+                    return original_record(
+                        store, source, kind, value, submitted_at, **kwargs
+                    )
+
+                with patch.object(CarbonationSessions, "record_pressure", blocked):
+                    pending = [
+                        create_task(self.set_pressure(number, 2)),
+                        create_task(self.record(sensor, 2.5)),
+                    ]
+                    try:
+                        await wait_for(
+                            gather(*(event.wait() for event in entered.values())), 5
+                        )
+                        cutoff = dt_util.utcnow().isoformat()
+                        if change == "delete":
+                            await save(batch_a, first_id)
+                        else:
+                            closed = deepcopy(active)
+                            closed["ended_at"] = cutoff
+                            closed["spunding_assignments"][0]["ended_at"] = cutoff
+                            await save(batch_a, first_id, closed)
+                        if change != "finish":
+                            await save(
+                                batch_b,
+                                second_id,
+                                assigned(valve.subentry_id, second_id, cutoff),
+                            )
+                        self.assertEqual(float(self.hass.states.get(number).state), 1)
+                        self.assertEqual(float(self.hass.states.get(sensor).state), 1.5)
+                    finally:
+                        barrier.set()
+                        outcomes = await gather(*pending, return_exceptions=True)
+
+                a = (await read(batch_a))["batch"].get("carbonations", [])
+                b = (await read(batch_b))["batch"].get("carbonations", [])
+                self.assertTrue(all(not row.get("facts") for row in [*a, *b]))
+                if change == "finish":
+                    self.assertEqual(outcomes, [None, None])
+                    self.assertEqual(float(self.hass.states.get(number).state), 2)
+                    self.assertEqual(float(self.hass.states.get(sensor).state), 2.5)
+                    self.assertGreaterEqual(
+                        dt_util.parse_datetime(
+                            self.hass.states.get(sensor).attributes["measured_at"]
+                        ),
+                        dt_util.parse_datetime(cutoff),
+                    )
+                else:
+                    self.assertTrue(
+                        all(
+                            isinstance(result, HomeAssistantError)
+                            for result in outcomes
+                        )
+                    )
+                    self.assertEqual(float(self.hass.states.get(number).state), 1)
+                    self.assertEqual(float(self.hass.states.get(sensor).state), 1.5)
+                    await self.rename_valve(valve)
+                    self.assertEqual(float(self.hass.states.get(number).state), 1)
+                    self.assertEqual(float(self.hass.states.get(sensor).state), 1.5)
 
     async def test_reservations_are_atomic_across_batches(self):
         first = await self._start_brew_for_ws()
@@ -673,6 +805,20 @@ class SpundingTest(WebSocketTestCase):
         self.assertTrue(calculation["success"], calculation)
         self.assertGreater(calculation["result"]["recommended_pressure_bar"], 0)
         self.assertGreater(calculation["result"]["equilibrium_estimate_vols"], 1.5)
+        series = await self._command(
+            "calculate",
+            namespace="carbonation",
+            target_vols=2.4,
+            temperatures_c=[4, -1],
+        )
+        self.assertEqual(
+            series["result"]["pressure_series_bar"],
+            [calculation["result"]["recommended_pressure_bar"], None],
+        )
+        self.assertEqual(
+            changed["result"]["final_estimates_vols"]["forced"],
+            calculation["result"]["equilibrium_estimate_vols"],
+        )
 
     async def test_recovers_committed_pressure_only_for_current_assignment(self):
         self.original["carbonation"] = 2.4

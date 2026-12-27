@@ -77,6 +77,7 @@ from ..documents.recipe_water import (
 )
 from ..documents.schema_loader import DocumentLoader, DocumentValidationError
 from ..domain.calculations.carbonation import (
+    NoNonnegativeGaugePressure,
     equilibrium_carbonation_vols,
     equilibrium_gauge_pressure,
 )
@@ -134,7 +135,6 @@ if TYPE_CHECKING:
     from ..models.generated.recipe import Recipe
     from ..models.generated.recipe_summary import RecipeSummary
     from ..models.generated.salts import SaltCatalog
-    from ..models.generated.vendor.beerjson.measureable_units import TemperatureType
     from ..models.generated.water_profiles import WaterProfileCatalog
     from ..models.generated.websocket import (
         ActiveBrewEvent,
@@ -1713,19 +1713,38 @@ _admin_delete_hop_package = websocket_api.require_admin(_async_hop_package)
 async def _async_carbonation_calculate(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
 ) -> None:
-    def calculate() -> dict[str, float]:
-        temperature = {"value": msg["temperature_c"], "unit": "C"}
-        result: dict[str, float] = {}
-        if "target_vols" in msg:
-            with suppress(TypeError, ValueError):
-                result["recommended_pressure_bar"] = equilibrium_gauge_pressure(
-                    cast("TemperatureType", temperature),
-                    {"value": msg["target_vols"], "unit": "vols"},
-                ).to_dict()["value"]
-        if "pressure_bar" in msg:
+    def calculate() -> dict[str, object]:
+        result: dict[str, object] = {}
+        target = msg.get("target_vols")
+        value = msg.get("temperature_c")
+
+        def recommend(celsius: float, vols: float) -> float:
+            return equilibrium_gauge_pressure(
+                {"value": celsius, "unit": "C"},
+                {"value": vols, "unit": "vols"},
+            ).to_dict()["value"]
+
+        if target is not None and value is not None:
+            try:
+                result["recommended_pressure_bar"] = recommend(value, target)
+            except NoNonnegativeGaugePressure:
+                result["recommendation_reason"] = "negative_pressure"
+            except TypeError, ValueError:
+                result["recommendation_reason"] = "outside_model"
+        elif "temperatures_c" not in msg:
+            result["recommendation_reason"] = "missing_inputs"
+        if target is not None and "temperatures_c" in msg:
+            pressures: list[float | None] = []
+            for celsius in msg["temperatures_c"]:
+                try:
+                    pressures.append(recommend(celsius, target))
+                except TypeError, ValueError:
+                    pressures.append(None)
+            result["pressure_series_bar"] = pressures
+        if value is not None and "pressure_bar" in msg:
             with suppress(TypeError, ValueError):
                 result["equilibrium_estimate_vols"] = equilibrium_carbonation_vols(
-                    cast("TemperatureType", temperature),
+                    {"value": value, "unit": "C"},
                     GaugePressure({"value": msg["pressure_bar"], "unit": "bar"}),
                 )
         return result
@@ -1755,6 +1774,7 @@ async def _async_carbonation_pressure(
             msg["fact_id"],
             msg.get("temperature_c"),
             msg.get("temperature_assignment_id"),
+            msg.get("temperature_at"),
         )
     )
     try:
@@ -1841,6 +1861,24 @@ def _regulator_intervals(batch: Batch) -> dict[str, list[dict[str, object]]]:
     }
 
 
+def _carbonation_estimates(batch: Batch) -> dict[str, float]:
+    estimates: dict[str, float] = {}
+    for session in batch.get("carbonations", ()):
+        final = session.get("final_measurements")
+        if (
+            "ended_at" not in session
+            or not final
+            or not {"pressure_bar", "temperature_c"} <= final.keys()
+        ):
+            continue
+        with suppress(TypeError, ValueError):
+            estimates[session["id"]] = equilibrium_carbonation_vols(
+                {"value": final["temperature_c"], "unit": "C"},
+                GaugePressure({"value": final["pressure_bar"], "unit": "bar"}),
+            )
+    return estimates
+
+
 @websocket_api.async_response
 async def _async_carbonation(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
@@ -1888,6 +1926,7 @@ async def _async_carbonation(
                 devices[source_id]["occupied_by"] = owner
         result: dict[str, object] = {
             "regulator_intervals": _regulator_intervals(document.payload),
+            "final_estimates_vols": _carbonation_estimates(document.payload),
             "batch": document.payload,
             "revision": document.revision,
             "devices": list(devices.values()),
@@ -2016,6 +2055,10 @@ def _command_schemas() -> dict[str, VolDictType]:
         ("type", "integer"): int,
         ("type", "boolean"): bool,
         ("type", "number"): probatio.Any(int, float),
+        ("$ref", "#/$defs/CarbonationTemperatureSeries"): schema_validator(
+            definitions["CarbonationTemperatureSeries"],
+            "Expected up to 256 temperatures",
+        ),
         ("$ref", "#/$defs/WaterCalculationRequest"): validate_calculation,
         ("$ref", "#/$defs/WaterTargetValues"): dict,
         ("$ref", "ions.json"): validate_diagnostic_targets,

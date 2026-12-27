@@ -1167,6 +1167,11 @@
       },
       "additionalProperties": false
     },
+    "CarbonationTemperatureSeries": {
+      "type": "array",
+      "maxItems": 256,
+      "items": {"type": "number"}
+    },
     "Commands": {
       "type": "object",
       "properties": {
@@ -1218,7 +1223,8 @@
                 "kind": {"type": "string"},
                 "pressure_bar": {"type": "number"},
                 "temperature_c": {"type": "number"},
-                "temperature_assignment_id": {"type": "string"}
+                "temperature_assignment_id": {"type": "string"},
+                "temperature_at": {"type": "string"}
               },
               "required": ["batch_id", "session_id", "source_id", "assignment_id", "expected_revision", "fact_id", "kind", "pressure_bar"],
               "additionalProperties": false
@@ -1235,16 +1241,19 @@
               "type": "object",
               "properties": {
                 "temperature_c": {"type": "number"},
+                "temperatures_c": {"$ref": "#/$defs/CarbonationTemperatureSeries"},
                 "target_vols": {"type": "number"},
                 "pressure_bar": {"type": "number"}
               },
-              "required": ["temperature_c"],
+              "required": [],
               "additionalProperties": false
             },
             "result": {
               "type": "object",
               "properties": {
                 "recommended_pressure_bar": {"type": "number"},
+                "recommendation_reason": {"enum": ["missing_inputs", "negative_pressure", "outside_model"]},
+                "pressure_series_bar": {"type": "array", "items": {"type": ["number", "null"]}},
                 "equilibrium_estimate_vols": {"type": "number"}
               },
               "additionalProperties": false
@@ -2890,6 +2899,7 @@
         "batch": {"$ref": "batch.json"},
         "revision": {"type": "integer"},
         "transferred_volume_l": {"type": "number"},
+        "final_estimates_vols": {"type": "object", "additionalProperties": {"type": "number"}},
         "regulator_intervals": {
           "type": "object",
           "additionalProperties": {

@@ -11,7 +11,7 @@ from ..domain.storage.sqlite import RevisionConflictError, StoredDocument
 from .catalog_projection import batch_summary
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
 
     from ..domain.storage.sqlite import DocumentStore
     from ..models.generated.batch import (
@@ -37,6 +37,7 @@ class LivePressureRequest:
     fact_id: str
     temperature_c: float | None = None
     temperature_assignment_id: str | None = None
+    temperature_at: str | None = None
 
 
 class AssignmentConflict(ValueError):
@@ -145,12 +146,14 @@ class CarbonationSessions:
         source_id: str,
         kind: PressureKind,
         pressure_bar: float,
-        at: datetime,
+        submitted_at: datetime,
         *,
         request: LivePressureRequest | None = None,
-    ) -> StoredDocument[Batch] | None:
+        clock: Callable[[], datetime],
+    ) -> datetime:
         """Commit exact history and its recovery value before HA publishes."""
         with self._store.transaction():
+            at = clock()
             current = self._current_assignment(source_id, at)
             if request is not None:
                 if current is None or (
@@ -164,8 +167,12 @@ class CarbonationSessions:
                         request.revision, self._store.read("batch", request.batch_id)
                     )
             if current is None:
-                return None
+                return at
             batch, revision, session, assignment = current
+            if _instant(assignment["started_at"]) > submitted_at:
+                raise AssignmentConflict(
+                    "The spunding assignment changed before recording"
+                )
             timestamp = at.isoformat()
             confirmed: CarbonationLivePressure = {
                 "pressure_bar": pressure_bar,
@@ -204,11 +211,22 @@ class CarbonationSessions:
                     if active_sensor is None:
                         raise AssignmentConflict("The temperature assignment changed")
                     fact["temperature_assignment_id"] = active_sensor["id"]
+                    if request.temperature_at is not None:
+                        if (
+                            not _instant(active_sensor["started_at"])
+                            <= _instant(request.temperature_at)
+                            <= at
+                        ):
+                            raise ValueError(
+                                "The temperature sample is outside its assignment"
+                            )
+                        fact["temperature_at"] = request.temperature_at
             facts = session.setdefault("facts", [])
             if any(row["id"] == fact["id"] for row in facts):
                 raise ValueError("This pressure fact already exists")
             facts.append(fact)
-            return self._replace(batch, revision)
+            self._replace(batch, revision)
+            return at
 
     def save(
         self,
@@ -332,9 +350,23 @@ class CarbonationSessions:
                 interval = spunding.get(fact["spunding_assignment_id"])
                 if interval is None or not interval.contains(timestamp):
                     raise ValueError("The pressure fact is outside its assignment")
+            if "temperature_at" in fact and (
+                "temperature_assignment_id" not in fact or "temperature_c" not in fact
+            ):
+                raise ValueError("The temperature sample needs a source and value")
             if "temperature_assignment_id" in fact:
                 interval = temperatures.get(fact["temperature_assignment_id"])
-                if interval is None or not interval.contains(timestamp):
+                sample_at = (
+                    _instant(fact["temperature_at"])
+                    if "temperature_at" in fact
+                    else timestamp
+                )
+                if (
+                    interval is None
+                    or sample_at > timestamp
+                    or not interval.contains(sample_at)
+                    or not interval.contains(timestamp)
+                ):
                     raise ValueError("The temperature fact is outside its assignment")
             _validate_fact_values(fact)
 

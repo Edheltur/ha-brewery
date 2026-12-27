@@ -10,8 +10,10 @@ from homeassistant.config_entries import ConfigSubentry
 from homeassistant.core import Context
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import device_registry as dr
+from homeassistant.util import dt as dt_util
 
 from ..documents.carbonation_sessions import (  # noqa: TID252
+    AssignmentConflict,
     CarbonationSessions,
     LivePressureRequest,
 )
@@ -34,10 +36,10 @@ PRESSURE_LIMIT = 10.0
 PRESSURE_STEP = 0.01
 
 # BREW-0220 resolves the active assignment and commits its fact before returning.
-# The writer returns without committing a fact for a free device.
+# The timestamp also orders state-only writes to free devices.
 type PressureFactWriter = Callable[
     [str, Literal["setpoint", "reading"], float, datetime, Context | None],
-    Awaitable[None],
+    Awaitable[datetime | None],
 ]
 
 
@@ -59,14 +61,24 @@ class SpundingHistory:
         pressure: float,
         at: datetime,
         _context: Context | None,
-    ) -> None:
+    ) -> datetime:
         """Persist a confirmed change after HA grants entity control."""
         request = LIVE_PRESSURE_REQUEST.get()
-        await self._storage.async_run(
-            lambda store: CarbonationSessions(store, DocumentLoader()).record_pressure(
-                source_id, kind, pressure, at, request=request
+        try:
+            return await self._storage.async_run(
+                lambda store: CarbonationSessions(
+                    store, DocumentLoader()
+                ).record_pressure(
+                    source_id, kind, pressure, at, request=request, clock=dt_util.utcnow
+                )
             )
-        )
+        except AssignmentConflict as error:
+            if request is not None:
+                raise
+            raise ServiceValidationError(
+                translation_domain="brewery",
+                translation_key="spunding_assignment_changed",
+            ) from error
 
     async def async_restore(
         self, source_id: str, kind: Literal["setpoint", "reading"], at: datetime

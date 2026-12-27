@@ -106,13 +106,15 @@ class SpundingReading(RestoreSensor):
         async with self._write_lock:
             measured_at = dt_util.utcnow()
             if self._write_fact is not None:
-                await self._write_fact(
+                committed_at = await self._write_fact(
                     self._subentry.subentry_id,
                     "reading",
                     pressure,
                     measured_at,
                     context,
                 )
+                if committed_at is not None:
+                    measured_at = committed_at
             self._pressure = pressure
             self._measured_at = measured_at.isoformat()
             # Another call may have set the entity context while its write waited.

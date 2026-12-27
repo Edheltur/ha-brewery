@@ -277,6 +277,7 @@
                 "temperature_c": {
                   "type": "number"
                 },
+                "temperature_at": {"type": "string", "format": "date-time"},
                 "temperature_assignment_id": {
                   "type": "string",
                   "minLength": 1

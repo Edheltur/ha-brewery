@@ -109,6 +109,9 @@
     "invalid_planning_field": {
       "message": "Некорректное поле плана: {path}"
     },
+    "spunding_assignment_changed": {
+      "message": "Назначение шпунта изменилось до записи значения."
+    },
     "invalid_spunding_pressure": {
       "message": "Введите от 0 до 10 бар избыточного давления с шагом 0,01."
     }
