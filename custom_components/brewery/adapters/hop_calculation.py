@@ -1,7 +1,8 @@
 """Calculate transient SMPH planning results from a detached manual draft."""
 
 # ruff: noqa: TID252
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from functools import cache
 from math import isfinite
 from time import monotonic
 from typing import TYPE_CHECKING, cast
@@ -9,7 +10,7 @@ from typing import TYPE_CHECKING, cast
 from ..documents.hop_plan import catalog_acid_ranges
 from ..documents.hop_projection import effective_hops
 from ..domain.calculations._smph_model import BudgetExhausted, WorkBudget
-from ..domain.calculations.hop_aging import acid_choices
+from ..domain.calculations.hop_aging import AcidChoices, Exposure, acid_choices
 from ..domain.calculations.hop_recommendation import (
     PackageChemistry,
     PlanningForecast,
@@ -30,6 +31,14 @@ from ..domain.calculations.smph_forecast import (
     HopUse,
 )
 from ..domain.calculations.smph_kinetics import prepare_hot_kinetics
+from ..domain.calculations.smph_range import (
+    FixedHopPortion,
+    IbuRange,
+    RangeIncomplete,
+    count_ibu_scenarios,
+    forecast_ibu_range,
+    nominal_range_rows,
+)
 from ..domain.density import gravity_sg
 from ..domain.efsm.addition_timing import (
     boil_addition_remaining,
@@ -40,11 +49,12 @@ from ..domain.efsm.brew_report import extract_phase
 from ..domain.quantities import Mass, Volume, is_mass
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Sequence
 
     from ..documents.batch_planning import HopPlanDraft
     from ..domain.calculations.hop_recommendation import Column, Forecast
-    from ..models.generated.hop_plan import HopPlanPackage
+    from ..models.generated.hop_plan import HopPlanPackage, HopPlanRange
+    from ..models.generated.recipe import Recipe
     from ..models.generated.vendor.beerjson.hop import HopAdditionType
     from ..models.generated.vendor.beerjson.recipe import RecipeType
     from ..models.generated.websocket import (
@@ -53,6 +63,7 @@ if TYPE_CHECKING:
         HopCalculationColumnStatus,
         HopCalculationForecast,
         HopCalculationMissingInput,
+        HopScenarioRange,
     )
 
 _SEARCH_EVALUATIONS = 100
@@ -116,12 +127,14 @@ def _chemistry(snapshot: HopPlanPackage | None) -> PackageChemistry:
     )
 
 
-def _forecast(value: Forecast) -> HopCalculationForecast:
+def _forecast(value: Forecast | RangeIncomplete) -> HopCalculationForecast:
     if isinstance(value, BatchForecast):
         ibu = value.ibu_42
         if isfinite(ibu):
             return {"status": "available", "ibu_42": ibu}
         value = ForecastUnavailable.OUTSIDE_MODEL
+    if value == RangeIncomplete.BUDGET:
+        return {"status": "budget"}
     return {"status": value.value}
 
 
@@ -140,7 +153,190 @@ def _column(value: Column) -> HopCalculationColumn:
     }
 
 
-def calculate_hop_draft(draft: HopPlanDraft, search: bool) -> HopCalculation:
+@dataclass(frozen=True)
+class _RangePackage:
+    aa0: float | None
+    ba: AcidChoices
+    loss: AcidChoices
+    exposures: tuple[Exposure, ...]
+
+
+def _range_package(snapshot: HopPlanPackage) -> _RangePackage:
+    alpha = snapshot["passport"]["facts"].get("declared_aa_pct")
+    pinned = snapshot.get("aging")
+    exposures: tuple[Exposure, ...]
+    if pinned is None:
+        ba, loss = acid_choices(
+            *catalog_acid_ranges(snapshot["passport"].get("catalog"))
+        )
+        exposures = ()
+    else:
+        ba = AcidChoices(
+            pinned["ba"]["base"], tuple(pinned["ba"]["alternatives"]), None
+        )
+        loss = AcidChoices(
+            pinned["loss"]["base"], tuple(pinned["loss"]["alternatives"]), None
+        )
+        exposures = tuple(
+            Exposure(item["retail_c"], item["days"]) for item in pinned["exposures"]
+        )
+    return _RangePackage(
+        alpha / 100 if alpha is not None else None, ba, loss, exposures
+    )
+
+
+def _range_result(value: IbuRange) -> HopScenarioRange:
+    total = "?" if value.total is None else str(value.total)
+    coverage = f"{value.covered}/{total}"
+    result: HopScenarioRange = {"coverage": coverage}
+    if value.minimum is not None and value.maximum is not None:
+        result["bounds"] = {
+            "lower_ibu": value.minimum,
+            "upper_ibu": value.maximum,
+            "coverage": coverage,
+        }
+    if value.incomplete is not None:
+        result["reason"] = (
+            "budget"
+            if value.incomplete is RangeIncomplete.BUDGET
+            else value.incomplete.value
+        )
+    return result
+
+
+def _calculate_ranges(
+    result: HopCalculation,
+    context: PlanningForecast,
+    rows: tuple[HopPortion, ...],
+    chemistry: tuple[PackageChemistry, ...],
+    grams: tuple[float | None, ...],
+    comparison: HopCalculation | None,
+) -> None:
+    plan = result["draft"]
+    packages = {key: _range_package(value) for key, value in plan["packages"].items()}
+    package_ids = tuple(row.get("package_id", "") for row in plan["additions"])
+    budget = WorkBudget(_SEARCH_EVALUATIONS)
+
+    original_grams = tuple(row.grams for row in rows)
+    columns = comparison or result
+    label, aged = columns.get("label"), columns.get("aged")
+    sets = [(grams, False), (original_grams, False)]
+    if label is not None:
+        sets.append((tuple(label["grams"]), True))
+    if aged is not None:
+        sets.append((tuple(aged["grams"]), False))
+
+    @cache
+    def direct(portions: tuple[HopPortion, ...]) -> Forecast:
+        budget.spend()
+        return context.forecast(portions)
+
+    def ordinary(masses: tuple[float | None, ...]) -> Forecast:
+        return direct(
+            tuple(
+                package.portion(replace(row, grams=mass))
+                for row, mass, package in zip(rows, masses, chemistry, strict=True)
+            )
+        )
+
+    result["target"] = _forecast(direct(rows))
+    result["current"] = _forecast(ordinary(grams))
+    result["original"] = _forecast(ordinary(original_grams))
+
+    @cache
+    def prepare(
+        masses: tuple[float | None, ...], as_labeled: bool
+    ) -> tuple[tuple[FixedHopPortion, ...], Forecast | None]:
+        fixed = tuple(
+            FixedHopPortion(key, row.use, row.minute, mass, package.form)
+            for key, row, mass, package in zip(
+                package_ids, rows, masses, chemistry, strict=True
+            )
+            if mass != 0
+        )
+        nominal = nominal_range_rows(fixed, packages, as_labeled=as_labeled)
+        return fixed, None if nominal is None else direct(nominal)
+
+    for masses, as_labeled in sets:
+        prepare(masses, as_labeled)
+
+    @cache
+    def evaluate(
+        masses: tuple[float | None, ...], *, as_labeled: bool = False
+    ) -> IbuRange:
+        fixed, base = prepare(masses, as_labeled)
+        return forecast_ibu_range(
+            context.profile,
+            context.kinetics,
+            fixed,
+            packages,
+            og=context.og,
+            budget=budget,
+            as_labeled=as_labeled,
+            prepaid_base=base,
+        )
+
+    current = evaluate(grams)
+    original = current if original_grams == grams else evaluate(original_grams)
+    result["scenario_ranges"] = {
+        "current": _range_result(current),
+        "original": _range_result(original),
+    }
+    if comparison is not None:
+        if "direction" in comparison:
+            result["direction"] = comparison["direction"]
+        if (label := comparison.get("label")) is not None:
+            result["label"] = label
+            result["scenario_ranges"]["label"] = _range_result(
+                evaluate(tuple(label["grams"]), as_labeled=True)
+            )
+        if (aged := comparison.get("aged")) is not None:
+            result["aged"] = aged
+            masses = tuple(aged["grams"])
+            result["scenario_ranges"]["aged"] = _range_result(
+                current if masses == grams else evaluate(masses)
+            )
+
+
+def _empty_ranges(result: HopCalculation, effective: Recipe) -> None:
+    status = result["current"]["status"]
+    if status == "available":
+        return
+    plan = result["draft"]
+    packages = {key: _range_package(value) for key, value in plan["packages"].items()}
+    keys = tuple(row.get("package_id", "") for row in plan["additions"])
+
+    def empty(amounts: Sequence[HopAdditionType]) -> HopScenarioRange:
+        total = count_ibu_scenarios(
+            (
+                key
+                for key, hop in zip(keys, amounts, strict=True)
+                if hop["amount"]["value"] > 0
+            ),
+            packages,
+        )
+        return {
+            "coverage": f"0/{total if total is not None else '?'}",
+            "reason": status,
+        }
+
+    result["scenario_ranges"] = {
+        "current": empty(
+            tuple(hop.addition for hop in effective_hops(effective, plan))
+        ),
+        "original": empty(
+            effective["beerjson"]["ingredients"].get("hop_additions", [])
+        ),
+    }
+
+
+def calculate_hop_draft(
+    draft: HopPlanDraft,
+    search: bool,
+    *,
+    range_requested: bool = False,
+    comparison: HopCalculation | None = None,
+) -> HopCalculation:
     """Return read-only results. The manual draft remains independently saveable."""
     original = draft.original_recipe
     if original is None or draft.recipe_revision is None:
@@ -188,6 +384,8 @@ def calculate_hop_draft(draft: HopPlanDraft, search: bool) -> HopCalculation:
             ("extract_contribution", extract_contribution),
         )
         result["missing_inputs"] = [reason for reason, absent in missing if absent]
+        if range_requested:
+            _empty_ranges(result, effective)
         return result
     minutes = duration_seconds(boil["boil_time"]) / 60
     volume = planned_post_boil_l(
@@ -203,6 +401,8 @@ def calculate_hop_draft(draft: HopPlanDraft, search: bool) -> HopCalculation:
         result["target"] = result["current"] = result["original"] = {
             "status": "unsupported_addition"
         }
+        if range_requested:
+            _empty_ranges(result, effective)
         return result
     additions = plan["additions"]
     grams = tuple(
@@ -227,17 +427,24 @@ def calculate_hop_draft(draft: HopPlanDraft, search: bool) -> HopCalculation:
         kinetics = prepare_hot_kinetics(profile, budget=budget)
     except BudgetExhausted:
         result["target"] = result["current"] = result["original"] = {"status": "budget"}
+        if range_requested:
+            _empty_ranges(result, effective)
         return result
     except ValueError, ProfileUnavailable, OverflowError:
         result["target"] = result["current"] = result["original"] = {
             "status": "outside_model"
         }
+        if range_requested:
+            _empty_ranges(result, effective)
         return result
     result["post_boil_l"] = volume
     result["evaporation_l"] = evaporation
     context = PlanningForecast(
         profile, kinetics, og, refine_cells_per_minute=(128, 512)
     )
+    if range_requested:
+        _calculate_ranges(result, context, rows, packages, grams, comparison)
+        return result
     result["current"] = _forecast(context.manual(rows, packages, grams).forecast)
     if search:
         recommendation = recommend_hop_doses(
@@ -287,7 +494,9 @@ class HopConfirmation:
         """Check the ticket lifetime and live session context."""
         return monotonic() < self.expires and self.session_current()
 
-    def check(self, draft: HopPlanDraft) -> tuple[float, str, float | None]:
+    def check(
+        self, draft: HopPlanDraft
+    ) -> tuple[float, str, float | None, HopPlanRange | None]:
         """Verify the exact validated inputs before committing the forecast."""
         forecast = self.result["current"]
         if (
@@ -296,8 +505,12 @@ class HopConfirmation:
             or forecast["status"] != "available"
         ):
             raise HopConfirmationStaleError
+        scenario_ranges = self.result.get("scenario_ranges")
         return (
             forecast["ibu_42"],
             self.result["model"],
             self.result["target"].get("ibu_42"),
+            scenario_ranges["current"].get("bounds")
+            if scenario_ranges is not None
+            else None,
         )

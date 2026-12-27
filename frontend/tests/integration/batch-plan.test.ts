@@ -92,8 +92,10 @@ it.each([
     },
   });
   const delayedRead = scenario === "exact forecast after lost ACK";
+  const bounds = { lower_ibu: 22.8, upper_ibu: 22.8, coverage: "1/27" };
   let releaseRead: (() => void) | undefined;
   let releaseSearch: (() => void) | undefined;
+  let releaseRange: (() => void) | undefined;
   const firstPin = scenario.includes("first pin");
   const withPreview = scenario === "previewed first pin on the HA day after lost ACK";
   const planned_at = firstPin ? "2026-07-12T21:30:00Z" : "2026-12-10T12:15:00Z";
@@ -157,7 +159,8 @@ it.each([
         case "brewery/hop_packages/list":
           return [{ package: passport, revision: 1 }];
         case "brewery/batches/preview_hop_calculation":
-        case "brewery/batches/search_hop_calculation": {
+        case "brewery/batches/search_hop_calculation":
+        case "brewery/batches/range_hop_calculation": {
           if (!exact && !manualFallback) return;
           const result = {
             batch_id: batch.id,
@@ -187,6 +190,17 @@ it.each([
               ],
             };
           if (request.type === "brewery/batches/preview_hop_calculation") return result;
+          if (request.type === "brewery/batches/range_hop_calculation") {
+            await new Promise<void>((resolve) => (releaseRange = resolve));
+            return {
+              ...result,
+              confirmation_id: `range:${request.additions?.[0]?.grams}`,
+              scenario_ranges: {
+                current: { bounds, coverage: bounds.coverage, reason: "budget" },
+                original: { coverage: "0/27", reason: "budget" },
+              },
+            };
+          }
           await new Promise<void>((resolve) => (releaseSearch = resolve));
           const label = {
             status: cap ? "unreachable" : "confirmed",
@@ -257,9 +271,13 @@ it.each([
           const confirmed = {
             additions: request.additions!,
             packages: saved?.packages ?? {},
-            ...(exact && { basis, forecast, target_ibu: 26.4 }),
+            ...(exact && {
+              basis,
+              forecast: delayedRead ? { ...forecast, range: bounds } : forecast,
+              target_ibu: 26.4,
+            }),
           };
-          if (exact) expect(request.confirmation_id).toBe("31.5");
+          if (exact) expect(request.confirmation_id).toBe(delayedRead ? "range:31.5" : "31.5");
           if (manualFallback) expect(request.confirmation_id).toBeUndefined();
           if (lostAck) {
             saved =
@@ -387,6 +405,15 @@ it.each([
     ])
       expect(hops()?.textContent).toContain(reason);
   }
+  const rangeCalls = () => callWS.mock.calls.filter(([r]) => r.type.includes("range_hop"));
+  if (delayedRead) {
+    await vi.waitFor(() => expect(button("Calculate IBU range")).toHaveProperty("disabled", false));
+    expect(rangeCalls()).toHaveLength(0);
+    button("Calculate IBU range")!.click();
+    await vi.waitFor(() => expect(releaseRange).toBeDefined());
+    expect(button("Calculate IBU range")).toHaveProperty("disabled", true);
+    expect(hops()?.textContent).toContain("Calculating scenario range");
+  }
   grams()!.value = "31,5";
   grams()!.dispatchEvent(new Event("input", { bubbles: true }));
   await nextTick();
@@ -400,10 +427,23 @@ it.each([
     button("Refresh aging estimate")!.click();
     await vi.waitFor(() => expect(hops()?.textContent).toContain("Aging estimated on 2026-07-13"));
   }
+  if (delayedRead) {
+    releaseRange!();
+    await vi.waitFor(() => expect(button("Calculate IBU range")).toHaveProperty("disabled", false));
+    expect(hops()?.textContent).not.toContain("Raw material scenarios");
+    expect(rangeCalls()).toHaveLength(1);
+  }
   if (exact) {
     await vi.waitFor(() => expect(hops()?.textContent).toContain("22.8 IBU"));
     expect(callWS.mock.calls.filter(([r]) => r.type.includes("search_hop"))).toHaveLength(1);
     expect(callWS.mock.calls.filter(([r]) => r.type.includes("save_hop"))).toHaveLength(0);
+  }
+  if (delayedRead) {
+    releaseRange = undefined;
+    button("Calculate IBU range")!.click();
+    await vi.waitFor(() => expect(releaseRange).toBeDefined());
+    releaseRange!();
+    await vi.waitFor(() => expect(hops()?.textContent).toContain("22.8 IBU · 1/27"));
   }
   button("Save")!.click();
   if (liveSelection || lostAck || firstPin) {

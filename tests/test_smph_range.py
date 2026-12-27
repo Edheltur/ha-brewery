@@ -6,6 +6,7 @@ from itertools import product
 from math import exp, log
 from unittest import TestCase
 
+from custom_components.brewery.domain.calculations._smph_model import WorkBudget
 from custom_components.brewery.domain.calculations.hop_aging import (
     AcidChoices,
     AgingEstimate,
@@ -540,3 +541,29 @@ class SmphRangeTest(TestCase):
             self.assertEqual(result.incomplete, ForecastUnavailable.MISSING_INPUT)
             self.assertIsNone(result.minimum)
             self.assertIsNone(result.maximum)
+
+    def test_shared_budget_counts_base_alternatives_and_diagnostic(self) -> None:
+        budget = WorkBudget(2)
+        rows = (_hop("a", 0, 10),)
+        first = forecast_ibu_range(
+            self.profile, self.kinetics, rows, self.packages, og=0, budget=budget
+        )
+        self.assertEqual(first.incomplete, ForecastUnavailable.OUTSIDE_MODEL)
+        self.assertEqual(budget.remaining, 0)
+        second = forecast_ibu_range(
+            self.profile, self.kinetics, rows, self.packages, og=1.05, budget=budget
+        )
+        self.assertEqual((second.covered, second.total), (0, 27))
+        self.assertEqual(second.incomplete, RangeIncomplete.BUDGET)
+        for og, covered in ((0, 0), (1.05, 1)):
+            with self.subTest(og=og):
+                result = forecast_ibu_range(
+                    self.profile,
+                    self.kinetics,
+                    rows,
+                    self.packages,
+                    og=og,
+                    budget=WorkBudget(1),
+                )
+                self.assertEqual((result.covered, result.total), (covered, 27))
+                self.assertEqual(result.incomplete, RangeIncomplete.BUDGET)

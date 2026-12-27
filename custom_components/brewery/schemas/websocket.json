@@ -122,6 +122,31 @@
       ],
       "additionalProperties": false
     },
+    "HopScenarioRange": {
+      "title": "HopScenarioRange",
+      "type": "object",
+      "properties": {
+        "bounds": {"$ref": "hop-plan.json#/$defs/HopPlanRange"},
+        "coverage": {"type": "string"},
+        "reason": {
+          "enum": ["budget", "missing_input", "unsupported_addition", "outside_model", "ambiguous_gravity"]
+        }
+      },
+      "required": ["coverage"],
+      "additionalProperties": false
+    },
+    "HopScenarioRanges": {
+      "title": "HopScenarioRanges",
+      "type": "object",
+      "properties": {
+        "current": {"$ref": "#/$defs/HopScenarioRange"},
+        "original": {"$ref": "#/$defs/HopScenarioRange"},
+        "label": {"$ref": "#/$defs/HopScenarioRange"},
+        "aged": {"$ref": "#/$defs/HopScenarioRange"}
+      },
+      "required": ["current", "original"],
+      "additionalProperties": false
+    },
     "HopCalculation": {
       "title": "HopCalculation",
       "type": "object",
@@ -140,6 +165,8 @@
           "const": "smph-1"
         },
         "confirmation_id": {"type": "string"},
+        "comparison_id": {"type": "string"},
+        "scenario_ranges": {"$ref": "#/$defs/HopScenarioRanges"},
         "missing_inputs": {
           "type": "array",
           "items": {"$ref": "#/$defs/HopCalculationMissingInput"},
@@ -1934,6 +1961,52 @@
           ],
           "additionalProperties": false
         },
+        "brewery/batches/range_hop_calculation": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "object",
+              "properties": {
+                "comparison_id": {"type": "string"},
+                "batch_id": {
+                  "type": "string"
+                },
+                "expected_revision": {
+                  "type": "integer"
+                },
+                "expected_recipe_revision": {
+                  "type": "integer"
+                },
+                "package_revisions": {
+                  "$ref": "#/$defs/HopPlanPackageRevisions"
+                },
+                "additions": {
+                  "$ref": "#/$defs/ManualHopAdditions"
+                },
+                "refresh_aging": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "batch_id",
+                "expected_revision",
+                "expected_recipe_revision",
+                "package_revisions",
+                "additions",
+                "refresh_aging"
+              ],
+              "additionalProperties": false
+            },
+            "result": {
+              "$ref": "#/$defs/HopCalculation"
+            }
+          },
+          "required": [
+            "request",
+            "result"
+          ],
+          "additionalProperties": false
+        },
         "brewery/batches/preview_hop_aging": {
           "type": "object",
           "properties": {
@@ -2309,6 +2382,7 @@
         "brewery/batches/reschedule",
         "brewery/batches/preview_hop_calculation",
         "brewery/batches/search_hop_calculation",
+        "brewery/batches/range_hop_calculation",
         "brewery/batches/preview_hop_aging",
         "brewery/batches/save_hop_plan",
         "brewery/batches/set_water_volumes",
@@ -2827,6 +2901,7 @@
         "unknown_hop_aa_indices": {"type": "array", "items": {"type": "integer", "minimum": 0}},
         "hop_editor_rows": {"type": "array", "items": {"$ref": "#/$defs/HopEditorRow"}},
         "hop_plan_outdated": {"type": "boolean"},
+        "effective_hop_range": {"$ref": "hop-plan.json#/$defs/HopPlanRange"},
         "effective_hop_ibu": {"type": "number", "minimum": 0},
         "grain_snapshot": {"$ref": "#/$defs/GrainPreview"},
         "author_mash_ph": {"$ref": "#/$defs/AuthorMashPh"},

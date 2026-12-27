@@ -35,6 +35,26 @@ async function behavior(browser, { url, manifest }, inputs, names = []) {
         "kettle-volumes",
       ]) {
     console.log(manifest.sha, name);
+    if (name === "hop-range") {
+      for (const width of [320, 360, 768]) {
+        for (const language of ["en", "ru"]) {
+          await withPage(
+            { viewport: { width: width + 24, height: 900 } },
+            async (page) => {
+              const state = await scenarios[name].open(page, url, language, language === "ru");
+              assert.equal(
+                await state.card.evaluate((node) => node.getBoundingClientRect().width),
+                width,
+              );
+              await state.save();
+              console.log(name, width, language, "passed");
+            },
+            language,
+          );
+        }
+      }
+      continue;
+    }
     if (name === "kettle-residual") {
       for (const [width, language] of [
         [320, "en"],

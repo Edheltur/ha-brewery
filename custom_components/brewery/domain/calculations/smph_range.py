@@ -4,8 +4,9 @@ from dataclasses import dataclass, replace
 from enum import StrEnum
 from itertools import product
 from math import fsum, inf, nextafter, prod
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
+from ._smph_model import BudgetExhausted, WorkBudget
 from .hop_aging import retention
 from .hot_wort_profile import apply_volume_changes
 from .smph_forecast import (
@@ -17,9 +18,9 @@ from .smph_forecast import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping, Sequence
+    from collections.abc import Callable, Iterable, Mapping, Sequence
 
-    from .hop_aging import AgingEstimate
+    from .hop_aging import AcidChoices, Exposure
     from .hot_wort_profile import HotProfile
     from .smph_forecast import Flocculation, HopForm, HopUse, PortionContribution
     from .smph_kinetics import HotKinetics
@@ -46,7 +47,7 @@ class FixedHopPortion:
 class IbuRange:
     """Bounds at 42 days over the covered discrete scenarios and the separate base."""
 
-    base: BatchForecast | ForecastUnavailable
+    base: BatchForecast | ForecastUnavailable | RangeIncomplete
     minimum: float | None
     maximum: float | None
     covered: int
@@ -54,14 +55,34 @@ class IbuRange:
     incomplete: RangeIncomplete | ForecastUnavailable | None
 
 
+class ScenarioPackage(Protocol):
+    """The chemistry and exposure axes required by the range forecast."""
+
+    @property
+    def aa0(self) -> float | None:
+        """Declared alpha-acid fraction."""
+
+    @property
+    def ba(self) -> AcidChoices:
+        """Beta-acid scenario axis."""
+
+    @property
+    def loss(self) -> AcidChoices:
+        """Reference-loss scenario axis."""
+
+    @property
+    def exposures(self) -> tuple[Exposure, ...]:
+        """Applicable storage exposure scenarios."""
+
+
 @dataclass(frozen=True, slots=True)
 class _Package:
-    estimate: AgingEstimate
+    estimate: ScenarioPackage
     beta: tuple[float, ...]
     aging: tuple[tuple[float, float], ...]
 
     @classmethod
-    def from_estimate(cls, estimate: AgingEstimate, *, as_labeled: bool) -> _Package:
+    def from_estimate(cls, estimate: ScenarioPackage, *, as_labeled: bool) -> _Package:
         beta = tuple(dict.fromkeys((estimate.ba.base, *estimate.ba.alternatives)))
         losses = tuple(dict.fromkeys((estimate.loss.base, *estimate.loss.alternatives)))
         exposures: dict[int | None, float] = {}
@@ -327,11 +348,96 @@ def _find_joint(
     return _coupled_packages(kinetics, base_rows, ids, choices, volume_at)
 
 
+def _evaluate_base(
+    direct: Callable[[Sequence[HopPortion]], BatchForecast | ForecastUnavailable],
+    base_rows: Sequence[HopPortion],
+    total: int,
+    prepaid_base: BatchForecast | ForecastUnavailable | None,
+) -> BatchForecast | ForecastUnavailable | IbuRange:
+    try:
+        base = direct(base_rows) if prepaid_base is None else prepaid_base
+    except BudgetExhausted:
+        reason = RangeIncomplete.BUDGET
+        return IbuRange(reason, None, None, 0, total, reason)
+    if isinstance(base, ForecastUnavailable) and (
+        base
+        in (ForecastUnavailable.MISSING_INPUT, ForecastUnavailable.UNSUPPORTED_ADDITION)
+        or total == 1
+    ):
+        return IbuRange(base, None, None, 0, total, base)
+    if base == ForecastUnavailable.OUTSIDE_MODEL:
+        try:
+            diagnostic = direct(())
+        except BudgetExhausted:
+            return IbuRange(base, None, None, 0, total, RangeIncomplete.BUDGET)
+        if diagnostic == base:
+            # The same failure with no hop inputs applies to the whole product.
+            return IbuRange(base, None, None, 0, total, base)
+    if total == 1 and isinstance(base, BatchForecast):
+        return IbuRange(base, base.ibu_42, base.ibu_42, 1, total, None)
+
+    return base
+
+
+def _scenario_choices(
+    ids: Iterable[str], packages: Mapping[str, ScenarioPackage], as_labeled: bool
+) -> dict[str, _Package] | None:
+    choices = {}
+    for key in dict.fromkeys(ids):
+        package = packages.get(key)
+        if package is None or (not as_labeled and not package.exposures):
+            return None
+        choices[key] = _Package.from_estimate(package, as_labeled=as_labeled)
+    return choices
+
+
+def _scenario_total(choices: Mapping[str, _Package]) -> int:
+    return prod(len(package.aging) * len(package.beta) for package in choices.values())
+
+
+def count_ibu_scenarios(
+    ids: Iterable[str],
+    packages: Mapping[str, ScenarioPackage],
+    *,
+    as_labeled: bool = False,
+) -> int | None:
+    """Count combinations without a hot profile or any direct evaluations."""
+    choices = _scenario_choices(ids, packages, as_labeled)
+    return None if choices is None else _scenario_total(choices)
+
+
+def _nominal_rows(
+    portions: Sequence[FixedHopPortion], choices: Mapping[str, _Package]
+) -> tuple[HopPortion, ...]:
+    return tuple(
+        _portion(
+            row,
+            choices[row.package_id],
+            choices[row.package_id].aging[0],
+            choices[row.package_id].beta[0],
+        )
+        for row in portions
+    )
+
+
+def nominal_range_rows(
+    portions: Sequence[FixedHopPortion],
+    packages: Mapping[str, ScenarioPackage],
+    *,
+    as_labeled: bool = False,
+) -> tuple[HopPortion, ...] | None:
+    """Return the exact base inputs used by the discrete forecast."""
+    choices = _scenario_choices(
+        (row.package_id for row in portions), packages, as_labeled
+    )
+    return None if choices is None else _nominal_rows(portions, choices)
+
+
 def forecast_ibu_range(
     profile: HotProfile | None,
     kinetics: HotKinetics | None,
     portions: Sequence[FixedHopPortion],
-    packages: Mapping[str, AgingEstimate],
+    packages: Mapping[str, ScenarioPackage],
     *,
     og: float | None,
     post_boil_ph: float | None = None,
@@ -340,28 +446,32 @@ def forecast_ibu_range(
     volume_changes_l: Sequence[float] = (),
     max_evaluations: int = 1024,
     as_labeled: bool = False,
+    budget: WorkBudget | None = None,
+    prepaid_base: BatchForecast | ForecastUnavailable | None = None,
 ) -> IbuRange:
     """Forecast the base plus a bounded number of alternative block forecasts.
 
     Package IDs refer to physical packages. The budget counts direct forecasts
-    of alternatives. Missing aging inputs leave the product size unknown.
+    of alternatives. A shared budget additionally counts every direct forecast,
+    including the base and diagnostic calls. Missing aging inputs leave the
+    product size unknown.
+    A prepaid base must use the identical nominal inputs and shared budget.
     As-labeled comparison fixes F to one while still varying reference loss.
     """
     if max_evaluations < 0:
         raise ValueError("The alternative forecast budget cannot be negative")
-    ids = tuple(dict.fromkeys(row.package_id for row in portions))
-    if any(
-        key not in packages or (not as_labeled and not packages[key].exposures)
-        for key in ids
-    ):
+    choices = _scenario_choices(
+        (row.package_id for row in portions), packages, as_labeled
+    )
+    if choices is None:
         reason = ForecastUnavailable.MISSING_INPUT
         return IbuRange(reason, None, None, 0, None, reason)
-    choices = {
-        key: _Package.from_estimate(packages[key], as_labeled=as_labeled) for key in ids
-    }
-    total = prod(len(package.aging) * len(package.beta) for package in choices.values())
+    ids = tuple(choices)
+    total = _scenario_total(choices)
 
     def direct(rows: Sequence[HopPortion]) -> BatchForecast | ForecastUnavailable:
+        if budget is not None:
+            budget.spend()
         try:
             return forecast_batch(
                 profile,
@@ -382,27 +492,10 @@ def forecast_ibu_range(
                 raise
             return ForecastUnavailable.OUTSIDE_MODEL
 
-    base_rows = tuple(
-        _portion(
-            row,
-            choices[row.package_id],
-            choices[row.package_id].aging[0],
-            choices[row.package_id].beta[0],
-        )
-        for row in portions
-    )
-    base = direct(base_rows)
-    if isinstance(base, ForecastUnavailable) and (
-        base
-        in (ForecastUnavailable.MISSING_INPUT, ForecastUnavailable.UNSUPPORTED_ADDITION)
-        or total == 1
-    ):
-        return IbuRange(base, None, None, 0, total, base)
-    if base == ForecastUnavailable.OUTSIDE_MODEL and direct(()) == base:
-        # The same failure with no hop inputs applies to the whole product.
-        return IbuRange(base, None, None, 0, total, base)
-    if total == 1 and isinstance(base, BatchForecast):
-        return IbuRange(base, base.ibu_42, base.ibu_42, 1, total, None)
+    base_rows = _nominal_rows(portions, choices)
+    base = _evaluate_base(direct, base_rows, total, prepaid_base)
+    if isinstance(base, IbuRange):
+        return base
 
     def evaluate(
         rows: Sequence[HopPortion],
@@ -413,7 +506,10 @@ def forecast_ibu_range(
         if max_evaluations == 0:
             return None
         max_evaluations -= 1
-        return direct(rows)
+        try:
+            return direct(rows)
+        except BudgetExhausted:
+            return None
 
     if (
         profile is None

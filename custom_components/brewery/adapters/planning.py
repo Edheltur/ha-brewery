@@ -499,6 +499,8 @@ def _project_hops(
         return
     if forecast := plan.get("forecast"):
         result["effective_hop_ibu"] = forecast["baseline_ibu"]
+        if scenario_range := forecast.get("range"):
+            result["effective_hop_range"] = scenario_range
     hops = effective_hops(scaled, plan)
     result["effective_recipe"] = project_recipe(scaled, hops)
     result["unknown_hop_aa_indices"] = [hop.index for hop in hops if not hop.aa_known]

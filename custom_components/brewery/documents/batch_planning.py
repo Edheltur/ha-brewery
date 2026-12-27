@@ -69,7 +69,7 @@ if TYPE_CHECKING:
     )
     from ..models.generated.brew import PlannedBrew, StartedBrew
     from ..models.generated.hop_package import HopPackage
-    from ..models.generated.hop_plan import HopPlan, HopPlanAddition
+    from ..models.generated.hop_plan import HopPlan, HopPlanAddition, HopPlanRange
     from ..models.generated.recipe import Recipe
     from ..models.generated.salts import SaltCatalog
     from .schema_loader import DocumentLoader
@@ -621,7 +621,9 @@ class BatchPlanning:
         self,
         draft: HopPlanDraft,
         *,
-        confirm: Callable[[HopPlanDraft], tuple[float, str, float | None]]
+        confirm: Callable[
+            [HopPlanDraft], tuple[float, str, float | None, HopPlanRange | None]
+        ]
         | None = None,
     ) -> StoredDocument[Batch]:
         """Store an internal draft using CAS and the reviewed recipe basis."""
@@ -638,13 +640,15 @@ class BatchPlanning:
                 )
             plan = draft.plan.copy()
             if confirm is not None:
-                ibu, model, target = confirm(draft)
+                ibu, model, target, scenario_range = confirm(draft)
                 plan.pop("unavailable_reason", None)
                 plan["forecast"] = {
                     "baseline_ibu": ibu,
                     "model_version": model,
                     "input_basis": _fingerprint(draft.plan),
                 }
+                if scenario_range is not None:
+                    plan["forecast"]["range"] = scenario_range
                 if target is not None:
                     plan["target_ibu"] = target
             batch["hop_plan"] = plan
