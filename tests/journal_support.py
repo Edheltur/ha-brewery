@@ -137,23 +137,24 @@ class JournalTestCase(TestCase):
             if command.get("type") == "measurement"
         )
         for name in ("lautering", "boil", "cooling"):
-            process["stages"].append(
-                {
-                    **stages[name],
-                    "commands": [
-                        command
-                        for command in stages[name]["commands"]
-                        if "to" in command
-                        or command.get("type")
-                        in {
-                            "boil_conditions",
-                            "measurement",
-                            "portioned_addition",
-                            "top_up_water",
-                        }
-                    ],
-                }
-            )
+            stage = {
+                "name": name,
+                "commands": [
+                    command
+                    for command in stages[name]["commands"]
+                    if "to" in command
+                    or command.get("type")
+                    in {
+                        "boil_conditions",
+                        "measurement",
+                        "portioned_addition",
+                        "top_up_water",
+                    }
+                ],
+            }
+            if name == "cooling":
+                stage["default_start_temperature"] = {"value": 100, "unit": "C"}
+            process["stages"].append(stage)
         process["stages"].append(stages["transfer"])
         process["stages"].append({"name": "pre_boil"})
         catalog_profiles = self.loader.instruments(
