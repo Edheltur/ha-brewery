@@ -904,12 +904,23 @@ class MeasurementWebSocketTest(WebSocketTestCase):
         final = result["extract"]["fermenters_estimate"]
         self.assertAlmostEqual(result["volumes"]["final_output_l"], 40.41)
         self.assertIsNone(final["density"])
-        self.assertGreater(final["mass_kg"], 0)
+        # Independent ASBC polynomial evaluation for 20.41 L at 1.101
+        # and 20 L at 1.090, using water density 0.99823 kg/L at 20 °C.
+        self.assertAlmostEqual(final["mass_kg"], 10.074267317180627, delta=1e-9)
         self.assertIsNone(final["potential_kg"])
         self.assertIsNone(final["efficiency_pct"])
         self.assertIn(
             {
                 "conclusion": "extract_potential",
+                "point": "fermenters",
+                "reason": "missing_characteristics",
+                "subject": "extract_potential",
+            },
+            result["conclusion_issues"],
+        )
+        self.assertIn(
+            {
+                "conclusion": "efficiency",
                 "point": "fermenters",
                 "reason": "missing_characteristics",
                 "subject": "extract_potential",
@@ -1659,10 +1670,22 @@ class MeasurementWebSocketTest(WebSocketTestCase):
             **{**hydro, "hydrometer": 1.06, "hydrometer_temperature": 20},
         )
         self.assertEqual((await kettle_density())["sg"], 1.06)
-        boil_end = (await command("report"))["result"]["extract"]["boil_end"]
-        self.assertGreater(boil_end["mass_kg"], 0)
+        report = (await command("report"))["result"]
+        boil_end = report["extract"]["boil_end"]
+        # Normalize 22 L by rho(100 °C) / rho(20 °C), then use SG 1.060
+        # and the ASBC polynomial. The two rho(20 °C) factors cancel.
+        self.assertAlmostEqual(boil_end["mass_kg"], 3.294614004408378, delta=1e-9)
         self.assertIsNone(boil_end["potential_kg"])
         self.assertIsNone(boil_end["efficiency_pct"])
+        self.assertIn(
+            {
+                "conclusion": "efficiency",
+                "point": "boil_end",
+                "reason": "missing_characteristics",
+                "subject": "extract_potential",
+            },
+            report["conclusion_issues"],
+        )
         exported = await self._batch_command("export", batch_id=batch_id)
         self.assertTrue(exported["success"], exported)
         [recipe] = json.loads(exported["result"]["document"])["beerjson"]["recipes"]
