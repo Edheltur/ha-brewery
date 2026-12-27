@@ -1085,7 +1085,7 @@ async def _async_planning(
         )
         return
     if msg["type"] == "brewery/batches/start":
-        _notify_active_brews(hass)
+        async_notify_active_brews(hass)
     connection.send_result(msg["id"], result)
 
 
@@ -1120,7 +1120,8 @@ async def _async_preparation(
 
 
 @callback
-def _notify_active_brews(hass: HomeAssistant) -> None:
+def async_notify_active_brews(hass: HomeAssistant) -> None:
+    """Refresh active brew subscriptions after a change to the list or runtime."""
     reads = hass.data.get(_ACTIVE_BREWS_READS)
     if reads is not None:
         reads.clear()
@@ -1154,8 +1155,7 @@ def _async_subscribe_active(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
 ) -> None:
     msg_id = msg["id"]
-    storage = hass.data.get(STORAGE)
-    if storage is None:
+    if hass.data.get(STORAGE) is None:
         _send_error(
             connection, msg_id, "brew_unavailable", "Brew storage is unavailable"
         )
@@ -1170,7 +1170,12 @@ def _async_subscribe_active(
         try:
             while dirty and not closed:
                 dirty = False
-                event = await _read_active_brews(hass, storage)
+                storage = hass.data.get(STORAGE)
+                event: ActiveBrewEvent = {"brews": None}
+                if storage is not None:
+                    event = await _read_active_brews(hass, storage)
+                if storage is not hass.data.get(STORAGE):
+                    dirty = True
                 if not dirty and not closed:
                     connection.send_event(msg_id, event)
         finally:
@@ -1183,7 +1188,7 @@ def _async_subscribe_active(
             return
         dirty = True
         if task is None:
-            task = hass.async_create_task(refresh())
+            task = hass.async_create_task(refresh(), eager_start=False)
 
     remove_listener = async_dispatcher_connect(hass, _ACTIVE_BREWS_SIGNAL, invalidate)
 
@@ -1212,7 +1217,7 @@ def _notify_brew_commit(
         "completed",
         "cancelled",
     }:
-        _notify_active_brews(hass)
+        async_notify_active_brews(hass)
 
 
 def _brew_input_placeholders(

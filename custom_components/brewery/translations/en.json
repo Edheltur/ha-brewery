@@ -108,6 +108,84 @@
     },
     "invalid_planning_field": {
       "message": "Invalid planning field at {path}"
+    },
+    "invalid_spunding_pressure": {
+      "message": "Enter 0 to 10 bar gauge in increments of 0.01."
+    }
+  },
+  "config_subentries": {
+    "spunding": {
+      "entry_type": "Spunding valve",
+      "initiate_flow": {
+        "user": "Add spunding valve"
+      },
+      "step": {
+        "user": {
+          "title": "Add spunding valve",
+          "description": "The declared maximum is used for a warning. The pressure limit of the system must be established separately.",
+          "data": {
+            "name": "Name",
+            "max_pressure": "Declared maximum (bar gauge)",
+            "initial_setpoint": "Initial setpoint (bar gauge)",
+            "initial_reading": "Initial gauge reading (bar gauge)"
+          }
+        },
+        "reconfigure": {
+          "title": "Configure spunding valve",
+          "description": "The declared maximum is used for a warning. The pressure limit of the system must be established separately.",
+          "data": {
+            "name": "Name",
+            "max_pressure": "Declared maximum (bar gauge)"
+          }
+        }
+      },
+      "error": {
+        "name_required": "Enter a name.",
+        "invalid_pressure": "Enter 0 to 10 bar gauge in increments of 0.01."
+      }
+    }
+  },
+  "entity": {
+    "number": {
+      "spunding_setpoint": {
+        "name": "Spunding setpoint",
+        "state_attributes": {
+          "declared_maximum_bar": {
+            "name": "Declared maximum (bar gauge)"
+          },
+          "above_declared_maximum": {
+            "name": "Above declared maximum"
+          }
+        }
+      }
+    },
+    "sensor": {
+      "spunding_reading": {
+        "name": "Manual gauge reading",
+        "state_attributes": {
+          "declared_maximum_bar": {
+            "name": "Declared maximum (bar gauge)"
+          },
+          "above_declared_maximum": {
+            "name": "Above declared maximum"
+          },
+          "measured_at": {
+            "name": "Measured at"
+          }
+        }
+      }
+    }
+  },
+  "services": {
+    "record_spunding_pressure": {
+      "name": "Record spunding gauge reading",
+      "description": "Records a gauge reading with the current server time.",
+      "fields": {
+        "pressure": {
+          "name": "Pressure",
+          "description": "Gauge pressure in bar."
+        }
+      }
     }
   }
 }

@@ -1,0 +1,15 @@
+record_spunding_pressure:
+  target:
+    entity:
+      - integration: brewery
+        domain: sensor
+  fields:
+    pressure:
+      required: true
+      selector:
+        number:
+          min: 0
+          max: 10
+          step: 0.01
+          mode: box
+          unit_of_measurement: bar

@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 from threading import Event
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
-from unittest.mock import patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from custom_components.brewery import async_setup_entry, async_unload_entry
 from custom_components.brewery.backup import async_post_backup, async_pre_backup
@@ -35,13 +35,18 @@ class StorageLifecycleTest(IsolatedAsyncioTestCase):
         loop = asyncio.get_running_loop()
         self.hass = SimpleNamespace(
             data={},
+            verify_event_loop_thread=Mock(),
             loop=loop,
             config=SimpleNamespace(path=self.root.joinpath),
+            config_entries=SimpleNamespace(
+                async_forward_entry_setups=AsyncMock(),
+                async_unload_platforms=AsyncMock(return_value=True),
+            ),
             async_add_executor_job=lambda job, *args: loop.run_in_executor(
                 None, job, *args
             ),
         )
-        self.entry = SimpleNamespace()
+        self.entry = SimpleNamespace(async_on_unload=Mock(), add_update_listener=Mock())
 
     async def test_saved_document_survives_reload(self) -> None:
         self.assertTrue(await async_setup_entry(self.hass, self.entry))

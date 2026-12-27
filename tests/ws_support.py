@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from typing import Any
 from unittest import IsolatedAsyncioTestCase
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from homeassistant.auth.models import User
 from homeassistant.components.websocket_api import (
@@ -78,7 +78,12 @@ class WebSocketTestCase(IsolatedAsyncioTestCase):
         self.hass = HomeAssistant(self.directory)
         self.addAsyncCleanup(self.hass.async_stop, force=True)
         self.hass.http = SimpleNamespace(async_register_static_paths=AsyncMock())
-        self.entry = SimpleNamespace()
+        # Entity platform lifecycle is covered by the native HA spunding tests.
+        self.hass.config_entries = SimpleNamespace(
+            async_forward_entry_setups=AsyncMock(),
+            async_unload_platforms=AsyncMock(return_value=True),
+        )
+        self.entry = SimpleNamespace(async_on_unload=Mock(), add_update_listener=Mock())
         self.assertTrue(await brewery.async_setup(self.hass, {}))
         self.hass.http.async_register_static_paths.assert_awaited_once()
         self.assertTrue(await brewery.async_setup_entry(self.hass, self.entry))
