@@ -1,7 +1,10 @@
-"""Verify the bundled extract profiles against the production weighing model."""
+"""Verify the bundled extract profiles against the catalog rules and weighing model."""
 
 import unittest
+from copy import deepcopy
 from decimal import ROUND_HALF_UP, Decimal
+
+from custom_components.brewery.models.generated.ions import Ions
 
 from custom_components.brewery.documents.schema_loader import DocumentLoader
 from custom_components.brewery.domain.calculations.mineralization import (
@@ -12,8 +15,13 @@ from custom_components.brewery.domain.calculations.salt_optimization import (
     suggest_mineralization,
 )
 from custom_components.brewery.domain.quantities import Volume
-from custom_components.brewery.models.generated.ions import Ions
-from scripts.catalog_validation.schemas import DATA
+from scripts.catalog_validation import check_catalog_links
+from scripts.catalog_validation.schemas import (
+    CATALOG_SCHEMAS,
+    DATA,
+    load_validators,
+    read_json,
+)
 
 _EQUIVALENTS: dict[Ion, float] = {
     "calcium": 20.039,
@@ -43,6 +51,66 @@ def _charge(ions: Ions) -> float:
 
 
 class ExtractWaterProfilesTest(unittest.TestCase):
+    def test_catalog_links_enforce_extract_profile_rules(self) -> None:
+        filename = "extract_water_profiles.json"
+        catalogs = {name: read_json(DATA / name) for name in CATALOG_SCHEMAS}
+        validator = load_validators()["water_profiles.json"]
+        self.assertEqual(list(check_catalog_links(catalogs)), [])
+
+        generic_filename = "water_profiles.json"
+        generic = deepcopy(catalogs[generic_filename])
+        generic["profiles"][0]["ions"]["values"]["potassium"] = 0
+        validator.validate(generic)
+        self.assertEqual(
+            list(check_catalog_links(catalogs | {generic_filename: generic})), []
+        )
+
+        style_code = catalogs["bjcp-2021.json"]["categories"][0]["styles"][0]["code"]
+        ions_error = "expected six explicit targets in mg/l without potassium"
+        profile_error = "expected a functional profile without BJCP styles"
+        first_name = catalogs[filename]["profiles"][0]["name"]
+        cases = (
+            (
+                "duplicate name",
+                lambda first, second: second.update(name=first["name"]),
+                f"profiles[1].name: duplicate name {first_name!r}",
+            ),
+            (
+                "explicit K=0",
+                lambda first, _: first["ions"]["values"].update(potassium=0),
+                f"profiles[0]: {ions_error}",
+            ),
+            (
+                "missing sixth ion",
+                lambda first, _: first["ions"]["values"].pop("bicarbonate"),
+                f"profiles[0]: {ions_error}",
+            ),
+            (
+                "existing BJCP style",
+                lambda first, _: first["bjcp_styles"].append(style_code),
+                f"profiles[0]: {profile_error}",
+            ),
+            (
+                "ppm unit",
+                lambda first, _: first["ions"].update(unit="ppm"),
+                f"profiles[0]: {ions_error}",
+            ),
+            (
+                "historical profile",
+                lambda first, _: first.update(kind="historical"),
+                f"profiles[0]: {profile_error}",
+            ),
+        )
+        for name, mutate, diagnostic in cases:
+            with self.subTest(case=name):
+                extract = deepcopy(catalogs[filename])
+                mutate(*extract["profiles"][:2])
+                validator.validate(extract)
+                self.assertEqual(
+                    list(check_catalog_links(catalogs | {filename: extract})),
+                    [f"{filename}: {diagnostic}"],
+                )
+
     def test_approved_targets_are_reachable_after_weighing(self) -> None:
         loader = DocumentLoader()
         salts = loader.salts((DATA / "salts.json").read_text())
