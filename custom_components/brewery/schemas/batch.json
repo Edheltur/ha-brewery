@@ -365,6 +365,7 @@
                   "reason": {
                     "enum": [
                       "missing_inputs",
+                      "invalid_source_time",
                       "outside_model",
                       "other_primer",
                       "fermentation_unfinished",

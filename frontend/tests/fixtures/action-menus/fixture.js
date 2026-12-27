@@ -47,6 +47,22 @@ const exportDates = params.has("exportDates");
 const timeZone = exportDates && batchStatus === "planned" ? "Pacific/Honolulu" : "Europe/Riga";
 const startedAt = exportDates ? "2026-10-26T22:30:00Z" : date;
 const endedAt = exportDates ? "2026-10-28T01:00:00Z" : date;
+const primingVisual = params.has("primingVisual");
+if (primingVisual) {
+  window.registerPrimingControls = async () => {
+    const { load } = await import("./runtime.js");
+    const context = load(97403);
+    const values = new Map([
+      [context.D5, { localize: (key) => key, language, loadBackendTranslation: async () => {} }],
+      [context.iN, {}],
+      [context.WF, { userData: {} }],
+    ]);
+    document.addEventListener("context-request", (event) => {
+      if (values.has(event.context)) event.callback(values.get(event.context));
+    });
+    for (const id of [41420, 14616, 7108, 15785, 66640, 59810, 29470]) load(id);
+  };
+}
 const recipe = {
   id: "stout",
   target_ions: { unit: "mg/l", values: { calcium: 55 } },
@@ -287,6 +303,32 @@ if (params.has("spacingJournal")) {
 
 if (batchStatus === "completed") state = { ...state, stage: "completed", commands: [] };
 const hopReport = params.has("hopReport");
+const nonGrainReport = params.get("nonGrainReport");
+if (nonGrainReport === "split") {
+  state = {
+    ...state,
+    journal: [
+      {
+        stage: "prepare_in_fermenter",
+        entered_at: state.started_at,
+        duration_seconds: 120,
+        entries: ["portion-a", "portion-b"].map((portion) => ({
+          entry: {
+            id: "anchor-" + portion,
+            type: "fermenter_preparation",
+            stage: "prepare_in_fermenter",
+            portion_id: portion,
+            name: "A",
+            occurred_at: state.started_at,
+            yeast_index: 0,
+          },
+          can_delete: false,
+          form: { schema: [], data: {} },
+        })),
+      },
+    ],
+  };
+}
 const brewHopRefinement = params.has("brewHopRefinement");
 const brewHopBasis = {
   post_boil_l: 28,
@@ -1001,6 +1043,28 @@ const callWS = async (msg) => {
         forecast: { baseline_ibu: 22.8, range: rangeBounds, model_version: "smph-1" },
       };
       return { batch: { id: "batch-1", hop_plan: savedRangePlan }, revision: 6 };
+    case "brewery/carbonation/get":
+      if (!primingVisual) throw Error(msg.type);
+      return {
+        revision: 5,
+        devices: [],
+        transferred_volume_l: 30,
+        batch: { id: msg.batch_id, brew: { recipe }, carbonations: [] },
+      };
+    case "brewery/carbonation/priming_preview":
+      if (!primingVisual) throw Error(msg.type);
+      return msg.priming.source === "atmospheric" &&
+        msg.priming.temperature_c === 20 &&
+        msg.priming.source_at &&
+        msg.volume_l === 15 &&
+        msg.target_vols === 2.4
+        ? {
+            model: "priming-v1",
+            residual_vols: 0.8422111503247287,
+            mass_g: 103.5880436795848,
+            limited_estimate: true,
+          }
+        : { model: "priming-v1", reason: "missing_inputs" };
     case "brewery/batches/get":
       if (waterPlanning) return waterBatch();
       if (failBatchRead) {
@@ -1226,6 +1290,76 @@ const callWS = async (msg) => {
           fermenters_estimate: unknownExtract,
         },
       };
+      if (nonGrainReport) {
+        const heat = nonGrainReport === "heat";
+        const split = nonGrainReport === "split";
+        const transfer = ["transfer", "transfer-missing"].includes(nonGrainReport);
+        const transferMissing = nonGrainReport === "transfer-missing";
+        Object.assign(report, {
+          mixed_series: split ? ["ph", "density"] : [],
+          conclusion_issues: [
+            ...(!transfer
+              ? [
+                  {
+                    conclusion: "final_density",
+                    point: "fermenters",
+                    reason: "missing_fact",
+                    subject: "confirmed_og_basis",
+                  },
+                ]
+              : []),
+            ...(heat
+              ? [
+                  {
+                    conclusion: "evaporation_balance",
+                    point: "wort",
+                    reason: "missing_fact",
+                    subject: "heat_end_volume",
+                  },
+                ]
+              : []),
+            ...(transferMissing
+              ? [
+                  {
+                    conclusion: "physical_transfer",
+                    point: "fermenters",
+                    reason: "missing_fact",
+                    subject: "transfer_volume",
+                  },
+                ]
+              : []),
+            {
+              conclusion: "extract_mass",
+              point: "fermenters",
+              reason: "missing_fact",
+              subject: "fermenter_density",
+            },
+            {
+              conclusion: "water_yield",
+              point: "fermenters",
+              reason: "zero_denominator",
+              subject: "added_water",
+            },
+          ],
+          volumes: {
+            final_output_l: split ? null : 19,
+            final_output_issue: split ? "missing" : null,
+            planned_output_l: 20,
+            total_water_l: 0,
+            water_yield_pct: null,
+            has_transfer: transfer,
+            transferred_l: transfer && !transferMissing ? 12 : null,
+            thermal_stage: heat ? "heating" : null,
+            final_ratio_l_per_kg: 0,
+            initial_ratio_l_per_kg: 0,
+            planned_initial_ratio_l_per_kg: 0,
+            planned_final_ratio_l_per_kg: 0,
+            evaporation_balance_l: null,
+            evaporation_l_per_hour: null,
+            evaporation_pct_per_hour: null,
+          },
+        });
+      }
       if (hopReport && msg.batch_id === "batch-1" && holdCalendarRead) {
         holdCalendarRead = false;
         return new Promise((resolve) => {

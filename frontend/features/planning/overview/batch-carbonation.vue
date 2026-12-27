@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { computed, onScopeDispose, ref, shallowRef, watch } from "vue";
+import { computed, onScopeDispose, ref, shallowRef, useId, watch } from "vue";
 import BreweryForm from "../../../shared/forms/brewery-form.vue";
 import type { FormDefinition, FormValues } from "../../../shared/forms/models.jsonschema";
 import DecimalInput from "../../../shared/forms/decimal-input.vue";
 import { confirmDeletion, restoreDeletionFocus } from "../../../shared/ha/ha-confirm-deletion";
-import { useHaComponents } from "../../../shared/ha/ha-components";
+import { useHaComponents, type HaSelectorConfig } from "../../../shared/ha/ha-components";
 import { useRecipeScreenUi } from "../../../shared/components/recipe-screen-ui";
 import { formatDateTime, zonedWallTime } from "../../../shared/formatting/date-time-format";
 import { callBreweryWS, wsErrorCode } from "../../../websocket/home-assistant";
@@ -38,11 +38,12 @@ const { hass, i18n } = useRecipeScreenUi();
 const t = (key: string) => i18n.value.translateDynamic(`carbonation.${key}`);
 const fieldLabel = (key: string) => t(key)?.replace(/, (?:bar|бар|°C|vols|L|л)$/i, "");
 const { stateOf } = useHaComponents(
-  () => ["selector", "buttons", "dialog"],
+  () => ["selector", "select", "buttons", "dialog"],
   () => hass.value,
 );
 const snapshot = shallowRef<Result>();
 const selectorState = computed(() => stateOf("selector"));
+const selectState = computed(() => stateOf("select"));
 const actionButton = computed(() => (stateOf("buttons") === "ready" ? "ha-button" : "button"));
 const selected = ref<string>();
 const sessions = computed(
@@ -185,6 +186,93 @@ function numeric(value?: string) {
   return result;
 }
 const text = (value?: number) => (value === undefined ? "" : String(value));
+const primingControls = computed(() => {
+  const options = (
+    values: readonly string[],
+    prefix = "",
+  ): Extract<HaSelectorConfig, { select: unknown }> => ({
+    select: {
+      mode: "dropdown",
+      options: values.map((value) => ({ value, label: t(prefix + value) ?? value })),
+    },
+  });
+  const controls: {
+    name: string;
+    value: string;
+    label: string | undefined;
+    config: ReturnType<typeof options>;
+    change: (value: string) => void;
+  }[] = [
+    {
+      name: "method",
+      value: method.value,
+      label: t("priming_method"),
+      config: options(["forced", "priming"]),
+      change: (value: string) => {
+        if ((value === "forced" || value === "priming") && value !== method.value) {
+          method.value = value;
+          changeMethod();
+        }
+      },
+    },
+  ];
+  if (method.value === "priming") {
+    const draft = primingDraft.value;
+    controls.push(
+      {
+        name: "primer",
+        value: draft.primer,
+        label: t("priming_primer"),
+        config: options(primers),
+        change: (value) => {
+          const choice = primers.find((item) => item === value);
+          if (choice) draft.primer = choice;
+        },
+      },
+      {
+        name: "fermentation",
+        value: draft.fermentation,
+        label: t("priming_fermentation"),
+        config: options(fermentationStates, "priming_status_"),
+        change: (value) => {
+          const choice = fermentationStates.find((item) => item === value);
+          if (choice) draft.fermentation = choice;
+        },
+      },
+      {
+        name: "source",
+        value: draft.source,
+        label: t("priming_source"),
+        config: options(residualSources),
+        change: (value) => {
+          const choice = residualSources.find((item) => item === value);
+          if (choice && choice !== draft.source) {
+            Object.assign(draft, {
+              source: choice,
+              at: "",
+              residual: "",
+              temperature: "",
+              pressure: "",
+            });
+          }
+        },
+      },
+    );
+  }
+  return controls;
+});
+const invalidPrimingTime = computed(() => {
+  const { at, source } = primingDraft.value;
+  if (!newForm.value || method.value !== "priming" || source === "unknown" || !at || !fields.value)
+    return false;
+  try {
+    return Date.parse(iso(at)) > Math.min(Date.parse(iso(fields.value.started)), Date.now());
+  } catch {
+    return true;
+  }
+});
+const primingTimeErrorId = useId();
+
 function primingInputs(): Priming {
   const draft = primingDraft.value;
   return {
@@ -213,14 +301,10 @@ const previewRequest = computed<
 >(() => {
   if (!newForm.value || method.value !== "priming" || !fields.value) return undefined;
   try {
-    const priming = primingInputs();
-    if (
-      priming.source_at &&
-      Date.parse(priming.source_at) > Math.min(Date.parse(iso(fields.value.started)), Date.now())
-    )
-      return undefined;
+    if (invalidPrimingTime.value) return undefined;
     return {
-      priming,
+      priming: primingInputs(),
+      started_at: iso(fields.value.started),
       volume_l: numeric(fields.value.volume),
       target_vols: numeric(fields.value.target),
     };
@@ -251,9 +335,10 @@ watch(previewRequest, (request, _, onCleanup) => {
   });
 });
 
-function formatNumber(value: number, precision = 2) {
+function formatNumber(value: number, precision = 2, minimumFractionDigits = 0) {
   return Intl.NumberFormat(hass.value?.language ?? "en", {
     maximumFractionDigits: precision,
+    minimumFractionDigits,
   }).format(value);
 }
 function formatTime(value?: string) {
@@ -574,7 +659,7 @@ function assignments(
 }
 function submit(dates: FormValues) {
   const values = fields.value;
-  if (!values || !form.value || invalidAssignmentDate.value) return;
+  if (!values || !form.value || invalidAssignmentDate.value || invalidPrimingTime.value) return;
   if (typeof dates.started === "string") values.started = dates.started;
   if (typeof dates.ended === "string") values.ended = dates.ended;
   try {
@@ -1066,7 +1151,11 @@ function duration(start?: string, end = now()) {
       </template>
       <p v-else-if="session.ended_at && session.started_at">{{ t("estimate_missing") }}</p>
       <div v-if="!form && !fact && !confirmDelete" class="actions">
-        <button v-if="session.priming" type="button" @click="enter('priming_mass')">
+        <button
+          v-if="session.started_at && session.priming"
+          type="button"
+          @click="enter('priming_mass')"
+        >
           {{
             t(
               session.priming.actual_mass_g === undefined
@@ -1076,7 +1165,7 @@ function duration(start?: string, end = now()) {
           }}
         </button>
         <button
-          v-if="live || (session.priming && !session.ended_at)"
+          v-if="live || (session.started_at && session.priming && !session.ended_at)"
           type="button"
           @click="enter('finish')"
         >
@@ -1142,7 +1231,7 @@ function duration(start?: string, end = now()) {
       :hass="hass"
       :i18n="i18n"
       :pending="pending || uncertain"
-      :confirm-disabled="invalidAssignmentDate"
+      :confirm-disabled="invalidAssignmentDate || invalidPrimingTime"
       :confirm-label="t('save')"
       :cancel-label="t('cancel')"
       @change="
@@ -1156,13 +1245,39 @@ function duration(start?: string, end = now()) {
     >
       <template #before-actions>
         <div class="fields">
-          <label v-if="newForm"
-            >{{ t("priming_method") }}
-            <select v-model="method" @change="changeMethod">
-              <option value="forced">{{ t("forced") }}</option>
-              <option value="priming">{{ t("priming") }}</option>
-            </select>
-          </label>
+          <template v-if="newForm">
+            <template v-for="control in primingControls" :key="control.name">
+              <label v-if="selectorState === 'error' || selectState === 'error'">
+                {{ control.label }}
+                <select
+                  :value="control.value"
+                  @change="control.change(($event.target as HTMLSelectElement).value)"
+                >
+                  <option
+                    v-for="option in control.config.select.options"
+                    :key="option.value"
+                    :value="option.value"
+                  >
+                    {{ option.label }}
+                  </option>
+                </select>
+              </label>
+              <ha-selector
+                v-else-if="selectorState === 'ready'"
+                :name="control.name"
+                :hass.prop="hass"
+                :label.prop="control.label"
+                :selector.prop="control.config"
+                :value.prop="control.value"
+                :required.prop="true"
+                :disabled.prop="pending || uncertain || selectState !== 'ready'"
+                @value-changed="
+                  typeof $event.detail.value === 'string' && control.change($event.detail.value)
+                "
+              />
+              <p v-else role="status">{{ i18n.t("ui.states.loading") }}</p>
+            </template>
+          </template>
           <template v-if="form !== 'finish' && form !== 'equipment' && form !== 'priming_mass'">
             <label>{{ t("destination") }}<input v-model="fields.destination" /></label>
             <DecimalInput
@@ -1200,37 +1315,22 @@ function duration(start?: string, end = now()) {
             />
           </template>
           <template v-if="newForm && method === 'priming'">
-            <label
-              >{{ t("priming_primer") }}
-              <select v-model="primingDraft.primer">
-                <option v-for="primer in primers" :key="primer" :value="primer">
-                  {{ t(primer) }}
-                </option>
-              </select>
-            </label>
-            <label
-              >{{ t("priming_fermentation") }}
-              <select v-model="primingDraft.fermentation">
-                <option v-for="status in fermentationStates" :key="status" :value="status">
-                  {{ t("priming_status_" + status) }}
-                </option>
-              </select>
-            </label>
-            <label
-              >{{ t("priming_source") }}
-              <select v-model="primingDraft.source">
-                <option v-for="source in residualSources" :key="source" :value="source">
-                  {{ t(source) }}
-                </option>
-              </select>
-            </label>
             <template v-if="primingDraft.source !== 'unknown'">
               <p>{{ t("priming_own_portion") }}</p>
               <label
                 >{{ t("priming_source_at") }}
-                <input v-model="primingDraft.at" type="datetime-local" step="1" />
+                <input
+                  v-model="primingDraft.at"
+                  type="datetime-local"
+                  step="1"
+                  :aria-invalid="invalidPrimingTime || undefined"
+                  :aria-describedby="invalidPrimingTime ? primingTimeErrorId : undefined"
+                />
               </label>
             </template>
+            <p v-if="invalidPrimingTime" :id="primingTimeErrorId" role="alert">
+              {{ t("priming_invalid_source_time") }}
+            </p>
             <DecimalInput
               v-if="manualResidual"
               :value="primingDraft.residual"
@@ -1261,6 +1361,15 @@ function duration(start?: string, end = now()) {
               unit="bar"
               @input="primingDraft.pressure = $event"
             />
+            <p>
+              {{ t("priming_residual") }} · {{ t(primingDraft.source) }} ·
+              {{
+                primingPreview?.residual_vols === undefined
+                  ? t("unknown")
+                  : formatNumber(primingPreview.residual_vols, 6, equilibriumResidual ? 6 : 0) +
+                    " vols"
+              }}
+            </p>
             <p role="status">
               {{ t("priming_dose") }} · {{ primingMass(primingPreview) }}
               <template v-if="previewRequest?.volume_l !== undefined">
@@ -1559,6 +1668,7 @@ function duration(start?: string, end = now()) {
   margin: 0;
   min-width: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--ha-space-3, 12px);
   overflow-wrap: anywhere;
 }
@@ -1571,7 +1681,11 @@ function duration(start?: string, end = now()) {
 .fields,
 .fields label {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--ha-space-1, 4px);
+  min-width: 0;
+}
+.fields ha-selector {
   min-width: 0;
 }
 .fields input,

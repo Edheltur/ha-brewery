@@ -793,6 +793,16 @@
       "properties": {
         "mash_water_l": {"type": ["number", "null"]},
         "mash_water_source": {"$ref": "#/$defs/MashWaterSource"},
+        "thermal_stage": {"enum": ["boil", "heating", null]},
+        "final_output_l": {"type": ["number", "null"]},
+        "has_transfer": {"type": "boolean"},
+        "final_output_issue": {"enum": ["missing", "stale", "unusable", "ambiguous", null]},
+        "planned_output_l": {"type": ["number", "null"]},
+        "output_delta_l": {"type": ["number", "null"]},
+        "initial_ratio_l_per_kg": {"type": ["number", "null"]},
+        "planned_initial_ratio_l_per_kg": {"type": ["number", "null"]},
+        "final_ratio_l_per_kg": {"type": ["number", "null"]},
+        "planned_final_ratio_l_per_kg": {"type": ["number", "null"]},
         "sparge_water_l": {"type": ["number", "null"]},
         "boil_top_up_l": {"type": ["number", "null"]},
         "total_water_l": {"type": ["number", "null"], "description": "Mash water (recorded or estimated from the plan), recorded sparge and boil top-up water, in liters at 20 \u00b0C."},
@@ -984,9 +994,12 @@
       "properties": {
         "conclusion": {"enum": [
           "extract_mass",
+          "extract_potential",
           "efficiency",
           "specific_extract_yield",
           "final_density",
+          "physical_transfer",
+          "initial_hydromodule",
           "density_deviation",
           "efficiency_deviation",
           "evaporation_balance",
@@ -1017,11 +1030,20 @@
         "subject": {"enum": [
           "stage",
           "boil_start_readings",
+          "heat_start_volume",
+          "heat_end_volume",
+          "thermal_volume_pair",
+          "thermal_duration",
+          "initial_ingredient_mass",
           "boil_end_readings",
           "boil_start_volume",
           "boil_end_volume",
           "boil_end_density",
           "transfer_volume",
+          "final_wort_volume",
+          "confirmed_og_basis",
+          "separate_portion_gravities",
+          "added_water",
           "fermenter_density",
           "extract_potential",
           "fermentable_additions",
@@ -1046,6 +1068,7 @@
         "chiller_type": {"enum": ["immersion", "counterflow", "plate", "none", null]},
         "cooling_target_c": {"type": ["number", "null"]},
         "conclusion_issues": {"type": "array", "items": {"$ref": "#/$defs/BrewReportConclusionIssue"}},
+        "mixed_series": {"type": "array", "items": {"enum": ["ph", "density", "cooling"]}},
         "start_before_heating": {"type": "boolean"},
         "batch_id": {"type": "string"},
         "revision": {"type": "integer"},
@@ -1255,6 +1278,7 @@
                 "priming": {
                   "$ref": "batch.json#/properties/carbonations/items/properties/priming"
                 },
+                "started_at": {"type": "string"},
                 "volume_l": {
                   "type": "number"
                 },
@@ -1263,7 +1287,8 @@
                 }
               },
               "required": [
-                "priming"
+                "priming",
+                "started_at"
               ],
               "additionalProperties": false
             },
@@ -2865,7 +2890,8 @@
             "enum": [
               "mash",
               "boil",
-              "transfer"
+              "transfer",
+              "final"
             ]
           }
         },
@@ -3085,6 +3111,15 @@
         "bjcp_style": { "$ref": "#/$defs/RecipeBjcpStyle" },
         "recipe_name": { "type": "string" },
         "water_scaling_mode": {"const": "total"},
+        "non_grain_ratios": {
+          "type": "object",
+          "properties": {
+            "initial": {"type": ["number", "null"]},
+            "final": {"type": ["number", "null"]}
+          },
+          "required": ["initial", "final"],
+          "additionalProperties": false
+        },
         "original_water_volumes": { "$ref": "#/$defs/OriginalWaterVolumes" },
         "fermenter_target_l": {"type": "number"},
         "planned_kettle_post_boil_l": {"type": "number"},

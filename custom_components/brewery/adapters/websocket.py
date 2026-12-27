@@ -51,6 +51,7 @@ from ..documents.carbonation_sessions import (
     AssignmentConflict,
     CarbonationSessions,
     LivePressureRequest,
+    validate_priming_source_time,
 )
 from ..documents.catalog_projection import (
     recipe_summaries,
@@ -325,7 +326,9 @@ def _read_recipe_result(store: DocumentStore, recipe_id: str) -> RecipeResult | 
     if beerjson["type"] == "mead" and match is None:
         style_code = None
     result["water"] = _water_options(document.payload, style_code, edition)
-    selected = select_process(_loader(), document.payload, document.revision)
+    selected = select_process(
+        _loader(), document.payload, document.revision, include_preview=True
+    )
     result["process_selection"] = selected.selection
     composition = recipe_composition(beerjson)
     result["normalized_ingredients"] = [
@@ -339,7 +342,7 @@ def _read_recipe_result(store: DocumentStore, recipe_id: str) -> RecipeResult | 
     ]
     diagnostics = recipe_diagnostics(
         document.payload,
-        selected.process,
+        selected.process or selected.preview,
         composition,
         mode=selected.selection.get("mode"),
     )
@@ -1757,6 +1760,14 @@ async def _async_carbonation_calculate(
 async def _async_priming_preview(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
 ) -> None:
+    if "source_at" in msg["priming"]:
+        try:
+            validate_priming_source_time(msg["priming"]["source_at"], msg["started_at"])
+        except ValueError:
+            connection.send_result(
+                msg["id"], {"model": "priming-v1", "reason": "invalid_source_time"}
+            )
+            return
     try:
         result = calculate_priming(
             msg["priming"], msg.get("volume_l"), msg.get("target_vols")

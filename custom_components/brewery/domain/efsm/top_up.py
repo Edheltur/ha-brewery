@@ -176,6 +176,7 @@ def portion_readings(
     can_confirm = True
     fresh = True
     volume = None
+    volume_seen = False
     density = None
     for moment, index, entry in reversed(ordered):
         if (
@@ -217,12 +218,16 @@ def portion_readings(
             if (
                 entry["type"] == "measurement"
                 and entry["metric"] == "volume"
-                and volume is None
+                and not volume_seen
                 and not is_kettle_residual(entry)
             ):
-                volume = TemperedVolume(entry["value"]).liters_at(
-                    REFERENCE_TEMPERATURE_C
-                )
+                volume_seen = True
+                try:
+                    volume = TemperedVolume(entry["value"]).liters_at(
+                        REFERENCE_TEMPERATURE_C
+                    )
+                except ValueError:
+                    volume = None
             if density is None:
                 density = observed_density(entry, profiles, hydrometer_only=is_mead)
         if confirmed and (not fresh or (volume is not None and density is not None)):

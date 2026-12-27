@@ -201,7 +201,7 @@ const domain = computed(() =>
 <template>
   <section>
     <h3>{{ text("brew.measurements.ph.title") }}</h3>
-    <p>
+    <p v-if="report.volumes.final_output_l === undefined">
       {{ text("ui.planning.mash_ph_target") }} ·
       {{
         state.mash_ph_target
@@ -210,7 +210,7 @@ const domain = computed(() =>
       }}
     </p>
     <ReportChart
-      v-if="showPh"
+      v-if="showPh && !report.mixed_series?.includes('ph')"
       :points="phPoints"
       :point-details="details(phPoints, phFacts)"
       mode="line"
@@ -233,7 +233,10 @@ const domain = computed(() =>
       :show-values="false"
       :color="seriesColor('ph', dark)"
     />
-    <p v-if="!ph.length" class="hint">{{ i18n.t("ui.states.no_data") }}</p>
+    <p v-if="report.mixed_series?.includes('ph')" class="hint">
+      {{ text("brew.report.portion_series_unavailable") }}
+    </p>
+    <p v-else-if="!ph.length" class="hint">{{ i18n.t("ui.states.no_data") }}</p>
     <ReportChemistryFacts
       :facts="ordered(phFacts, acidFacts)"
       :title="text('brew.measurements.ph.title')"
@@ -257,7 +260,7 @@ const domain = computed(() =>
       >
     </div>
     <ReportChart
-      v-if="showDensity"
+      v-if="showDensity && !report.mixed_series?.includes('density')"
       :points="densityPoints"
       :point-details="details(densityPoints, densityFacts)"
       mode="line"
@@ -280,6 +283,9 @@ const domain = computed(() =>
       :show-values="false"
       :color="seriesColor('density', dark)"
     />
+    <p v-else-if="report.mixed_series?.includes('density')" class="hint">
+      {{ text("brew.report.portion_series_unavailable") }}
+    </p>
     <p v-else class="hint">{{ i18n.t("ui.states.no_data") }}</p>
     <ReportChemistryFacts
       :facts="ordered(densityFacts, changeFacts)"

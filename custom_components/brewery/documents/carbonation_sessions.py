@@ -6,6 +6,8 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Literal
 from uuid import uuid4
 
+from jsonschema import FormatChecker  # type: ignore[import-untyped]
+
 from ..domain.calculations.priming import calculate_priming
 from ..domain.carbonation_history import AssignmentInterval
 from ..domain.storage.sqlite import RevisionConflictError, StoredDocument
@@ -23,6 +25,8 @@ if TYPE_CHECKING:
         CarbonationSession,
     )
     from .schema_loader import DocumentLoader
+
+_TIMESTAMPS = FormatChecker(formats=("date-time",))
 
 type PressureKind = Literal["setpoint", "reading"]
 
@@ -50,6 +54,16 @@ def _instant(value: str) -> datetime:
     if instant.utcoffset() is None:
         raise ValueError("An explicit time zone is required")
     return instant
+
+
+def validate_priming_source_time(source_at: str, started_at: str) -> None:
+    """Check that the dated evidence could belong to the pre-priming portion."""
+    if not all(
+        _TIMESTAMPS.conforms(value, "date-time") for value in (source_at, started_at)
+    ):
+        raise ValueError("An offset-aware evidence and start time are required")
+    if _instant(source_at) > min(_instant(started_at), datetime.now(UTC)):
+        raise ValueError("Residual evidence must precede priming")
 
 
 def _interval(assignment: CarbonationAssignment) -> AssignmentInterval:
@@ -304,10 +318,8 @@ class CarbonationSessions:
         final = candidate.get("final_measurements")
         if final and final.keys() - {"note"}:
             raise ValueError("Priming completion only accepts a note")
-        if "source_at" in priming and _instant(priming["source_at"]) > _instant(
-            candidate["started_at"]
-        ):
-            raise ValueError("Residual evidence must precede priming")
+        if "source_at" in priming:
+            validate_priming_source_time(priming["source_at"], candidate["started_at"])
         if previous is None:
             priming["calculation"] = calculate_priming(
                 priming, candidate.get("volume_l"), candidate.get("target_vols")

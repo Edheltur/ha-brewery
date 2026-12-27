@@ -27,6 +27,7 @@ class PrimingWebSocketTest(WebSocketTestCase):
             "priming_preview",
             namespace="carbonation",
             priming=priming,
+            started_at=STARTED,
             volume_l=volume,
             target_vols=target,
         )
@@ -73,6 +74,37 @@ class PrimingWebSocketTest(WebSocketTestCase):
             self.assertIn("mass_g", await self.preview(ATMOSPHERIC, target=target))
         for target in (1.499, 3.201):
             self.assertNotIn("mass_g", await self.preview(ATMOSPHERIC, target=target))
+
+    async def test_preview_requires_dated_evidence_and_checks_all_primer_factors(self):
+        for primer, factor in (
+            ("sucrose", 3.828615),
+            ("dextrose_anhydrous", 4.030118),
+            ("dextrose_monohydrate", 4.433123),
+        ):
+            result = await self.preview(
+                {
+                    **ATMOSPHERIC,
+                    "source": "manual_estimate",
+                    "primer": primer,
+                    "residual_vols": 0.0,
+                }
+            )
+            self.assertEqual(result["factor"], factor)
+            self.assertEqual(result["residual_vols"], 0)
+            self.assertAlmostEqual(result["mass_g"], 36 * factor)
+        priming = dict(ATMOSPHERIC)
+        del priming["source_at"]
+        self.assertNotIn("mass_g", await self.preview(priming))
+        for at in (
+            "bad",
+            "2026-12-26T12:00:00",
+            "2026-12-26X12:00:00+00:00",
+            "2026-12-26T15:00:00Z",
+            "2099-01-01T00:00:00Z",
+        ):
+            result = await self.preview({**priming, "source_at": at})
+            self.assertNotIn("mass_g", result)
+            self.assertEqual(result["reason"], "invalid_source_time")
 
     async def test_portions_keep_calculation_when_mass_is_entered_and_corrected(self):
         batch = completed_brew_batch()
@@ -138,7 +170,12 @@ class PrimingWebSocketTest(WebSocketTestCase):
             (await save(portion, revision))["error"]["code"], "revision_conflict"
         )
         revision = snapshot["revision"]
-        second = await save({**portion, "id": "B", "ended_at": STARTED}, revision)
+        second = await save({**portion, "id": "B"}, revision)
+        self.assertTrue(second["success"], second)
+        other = second["result"]["batch"]["carbonations"][-1]
+        second = await save(
+            {**other, "ended_at": STARTED}, second["result"]["revision"]
+        )
         self.assertTrue(second["success"], second)
         revision = second["result"]["revision"]
         first["priming"]["actual_mass_g"] = 60
