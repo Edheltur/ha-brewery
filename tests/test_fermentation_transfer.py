@@ -25,7 +25,7 @@ from custom_components.brewery.documents.catalog_projection import (
     batch_summary,
 )
 from custom_components.brewery.documents.schema_loader import DocumentLoader
-from custom_components.brewery.domain.efsm import CommandUnavailable
+from custom_components.brewery.domain.efsm import ActionAvailability, CommandUnavailable
 from custom_components.brewery.domain.efsm.brew_report import calculate_brew_report
 from custom_components.brewery.domain.efsm.transfer import (
     fermentation_anchors,
@@ -401,7 +401,8 @@ class FermentationTransferTest(IsolatedAsyncioTestCase):
         # The frontend deletes the native HA form after the cancel response.
         progress.return_value = []
         flow.return_value = {"type": FlowResultType.FORM, "flow_id": "direct-a-fresh"}
-        self.assertEqual((await send("open"))["flow_id"], "direct-a-fresh")
+        fresh = await send("open")
+        self.assertEqual(fresh["flow_id"], "direct-a-fresh")
         self.assertEqual(flow.call_args.kwargs["data"]["initial_sg"], 1.090)
         self.assertEqual(flow.call_args.kwargs["data"]["batch_id"], identity)
         self.assertEqual((await read()).revision, edited.revision)
@@ -426,8 +427,20 @@ class FermentationTransferTest(IsolatedAsyncioTestCase):
         self.assertIsNone(transferred_volume_l(brew))
         self.assertNotIn("factual_ibu", second.payload)
 
+        progress.return_value = [fresh]
+        flow.return_value = {
+            "type": FlowResultType.ABORT,
+            "reason": "already_in_progress",
+            "description_placeholders": {"active_flow_id": fresh["flow_id"]},
+        }
+        self.assertEqual(await send("cancel"), fresh)
+        self.assertEqual(flow.call_args.kwargs["data"], {"batch_id": identity})
+        # The frontend deletes the fresh native form after this cancel response.
+        progress.return_value = []
         for anchor in (anchor_a, anchor_b):
-            await send("open", anchor)
+            flow_id = f"split-{anchor['name']}"
+            flow.return_value = {"type": FlowResultType.FORM, "flow_id": flow_id}
+            self.assertEqual((await send("open", anchor))["flow_id"], flow_id)
             self.assertTrue(
                 {"initial_sg", "initial_refractometer", "wcf"}.isdisjoint(
                     flow.call_args.kwargs["data"]
@@ -438,25 +451,51 @@ class FermentationTransferTest(IsolatedAsyncioTestCase):
         self.assertNotEqual(reserved_b["fermentation_batch_id"], identity)
         with self.assertRaises(CommandUnavailable):
             await execute("finish_brew", {}, current.revision, 7)
-        entered = await correct(
+
+        pitched_at = BREW_START + timedelta(minutes=7)
+        offers = await storage.async_run(
+            lambda store: BrewJournal(store, loader, {}).commands(
+                current.payload, observed_at=pitched_at
+            )
+        )
+        yeast_offer = next(
+            offer for offer in offers if offer.name == "record_transfer_yeast"
+        )
+        assert isinstance(yeast_offer, ActionAvailability)
+        self.assertEqual(yeast_offer.status, "available")
+        assert yeast_offer.command is not None
+        self.assertEqual(yeast_offer.command.action_type, "transfer_yeast")
+        self.assertEqual(
+            yeast_offer.command.parameters["transfer_ids"],
+            [anchor_a["id"], anchor_b["id"]],
+        )
+        yeast = {"entry_id": anchor_a["id"], "yeast_index": 0}
+        with self.assertRaises(RevisionConflictError):
+            await execute(yeast_offer.name, yeast, current.revision - 1, 7)
+        entered = await execute(yeast_offer.name, yeast, current.revision, 7)
+        entered_a, entered_b = fermentation_anchors(entered.payload["brew"])
+        self.assertEqual(entered_a["yeast_index"], 0)
+        self.assertEqual(entered_a["yeast_occurred_at"], pitched_at.isoformat())
+        self.assertEqual(entered_a["fermentation_batch_id"], identity)
+        self.assertEqual(entered_b, reserved_b)
+
+        corrected = await correct(
             anchor_a["id"],
             {
                 "name": "A corrected",
                 "measured_volume": {"value": 12, "unit": "l"},
                 "temperature": {"value": 21, "unit": "C"},
-                "yeast_index": 0,
-                "yeast_occurred_at": (BREW_START + timedelta(minutes=7)).isoformat(),
             },
-            current.revision,
-            7,
+            entered.revision,
+            8,
         )
-        pending = await execute("finish_brew", {}, entered.revision, 8)
+        pending = await execute("finish_brew", {}, corrected.revision, 9)
         with self.assertRaises(CommandUnavailable):
             await correct(
                 anchor_a["id"],
                 {"yeast_index": None, "yeast_occurred_at": None},
                 pending.revision,
-                9,
+                10,
             )
         self.assertEqual(batch_summary(pending.payload)["status"], "completed")
         pending_brew = pending.payload["brew"]
@@ -464,7 +503,7 @@ class FermentationTransferTest(IsolatedAsyncioTestCase):
         pending_a, pending_b = fermentation_anchors(pending_brew)
         self.assertEqual(
             pending_a["yeast_occurred_at"],
-            (BREW_START + timedelta(minutes=7)).isoformat(),
+            pitched_at.isoformat(),
         )
         self.assertEqual(pending_a["name"], "A corrected")
         self.assertEqual(pending_a["measured_volume"]["value"], 12)
@@ -472,7 +511,7 @@ class FermentationTransferTest(IsolatedAsyncioTestCase):
         self.assertEqual(pending_a["fermentation_batch_id"], identity)
         self.assertEqual(pending_b, reserved_b)
         report = calculate_brew_report(
-            pending.payload, pending_brew, BREW_START + timedelta(minutes=9)
+            pending.payload, pending_brew, BREW_START + timedelta(minutes=10)
         )
         self.assertIsNone(report.volumes.transferred_l)
         factual_ibu = pending.payload["factual_ibu"]
