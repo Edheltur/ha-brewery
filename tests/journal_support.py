@@ -139,7 +139,7 @@ class JournalTestCase(TestCase):
         for name in ("lautering", "boil", "cooling"):
             process["stages"].append(
                 {
-                    "name": name,
+                    **stages[name],
                     "commands": [
                         command
                         for command in stages[name]["commands"]

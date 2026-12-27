@@ -289,7 +289,7 @@ class ActualSmphContextTest(TestCase):
     def test_cooling_delegates_interpolation_and_stops_at_gap_or_crossing(self):
         brew = _brew(
             _volume(131, "boil", 30),
-            _temperature(132, 100, automatic=True),
+            _temperature(132, 92, automatic=True),
             _volume(135, "cooling", 30, temperature=85, checkpoint="start"),
             _temperature(140, 65),
             _temperature(145, 45),

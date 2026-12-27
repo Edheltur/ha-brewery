@@ -28,7 +28,7 @@ from ..domain.efsm.journal_corrections import (
     validate_note,
     validate_timeline,
 )
-from ..domain.efsm.measurement import BOIL_TEMPERATURE_C, MeasurementHandler
+from ..domain.efsm.measurement import MeasurementHandler
 from ..domain.efsm.note import NoteHandler, note_fields
 from ..domain.efsm.sparge import SpargeWaterHandler
 from ..domain.efsm.top_up import TopUpWaterHandler
@@ -305,17 +305,25 @@ class BrewJournal:
         }
         journal = [*brew["journal"], entry]
         if fields.get("type") == "transition" and fields.get("to") == "cooling":
-            journal.append(
-                {
-                    "id": str(uuid4()),
-                    "stage": "cooling",
-                    "occurred_at": occurred_at.isoformat(),
-                    "type": "measurement",
-                    "metric": "temperature",
-                    "automatic": True,
-                    "value": {"value": BOIL_TEMPERATURE_C, "unit": "C"},
-                }
+            cooling_stage = next(
+                stage
+                for stage in brew["process"]["stages"]
+                if stage["name"] == "cooling"
             )
+            if (
+                temperature := cooling_stage.get("default_start_temperature")
+            ) is not None:
+                journal.append(
+                    {
+                        "id": str(uuid4()),
+                        "stage": "cooling",
+                        "occurred_at": occurred_at.isoformat(),
+                        "type": "measurement",
+                        "metric": "temperature",
+                        "automatic": True,
+                        "value": temperature,
+                    }
+                )
         return self._save(batch, brew, journal, expected_revision)
 
     def correct_entry(

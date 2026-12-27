@@ -721,6 +721,12 @@ class BatchPlanningTest(unittest.TestCase):
             )
         )
         self.assertEqual(brew["process"], process)
+        cooling = next(
+            stage for stage in brew["process"]["stages"] if stage["name"] == "cooling"
+        )
+        self.assertEqual(
+            cooling["default_start_temperature"], {"value": 100, "unit": "C"}
+        )
         self.assertLessEqual(before, datetime.fromisoformat(brew["started_at"]))
         self.assertLessEqual(
             datetime.fromisoformat(brew["started_at"]), datetime.now(UTC)

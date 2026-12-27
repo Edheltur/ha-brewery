@@ -290,6 +290,7 @@
     },
     {
       "name": "cooling",
+      "default_start_temperature": {"value": 100, "unit": "C"},
       "commands": [
         {
           "name": "measure_temperature",
