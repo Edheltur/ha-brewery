@@ -51,6 +51,7 @@ from ..documents.carbonation_sessions import (
     AssignmentConflict,
     CarbonationSessions,
     LivePressureRequest,
+    validate_priming_source_time,
 )
 from ..documents.catalog_projection import (
     recipe_summaries,
@@ -81,6 +82,7 @@ from ..domain.calculations.carbonation import (
     equilibrium_carbonation_vols,
     equilibrium_gauge_pressure,
 )
+from ..domain.calculations.priming import calculate_priming
 from ..domain.calculations.recipe_composition import recipe_composition
 from ..domain.calculations.recipe_scaling import UnscalableIngredientError
 from ..domain.calculations.recipe_style import recipe_style_ranges, resolve_bjcp_style
@@ -1755,6 +1757,28 @@ async def _async_carbonation_calculate(
 
 
 @websocket_api.async_response
+async def _async_priming_preview(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    if "source_at" in msg["priming"]:
+        try:
+            validate_priming_source_time(msg["priming"]["source_at"], msg["started_at"])
+        except ValueError:
+            connection.send_result(
+                msg["id"], {"model": "priming-v1", "reason": "invalid_source_time"}
+            )
+            return
+    try:
+        result = calculate_priming(
+            msg["priming"], msg.get("volume_l"), msg.get("target_vols")
+        )
+    except ValueError as error:
+        connection.send_error(msg["id"], "invalid_carbonation", str(error))
+        return
+    connection.send_result(msg["id"], result)
+
+
+@websocket_api.async_response
 async def _async_carbonation_pressure(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
 ) -> None:
@@ -2057,6 +2081,13 @@ def _command_schemas() -> dict[str, VolDictType]:
         ("type", "integer"): int,
         ("type", "boolean"): bool,
         ("type", "number"): probatio.Any(int, float),
+        (
+            "$ref",
+            "batch.json#/properties/carbonations/items/properties/priming",
+        ): schema_validator(
+            batch["properties"]["carbonations"]["items"]["properties"]["priming"],
+            "Expected priming inputs",
+        ),
         ("$ref", "#/$defs/CarbonationTemperatureSeries"): schema_validator(
             definitions["CarbonationTemperatureSeries"],
             "Expected up to 256 temperatures",
@@ -2167,6 +2198,7 @@ async def async_register_commands(hass: HomeAssistant) -> None:
         "brewery/carbonation/get": _async_carbonation,
         "brewery/carbonation/save": _async_carbonation,
         "brewery/carbonation/calculate": _async_carbonation_calculate,
+        "brewery/carbonation/priming_preview": _async_priming_preview,
         "brewery/carbonation/pressure": _async_carbonation_pressure,
         "brewery/brews/get": _async_brew,
         "brewery/brews/report": _async_brew,

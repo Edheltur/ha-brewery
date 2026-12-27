@@ -103,10 +103,10 @@ def main():
             runtime.replace('import("./"+o.u(a))', 'import("./ha/"+o.u(a))')
         )
         # Load the real input, checkbox, generic/text/select selectors and radio controls.
-        components = (
-            (*_COMPONENTS, 41420, 14616, 7108, 15785, 66640, 59810, 29470)
+        extra_components = (
+            (41420, 14616, 7108, 15785, 66640, 59810, 29470)
             if args.numeric_rows or args.measurement_states
-            else _COMPONENTS
+            else ()
         )
         (root / "modules.js").write_text(
             'import {load} from "./runtime.js";\n'
@@ -114,7 +114,10 @@ def main():
             'for (const chunk of await Promise.all(chunks.map(name => import("./ha/" + name)))) {\n'
             "  for (const [id, factory] of Object.entries(chunk.__webpack_modules__ ?? {})) load.m[id] ??= factory;\n"
             "}\n"
-            f"for (const id of {json.dumps(components)}) load(id);\n"
+            f"for (const id of {json.dumps(_COMPONENTS)}) load(id);\n"
+            'if (!new URLSearchParams(location.search).has("primingVisual")) {\n'
+            f"  for (const id of {json.dumps(extra_components)}) load(id);\n"
+            "}\n"
         )
         with ThreadingHTTPServer(
             ("127.0.0.1", args.port),

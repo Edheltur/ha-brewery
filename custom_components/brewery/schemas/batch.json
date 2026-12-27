@@ -295,6 +295,101 @@
               "additionalProperties": false
             }
           },
+          "priming": {
+            "title": "Priming",
+            "type": "object",
+            "properties": {
+              "primer": {
+                "enum": [
+                  "sucrose",
+                  "dextrose_anhydrous",
+                  "dextrose_monohydrate",
+                  "other"
+                ]
+              },
+              "fermentation": {
+                "enum": [
+                  "finished",
+                  "unknown",
+                  "unfinished"
+                ]
+              },
+              "source": {
+                "enum": [
+                  "unknown",
+                  "manual_measurement",
+                  "manual_estimate",
+                  "atmospheric",
+                  "closed"
+                ]
+              },
+              "source_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "residual_vols": {
+                "type": "number",
+                "minimum": 0
+              },
+              "temperature_c": {
+                "type": "number"
+              },
+              "pressure_bar": {
+                "type": "number"
+              },
+              "actual_mass_g": {
+                "type": "number",
+                "minimum": 0
+              },
+              "calculation": {
+                "title": "PrimingCalculation",
+                "type": "object",
+                "properties": {
+                  "model": {
+                    "enum": [
+                      "priming-v1"
+                    ]
+                  },
+                  "factor": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "mass_g": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "residual_vols": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "reason": {
+                    "enum": [
+                      "missing_inputs",
+                      "invalid_source_time",
+                      "outside_model",
+                      "other_primer",
+                      "fermentation_unfinished",
+                      "target_reached",
+                      "target_exceeded"
+                    ]
+                  },
+                  "limited_estimate": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "model"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "primer",
+              "fermentation",
+              "source"
+            ],
+            "additionalProperties": false
+          },
           "final_measurements": {
             "title": "CarbonationFinalMeasurements",
             "type": "object",

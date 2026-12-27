@@ -59,3 +59,13 @@ Record regulator settings, disconnections, gauge readings and CO₂ additions as
 You can change the valve or beer-temperature sensor during the session. The temperature chart uses Recorder for each assignment interval. Manual facts remain in the batch even if a device or Recorder history is removed. Finish each session explicitly and optionally record its final pressure and beer temperature. The result is an estimate assuming equilibrium. Use the original recipe target for BeerJSON export.
 
 For a current reading, the form shows the assigned sensor’s latest available temperature and reading time. You can enter the temperature manually. For a historical reading, enter the time in HA’s time zone and add the temperature if known. When editing an interval, enter an unambiguous date and time in the HA time zone. A blank, nonexistent, or ambiguous new time blocks saving. After a revision conflict, read the saved session and reopen the form before making changes again. Older sessions without a start time are available to view and explicitly delete.
+
+<a name="priming"></a>
+
+## Record carbonation with priming sugar
+
+Choose **Priming** in the carbonation editor of a completed batch. Use the transfer volume as a hint and enter the volume of this portion. Select the primer and fermentation status. For residual CO₂, record a manual measurement or estimate, choose a representative temperature from atmospheric fermentation, or enter measured beer temperature and gauge pressure for closed fermentation. Use evidence from the same portion before priming. Cooling after fermentation and a pressure setpoint cannot supply those readings.
+
+The dose is shown for the entered portion when there is enough evidence. Unknown fermentation status makes the estimate conditional. When fermentation is still in progress or the primer is **Other**, you can record the actual mass manually. In the active or completed session, use **Record added mass** or **Correct added mass** to update the fact. The calculation and its inputs remain available in the session details. Finish manually with an optional note. The calculation assumes complete fermentation of the primer and covers only dissolved CO₂.
+
+Before saving, the editor shows the residual CO₂ and its source. Changing the source clears its evidence fields, while keeping the portion volume and target. Use evidence from no later than the session start. If the evidence is unavailable, choose **Unknown** to record the session manually.

@@ -30,6 +30,8 @@ type Request = {
   temperature_c?: number;
   temperature_at?: string;
   temperature_assignment_id?: string;
+  priming?: Row["priming"];
+  volume_l?: number;
 };
 function mount(records: Row[] = [row]) {
   const viewId = shallowRef("A");
@@ -38,12 +40,14 @@ function mount(records: Row[] = [row]) {
     ["B", []],
   ]);
   let revision = 1;
+  const preview = vi.fn<(request: Request) => Promise<unknown>>(async () => ({}));
   let lose: (() => Promise<never>) | undefined;
   const callWS = vi.fn(async (request: Request): Promise<unknown> => {
     request = JSON.parse(JSON.stringify(request)) as Request;
     const sessions = rows.get(request.batch_id) ?? [];
     const read = () => ({
       revision,
+      transferred_volume_l: 30,
       devices: sessions.some((item) => item.spunding_assignments?.length)
         ? [{ id: "valve", name: "Valve" }]
         : [],
@@ -55,6 +59,7 @@ function mount(records: Row[] = [row]) {
     });
     if (request.type === "brewery/carbonation/get") return read();
     if (request.type === "brewery/carbonation/calculate") return {};
+    if (request.type === "brewery/carbonation/priming_preview") return preview(request);
     if (
       request.type !== "brewery/carbonation/save" &&
       request.type !== "brewery/carbonation/pressure"
@@ -73,8 +78,12 @@ function mount(records: Row[] = [row]) {
           at: started,
         },
       ];
-    } else if (position === -1 && request.session) sessions.push(structuredClone(request.session));
-    else if (request.session) sessions[position] = structuredClone(request.session);
+    } else if (position === -1 && request.session) {
+      const session = structuredClone(request.session);
+      if (session.priming)
+        session.priming.calculation = { model: "priming-v1", reason: "missing_inputs" };
+      sessions.push(session);
+    } else if (request.session) sessions[position] = structuredClone(request.session);
     else sessions.splice(position, 1);
     revision++;
     if (lose) {
@@ -147,6 +156,7 @@ function mount(records: Row[] = [row]) {
     viewId,
     client,
     writes,
+    preview,
     rows,
     setConcurrent(update: Partial<Row>) {
       Object.assign(rows.get("A")![0]!, update);
@@ -390,4 +400,170 @@ it("blocks invalid interval drafts in HA time and preserves an unchanged overlap
   expect(new Date(candidate!.spunding_assignments![0]!.ended_at!).toISOString()).toBe(
     "2026-03-29T22:00:00.000Z",
   );
+});
+
+async function selectPriming(ui: ReturnType<typeof mount>, name: string, value: string) {
+  for (const tag of ["ha-selector", "ha-selector-select"]) {
+    if (!customElements.get(tag)) customElements.define(tag, class extends HTMLElement {});
+  }
+  const control = await vi.waitFor(() => {
+    const element = ui.root.querySelector(`ha-selector[name="${name}"]`);
+    expect(element).toBeTruthy();
+    return element!;
+  });
+  control.dispatchEvent(new CustomEvent("value-changed", { detail: { value }, bubbles: true }));
+  await nextTick();
+}
+
+it("recovers a priming snapshot after lost acknowledgment and corrects mass after completion", async () => {
+  const ui = mount([]);
+  await ui.click(/^Start a session$/);
+  await selectPriming(ui, "method", "priming");
+  expect(ui.root.textContent).toContain("30 L from the transfer");
+  expect(ui.field(/^Volume/).value).toBe("");
+  ui.input(/^Volume/, "15");
+  ui.input(/^Target/, "2.4");
+  ui.loseNext();
+  await ui.click(/^Save$/);
+  await ui.click(/^Read saved session$/);
+  await vi.waitFor(() => expect(ui.root.querySelector("form")).toBeNull());
+  expect(ui.writes()).toHaveLength(1);
+  const session = ui.rows.get("A")![0]!;
+  expect(session).toMatchObject({ method: "priming", volume_l: 15, target_vols: 2.4 });
+  expect(ui.root.textContent).toContain("Calculated dose · Unknown");
+  await ui.click(/^Record added mass$/);
+  ui.input(/^Added$/, "60");
+  await ui.click(/^Save$/);
+  await ui.click(/^Finish session$/);
+  await ui.click(/^Save$/);
+  await ui.click(/^Correct added mass$/);
+  ui.input(/^Added$/, "61");
+  await ui.click(/^Save$/);
+  await vi.waitFor(() => expect(ui.root.textContent).toContain("61 g"));
+  expect(ui.writes()).toHaveLength(4);
+  expect(ui.rows.get("A")![0]?.facts).toBeUndefined();
+  expect(ui.rows.get("A")![0]?.priming?.calculation?.reason).toBe("missing_inputs");
+});
+
+it("clears incompatible evidence and discards the previous source response", async () => {
+  const ui = mount([]);
+  const late = Promise.withResolvers<unknown>();
+  ui.preview.mockImplementation(async ({ priming, volume_l }) => {
+    if (priming?.source === "atmospheric" && priming.temperature_c === 20 && priming.source_at) {
+      return { residual_vols: 0.8422111503, mass_g: volume_l === 27 ? 186.4584786 : 103.5880437 };
+    }
+    if (priming?.source === "atmospheric" && priming.temperature_c === 21) return late.promise;
+    if (
+      priming?.source === "closed" &&
+      priming.pressure_bar === 1 &&
+      priming.temperature_c === 12 &&
+      priming.source_at
+    ) {
+      return { residual_vols: 2.1497298166, mass_g: 23.5 };
+    }
+    if (priming?.source === "manual_estimate" && priming.residual_vols === 0 && priming.source_at) {
+      return { residual_vols: 0, mass_g: 0.75 };
+    }
+    return {};
+  });
+  await ui.click(/^Start a session$/);
+  await selectPriming(ui, "method", "priming");
+  ui.input(/^Volume/, "15");
+  ui.input(/^Target/, "2.4");
+  await selectPriming(ui, "source", "atmospheric");
+  ui.input(/^Evidence time$/, "2026-01-01T12:00");
+  ui.input(/^Effective fermentation temperature$/, "20");
+  await vi.waitFor(() => expect(ui.root.textContent).toContain("0.842211 vols"));
+  expect(ui.root.textContent).toContain("104 g");
+  ui.input(/^Started/, "");
+  await vi.waitFor(() => expect(ui.root.textContent).toContain("Calculated dose · Unknown"));
+  ui.input(/^Started/, "2026-12-26T12:00");
+  ui.input(/^Volume/, "27");
+  await vi.waitFor(() =>
+    expect(ui.preview).toHaveBeenLastCalledWith(expect.objectContaining({ volume_l: 27 })),
+  );
+  await vi.waitFor(() => expect(ui.root.textContent).toContain("186 g"));
+  ui.input(/^Effective fermentation temperature$/, "21");
+  await vi.waitFor(() =>
+    expect(ui.preview).toHaveBeenLastCalledWith(
+      expect.objectContaining({ priming: expect.objectContaining({ temperature_c: 21 }) }),
+    ),
+  );
+  await selectPriming(ui, "source", "closed");
+  expect(ui.field(/^Evidence time$/).value).toBe("");
+  expect(ui.field(/^Measured beer temperature$/).value).toBe("");
+  expect(ui.field(/^Volume/).value).toBe("27");
+  expect(ui.field(/^Target/).value).toBe("2.4");
+  late.resolve({ residual_vols: 0.8422111503, mass_g: 186.4584786 });
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  await nextTick();
+  expect(ui.root.textContent).not.toContain("0.842211 vols");
+  expect(ui.root.textContent).not.toContain("186 g");
+  expect(ui.root.textContent).toContain("Closed fermentation estimate · Unknown");
+  expect(ui.root.textContent).toContain("Calculated dose · Unknown");
+  ui.input(/^Evidence time$/, "2026-01-01T12:00");
+  ui.input(/^Measured beer temperature$/, "12");
+  ui.input(/^Measured gauge pressure$/, "1");
+  await vi.waitFor(() => expect(ui.root.textContent).toContain("2.149730 vols"));
+  expect(ui.root.textContent).toContain("24 g");
+  expect(ui.root.textContent).not.toContain("186 g");
+  await selectPriming(ui, "source", "manual_estimate");
+  ui.input(/^Evidence time$/, "2026-01-01T12:00");
+  ui.input(/^Residual CO₂$/, "0");
+  await vi.waitFor(() => expect(ui.root.textContent).toContain("Less than 1 g"));
+  expect(ui.root.textContent).toContain("Manual CO₂ estimate · 0 vols");
+  await selectPriming(ui, "source", "manual_measurement");
+  expect(ui.field(/^Evidence time$/).value).toBe("");
+  expect(ui.field(/^Residual CO₂$/).value).toBe("");
+  ui.input(/^Evidence time$/, "2099-01-01T12:00");
+  await nextTick();
+  const invalid = ui.field(/^Evidence time$/);
+  expect(invalid.getAttribute("aria-invalid")).toBe("true");
+  expect(document.getElementById(invalid.getAttribute("aria-describedby")!)?.textContent).toContain(
+    "no later",
+  );
+});
+
+it("keeps legacy priming read-only even with an attached calculation payload", async () => {
+  const ui = mount([
+    {
+      id: "legacy",
+      method: "priming",
+      priming: {
+        primer: "sucrose",
+        source: "unknown",
+        fermentation: "unknown",
+      },
+    },
+  ]);
+  await ui.click(/#legacy/);
+  expect(ui.button(/^Record added mass$/)).toBeUndefined();
+  expect(ui.button(/^Finish session$/)).toBeUndefined();
+  await ui.click(/^Delete session$/);
+  await ui.click(/^Confirm deletion$/);
+  expect(ui.writes()).toHaveLength(1);
+  expect(ui.writes()[0]?.session).toBeUndefined();
+});
+
+it("keeps otherwise identical portions addressable in the list, header and mass form", async () => {
+  const portion: Row = {
+    ...row,
+    method: "priming",
+    destination: undefined,
+    priming: { primer: "sucrose", source: "unknown", fermentation: "unknown" },
+  };
+  const ui = mount([
+    { ...portion, id: "portion-a" },
+    { ...portion, id: "portion-b" },
+  ]);
+  await ui.click(/#portion-b/);
+  await ui.click(/^Record added mass$/);
+  expect(ui.root.querySelector("h4")?.textContent).toContain("#portion-b");
+  expect(ui.root.querySelector("form")?.textContent).toContain("#portion-b");
+  ui.input(/^Added$/, "60");
+  await ui.click(/^Save$/);
+  expect(ui.writes()[0]?.session_id).toBe("portion-b");
+  await ui.click(/^All sessions$/);
+  expect(ui.button(/#portion-a/)).toBeTruthy();
+  expect(ui.button(/#portion-b/)).toBeTruthy();
 });

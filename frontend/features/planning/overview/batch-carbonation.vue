@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { computed, onScopeDispose, ref, shallowRef, watch } from "vue";
+import { computed, onScopeDispose, ref, shallowRef, useId, watch } from "vue";
 import BreweryForm from "../../../shared/forms/brewery-form.vue";
 import type { FormDefinition, FormValues } from "../../../shared/forms/models.jsonschema";
 import DecimalInput from "../../../shared/forms/decimal-input.vue";
 import { confirmDeletion, restoreDeletionFocus } from "../../../shared/ha/ha-confirm-deletion";
-import { useHaComponents } from "../../../shared/ha/ha-components";
+import { useHaComponents, type HaSelectorConfig } from "../../../shared/ha/ha-components";
 import { useRecipeScreenUi } from "../../../shared/components/recipe-screen-ui";
 import { formatDateTime, zonedWallTime } from "../../../shared/formatting/date-time-format";
 import { callBreweryWS, wsErrorCode } from "../../../websocket/home-assistant";
@@ -15,6 +15,8 @@ import { degreesC } from "./carbonation-history";
 
 type Result = Commands["brewery/carbonation/get"]["result"];
 type Session = NonNullable<Commands["brewery/carbonation/save"]["request"]["session"]>;
+type Priming = NonNullable<Session["priming"]>;
+type PrimingResult = NonNullable<Priming["calculation"]>;
 type Fact = NonNullable<Session["facts"]>[number];
 type FactKind = Fact["kind"];
 type Fields = {
@@ -35,20 +37,53 @@ const props = defineProps<{ batchId: string; visible: boolean; sessions?: Sessio
 const { hass, i18n } = useRecipeScreenUi();
 const t = (key: string) => i18n.value.translateDynamic(`carbonation.${key}`);
 const fieldLabel = (key: string) => t(key)?.replace(/, (?:bar|бар|°C|vols|L|л)$/i, "");
+const form = ref<"new" | "historical" | "edit" | "finish" | "equipment" | "priming_mass">();
+const newForm = computed(() => form.value === "new" || form.value === "historical");
 const { stateOf } = useHaComponents(
-  () => ["selector", "buttons", "dialog"],
+  () =>
+    newForm.value ? ["selector", "select", "buttons", "dialog"] : ["selector", "buttons", "dialog"],
   () => hass.value,
 );
 const snapshot = shallowRef<Result>();
 const selectorState = computed(() => stateOf("selector"));
+const selectState = computed(() => stateOf("select"));
 const actionButton = computed(() => (stateOf("buttons") === "ready" ? "ha-button" : "button"));
 const selected = ref<string>();
 const sessions = computed(
   () => snapshot.value?.batch.carbonations ?? (snapshot.value ? [] : (props.sessions ?? [])),
 );
 const session = computed(() => sessions.value.find((row) => row.id === selected.value));
-const form = ref<"new" | "historical" | "edit" | "finish" | "equipment">();
 const fields = ref<Fields>();
+const method = ref<Session["method"]>("forced");
+const primers = ["sucrose", "dextrose_anhydrous", "dextrose_monohydrate", "other"] as const;
+const residualSources = [
+  "unknown",
+  "manual_measurement",
+  "manual_estimate",
+  "atmospheric",
+  "closed",
+] as const;
+const fermentationStates = ["unknown", "finished", "unfinished"] as const;
+const primingDraft = ref({
+  primer: "sucrose" as Priming["primer"],
+  source: "unknown" as Priming["source"],
+  fermentation: "unknown" as Priming["fermentation"],
+  at: "",
+  residual: "",
+  temperature: "",
+  pressure: "",
+  actualMass: "",
+});
+const primingPreview = shallowRef<PrimingResult>();
+const primingPreviewFailed = ref(false);
+const manualResidual = computed(
+  () =>
+    primingDraft.value.source === "manual_measurement" ||
+    primingDraft.value.source === "manual_estimate",
+);
+const equilibriumResidual = computed(
+  () => primingDraft.value.source === "atmospheric" || primingDraft.value.source === "closed",
+);
 const dateDefinition = shallowRef<FormDefinition>();
 const editedSpunding = ref<Assignment[]>([]);
 const editedTemperature = ref<Assignment[]>([]);
@@ -152,9 +187,163 @@ function numeric(value?: string) {
   return result;
 }
 const text = (value?: number) => (value === undefined ? "" : String(value));
-function formatNumber(value: number, precision = 2) {
+const primingControls = computed(() => {
+  const options = (
+    values: readonly string[],
+    prefix = "",
+  ): Extract<HaSelectorConfig, { select: unknown }> => ({
+    select: {
+      mode: "dropdown",
+      options: values.map((value) => ({ value, label: t(prefix + value) ?? value })),
+    },
+  });
+  const controls: {
+    name: string;
+    value: string;
+    label: string | undefined;
+    config: ReturnType<typeof options>;
+    change: (value: string) => void;
+  }[] = [
+    {
+      name: "method",
+      value: method.value,
+      label: t("priming_method"),
+      config: options(["forced", "priming"]),
+      change: (value: string) => {
+        if ((value === "forced" || value === "priming") && value !== method.value) {
+          method.value = value;
+          changeMethod();
+        }
+      },
+    },
+  ];
+  if (method.value === "priming") {
+    const draft = primingDraft.value;
+    controls.push(
+      {
+        name: "primer",
+        value: draft.primer,
+        label: t("priming_primer"),
+        config: options(primers),
+        change: (value) => {
+          const choice = primers.find((item) => item === value);
+          if (choice) draft.primer = choice;
+        },
+      },
+      {
+        name: "fermentation",
+        value: draft.fermentation,
+        label: t("priming_fermentation"),
+        config: options(fermentationStates, "priming_status_"),
+        change: (value) => {
+          const choice = fermentationStates.find((item) => item === value);
+          if (choice) draft.fermentation = choice;
+        },
+      },
+      {
+        name: "source",
+        value: draft.source,
+        label: t("priming_source"),
+        config: options(residualSources),
+        change: (value) => {
+          const choice = residualSources.find((item) => item === value);
+          if (choice && choice !== draft.source) {
+            Object.assign(draft, {
+              source: choice,
+              at: "",
+              residual: "",
+              temperature: "",
+              pressure: "",
+            });
+          }
+        },
+      },
+    );
+  }
+  return controls;
+});
+const invalidPrimingTime = computed(() => {
+  const { at, source } = primingDraft.value;
+  if (!newForm.value || method.value !== "priming" || source === "unknown" || !at || !fields.value)
+    return false;
+  try {
+    const latest = fields.value.started ? Date.parse(iso(fields.value.started)) : Date.now();
+    return Date.parse(iso(at)) > Math.min(latest, Date.now());
+  } catch {
+    return true;
+  }
+});
+const primingTimeError = computed(
+  () => invalidPrimingTime.value || primingPreview.value?.reason === "invalid_source_time",
+);
+const primingTimeErrorId = useId();
+
+function primingInputs(): Priming {
+  const draft = primingDraft.value;
+  return {
+    primer: draft.primer,
+    source: draft.source,
+    fermentation: draft.fermentation,
+    source_at: draft.source !== "unknown" && draft.at ? iso(draft.at) : undefined,
+    residual_vols: manualResidual.value ? numeric(draft.residual) : undefined,
+    temperature_c: equilibriumResidual.value ? numeric(draft.temperature) : undefined,
+    pressure_bar: draft.source === "closed" ? numeric(draft.pressure) : undefined,
+  };
+}
+function primingMass(result?: PrimingResult) {
+  const mass = result?.mass_g;
+  if (mass === undefined) return t("unknown");
+  if (mass > 0 && mass < 1) return t("priming_below_step");
+  return i18n.value.translateDynamic("carbonation.priming_grams", { mass: formatNumber(mass, 0) });
+}
+function changeMethod() {
+  if (!fields.value) return;
+  fields.value.volume =
+    method.value === "priming" ? "" : text(snapshot.value?.transferred_volume_l);
+}
+const previewRequest = computed<
+  Commands["brewery/carbonation/priming_preview"]["request"] | undefined
+>(() => {
+  if (!newForm.value || method.value !== "priming" || !fields.value) return undefined;
+  try {
+    if (invalidPrimingTime.value) return undefined;
+    return {
+      priming: primingInputs(),
+      started_at: iso(fields.value.started),
+      volume_l: numeric(fields.value.volume),
+      target_vols: numeric(fields.value.target),
+    };
+  } catch {
+    return undefined;
+  }
+});
+watch(previewRequest, (request, _, onCleanup) => {
+  const owner = hass.value;
+  primingPreview.value = undefined;
+  primingPreviewFailed.value = false;
+  if (!request || !owner) return;
+  let current = true;
+  const timer = setTimeout(async () => {
+    try {
+      const result = await callBreweryWS(owner, {
+        type: "brewery/carbonation/priming_preview",
+        ...request,
+      });
+      if (current) primingPreview.value = result;
+    } catch {
+      if (current) primingPreviewFailed.value = true;
+    }
+  }, 200);
+  onCleanup(() => {
+    current = false;
+    clearTimeout(timer);
+  });
+});
+
+function formatNumber(value: number, precision = 2, minimumFractionDigits = 0) {
   return Intl.NumberFormat(hass.value?.language ?? "en", {
     maximumFractionDigits: precision,
+    minimumFractionDigits,
   }).format(value);
 }
 function formatTime(value?: string) {
@@ -196,7 +385,8 @@ function newSessionId() {
 let unconfirmed: { id: string; candidate?: Session; factId?: string } | undefined;
 function stableJson(value: unknown): string {
   return JSON.stringify(value, (key, item: unknown) => {
-    if (key === "live_setpoint" || key === "live_reading") return undefined;
+    if (key === "live_setpoint" || key === "live_reading" || key === "calculation")
+      return undefined;
     if (item === null || typeof item !== "object" || Array.isArray(item)) return item;
     return Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b)));
   });
@@ -281,6 +471,17 @@ function enter(mode: NonNullable<typeof form.value>) {
   if (!snapshot.value || pending.value || uncertain.value) return;
   draftRevision.value = snapshot.value.revision;
   const row = mode === "new" || mode === "historical" ? undefined : session.value;
+  method.value = row?.method ?? "forced";
+  primingDraft.value = {
+    primer: "sucrose",
+    source: "unknown",
+    fermentation: "unknown",
+    at: "",
+    residual: "",
+    temperature: "",
+    pressure: "",
+    actualMass: text(row?.priming?.actual_mass_g),
+  };
   const brew = snapshot.value?.batch.brew;
   const recipeTarget = brew && "recipe" in brew ? brew.recipe.beerjson.carbonation : undefined;
   fields.value = {
@@ -297,7 +498,7 @@ function enter(mode: NonNullable<typeof form.value>) {
     note: row?.final_measurements?.note ?? "",
   };
   const dates: FormDefinition = { schema: [], data: {} };
-  if (mode !== "equipment" && mode !== "finish") {
+  if (mode !== "equipment" && mode !== "finish" && mode !== "priming_mass") {
     dates.schema.push({
       name: "started",
       label_key: "carbonation.started_at",
@@ -306,7 +507,7 @@ function enter(mode: NonNullable<typeof form.value>) {
     });
     dates.data.started = fields.value.started;
   }
-  if (mode === "historical" || mode === "finish" || row?.ended_at) {
+  if (mode === "historical" || mode === "finish" || (row?.ended_at && mode !== "priming_mass")) {
     dates.schema.push({
       name: "ended",
       label_key: "carbonation.ended_at",
@@ -463,12 +664,19 @@ function assignments(
 }
 function submit(dates: FormValues) {
   const values = fields.value;
-  if (!values || !form.value || invalidAssignmentDate.value) return;
+  if (!values || !form.value || invalidAssignmentDate.value || invalidPrimingTime.value) return;
   if (typeof dates.started === "string") values.started = dates.started;
   if (typeof dates.ended === "string") values.ended = dates.ended;
   try {
     const mode = form.value;
     const old = mode === "new" || mode === "historical" ? undefined : session.value;
+    if (mode === "priming_mass") {
+      if (!old?.priming) return;
+      const mass = numeric(primingDraft.value.actualMass);
+      if (mass === undefined || mass < 0) throw new Error("Invalid priming mass");
+      void mutate(old.id, { ...old, priming: { ...old.priming, actual_mass_g: mass } });
+      return;
+    }
     const started =
       mode === "finish" || mode === "equipment"
         ? old?.started_at
@@ -478,6 +686,25 @@ function submit(dates: FormValues) {
       mode === "historical" || mode === "finish" || old?.ended_at
         ? iso(values.ended, old?.ended_at)
         : undefined;
+    if (method.value === "priming") {
+      const id = old?.id ?? newSessionId();
+      const priming = old?.priming ?? primingInputs();
+      const candidate: Session = old
+        ? { ...old, ended_at: ended }
+        : {
+            id,
+            method: "priming",
+            started_at: started,
+            ended_at: ended,
+            destination: values.destination || undefined,
+            volume_l: numeric(values.volume),
+            target_vols: numeric(values.target),
+            priming,
+          };
+      if (ended && values.note) candidate.final_measurements = { note: values.note };
+      void mutate(id, candidate);
+      return;
+    }
     const at = mode === "equipment" ? now() : started;
     const valveRows =
       mode === "edit"
@@ -688,6 +915,7 @@ const manualTemperatureReading = computed(() =>
 const manualTemperature = computed(() => manualTemperatureReading.value?.temperature_c);
 const displayedTemperature = computed(() => sensorTemperature.value ?? manualTemperature.value);
 const recommendationInputs = computed(() => {
+  if (form.value && method.value === "priming") return undefined;
   let temperature: number | undefined;
   let target: number | undefined;
   try {
@@ -854,7 +1082,54 @@ function duration(start?: string, end = now()) {
         {{ t("ended_at") }} ·
         <time :datetime="session.ended_at">{{ formatTime(session.ended_at) }}</time>
       </p>
-      <template v-if="session.final_measurements">
+      <template v-if="session.priming">
+        <p>{{ t("priming_primer") }} · {{ t(session.priming.primer) }}</p>
+        <p>{{ t("priming_dose") }} · {{ primingMass(session.priming.calculation) }}</p>
+        <p>
+          {{ t("priming_added") }} ·
+          {{
+            session.priming.actual_mass_g === undefined
+              ? t("unknown")
+              : i18n.translateDynamic("carbonation.priming_grams", {
+                  mass: formatNumber(session.priming.actual_mass_g, 6),
+                })
+          }}
+        </p>
+        <p v-if="session.priming.calculation?.reason">
+          {{ t("priming_" + session.priming.calculation.reason) }}
+        </p>
+        <details>
+          <summary>{{ t("priming_basis") }}</summary>
+          <p>
+            {{ t("priming_residual") }} ·
+            {{
+              session.priming.calculation?.residual_vols === undefined
+                ? t("unknown")
+                : formatNumber(session.priming.calculation.residual_vols, 6) + " vols"
+            }}
+          </p>
+          <p>{{ t(session.priming.source) }} · {{ formatTime(session.priming.source_at) }}</p>
+          <p v-if="session.priming.temperature_c !== undefined">
+            {{ formatNumber(session.priming.temperature_c) }} °C
+          </p>
+          <p v-if="session.priming.pressure_bar !== undefined">
+            {{ formatNumber(session.priming.pressure_bar) }} bar
+          </p>
+          <p>
+            {{ session.priming.calculation?.model
+            }}<template v-if="session.priming.calculation?.factor !== undefined">
+              · {{ formatNumber(session.priming.calculation.factor, 6) }} g/(L·vol)</template
+            >
+          </p>
+          <p v-if="session.priming.calculation?.limited_estimate">{{ t("priming_limited") }}</p>
+        </details>
+        <p>{{ t("priming_assumptions") }}</p>
+        <p v-if="session.priming.fermentation === 'unknown'">
+          {{ t("priming_fermentation_unknown") }}
+        </p>
+        <p v-if="session.final_measurements?.note">{{ session.final_measurements.note }}</p>
+      </template>
+      <template v-else-if="session.final_measurements">
         <p v-if="session.final_measurements.pressure_bar !== undefined">
           {{ t("final_pressure") }} · {{ formatNumber(session.final_measurements.pressure_bar) }}
         </p>
@@ -881,7 +1156,26 @@ function duration(start?: string, end = now()) {
       </template>
       <p v-else-if="session.ended_at && session.started_at">{{ t("estimate_missing") }}</p>
       <div v-if="!form && !fact && !confirmDelete" class="actions">
-        <button v-if="live" type="button" @click="enter('finish')">{{ t("finish") }}</button>
+        <button
+          v-if="session.started_at && session.priming"
+          type="button"
+          @click="enter('priming_mass')"
+        >
+          {{
+            t(
+              session.priming.actual_mass_g === undefined
+                ? "priming_add_mass"
+                : "priming_correct_mass",
+            )
+          }}
+        </button>
+        <button
+          v-if="live || (session.started_at && session.priming && !session.ended_at)"
+          type="button"
+          @click="enter('finish')"
+        >
+          {{ t("finish") }}
+        </button>
         <button v-if="live" type="button" @click="enter('equipment')">
           {{ t("equipment") }}
         </button>
@@ -909,7 +1203,11 @@ function duration(start?: string, end = now()) {
       {{ t("recommendation") }} ·
       {{ formatNumber(pressureCalculation.recommended_pressure_bar) }} bar
     </p>
-    <p v-else-if="form || (session?.started_at && session.method === 'forced')">
+    <p
+      v-else-if="
+        (form && method === 'forced') || (session?.started_at && session.method === 'forced')
+      "
+    >
       {{ t(pressureCalculation?.recommendation_reason ?? "missing_inputs") }}
     </p>
     <p
@@ -938,15 +1236,54 @@ function duration(start?: string, end = now()) {
       :hass="hass"
       :i18n="i18n"
       :pending="pending || uncertain"
-      :confirm-disabled="invalidAssignmentDate"
+      :confirm-disabled="invalidAssignmentDate || invalidPrimingTime"
       :confirm-label="t('save')"
       :cancel-label="t('cancel')"
+      @change="
+        (name, values) => {
+          if (fields && name === 'started')
+            fields.started = typeof values.started === 'string' ? values.started : '';
+        }
+      "
       @confirm="submit"
       @cancel="closeForm()"
     >
       <template #before-actions>
         <div class="fields">
-          <template v-if="form !== 'finish' && form !== 'equipment'">
+          <template v-if="newForm">
+            <template v-for="control in primingControls" :key="control.name">
+              <label v-if="selectorState === 'error' || selectState === 'error'">
+                {{ control.label }}
+                <select
+                  :value="control.value"
+                  @change="control.change(($event.target as HTMLSelectElement).value)"
+                >
+                  <option
+                    v-for="option in control.config.select.options"
+                    :key="option.value"
+                    :value="option.value"
+                  >
+                    {{ option.label }}
+                  </option>
+                </select>
+              </label>
+              <ha-selector
+                v-else-if="selectorState === 'ready'"
+                :name="control.name"
+                :hass.prop="hass"
+                :label.prop="control.label"
+                :selector.prop="control.config"
+                :value.prop="control.value"
+                :required.prop="true"
+                :disabled.prop="pending || uncertain || selectState !== 'ready'"
+                @value-changed="
+                  typeof $event.detail.value === 'string' && control.change($event.detail.value)
+                "
+              />
+              <p v-else role="status">{{ i18n.t("ui.states.loading") }}</p>
+            </template>
+          </template>
+          <template v-if="form !== 'finish' && form !== 'equipment' && form !== 'priming_mass'">
             <label>{{ t("destination") }}<input v-model="fields.destination" /></label>
             <DecimalInput
               :value="fields.volume"
@@ -955,7 +1292,16 @@ function duration(start?: string, end = now()) {
               :disabled="pending || uncertain"
               @input="fields.volume = $event"
             />
-            <p v-if="volumeFromTransfer">{{ t("volume_source") }}</p>
+            <p
+              v-if="newForm && method === 'priming' && snapshot?.transferred_volume_l !== undefined"
+            >
+              {{
+                i18n.translateDynamic("carbonation.priming_transfer_hint", {
+                  volume: formatNumber(snapshot.transferred_volume_l),
+                })
+              }}
+            </p>
+            <p v-else-if="volumeFromTransfer">{{ t("volume_source") }}</p>
             <DecimalInput
               :value="fields.target"
               :label="fieldLabel('target')"
@@ -964,7 +1310,7 @@ function duration(start?: string, end = now()) {
               @input="fields.target = $event"
             />
             <DecimalInput
-              v-if="form === 'new' || form === 'historical'"
+              v-if="newForm && method === 'forced'"
               :value="fields.temperature"
               :label="fieldLabel('temperature')"
               unit="°C"
@@ -973,6 +1319,90 @@ function duration(start?: string, end = now()) {
               @input="fields.temperature = $event"
             />
           </template>
+          <template v-if="newForm && method === 'priming'">
+            <template v-if="primingDraft.source !== 'unknown'">
+              <p>{{ t("priming_own_portion") }}</p>
+              <label
+                >{{ t("priming_source_at") }}
+                <input
+                  v-model="primingDraft.at"
+                  type="datetime-local"
+                  step="1"
+                  :aria-invalid="primingTimeError || undefined"
+                  :aria-describedby="primingTimeError ? primingTimeErrorId : undefined"
+                />
+              </label>
+            </template>
+            <p v-if="primingTimeError" :id="primingTimeErrorId" role="alert">
+              {{ t("priming_invalid_source_time") }}
+            </p>
+            <DecimalInput
+              v-if="manualResidual"
+              :value="primingDraft.residual"
+              :label="t('priming_residual')"
+              unit="vols"
+              @input="primingDraft.residual = $event"
+            />
+            <template v-if="equilibriumResidual">
+              <DecimalInput
+                :value="primingDraft.temperature"
+                :label="
+                  t(
+                    primingDraft.source === 'atmospheric'
+                      ? 'priming_effective_temperature'
+                      : 'priming_measured_temperature',
+                  )
+                "
+                unit="°C"
+                signed
+                @input="primingDraft.temperature = $event"
+              />
+              <p v-if="primingDraft.source === 'atmospheric'">{{ t("priming_cold_crash") }}</p>
+            </template>
+            <DecimalInput
+              v-if="primingDraft.source === 'closed'"
+              :value="primingDraft.pressure"
+              :label="t('priming_measured_pressure')"
+              unit="bar"
+              @input="primingDraft.pressure = $event"
+            />
+            <p>
+              {{ t("priming_residual") }} · {{ t(primingDraft.source) }} ·
+              {{
+                primingPreview?.residual_vols === undefined
+                  ? t("unknown")
+                  : formatNumber(primingPreview.residual_vols, 6, equilibriumResidual ? 6 : 0) +
+                    " vols"
+              }}
+            </p>
+            <p role="status">
+              {{ t("priming_dose") }} · {{ primingMass(primingPreview) }}
+              <template v-if="previewRequest?.volume_l !== undefined">
+                · {{ formatNumber(previewRequest.volume_l) }} L</template
+              >
+            </p>
+            <p v-if="primingPreviewFailed">{{ t("invalid") }}</p>
+            <p v-if="primingPreview?.reason && primingPreview.reason !== 'invalid_source_time'">
+              {{ t("priming_" + primingPreview.reason) }}
+            </p>
+            <p v-if="primingPreview?.limited_estimate">{{ t("priming_limited") }}</p>
+            <p>{{ t("priming_assumptions") }}</p>
+            <p v-if="primingDraft.fermentation === 'unknown'">
+              {{ t("priming_fermentation_unknown") }}
+            </p>
+          </template>
+          <template v-if="form === 'priming_mass'">
+            <p v-if="session">{{ identity(session) }}</p>
+            <DecimalInput
+              :value="primingDraft.actualMass"
+              :label="t('priming_added')"
+              unit="g"
+              @input="primingDraft.actualMass = $event"
+            />
+          </template>
+          <label v-if="method === 'priming' && (form === 'historical' || form === 'finish')">
+            {{ t("note") }}<textarea v-model="fields.note" />
+          </label>
           <template v-if="form === 'edit'">
             <p v-if="invalidAssignmentDate" role="alert">{{ t("invalid_assignment_time") }}</p>
             <fieldset
@@ -1006,7 +1436,7 @@ function duration(start?: string, end = now()) {
               </label>
             </fieldset>
           </template>
-          <template v-if="['new', 'historical', 'equipment'].includes(form)">
+          <template v-if="method === 'forced' && ['new', 'historical', 'equipment'].includes(form)">
             <label
               >{{ t("spunding") }}
               <select v-model="fields.valve">
@@ -1040,7 +1470,12 @@ function duration(start?: string, end = now()) {
             />
             <p v-if="missingStatistics" role="status">{{ t("no_statistics") }}</p>
           </template>
-          <template v-if="form === 'historical' || form === 'finish' || session?.ended_at">
+          <template
+            v-if="
+              method === 'forced' &&
+              (form === 'historical' || form === 'finish' || session?.ended_at)
+            "
+          >
             <DecimalInput
               :value="fields.finalPressure"
               :label="fieldLabel('final_pressure')"
@@ -1240,6 +1675,7 @@ function duration(start?: string, end = now()) {
   margin: 0;
   min-width: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--ha-space-3, 12px);
   overflow-wrap: anywhere;
 }
@@ -1252,7 +1688,11 @@ function duration(start?: string, end = now()) {
 .fields,
 .fields label {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--ha-space-1, 4px);
+  min-width: 0;
+}
+.fields ha-selector {
   min-width: 0;
 }
 .fields input,
