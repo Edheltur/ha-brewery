@@ -411,12 +411,14 @@ class SpundingTest(WebSocketTestCase):
         self.assertEqual(writer.await_count, 2)
         self.assertEqual(published, [(2, first.id), (3, second.id)])
 
-    async def _complete_for_carbonation(self, batch_id):
+    async def _complete_for_carbonation(self, batch_id, *, legacy_sessions=None):
         def make_completed(store):
             with store.transaction():
                 current = store.read("batch", batch_id)
                 batch = current.payload
                 batch["brew"]["process"]["initial_stage"] = "completed"
+                if legacy_sessions is not None:
+                    batch["carbonations"] = legacy_sessions
                 return store.replace(
                     "batch",
                     batch_id,
@@ -434,7 +436,8 @@ class SpundingTest(WebSocketTestCase):
         valve = await self.add_valve(name="Concurrent")
         revisions = [await self._complete_for_carbonation(batch_id) for batch_id in ids]
         storage = self.entry.runtime_data
-        boundary = dt_util.utcnow() - timedelta(hours=1)
+        boundary = dt_util.parse_datetime("2026-12-26T07:00:00Z")
+        self.assertIsNotNone(boundary)
         active = {
             "id": "session",
             "method": "forced",
@@ -484,18 +487,102 @@ class SpundingTest(WebSocketTestCase):
         historical = deepcopy(active)
         earlier = (boundary - timedelta(hours=2)).isoformat()
         historical["started_at"] = earlier
-        historical["ended_at"] = boundary.isoformat()
+        historical["ended_at"] = "2026-12-26T12:00:00+05:00"
         historical["spunding_assignments"][0].update(
             started_at=earlier, ended_at=historical["ended_at"]
         )
         saved = await save(loser, historical)
         revisions[loser] = saved.revision
-        overlapping = (boundary + timedelta(seconds=1)).isoformat()
-        historical["ended_at"] = overlapping
-        historical["spunding_assignments"][0]["ended_at"] = overlapping
+        revisions[winner] = outcomes[winner].revision
+        overlapping = deepcopy(active)
+        earlier_start = "2026-12-26T06:59:59Z"
+        overlapping["started_at"] = earlier_start
+        overlapping["spunding_assignments"][0]["started_at"] = earlier_start
+        with self.assertRaises(AssignmentConflict):
+            await save(winner, overlapping)
+        self.assertEqual(await read(winner), outcomes[winner])
+        historical["ended_at"] = "2026-12-26T12:00:01+05:00"
+        historical["spunding_assignments"][0]["ended_at"] = historical["ended_at"]
         with self.assertRaises(AssignmentConflict):
             await save(loser, historical)
         self.assertEqual((await read(loser)).payload, saved.payload)
+
+    async def test_legacy_sessions_are_readable_but_can_only_be_deleted(self):
+        started = await self._start_brew_for_ws()
+        batch_id = started["batch"]["id"]
+        valve = await self.add_valve(name="Legacy valve", initial_setpoint=1.5)
+        number, _ = self.entities(valve)
+        legacy = [
+            {"id": "legacy-a", "method": "forced"},
+            {
+                "id": "legacy-b",
+                "method": "forced",
+                "ended_at": "2026-12-26T12:00:00+05:00",
+            },
+        ]
+        revision = await self._complete_for_carbonation(
+            batch_id, legacy_sessions=legacy
+        )
+
+        async def command(name, **values):
+            return await self._command(
+                name, namespace="carbonation", batch_id=batch_id, **values
+            )
+
+        before = (await command("get"))["result"]
+        self.assertEqual(before["batch"]["carbonations"], legacy)
+        self.assertNotIn("occupied_by", before["devices"][0])
+        begins = dt_util.utcnow().isoformat()
+        active = {
+            "id": "live",
+            "method": "forced",
+            "started_at": begins,
+            "spunding_assignments": [
+                {
+                    "id": "live assignment",
+                    "source_id": valve.subentry_id,
+                    "started_at": begins,
+                }
+            ],
+        }
+        live = (
+            await command(
+                "save", session_id="live", session=active, expected_revision=revision
+            )
+        )["result"]
+        await self.set_pressure(number, 2)
+        live = (await command("get"))["result"]
+        active = live["batch"]["carbonations"][-1]
+        self.assertEqual(active["facts"][0]["pressure_bar"], 2)
+        live_revision = live["revision"]
+        for row in legacy:
+            altered = {**row, "started_at": "2026-12-26T06:00:00Z"}
+            for candidate in (row, altered):
+                rejected = await command(
+                    "save",
+                    session_id=row["id"],
+                    session=candidate,
+                    expected_revision=live_revision,
+                )
+                self.assertEqual(rejected["error"]["code"], "invalid_carbonation")
+        stale = await command("save", session_id="legacy-a", expected_revision=revision)
+        self.assertEqual(stale["error"]["code"], "revision_conflict")
+        self.assertEqual((await command("get"))["result"], live)
+
+        previous_state = self.hass.states.get(number)
+        for index, row in enumerate(legacy):
+            removed = (
+                await command(
+                    "save", session_id=row["id"], expected_revision=live_revision
+                )
+            )["result"]
+            self.assertEqual(removed["revision"], live_revision + 1)
+            self.assertEqual(
+                removed["batch"]["carbonations"], [*legacy[index + 1 :], active]
+            )
+            self.assertEqual(removed["devices"], live["devices"])
+            self.assertIs(self.hass.states.get(number), previous_state)
+            live_revision = removed["revision"]
 
     async def test_forced_without_equipment_keeps_a_disconnected_regulator_gap(self):
         started = await self._start_brew_for_ws()

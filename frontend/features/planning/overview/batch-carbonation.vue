@@ -636,7 +636,9 @@ function duration(start?: string, end = now()) {
         {{ t("back") }}
       </button>
       <h4>{{ identity(session) }}</h4>
-      <p>{{ t("duration") }} · {{ duration(session.started_at, session.ended_at) }}</p>
+      <p v-if="session.started_at">
+        {{ t("duration") }} · {{ duration(session.started_at, session.ended_at) }}
+      </p>
       <p v-if="session.target_vols !== undefined">
         {{ t("target") }} · {{ formatNumber(session.target_vols, 1) }}
       </p>
@@ -655,7 +657,10 @@ function duration(start?: string, end = now()) {
         <template v-if="lastPressureSource">· {{ lastPressureSource }}</template>
       </p>
       <p v-if="lastCo2 && live">{{ t("last_co2") }} · {{ duration(lastCo2.at) }}</p>
-      <p v-if="session.ended_at">{{ t("ended_at") }} · {{ formatTime(session.ended_at) }}</p>
+      <p v-if="session.ended_at">
+        {{ t("ended_at") }} ·
+        <time :datetime="session.ended_at">{{ formatTime(session.ended_at) }}</time>
+      </p>
       <template v-if="session.final_measurements">
         <p v-if="session.final_measurements.pressure_bar !== undefined">
           {{ t("final_pressure") }} · {{ formatNumber(session.final_measurements.pressure_bar) }}
