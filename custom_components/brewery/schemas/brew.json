@@ -715,6 +715,22 @@
       ],
       "unevaluatedProperties": false
     },
+    "gravity_ingredient_added": {
+      "type": "object",
+      "properties": {
+        "type": {"const": "gravity_ingredient_added"},
+        "name": {"type": "string", "minLength": 1},
+        "amount": {
+          "type": "object",
+          "properties": {"value": {"type": "number", "exclusiveMinimum": 0}, "unit": {"const": "g"}},
+          "required": ["value", "unit"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["type", "name", "amount"],
+      "allOf": [{"$ref": "#/$defs/journal_entry"}],
+      "unevaluatedProperties": false
+    },
     "water_addition": {
       "description": "Внесение основной или разбавляющей воды, промывной воды или долив воды в сусло.",
       "type": "object",
@@ -816,6 +832,7 @@
           {
             "$ref": "#/$defs/water_addition"
           },
+          {"$ref": "#/$defs/gravity_ingredient_added"},
           {
             "$ref": "#/$defs/transfer"
           },

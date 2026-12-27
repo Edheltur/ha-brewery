@@ -283,6 +283,15 @@ it("shows distinct equal-name portion choices and scoped offers on the compact b
               temperature: { value: 20, unit: "C" },
             },
           },
+          tiny: {
+            label: "A · #3",
+            top_up_below_step: {
+              volume: { value: 0.04829, unit: "l" },
+              temperature: { value: 20, unit: "C" },
+            },
+            close_to_target: true,
+            correction_final_volume_l: 20.048276,
+          },
           second: { label: "A · #2", reason: "yeast_pitched" },
         },
       },
@@ -316,6 +325,7 @@ it("shows distinct equal-name portion choices and scoped offers on the compact b
   );
   expect(details).toEqual([
     expect.stringMatching(/A · #1.*4 L/),
+    expect.stringMatching(/A · #3.*<\s*0\.1 L.*Estimated final volume.*Close to target/),
     expect.stringMatching(/A · #2.*Yeast has been pitched/),
   ]);
   await fixture.click("Top up with water");
@@ -1472,4 +1482,128 @@ it("counts only expanded short texts for the shared Finish reading button", asyn
   expect(count()).toBe(2);
   await expand(3);
   expect(count()).toBe(2);
+});
+
+it("previews gravity raise without writing and clears input across portion and reading changes", async () => {
+  const snapshot = brewSnapshot({
+    stage: "mixing",
+    commands: [
+      {
+        kind: "action",
+        name: "add_top_up_water",
+        action_type: "top_up_water",
+        parameters: {
+          portion_offers: {
+            a: { label: "A", can_raise_gravity: true },
+            b: { label: "B", can_raise_gravity: true },
+          },
+        },
+        form: { schema: [], data: {} },
+        hints: [],
+        timing: [],
+      },
+    ],
+  });
+  const reply = {
+    outcome: "calculated",
+    dose_g: 2619.637274241,
+    final_volume_l: 21.807394869491,
+    close_to_target: false,
+  };
+  const late = Promise.withResolvers<typeof reply>();
+  const fixture = brewFixture(snapshot, (request) => {
+    expect(request.type).toBe("brewery/brews/preview_gravity_raise");
+    return request.portion_id === "a" ? reply : late.promise;
+  });
+  await fixture.open();
+  await fixture.click("Raise gravity");
+  const input = () => fixture.root.querySelector<HTMLInputElement>(".gravity-raise input")!;
+  function select(id: string) {
+    const field = fixture.root.querySelector<HTMLSelectElement>(".gravity-raise select")!;
+    field.value = id;
+    field.dispatchEvent(new Event("change"));
+  }
+  function enter(value: string) {
+    input().value = value;
+    input().dispatchEvent(new Event("input"));
+  }
+  select("a");
+  await nextTick();
+  enter("82,0");
+  await fixture.click("Calculate addition");
+  expect(fixture.callWS).toHaveBeenLastCalledWith({
+    type: "brewery/brews/preview_gravity_raise",
+    batch_id: snapshot.batch_id,
+    expected_revision: snapshot.revision,
+    portion_id: "a",
+    extract_percent: 82,
+  });
+  expect(fixture.root.querySelector(".gravity-raise [role=status]")?.textContent).toMatch(
+    /2,620\s*g/,
+  );
+
+  select("b");
+  await nextTick();
+  expect(input().value).toBe("");
+  expect(fixture.root.querySelector(".gravity-raise [role=status]")?.textContent).not.toContain(
+    "620",
+  );
+  enter("84");
+  await fixture.click("Calculate addition");
+  fixture.push({ ...snapshot, revision: snapshot.revision + 1 });
+  await nextTick();
+  expect(input().value).toBe("");
+  late.resolve(reply);
+  await nextTick();
+  expect(fixture.root.querySelector(".gravity-raise [role=status]")?.textContent).not.toContain(
+    "620",
+  );
+
+  enter("80");
+  await fixture.click("Raise gravity");
+  await fixture.click("Raise gravity");
+  expect(input().value).toBe("");
+  expect(
+    fixture.callWS.mock.calls.some(([request]) => request.type === "brewery/brews/execute"),
+  ).toBe(false);
+});
+
+it("offers an empty manual ingredient form without a gravity recommendation", async () => {
+  const snapshot = brewSnapshot({
+    stage: "mixing",
+    commands: [
+      {
+        kind: "action",
+        name: "add_gravity_ingredient",
+        action_type: "gravity_ingredient",
+        parameters: {},
+        form: {
+          schema: [
+            {
+              name: "name",
+              label_key: "brew.journal.fields.ingredient",
+              selector: { text: {} },
+              required: true,
+            },
+            {
+              name: "amount",
+              label_key: "brew.journal.fields.amount",
+              selector: { number: { unit_of_measurement: "g", mode: "box", step: "any" } },
+              required: true,
+            },
+          ],
+          data: {},
+        },
+        timing: [],
+        hints: [],
+      },
+    ],
+  });
+  const fixture = brewFixture(snapshot, () => undefined);
+  await fixture.open();
+  await fixture.click("Add ingredient for gravity correction");
+  expect(fixture.input("amount").value).toBe("");
+  expect(
+    fixture.callWS.mock.calls.some(([request]) => request.type === "brewery/brews/execute"),
+  ).toBe(false);
 });

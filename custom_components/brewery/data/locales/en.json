@@ -625,6 +625,17 @@
     }
   },
   "brew": {
+    "gravity_raise": {
+      "title": "Raise gravity",
+      "choose_portion": "Choose a portion",
+      "extract_percent": "Soluble extract in the ingredient (%)",
+      "calculate": "Calculate addition",
+      "estimate": "Estimated dose: {dose}. Estimated final volume at 20 °C: {volume}.",
+      "model_note": "For a fully soluble ingredient. Check available stock and vessel capacity, then remeasure after any addition.",
+      "invalid_extract": "Enter a soluble extract percentage between 0 and 100.",
+      "unreachable": "This target cannot be reached with a finite dose at the entered extract percentage.",
+      "unavailable": "A fresh comparable pair below target is required for this portion."
+    },
     "hop_refinement": {
       "title": "Hop dose refinement",
       "volume": "Post-boil volume, L",
@@ -1168,6 +1179,7 @@
         "boil_conditions": {
           "title": "Boil conditions"
         },
+        "gravity_ingredient_added": {"title": "Add ingredient for gravity correction"},
         "top_up_water_added": {
           "title": "Water top-up"
         },
@@ -1283,6 +1295,9 @@
       "missing_sparge_plan": "No sparge water plan",
       "missing_dilution_target": "A target gravity is required to calculate dilution.",
       "dilution_not_needed": "No dilution needed to adjust gravity",
+      "density_correction_out_of_range": "Automatic correction requires both SG readings to be within 1.010–1.150 at 20 °C.",
+      "density_correction_close": "Close to target (within 0.001 SG).",
+      "density_correction_volume": "Estimated final volume at 20 °C: {amount}",
       "missing_dilution_inputs": "More measurements are needed to calculate dilution.",
       "manual_volume_entry": "Enter the volume manually.",
       "revision_conflict": "The brew changed since you opened it. Reload and try again.",

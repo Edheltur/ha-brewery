@@ -35,6 +35,12 @@ class ExportReportWebSocketTest(WebSocketTestCase):
         await self._extract_through_export("boil")
 
     def _extract_ingredients(self, mode: str) -> list[dict]:
+        self.original["type"] = "extract"
+        if mode == "boil":
+            self.original["boil"] = {"boil_time": {"unit": "min", "value": 20}}
+        else:
+            self.original.pop("boil", None)
+        self.original["batch_size"] = {"unit": "l", "value": 20}
         dry = mode == "heat"
         extract = {
             "name": "Dry extract"
@@ -81,12 +87,6 @@ class ExportReportWebSocketTest(WebSocketTestCase):
         return fermentables
 
     async def _extract_through_export(self, mode: str) -> None:
-        self.original["type"] = "extract"
-        if mode == "boil":
-            self.original["boil"] = {"boil_time": {"unit": "min", "value": 20}}
-        else:
-            self.original.pop("boil", None)
-        self.original["batch_size"] = {"unit": "l", "value": 20}
         dry = mode == "heat"
         fermentables = self._extract_ingredients(mode)
         water = {
@@ -251,6 +251,18 @@ class ExportReportWebSocketTest(WebSocketTestCase):
         else:
             await execute("finish_to_fermenter_preparation")
             await execute("confirm_og_basis", portion_id=portion_id, comparable=True)
+            if mode == "mix":
+                await execute(
+                    "observe_wort", portion_id=portion_id, value=20, temperature=20
+                )
+                corrected = await execute(
+                    "add_gravity_ingredient",
+                    portion_id=portion_id,
+                    name="Correction sugar",
+                    amount=250,
+                )
+                fact = corrected["journal"][-1]["entries"][-1]["entry"]
+                self.assertEqual(fact["type"], "gravity_ingredient_added")
             await execute(
                 "observe_wort", portion_id=portion_id, value=19, temperature=20
             )
@@ -275,6 +287,9 @@ class ExportReportWebSocketTest(WebSocketTestCase):
                 {"value": 17, "unit": "kg" if dry else "l"},
             )
             self.assertNotIn("ibu_estimate", result)
+            self.assertEqual(
+                len(result["ingredients"]["fermentable_additions"]), len(fermentables)
+            )
             self.assertEqual(
                 result["ingredients"]["water_additions"][0]["amount"],
                 {"value": 17 if mode == "boil" else 10, "unit": "l"},

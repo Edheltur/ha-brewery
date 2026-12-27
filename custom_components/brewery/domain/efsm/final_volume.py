@@ -13,7 +13,7 @@ from custom_components.brewery.domain.tempered_volumes import (
 from .portions import is_kettle_residual, portion_labels
 from .report_measurements import journal_order
 from .top_up import affects_pitch_composition
-from .transfer import fermentation_anchors, transfer_pair
+from .transfer import fermentation_anchors, pitch_index, transfer_pair
 
 if TYPE_CHECKING:
     from custom_components.brewery.models.generated.brew import StartedBrew
@@ -41,27 +41,6 @@ class FinalVolume:
     portions: tuple[PortionVolume, ...]
     liters: float | None
     issue: VolumeIssue | None
-
-
-def pitch_index(brew: StartedBrew, anchor: FermentationAnchor, pitch: datetime) -> int:
-    """Recover the exclusive journal boundary for a pitch at the same instant."""
-    if (
-        anchor.get("yeast_at_recording")
-        and datetime.fromisoformat(anchor["occurred_at"]) == pitch
-    ):
-        return next(
-            index
-            for index, entry in enumerate(brew["journal"])
-            if entry["id"] == anchor["id"]
-        )
-    return next(
-        (
-            index + 1
-            for index, entry in enumerate(brew["journal"])
-            if entry["id"] == anchor.get("yeast_after_entry_id")
-        ),
-        0,
-    )
 
 
 def _portion_liters(

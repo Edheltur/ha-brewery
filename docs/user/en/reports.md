@@ -43,3 +43,5 @@ An administrator can delete a planned, cancelled or completed batch. Cancel an a
 ## Extract batch export
 
 A finished extract batch uses the final comparable volume across all fermenters, measured before pitching. For example, a 12 L transfer followed by a 7 L dilution and a final reading of 19 L exports 19 L. If the final volume is incomplete, the export retains the batch plan and explains why. Added water uses the complete recorded amount, including the reserve actually used, or falls back to the plan with an explanation. Compatible recorded extract doses update their original positions. Export and **Create recipe** use the same rules and preserve the original recipe.
+
+BeerJSON retains a positive boil duration. For heat or mix, review the preparation notes and confirm the mode again when planning a new batch.

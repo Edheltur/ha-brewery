@@ -37,3 +37,5 @@ These instructions apply to extract brewing after v1.2.0. Record dry or liquid e
 1. Select **Measure OG sample** if you have a representative sample. Use **Record transfer** for each fermenter. Give it a name and enter volume and temperature if measured.
 2. Select the yeast actually pitched when recording the transfer or use **Record yeast** on that transfer later. Each transfer takes one yeast entry from the recipe. Check the pitch time. Record kettle residue after the final transfer if known.
 3. **Finish brew day** requires at least one transfer and a yeast pitch for every transfer. [Linking Fermentation](integrations.md#fermentation) is optional. Finishing opens the [report](reports.md).
+
+For direct preparation, record yeast on the fermenter preparation. You need at least one preparation or transfer, with a yeast pitch for each fermenter.

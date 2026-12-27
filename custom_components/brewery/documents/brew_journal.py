@@ -38,7 +38,12 @@ from ..domain.efsm.portions import (
     uses_portion_ids,
 )
 from ..domain.efsm.sparge import SpargeWaterHandler
-from ..domain.efsm.top_up import TopUpWaterHandler, affects_pitch_composition
+from ..domain.efsm.top_up import (
+    GravityIngredientHandler,
+    TopUpWaterHandler,
+    affects_pitch_composition,
+    validate_gravity_ingredient,
+)
 from ..domain.efsm.transfer import (
     TransferHandler,
     fermentation_anchors,
@@ -100,6 +105,7 @@ class BrewJournal:
             "note": NoteHandler(),
             "portioned_addition": SpargeWaterHandler(),
             "top_up_water": TopUpWaterHandler(),
+            "gravity_ingredient": GravityIngredientHandler(),
             "transfer": TransferHandler(),
             "wort_transfer": TransferHandler(),
             "fermenter_preparation": TransferHandler(),
@@ -198,13 +204,32 @@ class BrewJournal:
         finally:
             self._command_input = None
 
+    def _executor(
+        self, brew: StartedBrew
+    ) -> ProcessExecutor[Batch, Mapping[str, object], Mapping[str, object]]:
+        # Offer the optional fact alongside top-up, including on saved process graphs.
+        process = deepcopy(brew["process"])
+        for stage in process["stages"]:
+            commands = stage.get("commands")
+            if commands and any(
+                command.get("type") == "top_up_water" for command in commands
+            ):
+                commands.append(
+                    {
+                        "name": "add_gravity_ingredient",
+                        "type": "gravity_ingredient",
+                        "on_stage_exit": "allow",
+                    }
+                )
+        return ProcessExecutor(process, self._handlers)
+
     def commands(
         self, batch: Batch, *, observed_at: datetime
     ) -> tuple[CommandAvailability, ...]:
         """Inspect the same batch used for the rest of the projection."""
         brew = self._started_brew(batch)
         state = restore_stage(brew)
-        executor = ProcessExecutor(brew["process"], self._handlers)
+        executor = self._executor(brew)
         return executor.inspect_commands(
             state,
             project_started_batch(batch, brew),
@@ -218,7 +243,7 @@ class BrewJournal:
     ) -> list[AvailableAction]:
         """Offer missing facts independently of current-stage prerequisites."""
         brew = self._started_brew(batch)
-        executor = ProcessExecutor(brew["process"], self._handlers)
+        executor = self._executor(brew)
         confirmed = confirmed_operations(brew, state.stage)
         commands: list[AvailableAction] = []
         for action in executor.historical_actions(
@@ -247,7 +272,7 @@ class BrewJournal:
     ) -> tuple[str | None, ...]:
         """Read applicable checkpoints for a correction on its original stage."""
         brew = self._started_brew(batch)
-        executor = ProcessExecutor(brew["process"], self._handlers)
+        executor = self._executor(brew)
         return tuple(
             action["parameters"].get("checkpoint")
             for action in executor.historical_actions(
@@ -277,7 +302,7 @@ class BrewJournal:
         batch, brew = self._read_for_update(batch_id, expected_revision)
 
         state = restore_stage(brew)
-        executor = ProcessExecutor(brew["process"], self._handlers)
+        executor = self._executor(brew)
         execution = executor.execute(
             state,
             deepcopy(project_started_batch(batch, brew)),
@@ -405,7 +430,7 @@ class BrewJournal:
             if uses_portion_ids(brew):
                 _check_residual_correction(previous, entry, changes)
             if entry["type"] in {"measurement", "sample"}:
-                executor = ProcessExecutor(brew["process"], self._handlers)
+                executor = self._executor(brew)
                 executor.validate_measurement_context(
                     entry, facts=build_brew_context(batch)
                 )
@@ -497,7 +522,7 @@ class BrewJournal:
     ) -> Mapping[str, object]:
         if name == "add_note" and state.stage in {"completed", "cancelled"}:
             return note_fields(payload)
-        executor = ProcessExecutor(brew["process"], self._handlers)
+        executor = self._executor(brew)
         action = executor.historical_action(
             state, name, facts=build_brew_context(batch)
         )
@@ -571,7 +596,7 @@ class BrewJournal:
         )
 
     def _validate_accepted_exits(self, batch: Batch, brew: StartedBrew) -> None:
-        executor = ProcessExecutor(brew["process"], self._handlers)
+        executor = self._executor(brew)
         state = executor.initial_state(
             datetime.fromisoformat(brew["started_at"].upper())
         )
@@ -635,9 +660,13 @@ class BrewJournal:
         if fermentation_link_only:
             # The fermentation reservation already holds a write transaction.
             return self._replace(updated, expected_revision)
+        candidate = self._started_brew(updated)
+        for index, entry in enumerate(candidate["journal"]):
+            if entry["type"] == "gravity_ingredient_added":
+                validate_gravity_ingredient(candidate, entry, journal_index=index)
         if preserve_transitions:
-            self._validate_accepted_exits(updated, self._started_brew(updated))
-        factual = completed_ibu_update(updated, brew, self._started_brew(updated))
+            self._validate_accepted_exits(updated, candidate)
+        factual = completed_ibu_update(updated, brew, candidate)
         if factual is not None:
             updated = self._loader.batch_payload({**updated, "factual_ibu": factual})
         return self._commit(updated, expected_revision)
