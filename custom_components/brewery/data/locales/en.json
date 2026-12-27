@@ -366,6 +366,22 @@
     }
   },
   "water_profiles": {
+    "extract_e00": {
+      "title": "Reverse osmosis",
+      "description": "Prepared water with no added minerals."
+    },
+    "extract_e10": {
+      "title": "Roundness",
+      "description": "A light calcium and chloride addition for a rounder profile."
+    },
+    "extract_e01": {
+      "title": "Dryness",
+      "description": "A light calcium and sulfate addition for a drier profile."
+    },
+    "extract_e11": {
+      "title": "Moderate balance",
+      "description": "A light calcium addition with both chloride and sulfate."
+    },
     "mead_m00": {
       "title": "Minimal mineralization",
       "description": "Reverse-osmosis baseline."
@@ -1414,6 +1430,7 @@
       "clear_target": "Clear target"
     },
     "messages": {
+      "extract_no_target": "If the extract’s mineral content is unknown, start with reverse-osmosis water without added salts.",
       "no_targets": "No target concentrations are set",
       "insufficient": "Enter concentrations",
       "checking": "Checking…",

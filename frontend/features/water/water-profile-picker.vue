@@ -300,7 +300,7 @@ function photo(name: string) {
         i18n.t("water.messages.profile_matches_style")
       }}</span>
       <div v-if="tab === 'functional'" role="radiogroup" :aria-labelledby="`${id}-functional`">
-        <div class="matrix">
+        <div v-if="rows.some((row) => row.some(Boolean))" class="matrix">
           <span></span>
           <strong v-for="column in columnLabels" :key="column" class="column-label">{{
             i18n.t(`water.profiles.${column}`)

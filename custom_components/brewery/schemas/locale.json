@@ -1071,8 +1071,8 @@
         "messages": {
           "description": "Состояния расчёта, определённые предметными требованиями.",
           "$ref": "#/$defs/message_map",
-          "required": ["no_targets", "unknown_ion_contribution", "salt_additions_outdated", "profile_matches_style", "insufficient", "checking", "reachable", "unreachable", "unavailable", "fix_concentrations_to_save", "profile_conflict", "profile_unconfirmed", "profile_checking"],
-          "maxProperties": 13
+          "required": ["no_targets", "extract_no_target", "unknown_ion_contribution", "salt_additions_outdated", "profile_matches_style", "insufficient", "checking", "reachable", "unreachable", "unavailable", "fix_concentrations_to_save", "profile_conflict", "profile_unconfirmed", "profile_checking"],
+          "maxProperties": 14
         }
       },
       "required": ["title", "profiles", "ions", "concentration_labels", "vessels", "modes", "fields", "actions", "messages"],

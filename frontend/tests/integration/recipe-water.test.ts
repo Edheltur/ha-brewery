@@ -12,6 +12,7 @@ async function mountWaterProfileEditor(
   options: {
     duplicateAuthor?: boolean;
     mead?: boolean;
+    extract?: boolean;
     noTarget?: boolean;
     nonAdmin?: boolean;
     custom?: boolean;
@@ -30,7 +31,7 @@ async function mountWaterProfileEditor(
       ...stout.recipe,
       beerjson: {
         ...stout.recipe.beerjson,
-        ...(options.mead ? { type: "mead" } : {}),
+        ...(options.mead ? { type: "mead" } : options.extract ? { type: "extract" } : {}),
         ingredients: {
           fermentable_additions: [
             { ...stout.recipe.beerjson.ingredients.fermentable_additions[0], type: "grain" },
@@ -70,7 +71,29 @@ async function mountWaterProfileEditor(
             bicarbonate: 61,
           },
         },
-      ].filter(({ kind }) => !options.mead || kind === "historical"),
+        ...(options.extract
+          ? [
+              {
+                name: "extract_e00",
+                kind: "functional",
+                styles: [],
+                values: {
+                  calcium: 0,
+                  magnesium: 0,
+                  sodium: 0,
+                  chloride: 0,
+                  sulfate: 0,
+                  bicarbonate: 0,
+                },
+                diagnostics: {},
+                matches_style: false,
+              },
+            ]
+          : []),
+      ].filter(
+        ({ name, kind }) =>
+          name === "extract_e00" || !(options.mead || options.extract) || kind === "historical",
+      ),
     },
   };
   const firstDiagnosis = Promise.withResolvers<Record<string, number>>();
@@ -182,6 +205,30 @@ async function mountWaterProfileEditor(
     firstDiagnosis,
   };
 }
+
+it("keeps extract water unset until the reverse-osmosis profile is explicitly saved", async () => {
+  const { card, callWS, editor, overview, expand, choose, save, requests } =
+    await mountWaterProfileEditor(undefined, { extract: true, noTarget: true });
+  expect(overview()?.textContent).toContain("Not set");
+  expect(editor.textContent).toContain("start with reverse-osmosis water");
+  await expand(true);
+  expect(editor.querySelector(".matrix")).toBeNull();
+  expect(editor.querySelector('input[type="radio"]:checked')).toBeNull();
+  expect(requests("set_water_targets")).toHaveLength(0);
+  await choose(0);
+  await save();
+  await vi.waitFor(() => expect(overview()?.textContent).toContain("Reverse osmosis"));
+  expect(requests("set_water_targets")).toEqual([
+    [
+      expect.objectContaining({
+        expected_revision: 1,
+        values: { calcium: 0, magnesium: 0, sodium: 0, chloride: 0, sulfate: 0, bicarbonate: 0 },
+      }),
+    ],
+  ]);
+  card.hass = { language: "ru", callWS, user: { is_admin: true } };
+  await vi.waitFor(() => expect(overview()?.textContent).toContain("Осмос"));
+});
 
 it.each(["saved", "newly selected"])(
   "uses author water instead of the %s target",

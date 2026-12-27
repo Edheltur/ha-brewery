@@ -271,39 +271,61 @@ it.each(["edit", "masonry", "cancel"] as const)(
   },
 );
 
-it("recognizes its reviewed mineralization after an unacknowledged Save", async () => {
-  const submitted = Promise.withResolvers<never>();
-  const expected = { ...storedWater(), ...storedMineralization };
-  const plan = planningReviewFixture("kettle-reviewed", "kettle-reviewed", 15, () => {
-    plan.state.waterPlan = expected;
-    plan.state.savedResidual = 3;
-    plan.state.batchRevision++;
-    return submitted.promise;
-  });
-  plan.state.kettleResidualEnabled = true;
-  plan.state.waterTargets = { sulfate: 50 };
-  await plan.open();
-  await vi.waitFor(() => expect(plan.waterPreviews).toHaveLength(1));
-  plan.waterPreviews[0]!.resolve({
-    confirmation: "reviewed",
-    expected_water_plan: expected,
-    doses_g_l: {},
-    mash: null,
-    sparge: null,
-  });
-  plan.enter(residueInput, "3");
-  await vi.waitFor(() => expect(plan.confirm().disabled).toBe(false));
-  plan.confirm().click();
-  await vi.waitFor(() => expect(plan.writes()).toHaveLength(1));
-  submitted.reject(new Error("Lost ACK"));
-  await vi.waitFor(() => expect(plan.input(residueInput)).toBeNull());
-  expect(plan.writes()).toEqual([
-    expect.objectContaining({
-      expected_kettle_residual_volume: 3,
-      mineralization: expect.objectContaining({ confirmation: "reviewed" }),
-    }),
-  ]);
-});
+it.each(["dosed", "empty", "missing"] as const)(
+  "reconciles an unacknowledged reviewed mineralization with %s additions",
+  async (additions) => {
+    const submitted = Promise.withResolvers<never>();
+    const expected = {
+      ...storedWater(),
+      ...storedMineralization,
+      ...(additions === "dosed"
+        ? {}
+        : {
+            salt_additions: {},
+            calculated_profiles_mg_l: { mash: { sulfate: 0 } },
+          }),
+    };
+    const plan = planningReviewFixture("kettle-reviewed", "kettle-reviewed", 15, () => {
+      plan.state.waterPlan = { ...expected };
+      if (additions === "missing") delete plan.state.waterPlan.salt_additions;
+      plan.state.savedResidual = 3;
+      plan.state.batchRevision++;
+      return submitted.promise;
+    });
+    plan.state.kettleResidualEnabled = true;
+    plan.state.waterTargets = { sulfate: additions === "dosed" ? 50 : 0 };
+    await plan.open();
+    await vi.waitFor(() => expect(plan.waterPreviews).toHaveLength(1));
+    plan.waterPreviews[0]!.resolve({
+      confirmation: "reviewed",
+      expected_water_plan: expected,
+      doses_g_l: {},
+      mash: null,
+      sparge: null,
+    });
+    plan.enter(residueInput, "3");
+    await vi.waitFor(() => expect(plan.confirm().disabled).toBe(false));
+    const readsBeforeSave = plan.requests("brewery/batches/get").length;
+    plan.confirm().click();
+    await vi.waitFor(() => expect(plan.writes()).toHaveLength(1));
+    submitted.reject(new Error("Lost ACK"));
+    if (additions === "missing") {
+      await vi.waitFor(() => {
+        expect(plan.requests("brewery/batches/get")).toHaveLength(readsBeforeSave + 1);
+        expect(plan.input(residueInput)?.disabled).toBe(false);
+      });
+      expect(plan.input(residueInput).value).toBe("3");
+    } else {
+      await vi.waitFor(() => expect(plan.input(residueInput)).toBeNull());
+    }
+    expect(plan.writes()).toEqual([
+      expect.objectContaining({
+        expected_kettle_residual_volume: 3,
+        mineralization: expect.objectContaining({ confirmation: "reviewed" }),
+      }),
+    ]);
+  },
+);
 
 it("keeps the submitted residue draft when write access disappears before the ACK", async () => {
   const submitted = Promise.withResolvers<null>();

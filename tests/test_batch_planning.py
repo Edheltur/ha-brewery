@@ -341,6 +341,90 @@ class BatchPlanningTest(unittest.TestCase):
                         "salt_additions" in started["water_plan"], bool(reserve)
                     )
 
+    def test_extract_zero_profile_retains_empty_accepted_plan_after_restore(
+        self,
+    ) -> None:
+        source, ingredients = self._mead_source()
+        source["beerjson"]["recipes"][0]["type"] = "extract"
+        ingredients["fermentable_additions"][0].update(name="Extract", type="extract")
+        recipe = self.catalog.import_new(json.dumps(source), 0)
+        recipe_id = recipe.payload["id"]
+        catalog = self.loader.water_profiles(
+            (SCHEMAS.parent / "data" / "extract_water_profiles.json").read_text()
+        )
+        e00 = next(
+            profile
+            for profile in catalog["profiles"]
+            if profile["name"] == "extract_e00"
+        )
+        recipe = self.catalog.set_water_targets(
+            recipe_id, e00["ions"]["values"], expected_revision=recipe.revision
+        )
+        batch = self.planning.create(recipe_id, _PLANNED_AT, **_VOLUMES)
+        batch_id = batch.payload["id"]
+        test_graph = self.path.with_name("test-extract.json")
+        test_graph.write_text(
+            json.dumps(
+                {
+                    "initial_stage": "preparation",
+                    "stages": [
+                        {
+                            "name": "preparation",
+                            "commands": [{"name": "finish_test", "to": "completed"}],
+                        },
+                        {"name": "completed"},
+                    ],
+                }
+            )
+        )
+        with patch.dict(
+            "custom_components.brewery.documents.process_registry._CONFIGURATIONS",
+            {"mix": test_graph},
+        ):
+            batch = self.planning.confirm_process(
+                batch_id,
+                expected_revision=batch.revision,
+                expected_recipe_revision=recipe.revision,
+                mode="mix",
+            )
+            self.assertNotIn("salt_additions", batch.payload["water_plan"])
+            self.assertEqual(
+                self.planning.water_plan_status(batch.payload), WaterPlanStatus.REQUIRED
+            )
+            calculation = InverseWaterCalculation(())
+            quote = self.planning.preview_water_plan(
+                batch_id, calculation, expected_revision=batch.revision
+            )
+            accepted = self.planning.accept_water_plan(
+                batch_id,
+                calculation,
+                confirmation=quote.confirmation,
+                expected_revision=batch.revision,
+            )
+            with open_document_store(self.path) as reopened:
+                planning = BatchPlanning(reopened, self.loader)
+                restored = planning.read(batch_id)
+                self.assertEqual(restored, accepted)
+                self.assertEqual(
+                    planning.water_plan_status(restored.payload),
+                    WaterPlanStatus.ACCEPTED,
+                )
+                self.assertEqual(restored.payload["water_plan"]["salt_additions"], {})
+                self.assertEqual(
+                    planning.calculated_water_profiles(restored.payload),
+                    dict.fromkeys(("mash", "sparge"), e00["ions"]["values"]),
+                )
+                started = planning.start(
+                    batch_id,
+                    expected_revision=restored.revision,
+                    expected_recipe_revision=recipe.revision,
+                )
+                self.assertEqual(started.payload["water_plan"]["salt_additions"], {})
+                self.assertEqual(
+                    planning.water_plan_status(started.payload),
+                    WaterPlanStatus.ACCEPTED,
+                )
+
     def test_liquid_confirmation_requires_current_recipe_identity(self) -> None:
         source, ingredients = self._mead_source()
         juice = dict(ingredients["fermentable_additions"][0])
