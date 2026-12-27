@@ -570,6 +570,7 @@ window.fixture = {
               close_to_target: true,
               correction_final_volume_l: 20.048276390811,
             }),
+            ...(scenario === "belowTarget" && { can_raise_gravity: true }),
             ...(scenario === "invalidDensity" && {
               density_unavailable: "temperature_outside_correction",
             }),
@@ -1116,6 +1117,15 @@ const callWS = async (msg) => {
       };
     case "brewery/brews/get":
       return hopReport ? { ...state, batch_id: msg.batch_id } : state;
+    case "brewery/brews/preview_gravity_raise":
+      if (msg.expected_revision !== state.revision || msg.extract_percent !== 82)
+        throw Error(msg.type);
+      return {
+        outcome: "calculated",
+        dose_g: 2619.637274241,
+        final_volume_l: 21.807394869491,
+        close_to_target: false,
+      };
     case "brewery/brews/calculate_hop_refinement":
       if (!brewHopRefinement || msg.expected_revision !== state.revision) throw Error(msg.type);
       return {

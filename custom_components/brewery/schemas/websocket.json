@@ -1421,6 +1421,47 @@
           "required": ["request", "result"],
           "additionalProperties": false
         },
+        "brewery/brews/preview_gravity_raise": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "object",
+              "properties": {
+                "batch_id": {"type": "string"},
+                "expected_revision": {"type": "integer"},
+                "portion_id": {"type": "string"},
+                "extract_percent": {"type": "number"}
+              },
+              "required": ["batch_id", "expected_revision", "extract_percent"],
+              "additionalProperties": false
+            },
+            "result": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "outcome": {"const": "calculated"},
+                    "dose_g": {"type": "number", "exclusiveMinimum": 0},
+                    "final_volume_l": {"type": "number", "exclusiveMinimum": 0},
+                    "close_to_target": {"type": "boolean"}
+                  },
+                  "required": ["outcome", "dose_g", "final_volume_l", "close_to_target"],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "outcome": {"enum": ["revision_conflict", "invalid_extract", "unavailable", "unreachable"]}
+                  },
+                  "required": ["outcome"],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          },
+          "required": ["request", "result"],
+          "additionalProperties": false
+        },
         "brewery/brews/subscribe": {
           "type": "object",
           "properties": {
@@ -2509,6 +2550,7 @@
         "brewery/carbonation/pressure",
         "brewery/brews/get",
         "brewery/brews/report",
+        "brewery/brews/preview_gravity_raise",
         "brewery/brews/calculate_hop_refinement",
         "brewery/brews/apply_hop_refinement",
         "brewery/brews/reset_hop_refinement",

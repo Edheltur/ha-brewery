@@ -35,3 +35,5 @@ If the latest checkpoint reading is unusable, verify the value and time in the l
 Brewery uses a dissolved-extract mass balance to suggest a water dose. Both current SG and target OG must be within 1.010–1.150 at 20 °C. Water doses round to 0.1 L. A dose below 0.05 L appears as “< 0.1 L” and leaves the entry blank. A difference of at most 0.001 SG is flagged as close to target. The suggested dose and estimated final volume depend on the readings and the composition of the wort. Mix and measure again after an actual addition.
 
 For mead, use a usable hydrometer reading at 20 °C. Brewery keeps the raw optical reading. The beer WCF does not provide an automatic correction for mead.
+
+If SG is below target, open **Raise gravity**, select the portion and enter the soluble extract percentage of the ingredient as supplied. Use a known value for that ingredient. The calculator estimates a dose in grams and the final volume at 20 °C. Check vessel capacity and stock, record any actual addition separately, then mix and take both measurements again. The percentage is cleared when you switch portions, update the measurements, or reopen the calculator.

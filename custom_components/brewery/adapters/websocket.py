@@ -2168,6 +2168,7 @@ async def async_register_commands(hass: HomeAssistant) -> None:
         "brewery/carbonation/pressure": _async_carbonation_pressure,
         "brewery/brews/get": _async_brew,
         "brewery/brews/report": _async_brew,
+        "brewery/brews/preview_gravity_raise": _async_brew,
         "brewery/brews/calculate_hop_refinement": _async_calculate_hop_refinement,
         "brewery/brews/apply_hop_refinement": _async_mutate_hop_refinement,
         "brewery/brews/reset_hop_refinement": _async_mutate_hop_refinement,

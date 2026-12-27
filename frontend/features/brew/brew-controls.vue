@@ -18,6 +18,7 @@ import BrewAdditions from "./brew-additions.vue";
 import BrewClock from "./brew-clock.vue";
 import MoreActions from "../../shared/components/more-actions.vue";
 import BrewFormContext from "./brew-form-context.vue";
+import BrewGravityRaise from "./brew-gravity-raise.vue";
 import BrewHopRefinement from "./brew-hop-refinement.vue";
 import BrewCooling from "./brew-cooling.vue";
 import BrewMeasurements from "./brew-measurements.vue";
@@ -1318,6 +1319,7 @@ function toggleOperation(row: (typeof operations.value)[number]) {
         </span>
       </BrewOperationRow>
     </div>
+    <BrewGravityRaise v-if="!draft" :state="state" :enabled="!disabled" />
     <BrewHopRefinement
       v-if="state.stage === 'pre_boil' || state.stage === 'boil'"
       v-show="!draft"

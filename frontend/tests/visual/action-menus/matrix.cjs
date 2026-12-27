@@ -289,6 +289,20 @@ async function checkActionDetails(page, card, lang, dark) {
     }
   }
 
+  const raise = card.locator(".gravity-raise");
+  await raise.getByRole("button", { name: await message("brew.gravity_raise.title") }).click();
+  const extract = raise.locator("input");
+  await extract.fill(ru ? "82,0" : "82");
+  await raise.getByRole("button", { name: await message("brew.gravity_raise.calculate") }).click();
+  const estimate = raise.getByRole("status");
+  await estimate.getByText(/2[\s,]?620/).waitFor();
+  assert.ok(await raise.evaluate((node) => node.scrollWidth <= node.clientWidth + 1));
+  assert.equal(await extract.inputValue(), ru ? "82,0" : "82");
+  await raise.getByRole("button", { name: await message("brew.gravity_raise.title") }).click();
+  await raise.getByRole("button", { name: await message("brew.gravity_raise.title") }).click();
+  assert.equal(await extract.inputValue(), "");
+  await raise.getByRole("button", { name: await message("brew.gravity_raise.title") }).click();
+
   const sample = await explainedAction(
     card,
     ru ? "Измерить пробу" : "Measure sample",

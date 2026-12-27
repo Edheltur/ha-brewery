@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 from custom_components.brewery.domain.density import (
     DensityUnavailable,
     density_profiles,
+    extract_from_sg,
     gravity_sg,
 )
 from custom_components.brewery.domain.density_correction import (
@@ -58,11 +59,11 @@ class KettleReadings:
     density_stale: bool
     target_sg: float | None
 
-    def dilution_offer(self) -> dict[str, object]:
-        """Describe the result without treating the modeled volume as a reading."""
+    def correction_basis(self) -> str | tuple[float, float, float]:
+        """Resolve the normalized volume, source SG and target SG."""
         target = self.target_sg
         if target is None:
-            return {"reason": "missing_dilution_target"}
+            return "missing_dilution_target"
         if (
             self.volume_l is None
             or not isfinite(self.volume_l)
@@ -72,16 +73,26 @@ class KettleReadings:
             or isinstance(self.density, DensityUnavailable)
             or self.density is None
         ):
-            return {"reason": "missing_dilution_inputs"}
+            return "missing_dilution_inputs"
 
         sg = self.density.sg
         if not (in_correction_range(sg) and in_correction_range(target)):
-            return {"reason": "density_correction_out_of_range"}
+            return "density_correction_out_of_range"
+        return self.volume_l, sg, target
+
+    def dilution_offer(self) -> dict[str, object]:
+        """Describe the result without treating the modeled volume as a reading."""
+        basis = self.correction_basis()
+        if isinstance(basis, str):
+            return {"reason": basis}
+        volume, sg, target = basis
         offer: dict[str, object] = {"close_to_target": close_to_target(sg, target)}
         if sg <= target:
+            if sg < target:
+                offer["can_raise_gravity"] = True
             return {**offer, "reason": "dilution_not_needed"}
 
-        correction = density_correction(self.volume_l, sg, target, extract_fraction=0)
+        correction = density_correction(volume, sg, target, extract_fraction=0)
         if correction is None:
             return {"reason": "missing_dilution_inputs"}
         liters = Decimal(str(correction.added_kg / WATER_DENSITY_AT_20_C))
@@ -305,6 +316,50 @@ def _portion_offers(
         )
         offers[name] = {**offer, "label": label}
     return offers
+
+
+def preview_gravity_raise(
+    brew: StartedBrew,
+    stage: str,
+    portion_id: str | None,
+    extract_percent: float,
+    *,
+    observed_at: datetime,
+) -> dict[str, object]:
+    """Calculate a non-persistent addition from the same basis as dilution."""
+    if isinstance(extract_percent, bool) or not 0 <= extract_percent <= 100:
+        return {"outcome": "invalid_extract"}
+    if is_non_grain(brew):
+        if portion_id is None or not final_composition_stage(brew, stage):
+            return {"outcome": "unavailable"}
+        _, readings = portion_readings(brew, portion_id, observed_at=observed_at)
+        if readings is None:
+            return {"outcome": "unavailable"}
+    else:
+        if portion_id is not None:
+            return {"outcome": "unavailable"}
+        readings = kettle_readings(brew, stage, observed_at=observed_at)
+
+    basis = readings.correction_basis()
+    if isinstance(basis, str):
+        return {"outcome": "unavailable"}
+    volume, sg, target = basis
+    if sg >= target:
+        return {"outcome": "unavailable"}
+
+    if extract_percent <= extract_from_sg(target):
+        return {"outcome": "unreachable"}
+    result = density_correction(
+        volume, sg, target, extract_fraction=extract_percent / 100
+    )
+    if result is None or not isfinite(result.added_kg * 1000):
+        return {"outcome": "unavailable"}
+    return {
+        "outcome": "calculated",
+        "dose_g": result.added_kg * 1000,
+        "final_volume_l": result.final_volume_l,
+        "close_to_target": close_to_target(sg, target),
+    }
 
 
 class TopUpWaterHandler:

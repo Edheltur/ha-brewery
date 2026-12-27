@@ -299,6 +299,7 @@
     "brew": {
       "type": "object",
       "properties": {
+        "gravity_raise": {"$ref": "#/$defs/message_map", "required": ["title", "choose_portion", "extract_percent", "calculate", "estimate", "model_note", "invalid_extract", "unreachable", "unavailable"], "maxProperties": 9},
         "hop_refinement": {
           "type": "object",
           "properties": {

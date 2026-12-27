@@ -113,7 +113,7 @@ class MeasurementWebSocketTest(WebSocketTestCase):
         self.assertEqual(rows[-1]["entry"]["portion_id"], b)
         self.assertEqual(rows[-1]["portion_label"], "A · #2")
 
-    async def _start_mead_mix(self):
+    async def _start_mead_mix(self, *, target=1.05):
         started = await self._start_brew_for_ws(
             instruments=("hydrometer_sg_20c", "refractometer_brix_atc_32")
         )
@@ -128,7 +128,7 @@ class MeasurementWebSocketTest(WebSocketTestCase):
                 brew = payload["brew"]
                 brew["recipe"]["beerjson"]["type"] = "mead"
                 brew["recipe"]["beerjson"]["original_gravity"] = {
-                    "value": 1.05,
+                    "value": target,
                     "unit": "sg",
                 }
                 brew["process"] = json.loads(path.read_text(encoding="utf-8"))
@@ -206,6 +206,104 @@ class MeasurementWebSocketTest(WebSocketTestCase):
             "record_fermenter_preparation", portion_id=a, name="A", yeast_index="0"
         )
         self.assertEqual(offer(state, a)["reason"], "yeast_pitched")
+
+    async def test_gravity_raise_preview_is_scoped_fresh_and_read_only(self) -> None:
+        batch_id, revision = await self._start_mead_mix(target=1.12)
+
+        async def execute(action, **values):
+            nonlocal revision
+            reply = await self._execute_brew(
+                batch_id,
+                action,
+                expected_revision=revision,
+                confirm_skips=True,
+                values=values,
+            )
+            self.assertTrue(reply["success"], reply)
+            state = reply["result"]["state"]
+            revision = state["revision"]
+            return state
+
+        async def preview(portion, percent, *, at_revision=None):
+            reply = await self._command(
+                "preview_gravity_raise",
+                namespace="brews",
+                batch_id=batch_id,
+                expected_revision=revision if at_revision is None else at_revision,
+                portion_id=portion,
+                extract_percent=percent,
+            )
+            self.assertTrue(reply["success"], reply)
+            return reply["result"]
+
+        state = await execute("register_portion", portion_name="A")
+        a = state["journal"][-1]["entries"][-1]["entry"]["id"]
+        state = await execute("register_portion", portion_name="B")
+        b = state["journal"][-1]["entries"][-1]["entry"]["id"]
+        await execute("observe_wort", portion_id=a, value=20, temperature=20)
+        await execute("confirm_og_basis", portion_id=a, comparable=True)
+        optical_only = await execute("measure_sample", portion_id=a, refractometer=23)
+        sample = optical_only["journal"][-1]["entries"][-1]["entry"]
+        self.assertIn("refractometer", sample)
+        self.assertEqual(await preview(a, 82), {"outcome": "unavailable"})
+        paired = {"hydrometer_temperature": 20, "refractometer": 23}
+        ready = await execute("measure_sample", portion_id=a, hydrometer=1.09, **paired)
+        params = next(
+            row["parameters"]
+            for row in ready["commands"]
+            if row["name"] == "add_top_up_water"
+        )
+        self.assertTrue(params["portion_offers"][a]["can_raise_gravity"])
+        self.assertNotIn("can_raise_gravity", params["portion_offers"][b])
+        self.assertEqual(await preview(b, 82), {"outcome": "unavailable"})
+        reference = (
+            (80, 2720.512, 21.897621),
+            (82, 2619.637, 21.807395),
+            (84, 2525.976, 21.723620),
+        )
+        for percent, dose, volume in reference:
+            result = await preview(a, percent)
+            self.assertEqual(result["outcome"], "calculated")
+            self.assertAlmostEqual(result["dose_g"], dose, delta=0.001)
+            self.assertAlmostEqual(result["final_volume_l"], volume, delta=0.000001)
+        for percent in (-0.01, 100.01):
+            self.assertEqual(await preview(a, percent), {"outcome": "invalid_extract"})
+        # Target 1.120 SG expressed as a mass percentage by the approved polynomial.
+        threshold = 28.061596416000043
+        for percent in (0, threshold, threshold - 0.1):
+            self.assertEqual(await preview(a, percent), {"outcome": "unreachable"})
+        near = await preview(a, threshold + 0.1)
+        self.assertEqual(near["outcome"], "calculated")
+        self.assertAlmostEqual(near["dose_g"], 1412990.525, delta=0.001)
+        self.assertEqual((await preview(a, 100))["outcome"], "calculated")
+        current = await self._command("get", namespace="brews", batch_id=batch_id)
+        self.assertEqual(current["result"]["revision"], ready["revision"])
+        self.assertEqual(
+            [stage["entries"] for stage in current["result"]["journal"]],
+            [stage["entries"] for stage in ready["journal"]],
+        )
+
+        for gravity in (1.12, 1.121):
+            old_revision = revision
+            await execute("measure_sample", portion_id=a, hydrometer=gravity, **paired)
+            self.assertEqual(await preview(a, 82), {"outcome": "unavailable"})
+            self.assertEqual(
+                await preview(a, 82, at_revision=old_revision),
+                {"outcome": "revision_conflict"},
+            )
+        await execute("measure_sample", portion_id=a, hydrometer=1.119, **paired)
+        self.assertTrue((await preview(a, 82))["close_to_target"])
+        await execute("add_top_up_water", portion_id=a, volume=0.3, temperature=20)
+        await execute("observe_wort", portion_id=a, value=20.3, temperature=20)
+        self.assertEqual(await preview(a, 82), {"outcome": "unavailable"})
+        await execute("measure_sample", portion_id=a, hydrometer=1.09, **paired)
+        self.assertEqual((await preview(a, 82))["outcome"], "calculated")
+        await execute("prepare_fermenter")
+        await execute("finish_to_fermenter_preparation")
+        await execute(
+            "record_fermenter_preparation", portion_id=a, name="A", yeast_index="0"
+        )
+        self.assertEqual(await preview(a, 82), {"outcome": "unavailable"})
 
     async def test_historical_transfer_has_no_live_pitch_order(self) -> None:
         await self._check_historical_pitch_order("transfer", "record_transfer")
@@ -831,6 +929,21 @@ class MeasurementWebSocketTest(WebSocketTestCase):
             20.052299474128,
             delta=1e-9,
         )
+
+        below_target = top_up(
+            await record(
+                "measure_sample",
+                **{**hydro, "hydrometer": 1.049, "hydrometer_temperature": 20},
+            )
+        )
+        self.assertTrue(below_target["parameters"]["can_raise_gravity"])
+        self.assertNotIn("volume", below_target["form"]["data"])
+        reverse = await command(
+            "preview_gravity_raise", expected_revision=revision, extract_percent=97
+        )
+        self.assertTrue(reverse["success"], reverse)
+        self.assertEqual(reverse["result"]["outcome"], "calculated")
+        self.assertTrue(reverse["result"]["close_to_target"])
 
         state = await record(
             "measure_sample",
