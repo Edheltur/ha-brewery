@@ -621,6 +621,7 @@
                 "measurement",
                 "sample",
                 "ingredient_added",
+                "mash_water_added",
                 "sparge_water_added",
                 "boil_conditions",
                 "top_up_water_added",
@@ -629,7 +630,7 @@
                 "note",
                 "operation_completed"
               ],
-              "maxProperties": 11
+              "maxProperties": 12
             },
             "fields": {
               "description": "Поля редактирования и просмотра записей журнала.",
@@ -658,9 +659,16 @@
                 "fermentation_device_id",
                 "text",
                 "name",
-                "fermenter_name"
+                "fermenter_name",
+                "portion",
+                "comparable",
+                "from_reserve",
+                "ingredient_index",
+                "suitable",
+                "temperature_c",
+                "duration_seconds"
               ],
-              "maxProperties": 24
+              "maxProperties": 31
             },
             "actions": {
               "description": "Операции добавления задним числом и исправления.",
@@ -743,6 +751,8 @@
             "missing_sparge_plan",
             "missing_dilution_inputs",
             "missing_dilution_target",
+            "unconfirmed_og_basis",
+            "yeast_pitched",
             "dilution_not_needed",
             "manual_volume_entry",
             "revision_conflict",
@@ -756,7 +766,7 @@
             "warning_label",
             "normalized_density_unavailable"
           ],
-          "maxProperties": 27,
+          "maxProperties": 29,
           "additionalProperties": { "$ref": "#/$defs/message" }
         }
       },

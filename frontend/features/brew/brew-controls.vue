@@ -412,8 +412,23 @@ function rowDetails(row: (typeof commandRows.value)[number]) {
       instructions.push({ text: display.value.hint(key, args) });
 
     if (command.action_type === "top_up_water") {
-      const detail = topUpDetail(command);
-      if (detail) instructions.push(detail);
+      const offers = command.parameters.portion_offers;
+      if (typeof offers === "object" && offers !== null) {
+        const rows = Object.entries(offers);
+        if (!rows.length) instructions.push({ text: t("brew.messages.unconfirmed_og_basis") });
+        for (const [portion, offer] of rows) {
+          const recommendation = offer.recommended_top_up_volume;
+          const detail = isTemperedVolume(recommendation)
+            ? t("brew.messages.recommended_top_up", {
+                amount: display.value.temperedVolume(recommendation, "topUp") ?? "",
+              })
+            : i18n.value.translateOptional(`brew.messages.${offer.reason}`);
+          if (detail) instructions.push({ text: `${portion} · ${detail}` });
+        }
+      } else {
+        const detail = topUpDetail(command);
+        if (detail) instructions.push(detail);
+      }
     } else if (typeof density_unavailable === "string")
       details.push(
         densityDetail(
@@ -1024,6 +1039,10 @@ function toggleOperation(row: (typeof operations.value)[number]) {
         <time v-if="elapsed !== undefined" :aria-label="i18n.t('brew.fields.elapsed_duration')">
           {{ display.timer(elapsed) }}
         </time>
+        <time v-if="state.heat" :aria-label="i18n.t('brew.fields.planned_duration')">
+          {{ display.timer(state.heat.duration_seconds) }}
+        </time>
+        <span v-if="state.heat">{{ state.heat.target_temperature_c }} °C</span>
       </BrewClock>
     </header>
     <section

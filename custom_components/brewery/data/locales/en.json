@@ -89,19 +89,32 @@
           "mill_grain": {
             "title": "Mill grain"
           },
-          "prepare_grain": {"title": "Grain ready"},
-          "prepare_brewery": {"title": "Brewery ready"},
-          "prepare_instruments": {"title": "Instruments ready"},
-          "start_mash_water_heating": {"title": "Start heating mash water"},
+          "prepare_grain": {
+            "title": "Grain ready"
+          },
+          "prepare_brewery": {
+            "title": "Brewery ready"
+          },
+          "prepare_instruments": {
+            "title": "Instruments ready"
+          },
+          "start_mash_water_heating": {
+            "title": "Start heating mash water"
+          },
           "start_mashing": {
             "title": "Start mash"
+          },
+          "start_mixing": {
+            "title": "Start wort preparation"
           }
         }
       },
       "mash_water_heating": {
         "title": "Heating mash water",
         "commands": {
-          "confirm_mash_water": {"title": "Refine mash water volume"},
+          "confirm_mash_water": {
+            "title": "Refine mash water volume"
+          },
           "start_mashing": {
             "title": "Start mash"
           }
@@ -232,6 +245,9 @@
       "cooling": {
         "title": "Cooling",
         "commands": {
+          "measure_sample": {
+            "title": "Measure sample"
+          },
           "add_fermentable": {
             "title": "Add extract source"
           },
@@ -255,6 +271,21 @@
           },
           "finish_cooling": {
             "title": "Finish cooling"
+          },
+          "add_dilution_water": {
+            "title": "Add dilution water"
+          },
+          "add_top_up_water": {
+            "title": "Top up with water"
+          },
+          "finish_to_transfer": {
+            "title": "Continue to transfer"
+          },
+          "finish_to_fermenter_preparation": {
+            "title": "Continue in the same fermenter"
+          },
+          "confirm_og_basis": {
+            "title": "Confirm readiness for final OG"
           }
         }
       },
@@ -269,6 +300,18 @@
           },
           "finish_brew": {
             "title": "Finish brew day"
+          },
+          "measure_sample": {
+            "title": "Measure sample"
+          },
+          "observe_wort": {
+            "title": "Measure wort"
+          },
+          "add_top_up_water": {
+            "title": "Top up with water"
+          },
+          "confirm_og_basis": {
+            "title": "Confirm readiness for final OG"
           }
         }
       },
@@ -292,6 +335,18 @@
           },
           "finish_brew": {
             "title": "Finish brew day"
+          },
+          "measure_sample": {
+            "title": "Measure sample"
+          },
+          "observe_wort": {
+            "title": "Measure wort"
+          },
+          "add_top_up_water": {
+            "title": "Top up with water"
+          },
+          "confirm_og_basis": {
+            "title": "Confirm readiness for final OG"
           }
         }
       },
@@ -300,6 +355,85 @@
       },
       "cancelled": {
         "title": "Cancelled"
+      },
+      "mixing": {
+        "title": "Wort preparation",
+        "commands": {
+          "add_main_water": {
+            "title": "Add main water"
+          },
+          "add_fermentable": {
+            "title": "Add extract source"
+          },
+          "add_hop": {
+            "title": "Add hops"
+          },
+          "add_spice": {
+            "title": "Add spices"
+          },
+          "measure_sample": {
+            "title": "Measure sample"
+          },
+          "observe_wort": {
+            "title": "Measure wort"
+          },
+          "add_acid": {
+            "title": "Add acid"
+          },
+          "add_top_up_water": {
+            "title": "Top up with water"
+          },
+          "start_boil_heating": {
+            "title": "Start heating to a boil"
+          },
+          "start_heating": {
+            "title": "Start heat treatment"
+          },
+          "add_dilution_water": {
+            "title": "Add dilution water"
+          },
+          "prepare_fermenter": {
+            "title": "Fermenter ready"
+          },
+          "finish_to_transfer": {
+            "title": "Continue to transfer"
+          },
+          "finish_to_fermenter_preparation": {
+            "title": "Continue in the same fermenter"
+          },
+          "clarify_steeping": {
+            "title": "Clarify grain steeping"
+          },
+          "record_steeping": {
+            "title": "Record completed steeping"
+          },
+          "confirm_og_basis": {
+            "title": "Confirm readiness for final OG"
+          }
+        }
+      },
+      "heating": {
+        "title": "Heat treatment",
+        "commands": {
+          "add_fermentable": {
+            "title": "Add extract source"
+          },
+          "add_hop": {
+            "title": "Add hops"
+          },
+          "add_spice": {
+            "title": "Add spices"
+          },
+          "measure_sample": {
+            "title": "Measure sample"
+          },
+          "observe_wort": {
+            "title": "Measure wort"
+          },
+          "finish_heating": {
+            "title": "Start cooling"
+          }
+        }
       }
     },
     "common_commands": {
@@ -1002,6 +1136,7 @@
         "ingredient_added": {
           "title": "Ingredient addition"
         },
+        "mash_water_added": { "title": "Main water addition" },
         "sparge_water_added": {
           "title": "Sparge water addition"
         },
@@ -1025,6 +1160,13 @@
         }
       },
       "fields": {
+        "portion": "Portion name (use the same name for the fermenter)",
+        "from_reserve": "Water from reserve",
+        "comparable": "All planned changes are complete or deliberately skipped",
+        "ingredient_index": "Recipe grain",
+        "suitable": "Suitable for steeping",
+        "temperature_c": "Steeping temperature",
+        "duration_seconds": "Steeping duration",
         "name": "Transfer name",
         "fermenter_name": "Fermenter name",
         "value_unit": "Reading unit",
@@ -1097,6 +1239,8 @@
       "back": "Back"
     },
     "messages": {
+      "unconfirmed_og_basis": "Confirm that the portion is comparable to the final OG.",
+      "yeast_pitched": "Yeast has been pitched in this portion.",
       "sparge_reference": "At {temperature}",
       "pre_boil_gravity_hint": "After draining and mixing the wort",
       "pre_boil_volume_hint": "After returning the wort to the kettle, before heating",

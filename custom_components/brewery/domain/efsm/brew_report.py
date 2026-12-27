@@ -20,6 +20,7 @@ from .addition_timing import (
     duration_seconds,
     initial_charge,
     is_cooling_addition,
+    stage_duration,
     supports_fermentable_additions,
 )
 from .extract_yield import extract_potential_kg, wort_extract_kg
@@ -131,11 +132,10 @@ def _stage_durations(
     current = next(reversed(intervals))
     recipe = brew["recipe"]["beerjson"]
     planned = {
-        stage["name"]: duration_seconds(recipe["boil"]["boil_time"])
+        stage["name"]: duration_seconds(duration)
         for stage in brew["process"]["stages"]
-        if stage.get("planned_duration") == "recipe_boil_time"
-        and "boil" in recipe
-        and recipe["boil"]["boil_time"]["value"] >= 0
+        if (duration := stage_duration(stage, recipe)) is not None
+        and duration["value"] >= 0
     }
     durations = []
     for name, (start, end) in intervals.items():

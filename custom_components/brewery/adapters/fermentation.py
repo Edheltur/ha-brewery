@@ -1,6 +1,7 @@
 """Start and recover the optional fermentation integration's native flow."""
 
 # ruff: noqa: TID252
+from datetime import UTC, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import TYPE_CHECKING, cast
 
@@ -14,6 +15,7 @@ from ..domain.efsm.report_measurements import (
     observed_density,
     transfer_observation,
 )
+from ..domain.efsm.top_up import portion_readings
 from ..domain.efsm.transfer import fermentation_anchors
 
 if TYPE_CHECKING:
@@ -32,6 +34,17 @@ if TYPE_CHECKING:
 def _anchor_observation(
     brew: StartedBrew, anchor: FermentationAnchor
 ) -> tuple[NormalizedDensity, Sample | None] | None:
+    if (portion := anchor.get("portion")) is not None:
+        pitched_at = anchor.get("yeast_occurred_at")
+        observed_at = (
+            datetime.fromisoformat(pitched_at) - timedelta(microseconds=1)
+            if pitched_at is not None
+            else datetime.now(UTC)
+        )
+        _, readings = portion_readings(brew, portion, observed_at=observed_at)
+        if readings is not None and isinstance(readings.density, NormalizedDensity):
+            return readings.density, None
+        return None
     anchors = fermentation_anchors(brew)
     if anchor["type"] == "transfer":
         if len(anchors) > 1:

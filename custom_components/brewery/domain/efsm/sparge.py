@@ -1,9 +1,9 @@
-"""Track portions of sparge water against the pinned batch plan."""
+"""Track portions of planned water against the pinned batch plan."""
 
 from dataclasses import dataclass
 from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
 from math import fsum
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from custom_components.brewery.domain.quantities import Volume
 from custom_components.brewery.domain.tempered_volumes import (
@@ -20,6 +20,8 @@ if TYPE_CHECKING:
     from custom_components.brewery.domain.efsm import StageState
     from custom_components.brewery.models.generated.batch import Batch
     from custom_components.brewery.models.generated.process import Action
+
+type WaterTarget = Literal["mash_water_volume", "sparge_water_volume"]
 
 SPARGE_TEMPERATURE_C = 80
 _REMAINDER_TOLERANCE_L = 1e-9
@@ -40,30 +42,42 @@ class SpargeProgress:
         return remaining if remaining > _REMAINDER_TOLERANCE_L else 0.0
 
 
-def sparge_progress(batch: Batch) -> SpargeProgress | None:
+def sparge_progress(
+    batch: Batch, target_name: WaterTarget = "sparge_water_volume"
+) -> SpargeProgress | None:
     """Return card progress only for a started brew with a positive plan."""
     brew = batch["brew"]
     plan = batch.get("water_plan")
-    if "recipe_id" in brew or plan is None or "sparge_water_volume" not in plan:
+    if "recipe_id" in brew or plan is None or target_name not in plan:
         return None
-    target = plan["sparge_water_volume"]
+    target = plan[target_name]
+    entry_type = water_entry_type(target_name)
     if target["volume"]["value"] == 0:
         return None
     return SpargeProgress(
         added_l=fsum(
             TemperedVolume(entry["volume"]).liters_at(REFERENCE_TEMPERATURE_C)
             for entry in brew["journal"]
-            if entry["type"] == "sparge_water_added"
+            if entry["type"] == entry_type
         ),
         planned_l=TemperedVolume(target).liters_at(REFERENCE_TEMPERATURE_C),
     )
 
 
-def manual_sparge_parameters() -> dict[str, object]:
+def water_entry_type(
+    target: WaterTarget,
+) -> Literal["mash_water_added", "sparge_water_added"]:
+    """Map the pinned water target to its journal fact."""
+    return "mash_water_added" if target == "mash_water_volume" else "sparge_water_added"
+
+
+def manual_sparge_parameters(
+    temperature_c: int | float = SPARGE_TEMPERATURE_C,
+) -> dict[str, object]:
     """Describe the measured portion shared by live and historical entry."""
     return {
         "manual": True,
-        "default_temperature": {"value": SPARGE_TEMPERATURE_C, "unit": "C"},
+        "default_temperature": {"value": temperature_c, "unit": "C"},
     }
 
 
@@ -74,12 +88,12 @@ class SpargeWaterHandler:
         """Check that the pinned action has a usable portion and target."""
         if (
             action["type"] != "portioned_addition"
-            or action.get("target") != "sparge_water_volume"
+            or action.get("target") not in {"mash_water_volume", "sparge_water_volume"}
             or (
                 "portion" in action and Volume(action["portion"]).magnitude_in("l") <= 0
             )
         ):
-            raise ValueError("Expected a positive portion of sparge water")
+            raise ValueError("Expected a positive portion of planned water")
 
     def offer(
         self,
@@ -91,28 +105,34 @@ class SpargeWaterHandler:
     ) -> Mapping[str, object] | None:
         """Offer a manual input or the exact volume that execution will record."""
         plan = context.get("water_plan")
+        target = action["target"]
+        brew = context["brew"]
+        non_grain = "recipe_id" not in brew and any(
+            stage["name"] == "mixing" for stage in brew["process"]["stages"]
+        )
+        temperature = REFERENCE_TEMPERATURE_C if non_grain else SPARGE_TEMPERATURE_C
         if "portion" not in action:
-            return manual_sparge_parameters()
-        if plan is None or "sparge_water_volume" not in plan:
-            brew = context["brew"]
+            return manual_sparge_parameters(temperature)
+        if plan is None or target not in plan:
             if "recipe_id" not in brew and any(
                 stage["name"] == state.stage
                 and any(
                     "type" in command
                     and command["type"] == "portioned_addition"
+                    and command.get("target") == target
                     and "portion" not in command
                     for command in stage.get("commands", ())
                 )
                 for stage in brew["process"]["stages"]
             ):
                 return None
-            return manual_sparge_parameters()
-        progress = sparge_progress(context)
+            return manual_sparge_parameters(temperature)
+        progress = sparge_progress(context, target)
         if progress is None or progress.remaining_l == 0:
             return None
         portion = Volume(action["portion"]).magnitude_in("l")
         remaining_at_sparge = recalculate_volume_l(
-            progress.remaining_l, REFERENCE_TEMPERATURE_C, SPARGE_TEMPERATURE_C
+            progress.remaining_l, REFERENCE_TEMPERATURE_C, temperature
         )
         last_portion = remaining_at_sparge <= portion
         proposed = float(
@@ -127,16 +147,17 @@ class SpargeWaterHandler:
                     "value": proposed if 0 < proposed <= portion else portion,
                     "unit": "l",
                 },
-                SPARGE_TEMPERATURE_C,
+                temperature,
             )
         }
 
     def is_complete(self, action: Action, state: StageState, context: Batch) -> bool:
         """Check whether there is no planned sparge water left to add."""
         plan = context.get("water_plan")
-        if plan is None or "sparge_water_volume" not in plan:
+        target = action["target"]
+        if plan is None or target not in plan:
             return False
-        progress = sparge_progress(context)
+        progress = sparge_progress(context, target)
         return progress is None or progress.remaining_l == 0
 
     def execute(
@@ -158,4 +179,4 @@ class SpargeWaterHandler:
             if payload:
                 raise ValueError("A planned sparge portion takes no payload")
             volume = parameters["volume"]
-        return {"type": "sparge_water_added", "volume": volume}
+        return {"type": water_entry_type(action["target"]), "volume": volume}

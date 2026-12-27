@@ -8,6 +8,7 @@ from custom_components.brewery.domain.tempered_volumes import REFERENCE_TEMPERAT
 
 from . import StageState
 from .measurement import BOIL_TEMPERATURE_C
+from .non_grain import is_non_grain
 from .sparge import SPARGE_TEMPERATURE_C, manual_sparge_parameters
 from .transfer import transfer_name, wort_temperature_default
 
@@ -152,6 +153,7 @@ def corrected_entry(
     elif kind == "sample":
         editable.update(("checkpoint", "hydrometer", "refractometer", "ph"))
     elif kind in {
+        "mash_water_added",
         "sparge_water_added",
         "top_up_water_added",
         "transfer",
@@ -249,8 +251,14 @@ def historical_parameters(
         case "portioned_addition":
             return manual_sparge_parameters()
         case "top_up_water":
+            brew = batch["brew"]
             return {
                 "default_temperature": {"value": REFERENCE_TEMPERATURE_C, "unit": "C"},
+                **(
+                    {"portion_required": True}
+                    if "recipe_id" not in brew and is_non_grain(brew)
+                    else {}
+                ),
             }
         case _:
             return handler.offer(action, state, batch, observed_at=occurred_at)
@@ -267,9 +275,45 @@ def historical_action_fields(
 ) -> Mapping[str, object]:
     """Build a missing fact using the historical context and actual quantities."""
     kind = action["type"]
-    parameters: Mapping[str, object] = {}
     if kind in {"transfer_yeast", "transfer_readings"}:
         raise ValueError("Use the transfer correction for historical yeast")
+    brew = batch["brew"]
+    if (
+        "recipe_id" not in brew
+        and is_non_grain(brew)
+        and kind
+        in {
+            "confirm_og_basis",
+            "clarify_steeping",
+            "record_steeping",
+            "measurement",
+            "top_up_water",
+        }
+    ):
+        offered = historical_parameters(
+            action, state, batch, handler, occurred_at=occurred_at
+        )
+        if offered is None:
+            raise ValueError("The operation was unavailable at that time")
+        return handler.execute(
+            action, state, batch, payload, parameters=offered, occurred_at=occurred_at
+        )
+    return _legacy_historical_fields(
+        action, state, batch, payload, handler, occurred_at=occurred_at
+    )
+
+
+def _legacy_historical_fields(
+    action: Action,
+    state: StageState,
+    batch: Batch,
+    payload: Mapping[str, object],
+    handler: ActionHandler[Batch, Mapping[str, object], Mapping[str, object]],
+    *,
+    occurred_at: datetime,
+) -> Mapping[str, object]:
+    kind = action["type"]
+    parameters: Mapping[str, object] = {}
     if kind == "recipe_addition":
         offered = historical_parameters(
             action, state, batch, handler, occurred_at=occurred_at

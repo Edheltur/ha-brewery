@@ -19,7 +19,13 @@ if TYPE_CHECKING:
     from .schema_loader import DocumentLoader
 
 _DIRECTORY = Path(__file__).resolve().parents[1] / "data" / "processes"
-_CONFIGURATIONS: dict[ProcessMode, Path] = {"all_grain": _DIRECTORY / "all_grain.json"}
+_CONFIGURATIONS: dict[ProcessMode, Path] = {
+    "all_grain": _DIRECTORY / "all_grain.json",
+    "boil": _DIRECTORY / "boil.json",
+    "heat": _DIRECTORY / "heat.json",
+    "mix": _DIRECTORY / "mix.json",
+}
+_START_ENABLED: frozenset[ProcessMode] = frozenset({"all_grain"})
 _NON_GRAIN: frozenset[ProcessMode] = frozenset({"boil", "heat", "mix"})
 
 
@@ -33,6 +39,26 @@ class SelectedProcess:
 
 class ProcessSelectionError(ValueError):
     """The recipe and clarification do not identify an enabled process."""
+
+
+def load_process_configuration(
+    loader: DocumentLoader,
+    mode: ProcessMode,
+    clarification: ProcessClarification | None = None,
+    *,
+    author_boil: bool = True,
+) -> Process:
+    """Load a fresh graph and pin technology parameters without enabling start."""
+    process = loader.process(_CONFIGURATIONS[mode].read_text(encoding="utf-8"))
+    if clarification is not None:
+        for stage in process["stages"]:
+            if stage["name"] == "heating" and mode == "heat":
+                stage["duration_seconds"] = clarification["duration_seconds"]
+                stage["target_temperature_c"] = clarification["temperature_c"]
+            if stage["name"] == "boil" and mode == "boil" and not author_boil:
+                stage["planned_duration"] = "process_boil_time"
+                stage["duration_seconds"] = clarification["duration_seconds"]
+    return process
 
 
 def select_process(
@@ -55,6 +81,7 @@ def select_process(
     explicit = clarification["mode"] if clarification is not None else None
     if explicit is not None and explicit != "all_grain" and explicit not in _NON_GRAIN:
         return SelectedProcess({"status": "incompatible_mode"})
+    author_boil = False
     if recipe_type == "all grain":
         if explicit is not None and explicit != "all_grain":
             return SelectedProcess({"status": "incompatible_mode", "mode": explicit})
@@ -89,9 +116,11 @@ def select_process(
                 )
             ):
                 return SelectedProcess({"status": "parameters_required", "mode": mode})
-    if (path := _CONFIGURATIONS.get(mode)) is None:
+    if mode not in _START_ENABLED:
         return SelectedProcess({"status": "unavailable", "mode": mode})
     return SelectedProcess(
         {"status": "ready", "mode": mode},
-        loader.process(path.read_text(encoding="utf-8")),
+        load_process_configuration(
+            loader, mode, clarification, author_boil=author_boil
+        ),
     )

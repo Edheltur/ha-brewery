@@ -183,7 +183,10 @@ class LocaleCatalogTest(unittest.TestCase):
                 "water_profiles.json",
                 "mead_water_profiles.json",
                 "extract_water_profiles.json",
-                "processes/all_grain.json",
+                *(
+                    path.relative_to(DATA).as_posix()
+                    for path in sorted((DATA / "processes").glob("*.json"))
+                ),
                 "bjcp-2021.json",
             )
         }

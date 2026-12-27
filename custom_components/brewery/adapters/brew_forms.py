@@ -31,6 +31,7 @@ _VOLUME_UNITS = get_args(VolumeUnitType.__value__)
 _ACIDS = {"citric_acid": "mg", "lactic_acid_80_percent": "ml"}
 _INDEX = "recipe_addition_index"
 _VOLUME_FACTS = {
+    "mash_water_added",
     "sparge_water_added",
     "top_up_water_added",
     "transfer",
@@ -280,13 +281,30 @@ def _measurement_form(params: Mapping[str, object], stage: str) -> FormDefinitio
     return form
 
 
+def _water_action_fields(form: FormDefinition, action: AvailableAction) -> None:
+    params = action.parameters
+    if action.action_type != "portioned_addition" or params.get("manual"):
+        _volume(
+            form,
+            "volume",
+            params.get("recommended_top_up_volume"),
+            temperature=params["default_temperature"],
+        )
+    if action.action_type == "top_up_water" and params.get("portion_required"):
+        form["schema"].append(field("from_reserve", {"boolean": {}}, required=False))
+    if action.action_type == "transfer":
+        form["schema"].append(
+            field("fermentation_device_id", {"text": {}}, required=False)
+        )
+
+
 def action_form(action: AvailableAction, stage: str) -> FormDefinition:
     """Describe inputs using parameters supplied by the executor."""
     params = action.parameters
     form: FormDefinition = {"schema": [], "data": {}}
     match action.action_type:
         case "measurement":
-            return _measurement_form(params, stage)
+            form = _measurement_form(params, stage)
         case "wort_transfer" | "fermenter_preparation":
             form["schema"].append(_anchor_name_field(action.action_type))
             _transfer_readings(form, {"temperature": params.get("default_temperature")})
@@ -303,17 +321,7 @@ def action_form(action: AvailableAction, stage: str) -> FormDefinition:
                 )
             )
         case "portioned_addition" | "transfer" | "top_up_water":
-            if action.action_type != "portioned_addition" or params.get("manual"):
-                _volume(
-                    form,
-                    "volume",
-                    params.get("recommended_top_up_volume"),
-                    temperature=params["default_temperature"],
-                )
-            if action.action_type == "transfer":
-                form["schema"].append(
-                    field("fermentation_device_id", {"text": {}}, required=False)
-                )
+            _water_action_fields(form, action)
         case "recipe_addition":
             form["schema"].append(
                 _select(
@@ -345,8 +353,38 @@ def action_form(action: AvailableAction, stage: str) -> FormDefinition:
             form["resets"] = [{"field": "ingredient", "targets": ["amount"]}]
         case "boil_conditions":
             return boil_conditions_form(params)
+        case "confirm_og_basis":
+            form["schema"].append(field("comparable", {"boolean": {}}))
+        case "clarify_steeping" | "record_steeping":
+            positions = cast("Mapping[str, str]", params["grain_positions"])
+            choice = field(
+                "ingredient_index",
+                {
+                    "select": {
+                        "options": [
+                            {
+                                "value": index,
+                                "label": name,
+                                "label_key": "brew.journal.fields.ingredient_index",
+                            }
+                            for index, name in positions.items()
+                        ]
+                    }
+                },
+            )
+            form["schema"].append(choice)
+            if action.action_type == "clarify_steeping":
+                form["schema"].extend(
+                    (
+                        field("suitable", {"boolean": {}}),
+                        {**_number("temperature_c", "°C"), "required": False},
+                        {**_number("duration_seconds", "s"), "required": False},
+                    )
+                )
         case "note":
             form["schema"].append(field("text", {"text": {"multiline": True}}))
+    if params.get("portion_required"):
+        form["schema"].insert(0, field("portion", {"text": {}}))
     return form
 
 
@@ -607,9 +645,24 @@ def action_payload(
         fields.add("entry_id")
     if values.keys() - fields:
         raise ValueError("Unexpected action fields")
+    if action.action_type == "measurement":
+        payload = _measurement_payload(
+            params,
+            stage,
+            {key: value for key, value in values.items() if key != "portion"},
+        )
+    else:
+        payload = _operation_payload(action, values)
+    if params.get("portion_required"):
+        payload["portion"] = values.get("portion")
+    return payload
+
+
+def _operation_payload(
+    action: AvailableAction, values: Mapping[str, object]
+) -> dict[str, object]:
+    params = action.parameters
     match action.action_type:
-        case "measurement":
-            return _measurement_payload(params, stage, values)
         case "wort_transfer" | "fermenter_preparation" | "transfer_yeast":
             return _transfer_action_payload(action, values)
         case "portioned_addition" | "top_up_water" | "transfer":
@@ -620,6 +673,8 @@ def action_payload(
                 "fermentation_device_id"
             ):
                 result["fermentation_device_id"] = values["fermentation_device_id"]
+            if values.get("from_reserve") is True:
+                result["from_reserve"] = True
             return result
         case "acid_addition":
             ingredient = values.get("ingredient")

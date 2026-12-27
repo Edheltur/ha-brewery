@@ -87,6 +87,11 @@
           "format": "date-time",
           "description": "Момент фактического действия или наблюдения. Может предшествовать моменту внесения записи."
         },
+        "portion": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Имя порции сусла, совпадающее с именем записи ферментера для этой порции."
+        },
         "text": {
           "type": "string",
           "minLength": 1,
@@ -698,15 +703,20 @@
       "unevaluatedProperties": false
     },
     "water_addition": {
-      "description": "Внесение порции промывной воды или долив воды в сусло для коррекции плотности.",
+      "description": "Внесение основной или разбавляющей воды, промывной воды или долив воды в сусло.",
       "type": "object",
       "properties": {
         "type": {
           "enum": [
+            "mash_water_added",
             "sparge_water_added",
             "top_up_water_added"
           ],
           "description": "Назначение порции воды. В прогресс промывки входят только записи sparge_water_added."
+        },
+        "from_reserve": {
+          "const": true,
+          "description": "Пивовар указал, что фактический долив взят из резерва."
         },
         "volume": {
           "$ref": "tempered_volume.json",
@@ -739,6 +749,20 @@
       "properties": {
         "type": {
           "const": "operation_completed"
+        },
+        "steeping": {
+          "type": "object",
+          "properties": {
+            "ingredient_index": {"type": "integer", "minimum": 0},
+            "suitable": {"type": "boolean"},
+            "temperature_c": {"type": "number"},
+            "duration_seconds": {"type": "integer", "exclusiveMinimum": 0}
+          },
+          "required": ["ingredient_index", "suitable"],
+          "if": {"properties": {"suitable": {"const": true}}},
+          "then": {"required": ["temperature_c", "duration_seconds"]},
+          "else": {"not": {"anyOf": [{"required": ["temperature_c"]}, {"required": ["duration_seconds"]}]}},
+          "additionalProperties": false
         },
         "action": {
           "$ref": "name.json",

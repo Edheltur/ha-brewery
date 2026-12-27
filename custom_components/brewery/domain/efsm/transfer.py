@@ -287,11 +287,18 @@ class TransferHandler:
             }:
                 raise ValueError("Unexpected transfer payload fields")
             entered = yeast_fields(brew, payload.get("yeast_index"), occurred_at)
+            name = transfer_name(payload.get("name"))
+            portion = (
+                {"portion": name}
+                if any(stage["name"] == "mixing" for stage in brew["process"]["stages"])
+                else {}
+            )
             return {
                 **payload,
                 "type": "transfer" if kind == "wort_transfer" else kind,
                 **entered,
-                "name": transfer_name(payload.get("name")),
+                "name": name,
+                **portion,
             }
         if kind == "transfer_yeast":
             if payload.keys() != {"entry_id", "yeast_index"}:

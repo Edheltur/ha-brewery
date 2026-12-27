@@ -42,9 +42,297 @@ from custom_components.brewery.domain.storage.sqlite import (
     open_document_store,
 )
 from custom_components.brewery.models.generated.brew import StartedBrew
+from scripts.catalog_validation.schemas import DATA
 
 
 class JournalMeasurementsTest(JournalTestCase):
+    def test_mix_water_portions_keep_main_and_dilution_separate_from_reserve(
+        self,
+    ) -> None:
+        with open_document_store(self.path) as store:
+            current = store.read("batch", self.batch_id)
+            assert current is not None
+            batch = self.loader.batch_payload(current.payload)
+            brew = batch["brew"]
+            assert "started_at" in brew
+            brew["recipe"]["beerjson"]["type"] = "extract"
+            path = DATA / "processes" / "mix.json"
+            process = self.loader.process(path.read_text(encoding="utf-8"))
+            process["initial_stage"] = "mixing"
+            brew["process"] = process
+            batch["water_plan"] = {
+                "mash_water_volume": _tempered(12, 20),
+                "sparge_water_volume": _tempered(8, 20),
+                "sparge_water_reserve_volume": _tempered(2, 20),
+            }
+            with store.transaction():
+                current = store.update(
+                    "batch",
+                    self.batch_id,
+                    batch,
+                    summary={},
+                    expected_revision=current.revision,
+                )
+            journal = BrewJournal(store, self.loader, {})
+            for command, count in (("add_main_water", 6), ("add_dilution_water", 4)):
+                for _ in range(count):
+                    current = journal.execute(
+                        self.batch_id,
+                        command,
+                        {},
+                        expected_revision=current.revision,
+                        occurred_at=_FIRST,
+                    )
+                with self.assertRaises(CommandUnavailable):
+                    journal.execute(
+                        self.batch_id,
+                        command,
+                        {},
+                        expected_revision=current.revision,
+                        occurred_at=_FIRST,
+                    )
+            current = journal.execute(
+                self.batch_id,
+                "add_top_up_water",
+                {"volume": _tempered(1, 20), "portion": "A", "from_reserve": True},
+                expected_revision=current.revision,
+                occurred_at=_FIRST,
+            )
+            brew = current.payload["brew"]
+            assert "started_at" in brew
+            self.assertEqual(
+                [entry["type"] for entry in brew["journal"]],
+                ["mash_water_added"] * 6
+                + ["sparge_water_added"] * 4
+                + ["top_up_water_added"],
+            )
+            self.assertEqual(brew["journal"][-1]["volume"], _tempered(1, 20))
+            self.assertIs(brew["journal"][-1]["from_reserve"], True)
+
+    def test_named_og_pair_follows_water_and_late_changes_with_identical_times(
+        self,
+    ) -> None:
+        with open_document_store(self.path) as store:
+            current = store.read("batch", self.batch_id)
+            assert current is not None
+            batch = self.loader.batch_payload(current.payload)
+            brew = batch["brew"]
+            assert "started_at" in brew
+            beer = brew["recipe"]["beerjson"]
+            beer["type"] = "extract"
+            beer["original_gravity"] = {"unit": "sg", "value": 1.050}
+            grain = beer["ingredients"]["fermentable_additions"][0]
+            beer["ingredients"]["fermentable_additions"] = [
+                grain,
+                {
+                    "name": "DME",
+                    "color": {"unit": "EBC", "value": 0},
+                    "type": "extract",
+                    "amount": {"unit": "kg", "value": 1},
+                    "yield": {"fine_grind": {"value": 75, "unit": "%"}},
+                },
+            ]
+            path = DATA / "processes" / "mix.json"
+            brew["process"] = self.loader.process(path.read_text(encoding="utf-8"))
+            brew["process"]["initial_stage"] = "mixing"
+            batch["water_plan"] = {
+                "mash_water_volume": _tempered(0, 20),
+                "sparge_water_volume": _tempered(2, 20),
+                "sparge_water_reserve_volume": _tempered(2, 20),
+            }
+            with store.transaction():
+                current = store.update(
+                    "batch",
+                    self.batch_id,
+                    batch,
+                    summary={},
+                    expected_revision=current.revision,
+                )
+            journal = BrewJournal(store, self.loader, {})
+
+            def execute(name, payload):
+                nonlocal current
+                current = journal.execute(
+                    self.batch_id,
+                    name,
+                    payload,
+                    expected_revision=current.revision,
+                    occurred_at=_FIRST,
+                )
+
+            def offer(portion):
+                commands = journal.commands(current.payload, observed_at=_FIRST)
+                top_up = next(
+                    row.command
+                    for row in commands
+                    if isinstance(row, ActionAvailability)
+                    and row.name == "add_top_up_water"
+                )
+                assert top_up is not None
+                return top_up.parameters["portion_offers"][portion]
+
+            def sg(portion):
+                execute(
+                    "measure_sample",
+                    {
+                        "portion": portion,
+                        "hydrometer": {
+                            "instrument": "test_hydrometer",
+                            "value": {"unit": "sg", "value": 1.060},
+                            "temperature": {"unit": "C", "value": 20},
+                        },
+                    },
+                )
+
+            def volume(portion):
+                execute("observe_wort", {"portion": portion, **_tempered(20, 20)})
+
+            execute(
+                "clarify_steeping",
+                {
+                    "ingredient_index": "0",
+                    "suitable": True,
+                    "temperature_c": 68,
+                    "duration_seconds": 900,
+                },
+            )
+            execute("record_steeping", {"ingredient_index": "0"})
+            brew = current.payload["brew"]
+            self.assertEqual(
+                brew["recipe"]["beerjson"]["ingredients"]["fermentable_additions"][0],
+                grain,
+            )
+            self.assertEqual(brew["journal"][-1]["steeping"]["duration_seconds"], 900)
+            sg("A")
+            execute("add_fermentable", {"recipe_addition_index": 1})
+            execute("add_dilution_water", {})
+            volume("A")
+            self.assertEqual(offer("A"), {"reason": "unconfirmed_og_basis"})
+            execute("confirm_og_basis", {"portion": "A", "comparable": True})
+            self.assertEqual(offer("A"), {"reason": "missing_dilution_inputs"})
+            sg("A")
+            self.assertEqual(offer("A")["recommended_top_up_volume"], _tempered(4, 20))
+            sg("B")
+            volume("B")
+            execute("confirm_og_basis", {"portion": "B", "comparable": True})
+            execute("add_top_up_water", {"portion": "A", "volume": _tempered(1, 20)})
+            sg("A")
+            self.assertEqual(offer("A"), {"reason": "missing_dilution_inputs"})
+            self.assertEqual(offer("B")["recommended_top_up_volume"], _tempered(4, 20))
+            volume("A")
+            self.assertEqual(offer("A")["recommended_top_up_volume"], _tempered(4, 20))
+            execute("prepare_fermenter", {})
+            execute("finish_to_fermenter_preparation", {})
+            execute("record_fermenter_preparation", {"name": "B", "yeast_index": 0})
+            self.assertEqual(offer("B"), {"reason": "yeast_pitched"})
+            self.assertEqual(offer("A")["recommended_top_up_volume"], _tempered(4, 20))
+            execute("record_fermenter_preparation", {"name": "A", "yeast_index": 0})
+            self.assertEqual(offer("A"), {"reason": "yeast_pitched"})
+
+    def test_boil_concentrate_is_not_comparable_before_cooling_and_dilution(
+        self,
+    ) -> None:
+        with open_document_store(self.path) as store:
+            current = store.read("batch", self.batch_id)
+            assert current is not None
+            batch = self.loader.batch_payload(current.payload)
+            brew = batch["brew"]
+            assert "started_at" in brew
+            beer = brew["recipe"]["beerjson"]
+            beer["type"] = "extract"
+            beer["original_gravity"] = {"unit": "sg", "value": 1.050}
+            beer["ingredients"]["fermentable_additions"] = [
+                {
+                    **beer["ingredients"]["fermentable_additions"][0],
+                    "name": "Late extract",
+                    "type": "extract",
+                    "timing": {
+                        "use": "add_to_boil",
+                        "time": {"value": 10, "unit": "min"},
+                    },
+                }
+            ]
+            path = DATA / "processes" / "boil.json"
+            brew["process"] = self.loader.process(path.read_text(encoding="utf-8"))
+            brew["process"]["initial_stage"] = "mixing"
+            batch["water_plan"] = {
+                "mash_water_volume": _tempered(12, 20),
+                "sparge_water_volume": _tempered(8, 20),
+                "sparge_water_reserve_volume": _tempered(2, 20),
+            }
+            with store.transaction():
+                current = store.update(
+                    "batch",
+                    self.batch_id,
+                    batch,
+                    summary={},
+                    expected_revision=current.revision,
+                )
+            journal = BrewJournal(store, self.loader, {})
+
+            def execute(name, payload):
+                nonlocal current
+                current = journal.execute(
+                    self.batch_id,
+                    name,
+                    payload,
+                    expected_revision=current.revision,
+                    occurred_at=_FIRST,
+                    confirm_skips=True,
+                )
+
+            def parameters():
+                return {
+                    row.name: row.command.parameters
+                    for row in journal.commands(current.payload, observed_at=_FIRST)
+                    if isinstance(row, ActionAvailability) and row.command is not None
+                }
+
+            for _ in range(6):
+                execute("add_main_water", {})
+            self.assertNotIn("confirm_og_basis", parameters())
+            execute("start_boil_heating", {})
+            execute("start_boil", {})
+            execute("add_fermentable", {"recipe_addition_index": 0})
+            self.assertNotIn("confirm_og_basis", parameters())
+            self.assertIn("add_top_up_water", parameters())
+            execute("finish_boil", {})
+            self.assertEqual(
+                current.payload["brew"]["journal"][-1]["value"],
+                {"value": 100, "unit": "C"},
+            )
+            for _ in range(4):
+                execute("add_dilution_water", {})
+            execute("observe_wort", {"portion": "A", **_tempered(20, 20)})
+            execute(
+                "measure_sample",
+                {
+                    "portion": "A",
+                    "hydrometer": {
+                        "instrument": "test_hydrometer",
+                        "value": {"unit": "sg", "value": 1.060},
+                        "temperature": {"unit": "C", "value": 20},
+                    },
+                },
+            )
+            self.assertEqual(
+                parameters()["add_top_up_water"]["portion_offers"]["A"],
+                {"reason": "unconfirmed_og_basis"},
+            )
+            execute("confirm_og_basis", {"portion": "A", "comparable": True})
+            self.assertEqual(
+                parameters()["add_top_up_water"]["portion_offers"]["A"][
+                    "recommended_top_up_volume"
+                ],
+                _tempered(4, 20),
+            )
+            execute("prepare_fermenter", {})
+            execute("finish_to_transfer", {})
+            execute("record_transfer", {"name": "A", "yeast_index": 0})
+            self.assertEqual(current.payload["brew"]["journal"][-1]["type"], "transfer")
+            execute("finish_brew", {})
+            self.assertEqual(current.payload["brew"]["journal"][-1]["to"], "completed")
+
     def test_measurements_keep_readings_and_process_context(self) -> None:
         density = {
             "value": {"value": 13.2, "unit": "brix"},

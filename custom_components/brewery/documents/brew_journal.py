@@ -29,6 +29,7 @@ from ..domain.efsm.journal_corrections import (
     validate_timeline,
 )
 from ..domain.efsm.measurement import MeasurementHandler
+from ..domain.efsm.non_grain import NonGrainOperationHandler
 from ..domain.efsm.note import NoteHandler, note_fields
 from ..domain.efsm.sparge import SpargeWaterHandler
 from ..domain.efsm.top_up import TopUpWaterHandler
@@ -83,6 +84,9 @@ class BrewJournal:
             str, ActionHandler[Batch, Mapping[str, object], Mapping[str, object]]
         ] = {
             "acid_addition": AcidAdditionHandler(),
+            "confirm_og_basis": NonGrainOperationHandler(),
+            "clarify_steeping": NonGrainOperationHandler(),
+            "record_steeping": NonGrainOperationHandler(),
             "boil_conditions": BoilConditionsHandler(),
             "recipe_addition": RecipeAdditionHandler(),
             "measurement": MeasurementHandler(),
@@ -285,7 +289,10 @@ class BrewJournal:
             }
         elif fields is None:
             fields = {"type": "transition", "to": execution.state.stage}
-        elif fields.get("type") in ("transition", "operation_completed"):
+        elif fields.get("type") == "transition" or (
+            fields.get("type") == "operation_completed"
+            and name not in {"confirm_og_basis", "clarify_steeping", "record_steeping"}
+        ):
             raise ValueError("A handler cannot produce a transition or confirmation")
 
         if fields.get("type") == "transfer_yeast":
@@ -457,7 +464,10 @@ class BrewJournal:
             self._handlers[action["type"]],
             occurred_at=occurred_at.astimezone(UTC),
         )
-        if fields.get("type") in {"transition", "operation_completed"}:
+        if fields.get("type") == "transition" or (
+            fields.get("type") == "operation_completed"
+            and name not in {"confirm_og_basis", "clarify_steeping", "record_steeping"}
+        ):
             raise ValueError("A handler cannot produce a transition or confirmation")
         return fields
 

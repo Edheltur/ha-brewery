@@ -1,0 +1,273 @@
+{
+  "initial_stage": "preparation",
+  "stages": [
+    {
+      "name": "preparation",
+      "commands": [
+        {
+          "name": "prepare_grain",
+          "type": "confirm_operation",
+          "applicable_when": "/grain/has_grain",
+          "on_stage_exit": "block"
+        },
+        {
+          "name": "mineralize_water",
+          "type": "confirm_operation",
+          "applicable_when": "/water/has_salt_additions",
+          "on_stage_exit": "block"
+        },
+        {
+          "name": "prepare_brewery",
+          "type": "confirm_operation",
+          "on_stage_exit": "block"
+        },
+        {
+          "name": "prepare_instruments",
+          "type": "confirm_operation",
+          "on_stage_exit": "block"
+        },
+        {
+          "name": "start_mixing",
+          "to": "mixing"
+        }
+      ]
+    },
+    {
+      "name": "mixing",
+      "commands": [
+        {
+          "name": "add_main_water",
+          "type": "portioned_addition",
+          "on_stage_exit": "warn",
+          "target": "mash_water_volume",
+          "portion": {
+            "value": 2,
+            "unit": "l"
+          }
+        },
+        {
+          "name": "clarify_steeping",
+          "type": "clarify_steeping",
+          "on_stage_exit": "allow",
+          "applicable_when": "/grain/has_grain"
+        },
+        {
+          "name": "record_steeping",
+          "type": "record_steeping",
+          "on_stage_exit": "allow"
+        },
+        {
+          "name": "add_fermentable",
+          "type": "recipe_addition",
+          "on_stage_exit": "warn",
+          "parameters": {
+            "ingredient_kind": "fermentable",
+            "phase": "mixing"
+          }
+        },
+        {
+          "name": "add_hop",
+          "type": "recipe_addition",
+          "on_stage_exit": "warn",
+          "parameters": {
+            "ingredient_kind": "hop",
+            "phase": "mixing"
+          }
+        },
+        {
+          "name": "add_spice",
+          "type": "recipe_addition",
+          "on_stage_exit": "warn",
+          "parameters": {
+            "ingredient_kind": "miscellaneous",
+            "phase": "mixing"
+          }
+        },
+        {
+          "name": "measure_sample",
+          "type": "measurement",
+          "on_stage_exit": "allow",
+          "parameters": {
+            "metric": "sample"
+          }
+        },
+        {
+          "name": "observe_wort",
+          "type": "measurement",
+          "on_stage_exit": "allow",
+          "parameters": {
+            "metric": "wort_observation"
+          }
+        },
+        {
+          "name": "add_acid",
+          "type": "acid_addition",
+          "on_stage_exit": "allow"
+        },
+        {
+          "name": "confirm_og_basis",
+          "type": "confirm_og_basis",
+          "on_stage_exit": "allow"
+        },
+        {
+          "name": "add_top_up_water",
+          "type": "top_up_water",
+          "on_stage_exit": "allow"
+        },
+        {
+          "name": "add_dilution_water",
+          "type": "portioned_addition",
+          "on_stage_exit": "warn",
+          "target": "sparge_water_volume",
+          "portion": {
+            "value": 2,
+            "unit": "l"
+          }
+        },
+        {
+          "name": "prepare_fermenter",
+          "type": "confirm_operation",
+          "on_stage_exit": "block"
+        },
+        {
+          "name": "finish_to_transfer",
+          "to": "transfer"
+        },
+        {
+          "name": "finish_to_fermenter_preparation",
+          "to": "prepare_in_fermenter"
+        }
+      ]
+    },
+    {
+      "name": "transfer",
+      "commands": [
+        {
+          "name": "record_transfer",
+          "type": "wort_transfer",
+          "on_stage_exit": "block"
+        },
+        {
+          "name": "record_transfer_yeast",
+          "type": "transfer_yeast",
+          "on_stage_exit": "block"
+        },
+        {
+          "name": "measure_transfer_readings",
+          "type": "transfer_readings",
+          "on_stage_exit": "warn"
+        },
+        {
+          "name": "measure_og_sample",
+          "type": "measurement",
+          "parameters": {
+            "metric": "sample",
+            "checkpoint": "end"
+          },
+          "on_stage_exit": "warn"
+        },
+        {
+          "name": "measure_residual",
+          "type": "measurement",
+          "parameters": {
+            "metric": "volume",
+            "checkpoint": "end"
+          },
+          "on_stage_exit": "warn"
+        },
+        {
+          "name": "measure_sample",
+          "type": "measurement",
+          "on_stage_exit": "allow",
+          "parameters": {
+            "metric": "sample"
+          }
+        },
+        {
+          "name": "observe_wort",
+          "type": "measurement",
+          "on_stage_exit": "allow",
+          "parameters": {
+            "metric": "wort_observation"
+          }
+        },
+        {
+          "name": "confirm_og_basis",
+          "type": "confirm_og_basis",
+          "on_stage_exit": "allow"
+        },
+        {
+          "name": "add_top_up_water",
+          "type": "top_up_water",
+          "on_stage_exit": "allow"
+        },
+        {
+          "name": "finish_brew",
+          "to": "completed"
+        }
+      ]
+    },
+    {
+      "name": "prepare_in_fermenter",
+      "commands": [
+        {
+          "name": "record_fermenter_preparation",
+          "type": "fermenter_preparation",
+          "on_stage_exit": "block"
+        },
+        {
+          "name": "record_transfer_yeast",
+          "type": "transfer_yeast",
+          "on_stage_exit": "block"
+        },
+        {
+          "name": "measure_sample",
+          "type": "measurement",
+          "on_stage_exit": "allow",
+          "parameters": {
+            "metric": "sample"
+          }
+        },
+        {
+          "name": "observe_wort",
+          "type": "measurement",
+          "on_stage_exit": "allow",
+          "parameters": {
+            "metric": "wort_observation"
+          }
+        },
+        {
+          "name": "confirm_og_basis",
+          "type": "confirm_og_basis",
+          "on_stage_exit": "allow"
+        },
+        {
+          "name": "add_top_up_water",
+          "type": "top_up_water",
+          "on_stage_exit": "allow"
+        },
+        {
+          "name": "finish_brew",
+          "to": "completed"
+        }
+      ]
+    },
+    {
+      "name": "completed"
+    },
+    {
+      "name": "cancelled"
+    }
+  ],
+  "common_commands": [
+    {
+      "name": "add_note",
+      "type": "note",
+      "on_stage_exit": "allow"
+    },
+    {
+      "name": "cancel_brew",
+      "to": "cancelled"
+    }
+  ]
+}

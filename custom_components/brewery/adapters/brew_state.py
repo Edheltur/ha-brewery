@@ -127,7 +127,11 @@ def _project_volume_and_yeast(
         pair = transfer_pair(transfer)
         if (yeast_index := transfer.get("yeast_index")) is not None:
             view["yeast_name"] = yeast_names(brew)[yeast_index]
-    elif entry["type"] in {"sparge_water_added", "top_up_water_added"}:
+    elif entry["type"] in {
+        "mash_water_added",
+        "sparge_water_added",
+        "top_up_water_added",
+    }:
         pair = cast("TemperedVolumeType", entry["volume"])
     elif entry["type"] == "measurement" and entry["metric"] in {
         "volume",
@@ -237,6 +241,19 @@ def project(
     additions = addition_rows(brew, plan, stage.stage)
     manual_rows = manual_addition_rows(brew, plan)
     program = stage_program(batch, brew, stage.stage, plan, context, manual_rows)
+    pinned_stage = next(
+        item for item in brew["process"]["stages"] if item["name"] == stage.stage
+    )
+    heat = (
+        {
+            "duration_seconds": pinned_stage["duration_seconds"],
+            "target_temperature_c": pinned_stage["target_temperature_c"],
+        }
+        if pinned_stage.get("planned_duration") == "process_heat_time"
+        and "duration_seconds" in pinned_stage
+        and "target_temperature_c" in pinned_stage
+        else None
+    )
     notes = _recipe_notes(batch, brew)
 
     intervals = stage_intervals(brew, list(brew["journal"]), observed_at=observed_at)
@@ -330,6 +347,7 @@ def project(
         "revision": current.revision,
         "stage": stage.stage,
         "stage_started_at": stage.entered_at.isoformat(),
+        **({"heat": heat} if heat is not None else {}),
         "started_at": brew["started_at"],
         "observed_at": observed_at.isoformat(),
         "time_zone": zone.key,
