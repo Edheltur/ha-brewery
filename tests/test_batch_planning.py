@@ -229,6 +229,9 @@ class BatchPlanningTest(unittest.TestCase):
                 (False, False, 0),
             ):
                 with self.subTest(juice=juice, confirmed=confirmed, reserve=reserve):
+                    ingredients["fermentable_additions"][-1]["name"] = (
+                        "Grape juice" if reserve else "Apple juice"
+                    )
                     ingredients["fermentable_additions"][-1]["amount"]["value"] = (
                         20 if juice else 0
                     )
