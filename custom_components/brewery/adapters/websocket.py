@@ -245,7 +245,7 @@ def _read_recipe_result(store: DocumentStore, recipe_id: str) -> RecipeResult | 
     match = None
     edition = None
     style_code = None
-    if style is not None:
+    if style is not None and (beerjson["type"] != "mead" or style["type"] == "mead"):
         family: Literal["beer", "mead"] = (
             "mead" if beerjson["type"] == "mead" else "beer"
         )

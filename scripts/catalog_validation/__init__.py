@@ -14,6 +14,9 @@ def check_mead_catalog(mead):
     """Check Mead 2026 identities and comparable parameters."""
     if (mead.get("family"), mead["edition"]) != ("mead", 2026):
         yield "bjcp-mead-2026.json: expected mead edition 2026"
+    for strength, bounds in mead.get("strength_abv", {}).items():
+        if bounds["min"] > bounds["max"]:
+            yield f"bjcp-mead-2026.json: strength_abv.{strength}: min exceeds max"
     mead_codes = set()
     for category in mead["categories"]:
         if not category.get("name_ru", "").strip():

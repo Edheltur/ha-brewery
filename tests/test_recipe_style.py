@@ -6,6 +6,7 @@ from custom_components.brewery.domain.calculations.recipe_style import (
     recipe_style_ranges,
     resolve_bjcp_style,
 )
+from scripts.catalog_validation import check_mead_catalog
 from scripts.catalog_validation.schemas import SCHEMAS
 
 
@@ -198,3 +199,13 @@ class MeadRecipeStyleTest(TestCase):
                     self.assertEqual(
                         match["varieties"]["Czwórniak"]["og_without_fruit"], 1.090
                     )
+
+    def test_inverted_strength_interval_fails_catalog_validation(self) -> None:
+        inverted = {
+            **self.mead,
+            "strength_abv": {"hydromel": {"min": 7.5, "max": 3.5}},
+        }
+        self.assertEqual(
+            list(check_mead_catalog(inverted)),
+            ["bjcp-mead-2026.json: strength_abv.hydromel: min exceeds max"],
+        )
