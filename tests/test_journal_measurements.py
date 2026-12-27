@@ -3,6 +3,7 @@
 import json
 from collections.abc import Mapping
 from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from journal_support import (
     _FIRST,
@@ -12,11 +13,16 @@ from journal_support import (
     _tempered,
 )
 
+from custom_components.brewery.adapters.brew_state import project
+from custom_components.brewery.adapters.fermentation import _proposals
 from custom_components.brewery.adapters.mash_water import (
     mash_water_form,
     mash_water_from_form,
 )
 from custom_components.brewery.documents.brew_journal import BrewJournal
+from custom_components.brewery.documents.process_registry import (
+    load_process_configuration,
+)
 from custom_components.brewery.documents.schema_loader import (
     DocumentValidationError,
 )
@@ -27,7 +33,10 @@ from custom_components.brewery.domain.efsm import (
     StageExitConfirmationRequired,
     StageState,
 )
-from custom_components.brewery.domain.efsm.brew_report import cooling_history
+from custom_components.brewery.domain.efsm.brew_report import (
+    calculate_brew_report,
+    cooling_history,
+)
 from custom_components.brewery.domain.efsm.journal import restore_stage
 from custom_components.brewery.domain.efsm.report_measurements import (
     actual_mash_water,
@@ -228,6 +237,23 @@ class JournalMeasurementsTest(JournalTestCase):
             self.assertEqual(offer("A")["recommended_top_up_volume"], _tempered(4, 20))
             execute("record_fermenter_preparation", {"name": "A", "yeast_index": 0})
             self.assertEqual(offer("A"), {"reason": "yeast_pitched"})
+            brew = current.payload["brew"]
+            anchor = brew["journal"][-1]
+            self.assertAlmostEqual(_proposals(brew, anchor)["initial_sg"], 1.060)
+            execute(
+                "measure_sample",
+                {
+                    "portion": "A",
+                    "hydrometer": {
+                        "instrument": "test_hydrometer",
+                        "value": {"unit": "sg", "value": 1.080},
+                        "temperature": {"unit": "C", "value": 20},
+                    },
+                },
+            )
+            self.assertAlmostEqual(
+                _proposals(current.payload["brew"], anchor)["initial_sg"], 1.060
+            )
 
     def test_boil_concentrate_is_not_comparable_before_cooling_and_dilution(
         self,
@@ -288,6 +314,19 @@ class JournalMeasurementsTest(JournalTestCase):
                     if isinstance(row, ActionAvailability) and row.command is not None
                 }
 
+            def measure_sg():
+                execute(
+                    "measure_sample",
+                    {
+                        "portion": "A",
+                        "hydrometer": {
+                            "instrument": "test_hydrometer",
+                            "value": {"unit": "sg", "value": 1.060},
+                            "temperature": {"unit": "C", "value": 20},
+                        },
+                    },
+                )
+
             for _ in range(6):
                 execute("add_main_water", {})
             self.assertNotIn("confirm_og_basis", parameters())
@@ -296,25 +335,22 @@ class JournalMeasurementsTest(JournalTestCase):
             execute("add_fermentable", {"recipe_addition_index": 0})
             self.assertNotIn("confirm_og_basis", parameters())
             self.assertIn("add_top_up_water", parameters())
+            execute("observe_wort", {"portion": "A", **_tempered(20, 20)})
+            measure_sg()
             execute("finish_boil", {})
             self.assertEqual(
                 current.payload["brew"]["journal"][-1]["value"],
                 {"value": 100, "unit": "C"},
             )
+            execute("confirm_og_basis", {"portion": "A", "comparable": True})
+            self.assertEqual(
+                parameters()["add_top_up_water"]["portion_offers"]["A"],
+                {"reason": "missing_dilution_inputs"},
+            )
             for _ in range(4):
                 execute("add_dilution_water", {})
             execute("observe_wort", {"portion": "A", **_tempered(20, 20)})
-            execute(
-                "measure_sample",
-                {
-                    "portion": "A",
-                    "hydrometer": {
-                        "instrument": "test_hydrometer",
-                        "value": {"unit": "sg", "value": 1.060},
-                        "temperature": {"unit": "C", "value": 20},
-                    },
-                },
-            )
+            measure_sg()
             self.assertEqual(
                 parameters()["add_top_up_water"]["portion_offers"]["A"],
                 {"reason": "unconfirmed_og_basis"},
@@ -328,10 +364,178 @@ class JournalMeasurementsTest(JournalTestCase):
             )
             execute("prepare_fermenter", {})
             execute("finish_to_transfer", {})
-            execute("record_transfer", {"name": "A", "yeast_index": 0})
-            self.assertEqual(current.payload["brew"]["journal"][-1]["type"], "transfer")
+            execute(
+                "record_transfer",
+                {
+                    "name": "A",
+                    "measured_volume": {"unit": "l", "value": 10},
+                    "temperature": {"unit": "C", "value": 20},
+                    "yeast_index": None,
+                },
+            )
+            anchor = current.payload["brew"]["journal"][-1]
+            execute("measure_residual", {"value": _tempered(10, 20)})
+            self.assertNotIn("portion", current.payload["brew"]["journal"][-1])
+            measure_sg()
+            self.assertEqual(
+                parameters()["add_top_up_water"]["portion_offers"]["A"],
+                {"reason": "missing_dilution_inputs"},
+            )
+            execute("observe_wort", {"portion": "A", **_tempered(10, 20)})
+            self.assertEqual(
+                parameters()["add_top_up_water"]["portion_offers"]["A"][
+                    "recommended_top_up_volume"
+                ],
+                _tempered(2, 20),
+            )
+            execute(
+                "record_transfer_yeast", {"entry_id": anchor["id"], "yeast_index": 0}
+            )
+            self.assertEqual(anchor["type"], "transfer")
+            brew = current.payload["brew"]
+            pitched = next(
+                entry for entry in brew["journal"] if entry["id"] == anchor["id"]
+            )
+            self.assertAlmostEqual(_proposals(brew, pitched)["initial_sg"], 1.060)
+            self.assertNotIn(
+                "initial_sg",
+                _proposals(
+                    brew,
+                    {
+                        key: value
+                        for key, value in pitched.items()
+                        if key != "yeast_after_entry_id"
+                    },
+                ),
+            )
             execute("finish_brew", {})
             self.assertEqual(current.payload["brew"]["journal"][-1]["to"], "completed")
+
+    def test_mead_heat_keeps_pinned_clock_and_raw_optics_on_restore(self) -> None:
+        with open_document_store(self.path) as store:
+            current = store.read("batch", self.batch_id)
+            assert current is not None
+            batch = self.loader.batch_payload(current.payload)
+            brew = batch["brew"]
+            assert "started_at" in brew
+            brew["recipe"]["beerjson"]["type"] = "mead"
+            brew["recipe"]["beerjson"]["original_gravity"] = {
+                "unit": "sg",
+                "value": 1.050,
+            }
+            batch["water_plan"] = {
+                "mash_water_volume": _tempered(20, 20),
+                "sparge_water_volume": _tempered(0, 20),
+                "sparge_water_reserve_volume": _tempered(0, 20),
+            }
+            brew["process"] = load_process_configuration(
+                self.loader,
+                "heat",
+                {
+                    "recipe_id": brew["recipe"]["id"],
+                    "recipe_revision": 1,
+                    "mode": "heat",
+                    "duration_seconds": 900,
+                    "temperature_c": 72,
+                },
+            )
+            brew["process"]["initial_stage"] = "mixing"
+            with store.transaction():
+                current = store.update(
+                    "batch",
+                    self.batch_id,
+                    batch,
+                    summary={},
+                    expected_revision=current.revision,
+                )
+            journal = BrewJournal(store, self.loader, {})
+            for name, payload in (
+                ("observe_wort", {"portion": "A", **_tempered(20, 20)}),
+                (
+                    "measure_sample",
+                    {
+                        "portion": "A",
+                        "hydrometer": {
+                            "instrument": "test_hydrometer",
+                            "value": {"unit": "sg", "value": 1.060},
+                            "temperature": {"unit": "C", "value": 20},
+                        },
+                    },
+                ),
+            ):
+                current = journal.execute(
+                    self.batch_id,
+                    name,
+                    payload,
+                    expected_revision=current.revision,
+                    occurred_at=_FIRST,
+                )
+            current = journal.execute(
+                self.batch_id,
+                "start_heating",
+                {},
+                expected_revision=current.revision,
+                occurred_at=_FIRST,
+                confirm_skips=True,
+            )
+
+        with open_document_store(self.path) as store:
+            journal = BrewJournal(store, self.loader, {})
+            current = journal.read(self.batch_id)
+            state = project(journal, current, _FIRST, ZoneInfo("UTC"))
+            self.assertEqual(
+                state["heat"], {"duration_seconds": 900, "target_temperature_c": 72}
+            )
+            self.assertEqual(state["stage"], "heating")
+            current = journal.execute(
+                self.batch_id,
+                "finish_heating",
+                {},
+                expected_revision=current.revision,
+                occurred_at=_FIRST,
+                confirm_skips=True,
+            )
+            self.assertEqual(
+                current.payload["brew"]["journal"][-1]["type"], "transition"
+            )
+            current = journal.execute(
+                self.batch_id,
+                "confirm_og_basis",
+                {"portion": "A", "comparable": True},
+                expected_revision=current.revision,
+                occurred_at=_FIRST,
+            )
+            state = project(journal, current, _FIRST, ZoneInfo("UTC"))
+            offer = next(
+                command["parameters"]
+                for command in state["commands"]
+                if command["name"] == "add_top_up_water"
+            )
+            self.assertEqual(
+                offer["portion_offers"]["A"], {"reason": "missing_dilution_inputs"}
+            )
+            current = journal.execute(
+                self.batch_id,
+                "measure_sample",
+                {
+                    "portion": "A",
+                    "refractometer": {
+                        "instrument": "refractometer_brix_atc_32",
+                        "value": {"unit": "brix", "value": 15},
+                    },
+                },
+                expected_revision=current.revision,
+                occurred_at=_FIRST,
+            )
+            state = project(journal, current, _FIRST, ZoneInfo("UTC"))
+            sample = state["journal"][-1]["entries"][-1]
+            self.assertNotIn("density", sample)
+            self.assertEqual(sample["entry"]["refractometer"]["value"]["value"], 15)
+            brew = current.payload["brew"]
+            report = calculate_brew_report(current.payload, brew, _FIRST)
+            self.assertIsNone(report.volumes.sparge_water_l)
+            self.assertIsNone(report.extract.grain_kg)
+            self.assertEqual(report.wcf, ())
 
     def test_measurements_keep_readings_and_process_context(self) -> None:
         density = {

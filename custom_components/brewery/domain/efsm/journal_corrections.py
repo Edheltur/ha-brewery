@@ -172,7 +172,7 @@ def corrected_entry(
     if changes.keys() - editable:
         raise ValueError("The correction changes an immutable field")
 
-    updated = dict(entry)
+    updated = _copy_with_yeast_order(entry, changes, occurred_at)
     if kind == "sample":
         _invalidate_wcf_on_profile_change(entry, changes, updated)
     for key, value in changes.items():
@@ -195,6 +195,18 @@ def corrected_entry(
         _aware(occurred_at)
         updated["occurred_at"] = occurred_at.isoformat()
     validate_note(updated)
+    return updated
+
+
+def _copy_with_yeast_order(
+    entry: Mapping[str, object],
+    changes: Mapping[str, object],
+    occurred_at: datetime | None,
+) -> dict[str, object]:
+    updated = dict(entry)
+    if {"yeast_index", "yeast_occurred_at"} & changes.keys() or occurred_at is not None:
+        updated.pop("yeast_at_recording", None)
+        updated.pop("yeast_after_entry_id", None)
     return updated
 
 

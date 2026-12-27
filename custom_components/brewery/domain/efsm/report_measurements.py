@@ -224,7 +224,11 @@ def boil_checkpoint(
             if volume_fact is None:
                 volume_fact = TemperedVolume(entry["value"]), volume_order
         elif not density_seen:
-            candidate = observed_density(entry, profiles)
+            candidate = observed_density(
+                entry,
+                profiles,
+                hydrometer_only=brew["recipe"]["beerjson"]["type"] == "mead",
+            )
             if candidate is not None:
                 density_seen = True
                 density_order = (time, index)
@@ -310,7 +314,11 @@ def transfer_observation(
         entry = ordered[index]
         if entry["stage"] != "transfer" or entry.get("checkpoint") != "end":
             continue
-        result = observed_density(entry, profiles)
+        result = observed_density(
+            entry,
+            profiles,
+            hydrometer_only=brew["recipe"]["beerjson"]["type"] == "mead",
+        )
         if result is None:
             continue
         if not isinstance(result, NormalizedDensity) or not transfer_indices:

@@ -10,6 +10,7 @@ from ..domain.efsm.addition_timing import (  # noqa: TID252
     has_mash_water_heating,
     initial_charge,
     manual_additions,
+    process_boil_time,
     recipe_ingredient,
     requires_manual_timing,
     time_only,
@@ -123,7 +124,7 @@ def stage_program(
         }
     result["instruments"] = [instrument["name"] for instrument in brew["instruments"]]
     result["mash"] = _mash_program(steps)
-    boil_time = recipe["boil"]["boil_time"] if "boil" in recipe else None
+    boil_time = process_boil_time(brew["process"], recipe)
     result["boil"] = {
         "seconds": duration_seconds(boil_time) if boil_time is not None else None,
         "additions": addition_rows(brew, plan, "boil"),
@@ -158,7 +159,7 @@ def addition_rows(
 ) -> list[dict[str, object]]:
     """Project the same numbered positions for preparation and active controls."""
     recipe = brew["recipe"]["beerjson"]
-    boil_time = recipe["boil"]["boil_time"] if "boil" in recipe else None
+    boil_time = process_boil_time(brew["process"], recipe)
     positions: list[dict[str, object]] = []
     for row in plan:
         addition = row.addition

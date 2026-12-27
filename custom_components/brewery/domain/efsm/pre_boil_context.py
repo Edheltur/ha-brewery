@@ -15,7 +15,12 @@ from ..density import (
 )
 from ..quantities import Mass, is_mass
 from ..tempered_volumes import REFERENCE_TEMPERATURE_C, TemperedVolume
-from .addition_timing import boil_times, build_action_time_plan, duration_seconds
+from .addition_timing import (
+    boil_times,
+    build_action_time_plan,
+    duration_seconds,
+    process_boil_time,
+)
 from .brew_report import extract_phase
 from .extract_yield import extract_potential_kg, wort_extract_kg, wort_sg
 from .report_measurements import (
@@ -285,8 +290,7 @@ def _planned_changes(
 ) -> list[_Change]:
     ingredients = brew["recipe"]["beerjson"]["ingredients"]["fermentable_additions"]
     pending = [_Change(position, _liters(water), 0.0) for water in plan.remaining_water]
-    boil = brew["recipe"]["beerjson"].get("boil")
-    boil_time = boil["boil_time"] if boil is not None else None
+    boil_time = process_boil_time(brew["process"], brew["recipe"]["beerjson"])
     placed = {
         row.addition.index
         for row in build_action_time_plan(brew)

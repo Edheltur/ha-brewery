@@ -299,13 +299,19 @@ class BrewJournal:
             entry_id = cast("str", fields["entry_id"])
             journal: list[Mapping[str, object]] = list(brew["journal"])
             index = self._entry_index(journal, entry_id)
-            journal[index] = corrected_entry(
+            anchor = corrected_entry(
                 journal[index],
                 {
                     "yeast_index": fields["yeast_index"],
                     "yeast_occurred_at": fields.get("yeast_occurred_at"),
                 },
                 occurred_at=None,
+            )
+            journal[index] = (
+                {**anchor, "yeast_after_entry_id": journal[-1]["id"]}
+                if fields["yeast_index"] is not None
+                and anchor.get("portion") is not None
+                else anchor
             )
             validate_timeline(brew, journal, observed_at=occurred_at)
             return self._save(batch, brew, journal, expected_revision)

@@ -119,10 +119,14 @@ def kettle_readings(
 
 
 def portion_readings(
-    brew: StartedBrew, portion: str, *, observed_at: datetime
+    brew: StartedBrew,
+    portion: str,
+    *,
+    observed_at: datetime,
+    before_pitch_index: int | None = None,
 ) -> tuple[str, KettleReadings | None]:
     """Resolve the latest comparable pair for one named portion."""
-    if any(
+    if before_pitch_index is None and any(
         entry.get("portion", entry["name"]) == portion
         and (when := entry.get("yeast_occurred_at")) is not None
         and datetime.fromisoformat(when) <= observed_at
@@ -136,8 +140,16 @@ def portion_readings(
     fresh = True
     volume = None
     density = None
-    for moment, _, entry in reversed(journal_order(brew)):
-        if moment > observed_at or entry.get("portion") not in {None, portion}:
+    for moment, index, entry in reversed(journal_order(brew)):
+        if (
+            moment > observed_at
+            or (
+                moment == observed_at
+                and before_pitch_index is not None
+                and index >= before_pitch_index
+            )
+            or entry.get("portion") not in {None, portion}
+        ):
             continue
         kind = entry["type"]
         if kind in {"ingredient_added", "mash_water_added", "sparge_water_added"} or (
@@ -146,7 +158,19 @@ def portion_readings(
         ):
             can_confirm = False
             fresh = False
-        elif kind == "top_up_water_added":
+        elif (
+            kind == "top_up_water_added"
+            or (
+                kind == "transfer"
+                and entry.get("portion") == portion
+                and before_pitch_index is None
+            )
+            or (
+                entry["type"] == "transition"
+                and entry["stage"] in {"boil", "heating"}
+                and entry["to"] == "cooling"
+            )
+        ):
             fresh = False
         elif (
             entry["type"] == "operation_completed"

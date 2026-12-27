@@ -1164,6 +1164,7 @@
         "from_reserve": "Water from reserve",
         "comparable": "All planned changes are complete or deliberately skipped",
         "ingredient_index": "Recipe grain",
+        "unsuitable": "Unsuitable for steeping",
         "suitable": "Suitable for steeping",
         "temperature_c": "Steeping temperature",
         "duration_seconds": "Steeping duration",

@@ -26,6 +26,7 @@ from .addition_timing import (
 from .extract_yield import extract_potential_kg, wort_extract_kg
 from .journal import current_end_volume
 from .journal_corrections import stage_intervals
+from .non_grain import is_non_grain
 from .report_availability import report_issues
 from .report_measurements import (
     boil_checkpoint,
@@ -167,6 +168,7 @@ def _observations(
 ]:
     ph, densities, additions, boiling = [], [], [], []
     profiles = density_profiles(brew["instruments"])
+    is_mead = brew["recipe"]["beerjson"]["type"] == "mead"
     for _, _, entry in journal_order(brew):
         time = entry["occurred_at"]
         if entry["type"] == "ingredient_added":
@@ -176,7 +178,7 @@ def _observations(
         elif entry["type"] == "sample":
             if "ph" in entry:
                 ph.append(PhPoint(time, entry["stage"], entry["ph"]["value"]["value"]))
-            density = observed_density(entry, profiles)
+            density = observed_density(entry, profiles, hydrometer_only=is_mead)
             if density is not None:
                 densities.append(
                     DensityPoint(
@@ -191,7 +193,12 @@ def _observations(
             if entry["metric"] == "ph":
                 ph.append(PhPoint(time, entry["stage"], entry["value"]["value"]))
             elif entry["metric"] == "density":
-                normalized = normalize_observation(entry, profiles)
+                normalized = (
+                    None
+                    if is_mead
+                    and profiles[entry["instrument"]]["principle"] == "refractometer"
+                    else normalize_observation(entry, profiles)
+                )
                 densities.append(
                     DensityPoint(
                         time,
@@ -689,25 +696,92 @@ def _extract_balance(
     )
 
 
+def _non_grain_balances(brew: StartedBrew) -> tuple[VolumeBalance, ExtractBalance]:
+    """Keep factual transfer readings while non-grain analytics are out of scope."""
+    volumes = VolumeBalance(
+        mash_water_l=None,
+        sparge_water_l=None,
+        boil_top_up_l=None,
+        total_water_l=None,
+        boil_start_l=None,
+        planned_boil_start_l=None,
+        boil_start_delta_l=None,
+        boil_end_l=None,
+        transferred_l=transferred_volume_l(brew),
+        residual_l=current_residual_l(brew),
+        planned_transfer_l=None,
+        transfer_delta_l=None,
+        water_yield_pct=None,
+        mash_water_l_per_kg=None,
+        water_l_per_transferred_l=None,
+        pre_boil_volume_difference_l=None,
+        post_boil_volume_difference_l=None,
+        transferred_wort_pct=None,
+        evaporation_balance_l=None,
+        evaporation_l_per_hour=None,
+        evaporation_pct_per_hour=None,
+    )
+    unknown = ExtractPoint(None, None, None, None, None)
+    extract = ExtractBalance(
+        boil_start=unknown,
+        boil_end=unknown,
+        fermenters_estimate=unknown,
+        grain_kg=None,
+        estimated_pre_boil_water_loss_kg=None,
+        estimated_pre_boil_water_loss_kg_per_kg=None,
+        unrecovered_mash_extract_kg=None,
+        pre_boil_extract_kg_per_kg=None,
+        boil_added_extract_kg=None,
+        boil_extract_balance_kg=None,
+        extract_left_out_of_fermenters_kg=None,
+        target_density=None,
+        final_density_delta=None,
+        planned_brewhouse_efficiency_pct=None,
+        brewhouse_efficiency_delta_pp=None,
+    )
+    return volumes, extract
+
+
 def calculate_brew_report(
     batch: Batch, brew: StartedBrew, observed_at: datetime
 ) -> BrewReport:
     """Derive the report independently of storage and integrations."""
     current, elapsed, stages = _stage_durations(brew, observed_at)
-    start, end = boil_checkpoint(brew, "start"), boil_checkpoint(brew, "end")
-    potential = _recipe_extract(brew, start, end)
-    sparge = batch.get("water_plan", {}).get("sparge_water_volume")
-    volumes, paired_water = _volumes(
-        batch,
-        brew,
-        start,
-        potential.grain_kg,
-        no_sparge_planned=sparge is not None and sparge["volume"]["value"] == 0,
-    )
     ph, densities, additions, boiling = _observations(brew)
     cooling = cooling_history(brew, observed_at=observed_at)
-    extract = _extract_balance(brew, start, end, volumes, paired_water, potential)
-    wcf = wort_correction_factors(brew)
+    non_grain = is_non_grain(brew)
+    wcf = (
+        ()
+        if non_grain or brew["recipe"]["beerjson"]["type"] == "mead"
+        else wort_correction_factors(brew)
+    )
+    if non_grain:
+        volumes, extract = _non_grain_balances(brew)
+        issues = []
+    else:
+        start, end = boil_checkpoint(brew, "start"), boil_checkpoint(brew, "end")
+        potential = _recipe_extract(brew, start, end)
+        sparge = batch.get("water_plan", {}).get("sparge_water_volume")
+        volumes, paired_water = _volumes(
+            batch,
+            brew,
+            start,
+            potential.grain_kg,
+            no_sparge_planned=sparge is not None and sparge["volume"]["value"] == 0,
+        )
+        extract = _extract_balance(brew, start, end, volumes, paired_water, potential)
+        issues = report_issues(
+            brew,
+            current,
+            (start, end),
+            stages,
+            volumes,
+            extract,
+            potential,
+            cooling,
+            cooling_rate(cooling),
+            wcf,
+        )
     average_cooling_rate = cooling_rate(cooling)
     clarifications = batch.get("clarifications", {})
     return BrewReport(
@@ -726,17 +800,7 @@ def calculate_brew_report(
         additions,
         boiling,
         wcf,
-        report_issues(
-            brew,
-            current,
-            (start, end),
-            stages,
-            volumes,
-            extract,
-            potential,
-            cooling,
-            average_cooling_rate,
-            wcf,
-        ),
-        start_before_heating=pre_boil_checkpoint_stage(brew) != "boil",
+        issues,
+        start_before_heating=not non_grain
+        and pre_boil_checkpoint_stage(brew) != "boil",
     )

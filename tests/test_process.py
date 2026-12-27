@@ -5,12 +5,16 @@ from copy import deepcopy
 
 from schema_support import stock_example, stock_validators
 
+from custom_components.brewery.adapters.brew_preparation import addition_rows
 from custom_components.brewery.documents.process_registry import (
     load_process_configuration,
     select_process,
 )
 from custom_components.brewery.documents.schema_loader import DocumentLoader
-from custom_components.brewery.domain.efsm.addition_timing import stage_duration
+from custom_components.brewery.domain.efsm.addition_timing import (
+    recipe_action_time_plan,
+    stage_duration,
+)
 from scripts.catalog_validation.process import (
     check_process_bindings,
     check_process_links,
@@ -350,6 +354,48 @@ class ProcessTest(unittest.TestCase):
             stage for stage in pinned["stages"] if stage["name"] == "cooling"
         )
         self.assertNotIn("default_start_temperature", cooling)
+
+    def test_boil_projection_uses_the_registered_end_for_late_extract(self) -> None:
+        loader = DocumentLoader(SCHEMAS)
+        for minutes in (None, 0, 60):
+            with self.subTest(author_minutes=minutes):
+                recipe = loader.recipe_payload(stock_example("recipe.json"))
+                beer = recipe["beerjson"]
+                beer["type"] = "extract"
+                if minutes is None:
+                    beer.pop("boil", None)
+                else:
+                    beer["boil"] = {"boil_time": {"value": minutes, "unit": "min"}}
+                grains = beer["ingredients"]["fermentable_additions"]
+                grains[:] = [
+                    {
+                        **grains[0],
+                        "type": "extract",
+                        "timing": {
+                            "use": "add_to_boil",
+                            "time": {"value": 10, "unit": "min"},
+                        },
+                    }
+                ]
+                process = load_process_configuration(
+                    loader,
+                    "boil",
+                    {
+                        "mode": "boil",
+                        "recipe_id": recipe["id"],
+                        "recipe_revision": 1,
+                        "duration_seconds": 3600,
+                    },
+                    author_boil=bool(minutes),
+                )
+                plan = recipe_action_time_plan(beer, process)
+                rows = addition_rows(
+                    {"recipe": recipe, "process": process}, plan, "boil"
+                )
+                dose = next(row for row in rows if row["kind"] == "fermentable")
+                self.assertEqual(dose["from_start_seconds"], 3000)
+                self.assertEqual(dose["to_end_seconds"], 600)
+                self.assertNotIn("author_condition", dose)
 
     def test_conditioning_values(self) -> None:
         validator = self.validators["batch.json"]

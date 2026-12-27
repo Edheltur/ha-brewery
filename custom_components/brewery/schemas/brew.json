@@ -537,6 +537,8 @@
           "minimum": 0,
           "description": "Позиция внесённых дрожжей в закреплённом рецепте."
         },
+        "yeast_at_recording": {"const": true},
+        "yeast_after_entry_id": {"type": "string", "minLength": 1},
         "yeast_occurred_at": {
           "type": "string",
           "format": "date-time",
@@ -613,6 +615,8 @@
           "minimum": 0,
           "description": "Позиция внесённых дрожжей в закреплённом рецепте."
         },
+        "yeast_at_recording": {"const": true},
+        "yeast_after_entry_id": {"type": "string", "minLength": 1},
         "yeast_occurred_at": {
           "type": "string",
           "format": "date-time",

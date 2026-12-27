@@ -487,6 +487,17 @@ def stage_duration(stage: Stage, recipe: RecipeType) -> TimeType | None:
     return None
 
 
+def process_boil_time(process: Process, recipe: RecipeType) -> TimeType | None:
+    """Resolve the pinned boil clock, with the original recipe fallback for old graphs."""
+    stage = next(
+        (stage for stage in process["stages"] if stage["name"] == "boil"), None
+    )
+    if stage is not None and "planned_duration" in stage:
+        return stage_duration(stage, recipe)
+    boil = recipe.get("boil")
+    return boil["boil_time"] if boil is not None else None
+
+
 def recipe_action_time_plan(
     recipe: RecipeType, process: Process
 ) -> tuple[PlannedActionTime, ...]:

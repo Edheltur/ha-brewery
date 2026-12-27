@@ -22,9 +22,10 @@ from custom_components.brewery.domain.tempered_volumes import (
 )
 
 if TYPE_CHECKING:
-    from custom_components.brewery.domain.efsm import StageState
     from custom_components.brewery.models.generated.batch import Batch
     from custom_components.brewery.models.generated.process import Action
+
+    from custom_components.brewery.domain.efsm import StageState
 
 
 from .non_grain import is_non_grain
@@ -55,6 +56,7 @@ class MeasurementHandler:
         if (
             "recipe_id" not in brew
             and is_non_grain(brew)
+            and action["name"] != "measure_residual"
             and parameters["metric"]
             in {"sample", "wort_observation", "density", "volume"}
         ):

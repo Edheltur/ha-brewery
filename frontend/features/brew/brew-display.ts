@@ -486,6 +486,8 @@ export function journalDisplay(
       ]
         .filter(Boolean)
         .join(" · ");
+    if (entry.type === "sparge_water_added" && ["mixing", "cooling"].includes(entry.stage))
+      return display.command(entry.stage, "add_dilution_water");
     if (entry.type === "sample") {
       const checkpoint =
         entry.checkpoint &&
@@ -692,14 +694,18 @@ export function journalDisplay(
               row.boil_seconds === undefined ? undefined : display.duration(row.boil_seconds),
             ];
       case "operation_completed":
-        return entry.steeping?.suitable
+        if (!entry.steeping) return [];
+        const position = row.ingredient?.name ?? `#${entry.steeping.ingredient_index + 1}`;
+        return entry.steeping.suitable
           ? [
+              position,
+              t("brew.journal.fields.suitable"),
               quantity({ value: entry.steeping.temperature_c, unit: "C" }),
               entry.steeping.duration_seconds === undefined
                 ? undefined
                 : display.duration(entry.steeping.duration_seconds),
             ]
-          : [];
+          : [position, t("brew.journal.fields.unsuitable")];
       default:
         return [];
     }

@@ -1,7 +1,7 @@
 """Start and recover the optional fermentation integration's native flow."""
 
 # ruff: noqa: TID252
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import TYPE_CHECKING, cast
 
@@ -36,12 +36,33 @@ def _anchor_observation(
 ) -> tuple[NormalizedDensity, Sample | None] | None:
     if (portion := anchor.get("portion")) is not None:
         pitched_at = anchor.get("yeast_occurred_at")
-        observed_at = (
-            datetime.fromisoformat(pitched_at) - timedelta(microseconds=1)
-            if pitched_at is not None
-            else datetime.now(UTC)
+        before_pitch_index = None
+        observed_at = datetime.now(UTC)
+        if pitched_at is not None:
+            observed_at = datetime.fromisoformat(pitched_at)
+            before_pitch_index = (
+                next(
+                    index
+                    for index, entry in enumerate(brew["journal"])
+                    if entry["id"] == anchor["id"]
+                )
+                if anchor.get("yeast_at_recording")
+                and datetime.fromisoformat(anchor["occurred_at"]) == observed_at
+                else next(
+                    (
+                        index + 1
+                        for index, entry in enumerate(brew["journal"])
+                        if entry["id"] == anchor.get("yeast_after_entry_id")
+                    ),
+                    0,
+                )
+            )
+        _, readings = portion_readings(
+            brew,
+            portion,
+            observed_at=observed_at,
+            before_pitch_index=before_pitch_index,
         )
-        _, readings = portion_readings(brew, portion, observed_at=observed_at)
         if readings is not None and isinstance(readings.density, NormalizedDensity):
             return readings.density, None
         return None
@@ -82,7 +103,11 @@ def _anchor_observation(
         }:
             candidate = None
         elif entry.get("checkpoint") == "end":
-            reading = observed_density(entry, profiles)
+            reading = observed_density(
+                entry,
+                profiles,
+                hydrometer_only=brew["recipe"]["beerjson"]["type"] == "mead",
+            )
             if reading is not None:
                 candidate = (
                     (reading, entry if entry["type"] == "sample" else None)
@@ -109,7 +134,11 @@ def _proposals(brew: StartedBrew, anchor: FermentationAnchor) -> dict[str, objec
                     Decimal("0.0001"), rounding=ROUND_HALF_UP
                 )
             )
-        if sample and (optics := sample.get("refractometer")):
+        if (
+            brew["recipe"]["beerjson"]["type"] != "mead"
+            and sample
+            and (optics := sample.get("refractometer"))
+        ):
             reading = optics["value"]["value"]
             profile = density_profiles(brew["instruments"])[optics["instrument"]]
             if 0 <= reading <= 40 and (wcf := profile.get("wcf")) is not None:

@@ -665,10 +665,11 @@
                 "from_reserve",
                 "ingredient_index",
                 "suitable",
+                "unsuitable",
                 "temperature_c",
                 "duration_seconds"
               ],
-              "maxProperties": 31
+              "maxProperties": 32
             },
             "actions": {
               "description": "Операции добавления задним числом и исправления.",

@@ -195,6 +195,7 @@ const cancelPending = computed(
   () => cancelling.value !== undefined && inFlight.value === cancelling.value.name,
 );
 // Completed confirmations leave the command list. Keep their row and details while this stage is open.
+const repeatableOperations = new Set(["clarify_steeping", "record_steeping", "confirm_og_basis"]);
 const operationCommands = shallowRef(new Map<string, BrewAction | undefined>());
 const operations = computed(() => {
   const available = new Set(props.state.commands.map(({ name }) => name));
@@ -202,7 +203,7 @@ const operations = computed(() => {
     props.state.journal
       .findLast(({ stage }) => stage === props.state.stage)
       ?.entries.flatMap(({ entry, can_delete }) =>
-        entry.type === "operation_completed"
+        entry.type === "operation_completed" && !repeatableOperations.has(entry.action)
           ? [[entry.action, { entry, can_delete }] as const]
           : [],
       ),
@@ -249,7 +250,11 @@ watch(
         : new Map<string, BrewAction | undefined>();
     for (const { entry } of state.journal.findLast(({ stage }) => stage === state.stage)?.entries ??
       []) {
-      if (entry.type === "operation_completed" && !rows.has(entry.action))
+      if (
+        entry.type === "operation_completed" &&
+        !repeatableOperations.has(entry.action) &&
+        !rows.has(entry.action)
+      )
         rows.set(entry.action, undefined);
     }
     for (const command of state.commands) {
@@ -313,10 +318,12 @@ const destinations = computed(() => draft.value?.row?.actions.filter(availableAc
 
 function rowTitle(row: (typeof commandRows.value)[number], stage = props.state.stage) {
   const first = row.actions[0];
-  if (row.portion)
-    return i18n.value.t("brew.actions.add_sparge_portion", {
-      amount: display.value.quantity(row.portion.volume, "source") ?? "",
-    });
+  if (row.portion) {
+    const amount = display.value.quantity(row.portion.volume, "source") ?? "";
+    if (first.name === "add_main_water" || first.name === "add_dilution_water")
+      return [title(first, stage), amount].filter(Boolean).join(" · ");
+    return i18n.value.t("brew.actions.add_sparge_portion", { amount });
+  }
   if (row.sparge && first.name === "add_manual_sparge_water")
     return i18n.value.t("brew.actions.other_sparge_portion");
 
