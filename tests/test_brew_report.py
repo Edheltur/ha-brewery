@@ -103,6 +103,137 @@ class BrewReportTest(TestCase):
         ]
         return raw
 
+    def _final_extract_batch(
+        self, potential_percent: int, portions: tuple[str, ...]
+    ) -> dict:
+        raw = self._non_grain("mix")
+        brew = raw["brew"]
+        ingredients = brew["recipe"]["beerjson"]["ingredients"]["fermentable_additions"]
+        ingredients.pop()
+        ingredients[0]["yield"]["fine_grind"] = _quantity(potential_percent, "%")
+        journal = brew["journal"]
+        journal.pop()
+        journal.append(
+            _entry(5, "mixing", "transition", to="prepare_in_fermenter", id="prepare")
+        )
+        for offset, portion in enumerate(portions):
+            moment = 6 + offset * 4
+            if portion != "portion":
+                journal.append(
+                    _entry(
+                        moment,
+                        "prepare_in_fermenter",
+                        "operation_completed",
+                        action="register_portion",
+                        portion_name="B",
+                        id=portion,
+                    )
+                )
+            journal.extend(
+                [
+                    _entry(
+                        moment + 1,
+                        "prepare_in_fermenter",
+                        "operation_completed",
+                        action="confirm_og_basis",
+                        portion_id=portion,
+                        id=f"confirm-{portion}",
+                    ),
+                    _entry(
+                        moment + 2,
+                        "prepare_in_fermenter",
+                        "measurement",
+                        metric="volume",
+                        portion_id=portion,
+                        value=_volume(10, 20),
+                        id=f"volume-{portion}",
+                    ),
+                    _entry(
+                        moment + 3,
+                        "prepare_in_fermenter",
+                        "fermenter_preparation",
+                        portion_id=portion,
+                        name=portion,
+                        id=f"anchor-{portion}",
+                        yeast_index=None,
+                    ),
+                ]
+            )
+        return raw
+
+    def _final_extract_gravity(self, raw: dict, portion: str) -> None:
+        raw["brew"]["journal"].append(
+            _entry(
+                20,
+                "prepare_in_fermenter",
+                "sample",
+                portion_id=portion,
+                id=f"gravity-{portion}",
+                hydrometer={
+                    "instrument": "hydrometer_sg_20c",
+                    "value": _quantity(1.060, "sg"),
+                    "temperature": _quantity(20, "C"),
+                },
+            )
+        )
+
+    def test_known_zero_extract_potential_explains_unavailable_efficiency(self) -> None:
+        raw = self._final_extract_batch(0, ("portion",))
+        self._final_extract_gravity(raw, "portion")
+        report = self._report(raw)
+        final = report.extract.fermenters_estimate
+        self.assertGreater(final.mass_kg, 0)
+        self.assertEqual(final.potential_kg, 0)
+        self.assertIsNone(final.efficiency_pct)
+        self.assertEqual(
+            [
+                (issue.reason, issue.subject)
+                for issue in report.conclusion_issues
+                if issue.conclusion == "efficiency"
+            ],
+            [("zero_denominator", "extract_potential")],
+        )
+
+    def test_split_final_mass_requires_individual_gravity(self) -> None:
+        raw = self._final_extract_batch(80, ("portion", "portion-b"))
+        self._final_extract_gravity(raw, "portion")
+        report = self._report(raw)
+        final = report.extract.fermenters_estimate
+        self.assertEqual(report.volumes.final_output_l, 20)
+        self.assertEqual(final.potential_kg, 3.2)
+        self.assertIsNone(final.mass_kg)
+        self.assertIsNone(final.efficiency_pct)
+        self.assertEqual(
+            {
+                issue.conclusion: (issue.reason, issue.subject)
+                for issue in report.conclusion_issues
+                if issue.conclusion in {"final_density", "extract_mass", "efficiency"}
+            },
+            {
+                "final_density": ("unusable_pair", "separate_portion_gravities"),
+                "extract_mass": ("missing_fact", "fermenter_density"),
+                "efficiency": ("missing_fact", "fermenter_density"),
+            },
+        )
+        single = self._final_extract_batch(80, ("portion",))
+        self._final_extract_gravity(single, "portion")
+        single_mass = self._report(single).extract.fermenters_estimate.mass_kg
+        self.assertIsNotNone(single_mass)
+        self._final_extract_gravity(raw, "portion-b")
+        report = self._report(raw)
+        final = report.extract.fermenters_estimate
+        self.assertIsNone(final.density)
+        self.assertAlmostEqual(final.mass_kg, 2 * single_mass)
+        self.assertAlmostEqual(final.efficiency_pct, final.mass_kg / 3.2 * 100)
+        self.assertEqual(
+            [
+                (issue.conclusion, issue.reason, issue.subject)
+                for issue in report.conclusion_issues
+                if issue.conclusion in {"final_density", "extract_mass", "efficiency"}
+            ],
+            [("final_density", "unusable_pair", "separate_portion_gravities")],
+        )
+
     def test_cyser_water_balance_and_zero_mass(self) -> None:
         raw = self._non_grain("mix")
         journal = raw["brew"]["journal"]

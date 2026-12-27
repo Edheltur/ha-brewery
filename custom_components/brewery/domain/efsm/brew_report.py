@@ -901,10 +901,10 @@ def _non_grain_final_extract(
     final: FinalVolume,
     observed_at: datetime,
     potential: float | None,
-) -> tuple[ExtractPoint, Cause | None]:
+) -> tuple[ExtractPoint, Cause | None, Cause | None]:
     anchors = fermentation_anchors(brew)
     output = final.liters
-    cause: Cause | None = ("missing_fact", "fermenter_density")
+    individual_density_cause: Cause | None = None
     final_densities: list[Density | None] = []
     final_masses_measured: list[float | None] = []
     for anchor, portion in zip(
@@ -917,6 +917,7 @@ def _non_grain_final_extract(
         strict=True,
     ):
         if portion.portion_id is None:
+            individual_density_cause = ("missing_fact", "confirmed_og_basis")
             final_densities.append(None)
             final_masses_measured.append(None)
             continue
@@ -930,30 +931,36 @@ def _non_grain_final_extract(
             if pitch is not None
             else None,
         )
-        if readings is None:
-            cause = ("missing_fact", "confirmed_og_basis")
-        elif readings.density is not None and not isinstance(
-            readings.density, NormalizedDensity
-        ):
-            cause = ("unusable_pair", "fermenter_density")
         density = (
             _density(readings.density.sg)
             if readings is not None and isinstance(readings.density, NormalizedDensity)
             else None
         )
+        if density is None and individual_density_cause is None:
+            if readings is None:
+                individual_density_cause = ("missing_fact", "confirmed_og_basis")
+            elif readings.density is None:
+                individual_density_cause = ("missing_fact", "fermenter_density")
+            else:
+                individual_density_cause = ("unusable_pair", "fermenter_density")
         final_densities.append(density)
         final_masses_measured.append(_measurement_mass(portion.liters, density))
     final_density = final_densities[0] if len(final_densities) == 1 else None
-    if len(final.portions) > 1:
-        cause = ("unusable_pair", "separate_portion_gravities")
-    elif final_density is not None:
-        cause = None
-    return _point(
-        final_density,
-        _sum_known(final_masses_measured) if output is not None else None,
-        potential,
-        None,
-    ), cause
+    gravity_cause: Cause | None = (
+        ("unusable_pair", "separate_portion_gravities")
+        if len(final.portions) > 1
+        else individual_density_cause
+    )
+    return (
+        _point(
+            final_density,
+            _sum_known(final_masses_measured) if output is not None else None,
+            potential,
+            None,
+        ),
+        gravity_cause,
+        individual_density_cause,
+    )
 
 
 type PitchBoundaries = dict[str | None, tuple[datetime, int]]
@@ -1191,7 +1198,7 @@ def _non_grain_balances(
                 else None
             )
 
-    final_point, gravity_cause = _non_grain_final_extract(
+    final_point, gravity_cause, individual_density_cause = _non_grain_final_extract(
         brew, final, observed_at, _sum_known(potentials) if not uncertain else None
     )
     has_boil = any(stage["name"] == "boil" for stage in brew["process"]["stages"])
@@ -1343,6 +1350,7 @@ def _non_grain_balances(
             volumes,
             extract,
             gravity_cause,
+            individual_density_cause,
             _potential_cause(missing_stages, uncertain),
         )
         if final.portions
@@ -1484,14 +1492,16 @@ def _non_grain_issues(
     volumes: VolumeBalance,
     extract: ExtractBalance,
     gravity_cause: Cause | None,
+    individual_density_cause: Cause | None,
     potential_cause: Cause,
 ) -> list[ConclusionIssue]:
     final = extract.fermenters_estimate
     issues = []
     if gravity_cause is not None:
         issues.append(ConclusionIssue("final_density", "fermenters", *gravity_cause))
+    mass_cause: Cause | None = None
     if final.mass_kg is None:
-        mass_cause: Cause = (
+        mass_cause = (
             (
                 "missing_fact"
                 if volumes.final_output_issue == "missing"
@@ -1499,16 +1509,22 @@ def _non_grain_issues(
                 "final_wort_volume",
             )
             if volumes.final_output_l is None
-            else gravity_cause or ("missing_fact", "fermenter_density")
+            else individual_density_cause or ("unusable_pair", "fermenter_density")
         )
         issues.append(ConclusionIssue("extract_mass", "fermenters", *mass_cause))
     if final.potential_kg is None:
-        issues.extend(
-            (
-                ConclusionIssue("extract_potential", "fermenters", *potential_cause),
-                ConclusionIssue("efficiency", "fermenters", *potential_cause),
-            )
+        issues.append(
+            ConclusionIssue("extract_potential", "fermenters", *potential_cause)
         )
+    if final.efficiency_pct is None:
+        efficiency_cause: Cause = (
+            ("zero_denominator", "extract_potential")
+            if final.potential_kg == 0
+            else potential_cause
+            if final.potential_kg is None
+            else mass_cause or ("unusable_pair", "fermenter_density")
+        )
+        issues.append(ConclusionIssue("efficiency", "fermenters", *efficiency_cause))
     if volumes.water_yield_pct is None:
         if volumes.total_water_l == 0:
             issues.append(
