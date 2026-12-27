@@ -60,7 +60,12 @@ def current_end_volume(
             and entry["metric"] == "volume"
             and entry.get("checkpoint") == "end"
         ):
-            value = TemperedVolume(entry["value"]).liters_at(REFERENCE_TEMPERATURE_C)
+            try:
+                value = TemperedVolume(entry["value"]).liters_at(
+                    REFERENCE_TEMPERATURE_C
+                )
+            except ValueError, OverflowError:
+                value = None
         else:
             continue
         order = (datetime.fromisoformat(entry["occurred_at"].upper()), index)

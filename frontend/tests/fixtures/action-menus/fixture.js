@@ -1255,10 +1255,41 @@ const callWS = async (msg) => {
       if (nonGrainReport) {
         const heat = nonGrainReport === "heat";
         const split = nonGrainReport === "split";
-        const transfer = nonGrainReport === "transfer";
+        const transfer = ["transfer", "transfer-missing"].includes(nonGrainReport);
+        const transferMissing = nonGrainReport === "transfer-missing";
         Object.assign(report, {
           mixed_series: split ? ["ph", "density"] : [],
           conclusion_issues: [
+            ...(!transfer
+              ? [
+                  {
+                    conclusion: "final_density",
+                    point: "fermenters",
+                    reason: "missing_fact",
+                    subject: "confirmed_og_basis",
+                  },
+                ]
+              : []),
+            ...(heat
+              ? [
+                  {
+                    conclusion: "evaporation_balance",
+                    point: "wort",
+                    reason: "missing_fact",
+                    subject: "heat_end_volume",
+                  },
+                ]
+              : []),
+            ...(transferMissing
+              ? [
+                  {
+                    conclusion: "physical_transfer",
+                    point: "fermenters",
+                    reason: "missing_fact",
+                    subject: "transfer_volume",
+                  },
+                ]
+              : []),
             {
               conclusion: "extract_mass",
               point: "fermenters",
@@ -1279,15 +1310,15 @@ const callWS = async (msg) => {
             total_water_l: 0,
             water_yield_pct: null,
             has_transfer: transfer,
-            transferred_l: transfer ? 12 : null,
+            transferred_l: transfer && !transferMissing ? 12 : null,
             thermal_stage: heat ? "heating" : null,
             final_ratio_l_per_kg: 0,
             initial_ratio_l_per_kg: 0,
             planned_initial_ratio_l_per_kg: 0,
             planned_final_ratio_l_per_kg: 0,
-            evaporation_balance_l: heat ? 1 : null,
-            evaporation_l_per_hour: heat ? 5 : null,
-            evaporation_pct_per_hour: heat ? 25 : null,
+            evaporation_balance_l: null,
+            evaporation_l_per_hour: null,
+            evaporation_pct_per_hour: null,
           },
         });
       }

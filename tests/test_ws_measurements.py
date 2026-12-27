@@ -196,7 +196,10 @@ class MeasurementWebSocketTest(WebSocketTestCase):
         state = await execute("register_portion", portion_name="A")
         portion = state["journal"][-1]["entries"][-1]["entry"]["id"]
         await execute("start_boil_heating")
-        await execute("observe_wort", portion_id=portion, value=20, temperature=20)
+        state = await execute(
+            "observe_wort", portion_id=portion, value=20, temperature=20
+        )
+        pre_volume = state["journal"][-1]["entries"][-1]["entry"]["id"]
         await execute(
             "measure_sample",
             portion_id=portion,
@@ -216,11 +219,41 @@ class MeasurementWebSocketTest(WebSocketTestCase):
         await execute("finish_boil")
         result = await report()
         self.assertEqual(result["volumes"]["thermal_stage"], "boil")
+        self.assertIn(
+            {
+                "conclusion": "efficiency",
+                "point": "boil_start",
+                "reason": "missing_fact",
+                "subject": "fermentable_additions",
+            },
+            result["conclusion_issues"],
+        )
         self.assertIsNone(result["extract"]["boil_start"]["potential_kg"])
         self.assertIsNone(result["extract"]["boil_end"]["potential_kg"])
         self.assertIsNotNone(result["extract"]["boil_start"]["mass_kg"])
         self.assertIsNotNone(result["extract"]["boil_end"]["mass_kg"])
         self.assertIsNone(result["extract"]["fermenters_estimate"]["density"])
+
+        deleted = await self._command(
+            "delete_entry",
+            namespace="brews",
+            batch_id=batch_id,
+            expected_revision=result["revision"],
+            entry_id=pre_volume,
+        )
+        self.assertTrue(deleted["success"], deleted)
+        missing = await report()
+        self.assertIsNone(missing["extract"]["boil_start"]["mass_kg"])
+        self.assertIsNotNone(missing["extract"]["boil_end"]["mass_kg"])
+        self.assertIn(
+            {
+                "conclusion": "boil_extract_balance",
+                "point": "boil_end",
+                "reason": "missing_fact",
+                "subject": "boil_start_readings",
+            },
+            missing["conclusion_issues"],
+        )
 
     async def test_report_does_not_fall_back_after_unusable_latest_volume(self) -> None:
         batch_id, revision = await self._start_portioned_mix(report_fixture=True)
@@ -242,19 +275,27 @@ class MeasurementWebSocketTest(WebSocketTestCase):
         )
         await execute("finish_brew")
 
-        # Restore a schema-valid finite reading whose conversion from 0 to 20 °C overflows.
+        await self._restore_unusable_report_volume(batch_id, newest)
+        result = await report()
+        self.assertIsNone(result["volumes"]["final_output_l"])
+        self.assertEqual(result["volumes"]["final_output_issue"], "unusable")
+
+    async def _restore_unusable_report_volume(self, batch_id, entry_id):
+        # The fact fits the schema, but converting from 0 °C to 20 °C overflows.
         def restore(store: DocumentStore):
             with store.transaction():
                 stored = store.read("batch", batch_id)
                 assert stored is not None
                 payload = stored.payload
                 entry = next(
-                    row for row in payload["brew"]["journal"] if row["id"] == newest
+                    row for row in payload["brew"]["journal"] if row["id"] == entry_id
                 )
-                entry["value"] = {
-                    "volume": {"value": 1.7976931348623157e308, "unit": "l"},
-                    "temperature": {"value": 0, "unit": "C"},
-                }
+                reading = {"value": 1.7976931348623157e308, "unit": "l"}
+                temperature = {"value": 0, "unit": "C"}
+                if entry["type"] == "transfer":
+                    entry.update(measured_volume=reading, temperature=temperature)
+                else:
+                    entry["value"] = {"volume": reading, "temperature": temperature}
                 payload = DocumentLoader().batch_payload(payload)
                 return store.update(
                     "batch",
@@ -265,9 +306,129 @@ class MeasurementWebSocketTest(WebSocketTestCase):
                 )
 
         await self.hass.data[STORAGE].async_run(restore)
+
+    async def test_report_completed_heat_explains_missing_cooling_volume(self):
+        batch_id, revision = await self._start_portioned_mix(route="heat")
+        execute, report = self._report_actions(batch_id, revision)
+        state = await execute("register_portion", portion_name="A")
+        portion = state["journal"][-1]["entries"][-1]["entry"]["id"]
+        await execute("observe_wort", portion_id=portion, value=20, temperature=20)
+        await execute("start_heating")
+        await execute("finish_heating")
+        await execute("prepare_fermenter")
+        await execute("finish_to_fermenter_preparation")
+        await execute("observe_wort", portion_id=portion, value=19, temperature=20)
+        await execute(
+            "record_fermenter_preparation",
+            portion_id=portion,
+            name="A",
+            yeast_index="0",
+        )
+        await execute("finish_brew")
         result = await report()
-        self.assertIsNone(result["volumes"]["final_output_l"])
-        self.assertEqual(result["volumes"]["final_output_issue"], "unusable")
+        self.assertEqual(result["volumes"]["final_output_l"], 19)
+        self.assertFalse(result["volumes"]["has_transfer"])
+        self.assertIn(
+            {
+                "conclusion": "evaporation_balance",
+                "point": "wort",
+                "reason": "missing_fact",
+                "subject": "heat_end_volume",
+            },
+            result["conclusion_issues"],
+        )
+
+    async def test_report_restored_heat_boundary_preserves_final_measurements(self):
+        batch_id, revision = await self._start_portioned_mix(route="heat")
+        execute, report = self._report_actions(batch_id, revision)
+        state = await execute("register_portion", portion_name="A")
+        portion = state["journal"][-1]["entries"][-1]["entry"]["id"]
+        await execute("observe_wort", portion_id=portion, value=20, temperature=20)
+        await execute("start_heating")
+        await execute("finish_heating")
+        self.assertNotIn(
+            "evaporation_balance",
+            {row["conclusion"] for row in (await report())["conclusion_issues"]},
+        )
+        await execute("observe_wort", portion_id=portion, value=19, temperature=30)
+        state = await execute(
+            "observe_wort", portion_id=portion, value=19, temperature=25
+        )
+        latest = state["journal"][-1]["entries"][-1]["entry"]["id"]
+        await execute("prepare_fermenter")
+        await execute("finish_to_fermenter_preparation")
+        await execute("observe_wort", portion_id=portion, value=19, temperature=20)
+        await execute("confirm_og_basis", portion_id=portion, comparable=True)
+        await execute(
+            "measure_sample",
+            portion_id=portion,
+            hydrometer=1.060,
+            hydrometer_temperature=20,
+        )
+        await execute(
+            "record_fermenter_preparation",
+            portion_id=portion,
+            name="A",
+            yeast_index="0",
+        )
+        await execute("finish_brew")
+        await self._restore_unusable_report_volume(batch_id, latest)
+        restored = await report()
+        self.assertEqual(restored["volumes"]["final_output_l"], 19)
+        self.assertIsNone(restored["volumes"]["evaporation_balance_l"])
+        self.assertEqual(
+            restored["extract"]["fermenters_estimate"]["density"]["sg"], 1.060
+        )
+        self.assertIn(
+            {
+                "conclusion": "evaporation_balance",
+                "point": "wort",
+                "reason": "unusable_pair",
+                "subject": "heat_end_volume",
+            },
+            restored["conclusion_issues"],
+        )
+
+    async def test_report_restored_physical_transfer_keeps_final_output(self):
+        batch_id, revision = await self._start_portioned_mix(report_fixture=True)
+        execute, report = self._report_actions(batch_id, revision)
+        state = await execute("register_portion", portion_name="A")
+        portion = state["journal"][-1]["entries"][-1]["entry"]["id"]
+        await execute("prepare_fermenter")
+        await execute("finish_to_transfer")
+        state = await execute(
+            "record_transfer", portion_id=portion, name="A", yeast_index="none"
+        )
+        transfer = state["journal"][-1]["entries"][-1]["entry"]["id"]
+        await execute("observe_wort", portion_id=portion, value=19, temperature=20)
+        await execute("confirm_og_basis", portion_id=portion, comparable=True)
+        await execute(
+            "measure_sample",
+            portion_id=portion,
+            hydrometer=1.060,
+            hydrometer_temperature=20,
+        )
+        await execute("record_transfer_yeast", entry_id=transfer, yeast_index="0")
+        await execute("finish_brew")
+        for reason in ("missing_fact", "unusable_pair"):
+            if reason == "unusable_pair":
+                await self._restore_unusable_report_volume(batch_id, transfer)
+            result = await report()
+            self.assertEqual(result["volumes"]["final_output_l"], 19)
+            self.assertTrue(result["volumes"]["has_transfer"])
+            self.assertIsNone(result["volumes"]["transferred_l"])
+            self.assertEqual(
+                result["extract"]["fermenters_estimate"]["density"]["sg"], 1.060
+            )
+            self.assertIn(
+                {
+                    "conclusion": "physical_transfer",
+                    "point": "fermenters",
+                    "reason": reason,
+                    "subject": "transfer_volume",
+                },
+                result["conclusion_issues"],
+            )
 
     async def test_report_final_volume_without_transfer(self) -> None:
         await self._report_final_volume("prepare_in_fermenter")

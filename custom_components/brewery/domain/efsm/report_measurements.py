@@ -154,6 +154,7 @@ class BoilCheckpoint:
     order: tuple[datetime, int] | None
     volume_order: tuple[datetime, int] | None
     latest_volume: tuple[TemperedVolume, tuple[datetime, int]] | None
+    density_recorded: bool = False
 
 
 def pre_boil_checkpoint_stage(brew: StartedBrew) -> str:
@@ -279,6 +280,7 @@ def boil_checkpoint(
                 else volume_order,
                 volume_order,
                 volume_fact,
+                density_recorded=True,
             )
     return BoilCheckpoint(
         volume_fact[0] if volume_fact is not None else None,
@@ -289,6 +291,7 @@ def boil_checkpoint(
         else (density_fact[1] if density_fact is not None else None),
         volume_fact[1] if volume_fact is not None else None,
         volume_fact,
+        density_recorded=density_fact is not None,
     )
 
 

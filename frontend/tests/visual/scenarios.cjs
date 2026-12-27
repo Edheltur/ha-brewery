@@ -189,6 +189,7 @@ async function recipe(page, url, language, dark) {
 module.exports = {
   "hop-range": require("./hop-range.cjs"),
   "non-grain-transfer": require("./non-grain-report.cjs")("transfer"),
+  "non-grain-transfer-missing": require("./non-grain-report.cjs")("transfer-missing"),
   "non-grain-heat": require("./non-grain-report.cjs")("heat"),
   "non-grain-split": require("./non-grain-report.cjs")("split"),
   "report-hops": require("./report-hops.cjs"),

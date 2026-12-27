@@ -123,11 +123,14 @@ def transferred_volume_l(brew: StartedBrew) -> float | None:
     pairs = [transfer_pair(entry) for entry in transfers(brew)]
     if not pairs or None in pairs:
         return None
-    return fsum(
-        TemperedVolume(pair).liters_at(REFERENCE_TEMPERATURE_C)
-        for pair in pairs
-        if pair is not None
-    )
+    try:
+        return fsum(
+            TemperedVolume(pair).liters_at(REFERENCE_TEMPERATURE_C)
+            for pair in pairs
+            if pair is not None
+        )
+    except ValueError, OverflowError:
+        return None
 
 
 def yeast_names(brew: StartedBrew) -> list[str]:
