@@ -344,7 +344,15 @@ def action_form(action: AvailableAction, stage: str) -> FormDefinition:  # noqa:
                 )
             )
         case "gravity_ingredient":
-            form["schema"].extend((field("name", {"text": {}}), _number("amount", "g")))
+            form["schema"].extend(
+                (
+                    {
+                        **field("name", {"text": {}}),
+                        "label_key": "brew.journal.fields.ingredient",
+                    },
+                    _number("amount", "g"),
+                )
+            )
         case "portioned_addition" | "transfer" | "top_up_water":
             _water_action_fields(form, action)
         case "recipe_addition":
@@ -550,7 +558,15 @@ def edit_form(
     elif kind in _VOLUME_FACTS:
         _volume_edit_control(form, entry, yeast_choices, zone)
     elif kind == "gravity_ingredient_added":
-        form["schema"].extend((field("name", {"text": {}}), _number("amount", "g")))
+        form["schema"].extend(
+            (
+                {
+                    **field("name", {"text": {}}),
+                    "label_key": "brew.journal.fields.ingredient",
+                },
+                _number("amount", "g"),
+            )
+        )
         form["data"].update(
             name=cast("str", entry["name"]),
             amount=cast("Mapping[str, float]", entry["amount"])["value"],

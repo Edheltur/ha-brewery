@@ -810,15 +810,52 @@ class MeasurementWebSocketTest(WebSocketTestCase):
         self.assertTrue(corrected["success"], corrected)
         revision = corrected["result"]["state"]["revision"]
         self.assertEqual(await preview(a, 82), {"outcome": "unavailable"})
+        removed = await self._command(
+            "delete_entry",
+            namespace="brews",
+            batch_id=batch_id,
+            entry_id=fact["id"],
+            expected_revision=revision,
+        )
+        self.assertTrue(removed["success"], removed)
+        revision = removed["result"]["state"]["revision"]
+        historical = await self._command(
+            "add_historical",
+            namespace="brews",
+            batch_id=batch_id,
+            stage=fact["stage"],
+            occurred_at=fact["occurred_at"],
+            expected_revision=revision,
+            action="add_gravity_ingredient",
+            values={"portion_id": a, "name": "Honey", "amount": 480},
+        )
+        self.assertTrue(historical["success"], historical)
+        revision = historical["result"]["state"]["revision"]
+        self.assertEqual(await preview(a, 82), {"outcome": "unavailable"})
+        self.assertEqual((await preview(b, 82))["outcome"], "calculated")
         await execute("confirm_og_basis", portion_id=a, comparable=True)
         await execute("measure_sample", portion_id=a, hydrometer=1.099, **paired)
         self.assertEqual(await preview(a, 82), {"outcome": "unavailable"})
         await execute("observe_wort", portion_id=a, value=20.4, temperature=20)
         self.assertEqual((await preview(a, 82))["outcome"], "calculated")
-        await execute(
+        pitched = await execute(
             "record_fermenter_preparation", portion_id=a, name="A", yeast_index="0"
         )
         self.assertEqual(await preview(a, 82), {"outcome": "unavailable"})
+        anchor = pitched["journal"][-1]["entries"][-1]["entry"]
+        after_pitch = await self._command(
+            "add_historical",
+            namespace="brews",
+            batch_id=batch_id,
+            stage=anchor["stage"],
+            occurred_at=anchor["yeast_occurred_at"],
+            expected_revision=revision,
+            action="add_gravity_ingredient",
+            values={"portion_id": a, "name": "Honey", "amount": 1},
+        )
+        self.assertFalse(after_pitch["success"])
+        await execute("add_gravity_ingredient", portion_id=b, name="Honey", amount=10)
+        self.assertEqual(await preview(b, 82), {"outcome": "unavailable"})
 
     async def test_historical_transfer_has_no_live_pitch_order(self) -> None:
         await self._check_historical_pitch_order("transfer", "record_transfer")

@@ -1581,7 +1581,7 @@ it("offers an empty manual ingredient form without a gravity recommendation", as
           schema: [
             {
               name: "name",
-              label_key: "brew.journal.fields.name",
+              label_key: "brew.journal.fields.ingredient",
               selector: { text: {} },
               required: true,
             },
