@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import process from "../../../custom_components/brewery/data/process.json";
+import process from "../../../custom_components/brewery/data/processes/all_grain.json";
 import { brewStageAppearance, stageAppearance } from "./brew-stage-appearance";
 
 it("explicitly maps every shipped stage and leaves unknown stages neutral", () => {

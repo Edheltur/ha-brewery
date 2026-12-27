@@ -3,7 +3,6 @@
 # ruff: noqa: TID252
 from datetime import UTC, datetime, timedelta
 from math import isfinite
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
@@ -19,6 +18,7 @@ from ..documents.catalog_projection import batch_summaries
 from ..documents.hop_plan import HopPlanStatus, hop_plan_status
 from ..documents.hop_projection import effective_hops, effective_plan, project_recipe
 from ..documents.instruments import instrument_profiles
+from ..documents.process_registry import load_all_grain_process
 from ..documents.recipe_catalog import RecipeCatalog, RecipeNotFoundError
 from ..documents.recipe_water import recipe_targets_mg_l
 from ..domain.calculations.brew_context import (
@@ -258,8 +258,7 @@ def _add_plan_diagnostics(
     if effective is None:
         return
     plan = result["batch"].get("water_plan", {})
-    process_path = Path(__file__).resolve().parents[1] / "data" / "process.json"
-    process = loader.process(process_path.read_text(encoding="utf-8"))
+    process = load_all_grain_process(loader)
     diagnostics = recipe_diagnostics(
         effective,
         process,

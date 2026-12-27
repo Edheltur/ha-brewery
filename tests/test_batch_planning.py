@@ -19,6 +19,7 @@ from custom_components.brewery.documents.batch_planning import (
     WaterPlanStatus,
     WaterVolumesRequiredError,
 )
+from custom_components.brewery.documents.brew_journal import BrewJournal
 from custom_components.brewery.documents.recipe_catalog import (
     RecipeCatalog,
     RecipeInUseError,
@@ -43,6 +44,7 @@ from custom_components.brewery.domain.calculations.water_volumes import (
     UnsupportedMashError,
     water_volume_defaults,
 )
+from custom_components.brewery.domain.efsm import InvalidProcess
 from custom_components.brewery.domain.efsm.addition_timing import build_action_time_plan
 from custom_components.brewery.domain.storage.sqlite import (
     DocumentStore,
@@ -639,7 +641,9 @@ class BatchPlanningTest(unittest.TestCase):
         self.assertEqual(brew["planned_at"], _PLANNED_AT)
         self.assertEqual(brew["journal"], [])
         process = self.loader.process(
-            (SCHEMAS.parent / "data" / "process.json").read_text(encoding="utf-8")
+            (SCHEMAS.parent / "data" / "processes" / "all_grain.json").read_text(
+                encoding="utf-8"
+            )
         )
         self.assertEqual(brew["process"], process)
         self.assertLessEqual(before, datetime.fromisoformat(brew["started_at"]))
@@ -1527,6 +1531,66 @@ class BatchPlanningTest(unittest.TestCase):
         self.planning.delete(batch_id, expected_revision=relinked.revision)
         self.catalog.delete(second, expected_revision=1)
         self.assertEqual(self.catalog.list(), [])
+
+    def test_restart_executes_each_pinned_graph_including_legacy_extract(self) -> None:
+        example = json.loads((SCHEMAS / "brew.json").read_text())["examples"][-1]
+        example["recipe"]["beerjson"]["type"] = "extract"
+        alternative = {
+            "initial_stage": "preparation",
+            "stages": [
+                {
+                    "name": "preparation",
+                    "commands": [{"name": "finish_test", "to": "completed"}],
+                },
+                {"name": "completed"},
+            ],
+        }
+        for batch_id, snapshot in (
+            ("completed", example),
+            (
+                "legacy",
+                {
+                    **example,
+                    "journal": [],
+                    "process": self.loader.process(
+                        (
+                            SCHEMAS.parent / "data" / "processes" / "all_grain.json"
+                        ).read_text(encoding="utf-8")
+                    ),
+                },
+            ),
+            ("alternate", {**example, "journal": [], "process": alternative}),
+            (
+                "invalid",
+                {
+                    **example,
+                    "journal": [],
+                    "process": {**alternative, "initial_stage": "absent"},
+                },
+            ),
+        ):
+            batch = self.loader.batch_payload({"id": batch_id, "brew": snapshot})
+            self.store.insert("batch", batch_id, batch, summary={})
+
+        with open_document_store(self.path) as reopened:
+            journal = BrewJournal(reopened, self.loader, {})
+            self.assertEqual(journal.read("completed").payload["brew"], example)
+            self.assertEqual(
+                [
+                    command.name
+                    for command in journal.inspect_commands("alternate").payload
+                ],
+                ["finish_test"],
+            )
+            self.assertNotIn(
+                "finish_test",
+                {
+                    command.name
+                    for command in journal.inspect_commands("legacy").payload
+                },
+            )
+            with self.assertRaisesRegex(InvalidProcess, "Unknown initial stage"):
+                journal.inspect_commands("invalid")
 
     def test_completed_batch_keeps_snapshot_and_rejects_planning_changes(self) -> None:
         recipe = self.catalog.import_new(self._beerjson(), 0).payload

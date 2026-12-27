@@ -163,8 +163,11 @@ def check_locale_links(catalogs, locale, language, *, historical_processes=()):
     ):
         expected = {entry["name"] for entry in catalogs[filename][collection]}
         yield from check_keys(expected, locale[section], f"{location}.{section}")
+    processes = (
+        catalog for name, catalog in catalogs.items() if name.startswith("processes/")
+    )
     yield from check_process_locale(
-        (catalogs["process.json"], *historical_processes),
+        (*processes, *historical_processes),
         locale["process"],
         f"{location}.process",
     )

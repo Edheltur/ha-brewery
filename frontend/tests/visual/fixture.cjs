@@ -60,7 +60,7 @@ async function withCards(revisions, run) {
       "fixture.js": "../fixtures/action-menus/fixture.js",
       "recipe-notes.json": "../fixtures/recipe-notes.json",
       "index.html": "../fixtures/action-menus/index.html",
-      "process.json": "../../../custom_components/brewery/data/process.json",
+      "process.json": "../../../custom_components/brewery/data/processes/all_grain.json",
       "locales/ru.json": "../../../custom_components/brewery/data/locales/ru.json",
       "locales/en.json": "../../../custom_components/brewery/data/locales/en.json",
     };

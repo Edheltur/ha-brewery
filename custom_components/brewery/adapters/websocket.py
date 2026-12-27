@@ -55,6 +55,7 @@ from ..documents.hop_packages import (
 )
 from ..documents.hop_plan import HopPlanOutdatedError
 from ..documents.hop_projection import effective_plan
+from ..documents.process_registry import load_all_grain_process
 from ..documents.recipe_catalog import (
     RecipeCatalog,
     RecipeInUseError,
@@ -255,9 +256,7 @@ def _read_recipe_result(store: DocumentStore, recipe_id: str) -> RecipeResult | 
             result["bjcp_style"] = confirmed
             result["glass"] = _glassware()[f"{match['code']}:{match['name']}"]
     result["water"] = _water_options(document.payload, style_code, edition)
-    process = _loader().process(
-        (_SCHEMA.parent.parent / "data" / "process.json").read_text(encoding="utf-8")
-    )
+    process = load_all_grain_process(_loader())
     composition = recipe_composition(beerjson)
     result["normalized_ingredients"] = [
         {

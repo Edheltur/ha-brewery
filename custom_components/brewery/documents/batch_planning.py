@@ -49,6 +49,7 @@ from .hop_plan import (
     snapshot_package,
 )
 from .instruments import select_instruments
+from .process_registry import load_all_grain_process
 from .recipe_catalog import RecipeCatalog, RecipeNotFoundError
 from .recipe_water import recipe_targets_mg_l
 
@@ -800,9 +801,7 @@ class BatchPlanning:
 
             validate_grain_preparation(recipe)
 
-            process = self._loader.process(
-                (_DATA / "process.json").read_text(encoding="utf-8")
-            )
+            process = load_all_grain_process(self._loader)
             if process["initial_stage"] not in {
                 stage["name"] for stage in process["stages"]
             }:

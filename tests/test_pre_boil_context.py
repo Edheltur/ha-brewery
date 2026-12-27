@@ -104,7 +104,9 @@ class PreBoilContextTest(TestCase):
         self.raw = completed_brew_batch()
         self.brew = self.raw["brew"]
         data = SCHEMAS.parent / "data"
-        self.brew["process"] = json.loads((data / "process.json").read_text())
+        self.brew["process"] = json.loads(
+            (data / "processes" / "all_grain.json").read_text()
+        )
         ph_profiles = json.loads((data / "instruments.json").read_text())["profiles"]
         self.brew["instruments"].extend(
             profile for profile in ph_profiles if profile["name"] == "ph818"

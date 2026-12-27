@@ -326,7 +326,9 @@ class JournalTestCase(TestCase):
         assert current is not None
         batch = current.payload
         brew = batch["brew"]
-        catalog = json.loads((SCHEMAS.parent / "data" / "process.json").read_text())
+        catalog = json.loads(
+            (SCHEMAS.parent / "data" / "processes" / "all_grain.json").read_text()
+        )
         mashing = next(
             stage for stage in catalog["stages"] if stage["name"] == "mashing"
         )

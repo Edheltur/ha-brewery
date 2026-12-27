@@ -73,7 +73,8 @@ def main():
             "card": args.card.resolve(strict=True) if args.card else repo / "dist/card",
             "ha": assets,
             "static": assets.parent / "static",
-            "process.json": repo / "custom_components/brewery/data/process.json",
+            "process.json": repo
+            / "custom_components/brewery/data/processes/all_grain.json",
             "locales": repo / "custom_components/brewery/data/locales",
         }.items():
             (root / name).symlink_to(target)
