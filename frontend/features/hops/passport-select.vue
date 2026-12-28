@@ -48,6 +48,7 @@ function change(value: unknown) {
       :required.prop="!optional"
       @value-changed="change($event.detail?.value)"
     />
+    <!-- ha-native-allow select | Keeps the passport picker usable before HA registration and mounted until blur -->
     <select
       v-else
       :value="displayValue"

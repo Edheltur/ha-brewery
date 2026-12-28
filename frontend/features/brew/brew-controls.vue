@@ -1401,6 +1401,7 @@ function toggleOperation(row: (typeof operations.value)[number]) {
               {{ destinationTitle(action, draft.stage) }}
             </ha-radio-option>
           </ha-radio-group>
+          <!-- ha-native-allow select | T15 fallback pending HA select registration, retained for this dialog until close -->
           <select
             v-else
             class="measurement-destination"

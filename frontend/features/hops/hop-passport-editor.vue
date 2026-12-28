@@ -493,6 +493,7 @@ function save() {
         />
         <label>
           {{ t("hop_passport.observed") }}
+          <!-- ha-native-allow input[type=date] | T15 native civil date for the alpha observation -->
           <input v-model="facts.observed_on" type="date" :disabled="disabled" />
         </label>
         <PassportSelect
@@ -528,6 +529,7 @@ function save() {
       />
       <label v-else>
         {{ t("hop_passport.notes") }}
+        <!-- ha-native-allow textarea | Keeps passport notes editable while the HA multiline selector is unavailable -->
         <textarea v-model="facts.notes" :disabled="disabled" />
       </label>
     </ha-expansion-panel>

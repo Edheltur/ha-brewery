@@ -1,5 +1,6 @@
 const { readdirSync, readFileSync } = require("node:fs");
 const { lint, registry } = require("@ha-brewery/ha-css");
+const { lintNativeControls } = require("./native-controls.cjs");
 function* files(dir) {
   for (const file of readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
     a.name.localeCompare(b.name, "en"),
@@ -34,4 +35,7 @@ if (
 const errors = lint(inputs, registry);
 for (const error of errors) console.error(error);
 console.log("HA CSS", registry.version, inputs.size, "files,", errors.length, "errors");
-if (errors.length) process.exitCode = 1;
+const nativeErrors = lintNativeControls(inputs);
+for (const error of nativeErrors) console.error(error);
+console.log("HA native controls", nativeErrors.length, "errors");
+if (errors.length || nativeErrors.length) process.exitCode = 1;

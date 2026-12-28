@@ -309,6 +309,7 @@ function photo(name: string) {
             <strong class="row-label">{{ i18n.t(`water.profiles.${rowLabels[index]}`) }}</strong>
             <template v-for="(entry, column) in row" :key="column">
               <label v-if="entry" class="tile cell" :class="`row-${index}`">
+                <!-- ha-native-allow input[type=radio][class~=visually-hidden] | Visually hidden radio preserves native group keyboard and selection semantics -->
                 <input
                   class="visually-hidden"
                   type="radio"
@@ -339,6 +340,7 @@ function photo(name: string) {
         </div>
         <div v-if="other.length" class="special">
           <label v-for="entry in other" :key="entry.name" class="tile">
+            <!-- ha-native-allow input[type=radio][class~=visually-hidden] | Visually hidden radio preserves native group keyboard and selection semantics -->
             <input
               class="visually-hidden"
               type="radio"
@@ -367,6 +369,7 @@ function photo(name: string) {
         :aria-labelledby="`${id}-historical`"
       >
         <label v-for="entry in historical" :key="entry.name" class="tile city">
+          <!-- ha-native-allow input[type=radio][class~=visually-hidden] | Visually hidden radio preserves native group keyboard and selection semantics -->
           <input
             class="visually-hidden"
             type="radio"
