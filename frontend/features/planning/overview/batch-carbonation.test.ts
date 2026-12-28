@@ -486,12 +486,19 @@ it("rejects a stale forced preview and recovers the accepted estimate after a lo
   await nextTick();
   expect(ui.root.textContent).not.toContain("52 g");
   expect(ui.button(/^Save estimate$/)).toBeUndefined();
-  current.resolve({ model: "forced-co2-v1", limited_estimate: false, required_g: 11 });
+  current.resolve({
+    model: "forced-co2-v1",
+    limited_estimate: true,
+    residual_vols: 1.082,
+    required_g: 11,
+  });
   await vi.waitFor(() => expect(ui.root.textContent).toContain("11 g"));
   ui.loseNext();
   await ui.click(/^Save estimate$/);
   await ui.click(/^Read saved session$/);
   await vi.waitFor(() => expect(ui.button(/^CO₂ mass balance$/)).toBeTruthy());
+  expect(ui.root.textContent).toContain("Initial dissolved CO₂, vols · 1.082");
+  expect(ui.root.textContent).toContain("Initial equilibrium estimate below 1.5 vols");
   expect(ui.writes()).toHaveLength(1);
   expect(ui.writes()[0]?.forced_co2_inputs).toMatchObject({
     liquid_initial_l: 15,

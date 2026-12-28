@@ -1389,6 +1389,13 @@ function duration(start?: string, end = now()) {
         <p v-if="session.forced_co2">
           {{ t("forced_required") }} · {{ forcedGrams(session.forced_co2.calculation.required_g) }}
         </p>
+        <p v-if="session.forced_co2?.calculation.residual_vols !== undefined">
+          {{ t("forced_residual_vols") }} ·
+          {{ formatNumber(session.forced_co2.calculation.residual_vols, 3) }}
+        </p>
+        <p v-if="session.forced_co2?.calculation.limited_estimate">
+          {{ t("forced_limited") }}
+        </p>
         <p v-if="session.forced_co2?.calculation.liquid_delta_g !== undefined">
           {{ t("forced_liquid") }} ·
           {{ forcedGrams(session.forced_co2.calculation.liquid_delta_g) }}
