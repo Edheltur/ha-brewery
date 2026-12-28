@@ -28,6 +28,17 @@ module.exports = {
         `Start must be disabled when juice base is ${code}`,
       );
     }
+    // Both fixture loads must go to the server for the HTTP evidence.
+    await page.route("**/*", (route) => route.continue());
+    const missing = new URLSearchParams(params);
+    missing.set("missingJuice", "");
+    await verifyBlocked(
+      await openBatch(page, missing),
+      "missing",
+      language === "ru"
+        ? "Укажите положительный объём сока в рецепте или запланируйте основную воду"
+        : "Specify a positive juice volume in the recipe or plan main water",
+    );
     const card = await openBatch(page, params);
     const start = startButton(card);
     await verifyBlocked(
@@ -37,20 +48,6 @@ module.exports = {
         ? "Подтвердите сок как жидкую основу перед стартом"
         : "Confirm juice as the liquid base before starting",
     );
-    const missing = new URLSearchParams(params);
-    missing.set("missingJuice", "");
-    const missingPage = await page.context().browser().newPage({ viewport: page.viewportSize() });
-    try {
-      await verifyBlocked(
-        await openBatch(missingPage, missing),
-        "missing",
-        language === "ru"
-          ? "Укажите положительный объём сока в рецепте или запланируйте основную воду"
-          : "Specify a positive juice volume in the recipe or plan main water",
-      );
-    } finally {
-      await missingPage.close();
-    }
     await card.locator("#batch-tab-technology").click();
     const editor = card.locator(".process-settings");
     const mode = editor.locator("ha-radio-group");

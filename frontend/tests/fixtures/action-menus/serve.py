@@ -142,9 +142,10 @@ def main():
             "  for (const [id, factory] of Object.entries(chunk.__webpack_modules__ ?? {})) load.m[id] ??= factory;\n"
             "}\n"
             f"for (const id of {json.dumps(_COMPONENTS)}) load(id);\n"
-            'if (!new URLSearchParams(location.search).has("primingVisual")) {\n'
-            f"  for (const id of {json.dumps(extra_components)}) load(id);\n"
-            "}\n"
+            "const params = new URLSearchParams(location.search);\n"
+            f"const loadEditors = () => {{ for (const id of {json.dumps(extra_components)}) load(id); }};\n"
+            'if (params.has("coldDestination")) window.registerMeasurementControls = loadEditors;\n'
+            'else if (!params.has("primingVisual")) loadEditors();\n'
         )
         with ThreadingHTTPServer(
             ("127.0.0.1", args.port),

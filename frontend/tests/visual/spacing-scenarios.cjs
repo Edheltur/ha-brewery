@@ -963,7 +963,7 @@ module.exports = {
   "cold-measurement-destination": {
     async open(page, url, language, dark) {
       // The fixture delays the real HA editor modules for this query.
-      const card = await openBrew(page, url, language, dark, { primingVisual: "" });
+      const card = await openBrew(page, url, language, dark, { coldDestination: "" });
       await page.evaluate(() => window.fixture.setActionDetails("boil"));
       assert.equal(await page.evaluate(() => Boolean(customElements.get("ha-radio-group"))), false);
       const measure = card.getByRole("button", {
@@ -980,7 +980,7 @@ module.exports = {
       await native.focus();
       const picker = await native.elementHandle();
       await page.evaluate(async () => {
-        await window.registerPrimingControls();
+        window.registerMeasurementControls();
         await Promise.all(
           ["ha-radio-group", "ha-radio-option"].map((tag) => customElements.whenDefined(tag)),
         );
