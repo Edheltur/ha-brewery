@@ -207,9 +207,8 @@ it("shows only the current QA-01 draft volumes and commits them atomically", asy
   plan.previews[1]!.resolve(preview(1.25));
   await expectPair("25 L", "28 L");
   plan.previews[0]!.resolve(preview(1));
-  await nextTick();
-  await nextTick();
-  await expectPair("25 L", "28 L");
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  expect(pair()).toEqual([["25 L"], ["28 L"]]);
   for (const [raw, kettle, hasCaveat] of [
     ["1", "26 L", false],
     ["0", "25 L", false],
