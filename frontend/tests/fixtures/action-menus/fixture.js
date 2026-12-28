@@ -98,6 +98,14 @@ if (primingVisual) {
   }
 }
 const primingPrecision = params.has("primingPrecision");
+const matchesPrecisionPriming = ({ priming, volume_l, target_vols }) =>
+  priming?.source === "atmospheric" &&
+  priming.temperature_c === 20 &&
+  priming.source_at === "2026-01-01T10:00:00+02:00" &&
+  priming.primer === "dextrose_monohydrate" &&
+  priming.fermentation === "unknown" &&
+  volume_l === 15 &&
+  target_vols === 2.4;
 const precisionPrimingResult = {
   model: "priming-v1",
   factor: 4.433123,
@@ -1372,13 +1380,13 @@ const callWS = async (msg) => {
       const batch = carbonationBatches.get(msg.batch_id);
       if (msg.expected_revision !== batch.revision) throw { code: "revision_conflict" };
       const index = batch.carbonations.findIndex((row) => row.id === msg.session_id);
-      const session =
-        primingPrecision && msg.session?.priming
-          ? {
-              ...msg.session,
-              priming: { ...msg.session.priming, calculation: precisionPrimingResult },
-            }
-          : msg.session;
+      let session = msg.session;
+      if (primingPrecision && session) {
+        if (!matchesPrecisionPriming(session)) throw { code: "invalid_carbonation" };
+        const calculation =
+          index < 0 ? precisionPrimingResult : batch.carbonations[index].priming.calculation;
+        session = { ...session, priming: { ...session.priming, calculation } };
+      }
       if (!session) batch.carbonations.splice(index, 1);
       else if (index < 0) batch.carbonations.push(structuredClone(session));
       else batch.carbonations[index] = structuredClone(session);
@@ -1398,19 +1406,21 @@ const callWS = async (msg) => {
         : {};
     case "brewery/carbonation/priming_preview":
       if (!primingVisual) throw Error(msg.type);
+      if (primingPrecision)
+        return matchesPrecisionPriming(msg)
+          ? precisionPrimingResult
+          : { model: "priming-v1", reason: "missing_inputs" };
       return msg.priming.source === "atmospheric" &&
         msg.priming.temperature_c === 20 &&
         msg.priming.source_at &&
         msg.volume_l === 15 &&
         msg.target_vols === 2.4
-        ? primingPrecision
-          ? precisionPrimingResult
-          : {
-              model: "priming-v1",
-              residual_vols: 0.8422111503247287,
-              mass_g: 103.5880436795848,
-              limited_estimate: true,
-            }
+        ? {
+            model: "priming-v1",
+            residual_vols: 0.8422111503247287,
+            mass_g: 103.5880436795848,
+            limited_estimate: true,
+          }
         : { model: "priming-v1", reason: "missing_inputs" };
     case "brewery/batches/confirm_process":
       if (meadPlanning) {

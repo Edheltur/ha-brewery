@@ -224,8 +224,8 @@ module.exports = {
     await check();
     if (precision) {
       const charts = [
-        ["bar", await label("pressure"), ["0.12"], 2],
-        ["°C", await label("telemetry"), ["12.3", "14.7"], 1],
+        ["bar", await label("pressure"), ["0.12"], 2, "0.8"],
+        ["°C", await label("telemetry"), ["12.3", "14.7"], 1, "12.5"],
         ["SG", await label("gravity_history"), ["1.0190"], 4],
       ];
       const longSensor = "sensor.portion_a_temperature_long_sensor_name_for_cellar_history";
@@ -280,7 +280,7 @@ module.exports = {
         },
       };
       async function checkNumbers(separator) {
-        for (const [unit, name, tooltips, digits] of charts) {
+        for (const [unit, name, tooltips, digits, fractionalTick] of charts) {
           const plot = editor.getByRole("img", { name, exact: true });
           const markers = plot.locator(".apexcharts-series-markers .apexcharts-marker");
           const tip = plot.locator(".apexcharts-tooltip.apexcharts-active");
@@ -312,6 +312,54 @@ module.exports = {
           assert.deepEqual(series, expected[unit]);
           const axis = await plot.locator(".apexcharts-yaxis-texts-g text").allTextContents();
           assert.ok(axis.length > 1);
+          if (fractionalTick)
+            assert.ok(axis.includes(fractionalTick.replace(".", separator)), JSON.stringify(axis));
+          const visibleTicks = await plot.evaluate((node) => {
+            const card = node.getRootNode().host.getBoundingClientRect();
+            const svg = node.querySelector(".apexcharts-svg").getBoundingClientRect();
+            return Array.from(
+              node.querySelectorAll(
+                ".apexcharts-yaxis-texts-g text, .apexcharts-xaxis-texts-g text",
+              ),
+            ).flatMap((label) => {
+              const bounds = label.getBoundingClientRect();
+              const style = getComputedStyle(label);
+              if (
+                !label.textContent.trim() ||
+                !bounds.width ||
+                !bounds.height ||
+                style.visibility === "hidden" ||
+                style.opacity === "0"
+              )
+                return [];
+              const inside = [card, svg].every(
+                (box) =>
+                  bounds.left >= box.left - 1 &&
+                  bounds.right <= box.right + 1 &&
+                  bounds.top >= box.top - 1 &&
+                  bounds.bottom <= box.bottom + 1,
+              );
+              return [
+                {
+                  axis: label.closest(".apexcharts-yaxis-texts-g") ? "y" : "x",
+                  number: label.textContent,
+                  inside,
+                },
+              ];
+            });
+          });
+          assert.ok(
+            visibleTicks.every(({ inside }) => inside),
+            JSON.stringify(visibleTicks),
+          );
+          if (fractionalTick)
+            assert.ok(
+              visibleTicks.some(
+                ({ axis, number }) =>
+                  axis === "y" && number === fractionalTick.replace(".", separator),
+              ),
+            );
+
           const decimal = separator === "." ? "\\." : ",";
           const pattern = new RegExp(
             unit === "SG" ? `^-?\\d+${decimal}\\d{4}$` : `^-?\\d+(?:${decimal}\\d{1,${digits}})?$`,
@@ -402,6 +450,7 @@ module.exports = {
         language === "en" ? "comma_decimal" : "decimal_comma",
       );
       await checkNumbers(language === "en" ? "." : ",");
+      const chartsBeforeChurn = await card.locator(".apexcharts-canvas").elementHandles();
       await card.evaluate((node) => {
         const client = window.spundingFixtureClient;
         node.hass = {
@@ -411,6 +460,15 @@ module.exports = {
       });
       await checkNumbers(language === "en" ? "." : ",");
       assert.deepEqual(await page.evaluate(() => window.precisionQueries), queries);
+      const canvas = card.locator(".apexcharts-canvas");
+      assert.equal(chartsBeforeChurn.length, 3);
+      assert.equal(await canvas.count(), chartsBeforeChurn.length);
+      for (const [index, original] of chartsBeforeChurn.entries()) {
+        assert.ok(
+          await canvas.nth(index).evaluate((node, previous) => node === previous, original),
+          `Unrelated HA state recreated chart ${index}`,
+        );
+      }
     }
     return { card, check };
   },

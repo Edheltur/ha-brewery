@@ -399,13 +399,23 @@ it("formats aging estimates with HA numbers while preserving declared AA", async
   await flush();
   const status = () =>
     ui.host.querySelector(".passport-editor p[role=status]")?.textContent?.trim();
+  const labels = () =>
+    [...ui.host.querySelectorAll(".passport-choice")].map((choice) => choice.textContent);
+  const aa = () =>
+    ui.host.querySelector<HTMLInputElement>(".passport-editor .decimal input")?.value;
+  expect(labels()).toEqual([
+    expect.stringContaining("Label AA 13,64488861 %"),
+    expect.stringContaining("Label AA 13,64512345 %"),
+  ]);
   await ui.edit();
+  expect(aa()).toBe("13,64488861");
   await vi.advanceTimersByTimeAsync(350);
   await flush();
   const estimate = status();
   expect(estimate).toMatch(/F 0,9804.*13,6 %/s);
   await ui.click("Cancel");
   await ui.edit(1);
+  expect(aa()).toBe("13,64512345");
   await vi.advanceTimersByTimeAsync(350);
   await flush();
   expect(status()).toBe(estimate);
@@ -424,6 +434,13 @@ it("formats aging estimates with HA numbers while preserving declared AA", async
   ui.context.value = "addition:readback";
   await flush();
   expect(ui.request).toHaveBeenLastCalledWith({ type: list });
+  expect(labels()).toEqual([
+    expect.stringContaining("Label AA 13,64488861 %"),
+    expect.stringContaining("Label AA 13,64732109 %"),
+  ]);
+  await ui.edit(1);
+  expect(aa()).toBe("13,64732109");
+  await ui.click("Cancel");
   ui.host.querySelectorAll<HTMLElement>(".passport-choice")[1]!.click();
   await flush();
   expect(ui.picked).toHaveBeenLastCalledWith(rows[1]);

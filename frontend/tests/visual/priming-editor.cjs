@@ -63,6 +63,31 @@ module.exports = {
           editor.locator("form"),
         )
       ).waitFor();
+      const limited = await label("priming_limited");
+      const source = await label("atmospheric");
+      await editor.locator("form p").getByText(limited, { exact: true }).waitFor();
+      const expected = {
+        started_at: "2026-10-25T04:05:00+02:00",
+        volume_l: 15,
+        target_vols: 2.4,
+        priming: {
+          primer: "dextrose_monohydrate",
+          source: "atmospheric",
+          fermentation: "unknown",
+          source_at: "2026-01-01T10:00:00+02:00",
+          temperature_c: 20,
+        },
+      };
+      assert.deepEqual(
+        await page.evaluate(() =>
+          JSON.parse(
+            JSON.stringify(
+              calls.findLast(({ type }) => type === "brewery/carbonation/priming_preview"),
+            ),
+          ),
+        ),
+        { type: "brewery/carbonation/priming_preview", ...expected },
+      );
       await editor.locator("form [role=status]").getByText(less, { exact: false }).waitFor();
       const save = await action("save");
       const size = await save.boundingBox();
@@ -106,18 +131,46 @@ module.exports = {
         writes.map(({ expected_revision }) => expected_revision),
         [5, 6, 7],
       );
-      assert.equal(writes[0].session.priming.calculation, undefined);
-      assert.equal(writes[1].session.priming.actual_mass_g, 0);
-      assert.equal(writes[2].session.priming.actual_mass_g, 123.456789);
-      assert.deepEqual(writes[2].session.priming.calculation, {
+      const calculation = {
         model: "priming-v1",
         residual_vols: 0.002,
         factor: 4.433123,
         mass_g: 0.6,
         limited_estimate: true,
-      });
+      };
+      assert.deepEqual(
+        writes.map(({ session: { started_at, volume_l, target_vols, priming } }) => ({
+          started_at,
+          volume_l,
+          target_vols,
+          priming,
+        })),
+        [
+          expected,
+          { ...expected, priming: { ...expected.priming, calculation, actual_mass_g: 0 } },
+          { ...expected, priming: { ...expected.priming, calculation, actual_mass_g: 123.456789 } },
+        ],
+      );
       const basis = editor.locator("ha-expansion-panel").filter({ hasText: "priming-v1" });
       await basis.getByRole("button", { name: await label("priming_basis"), exact: true }).click();
+      const evidenceTime = await page.evaluate(
+        ({ language, timestamp }) =>
+          new Intl.DateTimeFormat(language, {
+            year: "numeric",
+            month: "long",
+            day: "numeric",
+            hour: "numeric",
+            minute: "2-digit",
+            timeZone: "Europe/Riga",
+          }).format(new Date(timestamp)),
+        { language, timestamp: expected.priming.source_at },
+      );
+      await basis
+        .locator("p")
+        .getByText(source + " · " + evidenceTime, { exact: true })
+        .waitFor();
+      await basis.locator("p").getByText("20 °C", { exact: true }).waitFor();
+      await basis.locator("p").getByText(limited, { exact: true }).waitFor();
       await (await line("priming_residual", small, basis)).waitFor();
       await basis.getByText(ru ? /4,433 g\/\(L·vol\)/ : /4\.433 g\/\(L·vol\)/).waitFor();
       await (await line("priming_dose", less)).waitFor();

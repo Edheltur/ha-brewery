@@ -17,10 +17,13 @@ async function open(
   await page.goto(new URL("?" + params, url).href);
   const card = page.locator("brewery-card");
   if (enlarged)
-    await card.evaluate((node) => {
-      document.documentElement.style.fontSize = node.style.fontSize = "20px";
-      node.style.setProperty("--ha-font-size-m", "20px");
-    });
+    await card.evaluate(
+      (node, size) => {
+        document.documentElement.style.fontSize = node.style.fontSize = size;
+        node.style.setProperty("--ha-font-size-m", size);
+      },
+      typeof enlarged === "number" ? enlarged + "px" : "20px",
+    );
   await card.locator(".batches ha-list-item-button").first().click();
   await card
     .getByRole("button", {

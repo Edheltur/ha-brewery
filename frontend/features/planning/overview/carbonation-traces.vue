@@ -31,7 +31,7 @@ const props = defineProps<{
   recorder?: boolean;
   recheckFermentation?: ReturnType<typeof useFermentationLookup>["recheck"];
 }>();
-const { hass, i18n, language, numberFormat } = useRecipeScreenUi();
+const { hass, i18n, language, numberFormat, dark } = useRecipeScreenUi();
 const t = (key: string) => i18n.value.translateDynamic(`carbonation.${key}`) ?? key;
 const pressureHost = useTemplateRef<HTMLElement>("pressureHost");
 const gravityHost = useTemplateRef<HTMLElement>("gravityHost");
@@ -316,7 +316,7 @@ function renderTrace(
   marks = () => [] as typeof additions.value,
 ) {
   watch(
-    [host, series, () => hass.value?.themes?.darkMode, marks, language, numberFormat],
+    [host, series, dark, marks, language, numberFormat],
     ([node, data, dark, annotations, lang, regionalFormat], _previous, cleanup) => {
       if (!node || !data.length) return;
       let current = true;

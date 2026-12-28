@@ -56,6 +56,24 @@ async function behavior(browser, { url, manifest }, inputs, names = []) {
           console.log(name, width, language, "20px passed");
         }
       }
+      if (name === "report-hops") {
+        await withPage(
+          { viewport: { width: 344, height: 900 } },
+          async (page) => {
+            const state = await scenario.open(page, url, "ru", true, 28);
+            assert.deepEqual(
+              await state.card.evaluate((node) => [
+                node.getBoundingClientRect().width,
+                getComputedStyle(node).fontSize,
+              ]),
+              [320, "28px"],
+            );
+            await scenario.behavior(page, state);
+          },
+          "ru",
+        );
+        console.log(name, 320, "ru", "28px passed");
+      }
       continue;
     }
     if (name === "hop-passport") {
