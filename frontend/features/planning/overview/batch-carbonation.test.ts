@@ -70,7 +70,31 @@ const coldResult: ForcedSnapshot["calculation"] = {
   excess_g: 0,
 };
 
-function mount(records: Row[] = [row], journal: object[] = []) {
+const carbonationTags = [
+  "ha-button",
+  "ha-list-base",
+  "ha-list-item-base",
+  "ha-list-item-button",
+  "ha-expansion-panel",
+  "ha-dialog",
+  "ha-dialog-footer",
+  "ha-checkbox",
+  "ha-input",
+  "ha-select",
+  "ha-textarea",
+  "ha-selector",
+  "ha-selector-select",
+];
+function registerControls(deferred?: string) {
+  for (const tag of carbonationTags) {
+    if (tag !== deferred && !customElements.get(tag)) {
+      customElements.define(tag, class extends HTMLElement {});
+    }
+  }
+}
+
+function mount(records: Row[] = [row], journal: object[] = [], deferred?: string) {
+  registerControls(deferred);
   const fermentation = {
     batches: [
       {
@@ -198,26 +222,54 @@ function mount(records: Row[] = [row], journal: object[] = []) {
         });
     },
   });
+  let dialog: HTMLElement | undefined;
+  root.addEventListener("show-dialog", (event) => {
+    const { dialogTag, dialogParams } = (event as CustomEvent).detail;
+    const element = document.createElement(String(dialogTag));
+    Object.assign(element, { params: dialogParams });
+    dialog = element;
+    root.append(element);
+  });
   app.mount(root);
   onTestFinished(() => {
     app.unmount();
     root.remove();
   });
   function button(label: RegExp) {
-    return [...root.querySelectorAll<HTMLButtonElement>("button")].find((item) =>
-      label.test(item.textContent?.trim() ?? ""),
+    const actions = [
+      ...root.querySelectorAll<HTMLElement & { disabled?: boolean }>(
+        "ha-button, ha-list-item-button",
+      ),
+      ...(dialog?.shadowRoot?.querySelectorAll<HTMLElement & { disabled?: boolean }>("ha-button") ??
+        []),
+    ];
+    return actions.find((item) =>
+      label.test((item.querySelector('[slot="headline"]') ?? item).textContent?.trim() ?? ""),
     );
   }
   async function click(label: RegExp) {
     await vi.waitFor(() =>
       expect(button(label), `Missing ${label}: ${root.textContent}`).toBeTruthy(),
     );
-    button(label)!.click();
+    const action = button(label)!;
+    expect(action.disabled).not.toBe(true);
+    action.click();
+    const haDialog = dialog?.shadowRoot?.querySelector("ha-dialog");
+    if (haDialog?.open === false) {
+      haDialog.dispatchEvent(new Event("closed"));
+      dialog = undefined;
+    }
     await nextTick();
   }
   function field(label: RegExp) {
-    const element = [...root.querySelectorAll<HTMLInputElement>("input")].find((item) =>
-      label.test(item.getAttribute("aria-label") ?? item.labels?.[0]?.textContent?.trim() ?? ""),
+    const element = [...root.querySelectorAll<HTMLInputElement>("ha-input, input")].find((item) =>
+      label.test(
+        item.getAttribute("accessible-label") ??
+          item.getAttribute("aria-label") ??
+          (item as HTMLInputElement & { label?: string }).label ??
+          item.labels?.[0]?.textContent?.trim() ??
+          "",
+      ),
     );
     expect(element).toBeTruthy();
     return element!;
@@ -263,6 +315,25 @@ function mount(records: Row[] = [row], journal: object[] = []) {
     },
   };
 }
+
+it("waits for HA controls, reports registration failure and recovers on late definition", async () => {
+  vi.useFakeTimers();
+  try {
+    const ui = mount([row], [], "ha-expansion-panel");
+    expect(ui.root.querySelector('[role="status"]')).toBeTruthy();
+    expect(ui.root.querySelector("button, ha-button")).toBeNull();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(ui.root.querySelector('[role="alert"]')).toBeTruthy();
+    expect(ui.root.querySelector("button, ha-button")).toBeNull();
+    registerControls();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ui.root.querySelector('[role="alert"]')).toBeNull();
+    expect(ui.button(/#original/)?.localName).toBe("ha-list-item-button");
+    expect(ui.writes()).toHaveLength(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
 
 it("does not rebase a full stale draft over another client's volume and assignments", async () => {
   const ui = mount();
@@ -419,8 +490,9 @@ it("clears the current temperature suggestion on backdated entry and keeps a man
   };
   await ui.click(/#original/);
   await ui.click(/^Pressure reading$/);
-  const current = ui.root.querySelector<HTMLInputElement>("form input[type=checkbox]")!;
-  current.click();
+  const current = ui.root.querySelector<HTMLElement & { checked: boolean }>("form ha-checkbox")!;
+  current.checked = false;
+  current.dispatchEvent(new Event("change"));
   await nextTick();
   expect(ui.field(/^Beer temperature/).value).toBe("");
   const date = ui.root.querySelector<HTMLInputElement>("form input[type=datetime-local]")!;
@@ -498,9 +570,6 @@ it("blocks invalid interval drafts in HA time and preserves an unchanged overlap
 });
 
 async function selectPriming(ui: ReturnType<typeof mount>, name: string, value: string) {
-  for (const tag of ["ha-selector", "ha-selector-select"]) {
-    if (!customElements.get(tag)) customElements.define(tag, class extends HTMLElement {});
-  }
   const control = await vi.waitFor(() => {
     const element = ui.root.querySelector(`ha-selector[name="${name}"]`);
     expect(element).toBeTruthy();
@@ -526,18 +595,15 @@ it("rejects a stale forced preview and recovers the accepted estimate after a lo
     [/^Initial beer temperature/, "20"],
     [/^Target beer temperature/, "4"],
     [/^Initial gauge pressure/, "0"],
-    [/^Target carbonation/, "2.4"],
+    [/^Target carbonation/, "2,4"],
     [/^Initial headspace/, "4"],
     [/^Target headspace/, "4"],
     [/^Initial CO₂ mole fraction/, "1"],
   ] as const) {
     ui.input(label, value);
   }
-  const source = ui.root.querySelector<HTMLSelectElement>(
-    'select:has(option[value="equilibrium"])',
-  )!;
-  source.value = "equilibrium";
-  source.dispatchEvent(new Event("change", { bubbles: true }));
+  const source = ui.root.querySelector('ha-select[data-field="forced-source"]')!;
+  source.dispatchEvent(new CustomEvent("selected", { detail: { value: "equilibrium" } }));
   await ui.click(/^Calculate estimate$/);
   ui.input(/^Initial beer temperature/, "12");
   await ui.click(/^Calculate estimate$/);
@@ -601,12 +667,16 @@ it("recovers a priming snapshot after lost acknowledgment and corrects mass afte
   ui.input(/^Added$/, "60");
   await ui.click(/^Save$/);
   await ui.click(/^Finish session$/);
+  const note = ui.root.querySelector<HTMLTextAreaElement>("ha-textarea")!;
+  note.value = "Chilled overnight.\nPacked in two kegs.";
+  note.dispatchEvent(new Event("input"));
   await ui.click(/^Save$/);
   await ui.click(/^Correct added mass$/);
   ui.input(/^Added$/, "61");
   await ui.click(/^Save$/);
   await vi.waitFor(() => expect(ui.root.textContent).toContain("61 g"));
   expect(ui.writes()).toHaveLength(4);
+  expect(ui.rows.get("A")![0]?.final_measurements?.note).toBe(note.value);
   expect(ui.rows.get("A")![0]?.facts).toBeUndefined();
   expect(ui.rows.get("A")![0]?.priming?.calculation?.reason).toBe("missing_inputs");
 });
@@ -709,6 +779,35 @@ it("keeps legacy priming read-only even with an attached calculation payload", a
   await ui.click(/^Confirm deletion$/);
   expect(ui.writes()).toHaveLength(1);
   expect(ui.writes()[0]?.session).toBeUndefined();
+});
+
+it("records a historical portion with a valve, seconds and an explicit zero", async () => {
+  const ui = mount([
+    {
+      ...row,
+      spunding_assignments: [{ id: "assignment", source_id: "valve", started_at: started }],
+    },
+  ]);
+  await ui.click(/^Record a completed session$/);
+  ui.input(/^Started/, "2026-12-25T18:01:23");
+  ui.input(/^Ended/, "2026-12-25T20:04:56");
+  ui.input(/^Portion or vessel$/, "Cornelius B");
+  ui.input(/^Final gauge pressure$/, "0");
+  const valve = ui.root.querySelector<HTMLElement & { options: { value: string }[] }>(
+    'ha-select[data-field="valve"]',
+  )!;
+  expect(valve.options.map(({ value }) => value)).toContain("valve");
+  valve.dispatchEvent(new CustomEvent("selected", { detail: { value: "valve" } }));
+  await ui.click(/^Save$/);
+  const saved = ui.writes()[0]?.session;
+  expect(saved?.destination).toBe("Cornelius B");
+  expect(new Date(saved!.started_at!).toISOString()).toBe("2026-12-25T13:01:23.000Z");
+  expect(new Date(saved!.ended_at!).toISOString()).toBe("2026-12-25T15:04:56.000Z");
+  expect(saved?.final_measurements).toMatchObject({ pressure_bar: 0 });
+  expect(saved?.final_measurements?.temperature_c).toBeUndefined();
+  expect(saved?.spunding_assignments).toMatchObject([
+    { source_id: "valve", started_at: saved!.started_at, ended_at: saved!.ended_at },
+  ]);
 });
 
 it("keeps otherwise identical portions addressable in the list, header and mass form", async () => {
@@ -844,7 +943,11 @@ it("selects only the designated fermentation and never treats cached SG as a new
   ]);
   await ui.click(/^Record manual SG 20\/20$/);
   expect(ui.field(/^Manual SG 20\/20$/).value).toBe("");
-  ui.field(/^Record now$/).click();
+  const recordNow = ui.root.querySelector<HTMLElement & { checked: boolean }>(
+    'ha-checkbox[aria-label="Record now"]',
+  )!;
+  recordNow.checked = false;
+  recordNow.dispatchEvent(new Event("change"));
   await nextTick();
   ui.input(/^Time of action$/, "2026-12-26T12:15:00");
   ui.input(/^Manual SG 20\/20$/, "1.021");

@@ -186,9 +186,9 @@ async function edit(ion: Ion, raw: string) {
   }
 }
 
-function inspectAuthor(event: CustomEvent<{ value?: number }>) {
+function inspectAuthor(event: CustomEvent<{ value?: string | number }>) {
   const { value } = event.detail;
-  if (!props.disabled && value !== undefined && props.water.author[value]) {
+  if (!props.disabled && typeof value === "number" && props.water.author[value]) {
     authorIndex.value = value;
   }
 }

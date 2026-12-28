@@ -16,6 +16,9 @@ export type HaSelectorConfig =
 
 const groups = {
   buttons: ["ha-button"],
+  textInputs: ["ha-input", "ha-textarea"],
+  checkbox: ["ha-checkbox"],
+  picker: ["ha-select"],
   buttonToggle: ["ha-button-toggle-group"],
   dialog: ["ha-dialog", "ha-dialog-footer"],
   expansion: ["ha-expansion-panel"],
@@ -39,7 +42,8 @@ const registrationTimeout = 5_000;
 
 type ButtonCard = CustomElementConstructor & { getConfigElement: () => Promise<HTMLElement> };
 export type LoaderSelector =
-  | { select: { options: string[] } }
+  | { select: { options: string[]; mode?: "dropdown" } }
+  | { text: { multiline: true } }
   | { button_toggle: { options: string[] } };
 
 declare global {
@@ -87,14 +91,17 @@ async function load(
   const lifetime = new AbortController();
   const timeout = setTimeout(() => lifetime.abort(), registrationTimeout);
   try {
+    const loaders: Partial<Record<HaComponentGroup, LoaderSelector>> = {
+      radios: { select: { options: [] } },
+      buttonToggle: { button_toggle: { options: [] } },
+      picker: { select: { mode: "dropdown", options: [] } },
+      textInputs: { text: { multiline: true } },
+    };
+    const loader = loaders[group];
     const started =
       group === "selector"
         ? loadSelector(lifetime.signal)
-        : group === "radios"
-          ? mountLoader(hass, { select: { options: [] } }, lifetime.signal, hosts)
-          : group === "buttonToggle"
-            ? mountLoader(hass, { button_toggle: { options: [] } }, lifetime.signal, hosts)
-            : undefined;
+        : loader && mountLoader(hass, loader, lifetime.signal, hosts);
     const failure = new Promise<never>((_, reject) => {
       lifetime.signal.addEventListener(
         "abort",

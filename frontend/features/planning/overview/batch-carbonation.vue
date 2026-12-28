@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, onScopeDispose, ref, shallowRef, useId, watch } from "vue";
+import { computed, onScopeDispose, ref, shallowRef, useId, useTemplateRef, watch } from "vue";
 import BreweryForm from "../../../shared/forms/brewery-form.vue";
 import type { FormDefinition, FormValues } from "../../../shared/forms/models.jsonschema";
+import { parseDecimal } from "../../../shared/forms/form-values";
 import DecimalInput from "../../../shared/forms/decimal-input.vue";
 import { confirmDeletion, restoreDeletionFocus } from "../../../shared/ha/ha-confirm-deletion";
 import { useHaComponents, type HaSelectorConfig } from "../../../shared/ha/ha-components";
@@ -48,20 +49,23 @@ type Fields = {
 const props = defineProps<{ batchId: string; visible: boolean; sessions?: Session[] }>();
 const { hass, i18n } = useRecipeScreenUi();
 const t = (key: string) => i18n.value.translateDynamic(`carbonation.${key}`);
-const fieldLabel = (key: string) => t(key)?.replace(/, (?:bar|бар|°C|vols|L|л)$/i, "");
+const fieldLabel = (key: string) => t(key)?.replace(/, (?:bar|бар|°C|vols|L|л|g|г)$/i, "");
 const form = ref<
   "new" | "historical" | "edit" | "finish" | "equipment" | "priming_mass" | "forced_mass"
 >();
 const newForm = computed(() => form.value === "new" || form.value === "historical");
-const { stateOf } = useHaComponents(
-  () =>
-    newForm.value ? ["selector", "select", "buttons", "dialog"] : ["selector", "buttons", "dialog"],
+const registrationHost = useTemplateRef<HTMLElement>("registrationHost");
+const { state: components } = useHaComponents(
+  () => ["buttons", "lists", "dialog", "expansion", "textInputs", "checkbox", "picker", "selector"],
+  () => hass.value,
+  () => registrationHost.value,
+);
+const { state: methodControls } = useHaComponents(
+  () => (newForm.value ? ["select"] : []),
   () => hass.value,
 );
 const snapshot = shallowRef<Result>();
-const selectorState = computed(() => stateOf("selector"));
-const selectState = computed(() => stateOf("select"));
-const actionButton = computed(() => (stateOf("buttons") === "ready" ? "ha-button" : "button"));
+const blocked = computed(() => pending.value || uncertain.value);
 const selected = ref<string>();
 const sessions = computed(
   () => snapshot.value?.batch.carbonations ?? (snapshot.value ? [] : (props.sessions ?? [])),
@@ -197,7 +201,6 @@ const pending = ref(false);
 const error = ref<string>();
 const confirmDelete = ref(false);
 const factToDelete = shallowRef<Fact>();
-const nativeDelete = ref(false);
 const uncertain = ref(false);
 const reviewedConflict = ref(false);
 const draftRevision = ref<number>();
@@ -275,24 +278,39 @@ function iso(value: string, previous?: string) {
 }
 function numeric(value?: string) {
   if (!value?.trim()) return undefined;
-  const result = Number(value.trim().replace(",", "."));
-  if (!Number.isFinite(result)) throw new Error("invalid number");
+  const result = parseDecimal(value);
+  if (result === undefined) throw new Error("invalid number");
   return result;
 }
 const text = (value?: number) => (value === undefined ? "" : String(value));
-const forcedFields = [
-  "liquid_initial_l",
-  "liquid_target_l",
-  "initial_temperature_c",
-  "target_temperature_c",
-  "initial_pressure_bar",
-  "target_vols",
-  "headspace_initial_l",
-  "headspace_target_l",
-  "initial_co2_fraction",
-  "residual_vols",
-] as const;
-const forcedDraft = ref<Partial<Record<(typeof forcedFields)[number], string>>>({});
+const forcedUnits = {
+  liquid_initial_l: "L",
+  liquid_target_l: "L",
+  initial_temperature_c: "°C",
+  target_temperature_c: "°C",
+  initial_pressure_bar: "bar",
+  target_vols: "vols",
+  headspace_initial_l: "L",
+  headspace_target_l: "L",
+  initial_co2_fraction: "",
+  residual_vols: "vols",
+} as const;
+type ForcedField = keyof typeof forcedUnits;
+const forcedFields = Object.keys(forcedUnits) as ForcedField[];
+const forcedDraft = ref<Partial<Record<ForcedField, string>>>({});
+const forcedSources = {
+  unknown: "unknown",
+  manual_measurement: "forced_manual_measurement",
+  manual_estimate: "forced_manual_estimate",
+  equilibrium: "forced_equilibrium",
+} as const;
+const forcedSourceOptions = computed(() =>
+  Object.entries(forcedSources).map(([value, key]) => ({ value, label: t(key) ?? value })),
+);
+function chooseForcedSource(value: string | number | undefined) {
+  if (typeof value === "string" && Object.hasOwn(forcedSources, value))
+    forcedResidual.value = value as keyof typeof forcedSources;
+}
 const forcedResidual = ref<NonNullable<ForcedInputs["residual_source"]>>("unknown");
 const sameVolume = ref(true);
 const forcedActual = ref("");
@@ -301,6 +319,33 @@ const forcedPreviewState = ref<"loading" | "failed">();
 const cylinder = ref("");
 let forcedSequence = 0;
 const gasInventory = computed(() => snapshot.value?.gas_inventory ?? []);
+const noSelection = "__none__";
+const cylinderOptions = computed(() => [
+  { value: noSelection, label: t("unknown") ?? "" },
+  ...gasInventory.value.map(({ entity_id }) => ({ value: entity_id, label: entity_id })),
+]);
+const valveOptions = computed(() => [
+  { value: noSelection, label: t("none") ?? "" },
+  ...(snapshot.value?.devices ?? []).map((device) => ({
+    value: device.id,
+    label: device.name,
+    secondary: device.occupied_by,
+    disabled:
+      form.value !== "historical" &&
+      Boolean(device.occupied_by) &&
+      device.id !== currentValve.value?.source_id,
+  })),
+]);
+function chooseValve(value: string | number | undefined) {
+  if (
+    fields.value &&
+    typeof value === "string" &&
+    valveOptions.value.some(
+      (option) => option.value === value && !("disabled" in option && option.disabled),
+    )
+  )
+    fields.value.valve = value === noSelection ? "" : value;
+}
 const forcedComparison = computed(
   () =>
     (forcedAccepted.value
@@ -843,8 +888,6 @@ function confirmSessionDeletion(event: MouseEvent, item?: Fact) {
   draftRevision.value = snapshot.value.revision;
   factToDelete.value = item;
   confirmDelete.value = true;
-  nativeDelete.value = stateOf("dialog") === "ready";
-  if (!nativeDelete.value) return;
   confirmDeletion(trigger, {
     title: t(item ? "delete_fact" : "delete") ?? "",
     text: [identity(row), removingLabel.value].filter(Boolean).join(" · "),
@@ -1043,7 +1086,7 @@ function enterFact(kind: FactKind, previous?: Fact) {
 }
 function toggleNative(event: Event) {
   if (!fact.value) return;
-  fact.value.useNative = (event.target as HTMLInputElement).checked;
+  fact.value.useNative = (event.currentTarget as HTMLElement & { checked: boolean }).checked;
   if (fact.value.useNative) fact.value.current = true;
 }
 function editFactTemperature(value: string) {
@@ -1289,27 +1332,33 @@ function duration(start?: string, end = now()) {
 </script>
 
 <template>
-  <div v-if="error">
-    <p v-if="error" role="alert">{{ t(error) }}</p>
-    <button
-      v-if="uncertain && !reviewedConflict"
-      type="button"
-      :disabled="pending"
-      @click="read(true)"
-    >
-      {{ t("retry") }}
-    </button>
-    <button v-if="reviewedConflict" type="button" @click="closeForm()">
-      {{ t("discard_draft") }}
-    </button>
+  <div v-if="components !== 'ready'" ref="registrationHost">
+    <ha-alert v-if="components === 'error'" alert-type="error" role="alert">
+      {{ i18n.t("ui.states.component_unavailable") }}
+    </ha-alert>
+    <p v-else role="status">{{ i18n.t("ui.states.loading") }}</p>
   </div>
-  <fieldset class="carbonation" :disabled="pending || uncertain">
+  <div v-if="components === 'ready' && error">
+    <p role="alert">{{ t(error) }}</p>
+    <ha-button v-if="uncertain && !reviewedConflict" :disabled.prop="pending" @click="read(true)">
+      {{ t("retry") }}
+    </ha-button>
+    <ha-button v-if="reviewedConflict" @click="closeForm()" :disabled.prop="pending">
+      {{ t("discard_draft") }}
+    </ha-button>
+  </div>
+  <fieldset v-if="components === 'ready'" class="carbonation" :disabled="blocked">
     <h3>{{ t("heading") }}</h3>
     <template v-if="!session && !form">
-      <ul v-if="sessions.length">
-        <li v-for="row in sessions" :key="row.id">
-          <button type="button" @click="openSession(row.id)">{{ identity(row) }}</button>
-          <p>
+      <ha-list-base v-if="sessions.length" :aria-label="t('heading')">
+        <ha-list-item-button
+          v-for="row in sessions"
+          :key="row.id"
+          :disabled.prop="blocked"
+          @click="openSession(row.id)"
+        >
+          <span slot="headline">{{ identity(row) }}</span>
+          <span slot="supporting-text">
             {{ status(row) }}
             <template v-if="row.started_at">
               · {{ duration(row.started_at, row.ended_at) }}</template
@@ -1321,24 +1370,33 @@ function duration(start?: string, end = now()) {
               · {{ t("estimate") }} ·
               {{ formatNumber(snapshot.final_estimates_vols[row.id]!, 1) }}</template
             >
-          </p>
-        </li>
-      </ul>
+          </span>
+          <ha-icon slot="end" icon="mdi:chevron-right" aria-hidden="true" />
+        </ha-list-item-button>
+      </ha-list-base>
       <div class="actions">
-        <button type="button" @click="createSession('new')">{{ t("new") }}</button>
-        <button type="button" @click="createSession('historical')">{{ t("historical") }}</button>
+        <ha-button variant="brand" @click="createSession('new')" :disabled.prop="blocked">{{
+          t("new")
+        }}</ha-button>
+        <ha-button
+          appearance="outlined"
+          @click="createSession('historical')"
+          :disabled.prop="blocked"
+          >{{ t("historical") }}</ha-button
+        >
       </div>
     </template>
     <template v-if="session">
-      <button
-        type="button"
+      <ha-button
         @click="
           selected = undefined;
           closeForm();
         "
+        :disabled.prop="blocked"
       >
+        <ha-icon slot="start" icon="mdi:arrow-left" aria-hidden="true" />
         {{ t("back") }}
-      </button>
+      </ha-button>
       <h4>{{ identity(session) }}</h4>
       <p>{{ status(session) }}</p>
       <p v-if="session.started_at">
@@ -1387,7 +1445,8 @@ function duration(start?: string, end = now()) {
       </p>
       <template v-if="session.method === 'forced' && session.started_at">
         <p v-if="session.forced_co2">
-          {{ t("forced_required") }} · {{ forcedGrams(session.forced_co2.calculation.required_g) }}
+          {{ t("forced_required") }} ·
+          {{ forcedGrams(session.forced_co2.calculation.required_g) }}
         </p>
         <p v-if="session.forced_co2?.calculation.residual_vols !== undefined">
           {{ t("forced_residual_vols") }} ·
@@ -1429,8 +1488,7 @@ function duration(start?: string, end = now()) {
         <p v-if="session.priming.calculation?.reason">
           {{ t("priming_" + session.priming.calculation.reason) }}
         </p>
-        <details>
-          <summary>{{ t("priming_basis") }}</summary>
+        <ha-expansion-panel :header="t('priming_basis')">
           <p>
             {{ t("priming_residual") }} ·
             {{
@@ -1453,7 +1511,7 @@ function duration(start?: string, end = now()) {
             >
           </p>
           <p v-if="session.priming.calculation?.limited_estimate">{{ t("priming_limited") }}</p>
-        </details>
+        </ha-expansion-panel>
         <p>{{ t("priming_assumptions") }}</p>
         <p v-if="session.priming.fermentation === 'unknown'">
           {{ t("priming_fermentation_unknown") }}
@@ -1487,17 +1545,17 @@ function duration(start?: string, end = now()) {
       </template>
       <p v-else-if="session.ended_at && session.started_at">{{ t("estimate_missing") }}</p>
       <div v-if="!form && !fact && !confirmDelete" class="actions">
-        <button
+        <ha-button
           v-if="session.method === 'forced' && session.started_at"
-          type="button"
           @click="enterForced"
+          :disabled.prop="blocked"
         >
           {{ t("forced_balance") }}
-        </button>
-        <button
+        </ha-button>
+        <ha-button
           v-if="session.started_at && session.priming"
-          type="button"
           @click="enter('priming_mass')"
+          :disabled.prop="blocked"
         >
           {{
             t(
@@ -1506,34 +1564,32 @@ function duration(start?: string, end = now()) {
                 : "priming_correct_mass",
             )
           }}
-        </button>
-        <button
+        </ha-button>
+        <ha-button
           v-if="live || (session.started_at && session.priming && !session.ended_at)"
-          type="button"
+          variant="brand"
           @click="enter('finish')"
+          :disabled.prop="blocked"
         >
           {{ t("finish") }}
-        </button>
-        <button v-if="live" type="button" @click="enter('equipment')">
+        </ha-button>
+        <ha-button v-if="live" @click="enter('equipment')" :disabled.prop="blocked">
           {{ t("equipment") }}
-        </button>
-        <button
+        </ha-button>
+        <ha-button
           v-if="session.started_at && session.method !== 'priming'"
-          type="button"
           @click="enter('edit')"
+          :disabled.prop="blocked"
         >
           {{ t("edit") }}
-        </button>
-        <button type="button" @click="confirmSessionDeletion($event)">{{ t("delete") }}</button>
-      </div>
-      <div v-if="confirmDelete && !nativeDelete" class="actions" :aria-label="identity(session)">
-        <p>
-          {{ identity(session) }}<template v-if="removingLabel"> · {{ removingLabel }}</template>
-        </p>
-        <button type="button" :disabled="pending || uncertain" @click="executeDeletion">
-          {{ t("confirm_delete") }}
-        </button>
-        <button type="button" @click="closeForm()">{{ t("cancel") }}</button>
+        </ha-button>
+        <ha-button
+          variant="danger"
+          appearance="plain"
+          @click="confirmSessionDeletion($event)"
+          :disabled.prop="blocked"
+          >{{ t("delete") }}</ha-button
+        >
       </div>
     </template>
 
@@ -1573,54 +1629,45 @@ function duration(start?: string, end = now()) {
     </p>
     <div v-if="form === 'forced_mass'" class="fields">
       <p>{{ t("forced_assumptions") }}</p>
-      <label class="forced-volume-choice">
-        <input v-model="sameVolume" type="checkbox" :disabled="pending || uncertain" />
-        {{ t("forced_same_volume") }}
-      </label>
+      <ha-checkbox
+        :aria-label="t('forced_same_volume')"
+        :checked.prop="sameVolume"
+        :disabled.prop="blocked"
+        @change="sameVolume = ($event.currentTarget as HTMLElement & { checked: boolean }).checked"
+        >{{ t("forced_same_volume") }}</ha-checkbox
+      >
       <template v-for="field in forcedFields" :key="field">
-        <label
+        <DecimalInput
           v-if="
             (field !== 'liquid_target_l' || !sameVolume) &&
             (field !== 'residual_vols' || forcedResidual.startsWith('manual_'))
           "
-        >
-          {{ t("forced_" + field) }}
-          <input
-            v-model="forcedDraft[field]"
-            inputmode="decimal"
-            :disabled="pending || uncertain"
-          />
-        </label>
+          :value="forcedDraft[field] ?? ''"
+          :label="fieldLabel('forced_' + field)"
+          :unit="forcedUnits[field]"
+          :signed="forcedUnits[field] === '°C'"
+          :disabled="blocked"
+          @input="forcedDraft[field] = $event"
+        />
       </template>
-      <label>
-        {{ t("priming_source") }}
-        <select
-          v-model="forcedResidual"
-          :aria-label="t('priming_source')"
-          :disabled="pending || uncertain"
-        >
-          <option value="unknown">{{ t("unknown") }}</option>
-          <option value="manual_measurement">{{ t("forced_manual_measurement") }}</option>
-          <option value="manual_estimate">{{ t("forced_manual_estimate") }}</option>
-          <option value="equilibrium">{{ t("forced_equilibrium") }}</option>
-        </select>
-      </label>
+      <ha-select
+        v-bind="{ 'data-field': 'forced-source' }"
+        :label.prop="t('priming_source')"
+        :options.prop="forcedSourceOptions"
+        :value.prop="forcedResidual"
+        :disabled.prop="blocked"
+        @selected="chooseForcedSource($event.detail.value)"
+      />
       <div class="actions">
-        <button
-          type="button"
-          :disabled="pending || uncertain || forcedPreviewState === 'loading'"
+        <ha-button
+          :disabled.prop="pending || uncertain || forcedPreviewState === 'loading'"
           @click="previewForced"
         >
           {{ t("forced_preview") }}
-        </button>
-        <button
-          v-if="forcedAccepted"
-          type="button"
-          :disabled="pending || uncertain"
-          @click="saveForced(true)"
-        >
+        </ha-button>
+        <ha-button v-if="forcedAccepted" :disabled.prop="blocked" @click="saveForced(true)">
           {{ t("forced_accept") }}
-        </button>
+        </ha-button>
       </div>
       <p v-if="forcedPreviewState === 'failed'" role="status">{{ t("invalid") }}</p>
       <template v-if="forcedAccepted">
@@ -1643,15 +1690,17 @@ function duration(start?: string, end = now()) {
           {{ t("forced_" + forcedAccepted.calculation.reason) }}
         </p>
       </template>
-      <label v-if="gasInventory.length">
-        {{ t("forced_cylinder") }}
-        <select v-model="cylinder" :aria-label="t('forced_cylinder')">
-          <option value="">{{ t("unknown") }}</option>
-          <option v-for="source in gasInventory" :key="source.entity_id" :value="source.entity_id">
-            {{ source.entity_id }}
-          </option>
-        </select>
-      </label>
+      <ha-select
+        v-if="gasInventory.length"
+        v-bind="{ 'data-field': 'cylinder' }"
+        :label.prop="t('forced_cylinder')"
+        :options.prop="cylinderOptions"
+        :value.prop="cylinder || noSelection"
+        :disabled.prop="blocked"
+        @selected="
+          cylinder = $event.detail.value === noSelection ? '' : String($event.detail.value ?? '')
+        "
+      />
       <p v-if="gasRemaining !== undefined">
         {{ t("forced_cylinder") }} · {{ forcedGrams(gasRemaining) }} ·
         {{ t("linked_gravity_freshness_unknown") }}
@@ -1666,21 +1715,23 @@ function duration(start?: string, end = now()) {
       >
         {{ t("forced_cylinder_low") }}
       </p>
-      <label>
-        {{ t("forced_actual") }}
-        <input v-model="forcedActual" inputmode="decimal" :disabled="pending || uncertain" />
-      </label>
+      <DecimalInput
+        :value="forcedActual"
+        :label="fieldLabel('forced_actual')"
+        unit="g"
+        :disabled="blocked"
+        @input="forcedActual = $event"
+      />
       <div class="actions">
-        <button
-          type="button"
-          :disabled="pending || uncertain || !forcedActual.trim()"
+        <ha-button
+          :disabled.prop="pending || uncertain || !forcedActual.trim()"
           @click="saveForced(false)"
         >
           {{ t("forced_save_actual") }}
-        </button>
-        <button type="button" :disabled="pending || uncertain" @click="closeForm()">
+        </ha-button>
+        <ha-button :disabled.prop="blocked" @click="closeForm()">
           {{ t("cancel") }}
-        </button>
+        </ha-button>
       </div>
     </div>
 
@@ -1690,7 +1741,9 @@ function duration(start?: string, end = now()) {
       :hass="hass"
       :i18n="i18n"
       :pending="pending || uncertain"
-      :confirm-disabled="invalidAssignmentDate || invalidPrimingTime"
+      :confirm-disabled="
+        invalidAssignmentDate || invalidPrimingTime || (newForm && methodControls !== 'ready')
+      "
       :confirm-label="t('save')"
       :cancel-label="t('cancel')"
       @change="
@@ -1705,45 +1758,43 @@ function duration(start?: string, end = now()) {
       <template #before-actions>
         <div class="fields">
           <template v-if="newForm">
+            <p v-if="methodControls === 'error'" role="alert">
+              {{ i18n.t("ui.states.component_unavailable") }}
+            </p>
+            <p v-else-if="methodControls === 'loading'" role="status">
+              {{ i18n.t("ui.states.loading") }}
+            </p>
             <template v-for="control in primingControls" :key="control.name">
-              <label v-if="selectorState === 'error' || selectState === 'error'">
-                {{ control.label }}
-                <select
-                  :value="control.value"
-                  @change="control.change(($event.target as HTMLSelectElement).value)"
-                >
-                  <option
-                    v-for="option in control.config.select.options"
-                    :key="option.value"
-                    :value="option.value"
-                  >
-                    {{ option.label }}
-                  </option>
-                </select>
-              </label>
               <ha-selector
-                v-else-if="selectorState === 'ready'"
                 :name="control.name"
                 :hass.prop="hass"
                 :label.prop="control.label"
                 :selector.prop="control.config"
                 :value.prop="control.value"
                 :required.prop="true"
-                :disabled.prop="pending || uncertain || selectState !== 'ready'"
+                :disabled.prop="blocked || methodControls !== 'ready'"
                 @value-changed="
                   typeof $event.detail.value === 'string' && control.change($event.detail.value)
                 "
               />
-              <p v-else role="status">{{ i18n.t("ui.states.loading") }}</p>
             </template>
           </template>
           <template v-if="form !== 'finish' && form !== 'equipment' && form !== 'priming_mass'">
-            <label>{{ t("destination") }}<input v-model="fields.destination" /></label>
+            <ha-input
+              appearance="outlined"
+              type="text"
+              :label.prop="t('destination')"
+              :invalid.prop="false"
+              :required.prop="false"
+              :value.prop="fields.destination"
+              :disabled.prop="blocked"
+              @input="fields.destination = ($event.currentTarget as HTMLInputElement).value"
+            />
             <DecimalInput
               :value="fields.volume"
               :label="fieldLabel('volume')"
               unit="L"
-              :disabled="pending || uncertain"
+              :disabled="blocked"
               @input="fields.volume = $event"
             />
             <p
@@ -1760,7 +1811,7 @@ function duration(start?: string, end = now()) {
               :value="fields.target"
               :label="fieldLabel('target')"
               unit="vols"
-              :disabled="pending || uncertain"
+              :disabled="blocked"
               @input="fields.target = $event"
             />
             <DecimalInput
@@ -1769,7 +1820,7 @@ function duration(start?: string, end = now()) {
               :label="fieldLabel('temperature')"
               unit="°C"
               signed
-              :disabled="pending || uncertain"
+              :disabled="blocked"
               @input="fields.temperature = $event"
             />
           </template>
@@ -1795,6 +1846,7 @@ function duration(start?: string, end = now()) {
               :value="primingDraft.residual"
               :label="t('priming_residual')"
               unit="vols"
+              :disabled="blocked"
               @input="primingDraft.residual = $event"
             />
             <template v-if="equilibriumResidual">
@@ -1809,6 +1861,7 @@ function duration(start?: string, end = now()) {
                 "
                 unit="°C"
                 signed
+                :disabled="blocked"
                 @input="primingDraft.temperature = $event"
               />
               <p v-if="primingDraft.source === 'atmospheric'">{{ t("priming_cold_crash") }}</p>
@@ -1818,6 +1871,7 @@ function duration(start?: string, end = now()) {
               :value="primingDraft.pressure"
               :label="t('priming_measured_pressure')"
               unit="bar"
+              :disabled="blocked"
               @input="primingDraft.pressure = $event"
             />
             <p>
@@ -1851,18 +1905,23 @@ function duration(start?: string, end = now()) {
               :value="primingDraft.actualMass"
               :label="t('priming_added')"
               unit="g"
+              :disabled="blocked"
               @input="primingDraft.actualMass = $event"
             />
           </template>
-          <label v-if="method === 'priming' && (form === 'historical' || form === 'finish')">
-            {{ t("note") }}<textarea v-model="fields.note" />
-          </label>
+          <ha-textarea
+            v-if="method === 'priming' && (form === 'historical' || form === 'finish')"
+            :label.prop="t('note')"
+            :value.prop="fields.note"
+            :disabled.prop="blocked"
+            @input="fields.note = ($event.currentTarget as HTMLTextAreaElement).value"
+          />
           <template v-if="form === 'edit'">
             <p v-if="invalidAssignmentDate" role="alert">{{ t("invalid_assignment_time") }}</p>
             <fieldset
               v-for="(assignment, index) in [...editedSpunding, ...editedTemperature]"
               :key="index"
-              :disabled="pending || uncertain"
+              :disabled="blocked"
             >
               <legend>
                 {{
@@ -1893,28 +1952,18 @@ function duration(start?: string, end = now()) {
           <template
             v-if="method !== 'priming' && ['new', 'historical', 'equipment'].includes(form)"
           >
-            <label
-              >{{ t("spunding") }}
-              <select v-model="fields.valve">
-                <option value="">{{ t("none") }}</option>
-                <option
-                  v-for="device in snapshot?.devices"
-                  :key="device.id"
-                  :value="device.id"
-                  :disabled="
-                    form !== 'historical' &&
-                    Boolean(device.occupied_by) &&
-                    device.id !== currentValve?.source_id
-                  "
-                >
-                  {{ device.name }}{{ device.occupied_by ? ` · ${device.occupied_by}` : "" }}
-                </option>
-              </select>
-            </label>
+            <ha-select
+              v-bind="{ 'data-field': 'valve' }"
+              :label.prop="t('spunding')"
+              :options.prop="valveOptions"
+              :value.prop="fields.valve || noSelection"
+              :disabled.prop="blocked"
+              @selected="chooseValve($event.detail.value)"
+            />
             <ha-selector
-              v-if="hass && selectorState === 'ready'"
+              v-if="hass"
               name="beer-temperature-sensor"
-              :disabled.prop="pending || uncertain"
+              :disabled.prop="blocked"
               :required.prop="false"
               :hass.prop="hass"
               :selector.prop="thermostat"
@@ -1935,7 +1984,7 @@ function duration(start?: string, end = now()) {
               :value="fields.finalPressure"
               :label="fieldLabel('final_pressure')"
               unit="bar"
-              :disabled="pending || uncertain"
+              :disabled="blocked"
               @input="fields.finalPressure = $event"
             />
             <DecimalInput
@@ -1943,10 +1992,15 @@ function duration(start?: string, end = now()) {
               :label="fieldLabel('final_temperature')"
               unit="°C"
               signed
-              :disabled="pending || uncertain"
+              :disabled="blocked"
               @input="fields.finalTemperature = $event"
             />
-            <label>{{ t("note") }}<textarea v-model="fields.note" /></label>
+            <ha-textarea
+              :label.prop="t('note')"
+              :value.prop="fields.note"
+              :disabled.prop="blocked"
+              @input="fields.note = ($event.currentTarget as HTMLTextAreaElement).value"
+            />
           </template>
         </div>
       </template>
@@ -1954,32 +2008,40 @@ function duration(start?: string, end = now()) {
 
     <template v-if="session?.started_at && session.method !== 'priming' && !form">
       <div v-if="live && !fact" class="actions">
-        <button v-for="kind in factKinds" :key="kind" type="button" @click="enterFact(kind)">
+        <ha-button
+          v-for="kind in factKinds"
+          :key="kind"
+          @click="enterFact(kind)"
+          :disabled.prop="blocked"
+        >
           {{ t(kind) }}
-        </button>
+        </ha-button>
       </div>
       <form v-if="fact" class="fields" :aria-label="identity(session)" @submit.prevent="submitFact">
         <h5>{{ t(fact.kind) }}</h5>
-        <label
+        <ha-checkbox
           v-if="
             live &&
             currentValve &&
             !session.facts?.some((item) => item.id === fact?.id) &&
             (fact.kind === 'pressure_reading' || fact.kind === 'spunding_setting')
           "
+          :checked.prop="fact.useNative"
+          :disabled.prop="blocked"
+          :aria-label="t('live_pressure')"
+          @change="toggleNative"
+          >{{ t("live_pressure") }}</ha-checkbox
         >
-          <span
-            ><input :checked="fact.useNative" type="checkbox" @change="toggleNative" />
-            {{ t("live_pressure") }}</span
-          >
-        </label>
-        <label
+        <ha-checkbox
           v-if="live && !fact.useNative && !session.facts?.some((item) => item.id === fact?.id)"
+          :checked.prop="fact.current"
+          :disabled.prop="blocked"
+          :aria-label="t('current_measurement')"
+          @change="
+            fact.current = ($event.currentTarget as HTMLElement & { checked: boolean }).checked
+          "
+          >{{ t("current_measurement") }}</ha-checkbox
         >
-          <span
-            ><input v-model="fact.current" type="checkbox" /> {{ t("current_measurement") }}</span
-          >
-        </label>
         <label v-if="!fact.current && !fact.useNative"
           >{{ t("fact_at") }}<input v-model="fact.at" type="datetime-local" step="1" required
         /></label>
@@ -1989,14 +2051,14 @@ function duration(start?: string, end = now()) {
           :label="fieldLabel('pressure')"
           unit="bar"
           required
-          :disabled="pending || uncertain"
+          :disabled="blocked"
           @input="fact.pressure = $event"
         />
         <DecimalInput
           v-if="fact.kind === 'gravity_reading'"
           :value="fact.gravity"
           :label="t('gravity_manual')"
-          :disabled="pending || uncertain"
+          :disabled="blocked"
           required
           @input="fact.gravity = $event"
         />
@@ -2005,14 +2067,14 @@ function duration(start?: string, end = now()) {
             :value="fact.before"
             :label="fieldLabel('pressure_before')"
             unit="bar"
-            :disabled="pending || uncertain"
+            :disabled="blocked"
             @input="fact.before = $event"
           />
           <DecimalInput
             :value="fact.after"
             :label="fieldLabel('pressure_after')"
             unit="bar"
-            :disabled="pending || uncertain"
+            :disabled="blocked"
             @input="fact.after = $event"
           />
         </template>
@@ -2022,7 +2084,7 @@ function duration(start?: string, end = now()) {
           :label="fieldLabel('temperature')"
           unit="°C"
           signed
-          :disabled="pending || uncertain"
+          :disabled="blocked"
           :required="fact.kind === 'temperature_reading'"
           @input="editFactTemperature"
         />
@@ -2031,23 +2093,20 @@ function duration(start?: string, end = now()) {
           <template v-if="suggestedTemperature.cached">
             · {{ t("linked_gravity_freshness_unknown") }}
           </template>
-          <button type="button" @click="editFactTemperature('')">
+          <ha-button @click="editFactTemperature('')" :disabled.prop="blocked">
             {{ t("manual_temperature") }}
-          </button>
+          </ha-button>
         </p>
         <p v-else-if="fact.current && fact.suggestTemperature && currentSensor">
           {{ t("sensor_temperature_unavailable") }}
         </p>
         <div class="actions">
-          <ha-button
-            v-if="actionButton === 'ha-button'"
-            variant="brand"
-            :disabled.prop="pending || uncertain"
-            @click="submitHaForm($event)"
-            >{{ t("save") }}</ha-button
-          >
-          <button v-else type="submit" :disabled="pending || uncertain">{{ t("save") }}</button>
-          <button type="button" @click="closeForm()">{{ t("cancel") }}</button>
+          <ha-button variant="brand" :disabled.prop="blocked" @click="submitHaForm($event)">{{
+            t("save")
+          }}</ha-button>
+          <ha-button appearance="plain" @click="closeForm()" :disabled.prop="blocked">{{
+            t("cancel")
+          }}</ha-button>
         </div>
       </form>
       <CarbonationTraces
@@ -2059,11 +2118,11 @@ function duration(start?: string, end = now()) {
         :recorder="fermentationRecorder"
         :regulator="snapshot?.regulator_intervals?.[session.id] ?? []"
       />
-      <details v-if="latest.length">
-        <summary>{{ t("history") }}</summary>
+      <ha-expansion-panel v-if="latest.length" :header="t('history')">
         <ul>
           <li v-for="item in latest" :key="item.id">
-            {{ formatTime(item.at) }} · {{ t(item.kind === "co2_added" ? "co2_fact" : item.kind) }}
+            {{ formatTime(item.at) }} ·
+            {{ t(item.kind === "co2_added" ? "co2_fact" : item.kind) }}
             <template v-for="assignment in factAssignments(item)" :key="assignment.id">
               ·
               {{
@@ -2092,22 +2151,25 @@ function duration(start?: string, end = now()) {
               · {{ t("pressure_after") }} {{ formatNumber(item.pressure_after_bar) }}</template
             >
             <div class="actions">
-              <button type="button" @click="enterFact(item.kind, item)">{{ t("edit") }}</button>
-              <button
-                type="button"
-                :disabled="pending || uncertain"
+              <ha-button @click="enterFact(item.kind, item)" :disabled.prop="blocked">{{
+                t("edit")
+              }}</ha-button>
+              <ha-button
+                variant="danger"
+                appearance="plain"
+                :disabled.prop="blocked"
                 @click="confirmSessionDeletion($event, item)"
               >
                 {{ t("delete_fact") }}
-              </button>
+              </ha-button>
             </div>
           </li>
         </ul>
-      </details>
-      <details
+      </ha-expansion-panel>
+      <ha-expansion-panel
         v-if="session.spunding_assignments?.length || session.temperature_assignments?.length"
+        :header="t('equipment_history')"
       >
-        <summary>{{ t("equipment_history") }}</summary>
         <ul>
           <li
             v-for="item in [
@@ -2124,7 +2186,7 @@ function duration(start?: string, end = now()) {
             <template v-if="item.ended_at">– {{ formatTime(item.ended_at) }}</template>
           </li>
         </ul>
-      </details>
+      </ha-expansion-panel>
     </template>
   </fieldset>
 </template>
@@ -2153,38 +2215,30 @@ function duration(start?: string, end = now()) {
   gap: var(--ha-space-1, 4px);
   min-width: 0;
 }
-.fields .forced-volume-choice {
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: start;
-}
-.fields .forced-volume-choice input {
-  width: auto;
-}
-.fields ha-selector {
-  min-width: 0;
-}
-.fields input,
-.fields select,
-.fields textarea {
+.fields :is(ha-selector, ha-select, ha-input, ha-textarea, input) {
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
+}
+.fields fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.fields input[type="datetime-local"] {
+  font: inherit;
+  color: var(--primary-text-color);
+  background: var(--card-background-color);
 }
 .actions {
   display: flex;
   gap: var(--ha-space-2, 8px);
   flex-wrap: wrap;
 }
-button,
-input,
-select,
-textarea {
-  font: inherit;
-  color: var(--primary-text-color);
-  background: var(--card-background-color);
-}
-button {
-  min-height: 2.75rem;
+ha-list-item-button::part(headline),
+ha-list-item-button::part(supporting-text) {
   white-space: normal;
+  overflow-wrap: anywhere;
 }
 </style>

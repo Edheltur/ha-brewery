@@ -71,6 +71,12 @@ declare module "vue" {
       disabled: boolean;
       onInput?: (event: Event) => void;
     }>;
+    "ha-textarea": Element<{
+      label?: string;
+      value: string;
+      disabled: boolean;
+      onInput?: (event: Event) => void;
+    }>;
     "ha-button": Element<{
       loading?: boolean;
       accessibleLabel?: string;
@@ -82,10 +88,10 @@ declare module "vue" {
     }>;
     "ha-select": Element<{
       label?: string;
-      options: { value: number; label: string }[];
-      value: number;
+      options: { value: string | number; label: string; secondary?: string; disabled?: boolean }[];
+      value: number | string;
       disabled: boolean;
-      onSelected?: (event: CustomEvent<{ value?: number }>) => void;
+      onSelected?: (event: CustomEvent<{ value?: number | string }>) => void;
     }>;
     "ha-dropdown": Element<{
       placement?: "top-end";
@@ -110,7 +116,7 @@ declare module "vue" {
     "ha-spinner": Element<unknown>;
     "ha-list-base": Element<unknown>;
     "ha-list-item-base": Element<unknown>;
-    "ha-list-item-button": Element<{ onClick?: (event: MouseEvent) => void }>;
+    "ha-list-item-button": Element<{ disabled?: boolean; onClick?: (event: MouseEvent) => void }>;
 
     "ha-radio-group": Element<{
       label?: string;

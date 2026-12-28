@@ -97,8 +97,21 @@ module.exports = {
     const label = (name) => page.evaluate((name) => fixture.message("carbonation." + name), name);
     const click = async (key) =>
       editor.getByRole("button", { name: await label(key), exact: true }).click();
-    const field = async (key) => editor.getByLabel(await label(key), { exact: true });
+    const field = async (key) =>
+      editor.getByLabel((await label(key)).replace(/, (?:bar|бар|°C|vols|L|л|g|г)$/, ""), {
+        exact: true,
+      });
+    const picker = (name) => editor.locator(`ha-select[data-field="${name}"]`);
+    async function choose(control, value) {
+      await control.locator("ha-picker-field").getByRole("button").click();
+      const option = await control.evaluate(
+        (node, value) => node.options.find((item) => item.value === value).label,
+        value,
+      );
+      await control.locator("ha-dropdown-item").filter({ hasText: option }).click();
+    }
 
+    await page.evaluate(() => registerPrimingControls());
     await click("new");
     await click("cancel");
     await editor.getByRole("button", { name: /#forced-a/ }).click();
@@ -107,13 +120,13 @@ module.exports = {
       ["initial_temperature_c", "12"],
       ["target_temperature_c", "4"],
       ["initial_pressure_bar", "1"],
-      ["headspace_initial_l", "5"],
+      ["headspace_initial_l", "5,0"],
       ["headspace_target_l", "5"],
       ["initial_co2_fraction", "1"],
     ]) {
       await (await field("forced_" + key)).fill(value);
     }
-    await (await field("priming_source")).selectOption("equilibrium");
+    await choose(picker("forced-source"), "equilibrium");
     await click("forced_preview");
     const gasNeeded = language === "ru" ? /11 г/ : /11 g/;
     const actualMass = language === "ru" ? /Фактическая.*0 г/ : /Actual total.*0 g/;
@@ -124,19 +137,19 @@ module.exports = {
     await click("forced_save_actual");
     await editor.getByText(actualMass).waitFor();
     await click("forced_balance");
-    const cylinder = await field("forced_cylinder");
+    const cylinder = picker("cylinder");
     const low = editor.getByText(await label("forced_cylinder_low"), { exact: true });
     const freshness = await label("linked_gravity_freshness_unknown");
     const cylinderName = await label("forced_cylinder");
     const balance = editor.locator("p").filter({ hasText: freshness });
     const short = "sensor.cylinder_a_gas_remaining";
-    await cylinder.selectOption(short);
+    await choose(cylinder, short);
     await low.waitFor();
     for (const [source, remaining] of [
       ["sensor.cylinder_b_gas_remaining", 12],
       ["sensor.cylinder_c_gas_remaining", 11],
     ]) {
-      await cylinder.selectOption(source);
+      await choose(cylinder, source);
       await low.waitFor({ state: "hidden" });
       await balance.waitFor();
       assert.equal(
@@ -145,10 +158,10 @@ module.exports = {
       );
       assert.equal(await editor.getByRole("status").count(), 0);
     }
-    await cylinder.selectOption("");
+    await choose(cylinder, "__none__");
     await low.waitFor({ state: "hidden" });
     await balance.waitFor({ state: "hidden" });
-    await cylinder.selectOption(short);
+    await choose(cylinder, short);
     await low.waitFor();
 
     const targetHeadspace = await field("forced_headspace_target_l");
@@ -160,8 +173,8 @@ module.exports = {
     await balance.waitFor();
     await click("forced_accept");
     await click("forced_balance");
-    assert.equal(await cylinder.inputValue(), "");
-    await cylinder.selectOption(short);
+    assert.equal(await cylinder.evaluate((node) => node.value), "__none__");
+    await choose(cylinder, short);
     await incomplete.waitFor();
     await low.waitFor({ state: "hidden" });
     await targetHeadspace.fill("5");
@@ -169,8 +182,8 @@ module.exports = {
     await low.waitFor();
     await click("forced_accept");
     await click("forced_balance");
-    assert.equal(await cylinder.inputValue(), "");
-    await cylinder.selectOption(short);
+    assert.equal(await cylinder.evaluate((node) => node.value), "__none__");
+    await choose(cylinder, short);
     const { writes, unexpected } = await page.evaluate(() => window.forcedFixtureCommands);
     assert.deepEqual(unexpected, []);
     assert.deepEqual(
@@ -189,9 +202,7 @@ module.exports = {
       const bounds = await editor.evaluate((node) => ({
         width: node.clientWidth,
         scroll: node.scrollWidth,
-        font: parseFloat(
-          getComputedStyle(node.querySelector(".forced-volume-choice input")).fontSize,
-        ),
+        font: parseFloat(getComputedStyle(node.querySelector("ha-checkbox")).fontSize),
       }));
       assert.ok(bounds.width > 0 && bounds.scroll <= bounds.width + 1, JSON.stringify(bounds));
       assert.ok(bounds.font >= 14);

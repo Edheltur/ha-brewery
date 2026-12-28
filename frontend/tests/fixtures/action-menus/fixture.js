@@ -59,18 +59,19 @@ let extractProcess;
 let extractRevision = 5;
 const primingVisual = params.has("primingVisual");
 if (primingVisual) {
+  const { load } = await import("./runtime.js");
+  const context = load(97403);
+  const values = new Map([
+    [context.D5, { localize: (key) => key, language, loadBackendTranslation: async () => {} }],
+    [context.iN, {}],
+    [context.WF, { userData: {} }],
+  ]);
+  document.addEventListener("context-request", (event) => {
+    if (values.has(event.context)) event.callback(values.get(event.context));
+  });
+  for (const id of [41420, 7108]) load(id);
   window.registerPrimingControls = async () => {
-    const { load } = await import("./runtime.js");
-    const context = load(97403);
-    const values = new Map([
-      [context.D5, { localize: (key) => key, language, loadBackendTranslation: async () => {} }],
-      [context.iN, {}],
-      [context.WF, { userData: {} }],
-    ]);
-    document.addEventListener("context-request", (event) => {
-      if (values.has(event.context)) event.callback(values.get(event.context));
-    });
-    for (const id of [41420, 14616, 7108, 15785, 66640, 59810, 29470]) load(id);
+    for (const id of [15785, 66640, 59810, 29470]) load(id);
   };
 }
 const recipe = {
