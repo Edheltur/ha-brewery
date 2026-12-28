@@ -805,8 +805,11 @@ it("uses the current assignment interval for temperature and clears obsolete pre
   expect(Date.parse(assignedAt)).toBeGreaterThan(Date.parse(started));
   publish("20", assignedAt, "sensor.other_beer");
   await vi.waitFor(() => expect(ui.root.textContent).toContain("1.87 bar"));
-  expect(ui.root.textContent).toContain("sensor.other_beer");
-  expect(ui.root.textContent).toContain(formatDateTime(assignedAt, ui.client.value));
+  const currentTemperature = [...ui.root.querySelectorAll("p")].find((line) =>
+    line.textContent?.trim().startsWith("Beer temperature, °C"),
+  );
+  expect(currentTemperature?.textContent).toContain("sensor.other_beer");
+  expect(currentTemperature?.textContent).toContain(formatDateTime(assignedAt, ui.client.value));
   expect(
     ui.callWS.mock.calls
       .filter(([request]) => request.type === "brewery/carbonation/calculate")
