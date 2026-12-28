@@ -64,6 +64,8 @@ watch(
     () => sgSource.value?.batch.start,
     () => sgSource.value?.batch.end,
     () => sgSource.value?.batch.device,
+    () => hass.value?.states?.[sgSource.value?.batch.roles.start ?? ""]?.state,
+    () => hass.value?.states?.[sgSource.value?.batch.roles.end ?? ""]?.state,
     () => Boolean(sgSource.value && hass.value?.states?.[sgSource.value.entity]),
   ],
   (_, _previous, cleanup) => {
@@ -105,7 +107,7 @@ watch(
     };
     const schedule = () => {
       dirty = true;
-      if (!busy && timer === undefined) timer = setTimeout(refresh, 5_000);
+      if (!busy && timer === undefined) timer = setTimeout(refresh, 30_000);
     };
     const stop = watch(
       () => hass.value?.states?.[id]?.last_updated,

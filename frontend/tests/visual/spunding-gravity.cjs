@@ -80,6 +80,9 @@ module.exports = {
     });
     await card.locator(".batches ha-list-item-button").first().click();
     const editor = card.locator("fieldset.carbonation");
+    const label = (key) => page.evaluate((name) => fixture.message(`carbonation.${name}`), key);
+    await editor.getByRole("button", { name: await label("new"), exact: true }).click();
+    await editor.getByRole("button", { name: await label("cancel"), exact: true }).click();
     await editor
       .getByRole("button", { name: /Spunding|Шпунтование/ })
       .first()

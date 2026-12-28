@@ -94,8 +94,27 @@ export function useFermentations(
         },
         { flush: invalidateOnRegistryChange ? "sync" : "pre" },
       );
+      const stopTiming = invalidateOnRegistryChange
+        ? watch(
+            () => {
+              const batch = batches.value.find((row) => row.id === enabled);
+              if (!batch) return;
+              const states = hass.value?.states;
+              return JSON.stringify([
+                states?.[batch.roles.start ?? ""]?.state,
+                states?.[batch.roles.end ?? ""]?.state,
+              ]);
+            },
+            (next, previous) => {
+              if (next !== undefined && previous !== undefined && connection?.connected !== false)
+                void refresh();
+            },
+            { flush: "sync" },
+          )
+        : undefined;
       onCleanup(() => {
         stop();
+        stopTiming?.();
         reset();
         connection?.removeEventListener("ready", refresh);
         connection?.removeEventListener("disconnected", reset);

@@ -1723,6 +1723,9 @@ function duration(start?: string, end = now()) {
         />
         <p v-if="suggestedTemperature">
           {{ suggestedTemperature.entityId }} · {{ formatTime(suggestedTemperature.at) }}
+          <template v-if="suggestedTemperature.cached">
+            · {{ t("linked_gravity_freshness_unknown") }}
+          </template>
           <button type="button" @click="editFactTemperature('')">
             {{ t("manual_temperature") }}
           </button>
