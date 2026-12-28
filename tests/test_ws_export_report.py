@@ -792,6 +792,15 @@ class ExportReportWebSocketTest(WebSocketTestCase):
         )
         self.assertTrue(changed["success"], changed)
         self.assertNotIn("boil", await beer())
+        newer = {**self.original, "boil": {"boil_time": {"value": 1800, "unit": "sec"}}}
+        replaced = await self._command(
+            "reimport",
+            recipe_id=recipe_id,
+            document=self._document(newer),
+            position=0,
+            expected_revision=changed["result"]["revision"],
+        )
+        self.assertTrue(replaced["success"], replaced)
         batch_id = cancelled_id
         self.assertEqual(
             (await beer())["boil"]["boil_time"], {"value": 1200, "unit": "sec"}
