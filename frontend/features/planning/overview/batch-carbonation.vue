@@ -25,6 +25,9 @@ type Result = Commands["brewery/carbonation/get"]["result"];
 type Session = NonNullable<Commands["brewery/carbonation/save"]["request"]["session"]>;
 type Priming = NonNullable<Session["priming"]>;
 type PrimingResult = NonNullable<Priming["calculation"]>;
+type ForcedPreview = Commands["brewery/carbonation/forced_co2_preview"];
+type ForcedInputs = ForcedPreview["request"]["inputs"];
+type ForcedResult = ForcedPreview["result"];
 type Fact = NonNullable<Session["facts"]>[number];
 type FactKind = Fact["kind"];
 type Fields = {
@@ -46,7 +49,9 @@ const props = defineProps<{ batchId: string; visible: boolean; sessions?: Sessio
 const { hass, i18n } = useRecipeScreenUi();
 const t = (key: string) => i18n.value.translateDynamic(`carbonation.${key}`);
 const fieldLabel = (key: string) => t(key)?.replace(/, (?:bar|бар|°C|vols|L|л)$/i, "");
-const form = ref<"new" | "historical" | "edit" | "finish" | "equipment" | "priming_mass">();
+const form = ref<
+  "new" | "historical" | "edit" | "finish" | "equipment" | "priming_mass" | "forced_mass"
+>();
 const newForm = computed(() => form.value === "new" || form.value === "historical");
 const { stateOf } = useHaComponents(
   () =>
@@ -275,6 +280,150 @@ function numeric(value?: string) {
   return result;
 }
 const text = (value?: number) => (value === undefined ? "" : String(value));
+const forcedFields = [
+  "liquid_initial_l",
+  "liquid_target_l",
+  "initial_temperature_c",
+  "target_temperature_c",
+  "initial_pressure_bar",
+  "target_vols",
+  "headspace_initial_l",
+  "headspace_target_l",
+  "initial_co2_fraction",
+  "residual_vols",
+] as const;
+const forcedDraft = ref<Partial<Record<(typeof forcedFields)[number], string>>>({});
+const forcedResidual = ref<NonNullable<ForcedInputs["residual_source"]>>("unknown");
+const sameVolume = ref(true);
+const forcedActual = ref("");
+const forcedAccepted = shallowRef<{ inputs: ForcedInputs; calculation: ForcedResult }>();
+const forcedPreviewState = ref<"loading" | "failed">();
+const cylinder = ref("");
+let forcedSequence = 0;
+const gasInventory = computed(() => snapshot.value?.gas_inventory ?? []);
+const forcedComparison = computed(
+  () =>
+    (forcedAccepted.value
+      ? forcedAccepted.value.calculation
+      : session.value?.forced_co2?.calculation
+    )?.required_g,
+);
+const gasRemaining = computed(
+  () => gasInventory.value.find((row) => row.entity_id === cylinder.value)?.mass_g,
+);
+watch([forcedDraft, forcedResidual, sameVolume], invalidateForcedPreview, {
+  deep: true,
+  flush: "sync",
+});
+
+function invalidateForcedPreview() {
+  ++forcedSequence;
+  forcedAccepted.value = undefined;
+  forcedPreviewState.value = undefined;
+}
+
+function forcedInputs(): ForcedInputs {
+  const values = forcedDraft.value;
+  const liquidInitial = numeric(values.liquid_initial_l);
+  const liquidTarget = sameVolume.value ? liquidInitial : numeric(values.liquid_target_l);
+  const initialTemperature = numeric(values.initial_temperature_c);
+  const targetTemperature = numeric(values.target_temperature_c);
+  const initialPressure = numeric(values.initial_pressure_bar);
+  const targetVols = numeric(values.target_vols);
+  if (
+    liquidInitial === undefined ||
+    liquidTarget === undefined ||
+    targetTemperature === undefined ||
+    targetVols === undefined
+  )
+    throw new Error("Missing balance inputs");
+  return {
+    liquid_initial_l: liquidInitial,
+    liquid_target_l: liquidTarget,
+    initial_temperature_c: initialTemperature,
+    target_temperature_c: targetTemperature,
+    initial_pressure_bar: initialPressure,
+    target_vols: targetVols,
+    headspace_initial_l: numeric(values.headspace_initial_l),
+    headspace_target_l: numeric(values.headspace_target_l),
+    initial_co2_fraction: numeric(values.initial_co2_fraction),
+    residual_source: forcedResidual.value,
+    residual_vols: forcedResidual.value.startsWith("manual_")
+      ? numeric(values.residual_vols)
+      : undefined,
+  };
+}
+
+async function previewForced() {
+  if (!hass.value || pending.value || uncertain.value) return;
+  invalidateForcedPreview();
+  const sequence = forcedSequence;
+  const epoch = viewEpoch;
+  forcedPreviewState.value = "loading";
+  try {
+    const inputs = forcedInputs();
+    const calculation = await callBreweryWS(hass.value, {
+      type: "brewery/carbonation/forced_co2_preview",
+      inputs,
+    });
+    if (sequence !== forcedSequence || epoch !== viewEpoch) return;
+    forcedAccepted.value = { inputs, calculation };
+    forcedPreviewState.value = undefined;
+  } catch {
+    if (sequence === forcedSequence && epoch === viewEpoch) forcedPreviewState.value = "failed";
+  }
+}
+
+function enterForced() {
+  const row = session.value;
+  if (
+    !row?.started_at ||
+    row.method !== "forced" ||
+    !snapshot.value ||
+    pending.value ||
+    uncertain.value
+  )
+    return;
+  const inputs = row.forced_co2?.inputs;
+  forcedDraft.value = Object.fromEntries(
+    forcedFields.map((field) => [field, text(inputs?.[field])]),
+  );
+  if (!inputs) {
+    forcedDraft.value.liquid_initial_l = text(row.volume_l);
+    forcedDraft.value.target_vols = text(row.target_vols);
+  }
+  sameVolume.value = !inputs || inputs.liquid_initial_l === inputs.liquid_target_l;
+  forcedResidual.value = inputs?.residual_source ?? "unknown";
+  forcedActual.value = text(row.forced_actual_mass_g);
+  cylinder.value = "";
+  invalidateForcedPreview();
+  draftRevision.value = snapshot.value.revision;
+  form.value = "forced_mass";
+}
+
+function saveForced(estimate: boolean) {
+  const row = session.value;
+  if (!row || row.method !== "forced" || form.value !== "forced_mass") return;
+  if (estimate) {
+    const accepted = forcedAccepted.value;
+    if (accepted) void mutate(row.id, { ...row, forced_co2: accepted }, accepted.inputs);
+    return;
+  }
+  try {
+    const actual = numeric(forcedActual.value);
+    if (actual === undefined || actual < 0) throw new Error("Invalid actual mass");
+    void mutate(row.id, { ...row, forced_actual_mass_g: actual });
+  } catch {
+    error.value = "invalid";
+  }
+}
+
+function forcedGrams(value?: number) {
+  if (value === undefined) return t("unknown");
+  return i18n.value.translateDynamic("carbonation.priming_grams", {
+    mass: formatNumber(Math.abs(value) < 0.5 ? 0 : value, 0),
+  });
+}
 const primingControls = computed(() => {
   const options = (
     values: readonly string[],
@@ -665,6 +814,7 @@ function editAssignmentTime(assignment: Assignment, field: AssignmentDate, event
 }
 function closeForm(confirmed = false) {
   if (!confirmed && (pending.value || (uncertain.value && !reviewedConflict.value))) return;
+  invalidateForcedPreview();
   unconfirmed = undefined;
   uncertain.value = false;
   reviewedConflict.value = false;
@@ -723,7 +873,7 @@ function executeDeletion() {
       item ? { ...row, facts: row.facts?.filter((value) => value.id !== item.id) } : undefined,
     );
 }
-async function mutate(id: string, candidate?: Session) {
+async function mutate(id: string, candidate?: Session, inputs?: ForcedInputs) {
   if (!hass.value || !snapshot.value || pending.value || uncertain.value) return;
   pending.value = true;
   error.value = undefined;
@@ -738,6 +888,7 @@ async function mutate(id: string, candidate?: Session) {
       session_id: id,
       expected_revision: draftRevision.value ?? snapshot.value.revision,
       ...(candidate === undefined ? {} : { session: candidate }),
+      ...(inputs === undefined ? {} : { forced_co2_inputs: inputs }),
     });
     if (epoch !== viewEpoch) return;
     snapshot.value = result;
@@ -1234,6 +1385,34 @@ function duration(start?: string, end = now()) {
         {{ t("ended_at") }} ·
         <time :datetime="session.ended_at">{{ formatTime(session.ended_at) }}</time>
       </p>
+      <template v-if="session.method === 'forced' && session.started_at">
+        <p v-if="session.forced_co2">
+          {{ t("forced_required") }} · {{ forcedGrams(session.forced_co2.calculation.required_g) }}
+        </p>
+        <p v-if="session.forced_co2?.calculation.residual_vols !== undefined">
+          {{ t("forced_residual_vols") }} ·
+          {{ formatNumber(session.forced_co2.calculation.residual_vols, 3) }}
+        </p>
+        <p v-if="session.forced_co2?.calculation.limited_estimate">
+          {{ t("forced_limited") }}
+        </p>
+        <p v-if="session.forced_co2?.calculation.liquid_delta_g !== undefined">
+          {{ t("forced_liquid") }} ·
+          {{ forcedGrams(session.forced_co2.calculation.liquid_delta_g) }}
+        </p>
+        <p v-if="session.forced_co2?.calculation.gas_delta_g !== undefined">
+          {{ t("forced_gas") }} · {{ forcedGrams(session.forced_co2.calculation.gas_delta_g) }}
+        </p>
+        <p v-if="session.forced_co2?.calculation.excess_g">
+          {{ t("forced_excess") }} · {{ forcedGrams(session.forced_co2.calculation.excess_g) }}
+        </p>
+        <p v-if="session.forced_co2?.calculation.reason">
+          {{ t("forced_" + session.forced_co2.calculation.reason) }}
+        </p>
+        <p v-if="session.forced_actual_mass_g !== undefined">
+          {{ t("forced_actual") }} · {{ forcedGrams(session.forced_actual_mass_g) }}
+        </p>
+      </template>
       <template v-if="session.priming">
         <p>{{ t("priming_primer") }} · {{ t(session.priming.primer) }}</p>
         <p>{{ t("priming_dose") }} · {{ primingMass(session.priming.calculation) }}</p>
@@ -1308,6 +1487,13 @@ function duration(start?: string, end = now()) {
       </template>
       <p v-else-if="session.ended_at && session.started_at">{{ t("estimate_missing") }}</p>
       <div v-if="!form && !fact && !confirmDelete" class="actions">
+        <button
+          v-if="session.method === 'forced' && session.started_at"
+          type="button"
+          @click="enterForced"
+        >
+          {{ t("forced_balance") }}
+        </button>
         <button
           v-if="session.started_at && session.priming"
           type="button"
@@ -1385,6 +1571,119 @@ function duration(start?: string, end = now()) {
       {{ formatNumber(lastPressure.pressure_bar - measuredCalculation.recommended_pressure_bar) }}
       bar
     </p>
+    <div v-if="form === 'forced_mass'" class="fields">
+      <p>{{ t("forced_assumptions") }}</p>
+      <label class="forced-volume-choice">
+        <input v-model="sameVolume" type="checkbox" :disabled="pending || uncertain" />
+        {{ t("forced_same_volume") }}
+      </label>
+      <template v-for="field in forcedFields" :key="field">
+        <label
+          v-if="
+            (field !== 'liquid_target_l' || !sameVolume) &&
+            (field !== 'residual_vols' || forcedResidual.startsWith('manual_'))
+          "
+        >
+          {{ t("forced_" + field) }}
+          <input
+            v-model="forcedDraft[field]"
+            inputmode="decimal"
+            :disabled="pending || uncertain"
+          />
+        </label>
+      </template>
+      <label>
+        {{ t("priming_source") }}
+        <select
+          v-model="forcedResidual"
+          :aria-label="t('priming_source')"
+          :disabled="pending || uncertain"
+        >
+          <option value="unknown">{{ t("unknown") }}</option>
+          <option value="manual_measurement">{{ t("forced_manual_measurement") }}</option>
+          <option value="manual_estimate">{{ t("forced_manual_estimate") }}</option>
+          <option value="equilibrium">{{ t("forced_equilibrium") }}</option>
+        </select>
+      </label>
+      <div class="actions">
+        <button
+          type="button"
+          :disabled="pending || uncertain || forcedPreviewState === 'loading'"
+          @click="previewForced"
+        >
+          {{ t("forced_preview") }}
+        </button>
+        <button
+          v-if="forcedAccepted"
+          type="button"
+          :disabled="pending || uncertain"
+          @click="saveForced(true)"
+        >
+          {{ t("forced_accept") }}
+        </button>
+      </div>
+      <p v-if="forcedPreviewState === 'failed'" role="status">{{ t("invalid") }}</p>
+      <template v-if="forcedAccepted">
+        <p>{{ t("forced_required") }} · {{ forcedGrams(forcedAccepted.calculation.required_g) }}</p>
+        <p v-if="forcedAccepted.calculation.residual_vols !== undefined">
+          {{ t("forced_residual_vols") }} ·
+          {{ formatNumber(forcedAccepted.calculation.residual_vols, 3) }}
+        </p>
+        <p v-if="forcedAccepted.calculation.limited_estimate">{{ t("forced_limited") }}</p>
+        <p v-if="forcedAccepted.calculation.liquid_delta_g !== undefined">
+          {{ t("forced_liquid") }} · {{ forcedGrams(forcedAccepted.calculation.liquid_delta_g) }}
+        </p>
+        <p v-if="forcedAccepted.calculation.gas_delta_g !== undefined">
+          {{ t("forced_gas") }} · {{ forcedGrams(forcedAccepted.calculation.gas_delta_g) }}
+        </p>
+        <p v-if="forcedAccepted.calculation.excess_g">
+          {{ t("forced_excess") }} · {{ forcedGrams(forcedAccepted.calculation.excess_g) }}
+        </p>
+        <p v-if="forcedAccepted.calculation.reason">
+          {{ t("forced_" + forcedAccepted.calculation.reason) }}
+        </p>
+      </template>
+      <label v-if="gasInventory.length">
+        {{ t("forced_cylinder") }}
+        <select v-model="cylinder" :aria-label="t('forced_cylinder')">
+          <option value="">{{ t("unknown") }}</option>
+          <option v-for="source in gasInventory" :key="source.entity_id" :value="source.entity_id">
+            {{ source.entity_id }}
+          </option>
+        </select>
+      </label>
+      <p v-if="gasRemaining !== undefined">
+        {{ t("forced_cylinder") }} · {{ forcedGrams(gasRemaining) }} ·
+        {{ t("linked_gravity_freshness_unknown") }}
+      </p>
+      <p
+        v-if="
+          gasRemaining !== undefined &&
+          forcedComparison !== undefined &&
+          forcedComparison > gasRemaining
+        "
+        role="status"
+      >
+        {{ t("forced_cylinder_low") }}
+      </p>
+      <label>
+        {{ t("forced_actual") }}
+        <input v-model="forcedActual" inputmode="decimal" :disabled="pending || uncertain" />
+      </label>
+      <div class="actions">
+        <button
+          type="button"
+          :disabled="pending || uncertain || !forcedActual.trim()"
+          @click="saveForced(false)"
+        >
+          {{ t("forced_save_actual") }}
+        </button>
+        <button type="button" :disabled="pending || uncertain" @click="closeForm()">
+          {{ t("cancel") }}
+        </button>
+      </div>
+    </div>
+
     <BreweryForm
       v-if="fields && form && dateDefinition && hass"
       :definition="dateDefinition"
@@ -1853,6 +2152,13 @@ function duration(start?: string, end = now()) {
   grid-template-columns: minmax(0, 1fr);
   gap: var(--ha-space-1, 4px);
   min-width: 0;
+}
+.fields .forced-volume-choice {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+}
+.fields .forced-volume-choice input {
+  width: auto;
 }
 .fields ha-selector {
   min-width: 0;

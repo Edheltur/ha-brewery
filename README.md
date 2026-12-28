@@ -14,6 +14,7 @@ Plan and log all-grain brews in Home Assistant. Import a BeerJSON recipe, scale 
 - The development branch supports [extract brewing](docs/user/en/planning.md#extract) with mixing, heat treatment or boiling and a positive main water volume.
 - The development branch also supports [mead](docs/user/en/planning.md#mead), including juice-based cyser and pyment. Optical readings in new batches use WCF = 1 as an approximation for unfermented must. Matched BJCP Mead 2026 styles display in English or Russian.
 - The development branch also supports [spunding valve records](docs/user/en/integrations.md#spunding) and [forced carbonation sessions](docs/user/en/integrations.md#carbonation) and [priming sessions](docs/user/en/integrations.md#priming).
+- Forced sessions support a theoretical CO₂ mass balance and separate actual grams supplied. See [forced carbonation](docs/user/en/integrations.md#carbonation).
 - The development branch supports [spunding sessions](docs/user/en/integrations.md#spunding-sessions) with an equilibrium pressure estimate and a manual log. The linked fermentation can suggest a beer temperature sensor and show SG history alongside manual readings.
 
 The cards follow your Home Assistant profile language (English or Russian). [Check which features are in your version](docs/user/en/README.md#versions).

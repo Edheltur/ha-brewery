@@ -18,6 +18,7 @@ from zoneinfo import ZoneInfo
 
 import probatio
 from homeassistant.auth.const import GROUP_ID_READ_ONLY
+from homeassistant.auth.permissions.const import POLICY_READ
 from homeassistant.components import websocket_api
 from homeassistant.core import Context, HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, Unauthorized
@@ -83,6 +84,7 @@ from ..domain.calculations.carbonation import (
     equilibrium_carbonation_vols,
     equilibrium_gauge_pressure,
 )
+from ..domain.calculations.forced_co2 import forced_co2_preview
 from ..domain.calculations.priming import calculate_priming
 from ..domain.calculations.recipe_composition import recipe_composition
 from ..domain.calculations.recipe_scaling import UnscalableIngredientError
@@ -1786,6 +1788,18 @@ async def _async_carbonation_calculate(
 
 
 @websocket_api.async_response
+async def _async_forced_co2_preview(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    try:
+        result = await hass.async_add_executor_job(forced_co2_preview, msg["inputs"])
+    except (TypeError, ValueError, OverflowError) as error:
+        connection.send_error(msg["id"], "invalid_carbonation", str(error))
+        return
+    connection.send_result(msg["id"], result)
+
+
+@websocket_api.async_response
 async def _async_priming_preview(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
 ) -> None:
@@ -1934,6 +1948,31 @@ def _carbonation_estimates(batch: Batch) -> dict[str, float]:
     return estimates
 
 
+def _gas_inventory(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection
+) -> list[dict[str, str | float]]:
+    inventory: list[dict[str, str | float]] = []
+    for state in hass.states.async_all("sensor"):
+        unit = state.attributes.get("unit_of_measurement")
+        if unit not in ("g", "kg"):
+            continue
+        entry = er.async_get(hass).async_get(state.entity_id)
+        if (
+            entry is None
+            or entry.platform != "gas_management"
+            or entry.translation_key != "gas_remaining"
+            or not connection.user.permissions.check_entity(
+                state.entity_id, POLICY_READ
+            )
+        ):
+            continue
+        with suppress(ValueError):
+            mass_g = float(state.state) * (1000 if unit == "kg" else 1)
+            if 0 <= mass_g < float("inf"):
+                inventory.append({"entity_id": state.entity_id, "mass_g": mass_g})
+    return inventory
+
+
 @websocket_api.async_response
 async def _async_carbonation(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
@@ -1958,7 +1997,7 @@ async def _async_carbonation(
         if state.attributes.get("device_class") == "temperature"
     }
 
-    def operation(store: DocumentStore) -> object:
+    def operation(store: DocumentStore) -> dict[str, Any] | None:
         history = CarbonationSessions(store, _loader())
         if saving:
             document = history.save(
@@ -1968,6 +2007,7 @@ async def _async_carbonation(
                 expected_revision=msg["expected_revision"],
                 available_valves=set(devices),
                 available_sensors=sensors,
+                forced_co2_inputs=msg.get("forced_co2_inputs"),
             )
         else:
             stored = store.read("batch", batch_id)
@@ -2008,6 +2048,11 @@ async def _async_carbonation(
     if result is None:
         connection.send_error(msg_id, "batch_not_found", "Batch not found")
     else:
+        if any(
+            row.get("method") == "forced" and row.get("started_at")
+            for row in result["batch"].get("carbonations", ())
+        ):
+            result["gas_inventory"] = _gas_inventory(hass, connection)
         connection.send_result(msg_id, result)
 
 
@@ -2124,6 +2169,15 @@ def _command_schemas() -> dict[str, VolDictType]:
         ("type", "integer"): int,
         ("type", "boolean"): bool,
         ("type", "number"): probatio.Any(int, float),
+        (
+            "$ref",
+            "batch.json#/properties/carbonations/items/properties/forced_co2/properties/inputs",
+        ): schema_validator(
+            batch["properties"]["carbonations"]["items"]["properties"]["forced_co2"][
+                "properties"
+            ]["inputs"],
+            "Expected forced CO₂ balance inputs",
+        ),
         (
             "$ref",
             "batch.json#/properties/carbonations/items/properties/priming",
@@ -2243,6 +2297,7 @@ async def async_register_commands(hass: HomeAssistant) -> None:
         "brewery/carbonation/save": _async_carbonation,
         "brewery/carbonation/calculate": _async_carbonation_calculate,
         "brewery/carbonation/priming_preview": _async_priming_preview,
+        "brewery/carbonation/forced_co2_preview": _async_forced_co2_preview,
         "brewery/carbonation/pressure": _async_carbonation_pressure,
         "brewery/brews/get": _async_brew,
         "brewery/brews/report": _async_brew,

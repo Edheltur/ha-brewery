@@ -299,6 +299,113 @@
             }
           },
           "fermentation_anchor_id": {"type": "string", "minLength": 1},
+          "forced_co2": {
+            "title": "ForcedCO2Snapshot",
+            "type": "object",
+            "properties": {
+              "inputs": {
+                "title": "ForcedCO2RequestInputs",
+                "type": "object",
+                "properties": {
+                  "liquid_initial_l": {
+                    "type": "number"
+                  },
+                  "liquid_target_l": {
+                    "type": "number"
+                  },
+                  "initial_temperature_c": {
+                    "type": "number"
+                  },
+                  "target_temperature_c": {
+                    "type": "number"
+                  },
+                  "initial_pressure_bar": {
+                    "type": "number"
+                  },
+                  "target_vols": {
+                    "type": "number"
+                  },
+                  "initial_co2_fraction": {
+                    "type": "number"
+                  },
+                  "headspace_initial_l": {
+                    "type": "number"
+                  },
+                  "headspace_target_l": {
+                    "type": "number"
+                  },
+                  "residual_vols": {
+                    "type": "number"
+                  },
+                  "residual_source": {
+                    "enum": [
+                      "unknown",
+                      "manual_measurement",
+                      "manual_estimate",
+                      "equilibrium"
+                    ]
+                  }
+                },
+                "required": [
+                  "liquid_initial_l",
+                  "liquid_target_l",
+                  "target_temperature_c",
+                  "target_vols"
+                ],
+                "additionalProperties": false
+              },
+              "calculation": {
+                "title": "ForcedCO2Result",
+                "type": "object",
+                "properties": {
+                  "residual_vols": {
+                    "type": "number"
+                  },
+                  "liquid_delta_g": {
+                    "type": "number"
+                  },
+                  "gas_delta_g": {
+                    "type": "number"
+                  },
+                  "required_g": {
+                    "type": "number"
+                  },
+                  "excess_g": {
+                    "type": "number"
+                  },
+                  "model": {
+                    "enum": [
+                      "forced-co2-v1"
+                    ]
+                  },
+                  "limited_estimate": {
+                    "type": "boolean"
+                  },
+                  "reason": {
+                    "enum": [
+                      "unknown_headspace",
+                      "unknown_residual",
+                      "outside_model"
+                    ]
+                  }
+                },
+                "required": [
+                  "model",
+                  "limited_estimate"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "inputs",
+              "calculation"
+            ],
+            "additionalProperties": false
+          },
+          "forced_actual_mass_g": {
+            "type": "number",
+            "minimum": 0
+          },
           "priming": {
             "title": "Priming",
             "type": "object",
