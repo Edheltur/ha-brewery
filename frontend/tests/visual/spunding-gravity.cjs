@@ -187,7 +187,11 @@ module.exports = {
             return {
               width: node.clientWidth,
               scroll: node.scrollWidth,
-              font: getComputedStyle(node).fontSize,
+              font: getComputedStyle(
+                node.querySelector(
+                  ".apexcharts-tooltip.apexcharts-active .apexcharts-tooltip-text-y-value",
+                ),
+              ).fontSize,
               overflow: [...node.querySelectorAll("*")]
                 .filter((child) => child.getBoundingClientRect().right > edge + 1)
                 .slice(0, 12)

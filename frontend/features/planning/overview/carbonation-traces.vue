@@ -378,6 +378,7 @@ function renderTrace(
             tooltip: {
               shared: false,
               fixed: { enabled: true, position: "topLeft" },
+              style: { fontSize: "inherit" },
               y: { formatter: formatY },
               x: { formatter: (timestamp) => clock.format(Number(timestamp)) },
             },
@@ -445,6 +446,7 @@ renderTrace(gravityHost, () => gravitySeries.value, "sg");
 <style scoped>
 :deep(.apexcharts-tooltip) {
   max-width: calc(100% - 24px);
+  font-size: inherit;
   white-space: normal;
   overflow-wrap: anywhere;
 }
