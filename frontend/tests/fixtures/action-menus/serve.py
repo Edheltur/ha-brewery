@@ -138,7 +138,9 @@ def main():
         (root / "modules.js").write_text(
             'import {load} from "./runtime.js";\n'
             f"const chunks = {json.dumps(chunks)};\n"
-            'for (const chunk of await Promise.all(chunks.map(name => import("./ha/" + name)))) {\n'
+            'const cold = new URLSearchParams(location.search).has("coldCarbonation");\n'
+            'for (const chunk of await Promise.all(chunks.map(name => import("./ha/" + name +\n'
+            '  (cold && name.startsWith("85840.") ? "?factories" : ""))))) {\n'
             "  for (const [id, factory] of Object.entries(chunk.__webpack_modules__ ?? {})) load.m[id] ??= factory;\n"
             "}\n"
             f"for (const id of {json.dumps(_COMPONENTS)}) load(id);\n"

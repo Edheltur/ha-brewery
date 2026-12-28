@@ -213,6 +213,8 @@ module.exports = {
   "extract-planning": require("./extract-planning.cjs"),
   "mead-planning": require("./mead-planning.cjs"),
   "priming-editor": require("./priming-editor.cjs"),
+  "carbonation-registration": require("./carbonation-registration.cjs"),
+  "carbonation-actions": require("./carbonation-actions.cjs"),
   "forced-co2": require("./forced-co2.cjs"),
   "spunding-editor": require("./spunding-editor.cjs"),
   "spunding-gravity": require("./spunding-gravity.cjs"),

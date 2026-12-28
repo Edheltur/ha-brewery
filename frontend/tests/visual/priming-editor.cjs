@@ -18,28 +18,21 @@ module.exports = {
     );
     await editor.getByRole("button", { name: messages.new, exact: true }).click();
     await editor.locator("form").waitFor();
-    assert.equal(
-      await page.evaluate(() => Boolean(customElements.get("ha-selector-select"))),
-      false,
-    );
     await page.evaluate(() => registerPrimingControls());
 
     async function choose(name, value) {
       const selector = editor
         .locator(".fields > ha-selector")
         .nth(["method", "primer", "fermentation", "source"].indexOf(name));
-      await selector.locator("ha-selector-select").waitFor();
-      await selector.evaluate(
-        (node, selected) =>
-          node.dispatchEvent(
-            new CustomEvent("value-changed", {
-              detail: { value: selected },
-              bubbles: true,
-              composed: true,
-            }),
-          ),
+      const control = selector.locator("ha-select");
+      await control.locator("ha-picker-field").getByRole("button").click();
+      const label = await control.evaluate(
+        (node, value) => node.options.find((item) => item.value === value).label,
         value,
       );
+      const item = control.locator("ha-dropdown-item").getByText(label, { exact: true });
+      await item.click();
+      await item.waitFor({ state: "hidden" });
     }
     await choose("method", "priming");
     await choose("primer", "dextrose_monohydrate");

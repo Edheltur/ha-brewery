@@ -13,17 +13,13 @@ module.exports = {
     await editor.locator("form").waitFor();
     await page.evaluate(() => registerPrimingControls());
 
-    const method = editor.locator(".fields > ha-selector").first();
-    await method.locator("ha-selector-select").waitFor();
-    await method.evaluate((node) =>
-      node.dispatchEvent(
-        new CustomEvent("value-changed", {
-          detail: { value: "spunding" },
-          bubbles: true,
-          composed: true,
-        }),
-      ),
-    );
+    const method = editor.locator(".fields > ha-selector").first().locator("ha-select");
+    await method.locator("ha-picker-field").getByRole("button").click();
+    const option = method
+      .locator("ha-dropdown-item")
+      .getByText(language === "ru" ? "Шпунтование" : "Spunding", { exact: true });
+    await option.click();
+    await option.waitFor({ state: "hidden" });
     await editor.getByLabel(language === "ru" ? "Цель" : "Target", { exact: true }).fill("2.4");
     const temperature = editor.getByLabel(
       language === "ru" ? "Температура пива" : "Beer temperature",

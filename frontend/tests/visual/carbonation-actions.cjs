@@ -1,0 +1,309 @@
+const assert = require("node:assert/strict");
+
+module.exports = {
+  async open(page, url, language, dark) {
+    const query = new URLSearchParams({
+      batch: "completed",
+      lang: language,
+      primingVisual: "",
+      carbonationActions: "",
+    });
+    if (dark) query.set("dark", "");
+    await page.goto(new URL("?" + query, url).href);
+    const card = page.locator("brewery-card");
+    await card.waitFor();
+    const editor = card.locator("fieldset.carbonation");
+    const label = (key) => page.evaluate((key) => fixture.message(`carbonation.${key}`), key);
+    const action = async (key, root = editor) =>
+      root.getByRole("button", { name: await label(key), exact: true });
+    const click = async (key, root = editor) => (await action(key, root)).click();
+    const writes = () => page.evaluate(() => fixture.carbonationWrites);
+    const row = (id) => editor.getByRole("button", { name: new RegExp(`#${id}\\b`) });
+    const valve = editor.locator('ha-select[data-field="valve"]');
+    const valveTrigger = valve.locator("ha-picker-field").getByRole("button");
+    const choices = valve.locator("ha-dropdown-item");
+    const busy = choices.filter({ hasText: "Spunding valve with a long cellar equipment name" });
+    const own = choices.filter({ hasText: "Own valve" });
+    const free = choices.filter({ hasText: "Free valve" });
+    const dialog = page.locator("brewery-delete-dialog");
+    const historyPanel = editor.locator("ha-expansion-panel").filter({
+      has: page.getByText(await label("history"), { exact: true }),
+    });
+    const form = editor.locator("form");
+
+    const awaitWrite = (revision) =>
+      page.waitForFunction(
+        (revision) =>
+          fixture.carbonationWrites.some(({ expected_revision }) => expected_revision === revision),
+        revision,
+      );
+    async function save(revision) {
+      await click("save", form);
+      await awaitWrite(revision);
+      await form.waitFor({ state: "hidden" });
+      const write = (await writes()).at(-1);
+      assert.equal(write.expected_revision, revision);
+      return write.session;
+    }
+    async function choose(option) {
+      await option.click();
+      await option.waitFor({ state: "hidden" });
+    }
+    async function deletePrompt(name, mode, root = editor) {
+      const trigger = await action(name, root);
+      await trigger.focus();
+      await trigger.press("Enter");
+      await dialog.and(page.locator("[data-after-show]")).waitFor({ state: "attached" });
+      await dialog.getByRole("dialog").or(dialog.getByRole("alertdialog")).waitFor();
+      if (mode === "escape") await (await action("cancel", dialog)).press("Escape");
+      else await click(mode === "cancel" ? "cancel" : "confirm_delete", dialog);
+      await dialog.waitFor({ state: "detached" });
+      if (mode !== "confirm") {
+        await page.waitForFunction(
+          (label) => {
+            const active = document.querySelector("brewery-card").shadowRoot.activeElement;
+            return (
+              active?.localName === "ha-button" &&
+              active.textContent.trim() === label &&
+              active.isConnected &&
+              !active.disabled
+            );
+          },
+          await label(name),
+        );
+      }
+    }
+    async function releaseAck(count) {
+      await page.evaluate(() => fixture.releaseCarbonationSave());
+      await page.waitForFunction((count) => fixture.carbonationAckCount === count, count);
+      await page.evaluate(
+        () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+      );
+    }
+    async function catalogBatch(which) {
+      await card
+        .locator(".batches ha-list-item-button")
+        .filter({
+          hasText: which === "a" ? "Dry stout" : "Other stout",
+        })
+        .click();
+      await row(`session-${which}`).click();
+    }
+    await catalogBatch("a");
+    await click("back");
+    await row("second-a").click();
+    await click("back");
+
+    await click("historical");
+    await form.locator('[data-form-field="started"] input').fill("2026-10-23T12:15:23");
+    await form.locator('[data-form-field="ended"] input').fill("2026-10-23T13:30:56");
+    await valveTrigger.click();
+    assert.equal(await busy.evaluate((node) => node.disabled), false);
+    await choose(busy);
+    const historical = await save(5);
+    assert.equal(new Date(historical.started_at).toISOString(), "2026-10-23T09:15:23.000Z");
+    assert.equal(new Date(historical.ended_at).toISOString(), "2026-10-23T10:30:56.000Z");
+    assert.equal(historical.spunding_assignments[0].source_id, "busy");
+    await click("back");
+    await row("session-a").click();
+
+    await click("equipment");
+    await valveTrigger.click();
+    await busy.getByText("Another portion in the conditioning cellar").waitFor();
+    assert.ok(await busy.evaluate((node) => node.disabled));
+    assert.equal(await own.evaluate((node) => node.disabled), false);
+    await choose(free);
+    let session = await save(6);
+    assert.equal(session.spunding_assignments[0].source_id, "own");
+    assert.ok(session.spunding_assignments[0].ended_at);
+    assert.equal(session.spunding_assignments[1].source_id, "free");
+    await click("equipment");
+    await valveTrigger.click();
+    await choose(choices.filter({ hasText: await label("none") }));
+    session = await save(7);
+    assert.ok(session.spunding_assignments.every((assignment) => assignment.ended_at));
+    await click("equipment");
+    await valveTrigger.click();
+    await choose(own);
+    session = await save(8);
+    assert.equal(session.spunding_assignments.at(-1).source_id, "own");
+
+    await click("pressure_reading");
+    const native = form.locator("ha-checkbox").getByRole("checkbox", {
+      name: await label("live_pressure"),
+    });
+    assert.ok(await native.isChecked());
+    await native.press("Space");
+    const now = form.locator("ha-checkbox").getByRole("checkbox", {
+      name: await label("current_measurement"),
+    });
+    assert.ok(await now.isChecked());
+    await now.press("Space");
+    await form.locator('input[type="datetime-local"]').fill("2026-10-25T05:30:24");
+    const pressure = form.locator("ha-input").getByRole("textbox", {
+      name: (await label("pressure")).replace(/, (bar|бар)$/, ""),
+      exact: true,
+    });
+    await pressure.fill("0,5");
+    await page.evaluate(() => fixture.holdCarbonationSave());
+    await click("save", form);
+    await awaitWrite(9);
+    assert.ok(await native.isDisabled());
+    assert.ok(await now.isDisabled());
+    assert.ok(await pressure.isDisabled());
+    await releaseAck(1);
+    await form.waitFor({ state: "hidden" });
+    session = (await writes()).at(-1).session;
+    const fact = session.facts.at(-1);
+    assert.equal(fact.pressure_bar, 0.5);
+    assert.equal(new Date(fact.at).toISOString(), "2026-10-25T03:30:24.000Z");
+    const history = await action("history", historyPanel);
+    await history.click();
+    await click("edit", historyPanel);
+    await pressure.fill("0");
+    session = await save(10);
+    assert.equal(session.facts.at(-1).id, fact.id);
+    assert.equal(session.facts.at(-1).pressure_bar, 0);
+    await deletePrompt("delete_fact", "cancel", historyPanel);
+    assert.equal((await writes()).length, 6);
+    await deletePrompt("delete_fact", "confirm", historyPanel);
+    await awaitWrite(11);
+    assert.deepEqual((await writes()).at(-1).session.facts, []);
+    await deletePrompt("delete", "escape");
+    await deletePrompt("delete", "cancel");
+    assert.equal((await writes()).length, 7);
+
+    await click("edit");
+    const destination = form.locator("ha-input").getByRole("textbox", {
+      name: await label("destination"),
+      exact: true,
+    });
+    await destination.fill("Corrected Cornelius A");
+    session = await save(12);
+    assert.equal(session.destination, "Corrected Cornelius A");
+    await click("finish");
+    await form.locator("ha-textarea").getByRole("textbox").fill("Chilled overnight.\nTwo bottles.");
+    session = await save(13);
+    assert.equal(session.final_measurements.note, "Chilled overnight.\nTwo bottles.");
+    assert.ok(session.ended_at);
+
+    await page.evaluate(() => fixture.holdCarbonationSave());
+    await click("edit");
+    await destination.fill("A pending correction");
+    await click("save", form);
+    await awaitWrite(14);
+    await destination.isDisabled().then(assert.ok);
+    assert.ok(await form.locator("ha-textarea").getByRole("textbox").isDisabled());
+    assert.ok(await (await action("save", form)).isDisabled());
+    assert.ok(await (await action("cancel", form)).isDisabled());
+    const pendingSave = await (await action("save", form)).boundingBox();
+    assert.ok(pendingSave);
+    await page.mouse.click(
+      pendingSave.x + pendingSave.width / 2,
+      pendingSave.y + pendingSave.height / 2,
+    );
+    assert.equal((await writes()).length, 10);
+    await card.locator(".navigation ha-button").first().click();
+    await catalogBatch("b");
+    await releaseAck(2);
+    await editor.getByRole("heading", { name: /#session-b/ }).waitFor();
+    assert.equal(await editor.getByText("A pending correction", { exact: false }).count(), 0);
+
+    await page.evaluate(() => fixture.holdCarbonationSave());
+    await click("equipment");
+    await valveTrigger.click();
+    await choose(free);
+    await click("save", form);
+    await page.waitForFunction(() => fixture.carbonationWrites.length === 11);
+    assert.ok(await valve.evaluate((node) => node.disabled));
+    assert.ok(await valveTrigger.isDisabled());
+    assert.ok(await (await action("save", form)).isDisabled());
+    await page.evaluate(() => fixture.switchCarbonationUser("second-user"));
+    await catalogBatch("b");
+    await releaseAck(3);
+    await editor
+      .getByRole("heading", { name: /Portion B under second user.*#session-b/ })
+      .waitFor();
+    assert.equal(await form.count(), 0);
+
+    await card.locator(".navigation ha-button").first().click();
+    await catalogBatch("a");
+    await deletePrompt("delete", "confirm");
+    await awaitWrite(15);
+    const deletion = (await writes()).at(-1);
+    assert.equal(deletion.session_id, "session-a");
+    assert.equal(deletion.batch_id, "batch-1");
+    assert.equal(deletion.session, undefined);
+    assert.equal((await writes()).length, 12);
+    await row("second-a").waitFor();
+    await card.locator(".navigation ha-button").first().click();
+    await catalogBatch("b");
+    await click("equipment");
+    await page.evaluate(() => fixture.updateCarbonationPortion("Portion B as saved on server"));
+    await click("save", form);
+    await page.waitForFunction(() => fixture.carbonationWrites.length === 13);
+    const stale = (await writes()).at(-1);
+    assert.equal(stale.batch_id, "batch-2");
+    assert.equal(stale.expected_revision, 7);
+    await click("retry", card);
+    await click("discard_draft", card);
+    await editor
+      .getByRole("heading", { name: /Portion B as saved on server.*#session-b/ })
+      .waitFor();
+    assert.equal((await writes()).length, 13);
+    await click("equipment");
+
+    async function check() {
+      await click("cancel", form);
+      await click("back");
+      assert.equal(await editor.locator("ha-list-item-button").count(), 2);
+      const headline = editor
+        .locator("ha-list-item-button")
+        .filter({ hasText: "#session-b" })
+        .locator('[slot="headline"]');
+      assert.ok(
+        await headline.evaluate((node) => {
+          const bounds = node.closest("ha-list-item-button").getBoundingClientRect();
+          const text = document.createRange();
+          text.selectNodeContents(node);
+          return [...text.getClientRects()].every(
+            (line) => line.left >= bounds.left - 1 && line.right <= bounds.right + 1,
+          );
+        }),
+      );
+      await row("session-b").click();
+      await click("equipment");
+      assert.ok(await valveTrigger.isEnabled());
+      assert.ok(await editor.evaluate((node) => node.scrollWidth <= node.clientWidth + 1));
+      await valveTrigger.focus();
+      assert.ok(await valve.evaluate((node) => node.matches(":focus-within")));
+      await valveTrigger.click();
+      await busy.getByText("Another portion in the conditioning cellar").waitFor();
+      const bounds = await busy.evaluate((node) => {
+        const option = node.getBoundingClientRect();
+        const content = node.querySelector(".content");
+        const rect = content.getBoundingClientRect();
+        const text = document.createRange();
+        text.selectNodeContents(content);
+        const lines = [...text.getClientRects()];
+        return {
+          disabled: node.disabled,
+          complete:
+            content.scrollWidth <= content.clientWidth + 1 &&
+            lines.every(
+              (line) =>
+                line.left >= Math.max(rect.left, option.left, 0) - 1 &&
+                line.right <= Math.min(rect.right, option.right, innerWidth) + 1 &&
+                line.top >= rect.top - 1 &&
+                line.bottom <= rect.bottom + 1,
+            ),
+        };
+      });
+      assert.deepEqual(bounds, { disabled: true, complete: true });
+      await page.keyboard.press("Escape");
+      await busy.waitFor({ state: "hidden" });
+    }
+    return { card, check };
+  },
+  targets: { editor: { selector: "fieldset.carbonation", properties: ["width"] } },
+};

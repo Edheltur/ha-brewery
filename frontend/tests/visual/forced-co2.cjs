@@ -31,6 +31,14 @@ module.exports = {
         ended_at: "2026-10-25T02:00:00Z",
         volume_l: 27,
         target_vols: 2.4,
+        facts: [
+          {
+            id: "reading",
+            kind: "pressure_reading",
+            at: "2026-10-25T01:15:00Z",
+            pressure_bar: 0,
+          },
+        ],
       };
       let revision = 5;
       const writes = [];
@@ -54,7 +62,10 @@ module.exports = {
         response.gas_inventory = [
           { entity_id: "sensor.cylinder_a_gas_remaining", mass_g: 10 },
           { entity_id: "sensor.cylinder_b_gas_remaining", mass_g: 12 },
-          { entity_id: "sensor.cylinder_c_gas_remaining", mass_g: 11.0871453394 },
+          {
+            entity_id: "sensor.cylinder_c_gas_remaining_purge_station_backup_brewery",
+            mass_g: 11.0871453394,
+          },
         ];
         return response;
       };
@@ -97,23 +108,53 @@ module.exports = {
     const label = (name) => page.evaluate((name) => fixture.message("carbonation." + name), name);
     const click = async (key) =>
       editor.getByRole("button", { name: await label(key), exact: true }).click();
-    const field = async (key) => editor.getByLabel(await label(key), { exact: true });
+    const field = async (key) =>
+      editor.getByLabel((await label(key)).replace(/, (?:bar|бар|°C|vols|L|л|g|г)$/, ""), {
+        exact: true,
+      });
+    const picker = (name) => editor.locator(`ha-select[data-field="${name}"]`);
+    async function choose(control, value) {
+      await control.locator("ha-picker-field").getByRole("button").click();
+      const option = await control.evaluate(
+        (node, value) => node.options.find((item) => item.value === value).label,
+        value,
+      );
+      const item = control.locator("ha-dropdown-item").filter({ hasText: option });
+      await item.click();
+      await item.waitFor({ state: "hidden" });
+    }
 
+    await page.evaluate(() => registerPrimingControls());
     await click("new");
     await click("cancel");
     await editor.getByRole("button", { name: /#forced-a/ }).click();
+    const history = editor.locator("ha-expansion-panel").filter({
+      has: page.getByText(await label("history"), { exact: true }),
+    });
+    const opener = history.getByRole("button", { name: await label("history"), exact: true });
+    await opener.focus();
+    await opener.press("Enter");
+    await opener.and(history.locator('[aria-expanded="true"]')).waitFor();
+    await history.getByText(/0 bar/).waitFor();
+    assert.ok(await opener.evaluate((element) => element.matches(":focus")));
+    await history.evaluate((panel) =>
+      Promise.allSettled(panel.shadowRoot.getAnimations().map((animation) => animation.finished)),
+    );
+    await opener.press("Enter");
+    await opener.and(history.locator('[aria-expanded="false"]')).waitFor();
+    await history.getByRole("region").waitFor({ state: "hidden" });
     await click("forced_balance");
     for (const [key, value] of [
       ["initial_temperature_c", "12"],
       ["target_temperature_c", "4"],
       ["initial_pressure_bar", "1"],
-      ["headspace_initial_l", "5"],
+      ["headspace_initial_l", "5,0"],
       ["headspace_target_l", "5"],
       ["initial_co2_fraction", "1"],
     ]) {
       await (await field("forced_" + key)).fill(value);
     }
-    await (await field("priming_source")).selectOption("equilibrium");
+    await choose(picker("forced-source"), "equilibrium");
     await click("forced_preview");
     const gasNeeded = language === "ru" ? /11 г/ : /11 g/;
     const actualMass = language === "ru" ? /Фактическая.*0 г/ : /Actual total.*0 g/;
@@ -124,19 +165,19 @@ module.exports = {
     await click("forced_save_actual");
     await editor.getByText(actualMass).waitFor();
     await click("forced_balance");
-    const cylinder = await field("forced_cylinder");
+    const cylinder = picker("cylinder");
     const low = editor.getByText(await label("forced_cylinder_low"), { exact: true });
     const freshness = await label("linked_gravity_freshness_unknown");
     const cylinderName = await label("forced_cylinder");
     const balance = editor.locator("p").filter({ hasText: freshness });
     const short = "sensor.cylinder_a_gas_remaining";
-    await cylinder.selectOption(short);
+    await choose(cylinder, short);
     await low.waitFor();
     for (const [source, remaining] of [
       ["sensor.cylinder_b_gas_remaining", 12],
-      ["sensor.cylinder_c_gas_remaining", 11],
+      ["sensor.cylinder_c_gas_remaining_purge_station_backup_brewery", 11],
     ]) {
-      await cylinder.selectOption(source);
+      await choose(cylinder, source);
       await low.waitFor({ state: "hidden" });
       await balance.waitFor();
       assert.equal(
@@ -145,10 +186,10 @@ module.exports = {
       );
       assert.equal(await editor.getByRole("status").count(), 0);
     }
-    await cylinder.selectOption("");
+    await choose(cylinder, "__none__");
     await low.waitFor({ state: "hidden" });
     await balance.waitFor({ state: "hidden" });
-    await cylinder.selectOption(short);
+    await choose(cylinder, short);
     await low.waitFor();
 
     const targetHeadspace = await field("forced_headspace_target_l");
@@ -160,8 +201,8 @@ module.exports = {
     await balance.waitFor();
     await click("forced_accept");
     await click("forced_balance");
-    assert.equal(await cylinder.inputValue(), "");
-    await cylinder.selectOption(short);
+    assert.equal(await cylinder.evaluate((node) => node.value), "__none__");
+    await choose(cylinder, short);
     await incomplete.waitFor();
     await low.waitFor({ state: "hidden" });
     await targetHeadspace.fill("5");
@@ -169,8 +210,31 @@ module.exports = {
     await low.waitFor();
     await click("forced_accept");
     await click("forced_balance");
-    assert.equal(await cylinder.inputValue(), "");
-    await cylinder.selectOption(short);
+    assert.equal(await cylinder.evaluate((node) => node.value), "__none__");
+    await choose(cylinder, short);
+    // The real picker can keep its focus or hover styling while its close transition ends.
+    await page.mouse.move(0, 0);
+    await page.evaluate(() => {
+      document.body.tabIndex = -1;
+      document.body.focus({ preventScroll: true });
+    });
+    await cylinder.evaluate(async (select) => {
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      function animations(root) {
+        return [
+          ...root.getAnimations(),
+          ...Array.from(root.querySelectorAll("*")).flatMap((node) =>
+            node.shadowRoot ? animations(node.shadowRoot) : [],
+          ),
+        ];
+      }
+      const transitions = animations(select.shadowRoot).filter((animation) =>
+        Number.isFinite(animation.effect?.getComputedTiming().endTime),
+      );
+      await Promise.allSettled(transitions.map((animation) => animation.finished));
+    });
+    assert.ok(await cylinder.evaluate((node) => !node.matches(":focus-within")));
+
     const { writes, unexpected } = await page.evaluate(() => window.forcedFixtureCommands);
     assert.deepEqual(unexpected, []);
     assert.deepEqual(
@@ -189,9 +253,7 @@ module.exports = {
       const bounds = await editor.evaluate((node) => ({
         width: node.clientWidth,
         scroll: node.scrollWidth,
-        font: parseFloat(
-          getComputedStyle(node.querySelector(".forced-volume-choice input")).fontSize,
-        ),
+        font: parseFloat(getComputedStyle(node.querySelector("ha-checkbox")).fontSize),
       }));
       assert.ok(bounds.width > 0 && bounds.scroll <= bounds.width + 1, JSON.stringify(bounds));
       assert.ok(bounds.font >= 14);
