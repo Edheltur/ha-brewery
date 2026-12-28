@@ -709,7 +709,10 @@ class JournalMeasurementsTest(JournalTestCase):
             )
             state = project(journal, current, _FIRST, ZoneInfo("UTC"))
             sample = state["journal"][-1]["entries"][-1]
-            self.assertNotIn("density", sample)
+            self.assertEqual(
+                sample["density"],
+                {"reason_key": "ui.density.wcf_applicability_unknown"},
+            )
             self.assertEqual(sample["entry"]["refractometer"]["value"]["value"], 15)
             brew = current.payload["brew"]
             report = calculate_brew_report(current.payload, brew, _FIRST)

@@ -432,7 +432,11 @@ def recipe_diagnostics(
             {"code": "grain_total", "severity": "info", "positions": positions}
         )
     recipe_type = beer.get("type")
-    if recipe_type is not None and not supports_start(recipe_type):
+    if (
+        recipe_type is not None
+        and recipe_type != "all grain"
+        and not supports_start(recipe_type)
+    ):
         result.append(
             {"code": "recipe_type", "severity": "warning", "recipe_type": recipe_type}
         )

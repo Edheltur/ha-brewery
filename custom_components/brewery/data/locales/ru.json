@@ -675,9 +675,7 @@
         "invalid_volume": "непригодный замер объёма",
         "temperature_outside_correction": "Температура пробы вне диапазона поправки",
         "reading_outside_table": "Показание плотности вне таблицы поправок",
-        "wcf_applicability_unknown": "Применимость WCF к этому суслу не установлена",
-      "wcf_applicability_unknown_short": "Применимость WCF к этому суслу не установлена",
-      "invalid_corrected_density": "Плотность после поправки вне физического диапазона",
+        "invalid_corrected_density": "Плотность после поправки вне физического диапазона",
         "invalid_density": "непригодный замер плотности",
         "invalid_ph": "непригодный замер pH",
         "different_composition": "состав сусла изменился",
@@ -2007,6 +2005,8 @@
       "create_uncertain": "Связь прервалась. Проверьте каталог рецептов перед повторной попыткой."
     },
     "density": {
+      "wcf_applicability_unknown": "Применимость WCF к этому суслу не установлена",
+      "wcf_applicability_unknown_short": "Применимость WCF к этому суслу не установлена",
       "no_density_instruments": "При старте не выбраны приборы для измерения плотности",
       "temperature_outside_correction": "Температура пробы вне диапазона коррекции",
       "reading_outside_table": "Показание вне области таблицы поправок",
