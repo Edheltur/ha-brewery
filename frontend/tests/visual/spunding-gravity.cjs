@@ -1,7 +1,8 @@
 const assert = require("node:assert/strict");
 
 module.exports = {
-  async open(page, url, language, dark, precision = false) {
+  async open(page, url, language, dark, precision = false, themeTransitions = false) {
+    assert.ok(!themeTransitions || precision);
     const params = new URLSearchParams({ batch: "completed", lang: language, primingVisual: "" });
     if (dark) params.set("dark", "");
     await page.addInitScript((precision) => {
@@ -13,9 +14,12 @@ module.exports = {
             events: {
               beforeMount(chart, { config }) {
                 const host = chart.el.closest('[role="img"]');
-                window.precisionCharts[
-                  (Array.isArray(config.yaxis) ? config.yaxis[0] : config.yaxis).title.text
-                ] = {
+                const unit = (Array.isArray(config.yaxis) ? config.yaxis[0] : config.yaxis).title
+                  .text;
+                const count = (window.precisionCharts[unit]?.count ?? 0) + 1;
+                window.precisionCharts[unit] = {
+                  count,
+                  mode: config.theme.mode,
                   ...JSON.parse(
                     JSON.stringify({
                       series: config.series,
@@ -426,7 +430,40 @@ module.exports = {
           }
         }
       }
-      await checkNumbers(language === "en" ? "," : ".");
+      const initialSeparator = language === "en" ? "," : ".";
+      const changedSeparator = language === "en" ? "." : ",";
+      const initialMode = dark ? "dark" : "light";
+      const mounts = () =>
+        page.evaluate(() =>
+          Object.fromEntries(
+            Object.entries(window.precisionCharts).map(([unit, { count, mode }]) => [
+              unit,
+              { count, mode },
+            ]),
+          ),
+        );
+      const canvases = card.locator(".apexcharts-canvas");
+      async function verifyTransition(previous, oldCanvases, mode, separator) {
+        assert.equal(oldCanvases.length, charts.length);
+        await page.waitForFunction(
+          (nodes) => nodes.every((node) => !node.isConnected),
+          oldCanvases,
+        );
+        await checkNumbers(separator);
+        const expectedMounts = Object.fromEntries(
+          charts.map(([unit]) => [unit, { count: previous[unit].count + 1, mode }]),
+        );
+        assert.deepEqual(await mounts(), expectedMounts);
+        assert.equal(await canvases.count(), charts.length);
+        for (const [, name] of charts) {
+          const canvas = editor
+            .getByRole("img", { name, exact: true })
+            .locator(`.apexcharts-canvas.apexcharts-theme-${mode}`);
+          assert.equal(await canvas.count(), 1);
+        }
+        assert.deepEqual(await page.evaluate(() => window.precisionQueries), queries);
+      }
+      await checkNumbers(initialSeparator);
       const queries = await page.evaluate(() => structuredClone(window.precisionQueries));
       assert.ok(
         queries.some(
@@ -442,6 +479,8 @@ module.exports = {
             JSON.stringify(request.temperatures_c) === "[12.345678,14.678912]",
         ),
       );
+      const beforeLocale = themeTransitions ? await mounts() : undefined;
+      const canvasesBeforeLocale = themeTransitions ? await canvases.elementHandles() : [];
       await card.evaluate(
         (node, format) => {
           const client = window.spundingFixtureClient;
@@ -449,7 +488,10 @@ module.exports = {
         },
         language === "en" ? "comma_decimal" : "decimal_comma",
       );
-      await checkNumbers(language === "en" ? "." : ",");
+      if (beforeLocale)
+        await verifyTransition(beforeLocale, canvasesBeforeLocale, initialMode, changedSeparator);
+      else await checkNumbers(changedSeparator);
+      const beforeChurn = themeTransitions ? await mounts() : undefined;
       const chartsBeforeChurn = await card.locator(".apexcharts-canvas").elementHandles();
       await card.evaluate((node) => {
         const client = window.spundingFixtureClient;
@@ -458,7 +500,7 @@ module.exports = {
           states: { ...client.states, "sensor.unrelated": { state: "changed" } },
         };
       });
-      await checkNumbers(language === "en" ? "." : ",");
+      await checkNumbers(changedSeparator);
       assert.deepEqual(await page.evaluate(() => window.precisionQueries), queries);
       const canvas = card.locator(".apexcharts-canvas");
       assert.equal(chartsBeforeChurn.length, 3);
@@ -468,6 +510,23 @@ module.exports = {
           await canvas.nth(index).evaluate((node, previous) => node === previous, original),
           `Unrelated HA state recreated chart ${index}`,
         );
+      }
+      if (beforeChurn) {
+        assert.deepEqual(await mounts(), beforeChurn);
+        for (const darkMode of [!dark, dark]) {
+          const previous = await mounts();
+          const oldCanvases = await canvases.elementHandles();
+          await card.evaluate((node, darkMode) => {
+            const client = window.spundingFixtureClient;
+            node.hass = { ...client, themes: { ...client.themes, darkMode } };
+          }, darkMode);
+          await verifyTransition(
+            previous,
+            oldCanvases,
+            darkMode ? "dark" : "light",
+            changedSeparator,
+          );
+        }
       }
     }
     return { card, check };

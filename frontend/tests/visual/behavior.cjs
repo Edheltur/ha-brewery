@@ -43,7 +43,17 @@ async function behavior(browser, { url, manifest }, inputs, names = []) {
           await withPage(
             { viewport: { width: width + 24, height: 900 } },
             async (page) => {
-              const state = await scenario.open(page, url, language, language === "ru", true);
+              const state =
+                name === "carbonation-precision"
+                  ? await scenario.open(
+                      page,
+                      url,
+                      language,
+                      language === "ru",
+                      true,
+                      width === 320 && language === "ru",
+                    )
+                  : await scenario.open(page, url, language, language === "ru", true);
               assert.equal(
                 await state.card.evaluate((node) => node.getBoundingClientRect().width),
                 width,
