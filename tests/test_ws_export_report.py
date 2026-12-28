@@ -4,12 +4,13 @@ from datetime import datetime, timedelta
 from typing import Any
 from unittest.mock import AsyncMock, Mock, patch
 
-from brew_fixtures import completed_brew_batch
+from brew_fixtures import completed_brew_batch, journal_entry, tempered_volume_at
 from homeassistant.components.websocket_api.auth import AuthPhase
 from homeassistant.components.websocket_api.error import Disconnect
 from schema_support import stock_validators
 from ws_support import _RECIPE_NOTES, _START_MASH, WebSocketTestCase
 
+from custom_components import brewery
 from custom_components.brewery.adapters.planning import active_brews
 from custom_components.brewery.adapters.websocket import STORAGE
 from custom_components.brewery.documents.beerjson_import import import_recipe
@@ -21,9 +22,790 @@ from custom_components.brewery.domain.storage.sqlite import (
     DocumentStore,
 )
 from custom_components.brewery.domain.tempered_volumes import recalculate_volume_l
+from scripts.catalog_validation.schemas import DATA
 
 
 class ExportReportWebSocketTest(WebSocketTestCase):
+    async def test_extract_mix_start_through_export_and_recipe_creation(self) -> None:
+        await self._extract_through_export("mix")
+
+    async def test_extract_heat_start_through_export_and_recipe_creation(self) -> None:
+        await self._extract_through_export("heat")
+
+    async def test_extract_boil_start_through_export_and_recipe_creation(self) -> None:
+        await self._extract_through_export("boil")
+
+    async def test_extract_incomplete_second_fermenter_keeps_export_plan(self) -> None:
+        await self._extract_through_export("boil", incomplete=True)
+
+    async def test_extract_start_requires_positive_main_water_in_each_mode(
+        self,
+    ) -> None:
+        for mode in ("boil", "heat", "mix"):
+            with self.subTest(mode=mode):
+                await self._check_extract_main_water(mode)
+
+    async def _check_extract_main_water(self, mode: str) -> None:
+        self._extract_ingredients(mode)
+        self.original["name"] = f"Water requirement {mode}"
+        self.original["ingredients"].pop("water_additions", None)
+        recipe_id = await self._import_plannable_recipe()
+        form = await self._batch_command("create_form", recipe_id=recipe_id)
+        self.assertTrue(form["success"], form)
+        self.assertNotIn("mash_water_volume", form["result"]["form"]["data"])
+
+        created = await self._batch_command(
+            "create",
+            recipe_id=recipe_id,
+            planned_at="2026-07-12T21:30:00Z",
+            mash_water_volume=0,
+            sparge_water_volume=7,
+            sparge_water_reserve_volume=2,
+        )
+        self.assertTrue(created["success"], created)
+        batch_id = created["result"]["batch"]["id"]
+
+        async def read():
+            reply = await self._batch_command("get", batch_id=batch_id)
+            self.assertTrue(reply["success"], reply)
+            return reply["result"]
+
+        def basis(plan):
+            return {
+                "batch_id": batch_id,
+                "expected_revision": plan["revision"],
+                "expected_recipe_revision": plan["recipe_revision"],
+            }
+
+        plan = await read()
+        confirmed = await self._batch_command(
+            "confirm_process",
+            **basis(plan),
+            mode=mode,
+            **(
+                {"duration_seconds": 900, "temperature_c": 72} if mode == "heat" else {}
+            ),
+        )
+        self.assertTrue(confirmed["success"], confirmed)
+        blocked = await read()
+        self.assertEqual(
+            blocked["process_selection"], {"status": "ready", "mode": mode}
+        )
+        self.assertTrue(blocked["extract_main_water_required"])
+        rejected = await self._batch_command("start", **basis(blocked))
+        self.assertEqual(rejected["error"]["code"], "extract_main_water_required")
+        self.assertEqual((await read())["batch"], blocked["batch"])
+
+        updated = await self._batch_command(
+            "set_water_volumes",
+            **basis(blocked),
+            mash_water_volume=10,
+            sparge_water_volume=7,
+            sparge_water_reserve_volume=2,
+        )
+        self.assertTrue(updated["success"], updated)
+        allowed = await read()
+        self.assertNotIn("extract_main_water_required", allowed)
+        started = await self._batch_command("start", **basis(allowed))
+        self.assertTrue(started["success"], started)
+        for field, liters in (("mash_water_volume", 10), ("sparge_water_volume", 7)):
+            self.assertEqual(
+                started["result"]["batch"]["water_plan"][field]["volume"],
+                {"value": liters, "unit": "l"},
+            )
+
+    def _extract_ingredients(self, mode: str) -> list[dict]:
+        self.original["type"] = "extract"
+        if mode == "boil":
+            self.original["boil"] = {"boil_time": {"unit": "min", "value": 20}}
+        else:
+            self.original.pop("boil", None)
+        self.original["batch_size"] = {"unit": "l", "value": 20}
+        dry = mode == "heat"
+        extract = {
+            "name": "Dry extract"
+            if dry
+            else "Pre-hopped liquid extract"
+            if mode == "mix"
+            else "Liquid extract",
+            "type": "dry extract" if dry else "extract",
+            "color": {"unit": "EBC", "value": 10},
+            "amount": {"unit": "kg" if dry else "l", "value": 2.8 if dry else 18},
+            "yield": {"fine_grind": {"unit": "%", "value": 75}},
+            **(
+                {"timing": {"use": "add_to_boil", "time": {"unit": "min", "value": 5}}}
+                if mode == "boil"
+                else {}
+            ),
+        }
+        fermentables = [extract]
+        if dry:
+            fermentables.append(
+                {
+                    "name": "Caramel malt",
+                    "type": "grain",
+                    "color": {"unit": "EBC", "value": 100},
+                    "amount": {"unit": "kg", "value": 0.4},
+                    "yield": {"fine_grind": {"unit": "%", "value": 75}},
+                }
+            )
+        self.original["ingredients"]["fermentable_additions"] = fermentables
+        if mode == "boil":
+            self.original["ingredients"]["hop_additions"] = [
+                {
+                    "name": "Cascade",
+                    "alpha_acid": {"unit": "%", "value": 6},
+                    "amount": {"unit": "g", "value": 20},
+                    "timing": {
+                        "use": "add_to_boil",
+                        "time": {"unit": "min", "value": 5},
+                    },
+                }
+            ]
+        else:
+            self.original["ingredients"].pop("hop_additions", None)
+        return fermentables
+
+    async def _pin_export_water_fixture(self, batch_id: str, mode: str) -> None:
+        # Seed the accepted chemistry independently of the mineralization solver.
+        def pin(store: DocumentStore) -> None:
+            with store.transaction():
+                current = store.read("batch", batch_id)
+                assert current is not None
+                batch = current.payload
+                batch["brew"]["recipe"]["target_ions"] = {
+                    "unit": "mg/l",
+                    "values": {"calcium": 25, "potassium": 0},
+                }
+                batch["water_plan"].update(
+                    salt_additions={},
+                    salt_additions_basis="a" * 64,
+                    calculated_profiles_mg_l={
+                        "mash": {
+                            "calcium": 27,
+                            "magnesium": 0,
+                            "sodium": 0,
+                            "chloride": 48,
+                            "sulfate": 0,
+                            "bicarbonate": 0,
+                        }
+                    },
+                )
+                if mode in {"heat", "partial"}:
+                    profiles = batch["water_plan"]["calculated_profiles_mg_l"]
+                    profiles["sparge"] = {
+                        **profiles["mash"],
+                        "calcium": 35,
+                        "potassium": 0,
+                    }
+                    if mode == "partial":
+                        del profiles["sparge"]["chloride"]
+                store.update(
+                    "batch",
+                    batch_id,
+                    batch,
+                    summary=batch_summary(batch),
+                    expected_revision=current.revision,
+                )
+
+        await self.hass.data[STORAGE].async_run(pin)
+
+    async def _extract_through_export(
+        self, mode: str, *, incomplete: bool = False
+    ) -> None:
+        dry = mode == "heat"
+        fermentables = self._extract_ingredients(mode)
+        water = {
+            "name": "Source water",
+            "amount": {"unit": "l", "value": 4},
+            **{
+                ion: {"unit": "mg/l", "value": 25}
+                for ion in (
+                    "calcium",
+                    "magnesium",
+                    "sodium",
+                    "chloride",
+                    "sulfate",
+                    "bicarbonate",
+                )
+            },
+        }
+        self.original["ingredients"]["water_additions"] = [water]
+        self.original.pop("ibu_estimate", None)
+        recipe_id = await self._import_plannable_recipe()
+        created = await self._batch_command(
+            "create",
+            recipe_id=recipe_id,
+            planned_at="2026-07-12T21:30:00Z",
+            mash_water_volume=10,
+            sparge_water_volume=7 if mode == "boil" else 0,
+            sparge_water_reserve_volume=2,
+        )
+        self.assertTrue(created["success"], created)
+        batch_id = created["result"]["batch"]["id"]
+
+        async def batch(command, **fields):
+            response = await self._batch_command(command, batch_id=batch_id, **fields)
+            self.assertTrue(response["success"], response)
+            return response["result"]
+
+        planned = await batch("get")
+        basis = {
+            "expected_revision": planned["revision"],
+            "expected_recipe_revision": planned["recipe_revision"],
+        }
+        if mode == "boil":
+            self.assertEqual(
+                planned["process_selection"], {"status": "ready", "mode": "boil"}
+            )
+            confirmed = planned
+            forecast = await batch(
+                "preview_hop_calculation",
+                **basis,
+                package_revisions={},
+                additions=[
+                    {
+                        "recipe_addition_index": 0,
+                        "variety": "Cascade",
+                        "grams": 20,
+                        "in_correction_group": True,
+                    }
+                ],
+                refresh_aging=False,
+            )
+            self.assertEqual(forecast["current"], {"status": "outside_model"})
+        else:
+            self.assertNotIn("start_form", planned)
+            thermal = (
+                {"duration_seconds": 900, "temperature_c": 72} if mode == "heat" else {}
+            )
+            confirmed = await batch("confirm_process", mode=mode, **basis, **thermal)
+            obsolete = await self._batch_command(
+                "confirm_process", batch_id=batch_id, mode=mode, **basis, **thermal
+            )
+            self.assertEqual(obsolete["error"]["code"], "planning_conflict")
+        planned_export = await batch("export")
+        planned_beer = import_recipe(
+            planned_export["document"], 0, loader=DocumentLoader()
+        )
+        self.assertEqual(planned_beer["batch_size"], {"value": 20, "unit": "l"})
+        self.assertEqual(
+            planned_beer["ingredients"]["water_additions"][0]["amount"],
+            {"value": 17 if mode == "boil" else 10, "unit": "l"},
+        )
+        started = await batch(
+            "start",
+            expected_revision=confirmed["revision"],
+            expected_recipe_revision=planned["recipe_revision"],
+            instruments=["hydrometer_sg_20c"],
+        )
+        revision = started["revision"]
+
+        async def execute(action, **values):
+            nonlocal revision
+            reply = await self._execute_brew(
+                batch_id,
+                action,
+                expected_revision=revision,
+                confirm_skips=True,
+                values=values,
+            )
+            self.assertTrue(reply["success"], (action, reply))
+            state = reply["result"]["state"]
+            revision = state["revision"]
+            return state
+
+        if dry:
+            await execute("prepare_grain")
+        await execute("prepare_brewery")
+        await execute("prepare_instruments")
+        await execute("start_mixing")
+        state = await execute("register_portion", portion_name="A")
+        portion_id = state["journal"][-1]["entries"][-1]["entry"]["id"]
+        for _ in range(4 if incomplete else 5):
+            await execute("add_main_water")
+        if dry:
+            await execute(
+                "clarify_steeping",
+                ingredient_index="1",
+                suitable=True,
+                temperature_c=68,
+                duration_seconds=900,
+            )
+            await execute("record_steeping", ingredient_index="1")
+        if mode == "boil":
+            await execute("start_boil_heating")
+            await execute("start_boil")
+            await execute("add_hop", recipe_addition_index="0")
+        state = await execute("add_fermentable", recipe_addition_index="0")
+        dose_id = state["journal"][-1]["entries"][-1]["entry"]["id"]
+        correction = await self._command(
+            "correct_entry",
+            namespace="brews",
+            batch_id=batch_id,
+            expected_revision=revision,
+            entry_id=dose_id,
+            values={"amount": 2.7 if dry else 17},
+        )
+        self.assertTrue(correction["success"], correction)
+        revision = (await batch("get"))["revision"]
+        if mode == "heat":
+            await execute("start_heating")
+            await execute("finish_heating")
+        elif mode == "boil":
+            await execute("finish_boil")
+        await execute("prepare_fermenter")
+        if mode == "boil":
+            await execute("finish_to_transfer")
+            state = await execute(
+                "record_transfer",
+                portion_id=portion_id,
+                name="A",
+                yeast_index="none",
+                volume=12,
+                temperature=20,
+            )
+            anchor = state["journal"][-1]["entries"][-1]["entry"]["id"]
+            await execute(
+                "add_top_up_water", portion_id=portion_id, volume=7, temperature=20
+            )
+            await execute("confirm_og_basis", portion_id=portion_id, comparable=True)
+            await execute(
+                "observe_wort", portion_id=portion_id, value=19, temperature=20
+            )
+            await execute(
+                "measure_sample",
+                portion_id=portion_id,
+                hydrometer=1.061,
+                hydrometer_temperature=20,
+            )
+            await execute("record_transfer_yeast", entry_id=anchor, yeast_index="0")
+        else:
+            await execute("finish_to_fermenter_preparation")
+            await execute("confirm_og_basis", portion_id=portion_id, comparable=True)
+            if mode == "mix":
+                await execute(
+                    "observe_wort", portion_id=portion_id, value=20, temperature=20
+                )
+                corrected = await execute(
+                    "add_gravity_ingredient",
+                    portion_id=portion_id,
+                    name="Correction sugar",
+                    amount=250,
+                )
+                fact = corrected["journal"][-1]["entries"][-1]["entry"]
+                self.assertEqual(fact["type"], "gravity_ingredient_added")
+            elif dry:
+                await execute(
+                    "add_top_up_water",
+                    portion_id=portion_id,
+                    volume=1,
+                    temperature=20,
+                    from_reserve=True,
+                )
+                await execute(
+                    "confirm_og_basis", portion_id=portion_id, comparable=True
+                )
+            await execute(
+                "observe_wort", portion_id=portion_id, value=19, temperature=20
+            )
+            await execute(
+                "measure_sample",
+                portion_id=portion_id,
+                hydrometer=1.061,
+                hydrometer_temperature=20,
+            )
+            await execute(
+                "record_fermenter_preparation",
+                portion_id=portion_id,
+                name="A",
+                yeast_index="0",
+            )
+        await self._record_second_export_portion(execute, incomplete)
+        await execute("finish_brew")
+
+        self.assertTrue(await brewery.async_unload_entry(self.hass, self.entry))
+        self.assertTrue(await brewery.async_setup_entry(self.hass, self.entry))
+        self.client = self._connect(admin=False)
+        await self._assert_extract_exports(
+            batch, batch_id, mode, len(fermentables), incomplete
+        )
+        original = (await self._command("get", recipe_id=recipe_id))["result"]["recipe"]
+        self.assertEqual(
+            original["beerjson"]["ingredients"]["fermentable_additions"], fermentables
+        )
+        self.assertEqual(
+            original["beerjson"]["ingredients"]["water_additions"], [water]
+        )
+
+    async def _assert_extract_exports(
+        self, batch, batch_id, mode, fermentable_count, incomplete
+    ):
+        report = await self._command("report", namespace="brews", batch_id=batch_id)
+        self.assertTrue(report["success"], report)
+        if incomplete:
+            self.assertIsNone(report["result"]["volumes"]["final_output_l"])
+            self.assertIsNone(report["result"]["volumes"]["total_water_l"])
+            exported = await batch("export")
+            created = await batch("create_recipe", name="Incomplete extract")
+            for output in (
+                import_recipe(exported["document"], 0, loader=DocumentLoader()),
+                created["recipe"]["beerjson"],
+            ):
+                self.assertEqual(output["batch_size"], {"value": 20, "unit": "l"})
+                self.assertIn("planned batch size retained", output["notes"])
+                self.assertIn("Complete added-water facts unavailable", output["notes"])
+                self.assertEqual(
+                    output["ingredients"]["water_additions"][0]["amount"],
+                    {"value": 17, "unit": "l"},
+                )
+                await self._assert_imported_water(output, 17)
+            return
+        self.assertEqual(report["result"]["volumes"]["final_output_l"], 19)
+        self.assertEqual(
+            report["result"]["extract"]["fermenters_estimate"]["density"]["sg"], 1.061
+        )
+        self.assertEqual(
+            report["result"]["volumes"]["total_water_l"],
+            {"boil": 17, "heat": 11, "mix": 10}[mode],
+        )
+        await self._pin_export_water_fixture(batch_id, mode)
+        exported = await batch("export")
+        beer = import_recipe(exported["document"], 0, loader=DocumentLoader())
+        created = await batch("create_recipe", name="Refined extract")
+        for result in (beer, created["recipe"]["beerjson"]):
+            self.assertEqual(result["batch_size"], {"value": 19, "unit": "l"})
+            self.assertEqual(result["original_gravity"], {"value": 1.061, "unit": "sg"})
+            self.assertEqual(
+                result["ingredients"]["fermentable_additions"][0]["amount"],
+                {
+                    "value": 2.7 if mode == "heat" else 17,
+                    "unit": "kg" if mode == "heat" else "l",
+                },
+            )
+            self.assertNotIn("ibu_estimate", result)
+            self.assertEqual(
+                len(result["ingredients"]["fermentable_additions"]), fermentable_count
+            )
+        self._assert_extract_export_water(mode, beer, created)
+        await self._assert_imported_water(
+            created["recipe"]["beerjson"], {"mix": 10, "heat": 11, "boil": None}[mode]
+        )
+        if mode == "heat":
+            await self._pin_export_water_fixture(batch_id, "partial")
+            partial = await batch("export")
+            refined = await batch("create_recipe", name="Partial chemistry")
+            for output in (
+                import_recipe(partial["document"], 0, loader=DocumentLoader()),
+                refined["recipe"]["beerjson"],
+            ):
+                [main] = output["ingredients"]["water_additions"]
+                self.assertEqual(main["calcium"]["value"], 27)
+                self.assertNotIn("amount", main)
+                self.assertIn("Used water composition is incomplete", output["notes"])
+                await self._assert_imported_water(output, None)
+        await self._assert_extract_reimport(mode, beer)
+
+    async def _record_second_export_portion(self, execute, incomplete: bool) -> None:
+        if not incomplete:
+            return
+        state = await execute("register_portion", portion_name="B")
+        portion_id = state["journal"][-1]["entries"][-1]["entry"]["id"]
+        await execute(
+            "record_transfer", portion_id=portion_id, name="B", yeast_index="0"
+        )
+
+    async def _assert_extract_reimport(self, mode, beer) -> None:
+        await self._assert_imported_water(
+            beer, {"mix": 10, "heat": 11, "boil": None}[mode]
+        )
+        if mode == "boil":
+            self.assertGreater(beer["boil"]["boil_time"]["value"], 0)
+        elif mode == "heat":
+            self.assertIn("Planned heat temperature: 72 °C", beer["notes"])
+
+    async def _assert_imported_water(self, beer, liters):
+        imported = await self._command(
+            "import",
+            document=self._document({**beer, "name": beer["name"] + " reimport"}),
+            position=0,
+        )
+        self.assertTrue(imported["success"], imported)
+        recipe_id = imported["result"]["recipe"]["id"]
+        replan = await self._batch_command("create_form", recipe_id=recipe_id)
+        self.assertTrue(replan["success"], replan)
+        form = replan["result"]["form"]
+        self.assertEqual(form["data"].get("mash_water_volume"), liters)
+        self.assertEqual(
+            "scale_recipe" in {field["name"] for field in form["schema"]},
+            liters is not None and liters > 0,
+        )
+        return recipe_id
+
+    def _assert_extract_export_water(self, mode, beer, created) -> None:
+        for recipe in (beer, created["recipe"]["beerjson"]):
+            waters = recipe["ingredients"]["water_additions"]
+            if mode == "boil":
+                [water] = waters
+                self.assertNotIn("amount", water)
+                self.assertEqual(water["name"], "Main water")
+                self.assertEqual(water["calcium"]["value"], 27)
+                self.assertIn("Used water composition is incomplete", recipe["notes"])
+                continue
+            main, *secondary = waters
+            self.assertEqual(main["amount"], {"value": 10, "unit": "l"})
+            self.assertEqual(main["calcium"], {"value": 27, "unit": "mg/l"})
+            self.assertNotIn("potassium", main)
+            if mode == "heat":
+                [reserve] = secondary
+                self.assertEqual(reserve["amount"], {"value": 1, "unit": "l"})
+                self.assertEqual(reserve["calcium"]["value"], 35)
+                self.assertEqual(reserve["potassium"]["value"], 0)
+                self.assertIn("Shared recipe targets retained", recipe["notes"])
+            else:
+                self.assertEqual(secondary, [])
+        if mode != "boil":
+            target = created["recipe"]["target_ions"]["values"]
+            if mode == "mix":
+                self.assertEqual(target["calcium"], 27)
+                self.assertNotIn("potassium", target)
+            else:
+                self.assertEqual(target, {"calcium": 25, "potassium": 0})
+
+    async def test_historical_extract_zero_water_uses_both_exports(self) -> None:
+        for reserve, complete in ((0, True), (2, True), (2, False)):
+            with self.subTest(reserve=reserve, complete=complete):
+                await self._check_historical_extract_zero(reserve, complete)
+
+    async def _check_historical_extract_zero(self, reserve, complete):
+        batch = completed_brew_batch()
+        batch_id = batch["id"] = f"zero-{reserve}-{complete}"
+        brew = batch["brew"]
+        brew["process"] = json.loads((DATA / "processes" / "mix.json").read_text())
+        beer = brew["recipe"]["beerjson"]
+        beer["type"] = "extract"
+        ions = dict.fromkeys(
+            ("calcium", "magnesium", "sodium", "chloride", "sulfate", "bicarbonate"), 25
+        )
+        brew["recipe"]["target_ions"] = {
+            "unit": "mg/l",
+            "values": ions if complete else {"calcium": 25},
+        }
+        ingredients = beer["ingredients"]
+        ingredients.pop("water_additions", None)
+        if complete:
+            ingredients["water_additions"] = [
+                {
+                    "name": "Source water",
+                    "amount": {"unit": "l", "value": 4},
+                    **{
+                        ion: {"unit": "mg/l", "value": value}
+                        for ion, value in ions.items()
+                    },
+                }
+            ]
+        batch["water_plan"] = {
+            "mash_water_volume": tempered_volume_at(0, 20),
+            "sparge_water_volume": tempered_volume_at(0, 20),
+            "sparge_water_reserve_volume": tempered_volume_at(reserve, 20),
+        }
+        brew["journal"] = [
+            journal_entry(1, "preparation", "transition", id="mix", to="mixing"),
+            journal_entry(
+                2, "mixing", "transition", id="prepare", to="prepare_in_fermenter"
+            ),
+            journal_entry(
+                3, "prepare_in_fermenter", "transition", id="done", to="completed"
+            ),
+        ]
+
+        def insert(store):
+            with store.transaction():
+                store.insert("batch", batch_id, batch, summary=batch_summary(batch))
+
+        await self.hass.data[STORAGE].async_run(insert)
+        report = await self._command("report", namespace="brews", batch_id=batch_id)
+        self.assertTrue(report["success"], report)
+        self.assertEqual(report["result"]["volumes"]["total_water_l"], 0)
+        exported = await self._batch_command("export", batch_id=batch_id)
+        created = await self._batch_command(
+            "create_recipe", batch_id=batch_id, name=f"Refined {batch_id}"
+        )
+        self.assertTrue(exported["success"], exported)
+        self.assertTrue(created["success"], created)
+        self.assertEqual(
+            created["result"]["recipe"]["target_ions"], brew["recipe"]["target_ions"]
+        )
+        for output in (
+            import_recipe(exported["result"]["document"], 0, loader=DocumentLoader()),
+            created["result"]["recipe"]["beerjson"],
+        ):
+            if complete:
+                [profile] = output["ingredients"]["water_additions"]
+                self.assertEqual(profile["amount"], {"unit": "l", "value": 0})
+                self.assertEqual({ion: profile[ion]["value"] for ion in ions}, ions)
+            else:
+                self.assertNotIn("water_additions", output["ingredients"])
+            output["name"] = f"{output['name']} {batch_id}"
+            await self._assert_imported_water(output, 0 if complete else None)
+        stored = await self.hass.data[STORAGE].async_run(
+            lambda store: store.read("batch", batch_id)
+        )
+        self.assertEqual(stored.payload["brew"]["recipe"]["beerjson"], beer)
+
+    async def test_extract_planned_process_export_and_preparation_follow_current_revision(
+        self,
+    ) -> None:
+        self._extract_ingredients("mix")
+        author_ibu = {"method": "Other", "value": {"value": 20, "unit": "IBUs"}}
+        self.original["ibu_estimate"] = author_ibu
+        recipe_id = await self._import_plannable_recipe()
+        batch_id = await self._create_batch_id(recipe_id, "2026-07-12T21:30:00Z")
+
+        async def batch(command, **fields):
+            response = await self._batch_command(command, batch_id=batch_id, **fields)
+            self.assertTrue(response["success"], response)
+            return response["result"]
+
+        async def confirm(mode, **parameters):
+            plan = await batch("get")
+            await batch(
+                "confirm_process",
+                mode=mode,
+                **parameters,
+                expected_revision=plan["revision"],
+                expected_recipe_revision=plan["recipe_revision"],
+            )
+            return await batch("get")
+
+        async def beer():
+            return import_recipe(
+                (await batch("export"))["document"], 0, loader=DocumentLoader()
+            )
+
+        async def import_plan(output, name):
+            response = await self._command(
+                "import",
+                document=self._document({**output, "name": name}),
+                position=0,
+            )
+            self.assertTrue(response["success"], response)
+            return response["result"]["recipe"]["id"]
+
+        heat = {"temperature_c": 72, "duration_seconds": 900}
+        plan = await confirm("heat", **heat)
+        await batch(
+            "patch_cooling",
+            expected_revision=plan["revision"],
+            changes={"chiller_type": "immersion", "use_prechiller": True},
+        )
+        self.assertTrue((await batch("get"))["suggest_ice"])
+        self.assertIn("Planned heat temperature: 72 °C", (await beer())["notes"])
+        heat_output = await beer()
+        self.assertIn("Planned heat duration: 900 s", heat_output["notes"])
+        self.assertNotIn("boil", heat_output)
+        heat_id = await import_plan(heat_output, "Reimported heat plan")
+        original_id = batch_id
+        batch_id = await self._create_batch_id(heat_id, "2026-07-14T20:30:00Z")
+        self.assertEqual(
+            (await batch("get"))["process_selection"]["status"], "confirmation_required"
+        )
+        self.assertEqual(
+            (await confirm("heat", **heat))["process_selection"],
+            {"status": "ready", "mode": "heat"},
+        )
+        batch_id = original_id
+        mix = await confirm("mix")
+        self.assertFalse(mix["suggest_ice"])
+        ice = "freeze_prechiller_ice"
+        self.assertNotIn(ice, {task["kind"] for task in mix["preparation_tasks"]})
+        refused = await self._batch_command(
+            "send_preparation",
+            batch_id=batch_id,
+            selected=[ice],
+            expected_revision=mix["revision"],
+            expected_recipe_revision=mix["recipe_revision"],
+        )
+        self.assertFalse(refused["success"], refused)
+        self.assertNotIn("Prechiller:", (await beer())["notes"])
+        self.client = self._connect(admin=False)
+        plan = await confirm("heat", **heat)
+        self.assertTrue(plan["suggest_ice"])
+        self.assertIn(ice, {task["kind"] for task in plan["preparation_tasks"]})
+
+        plan = await confirm("boil", duration_seconds=1200)
+        self.assertEqual(
+            (await beer())["boil"]["boil_time"], {"value": 1200, "unit": "sec"}
+        )
+        self.assertEqual((await beer())["ibu_estimate"], author_ibu)
+        self.assertIn("author estimate retained", (await beer())["notes"])
+        boil_id = await import_plan(await beer(), "Reimported boil plan")
+        pending_id = batch_id
+        batch_id = await self._create_batch_id(boil_id, "2026-07-14T22:30:00Z")
+        self.assertEqual(
+            (await batch("get"))["process_selection"],
+            {"status": "ready", "mode": "boil"},
+        )
+        author_plan = await confirm("boil", duration_seconds=600)
+        authored = await beer()
+        self.assertEqual(authored["boil"]["boil_time"], {"value": 1200, "unit": "sec"})
+        self.assertNotIn("Planned boil duration: 600 s", authored["notes"])
+        pinned_author = await batch(
+            "start",
+            expected_revision=author_plan["revision"],
+            expected_recipe_revision=author_plan["recipe_revision"],
+        )
+        self.assertEqual(
+            pinned_author["batch"]["brew"]["recipe"]["beerjson"]["boil"]["boil_time"],
+            {"value": 1200, "unit": "sec"},
+        )
+        batch_id = pending_id
+        pending_id = batch_id
+        batch_id = await self._create_batch_id(recipe_id, "2026-07-14T21:30:00Z")
+        scoped = await confirm("boil", duration_seconds=1200)
+        started = await batch(
+            "start",
+            expected_revision=scoped["revision"],
+            expected_recipe_revision=scoped["recipe_revision"],
+        )
+        self.assertEqual(
+            (await beer())["boil"]["boil_time"], {"value": 1200, "unit": "sec"}
+        )
+        cancelled = await self._execute_brew(
+            batch_id,
+            "cancel_brew",
+            expected_revision=started["revision"],
+            confirm_skips=True,
+            values={},
+        )
+        self.assertTrue(cancelled["success"], cancelled)
+        self.assertEqual(
+            (await beer())["boil"]["boil_time"], {"value": 1200, "unit": "sec"}
+        )
+        cancelled_id = batch_id
+        batch_id = pending_id
+        changed = await self._command(
+            "set_water_targets",
+            recipe_id=recipe_id,
+            expected_revision=plan["recipe_revision"],
+            values={"calcium": 25},
+        )
+        self.assertTrue(changed["success"], changed)
+        self.assertNotIn("boil", await beer())
+        newer = {**self.original, "boil": {"boil_time": {"value": 1800, "unit": "sec"}}}
+        replaced = await self._command(
+            "reimport",
+            recipe_id=recipe_id,
+            document=self._document(newer),
+            position=0,
+            expected_revision=changed["result"]["revision"],
+        )
+        self.assertTrue(replaced["success"], replaced)
+        batch_id = cancelled_id
+        self.assertEqual(
+            (await beer())["boil"]["boil_time"], {"value": 1200, "unit": "sec"}
+        )
+
     async def test_beerjson_export_and_recipe_creation_use_committed_brew(self) -> None:
         recipe_id = await self._import_plannable_recipe()
         original = (

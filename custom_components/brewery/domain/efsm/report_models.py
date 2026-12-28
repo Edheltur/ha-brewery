@@ -120,6 +120,9 @@ class VolumeBalance:
     final_output_issue: VolumeIssue | None = None
     planned_output_l: float | None = None
     output_delta_l: float | None = None
+    prepared_main_used_l: float = 0
+    prepared_secondary_used_l: float = 0
+    has_unattributed_added_water: bool = False
     initial_ratio_l_per_kg: float | None = None
     planned_initial_ratio_l_per_kg: float | None = None
     final_ratio_l_per_kg: float | None = None

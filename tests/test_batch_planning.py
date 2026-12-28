@@ -249,8 +249,8 @@ class BatchPlanningTest(unittest.TestCase):
                 {"mix": path},
             ),
             patch(
-                "custom_components.brewery.documents.process_registry._START_ENABLED",
-                frozenset({"all_grain", "mix"}),
+                "custom_components.brewery.documents.process_registry._START_TYPES",
+                frozenset({"all grain", "extract", "mead"}),
             ),
         ):
             for juice, confirmed, reserve in (
@@ -432,15 +432,9 @@ class BatchPlanningTest(unittest.TestCase):
                 }
             )
         )
-        with (
-            patch.dict(
-                "custom_components.brewery.documents.process_registry._CONFIGURATIONS",
-                {"mix": test_graph},
-            ),
-            patch(
-                "custom_components.brewery.documents.process_registry._START_ENABLED",
-                frozenset({"all_grain", "mix"}),
-            ),
+        with patch.dict(
+            "custom_components.brewery.documents.process_registry._CONFIGURATIONS",
+            {"mix": test_graph},
         ):
             batch = self.planning.confirm_process(
                 batch_id,
@@ -2113,8 +2107,8 @@ class BatchPlanningTest(unittest.TestCase):
         beer.pop("boil", None)
         recipe = self.catalog.import_new(json.dumps(source), 0)
         for mode, duration, temperature, status in (
-            ("heat", 30, 65, "unavailable"),
-            ("boil", 30, None, "unavailable"),
+            ("heat", 30, 65, "ready"),
+            ("boil", 30, None, "ready"),
             ("other", 30, None, "incompatible_mode"),
             ("boil", 0, None, "parameters_required"),
             ("heat", -1, 65, "parameters_required"),
@@ -2138,7 +2132,7 @@ class BatchPlanningTest(unittest.TestCase):
                 if mode != "other":
                     expected["mode"] = mode
                 self.assertEqual(selected.selection, expected)
-                self.assertIsNone(selected.process)
+                self.assertEqual(selected.process is not None, status == "ready")
 
         beer["type"] = "partial mash"
         unsupported = self.catalog.import_new(json.dumps(source), 0)
@@ -2182,14 +2176,8 @@ class BatchPlanningTest(unittest.TestCase):
             select_process(
                 self.loader, recipe.payload, recipe.revision, clarification
             ).selection,
-            {"status": "unavailable", "mode": "mix"},
+            {"status": "ready", "mode": "mix"},
         )
-        with self.assertRaisesRegex(ProcessSelectionError, "unavailable"):
-            self.planning.start(
-                batch_id,
-                expected_revision=accepted.revision,
-                expected_recipe_revision=recipe.revision,
-            )
         with self.assertRaises(RevisionConflictError):
             confirm(batch.revision, recipe.revision, mode="mix")
         revised = self.catalog.reimport(
@@ -2232,15 +2220,9 @@ class BatchPlanningTest(unittest.TestCase):
             confirmation=draft.confirmation,
             expected_revision=confirmed_again.revision,
         )
-        with (
-            patch.dict(
-                "custom_components.brewery.documents.process_registry._CONFIGURATIONS",
-                {"mix": path},
-            ),
-            patch(
-                "custom_components.brewery.documents.process_registry._START_ENABLED",
-                frozenset({"all_grain", "mix"}),
-            ),
+        with patch.dict(
+            "custom_components.brewery.documents.process_registry._CONFIGURATIONS",
+            {"mix": path},
         ):
             preview = select_process(
                 self.loader,

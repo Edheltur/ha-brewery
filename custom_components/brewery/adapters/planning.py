@@ -18,7 +18,7 @@ from ..documents.catalog_projection import batch_summaries
 from ..documents.hop_plan import HopPlanStatus, hop_plan_status
 from ..documents.hop_projection import effective_hops, effective_plan, project_recipe
 from ..documents.instruments import instrument_profiles
-from ..documents.process_registry import select_process
+from ..documents.process_registry import select_process, supports_planned_cooling
 from ..documents.recipe_catalog import RecipeCatalog, RecipeNotFoundError
 from ..documents.recipe_water import recipe_targets_mg_l
 from ..domain.calculations.brew_context import (
@@ -32,12 +32,14 @@ from ..domain.calculations.recipe_scaling import RecipeScalingError
 from ..domain.calculations.recipe_style import resolve_bjcp_style
 from ..domain.calculations.water_volumes import (
     WaterVolumeDefaults,
+    extract_main_water_required,
     liters,
     uses_total_water,
     water_volume_defaults,
 )
 from ..domain.efsm.addition_timing import boil_addition_remaining, is_cooling_addition
 from ..domain.efsm.brew_report import non_grain_planned_ratios
+from ..domain.efsm.non_grain import is_non_grain
 from ..domain.quantities import Mass, Volume, is_mass
 from ..domain.storage.sqlite import RevisionConflictError
 from ..domain.tempered_volumes import (
@@ -278,6 +280,14 @@ def _project_process_and_diagnostics(
     result["process_selection"] = selected.selection
     if uses_total_water(original):
         result["water_scaling_mode"] = "total"
+        main = result["batch"].get("water_plan", {}).get("mash_water_volume")
+        main_l = (
+            TemperedVolume(main).liters_at(REFERENCE_TEMPERATURE_C)
+            if main is not None
+            else None
+        )
+        if extract_main_water_required(original, main_l):
+            result["extract_main_water_required"] = True
     if selected.selection["status"] == "ready":
         result["start_form"] = {
             "schema": [
@@ -404,9 +414,12 @@ def _get(
         _project_process_and_diagnostics(
             loader, result, recipe.payload, recipe.revision, match
         )
-        result["suggest_ice"] = suggests_ice(batch.get("clarifications", {}))
+        cooling = supports_planned_cooling(result["process_selection"])
+        result["suggest_ice"] = cooling and suggests_ice(
+            batch.get("clarifications", {})
+        )
         rows: list[PreparationTask] = []
-        for task in preparation_tasks(batch, recipe.payload):
+        for task in preparation_tasks(batch, recipe.payload, cooling=cooling):
             row: PreparationTask = {
                 "kind": task.kind,
                 "recipe_name": task.recipe_name,
@@ -542,7 +555,13 @@ def _project_hops(
         if "recipe_id" in batch["brew"]:
             result["effective_recipe"] = scaled
         return
-    if forecast := plan.get("forecast"):
+    brew = batch["brew"]
+    extract_route = (
+        is_non_grain(brew)
+        if "recipe" in brew
+        else original["beerjson"]["type"] == "extract"
+    )
+    if not extract_route and (forecast := plan.get("forecast")) is not None:
         result["effective_hop_ibu"] = forecast["baseline_ibu"]
         if scenario_range := forecast.get("range"):
             result["effective_hop_range"] = scenario_range
@@ -902,6 +921,18 @@ def _update_batch(planning: BatchPlanning, msg: dict[str, Any]) -> object:
                     expected_recipe_revision=msg["expected_recipe_revision"],
                     indices=msg["milling_indices"],
                     conditioning=_conditioning(msg.get("grain_conditioning")),
+                )
+            )
+        case "brewery/batches/confirm_process":
+            return _result(
+                planning.confirm_process(
+                    batch_id,
+                    expected_revision=revision,
+                    expected_recipe_revision=msg["expected_recipe_revision"],
+                    mode=msg["mode"],
+                    duration_seconds=msg.get("duration_seconds"),
+                    temperature_c=msg.get("temperature_c"),
+                    liquid_base_confirmed=msg.get("liquid_base_confirmed", False),
                 )
             )
         case "brewery/batches/set_water_volumes":

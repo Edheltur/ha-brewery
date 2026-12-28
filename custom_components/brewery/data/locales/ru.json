@@ -2033,6 +2033,15 @@
       "unauthorized": "Удалять рецепты и партии могут только администраторы"
     },
     "planning": {
+      "process_title": "Приготовление сусла",
+      "process_author_boil": "Кипячение по рецепту",
+      "process_mix": "Смешивание без термообработки",
+      "process_heat": "Термообработка без кипячения",
+      "process_boil": "Кипячение",
+      "process_duration": "Длительность, с",
+      "process_temperature": "Температура, °C",
+      "process_confirm": "Подтвердить режим",
+      "process_confirmation_required": "Перед стартом подтвердите режим приготовления.",
       "tabs": {
         "overview": "Обзор",
         "technology": "Технология",
@@ -2145,6 +2154,7 @@
       "no_salts": "Без добавления солей",
       "reschedule": "Перенести дату",
       "add_water_preparation": "Добавить водоподготовку",
+      "extract_main_water_required": "Для старта экстрактной варки укажите положительный объём основной воды",
       "mineralization_missing": "Не сохранена минерализация воды",
       "mineralization_not_calculated": "Минерализация не рассчитана",
       "edit_volumes": "Изменить водоподготовку",

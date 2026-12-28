@@ -387,6 +387,7 @@ const canStart = computed(
     status.value !== undefined &&
     !batch.value?.scaling_outdated &&
     !startDiagnosticReasons.value.length &&
+    !batch.value?.extract_main_water_required &&
     !technologyBlocked() &&
     !waterDirty.value &&
     !activeScale.value &&
@@ -398,6 +399,7 @@ const startReasons = computed(() => {
   return (
     [
       ...startDiagnosticReasons.value,
+      batch.value?.extract_main_water_required && "ui.planning.extract_main_water_required",
       batch.value?.scaling_outdated && "ui.planning.scaling_outdated",
       block === "required"
         ? "ui.planning.mineralization_missing"
@@ -432,6 +434,60 @@ const savedRecipe = computed(() => {
   const brew = batch.value?.batch.brew;
   return batch.value?.effective_recipe ?? (brew && "recipe" in brew ? brew.recipe : undefined);
 });
+const extractPlanning = computed(
+  () => savedRecipe.value?.beerjson.type === "extract" && Boolean(batch.value?.edit_form),
+);
+const authorBoil = computed(() => (savedRecipe.value?.beerjson.boil?.boil_time.value ?? 0) > 0);
+const processMode = ref<"boil" | "heat" | "mix">("mix");
+const processDuration = ref<number>();
+const processTemperature = ref<number>();
+watch(
+  batch,
+  (current) => {
+    const saved = current?.batch.clarifications?.process;
+    const valid = saved?.recipe_revision === current?.recipe_revision ? saved : undefined;
+    const mode = current?.process_selection?.mode;
+    processMode.value = mode && mode !== "all_grain" ? mode : "mix";
+    processDuration.value = valid?.duration_seconds;
+    processTemperature.value = valid?.temperature_c;
+  },
+  { immediate: true },
+);
+const hasProcessParameters = computed(
+  () =>
+    processMode.value === "mix" ||
+    (typeof processDuration.value === "number" &&
+      Number.isSafeInteger(processDuration.value) &&
+      processDuration.value > 0 &&
+      (processMode.value !== "heat" || Number.isFinite(processTemperature.value))),
+);
+function saveProcess() {
+  const current = batch.value;
+  if (
+    !current ||
+    current.recipe_revision === undefined ||
+    !extractPlanning.value ||
+    (!authorBoil.value && !hasProcessParameters.value)
+  )
+    return;
+  const mode = authorBoil.value ? "boil" : processMode.value;
+  const expected_recipe_revision = current.recipe_revision;
+  const duration_seconds = mode === "mix" || authorBoil.value ? undefined : processDuration.value;
+  const temperature_c = mode === "heat" ? processTemperature.value : undefined;
+  void run(async (client) => {
+    if (!client.user || reloadRequired.value) return;
+    const epoch = session.connectionEpoch;
+    await callBreweryWS(client, {
+      type: "brewery/batches/confirm_process",
+      ...revision(current),
+      expected_recipe_revision,
+      mode,
+      ...(duration_seconds === undefined ? {} : { duration_seconds }),
+      ...(temperature_c === undefined ? {} : { temperature_c }),
+    });
+    if (!session.disposed && epoch === session.connectionEpoch) await read(client);
+  });
+}
 const waterEditor = useWaterVolumeEditor({
   session,
   id,
@@ -932,6 +988,59 @@ watch(technologyEditable, (editable) => {
         @retry="retryTechnology"
         @reload="run(read)"
       >
+        <section v-if="extractPlanning" class="process-settings">
+          <h3>{{ i18n.t("ui.planning.process_title") }}</h3>
+          <template v-if="authorBoil">
+            <p>{{ i18n.t("ui.planning.process_author_boil") }}</p>
+            <ha-button
+              v-if="batch.process_selection?.status === 'confirmation_required'"
+              type="button"
+              :disabled="!technologyEditable || pending || reloadRequired"
+              @click="saveProcess"
+            >
+              {{ i18n.t("ui.planning.process_confirm") }}
+            </ha-button>
+          </template>
+          <fieldset v-else :disabled="!technologyEditable || pending || reloadRequired">
+            <label>
+              {{ i18n.t("ui.planning.process_title") }}
+              <select v-model="processMode">
+                <option value="mix">{{ i18n.t("ui.planning.process_mix") }}</option>
+                <option value="heat">{{ i18n.t("ui.planning.process_heat") }}</option>
+                <option value="boil">{{ i18n.t("ui.planning.process_boil") }}</option>
+              </select>
+            </label>
+            <label v-if="processMode !== 'mix'">
+              {{ i18n.t("ui.planning.process_duration") }}
+              <input
+                v-model.number="processDuration"
+                type="number"
+                min="1"
+                step="1"
+                inputmode="numeric"
+              />
+            </label>
+            <label v-if="processMode === 'heat'">
+              {{ i18n.t("ui.planning.process_temperature") }}
+              <input
+                v-model.number="processTemperature"
+                type="number"
+                step="any"
+                inputmode="decimal"
+              />
+            </label>
+            <ha-button
+              type="button"
+              :disabled="!technologyEditable || pending || reloadRequired || !hasProcessParameters"
+              @click="saveProcess"
+            >
+              {{ i18n.t("ui.planning.process_confirm") }}
+            </ha-button>
+            <p v-if="batch.process_selection?.status === 'confirmation_required'" role="status">
+              {{ i18n.t("ui.planning.process_confirmation_required") }}
+            </p>
+          </fieldset>
+        </section>
         <BatchWaterPlan
           :batch="batch"
           :id="id"
@@ -1026,5 +1135,30 @@ watch(technologyEditable, (editable) => {
 }
 .batch-style {
   overflow-wrap: anywhere;
+}
+
+.process-settings fieldset {
+  display: grid;
+  gap: var(--ha-space-3, 12px);
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-inline-size: 0;
+}
+.process-settings label {
+  display: grid;
+  gap: var(--ha-space-1, 4px);
+}
+.process-settings input,
+.process-settings select {
+  box-sizing: border-box;
+  min-block-size: 44px;
+  max-inline-size: 100%;
+  font: inherit;
+  color: var(--primary-text-color);
+  background: var(--card-background-color);
+  border: 1px solid var(--divider-color);
+  border-radius: var(--ha-border-radius-sm, 4px);
+  padding-inline: var(--ha-space-2, 8px);
 }
 </style>

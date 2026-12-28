@@ -2295,6 +2295,28 @@
           ],
           "additionalProperties": false
         },
+        "brewery/batches/confirm_process": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "object",
+              "properties": {
+                "batch_id": {"type": "string"},
+                "expected_revision": {"type": "integer"},
+                "expected_recipe_revision": {"type": "integer"},
+                "mode": {"$ref": "process_selection.json#/$defs/ProcessMode"},
+                "duration_seconds": {"$ref": "batch.json#/properties/clarifications/properties/process/properties/duration_seconds"},
+                "temperature_c": {"type": "number"},
+                "liquid_base_confirmed": {"type": "boolean"}
+              },
+              "required": ["batch_id", "expected_revision", "expected_recipe_revision", "mode"],
+              "additionalProperties": false
+            },
+            "result": {"$ref": "#/$defs/BatchResult"}
+          },
+          "required": ["request", "result"],
+          "additionalProperties": false
+        },
         "brewery/batches/set_water_volumes": {
           "type": "object",
           "properties": {
@@ -2590,6 +2612,7 @@
         "brewery/batches/range_hop_calculation",
         "brewery/batches/preview_hop_aging",
         "brewery/batches/save_hop_plan",
+        "brewery/batches/confirm_process",
         "brewery/batches/set_water_volumes",
         "brewery/batches/preview_grain",
         "brewery/batches/send_preparation",
@@ -3185,6 +3208,7 @@
             "accepted"
           ]
         },
+        "extract_main_water_required": {"const": true},
         "suggest_ice": {"type": "boolean"},
         "preparation_tasks": {"type": "array", "items": {"$ref": "#/$defs/PreparationTask"}},
         "start_form": { "$ref": "forms.json#/$defs/FormDefinition" },

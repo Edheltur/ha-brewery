@@ -2033,6 +2033,15 @@
       "unauthorized": "Only administrators can delete Brewery items"
     },
     "planning": {
+      "process_title": "Wort preparation",
+      "process_author_boil": "Boil according to the recipe",
+      "process_mix": "Mix without thermal treatment",
+      "process_heat": "Heat without boiling",
+      "process_boil": "Boil",
+      "process_duration": "Duration, s",
+      "process_temperature": "Temperature, °C",
+      "process_confirm": "Confirm preparation mode",
+      "process_confirmation_required": "Confirm the preparation mode before starting.",
       "tabs": {
         "overview": "Overview",
         "technology": "Technology",
@@ -2145,6 +2154,7 @@
       "no_salts": "No salt additions",
       "reschedule": "Reschedule",
       "add_water_preparation": "Add water preparation",
+      "extract_main_water_required": "Enter a positive main water volume to start an extract brew",
       "mineralization_missing": "Water mineralization has not been saved",
       "mineralization_not_calculated": "Mineralization has not been calculated",
       "edit_volumes": "Edit water preparation",

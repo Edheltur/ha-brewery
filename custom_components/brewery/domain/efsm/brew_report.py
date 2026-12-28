@@ -1166,6 +1166,14 @@ def _non_grain_balances(
         if entry["type"] == "sparge_water_added"
         or (entry["type"] == "top_up_water_added" and not entry.get("from_reserve"))
     )
+    prepared_secondary = _sum_known(
+        [
+            _liters(TemperedVolume(entry["volume"]))
+            for _, _, entry in material
+            if entry["type"] == "sparge_water_added"
+            or (entry["type"] == "top_up_water_added" and entry.get("from_reserve"))
+        ]
+    )
     planned_charges_accounted = (
         main_plan is not None
         and dilution_plan is not None
@@ -1357,6 +1365,14 @@ def _non_grain_balances(
         planned_initial_ratio_l_per_kg=planned_initial,
         final_ratio_l_per_kg=_ratio(water, _sum_known(final_masses)),
         planned_final_ratio_l_per_kg=planned_final,
+        prepared_main_used_l=main_used,
+        prepared_secondary_used_l=prepared_secondary or 0,
+        has_unattributed_added_water=any(
+            entry["type"] == "top_up_water_added"
+            and not entry.get("from_reserve")
+            and entry["volume"]["volume"]["value"] > 0
+            for _, _, entry in material
+        ),
         total_water_l=water,
         boil_start_l=start_l,
         planned_boil_start_l=None,

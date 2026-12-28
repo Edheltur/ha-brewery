@@ -47,6 +47,9 @@ const exportDates = params.has("exportDates");
 const timeZone = exportDates && batchStatus === "planned" ? "Pacific/Honolulu" : "Europe/Riga";
 const startedAt = exportDates ? "2026-10-26T22:30:00Z" : date;
 const endedAt = exportDates ? "2026-10-28T01:00:00Z" : date;
+const extractPlanning = params.has("extractPlanning");
+let extractProcess;
+let extractRevision = 5;
 const primingVisual = params.has("primingVisual");
 if (primingVisual) {
   window.registerPrimingControls = async () => {
@@ -1075,6 +1078,41 @@ const callWS = async (msg) => {
             limited_estimate: true,
           }
         : { model: "priming-v1", reason: "missing_inputs" };
+    case "brewery/batches/confirm_process":
+      if (!extractPlanning || msg.expected_recipe_revision !== 1) throw Error(msg.type);
+      if (extractRevision === 6) extractRevision++;
+      if (msg.expected_revision !== extractRevision) throw { code: "planning_conflict" };
+      if (extractRevision === 9) {
+        return new Promise((resolve) => {
+          window.fixture.reconnectExtract = () => {
+            connection.connected = false;
+            connection.dispatchEvent(new Event("disconnected"));
+            extractProcess = {
+              mode: "heat",
+              recipe_id: recipe.id,
+              recipe_revision: 1,
+              duration_seconds: 960,
+              temperature_c: 74,
+            };
+            extractRevision = 11;
+            connection.connected = true;
+            connection.dispatchEvent(new Event("ready"));
+          };
+          window.fixture.releaseExtract = () =>
+            resolve({
+              batch: { id: msg.batch_id, clarifications: { process: { mode: "mix" } } },
+              revision: 10,
+            });
+        });
+      }
+      extractProcess = {
+        mode: msg.mode,
+        recipe_id: recipe.id,
+        recipe_revision: 1,
+        duration_seconds: msg.duration_seconds,
+        temperature_c: msg.temperature_c,
+      };
+      return { batch: { id: msg.batch_id }, revision: ++extractRevision };
     case "brewery/batches/get":
       if (waterPlanning) return waterBatch();
       if (failBatchRead) {
@@ -1084,6 +1122,7 @@ const callWS = async (msg) => {
       return {
         batch: {
           id: hopReport ? msg.batch_id : "batch-1",
+          ...(extractProcess && { clarifications: { process: extractProcess } }),
           ...(savedRangePlan && { hop_plan: savedRangePlan }),
           ...(notesMode && params.has("scale") && { recipe_scale: Number(params.get("scale")) }),
           ...(hopRefinementReport && {
@@ -1116,7 +1155,19 @@ const callWS = async (msg) => {
                       : [],
                 },
         },
-        revision: savedRangePlan ? 6 : 5,
+        revision: extractPlanning ? extractRevision : savedRangePlan ? 6 : 5,
+        ...(extractPlanning && {
+          effective_recipe: {
+            ...recipe,
+            beerjson: { ...recipe.beerjson, type: "extract", boil: undefined },
+          },
+          recipe_revision: 1,
+          water_scaling_mode: "total",
+          water_plan_status: "manual",
+          process_selection: extractProcess
+            ? { mode: extractProcess.mode, status: "ready" }
+            : { mode: "mix", status: "confirmation_required" },
+        }),
         ...(hopRange && {
           effective_recipe: recipe,
           recipe_revision: 1,

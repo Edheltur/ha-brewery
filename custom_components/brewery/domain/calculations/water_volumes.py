@@ -29,6 +29,11 @@ def uses_total_water(recipe: Recipe) -> bool:
     return recipe["beerjson"]["type"] in {"extract", "mead"}
 
 
+def extract_main_water_required(recipe: Recipe, main_l: float | None) -> bool:
+    """Identify an explicit zero main charge that blocks the extract route."""
+    return recipe["beerjson"]["type"] == "extract" and main_l == 0
+
+
 def has_juice_base(recipe: Recipe) -> bool:
     """Recognize explicitly quantified juice as a liquid base in mead."""
     if recipe["beerjson"]["type"] != "mead":

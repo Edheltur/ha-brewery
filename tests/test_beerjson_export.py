@@ -829,6 +829,207 @@ class BeerJsonExportTest(TestCase):
                     {1: "boil", 2: "boil", 3: "cooling"},
                 )
 
+    def test_extract_mix_exports_final_volume_and_known_zero_water(self) -> None:
+        raw = _batch()
+        brew = raw["brew"]
+        brew["process"] = json.loads((DATA / "processes" / "mix.json").read_text())
+        beer = brew["recipe"]["beerjson"]
+        beer["type"] = "extract"
+        beer["batch_size"] = _quantity(20, "l")
+        beer["ingredients"]["water_additions"] = [
+            {
+                "name": "Source water",
+                "amount": _quantity(4, "l"),
+                **{
+                    ion: _quantity(25, "mg/l")
+                    for ion in (
+                        "calcium",
+                        "magnesium",
+                        "sodium",
+                        "chloride",
+                        "sulfate",
+                        "bicarbonate",
+                    )
+                },
+            }
+        ]
+        raw["water_plan"] = {
+            "mash_water_volume": _volume(0, 20),
+            "sparge_water_volume": _volume(0, 20),
+            "sparge_water_reserve_volume": _volume(2, 20),
+        }
+        brew["journal"] = [
+            _entry(1, "preparation", "transition", to="mixing", id="mix"),
+            _entry(
+                2,
+                "mixing",
+                "operation_completed",
+                action="register_portion",
+                portion_name="A",
+                id="portion",
+            ),
+            _entry(3, "mixing", "transition", to="prepare_in_fermenter", id="prepare"),
+            _entry(
+                4,
+                "prepare_in_fermenter",
+                "fermenter_preparation",
+                portion_id="portion",
+                name="A",
+                id="anchor",
+                yeast_index=None,
+            ),
+            _entry(
+                5,
+                "prepare_in_fermenter",
+                "measurement",
+                metric="volume",
+                portion_id="portion",
+                value=_volume(19, 20),
+                id="volume",
+            ),
+            _entry(
+                8,
+                "prepare_in_fermenter",
+                "transition",
+                to="completed",
+                id="complete",
+            ),
+        ]
+        original = deepcopy(beer)
+        for reserve in (0, 2):
+            with self.subTest(reserve=reserve):
+                raw["water_plan"]["sparge_water_reserve_volume"] = _volume(reserve, 20)
+                result = self._batch_recipe(raw)
+                exported = import_recipe(
+                    json.dumps(result.document), 0, loader=self.loader
+                )
+                self.assertEqual(exported["batch_size"], _quantity(19, "l"))
+                self.assertEqual(
+                    exported["ingredients"]["water_additions"][0]["amount"],
+                    _quantity(0, "l"),
+                )
+                self.assertEqual(beer, original)
+
+        draft = deepcopy(raw)
+        draft["brew"]["journal"].pop()
+        [planned] = self._batch_recipe(draft).document["beerjson"]["recipes"]
+        self.assertEqual(planned["batch_size"], _quantity(20, "l"))
+        self.assertEqual(
+            planned["ingredients"]["water_additions"][0]["amount"], _quantity(0, "l")
+        )
+        self.assertIn("0 L (plan)", planned["notes"])
+
+        draft["water_plan"].update(
+            mash_water_volume=_volume(5, 20),
+            sparge_water_volume=_volume(7, 20),
+            salt_additions={},
+            salt_additions_basis="a" * 64,
+            calculated_profiles_mg_l={
+                vessel: dict.fromkeys(
+                    (
+                        "calcium",
+                        "magnesium",
+                        "sodium",
+                        "chloride",
+                        "sulfate",
+                        "bicarbonate",
+                    ),
+                    25,
+                )
+                for vessel in ("mash", "sparge")
+            },
+        )
+        [prepared] = self._batch_recipe(draft).document["beerjson"]["recipes"]
+        self.assertEqual(
+            [water["amount"] for water in prepared["ingredients"]["water_additions"]],
+            [_quantity(5, "l"), _quantity(7, "l")],
+        )
+
+        partial = deepcopy(raw)
+        partial_recipe = partial["brew"]["recipe"]
+        partial_recipe["target_ions"] = {"unit": "mg/l", "values": {"chloride": 25}}
+        partial_recipe["beerjson"]["ingredients"].pop("water_additions")
+        [unrepresentable] = self._batch_recipe(partial).document["beerjson"]["recipes"]
+        self.assertNotIn("water_additions", unrepresentable["ingredients"])
+        self.assertIn("0 L (recorded)", unrepresentable["notes"])
+        self.assertIn("Earlier amounts omitted", unrepresentable["notes"])
+
+        self._assert_extract_export_keeps_incompatible_dose_on_plan(raw)
+
+        split = deepcopy(raw)
+        split["brew"]["journal"].insert(
+            -1,
+            _entry(
+                6,
+                "prepare_in_fermenter",
+                "operation_completed",
+                action="register_portion",
+                portion_name="B",
+                id="portion-b",
+            ),
+        )
+        [incomplete] = self._batch_recipe(split).document["beerjson"]["recipes"]
+        self.assertEqual(incomplete["batch_size"], _quantity(20, "l"))
+        self.assertIn("planned batch size retained", incomplete["notes"])
+
+        batch = self.loader.batch_payload(raw)
+        saved_brew = batch["brew"]
+        self.assertIn("recipe", saved_brew)
+        saved_brew["journal"].insert(
+            -1,
+            _entry(
+                6,
+                "prepare_in_fermenter",
+                "measurement",
+                metric="volume",
+                portion_id="portion",
+                value={
+                    "volume": _quantity(18, "l"),
+                    "temperature": _quantity(103, "C"),
+                },
+                id="invalid-volume",
+            ),
+        )
+        result = export_batch(
+            batch, None, profiles=None, observed_at=_OBSERVED, loader=self.loader
+        )
+        [exported] = result.document["beerjson"]["recipes"]
+        self.assertEqual(exported["batch_size"], _quantity(20, "l"))
+        self.assertIn("planned batch size retained", exported["notes"])
+
+    def _assert_extract_export_keeps_incompatible_dose_on_plan(self, raw):
+        raw = deepcopy(raw)
+        brew = raw["brew"]
+        planned = {
+            "name": "Liquid extract",
+            "type": "extract",
+            "color": _quantity(10, "EBC"),
+            "amount": _quantity(18, "l"),
+            "yield": {"fine_grind": _quantity(75, "%")},
+        }
+        brew["recipe"]["beerjson"]["ingredients"]["fermentable_additions"] = [planned]
+        batch = self.loader.batch_payload(raw)
+        saved_brew = batch["brew"]
+        assert "recipe" in saved_brew
+        saved_brew["journal"].insert(
+            2,
+            _entry(
+                2,
+                "mixing",
+                "ingredient_added",
+                id="incompatible-dose",
+                ingredient_kind="fermentable",
+                recipe_addition_index=0,
+                amount=_quantity(17, "kg"),
+            ),
+        )
+        result = export_batch(
+            batch, None, profiles=None, observed_at=_OBSERVED, loader=self.loader
+        )
+        [exported] = result.document["beerjson"]["recipes"]
+        self.assertEqual(exported["ingredients"]["fermentable_additions"], [planned])
+        self.assertIn("recorded doses incompatible", exported["notes"])
+
     def test_export_copy_is_independent_of_source_and_sibling_export(self) -> None:
         source = self.loader.recipe_payload(stock_example("recipe.json"))
         first = export_recipe(source, loader=self.loader)

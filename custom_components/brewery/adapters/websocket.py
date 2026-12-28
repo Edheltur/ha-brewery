@@ -32,6 +32,7 @@ from jsonschema import Draft202012Validator  # type: ignore[import-untyped]
 from ..documents.batch_planning import (
     BatchPlanning,
     BatchStartedError,
+    ExtractMainWaterRequiredError,
     HopPlanDraft,
     HopPlanPassportConflictError,
     LiquidBaseRequiredError,
@@ -691,20 +692,21 @@ def _export_command(
     else:
         with store.read_transaction():
             batch = _read_export_batch(planning, msg["batch_id"])
-            original = (
-                planning.original_recipe(batch)
-                if "recipe_id" in batch["brew"]
-                else None
-            )
-        effective = profiles = None
-        if original is not None:
-            if planning.scaling_outdated(batch, original):
-                raise RecipeScaleOutdatedError
-            effective = planning.effective_recipe(batch, original)
-            profiles = planning.calculated_water_profiles(batch, original=original)
+            brew = batch["brew"]
+            saved = catalog.read(brew["recipe_id"]) if "recipe_id" in brew else None
+            if "recipe_id" in brew and saved is None:
+                raise RecipeNotFoundError(brew["recipe_id"])
+            original = saved.payload if saved is not None else None
+            effective = profiles = None
+            if original is not None:
+                if planning.scaling_outdated(batch, original):
+                    raise RecipeScaleOutdatedError
+                effective = planning.effective_recipe(batch, original)
+                profiles = planning.calculated_water_profiles(batch, original=original)
         exported = export_batch(
             batch,
             effective,
+            recipe_revision=saved.revision if saved is not None else None,
             planned_hops=effective_plan(batch, original)
             if original is not None
             else None,
@@ -766,6 +768,10 @@ _PLANNING_ERRORS: dict[type[Exception], tuple[str, str]] = {
     UnsupportedMashError: (
         "unsupported_mash",
         "The recipe contains an unsupported mash step",
+    ),
+    ExtractMainWaterRequiredError: (
+        "extract_main_water_required",
+        "Enter a positive main water volume to start an extract brew",
     ),
     LiquidBaseRequiredError: (
         "liquid_base_required",
@@ -2051,7 +2057,21 @@ def _command_schemas() -> dict[str, VolDictType]:
         _SCHEMA.with_name("hop-package.json").read_text(encoding="utf-8")
     )
 
+    process = json.loads(
+        _SCHEMA.with_name("process_selection.json").read_text(encoding="utf-8")
+    )
+
     fields = {
+        ("$ref", "process_selection.json#/$defs/ProcessMode"): schema_validator(
+            process["$defs"]["ProcessMode"], "Expected a supported process mode"
+        ),
+        (
+            "$ref",
+            "batch.json#/properties/clarifications/properties/process/properties/duration_seconds",
+        ): schema_validator(
+            clarifications["process"]["properties"]["duration_seconds"],
+            "Expected a positive duration in seconds",
+        ),
         ("$ref", "batch.json#/properties/carbonations/items"): dict,
         ("$ref", "#/$defs/HopPackageRevision"): definition_validator(
             "HopPackageRevision", "Expected a positive hop package revision"
@@ -2182,6 +2202,7 @@ async def async_register_commands(hass: HomeAssistant) -> None:
         "brewery/batches/preview_hop_calculation": _async_planning,
         "brewery/batches/search_hop_calculation": _async_planning,
         "brewery/batches/range_hop_calculation": _async_planning,
+        "brewery/batches/confirm_process": _async_planning,
         "brewery/batches/set_water_volumes": _async_planning,
         "brewery/batches/preview_grain": _async_planning,
         "brewery/batches/send_preparation": _async_preparation,

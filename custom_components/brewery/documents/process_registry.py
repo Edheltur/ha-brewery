@@ -25,7 +25,7 @@ _CONFIGURATIONS: dict[ProcessMode, Path] = {
     "heat": _DIRECTORY / "heat.json",
     "mix": _DIRECTORY / "mix.json",
 }
-_START_ENABLED: frozenset[ProcessMode] = frozenset({"all_grain"})
+_START_TYPES = frozenset({"all grain", "extract"})
 _NON_GRAIN: frozenset[ProcessMode] = frozenset({"boil", "heat", "mix"})
 
 
@@ -119,7 +119,7 @@ def select_process(
                 )
             ):
                 return SelectedProcess({"status": "parameters_required", "mode": mode})
-    if mode not in _START_ENABLED:
+    if recipe_type not in _START_TYPES:
         return SelectedProcess(
             {"status": "unavailable", "mode": mode},
             preview=load_process_configuration(
@@ -134,3 +134,12 @@ def select_process(
             loader, mode, clarification, author_boil=author_boil
         ),
     )
+
+
+def supports_planned_cooling(selection: ProcessSelection) -> bool:
+    """Apply cooling preparation only to a currently resolved cooling route."""
+    return selection["status"] == "ready" and selection.get("mode") in {
+        "all_grain",
+        "boil",
+        "heat",
+    }

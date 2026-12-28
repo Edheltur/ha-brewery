@@ -22,7 +22,7 @@ Start the brew from the [reviewed plan](planning.md). The card shows the current
 
 ## Wort preparation with mix, heat, and boil
 
-These instructions apply to brews with a pinned mix, heat, or boil process. Public start for these processes is currently disabled.
+These instructions apply to extract brewing after v1.2.0. Record dry or liquid extract against its recipe position. With pre-hopped extract, follow the author’s conditions. An absent IBU estimate remains unknown.
 
 - Record actual main-water portions during preparation and record planned dilution water as a separate operation. Manual top-up records the actual amount added, even when a calculation is unavailable. For a top-up from the prepared reserve, select **Water from reserve**.
 - Confirm whether each grain is suitable for steeping and enter the temperature and duration for this brew. Grain entries with the same name are distinguished by their recipe position. After heating the water, steeping, and removing the grain, mark the steep as complete.
@@ -37,3 +37,5 @@ These instructions apply to brews with a pinned mix, heat, or boil process. Publ
 1. Select **Measure OG sample** if you have a representative sample. Use **Record transfer** for each fermenter. Give it a name and enter volume and temperature if measured.
 2. Select the yeast actually pitched when recording the transfer or use **Record yeast** on that transfer later. Each transfer takes one yeast entry from the recipe. Check the pitch time. Record kettle residue after the final transfer if known.
 3. **Finish brew day** requires at least one transfer and a yeast pitch for every transfer. [Linking Fermentation](integrations.md#fermentation) is optional. Finishing opens the [report](reports.md).
+
+For direct preparation, record yeast on the fermenter preparation. You need at least one preparation or transfer, with a yeast pitch for each fermenter.
