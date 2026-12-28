@@ -8,7 +8,7 @@ Open the recipe, select **Plan a batch**, enter the planned start and supply any
 
 ## Plan an extract batch
 
-**After v1.2.0.** Open **Technology → Wort preparation** in the saved batch. A positive boil duration in the recipe selects boiling. Otherwise choose mixing, heat treatment or boiling and confirm the mode. Enter a duration for heat treatment or boiling and a target temperature for heat treatment. Review and confirm the mode again if the recipe changes.
+**After v1.2.0.** Open **Technology → Wort preparation** in the saved batch. A positive boil duration in the recipe selects boiling. Otherwise choose mixing, heat treatment or boiling and confirm the mode. Enter a whole number of seconds for heat treatment or boiling and a target temperature for heat treatment. **Cancel** restores the saved selection and values. Review and confirm the mode again if the recipe changes.
 
 Plan main and dilution water separately. Every extract mode requires a positive main water volume at start. Dilution water and reserve can be zero. A saved zero main volume keeps the batch planned even when dilution or reserve is positive. A reserve is independent and only actual top-ups consume it. Water-based scaling requires a known positive original total of main and dilution water. A recipe with unknown original water can still be planned manually.
 

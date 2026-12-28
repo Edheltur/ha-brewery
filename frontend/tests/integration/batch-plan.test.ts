@@ -41,7 +41,7 @@ it("requires an explicit recipe choice before starting with a stale hop plan", a
   await plan.open(false);
   await vi.waitFor(() => expect(plan.button("Start brew")).toBeTruthy());
   plan.button("Start brew")!.click();
-  const fallback = () => plan.input("[name=use_recipe_hops]");
+  const fallback = () => plan.input(".use-recipe-hops");
   await vi.waitFor(() => expect(fallback()).toBeTruthy());
   expect(plan.confirm()).toHaveProperty("disabled", true);
   expect(plan.requests("brewery/batches/start")).toHaveLength(0);

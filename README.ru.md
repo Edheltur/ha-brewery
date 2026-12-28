@@ -29,7 +29,7 @@
 
 ## Первая варка
 
-[Импортируйте рецепт](docs/user/ru/recipes.md), [запланируйте партию](docs/user/ru/planning.md) и [начните варку](docs/user/ru/brew-day.md). Перед завершением запишите каждый перелив и внесение дрожжей. [Изучите отчёт](docs/user/ru/reports.md) перед следующей варкой. Для долива и навески используйте [расчёт корректировки плотности](docs/user/ru/measurements.md#gravity-correction).
+[Импортируйте рецепт](docs/user/ru/recipes.md), [запланируйте партию](docs/user/ru/planning.md) и [начните варку](docs/user/ru/brew-day.md). Перед завершением запишите каждый перелив и внесение дрожжей. [Изучите отчёт](docs/user/ru/reports.md) перед следующей варкой. Для долива и навески используйте [расчёт корректировки плотности](docs/user/ru/measurements.md#gravity-correction). Режимы для экстрактного пива и медовухи описаны в разделе [«Приготовление сусла»](docs/user/ru/planning.md#extract).
 
 Готовьте рецепты во внешнем редакторе. Поддерживаются шаги затирания `infusion`, `temperature` и `sparge`. См. [возможности и ограничения](docs/user/ru/README.md#scope).
 

@@ -432,8 +432,7 @@ function save() {
         }}
       </p>
     </template>
-    <details>
-      <summary>{{ t("hop_passport.more") }}</summary>
+    <ha-expansion-panel :header="t('hop_passport.more')">
       <div class="fields">
         <PassportSelect
           :hass="hass"
@@ -531,7 +530,7 @@ function save() {
         {{ t("hop_passport.notes") }}
         <textarea v-model="facts.notes" :disabled="disabled" />
       </label>
-    </details>
+    </ha-expansion-panel>
     <p v-if="invalid && !checkedFacts" role="alert">{{ t("hop_passport.invalid") }}</p>
     <div class="actions">
       <ha-button type="button" variant="brand" :disabled.prop="disabled" @click="save">{{
@@ -591,11 +590,6 @@ textarea {
 ha-button::part(base) {
   white-space: normal;
   overflow-wrap: anywhere;
-}
-summary {
-  cursor: pointer;
-  min-block-size: 44px;
-  align-content: center;
 }
 h3,
 p {

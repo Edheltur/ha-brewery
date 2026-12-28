@@ -664,6 +664,13 @@ window.fixture = {
               correction_final_volume_l: 20.048276390811,
             }),
             ...(scenario === "belowTarget" && { can_raise_gravity: true }),
+            ...(params.has("gravityPortions") && {
+              portion_offers: {
+                a: { label: "A", can_raise_gravity: true },
+                b: { label: "B", can_raise_gravity: true },
+                c: { label: "C", can_raise_gravity: false },
+              },
+            }),
             ...(scenario === "invalidDensity" && {
               density_unavailable: "temperature_outside_correction",
             }),
@@ -1351,6 +1358,11 @@ const callWS = async (msg) => {
               : [],
             data: {},
           },
+          ...(params.has("staleHopStart") && {
+            recipe_revision: 1,
+            water_plan_status: "manual",
+            hop_plan_outdated: true,
+          }),
           ...(blockerScenario && {
             recipe_revision: 1,
             water_plan_status: "manual",
@@ -1361,6 +1373,20 @@ const callWS = async (msg) => {
     case "brewery/brews/get":
       return hopReport ? { ...state, batch_id: msg.batch_id } : state;
     case "brewery/brews/preview_gravity_raise":
+      if (params.has("gravityPortions")) {
+        if (msg.expected_revision !== state.revision) throw Error(msg.type);
+        if (msg.portion_id === "a" && msg.extract_percent === 0) return { outcome: "unreachable" };
+        if (msg.portion_id !== "b" || msg.extract_percent !== 82.5) throw Error(msg.type);
+        return new Promise((resolve) => {
+          window.fixture.releaseGravity = () =>
+            resolve({
+              outcome: "calculated",
+              dose_g: 2619.637274241,
+              final_volume_l: 21.807394869491,
+              close_to_target: false,
+            });
+        });
+      }
       if (msg.expected_revision !== state.revision || msg.extract_percent !== 82)
         throw Error(msg.type);
       return {

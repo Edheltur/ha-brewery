@@ -116,10 +116,10 @@ it("selects colliding passports by ID and saves a comma AA with month precision 
   await ui.input(".passport-editor > label ha-input", "Northern Brewer");
   await ui.input(".decimal input", "7,25");
   await ui.input("input[type=month]", "2026-12");
-  await ui.input("details ha-input[type=text]", "Yakima");
-  const hemisphere = [...ui.host.querySelectorAll<HTMLSelectElement>("details select")].find(
-    (item) => [...item.options].some((option) => option.value === "north"),
-  )!;
+  await ui.input("ha-expansion-panel ha-input[type=text]", "Yakima");
+  const hemisphere = [
+    ...ui.host.querySelectorAll<HTMLSelectElement>("ha-expansion-panel select"),
+  ].find((item) => [...item.options].some((option) => option.value === "north"))!;
   hemisphere.value = "north";
   hemisphere.dispatchEvent(new Event("change"));
   await flush();

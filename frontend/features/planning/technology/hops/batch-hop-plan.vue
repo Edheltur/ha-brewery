@@ -994,8 +994,7 @@ function unavailableAging(row: Row) {
           </div>
           <p v-if="calculation.scenario_ranges">{{ t("hop_plan.range_explanation") }}</p>
           <p v-if="calculation.direction === 'neutral'">{{ t("hop_plan.neutral") }}</p>
-          <details>
-            <summary>{{ t("hop_plan.basis") }}</summary>
+          <ha-expansion-panel :header="t('hop_plan.basis')">
             <p>{{ calculation.model }} · {{ t("hop_plan.beer_age_assumption") }}</p>
             <ul v-if="calculation.missing_inputs?.length" class="summary">
               <li v-for="reason in calculation.missing_inputs" :key="reason">
@@ -1034,7 +1033,7 @@ function unavailableAging(row: Row) {
             <p v-if="rows.some((row) => !estimate(row)?.aging)">
               {{ t("hop_plan.unknown_factor") }}
             </p>
-          </details>
+          </ha-expansion-panel>
         </div>
       </div>
       <HopPassportPicker

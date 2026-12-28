@@ -98,7 +98,7 @@ async function checkPartialMonths(page, card, editor, ru) {
     assert.deepEqual(await passportCalls(), beforeSave);
     assert.equal((await writes()).length, count);
   };
-  const openDetails = () => editor.locator("details summary").click();
+  const openDetails = () => editor.locator("ha-expansion-panel [part=summary]").click();
   // Chromium builds may focus different segments first. Clear or enter
   // whichever segment has focus, then finish the month with a known value.
   await openDetails();
@@ -114,6 +114,13 @@ async function checkPartialMonths(page, card, editor, ru) {
     await field.fill(completed);
     assert.equal(await field.inputValue(), completed);
   }
+
+  const beforeCollapse = await writes();
+  await openDetails();
+  await month.nth(2).waitFor({ state: "hidden" });
+  await openDetails();
+  assert.equal(await month.nth(2).inputValue(), "2024-11");
+  assert.deepEqual(await writes(), beforeCollapse);
 
   await month.nth(1).fill("2026-12");
   await editor.locator(".date-field ha-button").first().click();

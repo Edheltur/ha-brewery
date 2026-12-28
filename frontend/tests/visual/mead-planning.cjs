@@ -39,9 +39,8 @@ module.exports = {
     );
     const missing = new URLSearchParams(params);
     missing.set("missingJuice", "");
-    const missingPage = await page.context().newPage();
+    const missingPage = await page.context().browser().newPage({ viewport: page.viewportSize() });
     try {
-      await missingPage.setViewportSize(page.viewportSize());
       await verifyBlocked(
         await openBatch(missingPage, missing),
         "missing",
@@ -54,25 +53,25 @@ module.exports = {
     }
     await card.locator("#batch-tab-technology").click();
     const editor = card.locator(".process-settings");
-    const mode = editor.locator("select");
+    const mode = editor.locator("ha-radio-group");
+    const chooseMode = (value) => mode.locator(`ha-radio-option[value="${value}"]`).click();
+    const modeValue = () => mode.evaluate((node) => node.value);
     const juice = editor.getByText(
       language === "ru" ? "Подтвердить сок как жидкую основу" : "Confirm juice as the liquid base",
       { exact: true },
     );
     await juice.waitFor();
-    assert.equal(await mode.inputValue(), "mix");
+    assert.equal(await modeValue(), "mix");
     assert.ok(
       await juice.evaluate((node) => {
         const bounds = node.getBoundingClientRect();
         return bounds.left >= 0 && bounds.right <= innerWidth && bounds.height > 0;
       }),
     );
-    await mode.selectOption("heat");
+    await chooseMode("heat");
     assert.equal(await juice.evaluate((node) => node.closest("ha-button").disabled), true);
-    const duration = editor.getByLabel(language === "ru" ? "Длительность, с" : "Duration, s");
-    const temperature = editor.getByLabel(
-      language === "ru" ? "Температура, °C" : "Temperature, °C",
-    );
+    const duration = editor.locator("ha-input input").nth(0);
+    const temperature = editor.locator("ha-input input").nth(1);
     await duration.fill("900");
     await temperature.fill("72");
     await juice.click();
@@ -102,11 +101,11 @@ module.exports = {
       .waitFor({ state: "hidden" });
     await card.locator("#batch-tab-technology").click();
     async function check() {
-      assert.equal(await mode.inputValue(), "heat");
+      assert.equal(await modeValue(), "heat");
       assert.equal(await duration.inputValue(), "900");
       assert.equal(await temperature.inputValue(), "72");
       assert.ok(await editor.evaluate((node) => node.scrollWidth <= node.clientWidth + 1));
-      for (const control of [mode, duration, temperature]) {
+      for (const control of [mode, ...(await editor.locator("ha-input").all())]) {
         assert.ok((await control.boundingBox()).height >= 44);
         assert.ok(
           await control.evaluate((node) => parseFloat(getComputedStyle(node).fontSize) >= 14),

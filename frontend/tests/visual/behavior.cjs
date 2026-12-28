@@ -52,6 +52,43 @@ async function behavior(browser, { url, manifest }, inputs, names = []) {
       }
       continue;
     }
+    if (
+      [
+        "extract-planning",
+        "mead-planning",
+        "cold-measurement-destination",
+        "gravity-portion-preview",
+        "stale-hop-start",
+      ].includes(name)
+    ) {
+      for (const width of [320, 360, 768]) {
+        for (const [language, dark] of [
+          ["en", false],
+          ["ru", true],
+        ]) {
+          await withPage(
+            { viewport: { width: width + 24, height: 900 } },
+            async (page) => {
+              await page.addInitScript(() => {
+                document.addEventListener("DOMContentLoaded", () => {
+                  document.documentElement.style.fontSize = "20px";
+                  document.documentElement.style.setProperty("--ha-font-size-m", "20px");
+                });
+              });
+              const state = await scenarios[name].open(page, url, language, dark);
+              assert.equal(
+                await state.card.evaluate((node) => node.getBoundingClientRect().width),
+                width,
+              );
+              await state.check();
+              console.log(name, width, language, "20px passed");
+            },
+            language,
+          );
+        }
+      }
+      continue;
+    }
     if (name === "hop-range") {
       for (const width of [320, 360, 768]) {
         for (const language of ["en", "ru"]) {

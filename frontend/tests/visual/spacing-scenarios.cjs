@@ -865,6 +865,151 @@ module.exports = {
     },
     peers: [["first", "second"]],
   },
+  "stale-hop-start": {
+    async open(page, url, language, dark) {
+      const card = await open(page, url, language, dark, { batch: "planned", staleHopStart: "" });
+      await card.locator(".batches ha-list-item-button").click();
+      const ru = language === "ru";
+      const label = ru ? "Начать варку" : "Start brew";
+      await card.getByRole("button", { name: label, exact: true }).click();
+      const checkbox = card.locator("ha-checkbox.use-recipe-hops");
+      const confirm = card.locator("form").getByRole("button", { name: label, exact: true });
+      const requests = () =>
+        page.evaluate(() => window.calls.filter(({ type }) => type === "brewery/batches/start"));
+      const checked = () => checkbox.evaluate((node) => node.checked);
+      const disabled = () => confirm.evaluate((node) => node.disabled);
+      assert.equal(await checked(), false);
+      assert.equal(await disabled(), true);
+      await checkbox.getByRole("checkbox").press("Space");
+      assert.equal(await checked(), true);
+      assert.equal(await disabled(), false);
+      await checkbox.getByRole("checkbox").press("Space");
+      assert.equal(await disabled(), true);
+      assert.deepEqual(await requests(), []);
+      await checkbox.getByRole("checkbox").press("Space");
+      await confirm.press("Enter");
+      assert.deepEqual(await requests(), [
+        {
+          type: "brewery/batches/start",
+          batch_id: "batch-1",
+          expected_revision: 5,
+          expected_recipe_revision: 1,
+          instruments: [],
+          use_recipe_hops: true,
+        },
+      ]);
+      return { card, check: () => within(checkbox) };
+    },
+  },
+  "gravity-portion-preview": {
+    async open(page, url, language, dark) {
+      const card = await openBrew(page, url, language, dark, { gravityPortions: "" });
+      await page.evaluate(() => window.fixture.setActionDetails("boil", "belowTarget"));
+      const editor = card.locator(".gravity-raise");
+      const ru = language === "ru";
+      await editor
+        .getByRole("button", { name: ru ? "Повысить плотность" : "Raise gravity" })
+        .click();
+      const portion = (value) => editor.locator(`ha-radio-option[value="${value}"]`).click();
+      const extract = editor.locator("ha-input input");
+      const preview = editor.locator("form > ha-button");
+      await portion("c");
+      assert.equal(await extract.isDisabled(), true);
+      assert.equal(await preview.evaluate((button) => button.disabled), true);
+      await portion("a");
+      await extract.fill("0");
+      await preview.press("Enter");
+      const status = editor.locator("form [role=status]");
+      await status.locator("p").waitFor();
+      await extract.fill("");
+      assert.equal(await preview.evaluate((button) => button.disabled), true);
+      await portion("b");
+      await extract.fill(ru ? "82,5" : "82.5");
+      await preview.click();
+      await page.waitForFunction(() => Boolean(window.fixture.releaseGravity));
+      assert.equal(await preview.evaluate((button) => button.disabled), true);
+      await portion("a");
+      await page.evaluate(async () => {
+        window.fixture.releaseGravity();
+        await new Promise(requestAnimationFrame);
+      });
+      assert.equal(await extract.inputValue(), "");
+      assert.equal(await status.locator("p").count(), 0);
+      assert.deepEqual(
+        await page.evaluate(() =>
+          window.calls
+            .filter((call) => call.type === "brewery/brews/preview_gravity_raise")
+            .map(({ portion_id, extract_percent }) => [portion_id, extract_percent]),
+        ),
+        [
+          ["a", 0],
+          ["b", 82.5],
+        ],
+      );
+      assert.equal(
+        await page.evaluate(() =>
+          window.calls.some(({ type }) => type === "brewery/brews/execute"),
+        ),
+        false,
+      );
+      return {
+        card,
+        check: async () => {
+          assert.ok(await editor.evaluate((node) => node.scrollWidth <= node.clientWidth + 1));
+        },
+      };
+    },
+  },
+  "cold-measurement-destination": {
+    async open(page, url, language, dark) {
+      // The fixture delays the real HA editor modules for this query.
+      const card = await openBrew(page, url, language, dark, { primingVisual: "" });
+      await page.evaluate(() => window.fixture.setActionDetails("boil"));
+      assert.equal(await page.evaluate(() => Boolean(customElements.get("ha-radio-group"))), false);
+      const measure = card.getByRole("button", {
+        name: language === "ru" ? "Измерить сусло" : "Measure wort",
+        exact: true,
+      });
+      const calls = () => page.evaluate(() => window.calls.map(({ type }) => type));
+      const before = await calls();
+      await measure.click();
+      const native = card.locator("select.measurement-destination");
+      const alternative = await native.locator("option").nth(1).getAttribute("value");
+      assert.ok(alternative);
+      await native.selectOption(alternative);
+      await native.focus();
+      const picker = await native.elementHandle();
+      await page.evaluate(async () => {
+        await window.registerPrimingControls();
+        await Promise.all(
+          ["ha-radio-group", "ha-radio-option"].map((tag) => customElements.whenDefined(tag)),
+        );
+        await new Promise(requestAnimationFrame);
+      });
+      assert.deepEqual(
+        await picker.evaluate((node) => [
+          node.isConnected,
+          node.getRootNode().activeElement === node,
+          node.value,
+        ]),
+        [true, true, alternative],
+      );
+      await card
+        .locator("form")
+        .getByRole("button", {
+          name: language === "ru" ? "Отмена" : "Cancel",
+          exact: true,
+        })
+        .press("Enter");
+      await native.waitFor({ state: "detached" });
+      await measure.click();
+      const radio = card.locator("ha-radio-group.measurement-destination");
+      await radio.locator(`ha-radio-option[value="${alternative}"]`).click();
+      assert.equal(await radio.evaluate((node) => node.value), alternative);
+      assert.deepEqual(await calls(), before);
+      return { card, check: () => within(radio) };
+    },
+  },
   "spacing-measurement-form": {
     async open(page, url, language, dark) {
       const card = await openBrew(page, url, language, dark);

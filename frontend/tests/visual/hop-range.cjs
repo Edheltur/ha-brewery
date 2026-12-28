@@ -51,6 +51,17 @@ async function open(page, url, language, dark) {
   const fore = card.locator(".forecasts");
   assert.ok(await fore.evaluate((node) => node.scrollWidth <= node.clientWidth));
 
+  const basis = card.locator(".calculation ha-expansion-panel");
+  const heading = basis.locator("[part=summary]");
+  const requests = () => page.evaluate(() => window.calls.length);
+  const before = await requests();
+  await heading.press("Enter");
+  assert.equal(await basis.evaluate((panel) => panel.expanded), true);
+  await heading.press("Enter");
+  assert.equal(await basis.evaluate((panel) => panel.expanded), false);
+  assert.equal(await heading.evaluate((node) => node.getRootNode().activeElement === node), true);
+  assert.equal(await requests(), before);
+
   async function save() {
     await card.getByRole("button", { name: ru ? "Сохранить" : "Save", exact: true }).click();
     await edit.waitFor();

@@ -628,7 +628,7 @@
     "gravity_raise": {
       "title": "Raise gravity",
       "choose_portion": "Choose a portion",
-      "extract_percent": "Soluble extract in the ingredient (%)",
+      "extract_percent": "Soluble extract in the ingredient",
       "calculate": "Calculate addition",
       "estimate": "Estimated dose: {dose}. Estimated final volume at 20 °C: {volume}.",
       "model_note": "For a fully soluble ingredient. Check available stock and vessel capacity, then remeasure after any addition.",

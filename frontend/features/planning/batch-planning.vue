@@ -28,6 +28,9 @@ import type { PlanningDraft, PlanningDrafts } from "./session/planning-draft";
 
 import { recipeMetrics, colorDescription } from "../recipe/recipe-heading";
 
+import DecimalInput from "../../shared/forms/decimal-input.vue";
+import { parseDecimal } from "../../shared/forms/form-values";
+import { useHaComponents } from "../../shared/ha/ha-components";
 import BreweryForm from "../../shared/forms/brewery-form.vue";
 import { useBatchStart } from "./start/use-batch-start";
 import StartBrewForm from "./start/start-brew-form.vue";
@@ -182,8 +185,11 @@ const resumeStart = id && startDraft.value?.batchId === id && Boolean(hass.value
 
 function chooseRecipeHops(event: Event) {
   const draft = startDraft.value;
-  if (draft && event.target instanceof HTMLInputElement) {
-    startDraft.value = { ...draft, useRecipeHops: event.target.checked };
+  if (draft && !pending.value && !reloadRequired.value) {
+    startDraft.value = {
+      ...draft,
+      useRecipeHops: (event.currentTarget as HTMLInputElement).checked,
+    };
   }
 }
 const entry = ref<"date" | "volumes" | "start" | undefined>(
@@ -444,28 +450,44 @@ const nonGrainPlanning = computed(
     Boolean(batch.value?.edit_form),
 );
 const authorBoil = computed(() => (savedRecipe.value?.beerjson.boil?.boil_time.value ?? 0) > 0);
-const processMode = ref<"boil" | "heat" | "mix">("mix");
-const processDuration = ref<number>();
-const processTemperature = ref<number>();
-watch(
-  batch,
-  (current) => {
-    const saved = current?.batch.clarifications?.process;
-    const valid = saved?.recipe_revision === current?.recipe_revision ? saved : undefined;
-    const mode = current?.process_selection?.mode;
-    processMode.value = mode && mode !== "all_grain" ? mode : "mix";
-    processDuration.value = valid?.duration_seconds;
-    processTemperature.value = valid?.temperature_c;
-  },
-  { immediate: true },
+const processModes = ["mix", "heat", "boil"] as const;
+const processMode = ref<(typeof processModes)[number]>("mix");
+const processDuration = ref("");
+const processTemperature = ref("");
+const durationSeconds = computed(() => parseDecimal(processDuration.value));
+const temperatureC = computed(() => parseDecimal(processTemperature.value));
+const processEditor = useTemplateRef<HTMLElement>("processEditor");
+const { state: processControl } = useHaComponents(
+  () => ["radios"],
+  () => hass.value,
+  () => processEditor.value,
 );
+const processDisabled = computed(
+  () => !technologyEditable.value || pending.value || reloadRequired.value,
+);
+
+function chooseProcessMode(value: string) {
+  if (processDisabled.value) return;
+  const mode = processModes.find((option) => option === value);
+  if (mode) processMode.value = mode;
+}
+function restoreProcess() {
+  const current = batch.value;
+  const saved = current?.batch.clarifications?.process;
+  const valid = saved?.recipe_revision === current?.recipe_revision ? saved : undefined;
+  const mode = current?.process_selection?.mode;
+  processMode.value = mode && mode !== "all_grain" ? mode : "mix";
+  processDuration.value = valid?.duration_seconds?.toString() ?? "";
+  processTemperature.value = valid?.temperature_c?.toString() ?? "";
+}
+watch(batch, restoreProcess, { immediate: true });
 const hasProcessParameters = computed(
   () =>
     processMode.value === "mix" ||
-    (typeof processDuration.value === "number" &&
-      Number.isSafeInteger(processDuration.value) &&
-      processDuration.value > 0 &&
-      (processMode.value !== "heat" || Number.isFinite(processTemperature.value))),
+    (durationSeconds.value !== undefined &&
+      Number.isSafeInteger(durationSeconds.value) &&
+      durationSeconds.value > 0 &&
+      (processMode.value !== "heat" || temperatureC.value !== undefined)),
 );
 function saveProcess(liquidBaseConfirmed = false) {
   const current = batch.value;
@@ -478,8 +500,8 @@ function saveProcess(liquidBaseConfirmed = false) {
     return;
   const mode = authorBoil.value ? "boil" : processMode.value;
   const expected_recipe_revision = current.recipe_revision;
-  const duration_seconds = mode === "mix" || authorBoil.value ? undefined : processDuration.value;
-  const temperature_c = mode === "heat" ? processTemperature.value : undefined;
+  const duration_seconds = mode === "mix" || authorBoil.value ? undefined : durationSeconds.value;
+  const temperature_c = mode === "heat" ? temperatureC.value : undefined;
   const saved = current.batch.clarifications?.process;
   const confirmedJuice =
     liquidBaseConfirmed ||
@@ -922,16 +944,16 @@ watch(technologyEditable, (editable) => {
             @confirm="start"
             @cancel="cancelForm"
           >
-            <label v-if="batch.hop_plan_outdated">
-              <input
-                :checked="startDraft.useRecipeHops"
-                type="checkbox"
-                name="use_recipe_hops"
-                :disabled="pending"
-                @change="chooseRecipeHops"
-              />
+            <ha-checkbox
+              v-if="batch.hop_plan_outdated"
+              class="use-recipe-hops"
+              :aria-label="i18n.t('ui.planning.use_recipe_hops')"
+              :checked.prop="startDraft.useRecipeHops === true"
+              :disabled.prop="pending || reloadRequired"
+              @change="chooseRecipeHops"
+            >
               {{ i18n.t("ui.planning.use_recipe_hops") }}
-            </label>
+            </ha-checkbox>
             <ContextMessage
               v-for="reason in startReasons"
               :key="reason"
@@ -1021,40 +1043,53 @@ watch(technologyEditable, (editable) => {
               {{ i18n.t("ui.planning.process_confirm") }}
             </ha-button>
           </template>
-          <fieldset v-else :disabled="!technologyEditable || pending || reloadRequired">
-            <label>
-              {{ i18n.t("ui.planning.process_title") }}
-              <select v-model="processMode">
-                <option value="mix">{{ i18n.t("ui.planning.process_mix") }}</option>
-                <option value="heat">{{ i18n.t("ui.planning.process_heat") }}</option>
-                <option value="boil">{{ i18n.t("ui.planning.process_boil") }}</option>
-              </select>
-            </label>
-            <label v-if="processMode !== 'mix'">
-              {{ i18n.t("ui.planning.process_duration") }}
-              <input
-                v-model.number="processDuration"
-                type="number"
-                min="1"
-                step="1"
-                inputmode="numeric"
-              />
-            </label>
-            <label v-if="processMode === 'heat'">
-              {{ i18n.t("ui.planning.process_temperature") }}
-              <input
-                v-model.number="processTemperature"
-                type="number"
-                step="any"
-                inputmode="decimal"
-              />
-            </label>
+          <fieldset v-else ref="processEditor" :disabled="processDisabled">
+            <ha-radio-group
+              v-if="processControl === 'ready'"
+              :label="i18n.t('ui.planning.process_title')"
+              :value.prop="processMode"
+              :disabled.prop="processDisabled"
+              orientation="vertical"
+              @change="chooseProcessMode($event.currentTarget.value)"
+            >
+              <ha-radio-option v-for="mode in processModes" :key="mode" :value="mode">
+                {{ i18n.t(`ui.planning.process_${mode}`) }}
+              </ha-radio-option>
+            </ha-radio-group>
+            <p v-else-if="processControl === 'error'" role="status">
+              {{ i18n.t("ui.states.component_unavailable") }}
+            </p>
+            <DecimalInput
+              v-if="processMode !== 'mix'"
+              :value="processDuration"
+              :label="i18n.t('ui.planning.process_duration')"
+              :disabled="processDisabled"
+              upgrade-ha-input
+              @input="processDuration = $event"
+            />
+            <DecimalInput
+              v-if="processMode === 'heat'"
+              :value="processTemperature"
+              :label="i18n.t('ui.planning.process_temperature')"
+              :disabled="processDisabled"
+              signed
+              upgrade-ha-input
+              @input="processTemperature = $event"
+            />
             <ha-button
               type="button"
-              :disabled="!technologyEditable || pending || reloadRequired || !hasProcessParameters"
+              :disabled="processDisabled || processControl !== 'ready' || !hasProcessParameters"
               @click="saveProcess()"
             >
               {{ i18n.t("ui.planning.process_confirm") }}
+            </ha-button>
+            <ha-button
+              type="button"
+              appearance="plain"
+              :disabled="processDisabled"
+              @click="restoreProcess"
+            >
+              {{ i18n.t("ui.actions.cancel") }}
             </ha-button>
             <p v-if="batch.process_selection?.status === 'confirmation_required'" role="status">
               {{ i18n.t("ui.planning.process_confirmation_required") }}
@@ -1067,7 +1102,7 @@ watch(technologyEditable, (editable) => {
               !technologyEditable ||
               pending ||
               reloadRequired ||
-              (!authorBoil && !hasProcessParameters)
+              (!authorBoil && (processControl !== 'ready' || !hasProcessParameters))
             "
             @click="saveProcess(true)"
           >
@@ -1177,21 +1212,5 @@ watch(technologyEditable, (editable) => {
   padding: 0;
   margin: 0;
   min-inline-size: 0;
-}
-.process-settings label {
-  display: grid;
-  gap: var(--ha-space-1, 4px);
-}
-.process-settings input,
-.process-settings select {
-  box-sizing: border-box;
-  min-block-size: 44px;
-  max-inline-size: 100%;
-  font: inherit;
-  color: var(--primary-text-color);
-  background: var(--card-background-color);
-  border: 1px solid var(--divider-color);
-  border-radius: var(--ha-border-radius-sm, 4px);
-  padding-inline: var(--ha-space-2, 8px);
 }
 </style>
