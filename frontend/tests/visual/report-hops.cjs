@@ -157,12 +157,20 @@ async function behavior(page, state) {
   await forecasts.nth(1).waitFor({ state: "detached" });
   assert.equal(await forecasts.first().locator("dd").count(), 2);
   assert.match(await forecasts.first().locator("dd").first().innerText(), /22[,.]8/);
-  await details.click();
-  assert.equal(
-    await section.locator("ha-expansion-panel").evaluate((node) => node.expanded),
-    false,
-  );
-  await details.click();
+  const panel = section.locator("ha-expansion-panel");
+  async function toggleDetails(expanded) {
+    await details.click();
+    await details.and(panel.locator(`[aria-expanded="${expanded}"]`)).waitFor();
+    await panel.evaluate(async (host) => {
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      await Promise.allSettled(
+        host.shadowRoot.getAnimations().map((animation) => animation.finished),
+      );
+    });
+    assert.equal(await panel.evaluate((node) => node.expanded), expanded);
+  }
+  await toggleDetails(false);
+  await toggleDetails(true);
   assert.match(await forecasts.first().locator("dd").first().innerText(), /22[,.]8/);
   const traceStart = await page.evaluate(() => calls.length);
   const observation = section.locator("time");
