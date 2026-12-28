@@ -1,4 +1,34 @@
-<svg xmlns="http://www.w3.org/2000/svg" xml:space="preserve" width="1120" height="2050" viewBox="0 0 1120 2050" role="img" aria-labelledby="title desc"><title id="title">Охмеление: композиция ключевых экранов</title><desc id="desc">Десять состояний шириной 360 CSS px: сводка партии с карандашом, выбор упаковки, единая Material-форма паспорта после подтверждения места выращивания, выбор карточки сорта, редактор навесок с успешным расчётом, уточнение перед кипом, отчёт, отсутствие входов, неизвестный F и улучшение на пределе. Все числа условные.</desc><style>text{font-family:Roboto,Noto Sans,DejaVu Sans,sans-serif;font-size:13px;fill:#222}.h{font-size:17px;font-weight:700}.b{font-weight:600}.m{font-size:12px;fill:#666}.action{fill:#fff;font-weight:600}</style><rect width="1120" height="2050" fill="#f5f5f5"/><g transform="translate(10 24)"><rect width="360" height="470" rx="12" fill="#fff" stroke="#ddd"/><text x="16" y="28" class="h">Партия · Технология</text><text x="16" y="56" class="t">Обзор               Технология               Состав</text><path d="M16 75H344" stroke="#ddd"/><text x="16" y="104" class="t">Водоподготовка                                ✎</text><text x="16" y="128" class="t">Подготовка засыпи                            ✎</text><text x="16" y="152" class="t">Целевой pH                                      ✎</text><text x="16" y="176" class="t">Охлаждение                                     ✎</text><path d="M16 195H344" stroke="#ddd"/><text x="16" y="224" class="b">Охмеление</text><path d="M320 227l1-5 10-10 4 4-10 10zM329 214l4 4" fill="none" stroke="#666" stroke-width="1.6" stroke-linejoin="round"/><text x="16" y="248" class="t">Цель SMPH            Принятый прогноз</text><text x="16" y="272" class="t">25,4 IBU                       25,3 IBU</text><text x="16" y="296" class="m">По сценариям сырья: 24,1–26,2 IBU · 27/27</text><text x="16" y="320" class="t">Northern Brewer · 60 мин              28,4 г</text><text x="16" y="344" class="t">East Kent Goldings · 10 мин                15 г</text><text x="16" y="368" class="m">Оценка старения на 10.01.2027</text></g><g transform="translate(380 24)">
+<svg xmlns="http://www.w3.org/2000/svg" xml:space="preserve" width="1120" height="2050" viewBox="0 0 1120 2050" role="img" aria-labelledby="title desc"><title id="title">Охмеление: композиция ключевых экранов</title><desc id="desc">Десять состояний шириной 360 CSS px: сводка партии с карандашом, выбор упаковки, единая Material-форма паспорта после подтверждения места выращивания, выбор карточки сорта, редактор навесок с успешным расчётом, уточнение перед кипом, отчёт, отсутствие входов, неизвестный F и улучшение на пределе. Все числа условные.</desc><style>text{font-family:Roboto,Noto Sans,DejaVu Sans,sans-serif;font-size:13px;fill:#222}.h{font-size:17px;font-weight:700}.b{font-weight:600}.m{font-size:12px;fill:#666}.action{fill:#fff;font-weight:600}</style><rect width="1120" height="2050" fill="#f5f5f5"/><g transform="translate(10 24)">
+<rect width="360" height="470" rx="12" fill="#fff" stroke="#ddd"/>
+<text x="16" y="28" class="h">Партия · Технология</text>
+<text x="16" y="52">Обзор               Технология               Состав</text>
+<path d="M16 64H344" stroke="#ddd"/>
+<text x="16" y="84">Водоподготовка</text><text x="344" y="84" text-anchor="end">✎</text>
+<text x="16" y="104">Подготовка засыпи</text><text x="344" y="104" text-anchor="end">✎</text>
+<text x="16" y="124">Целевой pH</text><text x="344" y="124" text-anchor="end">✎</text>
+<text x="16" y="144">Охлаждение</text><text x="344" y="144" text-anchor="end">✎</text>
+<path d="M16 156H344" stroke="#ddd"/>
+<text x="16" y="182" class="h">Охмеление</text>
+<path d="M320 182l1-5 10-10 4 4-10 10zM329 169l4 4" fill="none" stroke="#666" stroke-width="1.6" stroke-linejoin="round"/>
+<text x="16" y="205" class="m">Горечь на 42-е сутки</text>
+<text x="16" y="234" style="font-size:24px;font-weight:700">28,1</text><text x="81" y="234" class="m">IBU</text>
+<text x="344" y="207" text-anchor="end" class="m">Расчётная цель</text><text x="344" y="230" text-anchor="end" class="b">28,0 IBU</text>
+<rect x="16" y="250" width="328" height="5" rx="2.5" fill="#eee"/>
+<rect x="64" y="250" width="232" height="5" rx="2.5" fill="#7bc8de"/>
+<path d="M176.5 241v22" stroke="#555" stroke-width="1.3" stroke-dasharray="3 2"/><circle cx="183.5" cy="252.5" r="4.5" fill="#007c9e"/>
+<text x="64" y="273" class="m" text-anchor="middle">26,4</text><text x="180" y="273" class="m" text-anchor="middle">Диапазон IBU</text><text x="296" y="273" class="m" text-anchor="middle">29,7</text>
+<text x="16" y="292" class="m">Проверено 27 из 27 сценариев</text>
+<path d="M16 304H344" stroke="#ddd"/>
+<text x="16" y="326" class="b">Кипячение</text><text x="344" y="326" text-anchor="end" class="m">36,8 г</text>
+<text x="16" y="348" class="b">Magnum</text><text x="344" y="348" text-anchor="end" class="b">21,8 г</text>
+<text x="16" y="364" class="m">За 60 мин до конца</text><text x="344" y="364" text-anchor="end" class="m">По рецепту: 20 г</text>
+<text x="16" y="380" class="m">AA 12,0 → 11,8%</text>
+<path d="M16 390H344" stroke="#eee"/>
+<text x="16" y="410" class="b">East Kent Golding</text><text x="344" y="410" text-anchor="end" class="b">15 г</text>
+<text x="16" y="426" class="m">За 10 мин до конца · AA 5,5 → 5,4%</text>
+<path d="M16 436H344" stroke="#ddd"/>
+<text x="16" y="456" class="b">Основания расчёта</text><path d="M326 448l5 5 5-5" fill="none" stroke="#666" stroke-width="1.5"/>
+</g><g transform="translate(380 24)">
 <rect width="360" height="510" rx="12" fill="#fff" stroke="#ddd"/>
 <text x="16" y="28" class="h">Выбрать упаковку</text>
 <text x="16" y="49" class="m">Northern Brewer · 60 мин · 28,4 г</text>
