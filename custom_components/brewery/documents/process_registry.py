@@ -25,7 +25,7 @@ _CONFIGURATIONS: dict[ProcessMode, Path] = {
     "heat": _DIRECTORY / "heat.json",
     "mix": _DIRECTORY / "mix.json",
 }
-_START_TYPES = frozenset({"all grain", "extract"})
+_START_TYPES = frozenset({"all grain", "extract", "mead"})
 _NON_GRAIN: frozenset[ProcessMode] = frozenset({"boil", "heat", "mix"})
 
 

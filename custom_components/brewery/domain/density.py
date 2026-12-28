@@ -30,7 +30,6 @@ class DensityUnavailable(StrEnum):
     TEMPERATURE = "temperature_outside_correction"
     TABLE = "reading_outside_table"
     RESULT = "invalid_corrected_density"
-    WCF = "wcf_applicability_unknown"
 
 
 @dataclass(frozen=True, slots=True)

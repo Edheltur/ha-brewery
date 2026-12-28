@@ -261,7 +261,6 @@ def project(
     target = batch.get("clarifications", {}).get("mash_ph_target")
     profiles = density_profiles(brew["instruments"])
     portions = portion_labels(brew)
-    is_mead = recipe["type"] == "mead"
     durations = boil_addition_durations(brew, observed_at=observed_at)
     entries: dict[str, list[dict[str, object]]] = {name: [] for name in intervals}
     checkpoint_options: dict[tuple[str, str], tuple[str | None, ...]] = {}
@@ -314,13 +313,9 @@ def project(
             )
         if entry["type"] == "measurement" and entry["metric"] == "density":
             profile = profiles[entry["instrument"]]
-            view["density"] = (
-                {"reason_key": reason_key(DensityUnavailable.WCF)}
-                if is_mead and profile["principle"] == "refractometer"
-                else density_projection(entry, profile)
-            )
+            view["density"] = density_projection(entry, profile)
         elif entry["type"] == "sample":
-            density = observed_density(entry, profiles, hydrometer_only=is_mead)
+            density = observed_density(entry, profiles)
             projection: dict[str, object] = {}
             if isinstance(density, NormalizedDensity):
                 projection["sg"] = density.sg

@@ -25,6 +25,8 @@ You need [Fermentation](https://github.com/Edheltur/ha-fermentation) installed, 
 2. Select **Add** on that request. Check the suggested name, any initial readings and the delay before observation starts. The default is 10 minutes after creation. You can adjust the delay.
 3. Select the RAPT Pill and confirm setup. For several fermenters, repeat these steps for each fermenter.
 
+For mead, Fermentation can receive initial SG, raw °Bx and the pinned WCF from the same suitable sample. A usable hydrometer reading supplies SG when both readings are present. The recommended WCF = 1 is a working approximation for unfermented must.
+
 For brews with portion identifiers, a new setup form omits the initial SG if a top-up or addition to the same portion was logged or corrected to the time of yeast pitching and the event order is unknown.
 
 If the form is open, select **Continue setup**. If the outcome is unknown or the device exists but the link was not saved, return to that same request and select **Recover link** when available. Do not create another batch.

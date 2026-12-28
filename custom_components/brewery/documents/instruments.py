@@ -20,7 +20,7 @@ def instrument_profiles(
 
 
 def select_instruments(
-    loader: DocumentLoader, names: Sequence[str]
+    loader: DocumentLoader, names: Sequence[str], *, is_mead: bool = False
 ) -> list[InstrumentProfile | PhInstrumentProfile]:
     """Resolve the entire selection before storing any snapshots."""
     if len(set(names)) != len(names):
@@ -31,4 +31,9 @@ def select_instruments(
     for name in names:
         if name not in profiles:
             raise ValueError(f"Unknown instrument {name!r}")
-    return [profiles[name] for name in names]
+    selected = [profiles[name] for name in names]
+    if is_mead:
+        for profile in selected:
+            if profile["principle"] == "refractometer":
+                profile["wcf"] = 1.0
+    return selected

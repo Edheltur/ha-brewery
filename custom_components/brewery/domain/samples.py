@@ -59,8 +59,6 @@ def validate_sample(
 def reference_density(
     sample: Sample,
     profiles: Mapping[str, InstrumentProfile],
-    *,
-    hydrometer_only: bool = False,
 ) -> NormalizedDensity | DensityUnavailable | None:
     """Use a suitable hydrometer, with fallback to optics from this sample."""
     result = None
@@ -71,11 +69,8 @@ def reference_density(
     ):
         if reading is None:
             continue
-        profile = profiles[reading["instrument"]]
-        candidate = (
-            DensityUnavailable.WCF
-            if hydrometer_only and profile["principle"] == "refractometer"
-            else normalize_density(reading["value"], temperature, profile)
+        candidate = normalize_density(
+            reading["value"], temperature, profiles[reading["instrument"]]
         )
         if isinstance(candidate, NormalizedDensity):
             return candidate

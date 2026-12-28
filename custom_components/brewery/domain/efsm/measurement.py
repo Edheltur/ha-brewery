@@ -162,7 +162,6 @@ class MeasurementHandler:
                 reference_density(
                     latest[2],
                     density_profiles(brew["instruments"]),
-                    hydrometer_only=brew["recipe"]["beerjson"]["type"] == "mead",
                 ),
                 NormalizedDensity,
             )

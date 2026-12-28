@@ -901,7 +901,11 @@ class BatchPlanning:
                 "recipe": recipe,
                 "process": process,
                 "journal": [],
-                "instruments": select_instruments(self._loader, instruments),
+                "instruments": select_instruments(
+                    self._loader,
+                    instruments,
+                    is_mead=recipe["beerjson"]["type"] == "mead",
+                ),
             }
             if not total_water:
                 target = batch.setdefault("clarifications", {}).setdefault(

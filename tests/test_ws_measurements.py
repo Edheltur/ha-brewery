@@ -610,6 +610,9 @@ class MeasurementWebSocketTest(WebSocketTestCase):
                 payload = stored.payload
                 brew = payload["brew"]
                 brew["recipe"]["beerjson"]["type"] = "mead"
+                for profile in brew["instruments"]:
+                    if profile["principle"] == "refractometer":
+                        profile["wcf"] = 1.0
                 brew["recipe"]["beerjson"]["original_gravity"] = {
                     "value": target,
                     "unit": "sg",
@@ -663,9 +666,9 @@ class MeasurementWebSocketTest(WebSocketTestCase):
         self.assertIn("refractometer", state["journal"][-1]["entries"][-1]["entry"])
         self.assertEqual(offer(state, a)["reason"], "missing_dilution_inputs")
 
-        state = await execute("measure_sample", portion_id=a, **paired)
-        self.assertEqual(offer(state, a)["reason"], "missing_dilution_inputs")
         state = await execute("observe_wort", portion_id=a, value=20, temperature=20)
+        self.assertIn("recommended_top_up_volume", offer(state, a))
+        state = await execute("measure_sample", portion_id=a, **paired)
         proposal = offer(state, a)
         self.assertTrue(proposal["close_to_target"])
         self.assertAlmostEqual(
@@ -728,7 +731,13 @@ class MeasurementWebSocketTest(WebSocketTestCase):
         optical_only = await execute("measure_sample", portion_id=a, refractometer=23)
         sample = optical_only["journal"][-1]["entries"][-1]["entry"]
         self.assertIn("refractometer", sample)
-        self.assertEqual(await preview(a, 82), {"outcome": "unavailable"})
+        optical_preview = await preview(a, 82)
+        self.assertEqual(optical_preview["outcome"], "calculated")
+        self.assertAlmostEqual(
+            optical_only["journal"][-1]["entries"][-1]["density"]["sg"],
+            1.0964866939240383,
+            places=10,
+        )
         paired = {"hydrometer_temperature": 20, "refractometer": 23}
         ready = await execute("measure_sample", portion_id=a, hydrometer=1.09, **paired)
         params = next(

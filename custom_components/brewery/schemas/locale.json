@@ -1323,8 +1323,8 @@
         },
         "density": {
           "$ref": "#/$defs/message_map",
-          "required": ["wcf_applicability_unknown", "wcf_applicability_unknown_short", "temperature_outside_correction", "reading_outside_table", "invalid_corrected_density", "outside_recommended_temperature", "no_density_instruments", "outside_recommended_temperature_short", "temperature_outside_correction_short", "reading_outside_table_short", "invalid_corrected_density_short", "no_density_instruments_short"],
-          "maxProperties": 12
+          "required": ["temperature_outside_correction", "reading_outside_table", "invalid_corrected_density", "outside_recommended_temperature", "no_density_instruments", "outside_recommended_temperature_short", "temperature_outside_correction_short", "reading_outside_table_short", "invalid_corrected_density_short", "no_density_instruments_short"],
+          "maxProperties": 10
         },
         "form": {
           "$ref": "#/$defs/message_map",

@@ -57,13 +57,6 @@ class ExportReportWebSocketTest(WebSocketTestCase):
         full_water_profile=True,
         final_measurement=True,
     ):
-        # Exercise the complete candidate route before the public mead start gate opens.
-        self.enterContext(
-            patch(
-                "custom_components.brewery.documents.process_registry._START_TYPES",
-                frozenset({"all grain", "extract", "mead"}),
-            )
-        )
         unknown_output = incomplete or not final_measurement
         self.original["type"] = "mead"
         self.original.pop("boil", None)
@@ -199,6 +192,12 @@ class ExportReportWebSocketTest(WebSocketTestCase):
             **basis,
             instruments=["hydrometer_sg_20c", "refractometer_brix_atc_32"],
         )
+        optical = next(
+            row
+            for row in started["batch"]["brew"]["instruments"]
+            if row["principle"] == "refractometer"
+        )
+        self.assertEqual(optical["wcf"], 1.0)
         revision = started["revision"]
 
         async def execute(action, **values):
@@ -287,11 +286,10 @@ class ExportReportWebSocketTest(WebSocketTestCase):
         self.assertEqual(
             sample["entry"]["refractometer"]["value"], {"value": 20, "unit": "brix"}
         )
-        self.assertEqual(
-            sample["density"],
-            {"reason_key": "ui.density.wcf_applicability_unknown"}
-            if optical_only
-            else {"sg": 1.061},
+        self.assertAlmostEqual(
+            sample["density"]["sg"],
+            1.0829724347798502 if optical_only else 1.061,
+            places=10,
         )
         if mode == "boil":
             await execute("record_transfer_yeast", entry_id=anchor, yeast_index="0")
@@ -311,15 +309,7 @@ class ExportReportWebSocketTest(WebSocketTestCase):
         self.assertTrue(await brewery.async_unload_entry(self.hass, self.entry))
         self.assertTrue(await brewery.async_setup_entry(self.hass, self.entry))
         self.client = self._connect(admin=False)
-        report = await self._command("report", namespace="brews", batch_id=batch_id)
-        self.assertTrue(report["success"], report)
-        self.assertEqual(
-            report["result"]["volumes"]["final_output_l"],
-            None if unknown_output else 19,
-        )
-        if mode != "boil":
-            self.assertEqual(report["result"]["volumes"]["total_water_l"], 0)
-
+        await self._assert_mead_report(batch_id, mode, optical_only, unknown_output)
         await self._assert_mead_exports(
             batch,
             mode,
@@ -329,6 +319,22 @@ class ExportReportWebSocketTest(WebSocketTestCase):
             unknown_output,
             water if full_water_profile else None,
         )
+
+    async def _assert_mead_report(self, batch_id, mode, optical_only, unknown_output):
+        report = await self._command("report", namespace="brews", batch_id=batch_id)
+        self.assertTrue(report["success"], report)
+        self.assertEqual(
+            report["result"]["volumes"]["final_output_l"],
+            None if unknown_output else 19,
+        )
+        if not unknown_output:
+            self.assertAlmostEqual(
+                report["result"]["extract"]["fermenters_estimate"]["density"]["sg"],
+                1.0829724347798502 if optical_only else 1.061,
+                places=10,
+            )
+        if mode != "boil":
+            self.assertEqual(report["result"]["volumes"]["total_water_l"], 0)
 
     async def _assert_mead_exports(
         self,
@@ -417,7 +423,11 @@ class ExportReportWebSocketTest(WebSocketTestCase):
             gravity_fields = {"initial_sg", "initial_refractometer", "wcf"}
             self.assertEqual(
                 {key: data[key] for key in gravity_fields & data.keys()},
-                {} if optical_only else {"initial_sg": 1.061},
+                {
+                    "initial_sg": 1.083 if optical_only else 1.061,
+                    "initial_refractometer": 20,
+                    "wcf": 1.0,
+                },
             )
             identity = data["batch_id"]
             entries.flow.async_progress_by_handler.return_value = [opened]
@@ -719,8 +729,14 @@ class ExportReportWebSocketTest(WebSocketTestCase):
             "start",
             expected_revision=confirmed["revision"],
             expected_recipe_revision=planned["recipe_revision"],
-            instruments=["hydrometer_sg_20c"],
+            instruments=["hydrometer_sg_20c", "refractometer_brix_atc_32"],
         )
+        optical = next(
+            row
+            for row in started["batch"]["brew"]["instruments"]
+            if row["principle"] == "refractometer"
+        )
+        self.assertEqual(optical["wcf"], 1.04)
         revision = started["revision"]
 
         async def execute(action, **values):

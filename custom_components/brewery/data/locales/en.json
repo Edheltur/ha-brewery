@@ -2005,8 +2005,6 @@
       "create_uncertain": "The connection was interrupted. Check the recipe catalog before trying again."
     },
     "density": {
-      "wcf_applicability_unknown": "WCF applicability to this must is unknown",
-      "wcf_applicability_unknown_short": "WCF applicability to this must is unknown",
       "no_density_instruments": "No density instruments were selected at brew start",
       "temperature_outside_correction": "The sample temperature is outside the correction range",
       "reading_outside_table": "The reading is outside the correction table",

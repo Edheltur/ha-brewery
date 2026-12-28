@@ -184,7 +184,6 @@ def _observations(
 ]:
     ph, densities, additions, boiling = [], [], [], []
     profiles = density_profiles(brew["instruments"])
-    is_mead = brew["recipe"]["beerjson"]["type"] == "mead"
     for _, _, entry in journal_order(brew):
         time = entry["occurred_at"]
         if entry["type"] == "ingredient_added":
@@ -194,7 +193,7 @@ def _observations(
         elif entry["type"] == "sample":
             if "ph" in entry:
                 ph.append(PhPoint(time, entry["stage"], entry["ph"]["value"]["value"]))
-            density = observed_density(entry, profiles, hydrometer_only=is_mead)
+            density = observed_density(entry, profiles)
             if density is not None:
                 densities.append(
                     DensityPoint(
@@ -209,12 +208,7 @@ def _observations(
             if entry["metric"] == "ph":
                 ph.append(PhPoint(time, entry["stage"], entry["value"]["value"]))
             elif entry["metric"] == "density":
-                normalized = (
-                    None
-                    if is_mead
-                    and profiles[entry["instrument"]]["principle"] == "refractometer"
-                    else normalize_observation(entry, profiles)
-                )
+                normalized = normalize_observation(entry, profiles)
                 densities.append(
                     DensityPoint(
                         time,

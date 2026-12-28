@@ -709,9 +709,9 @@ class JournalMeasurementsTest(JournalTestCase):
             )
             state = project(journal, current, _FIRST, ZoneInfo("UTC"))
             sample = state["journal"][-1]["entries"][-1]
-            self.assertEqual(
-                sample["density"],
-                {"reason_key": "ui.density.wcf_applicability_unknown"},
+            # This existing snapshot already pinned WCF 1.04.
+            self.assertAlmostEqual(
+                sample["density"]["sg"], 1.0586376870494147, places=10
             )
             self.assertEqual(sample["entry"]["refractometer"]["value"]["value"], 15)
             brew = current.payload["brew"]
