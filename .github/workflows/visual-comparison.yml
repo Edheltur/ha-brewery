@@ -50,11 +50,8 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.14'
-      - name: Set up the existing browser fixture
-        run: |
-          npm ci --ignore-scripts
-          python -m pip install 'home-assistant-frontend==20261028.4'
-
+          cache: pip
+          cache-dependency-path: .github/workflows/visual-comparison.yml
       - name: Run independent checks
         env:
           BASE: ${{ inputs.base || github.event.pull_request.base.sha }}
@@ -63,11 +60,9 @@ jobs:
           HEAD_ONLY: ${{ inputs.head_only }}
           STRICT: ${{ inputs.strict }}
           REPORT: ${{ inputs.report }}
+          BREW_HA_PACKAGE: home-assistant-frontend==20261028.4
           BREW_PLAYWRIGHT: ${{ runner.temp }}/visual-browser/node_modules/playwright
-        run: |
-          export BREW_HA_FRONTEND
-          BREW_HA_FRONTEND=$(python -c 'from pathlib import Path; import hass_frontend; print(Path(hass_frontend.__file__).parent)')
-          bash frontend/tests/visual/ci.sh
+        run: bash frontend/tests/visual/ci.sh --setup
       - uses: actions/upload-artifact@v7
         if: always()
         with:

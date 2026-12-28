@@ -37,7 +37,13 @@ class ComparisonHandler(SimpleHTTPRequestHandler):
     def end_headers(self):
         """Keep assets scoped to this temporary fixture server."""
         resource = self.path.partition("?")[0]
-        observed = resource in ("/", "/index.html", "/fixture.js", "/process.json")
+        observed = resource in (
+            "/",
+            "/index.html",
+            "/fixture.js",
+            "/process.json",
+            "/carbonation.js",
+        )
         observed = observed or resource.startswith(("/card/", "/locales/"))
         self.send_header(
             "Cache-Control", "no-store" if observed else "public, max-age=3600"
@@ -67,6 +73,7 @@ def main():
     with TemporaryDirectory(prefix="brew-action-menus-") as directory:
         root = Path(directory)
         for name, target in {
+            "carbonation.js": fixture / "carbonation.js",
             "fixture.js": fixture / "fixture.js",
             "recipe-notes.json": fixture.parent / "recipe-notes.json",
             "index.html": fixture / "index.html",

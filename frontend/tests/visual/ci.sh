@@ -18,7 +18,8 @@ if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
   files=$(git diff --name-only --no-renames "$BASE" "$HEAD" -- \
     .github/workflows/visual-comparison.yml 'package*.json' frontend/vite.config.ts \
     frontend/libs/visual-tools "$fixture" frontend/tests/fixtures/action-menus/{serve.py,index.html,fixture.js} \
-    ':!*.md' ":!$fixture/*scenarios.cjs" ":!$fixture/brew-0201")
+    ':!*.md' ":!$fixture/spacing-scenarios.cjs" ":!$fixture/operation-scenarios.cjs" \
+    ":!$fixture/subjects" ":!$fixture/brew-0201")
   if [[ -n "$files" ]]; then controls=true; fi
 fi
 echo "BASE=$BASE HEAD=$HEAD controls=$controls"
@@ -33,18 +34,33 @@ for pair in "${strict[@]}"; do args+=(--strict "$pair"); done
 for pair in "${report[@]}"; do args+=(--report "$pair"); done
 for pair in "${fresh[@]}"; do args+=(--head-only "$pair"); done
 if ! $controls && (( ${#args[@]} + ${#checks[@]} == 0 )); then
-  echo 'No visual checks requested'
+  echo 'No visual checks requested' | tee "$output/plan.txt"
   exit 0
+fi
+if [[ ${1:-} == --setup ]]; then
+  python -m pip install "$BREW_HA_PACKAGE" &
+  ha_pid=$!
+  npm ci --ignore-scripts &
+  npm_pid=$!
 fi
 if [[ -z "${BREW_CHROMIUM:-}" ]]; then
   export BREW_CHROMIUM
   BREW_CHROMIUM=$(command -v google-chrome)
   npm install --prefix "$RUNNER_TEMP/visual-browser" --no-save 'playwright@1.57.0'
 fi
+if [[ ${1:-} == --setup ]]; then
+  wait "$npm_pid"
+  wait "$ha_pid"
+  export BREW_HA_FRONTEND
+  BREW_HA_FRONTEND=$(python -c 'from pathlib import Path; import hass_frontend; print(Path(hass_frontend.__file__).parent)')
+fi
 export BREW_VISUAL_NODE_MODULES="$PWD/node_modules"
 if $controls; then
   # Reject a bad candidate plan before building even the control revisions.
   node -e 'require("./" + process.argv[1]).validateChecks(process.argv.slice(2))' "$fixture/behavior.cjs" "${checks[@]}"
+  export HEAD BREW_VISUAL_CACHE
+  BREW_VISUAL_CACHE=$(mktemp -d)
+  trap 'rm -rf -- "$BREW_VISUAL_CACHE"' EXIT
   node "$fixture/control.cjs" "$HEAD" "$output/controls"
 fi
 if [[ "${checks[*]}" == all ]]; then checks=(); all=true; else all=false; fi

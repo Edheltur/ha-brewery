@@ -51,12 +51,30 @@ async function serve(card, servers) {
   return `http://127.0.0.1:${port}/`;
 }
 
+// ci.sh owns a fresh directory for this sequential run. Only HEAD repeats.
+function prepareCard(sha, work) {
+  const cache = process.env.BREW_VISUAL_CACHE;
+  const shared = cache && sha === process.env.HEAD && process.env.BREW_VISUAL_NODE_MODULES;
+  const record = shared && path.join(cache, sha + ".json");
+  if (record && fs.existsSync(record)) {
+    const manifest = buildEvidence(sha, path.join(cache, sha, "dist/card"));
+    assert.deepEqual(manifest, JSON.parse(fs.readFileSync(record, "utf8")));
+    console.log("Reuse verified card", sha);
+    return manifest;
+  }
+  const directory = build(sha, shared ? cache : work, "frontend/vite.config.ts", "dist/card");
+  const manifest = buildEvidence(sha, directory);
+  if (record) fs.writeFileSync(record, JSON.stringify(manifest), { flag: "wx" });
+  return manifest;
+}
+
 async function withCards(revisions, run) {
   const work = fs.mkdtempSync(path.join(os.tmpdir(), "brew-visual-"));
   const servers = [];
   let browser;
   try {
     const fixtureFiles = {
+      "carbonation.js": "../fixtures/action-menus/carbonation.js",
       "fixture.js": "../fixtures/action-menus/fixture.js",
       "recipe-notes.json": "../fixtures/recipe-notes.json",
       "index.html": "../fixtures/action-menus/index.html",
@@ -73,10 +91,9 @@ async function withCards(revisions, run) {
 
     const cards = new Map();
     for (const sha of new Set(revisions)) {
-      const directory = build(sha, work, "frontend/vite.config.ts", "dist/card");
-      const manifest = buildEvidence(sha, directory);
+      const manifest = prepareCard(sha, work);
       manifest.lockfile = git("rev-parse", sha + ":package-lock.json").trim();
-      const url = await serve(directory, servers);
+      const url = await serve(manifest.directory, servers);
       cards.set(sha, { url, manifest });
     }
     browser = await launch();
