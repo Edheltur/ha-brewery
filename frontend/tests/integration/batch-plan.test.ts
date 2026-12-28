@@ -66,6 +66,7 @@ it("requires an explicit recipe choice before starting with a stale hop plan", a
 it.each([
   "other plan",
   "same plan",
+  "HA state churn",
   "exact forecast after lost ACK",
   "neutral lower edge after lost ACK",
   "neutral upper edge after lost ACK",
@@ -83,7 +84,8 @@ it.each([
   const neutral = scenario.startsWith("neutral");
   const cap = scenario.includes("cap after");
   const improves = scenario === "improving cap after lost ACK";
-  const exact = scenario === "exact forecast after lost ACK" || neutral || cap;
+  const stateChurn = scenario === "HA state churn";
+  const exact = scenario === "exact forecast after lost ACK" || neutral || cap || stateChurn;
   const manualFallback = scenario === "manual fallback after lost ACK";
   const socket = Object.assign(new EventTarget(), {
     connected: true,
@@ -109,18 +111,49 @@ it.each([
   };
   const liveSelection = scenario === "live selection pinned by another writer";
   const lostAck = !firstPin && scenario.endsWith("after lost ACK");
-  const id = "hop-package";
-  const passport = { id, facts: { name: original.name, declared_aa_pct: 9 } };
-  const pinned = { passport, evaluated_on: "2026-12-01", aging: { factor: 0.9 } };
+  if (stateChurn) original.name = "Magnum";
+  const ekg = { ...original, name: "East Kent Golding", amount: { value: 15, unit: "g" } };
+  const id = stateChurn ? "e2f765c2-8732-44c8-be52-70738d619bb1" : "hop-package";
+  const ekgId = "4ea490ce-d719-4965-960c-4c811d8fbb03";
+  const passport = {
+    id,
+    facts: {
+      name: original.name,
+      declared_aa_pct: 9,
+      purchased: { precision: "month", value: "2026-11" },
+    },
+  };
+  const pinned = { passport, evaluated_on: "2026-12-01", aging: { factor: 0.9773345336599928 } };
+  const ekgPin = {
+    passport: {
+      id: ekgId,
+      facts: {
+        ...passport.facts,
+        name: ekg.name,
+        purchased: { precision: "day", value: "2026-11-07" },
+      },
+    },
+    evaluated_on: "2026-12-02",
+    aging: { factor: 0.9803940892907503 },
+  };
   const evaluated = { ...pinned, evaluated_on: "2026-07-13" };
   const laterDay = scenario === "unpreviewed first pin on a later day after lost ACK";
   const dose = {
-    ...(lostAck ? { package_id: id } : {}),
+    ...(lostAck || stateChurn ? { package_id: id } : {}),
     variety: original.name,
     recipe_addition_index: 0,
     grams: 20,
     in_correction_group: true,
   };
+  const ekgDose = {
+    ...dose,
+    package_id: ekgId,
+    variety: ekg.name,
+    recipe_addition_index: 1,
+    grams: 15,
+    in_correction_group: false,
+  };
+  const initialPins = { [id]: pinned, ...(stateChurn && { [ekgId]: ekgPin }) };
   const brew = { recipe_id: "stout", planned_at };
   const batch = { id: "hop-batch", brew };
   const basis = {
@@ -131,9 +164,10 @@ it.each([
     },
   };
   const forecast = { baseline_ibu: 22.8, model_version: "smph-1", input_basis: "a".repeat(64) };
-  let saved: { additions: (typeof dose)[]; packages: object } | undefined = lostAck
-    ? { additions: [dose], packages: { [id]: pinned } }
-    : undefined;
+  let saved: { additions: (typeof dose)[]; packages: object } | undefined =
+    lostAck || stateChurn
+      ? { additions: stateChurn ? [dose, ekgDose] : [dose], packages: initialPins }
+      : undefined;
   let revision = 1;
   let failRead = false;
   const callWS = vi.fn(
@@ -157,7 +191,10 @@ it.each([
             },
           ];
         case "brewery/hop_packages/list":
-          return [{ package: passport, revision: 1 }];
+          return [
+            { package: passport, revision: 1 },
+            ...(stateChurn ? [{ package: ekgPin.passport, revision: 1 }] : []),
+          ];
         case "brewery/batches/preview_hop_calculation":
         case "brewery/batches/search_hop_calculation":
         case "brewery/batches/range_hop_calculation": {
@@ -171,7 +208,22 @@ it.each([
             target: { status: "available", ibu_42: 26.4 },
             original: { status: "available", ibu_42: 21.3 },
             current: { status: "available", ibu_42: 22.8 },
-            draft: { basis, packages: { [id]: pinned }, additions: request.additions },
+            draft: {
+              basis,
+              packages:
+                stateChurn && request.additions?.[0]?.grams === 21
+                  ? {
+                      [id]: { ...pinned, aging: { factor: 1 } },
+                      [ekgId]: { ...ekgPin, aging: { factor: 0 } },
+                    }
+                  : stateChurn && request.additions?.[0]?.grams === 22
+                    ? {
+                        [id]: { ...pinned, aging: { factor: 0.000001 } },
+                        [ekgId]: { ...ekgPin, aging: undefined },
+                      }
+                    : initialPins,
+              additions: request.additions,
+            },
             post_boil_l: 28,
             evaporation_l: 3.5,
           };
@@ -253,6 +305,7 @@ it.each([
                 [id]: {
                   ...pinned,
                   passport: { ...passport, facts: { ...passport.facts, declared_aa_pct: 12 } },
+                  aging: { factor: 0.9803940892907503 },
                 },
               },
             };
@@ -327,12 +380,18 @@ it.each([
                     : localPlannedAt,
               },
             },
-            hop_editor_rows: [{ original, dose: saved?.additions[0] ?? dose, correctable: true }],
+            hop_editor_rows: [
+              { original, dose: saved?.additions[0] ?? dose, correctable: true },
+              ...(stateChurn ? [{ original: ekg, dose: ekgDose, correctable: true }] : []),
+            ],
             effective_recipe: {
               ...stout.recipe,
               beerjson: {
                 ...stout.recipe.beerjson,
-                ingredients: { ...stout.recipe.beerjson.ingredients, hop_additions: [original] },
+                ingredients: {
+                  ...stout.recipe.beerjson.ingredients,
+                  hop_additions: stateChurn ? [original, ekg] : [original],
+                },
               },
             },
           };
@@ -342,14 +401,14 @@ it.each([
     },
   );
   const card = mountCatalog(callWS as HomeAssistant["callWS"]);
-  if (firstPin || delayedRead)
-    card.hass = {
-      language: "en",
-      callWS: callWS as HomeAssistant["callWS"],
-      user: { is_admin: false },
-      config: { time_zone: "Asia/Yekaterinburg" },
-      ...(delayedRead && { connection: socket }),
-    };
+  const context = {
+    language: "en",
+    callWS: callWS as HomeAssistant["callWS"],
+    user: { is_admin: false },
+    config: { time_zone: "Asia/Yekaterinburg" },
+    ...((delayedRead || stateChurn) && { connection: socket }),
+  };
+  if (firstPin || delayedRead || stateChurn) card.hass = context;
   const root = card.shadowRoot!;
   const batchRow = () => root.querySelector<HTMLElement>(".batches ha-list-item-button");
   const hops = () => root.querySelector<HTMLElement>('section[aria-label="Hopping"]');
@@ -366,6 +425,127 @@ it.each([
   await vi.waitFor(() => expect(button("Edit hop plan")).toBeTruthy());
   button("Edit hop plan")!.click();
   await vi.waitFor(() => expect(grams()).toBeTruthy());
+  if (stateChurn) {
+    for (const [index, name] of [original.name, ekg.name].entries()) {
+      hops()!.querySelectorAll<HTMLElement>(".dose .package ha-button")[index]!.click();
+      const choice = () =>
+        [...root.querySelectorAll<HTMLElement>(".passport-choice")].find((node) =>
+          node.textContent?.includes(name),
+        );
+      await vi.waitFor(() => expect(choice()).toBeTruthy());
+      choice()!.click();
+      await nextTick();
+    }
+    await vi.waitFor(() => expect(hops()?.textContent).toContain("21.3 IBU"));
+    const previews = () =>
+      callWS.mock.calls.flatMap(([request]) =>
+        request.type.endsWith("/preview_hop_calculation") ? [request.additions?.[0]?.grams] : [],
+      );
+    let state = 0;
+    async function updateHass(count: number) {
+      for (let index = 0; index < count; index++) {
+        card.hass = {
+          ...context,
+          states: { "sensor.unrelated": { state: String(++state) } },
+        } as HomeAssistant;
+        await nextTick();
+        await vi.advanceTimersByTimeAsync(index % 10 === 9 ? 210 : 1);
+      }
+    }
+    const changeDose = async (value: string) => {
+      grams()!.value = value;
+      grams()!.dispatchEvent(new Event("input", { bubbles: true }));
+      await nextTick();
+    };
+
+    vi.useFakeTimers();
+    try {
+      const currentForecast = hops()!.querySelector(".forecasts");
+      expect(currentForecast).toBeTruthy();
+      await updateHass(100);
+      expect(previews()).toEqual([20]);
+      expect(hops()!.querySelector(".forecasts")).toBe(currentForecast);
+      expect(grams()?.value).toBe("20");
+      expect(button("Find hop doses")).toHaveProperty("disabled", false);
+      expect(button("Calculate IBU range")).toHaveProperty("disabled", false);
+      expect(hops()?.textContent).toContain("F 0.9773");
+      expect(hops()?.textContent).toContain("F 0.9804");
+      expect(hops()?.textContent).toContain("11/2026");
+      expect(hops()?.textContent).toContain("11/07/2026");
+      expect(hops()?.textContent).toContain("12/02/2026");
+      expect(hops()?.textContent).not.toContain(id);
+      expect(hops()?.textContent).not.toContain(ekgId);
+      expect(
+        callWS.mock.calls.find(([r]) => r.type.endsWith("/preview_hop_calculation"))?.[0],
+      ).toMatchObject({
+        additions: [
+          { package_id: id, grams: 20 },
+          { package_id: ekgId, grams: 15 },
+        ],
+      });
+
+      card.hass = { ...context, locale: { number_format: "decimal_comma" } };
+      await nextTick();
+      expect(hops()?.textContent).toContain("F 0,9773");
+      card.hass = { ...context, language: "ru", config: { time_zone: "Pacific/Honolulu" } };
+      await nextTick();
+      const russian = root.querySelector(".editor .rows");
+      expect(russian?.textContent).toContain("F 0,9804");
+      expect(russian?.textContent).toContain("07.11.2026");
+      expect(russian?.textContent).toContain("02.12.2026");
+      card.hass = context;
+      await nextTick();
+
+      for (const [action, release, evidence, nextDose] of [
+        ["Find hop doses", () => releaseSearch, "48 g", 21],
+        ["Calculate IBU range", () => releaseRange, "22.8 IBU · 1/27", 22],
+      ] as const) {
+        const before = previews();
+        button(action)!.click();
+        await nextTick();
+        expect(button(action)).toHaveProperty("disabled", true);
+        await updateHass(10);
+        release()!();
+        await vi.advanceTimersByTimeAsync(200);
+        expect(hops()?.textContent).toContain(evidence);
+        await updateHass(10);
+        expect(hops()?.textContent).toContain(evidence);
+        expect(previews()).toEqual(before);
+
+        button(action)!.click();
+        await nextTick();
+        await changeDose(String(nextDose));
+        await vi.advanceTimersByTimeAsync(200);
+        expect(previews()).toEqual(before);
+        release()!();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(hops()?.textContent).not.toContain(evidence);
+        await vi.advanceTimersByTimeAsync(200);
+        expect(previews()).toEqual([...before, nextDose]);
+        expect(button(action)).toHaveProperty("disabled", false);
+        if (nextDose === 21) {
+          const factors = [...hops()!.querySelectorAll(".dose small span")].map((node) =>
+            node.textContent?.trim(),
+          );
+          expect(factors).toEqual(expect.arrayContaining(["· F 1", "· F 0"]));
+        } else {
+          expect(hops()?.textContent).toContain("F < 0.0001");
+          expect(hops()?.textContent).toContain("Aging estimate unavailable");
+        }
+      }
+      await vi.advanceTimersByTimeAsync(14_000);
+      expect(hops()?.textContent).toContain("22.8 IBU");
+      await updateHass(50);
+      expect(hops()?.textContent).not.toContain("22.8 IBU");
+      expect(previews()).toEqual([20, 21, 22]);
+      expect(callWS.mock.calls.filter(([r]) => r.type.includes("search_hop"))).toHaveLength(2);
+      expect(callWS.mock.calls.filter(([r]) => r.type.includes("range_hop"))).toHaveLength(2);
+      expect(callWS.mock.calls.filter(([r]) => r.type.includes("save_hop"))).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
+    return;
+  }
   if (exact) {
     await vi.waitFor(() => expect(hops()?.textContent).toContain("21.3 IBU"));
     expect(button("Apply doses")).toBeUndefined();
@@ -427,7 +607,7 @@ it.each([
   }
   if (withPreview) {
     button("Refresh aging estimate")!.click();
-    await vi.waitFor(() => expect(hops()?.textContent).toContain("Aging estimated on 2026-07-13"));
+    await vi.waitFor(() => expect(hops()?.textContent).toContain("Aging estimated on 07/13/2026"));
   }
   if (delayedRead) {
     releaseRange!();
@@ -477,6 +657,8 @@ it.each([
     await vi.waitFor(() => expect(button("Confirm pinned passport")).toBeTruthy());
     expect(hops()?.textContent).toContain("Label AA 9 %");
     expect(hops()?.textContent).toContain("Label AA 12 %");
+    expect(hops()?.textContent).toContain("F 0.9804");
+    expect(hops()?.textContent).toContain("Aging estimated on 12/01/2026");
     expect(grams()?.value).toBe("31,5");
     expect(button("Save")).toHaveProperty("disabled", true);
     button("Confirm pinned passport")!.click();

@@ -34,6 +34,21 @@ async function open(page, url, language, dark) {
     .getByText(ru ? "Расчёт диапазона сценариев…" : "Calculating scenario range…")
     .waitFor();
   assert.equal(await range.isDisabled(), true);
+  const countPreviews = () =>
+    page.evaluate(
+      () => window.calls.filter(({ type }) => type.endsWith("/preview_hop_calculation")).length,
+    );
+  const initialPreviews = await countPreviews();
+  async function updateSensors() {
+    await page.evaluate(async () => {
+      for (let index = 0; index < 3; index++) {
+        window.fixture.updateHopHass(index);
+        await new Promise((resolve) => setTimeout(resolve, 210));
+      }
+    });
+  }
+  await updateSensors();
+  assert.equal(await range.isDisabled(), true);
   await page.evaluate(() => window.fixture.finishRange());
   await result.waitFor();
   const conditional = card.getByText(
@@ -68,6 +83,17 @@ async function open(page, url, language, dark) {
   await heading.and(card.locator('[aria-expanded="false"]')).waitFor();
   assert.equal(await heading.evaluate((node) => node.getRootNode().activeElement === node), true);
   assert.equal(await requests(), before);
+  const geometry = () =>
+    fore.evaluate((node) => {
+      const { x, y, width, height } = node.getBoundingClientRect();
+      return { x, y, width, height, scroll: window.scrollY };
+    });
+  const stableGeometry = await geometry();
+  await updateSensors();
+  assert.deepEqual(await geometry(), stableGeometry);
+  assert.equal(await countPreviews(), initialPreviews);
+  assert.equal(await heading.evaluate((node) => node.getRootNode().activeElement === node), true);
+  await result.waitFor();
 
   async function save() {
     await card.getByRole("button", { name: ru ? "Сохранить" : "Save", exact: true }).click();
@@ -84,12 +110,6 @@ async function open(page, url, language, dark) {
     await heading.press("Enter");
     await heading.and(card.locator('[aria-expanded="true"]')).waitFor();
     await basis.getByText(/^smph-1/).waitFor();
-    const countPreviews = () =>
-      page.evaluate(
-        () =>
-          window.calls.filter(({ type }) => type === "brewery/batches/preview_hop_calculation")
-            .length,
-      );
     const previews = await countPreviews();
     await card.locator(".editor .dose ha-checkbox").getByRole("checkbox").press("Space");
     await heading.focus();

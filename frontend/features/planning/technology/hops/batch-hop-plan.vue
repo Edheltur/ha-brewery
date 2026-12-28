@@ -8,7 +8,11 @@ import {
   type HopPassport,
 } from "../../../hops/hop-passport";
 import { useRecipeScreenUi } from "../../../../shared/components/recipe-screen-ui";
-import { quantityUnitLabel } from "../../../../shared/formatting/quantity-format";
+import {
+  createRegionalNumberFormatter,
+  formatCompactNumber,
+  quantityUnitLabel,
+} from "../../../../shared/formatting/quantity-format";
 import { restoreDeletionFocus } from "../../../../shared/ha/ha-confirm-deletion";
 import DecimalInput from "../../../../shared/forms/decimal-input.vue";
 import { decimalFormatter, parseDecimal } from "../../../../shared/forms/form-values";
@@ -43,6 +47,26 @@ const t: typeof i18n.value.t = (key, values) => i18n.value.t(key, values);
 const format = computed(() =>
   decimalFormatter(hass.value?.language ?? "en", hass.value?.locale?.number_format),
 );
+const agingFactorFormatter = computed(() =>
+  createRegionalNumberFormatter(hass.value?.language ?? "en", hass.value?.locale?.number_format, {
+    maximumFractionDigits: 4,
+  }),
+);
+
+function agingFactor(value: number) {
+  return formatCompactNumber(value, agingFactorFormatter.value, 0.0001);
+}
+
+function civilDate(value?: string, precision: "month" | "day" = "day") {
+  if (!value) return "";
+  return new Intl.DateTimeFormat(hass.value?.language ?? "en", {
+    timeZone: "UTC",
+    year: "numeric",
+    month: "2-digit",
+    ...(precision === "day" ? { day: "2-digit" } : {}),
+  }).format(new Date(`${value}${precision === "month" ? "-01" : ""}T00:00:00Z`));
+}
+
 const rows = ref<Row[]>();
 const editing = computed(() => Boolean(rows.value));
 const picker = shallowRef<{ index: number; returnTo: HTMLElement }>();
@@ -300,7 +324,7 @@ let previewTimer: ReturnType<typeof setTimeout> | undefined;
 let generation = 0;
 let disposed = false;
 watch(
-  [calculationKey, () => hass.value?.connection, base],
+  [calculationKey, () => hass.value?.connection, () => base.value],
   () => {
     generation++;
     presentedKey = undefined;
@@ -749,7 +773,7 @@ function unavailableAging(row: Row) {
         </ul>
         <p v-for="(snapshot, id) in saved.packages" :key="id">
           {{ snapshot.passport.facts.name }} ·
-          {{ t("hop_plan.estimated_on", { date: snapshot.evaluated_on }) }}
+          {{ t("hop_plan.estimated_on", { date: civilDate(snapshot.evaluated_on) }) }}
           <span v-if="snapshot.aging?.purchase"> · {{ t("hop_passport.month_basis") }}</span>
         </p>
       </template>
@@ -799,7 +823,13 @@ function unavailableAging(row: Row) {
               <strong class="package-name">{{ row.passport.facts.name }}</strong>
               {{ labelAA(row.passport) }}
               <span v-if="row.passport.facts.purchased">
-                · {{ row.passport.facts.purchased.value }}</span
+                ·
+                {{
+                  civilDate(
+                    row.passport.facts.purchased.value,
+                    row.passport.facts.purchased.precision,
+                  )
+                }}</span
               >
             </small>
             <small v-else>{{ t("hop_passport.none") }}</small>
@@ -811,9 +841,11 @@ function unavailableAging(row: Row) {
                 <small>
                   {{ currentPin(row)?.passport.facts.name }} ·
                   {{ labelAA(currentPin(row)?.passport) }} ·
-                  {{ t("hop_plan.estimated_on", { date: currentPin(row)?.evaluated_on ?? "" }) }}
+                  {{
+                    t("hop_plan.estimated_on", { date: civilDate(currentPin(row)?.evaluated_on) })
+                  }}
                   <span v-if="currentPin(row)?.aging">
-                    · F {{ format(currentPin(row)!.aging!.factor) }}
+                    · F {{ agingFactor(currentPin(row)!.aging!.factor) }}
                   </span>
                 </small>
                 <ha-button
@@ -827,9 +859,9 @@ function unavailableAging(row: Row) {
               </template>
             </div>
             <small v-if="estimate(row)">
-              {{ t("hop_plan.estimated_on", { date: estimate(row)?.evaluated_on ?? "" }) }}
+              {{ t("hop_plan.estimated_on", { date: civilDate(estimate(row)?.evaluated_on) }) }}
               <span v-if="estimate(row)?.aging">
-                · F {{ format(estimate(row)!.aging!.factor) }}</span
+                · F {{ agingFactor(estimate(row)!.aging!.factor) }}</span
               >
               <span v-else> · {{ unavailableAging(row) }}</span>
               <span v-if="estimate(row)?.aging?.purchase">

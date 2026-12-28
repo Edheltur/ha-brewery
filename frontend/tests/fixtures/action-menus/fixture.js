@@ -2080,6 +2080,11 @@ const client = {
   themes: { darkMode: params.has("dark") },
 };
 el.hass = client;
+if (hopRange) {
+  window.fixture.updateHopHass = (state) => {
+    el.hass = { ...client, states: { "sensor.unrelated": { state: String(state) } } };
+  };
+}
 if (extractPlanning)
   window.fixture.planExtractWater = () => {
     extractMainWater = 20;
