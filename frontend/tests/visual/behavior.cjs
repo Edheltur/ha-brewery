@@ -68,8 +68,17 @@ async function behavior(browser, { url, manifest }, inputs, names = []) {
           ["ru", true],
         ]) {
           await withPage(
-            { viewport: { width: width + 24, height: 900 } },
+            {
+              viewport: { width: width + 24, height: 900 },
+              ...(name === "hop-range" && { timezoneId: "Pacific/Honolulu" }),
+            },
             async (page) => {
+              if (name === "hop-range") {
+                assert.equal(
+                  await page.evaluate(() => new Date("2026-12-01T00:00:00Z").getDate()),
+                  30,
+                );
+              }
               const state = await scenarios[name].open(page, url, language, dark);
               assert.equal(
                 await state.card.evaluate((node) => node.getBoundingClientRect().width),

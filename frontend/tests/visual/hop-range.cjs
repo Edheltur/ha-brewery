@@ -4,6 +4,7 @@ async function open(page, url, language, dark) {
   const params = new URLSearchParams({
     batch: "planned",
     hopRange: "",
+    assignedHopRange: "",
     nativeControlFont: "",
     lang: language,
   });
@@ -21,6 +22,9 @@ async function open(page, url, language, dark) {
   const range = card.getByRole("button", {
     name: ru ? "Рассчитать диапазон IBU" : "Calculate IBU range",
   });
+  const search = card.getByRole("button", {
+    name: ru ? "Подобрать навески" : "Find hop doses",
+  });
   const result = card
     .getByText(ru ? /По сценариям сырья:.*3\/27/ : /Raw material scenarios:.*3\/27/)
     .filter({ visible: true });
@@ -28,27 +32,77 @@ async function open(page, url, language, dark) {
     page.evaluate(
       () => window.calls.filter((call) => call.type.endsWith("/range_hop_calculation")).length,
     );
+  const fore = card.locator(".forecasts");
+  const basis = card.locator(".calculation ha-expansion-panel");
+  const heading = basis.locator("[part=summary]");
+  const countPreviews = () =>
+    page.evaluate(
+      () => window.calls.filter(({ type }) => type.endsWith("/preview_hop_calculation")).length,
+    );
+  await basis.getByText(/^smph-1/).waitFor({ state: "attached" });
+  const initialPreviews = await countPreviews();
+  assert.equal(initialPreviews, 1);
   assert.equal(await expandedCalls(), 0);
   await range.click();
   await card
     .getByText(ru ? "Расчёт диапазона сценариев…" : "Calculating scenario range…")
     .waitFor();
-  assert.equal(await range.isDisabled(), true);
-  const countPreviews = () =>
-    page.evaluate(
-      () => window.calls.filter(({ type }) => type.endsWith("/preview_hop_calculation")).length,
+  await heading.press("Enter");
+  await heading.and(card.locator('[aria-expanded="true"]')).waitFor();
+
+  async function stableChurn(pending, forecastVisible) {
+    const handles = await Promise.all(
+      [heading, search, range, fore].map(async (locator, index) =>
+        index === 3 && !forecastVisible ? null : locator.elementHandle(),
+      ),
     );
-  const initialPreviews = await countPreviews();
-  async function updateSensors() {
-    await page.evaluate(async () => {
+    const state = await page.evaluate(async ([head, find, calcRange, forecast]) => {
+      const host = head.getRootNode().host;
+      let scroll = host;
+      while (scroll && getComputedStyle(scroll).overflowY !== "auto") {
+        scroll = scroll.parentElement ?? scroll.getRootNode().host;
+      }
+      if (!scroll || scroll.scrollHeight <= scroll.clientHeight) throw Error("No scroll container");
+      const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+      await document.fonts.ready;
+      await frame();
+      await Promise.allSettled(
+        host.shadowRoot.getAnimations().map((animation) => animation.finished),
+      );
+      scroll.scrollTop = scroll.scrollHeight;
+      await frame();
+      const rect = (node) => JSON.stringify(node.getBoundingClientRect().toJSON());
+      const measure = () => ({
+        connected: [head, find, calcRange, host, scroll, forecast].every(
+          (node) => !node || node.isConnected,
+        ),
+        focus: head.getRootNode().activeElement === head,
+        expanded: head.getAttribute("aria-expanded"),
+        disabled: [find.disabled, calcRange.disabled],
+        bounds: [head, host, find, calcRange, forecast].filter(Boolean).map(rect),
+        scrollTop: scroll.scrollTop,
+        scrollHeight: scroll.scrollHeight,
+      });
+      const snapshots = [measure()];
       for (let index = 0; index < 3; index++) {
         window.fixture.updateHopHass(index);
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+        snapshots.push(measure());
         await new Promise((resolve) => setTimeout(resolve, 210));
+        snapshots.push(measure());
       }
-    });
+      return snapshots;
+    }, handles);
+    const [before] = state;
+    assert.equal(before.connected, true);
+    assert.equal(before.focus, true);
+    assert.equal(before.expanded, "true");
+    assert.ok(before.scrollTop > 0);
+    assert.deepEqual(before.disabled, [pending, pending]);
+    for (const snapshot of state) assert.deepEqual(snapshot, before);
+    for (const handle of handles) await handle?.dispose();
   }
-  await updateSensors();
-  assert.equal(await range.isDisabled(), true);
+  await stableChurn(true, true);
   await page.evaluate(() => window.fixture.finishRange());
   await result.waitFor();
   const conditional = card.getByText(
@@ -69,35 +123,96 @@ async function open(page, url, language, dark) {
   );
   assert.match(lines.at(-1), unknown ? (ru ? /данн/i : /input/i) : /22[.,]8/);
   assert.equal(await expandedCalls(), 1);
-  const fore = card.locator(".forecasts");
   assert.ok(await fore.evaluate((node) => node.scrollWidth <= node.clientWidth));
-
-  const basis = card.locator(".calculation ha-expansion-panel");
-  const heading = basis.locator("[part=summary]");
-  const requests = () => page.evaluate(() => window.calls.length);
-  const before = await requests();
-  await heading.and(card.locator('[aria-expanded="false"]')).waitFor();
-  await heading.press("Enter");
-  await heading.and(card.locator('[aria-expanded="true"]')).waitFor();
-  await heading.press("Enter");
-  await heading.and(card.locator('[aria-expanded="false"]')).waitFor();
-  assert.equal(await heading.evaluate((node) => node.getRootNode().activeElement === node), true);
-  assert.equal(await requests(), before);
-  const geometry = () =>
-    fore.evaluate((node) => {
-      const { x, y, width, height } = node.getBoundingClientRect();
-      return { x, y, width, height, scroll: window.scrollY };
-    });
-  const stableGeometry = await geometry();
-  await updateSensors();
-  assert.deepEqual(await geometry(), stableGeometry);
+  await stableChurn(false, true);
   assert.equal(await countPreviews(), initialPreviews);
-  assert.equal(await heading.evaluate((node) => node.getRootNode().activeElement === node), true);
   await result.waitFor();
+
+  const expectedPackages = [
+    {
+      id: "e2f765c2-8732-44c8-be52-70738d619bb1",
+      name: "Magnum · Northern growing region with a long package description",
+      purchase: { precision: "month", value: "2026-11" },
+      evaluated: "2026-12-01",
+      factor: 0.9773345336599928,
+      displayPurchase: ru ? "11.2026" : "11/2026",
+      displayDay: ru ? "01.12.2026" : "12/01/2026",
+      displayFactor: ru ? "0,9773" : "0.9773",
+      grams: 31.5,
+      adjust: true,
+    },
+    {
+      id: "4ea490ce-d719-4965-960c-4c811d8fbb03",
+      name: "East Kent Golding · Long English retail label for the aroma addition",
+      purchase: { precision: "day", value: "2026-11-07" },
+      evaluated: "2026-12-02",
+      factor: 0.9803940892907503,
+      displayPurchase: ru ? "07.11.2026" : "11/07/2026",
+      displayDay: ru ? "02.12.2026" : "12/02/2026",
+      displayFactor: ru ? "0,9804" : "0.9804",
+      grams: 15,
+      adjust: false,
+    },
+  ];
+
+  async function checkRows() {
+    for (const [index, expected] of expectedPackages.entries()) {
+      const row = card.locator(".editor .dose").nth(index);
+      const assigned = row.locator(".package > small").first();
+      const evaluated = row.locator(".package > small").nth(1);
+      assert.equal(await assigned.locator(".package-name").innerText(), expected.name);
+      assert.ok((await assigned.innerText()).includes(expected.displayPurchase));
+      assert.ok((await evaluated.innerText()).includes(expected.displayDay));
+      assert.ok((await evaluated.innerText()).includes(`F ${expected.displayFactor}`));
+      assert.ok(!(await row.innerText()).includes(expected.id));
+      assert.ok(await row.evaluate((node) => node.scrollWidth <= node.clientWidth));
+    }
+  }
+  await checkRows();
 
   async function save() {
     await card.getByRole("button", { name: ru ? "Сохранить" : "Save", exact: true }).click();
     await edit.waitFor();
+    for (const expected of expectedPackages) {
+      await card
+        .locator("section > div > p")
+        .filter({ hasText: expected.name })
+        .filter({ hasText: expected.displayDay, visible: true })
+        .waitFor();
+    }
+    const { packages, additions } = await page.evaluate(() => window.fixture.rangeReadback);
+    assert.deepEqual(
+      packages,
+      Object.fromEntries(
+        expectedPackages.map((expected) => [
+          expected.id,
+          {
+            passport: {
+              id: expected.id,
+              facts: { name: expected.name, declared_aa_pct: 5.7, purchased: expected.purchase },
+            },
+            evaluated_on: expected.evaluated,
+            aging: { factor: expected.factor },
+          },
+        ]),
+      ),
+    );
+    assert.deepEqual(
+      additions,
+      expectedPackages.map((expected, index) => ({
+        recipe_addition_index: index,
+        package_id: expected.id,
+        variety: expected.name,
+        grams: expected.grams,
+        in_correction_group: expected.adjust,
+      })),
+    );
+    assert.equal(
+      await page.evaluate(
+        () => window.calls.filter(({ type }) => type.endsWith("/save_hop_plan")).length,
+      ),
+      1,
+    );
     await edit.and(card.locator(":focus-within")).waitFor();
     await card.locator("#batch-tab-overview").click();
     await result.waitFor();
@@ -106,6 +221,7 @@ async function open(page, url, language, dark) {
 
     await card.locator("#batch-tab-technology").click();
     await edit.click();
+    await checkRows();
     await heading.and(card.locator('[aria-expanded="false"]')).waitFor();
     await heading.press("Enter");
     await heading.and(card.locator('[aria-expanded="true"]')).waitFor();
@@ -121,6 +237,7 @@ async function open(page, url, language, dark) {
       ),
       true,
     );
+    await stableChurn(true, false);
     await page.evaluate(() => window.fixture.finishBasisPreview());
     await basis.getByText(/^smph-refresh/).waitFor();
     assert.equal(await heading.getAttribute("aria-expanded"), "true");
