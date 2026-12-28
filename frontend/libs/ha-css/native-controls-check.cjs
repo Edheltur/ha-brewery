@@ -92,3 +92,40 @@ test("exceptions expire and do not cover another node or branch", () => {
     3,
   );
 });
+
+test("checks transparent TypeScript wrappers in dynamic component selection", () => {
+  function lintTs(expression) {
+    const source = `<script setup lang="ts">
+      const ready = true;
+      const fallback: string | undefined = undefined;
+    </script>
+    <template><component :is="${expression}" /></template>`;
+    return lintNativeControls(new Map([["fixture.vue", source]]));
+  }
+
+  for (const [expression, tag] of [
+    ["'button' as const", "button"],
+    ["ready ? 'ha-select' : (fallback || ('select'!))", "select"],
+    ["ready ? (fallback ?? ('textarea' satisfies string)) : 'ha-textarea'", "textarea"],
+  ]) {
+    const errors = lintTs(expression);
+    assert.equal(errors.length, 1, expression);
+    assert.ok(errors[0].includes(`<${tag}>`), errors[0]);
+  }
+  assert.deepEqual(lintTs("ready ? ('ha-button' as const)! : ('ha-select' satisfies string)"), []);
+});
+
+test("hidden radio exceptions require a static visually-hidden class token", () => {
+  const comment = allow("input[type=radio][class~=visually-hidden]", "Hidden water profile radio");
+  const radio = `<input type="radio" :class="{ selected }" class="tile visually-hidden" />`;
+  assert.deepEqual(lint(`${comment}${radio}`), []);
+  for (const markup of [
+    radio.replace(' class="tile visually-hidden"', ""),
+    `<input type="radio" :class="show ? ' visually-hidden ' : ''" />`,
+  ]) {
+    const errors = lint(`${comment}${markup}`);
+    assert.equal(errors.length, 2, markup);
+    assert.match(errors[0], /invalid or unused exception/);
+    assert.match(errors[1], /<input> \(input\[type=radio\]\);/);
+  }
+});

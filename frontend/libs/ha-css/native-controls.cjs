@@ -18,6 +18,11 @@ function* literalBranches(node) {
     case "TemplateLiteral":
       if (!node.expressions.length) yield node.quasis[0].value.cooked;
       break;
+    case "TSAsExpression":
+    case "TSNonNullExpression":
+    case "TSSatisfiesExpression":
+      yield* literalBranches(node.expression);
+      break;
     case "ConditionalExpression":
       yield* literalBranches(node.consequent);
       yield* literalBranches(node.alternate);
@@ -60,7 +65,12 @@ function* controls(node) {
       }
       if (
         type.content === "radio" &&
-        attribute(node, "class")?.content?.split(/\s+/).includes("visually-hidden")
+        node.props.some(
+          (prop) =>
+            prop.type === 6 &&
+            prop.name === "class" &&
+            prop.value?.content.split(/\s+/).includes("visually-hidden"),
+        )
       ) {
         signature += "[class~=visually-hidden]";
       }
