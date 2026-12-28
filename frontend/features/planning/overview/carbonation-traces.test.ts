@@ -5,6 +5,7 @@ import { expect, it, onTestFinished, vi } from "vitest";
 import { provideRecipeScreenUi } from "../../../shared/components/recipe-screen-ui";
 import type { Commands } from "../../../websocket/models.jsonschema";
 import type { HomeAssistant } from "../../../websocket/home-assistant";
+import { useFermentationLookup } from "../../fermentation/fermentation-data";
 import CarbonationTraces from "./carbonation-traces.vue";
 
 const { draw } = vi.hoisted(() => ({ draw: vi.fn<(options: ApexOptions) => void>() }));
@@ -87,76 +88,321 @@ it("keeps a CO₂ marker with and without numeric pressure and keeps the regulat
   expect(root.querySelector("time")?.dateTime).toBe("2026-12-26T07:20:00.000Z");
 });
 
-it("discards pending history after changing user or losing the exact SG role and keeps manual SG", async () => {
-  type Session = NonNullable<Commands["brewery/carbonation/save"]["request"]["session"]>;
-  const started = "2026-12-26T07:00:00Z";
-  const at = "2026-12-26T07:20:00Z";
-  const id = "sensor.a_sg";
+type Session = NonNullable<Commands["brewery/carbonation/save"]["request"]["session"]>;
+const start = "2026-12-26T07:00:00.000Z";
+const at = "2026-12-26T07:20:00.000Z";
+const finish = "2026-12-26T09:00:00.000Z";
+const entity = "sensor.a_sg";
+const history = "history/history_during_period";
+const stats = "recorder/statistics_during_period";
+const lookup = "fermentation/batches";
+const manual = {
+  name: "Manual SG 20/20",
+  type: "scatter",
+  data: [{ x: Date.parse(at), y: 1.021 }],
+};
+const detailed = {
+  name: "Recorded states",
+  type: "scatter",
+  data: [{ x: Date.parse(at), y: 1.019 }],
+};
+const raw = { [entity]: [{ lu: Date.parse(at) / 1000, s: "1.019" }] };
+const bucket = { start: Date.parse(start), end: Date.parse(start) + 3600000, mean: 1.024 };
+
+function mountGravity(independentContext = false) {
+  draw.mockClear();
   const batch = {
     id: "a",
     device: "a-device",
-    roles: { sg: id },
-    start: Date.parse(started) / 1000,
-    end: null,
+    roles: { sg: entity, temperature: "sensor.a_beer" } as Record<string, string>,
+    start: Date.parse(start) / 1000,
+    end: null as number | null,
   };
-  const source = shallowRef([batch]);
+  const authorized = { batches: [batch], recorder: true };
   const exact = shallowRef<string | undefined>("a");
-  const history = Promise.withResolvers<unknown>();
-  const callWS = vi.fn(async ({ type }) => {
-    if (type === "fermentation/batches") return { batches: source.value, recorder: true };
-    if (type === "history/history_during_period") return history.promise;
-    return {};
+  const readHistory = vi.fn(async (_request: object): Promise<unknown> => raw);
+  const readStats = vi.fn(async (): Promise<unknown> => ({}));
+  const callWS = vi.fn(async (request: { type: string }): Promise<unknown> => {
+    if (request.type === lookup) return structuredClone(authorized);
+    if (request.type === history) return readHistory(request);
+    if (request.type === stats) return readStats();
+    throw Error(request.type);
   });
-  const client = shallowRef({
+  const connection = Object.assign(new EventTarget(), {
+    connected: true,
+    subscribeMessage: async () => async () => {},
+  });
+  const client = shallowRef<HomeAssistant>({
     language: "en",
     user: { id: "first", is_admin: false },
-    states: { [id]: { state: "1.019", last_updated: at } },
+    connection,
+    states: { [entity]: { state: "1.019", last_updated: at } },
     callWS: callWS as HomeAssistant["callWS"],
   });
-  const session: Session = {
+  const session = shallowRef<Session>({
     id: "spunding",
     method: "spunding",
-    started_at: started,
+    started_at: start,
     facts: [{ id: "manual", kind: "gravity_reading", sg_20_20: 1.021, at }],
-  };
-  const root = document.createElement("main");
-  document.body.append(root);
+  });
+  const visible = shallowRef(true);
+  const root = document.body.appendChild(document.createElement("main"));
   const app = createApp({
     setup() {
       provideRecipeScreenUi(() => client.value);
-      return () =>
-        h(CarbonationTraces, {
-          session,
-          regulator: [],
-          fermentations: source.value,
-          fermentationId: exact.value,
-        });
+      return () => h(screen);
     },
   });
-  app.mount(root);
+  const screen = {
+    setup() {
+      const { data, recorder, recheck } = useFermentationLookup(
+        () =>
+          !independentContext && visible.value && exact.value
+            ? [{ id: "anchor", fermentation_batch_id: exact.value, fermentation_entry_id: "entry" }]
+            : [],
+        true,
+      );
+      return () =>
+        visible.value
+          ? h(CarbonationTraces, {
+              session: session.value,
+              regulator: [],
+              fermentations: independentContext ? authorized.batches : data.value.batches,
+              fermentationId: exact.value,
+              recheckFermentation: independentContext
+                ? () => client.value.callWS<typeof authorized>({ type: lookup })
+                : recheck,
+              recorder: independentContext || recorder.value,
+            })
+          : null;
+    },
+  };
   onTestFinished(() => {
     app.unmount();
     root.remove();
   });
+  const calls = (type: string) =>
+    callWS.mock.calls.map(([request]) => request).filter((request) => request.type === type);
+  const series = () => draw.mock.lastCall?.[0].series;
+  const state = (id: string, value: string, last_updated = at) => {
+    client.value = {
+      ...client.value,
+      states: { ...client.value.states, [id]: { state: value, last_updated } },
+    };
+  };
+  return {
+    mount: () => app.mount(root),
+    root,
+    batch,
+    authorized,
+    exact,
+    readHistory,
+    readStats,
+    client,
+    session,
+    visible,
+    connection,
+    calls,
+    series,
+    state,
+  };
+}
+
+it("rechecks the exact permission after empty History before it requests Statistics", async () => {
+  const ui = mountGravity();
+  const pending = Promise.withResolvers<unknown>();
+  ui.readHistory.mockReturnValueOnce(pending.promise);
+  ui.mount();
   await vi.waitFor(() =>
-    expect(callWS).toHaveBeenCalledWith(
-      expect.objectContaining({ type: "history/history_during_period", entity_ids: [id] }),
-    ),
+    expect(ui.calls(history)).toEqual([
+      expect.objectContaining({ entity_ids: [entity], start_time: start }),
+    ]),
   );
-  client.value = { ...client.value, user: { id: "second", is_admin: false } };
-  source.value = [batch, { ...batch, id: "pill-reused", device: "different-device" }];
-  history.resolve({ [id]: [{ lu: Date.parse(at) / 1000, s: "1.019" }] });
-  await nextTick();
-  await nextTick();
-  expect(root.textContent).toContain("Linked SG history unavailable");
-  expect(callWS).not.toHaveBeenCalledWith(
-    expect.objectContaining({ type: "recorder/statistics_during_period" }),
-  );
-  exact.value = undefined;
+  delete ui.batch.roles.sg;
+  pending.resolve({});
+  await vi.waitFor(() => expect(ui.calls(lookup)).toHaveLength(3));
+  expect(ui.calls(stats)).toEqual([]);
+  await vi.waitFor(() => expect(ui.series()).toEqual([manual]));
+});
+
+it("drops a Statistics reply when the role disappears during that request", async () => {
+  const ui = mountGravity();
+  const pending = Promise.withResolvers<unknown>();
+  ui.readStats.mockReturnValueOnce(pending.promise);
+  ui.mount();
   await vi.waitFor(() =>
-    expect(draw.mock.lastCall?.[0].yaxis).toMatchObject({ decimalsInFloat: 4 }),
+    expect(ui.calls(stats)).toEqual([
+      expect.objectContaining({ statistic_ids: [entity], period: "hour" }),
+    ]),
   );
-  expect(draw.mock.lastCall?.[0].series).toEqual([
-    expect.objectContaining({ type: "scatter", data: [{ x: Date.parse(at), y: 1.021 }] }),
+  ui.authorized.batches = [];
+  pending.resolve({ [entity]: [bucket] });
+  await vi.waitFor(() => expect(ui.calls(lookup)).toHaveLength(4));
+  await vi.waitFor(() => expect(ui.series()).toEqual([manual]));
+});
+
+it("fills genuinely purged History with complete authorized hours beside the manual measurement", async () => {
+  const ui = mountGravity();
+  ui.session.value = { ...ui.session.value, ended_at: finish };
+  ui.readHistory.mockResolvedValue({});
+  ui.readStats.mockResolvedValue({
+    [entity]: [bucket, { ...bucket, start: bucket.end + 1, end: Date.parse(finish) + 1 }],
+  });
+  ui.mount();
+  await vi.waitFor(() =>
+    expect(ui.series()).toEqual([
+      manual,
+      { name: "Hourly mean", type: "scatter", data: [{ x: bucket.start, y: bucket.mean }] },
+    ]),
+  );
+  expect(ui.calls(history)).toEqual([
+    expect.objectContaining({ entity_ids: [entity], start_time: start, end_time: finish }),
+  ]);
+  expect(ui.calls(stats)).toEqual([
+    expect.objectContaining({ statistic_ids: [entity], start_time: start, end_time: finish }),
+  ]);
+});
+
+it("keeps detailed and manual SG when Statistics fails", async () => {
+  const ui = mountGravity();
+  ui.readStats.mockRejectedValueOnce(Error("statistics unavailable"));
+  ui.mount();
+  await vi.waitFor(() => expect(ui.series()).toEqual([manual, detailed]));
+  expect(ui.calls(stats)).toEqual([expect.objectContaining({ statistic_ids: [entity] })]);
+});
+
+it.each(["legacy", "duplicate", "missing", "no recorder"] as const)(
+  "keeps manual SG and avoids Recorder with %s",
+  async (reason) => {
+    const ui = mountGravity();
+    if (reason === "legacy") ui.exact.value = undefined;
+    if (reason === "duplicate")
+      ui.authorized.batches.push({ ...ui.batch, id: "reused", device: "reused-device" });
+    if (reason === "missing") ui.authorized.batches = [];
+    if (reason === "no recorder") ui.authorized.recorder = false;
+    ui.mount();
+    await vi.waitFor(() => {
+      expect(ui.series()).toEqual([manual]);
+      expect(ui.calls(lookup)).toHaveLength(reason === "legacy" ? 0 : 1);
+    });
+    expect(ui.calls(history)).toEqual([]);
+    expect(ui.calls(stats)).toEqual([]);
+  },
+);
+
+it.each(["user", "session", "reconnect"] as const)(
+  "discards a held History response on %s and accepts the fresh context",
+  async (change) => {
+    const ui = mountGravity(true);
+    const held = Promise.withResolvers<unknown>();
+    ui.readHistory.mockReturnValueOnce(held.promise);
+    ui.mount();
+    await vi.waitFor(() => expect(ui.calls(history)).toHaveLength(1));
+    if (change === "user")
+      ui.client.value = { ...ui.client.value, user: { id: "second", is_admin: false } };
+    if (change === "session")
+      ui.session.value = { ...ui.session.value, id: "next", ended_at: finish };
+    if (change === "reconnect") {
+      ui.connection.connected = false;
+      ui.connection.dispatchEvent(new Event("disconnected"));
+      ui.connection.connected = true;
+      ui.connection.dispatchEvent(new Event("ready"));
+    }
+    await vi.waitFor(() => expect(ui.series()).toEqual([manual, detailed]));
+    expect(ui.calls(history)).toEqual([
+      expect.objectContaining({ entity_ids: [entity], start_time: start }),
+      expect.objectContaining({
+        entity_ids: [entity],
+        start_time: start,
+        ...(change === "session" ? { end_time: finish } : {}),
+      }),
+    ]);
+    held.resolve({ [entity]: [{ lu: Date.parse(at) / 1000, s: "1.099" }] });
+    await nextTick();
+    await nextTick();
+    expect(ui.calls(stats)).toEqual([expect.objectContaining({ statistic_ids: [entity] })]);
+    expect(ui.series()).toEqual([manual, detailed]);
+  },
+);
+
+it("uses the new permitted end when live SG disappears without a readable end entity", async () => {
+  const ui = mountGravity();
+  ui.mount();
+  await vi.waitFor(() => expect(ui.series()).toEqual([manual, detailed]));
+  const cutoff = "2026-12-26T08:00:00.000Z";
+  ui.batch.end = Date.parse(cutoff) / 1000;
+  ui.readHistory.mockResolvedValue({
+    [entity]: [...raw[entity], { lu: Date.parse(finish) / 1000, s: "1.001" }],
+  });
+  ui.state(entity, "unavailable", finish);
+  await vi.waitFor(() => expect(ui.calls(stats)).toHaveLength(2));
+  expect(ui.calls(history)).toHaveLength(2);
+  expect(ui.calls(history)[1]).toMatchObject({
+    entity_ids: [entity],
+    start_time: start,
+    end_time: cutoff,
+  });
+  expect(ui.calls(stats)[1]).toMatchObject({
+    statistic_ids: [entity],
+    start_time: start,
+    end_time: cutoff,
+  });
+  await vi.waitFor(() => expect(ui.series()).toEqual([manual, detailed]));
+});
+
+it("coalesces relevant SG changes for 30 seconds and cancels the queued read on exit", async () => {
+  const ui = mountGravity();
+  ui.mount();
+  await vi.waitFor(() => expect(ui.series()).toEqual([manual, detailed]));
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const initialLookups = ui.calls(lookup).length;
+  ui.state("sensor.ambient", "25", finish);
+  await nextTick();
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(ui.calls(history)).toHaveLength(1);
+  expect(ui.calls(lookup)).toHaveLength(initialLookups);
+  ui.state(entity, "1.018", "2026-12-26T08:00:00.000Z");
+  await nextTick();
+  await vi.advanceTimersByTimeAsync(15_000);
+  ui.state(entity, "1.017", "2026-12-26T08:10:00.000Z");
+  await nextTick();
+  await vi.advanceTimersByTimeAsync(14_999);
+  expect(ui.calls(history)).toHaveLength(1);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(ui.calls(history)).toHaveLength(2);
+  expect(ui.calls(history)[1]).toMatchObject({ entity_ids: [entity], start_time: start });
+  expect(ui.calls(stats)).toHaveLength(2);
+  const lookupsBeforeExit = ui.calls(lookup).length;
+  ui.state(entity, "1.016", "2026-12-26T08:20:00.000Z");
+  await nextTick();
+  ui.visible.value = false;
+  await nextTick();
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(ui.calls(history)).toHaveLength(2);
+  expect(ui.calls(stats)).toHaveLength(2);
+  expect(ui.calls(lookup)).toHaveLength(lookupsBeforeExit);
+});
+
+it("restarts history with the newly authorized interval discovered at the Statistics gate", async () => {
+  const ui = mountGravity();
+  const held = Promise.withResolvers<unknown>();
+  ui.readHistory.mockReturnValueOnce(held.promise);
+  ui.mount();
+  await vi.waitFor(() => expect(ui.calls(history)).toHaveLength(1));
+  const cutoff = "2026-12-26T08:00:00.000Z";
+  ui.batch.end = Date.parse(cutoff) / 1000;
+  held.resolve({ [entity]: [{ lu: Date.parse(finish) / 1000, s: "1.099" }] });
+  await vi.waitFor(() => expect(ui.series()).toEqual([manual, detailed]));
+  expect(ui.calls(history)).toHaveLength(2);
+  expect(ui.calls(history)[1]).toMatchObject({
+    entity_ids: [entity],
+    start_time: start,
+    end_time: cutoff,
+  });
+  expect(ui.calls(stats)).toEqual([
+    expect.objectContaining({ statistic_ids: [entity], start_time: start, end_time: cutoff }),
   ]);
 });

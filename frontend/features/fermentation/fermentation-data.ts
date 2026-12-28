@@ -24,7 +24,7 @@ interface FermentationBatch {
   roles: Record<string, string>;
 }
 
-export async function readFermentations(client: HomeAssistant) {
+async function readFermentations(client: HomeAssistant) {
   return client.callWS<{ batches: FermentationBatch[]; recorder?: boolean }>({
     type: "fermentation/batches",
   });
@@ -45,12 +45,15 @@ export function exactFermentation(
   return { batch, entity };
 }
 
-export function useFermentations(
+export function useFermentationLookup(
   links: () => readonly TransferLink[],
-  invalidateOnRegistryChange = false,
+  trackSourceChanges = false,
 ) {
   const { hass, onlineContext } = useRecipeScreenUi();
-  const batches = shallowRef<FermentationBatch[]>([]);
+  const lookup = shallowRef<Awaited<ReturnType<typeof readFermentations>>>();
+  const batches = computed(() => lookup.value?.batches ?? []);
+  type Lookup = Awaited<ReturnType<typeof readFermentations>>;
+  let refreshCurrent: ((current: () => boolean) => Promise<Lookup | undefined>) | undefined;
   const linked = computed(() =>
     links()
       .filter(hasFermentation)
@@ -67,66 +70,92 @@ export function useFermentations(
       onlineContext,
     ],
     ([connection, , , enabled, attached], _, onCleanup) => {
-      batches.value = [];
+      lookup.value = undefined;
       const client = hass.value;
       if (!attached || !client || !enabled) return;
       let generation = 0;
+      let requested = 0;
+      let applied = 0;
+      let connected = connection?.connected !== false;
       const reset = () => {
         generation++;
-        batches.value = [];
+        lookup.value = undefined;
       };
-      const refresh = async () => {
-        const requested = ++generation;
-        try {
-          const result = await readFermentations(client);
-          if (requested === generation) batches.value = result.batches;
-        } catch {
-          if (requested === generation) batches.value = [];
-        }
+      const refresh = async (current: () => boolean) => {
+        if (!connected || !current()) return;
+        const epoch = generation;
+        const sequence = ++requested;
+        const result = await readFermentations(client).catch(() => undefined);
+        if (!current() || epoch !== generation || sequence < applied) return;
+        applied = sequence;
+        lookup.value = result;
+        return result;
       };
-      connection?.addEventListener("ready", refresh);
-      connection?.addEventListener("disconnected", reset);
+      refreshCurrent = refresh;
+      const update = () => void refresh(() => true);
+      const ready = () => {
+        connected = true;
+        update();
+      };
+      const disconnected = () => {
+        connected = false;
+        reset();
+      };
+      connection?.addEventListener("ready", ready);
+      connection?.addEventListener("disconnected", disconnected);
       const stop = watch(
         [() => hass.value?.entities, () => hass.value?.devices],
         () => {
-          if (invalidateOnRegistryChange) reset();
-          if (connection?.connected !== false) void refresh();
+          if (trackSourceChanges) reset();
+          update();
         },
-        { flush: invalidateOnRegistryChange ? "sync" : "pre" },
+        { flush: trackSourceChanges ? "sync" : "pre" },
       );
-      const stopTiming = invalidateOnRegistryChange
+      const stopSourceChanges = trackSourceChanges
         ? watch(
-            () => {
+            () => hass.value?.states,
+            (states, previous) => {
               const batch = batches.value.find((row) => row.id === enabled);
               if (!batch) return;
-              const states = hass.value?.states;
-              return JSON.stringify([
-                states?.[batch.roles.start ?? ""]?.state,
-                states?.[batch.roles.end ?? ""]?.state,
-              ]);
-            },
-            (next, previous) => {
-              if (next !== undefined && previous !== undefined && connection?.connected !== false)
-                void refresh();
+              const changed = ["start", "end", "sg", "temperature"].some((role) => {
+                const entity = batch.roles[role];
+                if (!entity) return false;
+                const read = (source: typeof states) => source?.[entity]?.state;
+                const available = (value: string | undefined) =>
+                  value !== undefined && value !== "unknown" && value !== "unavailable";
+                return role === "sg" || role === "temperature"
+                  ? available(read(states)) !== available(read(previous))
+                  : read(states) !== read(previous);
+              });
+              if (changed) update();
             },
             { flush: "sync" },
           )
         : undefined;
       onCleanup(() => {
         stop();
-        stopTiming?.();
+        stopSourceChanges?.();
         reset();
-        connection?.removeEventListener("ready", refresh);
-        connection?.removeEventListener("disconnected", reset);
+        refreshCurrent = undefined;
+        connection?.removeEventListener("ready", ready);
+        connection?.removeEventListener("disconnected", disconnected);
       });
-      if (connection?.connected !== false) void refresh();
+      update();
     },
     { immediate: true, flush: "sync" },
   );
-  return computed(() => ({
-    states: hass.value?.states,
-    batches: batches.value,
-  }));
+  return {
+    data: computed(() => ({
+      states: hass.value?.states,
+      batches: batches.value,
+    })),
+    recorder: computed(() => lookup.value?.recorder === true),
+    recheck: async (current: () => boolean) => refreshCurrent?.(current),
+  };
+}
+
+export function useFermentations(links: () => readonly TransferLink[]) {
+  return useFermentationLookup(links).data;
 }
 
 export type FermentationData = ReturnType<typeof useFermentations>["value"];

@@ -15,7 +15,7 @@ import {
   hasFermentation,
   isFermentationAnchor,
   resolveFermentation,
-  useFermentations,
+  useFermentationLookup,
 } from "../../fermentation/fermentation-data";
 import { planningTimestamp } from "../planning-date";
 import CarbonationTraces from "./carbonation-traces.vue";
@@ -79,7 +79,11 @@ const newFermentation = computed(() =>
     ? links.value.find((link) => link.id === fields.value?.fermentationAnchor)
     : undefined,
 );
-const fermentationData = useFermentations(() => {
+const {
+  data: fermentationData,
+  recorder: fermentationRecorder,
+  recheck: recheckFermentation,
+} = useFermentationLookup(() => {
   const link = newFermentation.value ?? (spunding.value ? selectedFermentation.value : undefined);
   return props.visible && link ? [link] : [];
 }, true);
@@ -90,7 +94,9 @@ const temperatureProposal = computed(() => {
   const source = exactFermentation(data.batches, link?.fermentation_batch_id, "temperature");
   if (!props.visible || form.value !== "new" || method.value !== "spunding") return undefined;
   if (!link || !source) return "";
-  return fermentationStatus(data, link, Date.now() / 1000).status === "active" ? source.entity : "";
+  const { start, end } = source.batch;
+  const now = Date.now() / 1000;
+  return start !== null && start <= now && (end === null || end > now) ? source.entity : "";
 });
 watch(
   temperatureProposal,
@@ -1750,6 +1756,8 @@ function duration(start?: string, end = now()) {
         :session="session"
         :fermentation-id="selectedFermentation?.fermentation_batch_id"
         :fermentations="fermentationData.batches"
+        :recheck-fermentation="recheckFermentation"
+        :recorder="fermentationRecorder"
         :regulator="snapshot?.regulator_intervals?.[session.id] ?? []"
       />
       <details v-if="latest.length">

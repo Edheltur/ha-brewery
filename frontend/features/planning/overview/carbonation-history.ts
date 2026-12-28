@@ -107,7 +107,7 @@ export async function recordedGravity(
     end_time: new Date(end).toISOString(),
   };
   try {
-    if (!(await authorized())) return empty;
+    if (!(await authorized()) || !current()) return empty;
     // History and statistics have different ACLs. A history denial also rules out aggregates.
     const history = await hass.callWS<Record<string, HistoryState[]>>({
       type: "history/history_during_period",
@@ -131,6 +131,7 @@ export async function recordedGravity(
     }
     const rawStart = raw.reduce((first, point) => Math.min(first, point.x), end);
     const hourly: Point[] = [];
+    if (!(await authorized()) || !current()) return empty;
     try {
       const aggregates = await hass.callWS<Record<string, Statistic[]>>({
         type: "recorder/statistics_during_period",
@@ -155,7 +156,7 @@ export async function recordedGravity(
     } catch {
       // Recorder can provide raw history without long-term statistics.
     }
-    return (await authorized()) ? { raw, hourly } : empty;
+    return (await authorized()) && current() ? { raw, hourly } : empty;
   } catch {
     return empty;
   }

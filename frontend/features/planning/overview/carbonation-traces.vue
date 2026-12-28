@@ -6,7 +6,10 @@ import { useRecipeScreenUi } from "../../../shared/components/recipe-screen-ui";
 import { formatDateTime } from "../../../shared/formatting/date-time-format";
 import { callBreweryWS } from "../../../websocket/home-assistant";
 import type { Commands } from "../../../websocket/models.jsonschema";
-import { exactFermentation, readFermentations } from "../../fermentation/fermentation-data";
+import {
+  exactFermentation,
+  type useFermentationLookup,
+} from "../../fermentation/fermentation-data";
 import {
   assignedTemperature,
   gravityWindow,
@@ -23,7 +26,9 @@ const props = defineProps<{
   session: Session;
   regulator: RegulatorInterval[];
   fermentationId?: string;
-  fermentations?: Awaited<ReturnType<typeof readFermentations>>["batches"];
+  fermentations?: ReturnType<typeof useFermentationLookup>["data"]["value"]["batches"];
+  recorder?: boolean;
+  recheckFermentation?: ReturnType<typeof useFermentationLookup>["recheck"];
 }>();
 const { hass, i18n } = useRecipeScreenUi();
 const t = (key: string) => i18n.value.translateDynamic(`carbonation.${key}`) ?? key;
@@ -33,6 +38,18 @@ const sgSource = computed(() =>
   props.session.method === "spunding"
     ? exactFermentation(props.fermentations ?? [], props.fermentationId, "sg")
     : undefined,
+);
+const reconnect = shallowRef(0);
+watch(
+  () => hass.value?.connection,
+  (connection, _, cleanup) => {
+    const ready = () => {
+      reconnect.value++;
+    };
+    connection?.addEventListener("ready", ready);
+    cleanup(() => connection?.removeEventListener("ready", ready));
+  },
+  { immediate: true, flush: "sync" },
 );
 const gravity = shallowRef<Awaited<ReturnType<typeof recordedGravity>>>();
 const gravitySeries = computed<Trace[]>(() =>
@@ -54,6 +71,8 @@ const gravitySeries = computed<Trace[]>(() =>
 watch(
   [
     () => hass.value?.connection,
+    () => reconnect.value,
+    () => props.recorder,
     () => hass.value?.user?.id,
     () => hass.value?.user?.is_admin,
     () => props.session.id,
@@ -73,7 +92,15 @@ watch(
     const source = sgSource.value;
     const client = hass.value;
     const connection = client?.connection;
-    if (!source || !client?.states?.[source.entity] || connection?.connected === false) return;
+    const recheck = props.recheckFermentation;
+    if (
+      !props.recorder ||
+      !source ||
+      !recheck ||
+      !client?.states?.[source.entity] ||
+      connection?.connected === false
+    )
+      return;
     const id = source.entity;
     const batch = source.batch;
     let current = true;
@@ -82,11 +109,11 @@ watch(
     let timer: ReturnType<typeof setTimeout> | undefined;
     const authorized = async () => {
       if (!current) return false;
-      const response = await readFermentations(client);
-      const resolved = exactFermentation(response.batches, batch.id, "sg");
+      const response = await recheck(() => current);
+      const resolved = exactFermentation(response?.batches ?? [], batch.id, "sg");
       return (
         current &&
-        response.recorder === true &&
+        response?.recorder === true &&
         resolved?.entity === id &&
         resolved.batch.device === batch.device &&
         resolved.batch.start === batch.start &&

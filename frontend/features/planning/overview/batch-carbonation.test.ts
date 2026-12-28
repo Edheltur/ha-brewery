@@ -42,14 +42,14 @@ function mount(records: Row[] = [row], journal: object[] = []) {
         id: "batch-a",
         device: "a",
         start: 1,
-        end: null,
+        end: null as number | null,
         roles: { sg: "sensor.a_sg", end: "sensor.a_end", temperature: "sensor.a_beer" },
       },
       {
         id: "batch-b",
         device: "b",
         start: 1,
-        end: null,
+        end: null as number | null,
         roles: { sg: "sensor.b_sg", end: "sensor.b_end", temperature: "sensor.b_beer" },
       },
     ],
@@ -893,3 +893,52 @@ it.each(["sensor.ambient", ""])(
     );
   },
 );
+
+it("removes the automatic temperature of ended partial-role fermentation and keeps an explicit choice", async () => {
+  const ui = mount(
+    [],
+    [
+      {
+        type: "transfer",
+        id: "a",
+        fermentation_batch_id: "batch-a",
+        fermentation_entry_id: "entry-a",
+      },
+    ],
+  );
+  const batch = ui.fermentation.batches[0]!;
+  delete (batch.roles as Record<string, string>).end;
+  const sensor = () =>
+    ui.root.querySelector<HTMLElement & { value?: string }>(
+      "ha-selector[name=beer-temperature-sensor]",
+    )?.value ?? "";
+  const publish = (state: string) => {
+    ui.client.value = {
+      ...ui.client.value,
+      states: {
+        "sensor.a_sg": { state },
+        "sensor.a_beer": { state: state === "unavailable" ? state : "12" },
+        "sensor.ambient": { state: "19" },
+      },
+    };
+  };
+  publish("1.020");
+  await ui.click(/^Start a session$/);
+  await selectPriming(ui, "method", "spunding");
+  await selectPriming(ui, "fermentation-anchor", "a");
+  await vi.waitFor(() => expect(sensor()).toBe("sensor.a_beer"));
+  batch.end = 2;
+  publish("unavailable");
+  await vi.waitFor(() => expect(sensor()).toBe(""));
+  batch.end = null;
+  publish("1.019");
+  await vi.waitFor(() => expect(sensor()).toBe("sensor.a_beer"));
+  await selectPriming(ui, "beer-temperature-sensor", "sensor.ambient");
+  const reads = () =>
+    ui.callWS.mock.calls.filter(([request]) => request.type === "fermentation/batches").length;
+  const before = reads();
+  batch.end = 2;
+  publish("unavailable");
+  await vi.waitFor(() => expect(reads()).toBe(before + 1));
+  expect(sensor()).toBe("sensor.ambient");
+});
