@@ -357,8 +357,13 @@ def _project_style(
     match, _ = resolve_bjcp_style(catalog, style, family=family)
     if match is None:
         return None
-    names = {match["name"].casefold(), match.get("name_ru", match["name"]).casefold()}
-    if historical and style["name"].strip().casefold() not in names:
+    # For Mead, a distinct author name can only resolve through an explicit
+    # unique code in the compatible edition. Beer reports still require the pinned name.
+    if (
+        historical
+        and family == "beer"
+        and style["name"].strip().casefold() != match["name"].casefold()
+    ):
         return None
     result["bjcp_style"] = project_bjcp_style(match, catalog["edition"], family)
     if family == "beer":

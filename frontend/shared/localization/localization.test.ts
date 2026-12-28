@@ -50,16 +50,20 @@ it("uses the factual Mead 2026 names in RU/EN while preserving distinct author n
     "Сухая медовуха",
     "Яблочная медовуха",
   ]);
-  expect(bjcpStyleWithOriginal(state.get(), selected[0], "Мёд с пасеки")).toContain("Мёд с пасеки");
+  const authorNames = ["Мёд с пасеки", "Orchard batch"];
+  const withAuthor = () =>
+    selected.map((style, index) => bjcpStyleWithOriginal(state.get(), style, authorNames[index]));
+  expect(withAuthor()).toEqual([
+    "Сухая медовуха (Мёд с пасеки)",
+    "Яблочная медовуха (Orchard batch)",
+  ]);
   expect(translateBjcpStyle(state.get(), beer)).not.toBe(beer.name);
   await setLocale("en");
   expect(selected.map((style) => translateBjcpStyle(state.get(), style))).toEqual([
     "Dry Mead",
     "Cyser",
   ]);
-  expect(bjcpStyleWithOriginal(state.get(), selected[1], "Orchard batch")).toContain(
-    "Orchard batch",
-  );
+  expect(withAuthor()).toEqual(["Dry Mead (Мёд с пасеки)", "Cyser (Orchard batch)"]);
   expect(translateBjcpStyle(state.get(), beer)).toBe(beer.name);
 });
 

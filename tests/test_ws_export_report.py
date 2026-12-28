@@ -64,7 +64,7 @@ class ExportReportWebSocketTest(WebSocketTestCase):
             "category": "Traditional Mead",
             "category_number": 1,
             "style_letter": "A",
-            "name": "Dry Mead",
+            "name": "Мёд с пасеки",
         }
         self.original["final_gravity"] = {"unit": "sg", "value": 1.030}
         self.original["type"] = "mead"
@@ -335,6 +335,11 @@ class ExportReportWebSocketTest(WebSocketTestCase):
         )
 
     def _assert_dry_mead_style(self, result):
+        recipe = result.get("effective_recipe") or result["batch"]["brew"]["recipe"]
+        self.assertEqual(recipe["beerjson"]["style"], self.original["style"])
+        self.assertEqual(
+            recipe["beerjson"]["final_gravity"], {"unit": "sg", "value": 1.030}
+        )
         self.assertNotIn("glass", result)
         self.assertEqual(
             result["bjcp_style"],
