@@ -226,7 +226,11 @@ const rangeRows = [
     ...rangeHop,
     name,
     amount: { unit: "g", value: index === 0 ? 20 : grams },
-    timing: { ...rangeHop.timing, time: { unit: "min", value: index === 0 ? 60 : 10 } },
+    timing: {
+      ...rangeHop.timing,
+      time: { unit: "min", value: index === 0 ? 60 : 10 },
+      ...(index === 1 && { duration: { unit: "min", value: 120 } }),
+    },
   },
   dose: {
     recipe_addition_index: index,

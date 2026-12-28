@@ -134,6 +134,15 @@ const activeSnapshots = computed(() =>
   ),
 );
 
+const referenceRows = computed(() => {
+  const plan = referenceOnly.value ? saved.value : undefined;
+  return (plan?.additions ?? []).map((dose) => ({
+    dose,
+    timing: timing(plan?.basis?.additions?.[dose.recipe_addition_index] ?? {}),
+    snapshot: dose.package_id ? plan?.packages[dose.package_id] : undefined,
+  }));
+});
+
 type Hop = (typeof summary.value)[number];
 type SummaryRow = { index: number; hop: Hop; original?: Hop; snapshot?: PackageSnapshot };
 type SummaryGroup = {
@@ -1123,17 +1132,24 @@ function unavailableAging(row: Row) {
           </p>
           <HopRangeResult v-if="saved.forecast?.range" :range="saved.forecast.range" />
           <p v-if="saved.forecast?.range">{{ t("hop_plan.saved_range_basis") }}</p>
-          <p v-for="dose in saved.additions" :key="dose.recipe_addition_index">
-            {{ dose.variety }}
+          <p
+            v-for="{ dose, timing: pinnedTiming, snapshot } in referenceRows"
+            :key="dose.recipe_addition_index"
+            class="reference-addition"
+          >
+            <strong>{{ dose.variety }}</strong>
+            <template v-if="pinnedTiming"> · {{ pinnedTiming }}</template>
             <template v-if="dose.unsupported_amount">
               · {{ quantity(dose.unsupported_amount) }}</template
             >
             <template v-else-if="dose.grams !== undefined">
               · {{ summaryDose({ unit: "g", value: dose.grams }) }}
             </template>
-            <template v-if="dose.package_id && saved.packages[dose.package_id]">
-              · {{ snapshotAA(saved.packages[dose.package_id]!) }} ·
-              {{ snapshotBasis(saved.packages[dose.package_id]!) }}
+            <template v-if="snapshot">
+              <template v-if="snapshot.passport.facts.name !== dose.variety">
+                · {{ snapshot.passport.facts.name }}
+              </template>
+              · {{ snapshotAA(snapshot) }} · {{ snapshotBasis(snapshot) }}
             </template>
           </p>
         </template>

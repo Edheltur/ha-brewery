@@ -361,6 +361,77 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
         self.assertEqual(archived["effective_hop_ibu"], 12.0005)
         self.assertEqual(archived["batch"]["hop_plan"]["forecast"]["baseline_ibu"], 12)
 
+    async def test_reset_restores_legacy_sqlite_range_or_its_absence(self):
+        legacy_range = {"lower_ibu": 0.0, "upper_ibu": 13.123456, "coverage": "4/9"}
+
+        async def verify(start_range):
+            storage, batch_id, revision = await self._started_refinement(
+                saved_range=start_range
+            )
+
+            async def read():
+                response = await self._batch_command("get", batch_id=batch_id)
+                self.assertTrue(response["success"], response)
+                return response["result"]
+
+            async def command(name, rev, **fields):
+                response = await self._command(
+                    name,
+                    namespace="brews",
+                    batch_id=batch_id,
+                    expected_revision=rev,
+                    **fields,
+                )
+                self.assertTrue(response["success"], response)
+                return response["result"]
+
+            async def stored():
+                return await storage.async_run(
+                    lambda store: store.read("batch", batch_id)
+                )
+
+            pinned = (await stored()).payload
+            with patch.object(
+                websocket, "calculate_hop_draft", side_effect=AssertionError
+            ):
+                before = await read()
+                self.assertEqual(before["batch"], pinned)
+                if start_range is None:
+                    self.assertNotIn("effective_hop_range", before)
+                    self.assertNotIn("range", pinned["hop_plan"]["forecast"])
+                else:
+                    self.assertEqual(
+                        pinned["hop_plan"]["forecast"]["range"], legacy_range
+                    )
+                    self.assertEqual(before["effective_hop_range"], legacy_range)
+                with patch.object(
+                    websocket.hop_refinement,
+                    "calculate_refinement",
+                    side_effect=self._refinement_proposal,
+                ) as worker:
+                    await command("calculate_hop_refinement", revision)
+                    await command(
+                        "apply_hop_refinement",
+                        revision,
+                        proposal_id="explicit-result",
+                    )
+                    corrected = await read()
+                    self.assertNotIn("effective_hop_range", corrected)
+                    self.assertEqual(corrected["batch"]["hop_plan"], pinned["hop_plan"])
+                    await command("reset_hop_refinement", corrected["revision"])
+                    self.assertEqual(worker.call_count, 1)
+                restored = await read()
+                self.assertEqual(restored["batch"], pinned)
+                self.assertEqual((await stored()).payload, pinned)
+                self.assertEqual(restored.get("effective_hop_range"), start_range)
+                self.assertEqual(
+                    "effective_hop_range" in restored, start_range is not None
+                )
+
+        for start_range in (legacy_range, None):
+            with self.subTest(start_range=start_range):
+                await verify(start_range)
+
     async def test_poststart_context_keeps_pinned_target_and_uses_new_ph(self):
         storage, batch_id, revision = await self._started_refinement()
 
@@ -1533,10 +1604,25 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
             confirmation_id=response["result"]["confirmation_id"],
         )
         self.assertTrue(saved_plan["success"], saved_plan)
-        pinned = saved_plan["result"]["batch"]["hop_plan"]
+        # Simulate a previously persisted range with no recorded reason.
+        legacy_range = {
+            "lower_ibu": 10.123456,
+            "upper_ibu": 13.987654,
+            "coverage": "3/9",
+        }
+        storage = self.hass.data[websocket.STORAGE]
+
+        def persist_legacy_range(store):
+            before = store.read("batch", batch_id)
+            batch = deepcopy(before.payload)
+            batch["hop_plan"]["forecast"]["range"] = legacy_range
+            persisted = self._write_refinement_fixture(store, before, batch)
+            return persisted, batch["hop_plan"]
+
+        revision, pinned = await storage.async_run(persist_legacy_range)
         stale = await set_volumes(expected_kettle_residual_volume=1)
         self.assertEqual(stale["error"]["code"], "planning_conflict")
-        request["expected_revision"] = saved_plan["result"]["revision"]
+        request["expected_revision"] = revision
 
         old_client_save = await set_volumes()
         self.assertTrue(old_client_save["success"], old_client_save)
@@ -1546,6 +1632,7 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
         self.assertEqual(
             (await read())["effective_hop_ibu"], pinned["forecast"]["baseline_ibu"]
         )
+        self.assertEqual((await read())["effective_hop_range"], legacy_range)
         for value, expected in ((1, 26), (0, 25), (None, 25)):
             changed = await set_volumes(expected_kettle_residual_volume=value)
             self.assertTrue(changed["success"], changed)
@@ -1553,11 +1640,32 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
             view = await read()
             self.assertTrue(view["hop_plan_outdated"])
             self.assertNotIn("effective_hop_ibu", view)
+            self.assertNotIn("effective_hop_range", view)
             self.assertEqual(view["batch"]["hop_plan"], pinned)
             self.assertEqual(view["planned_kettle_post_boil_l"], expected)
             self.assertEqual(
                 view["edit_form"]["data"].get("expected_kettle_residual_volume"), value
             )
+
+        started = await self._batch_command(
+            "start",
+            batch_id=batch_id,
+            expected_revision=request["expected_revision"],
+            expected_recipe_revision=1,
+            use_recipe_hops=True,
+        )
+        self.assertTrue(started["success"], started)
+        history = await read()
+        self.assertEqual(history["batch"]["hop_plan_at_start"], "recipe")
+        self.assertEqual(history["batch"]["hop_plan"], pinned)
+        self.assertNotIn("effective_hop_range", history)
+        self.assertNotIn("effective_hop_ibu", history)
+        self.assertEqual(
+            history["batch"]["brew"]["recipe"]["beerjson"]["ingredients"][
+                "hop_additions"
+            ][0]["amount"],
+            {"unit": "g", "value": 20},
+        )
 
     async def test_cancelled_a_keeps_the_worker_slot_until_exit(self):
         request_a, recipe_id = await self._draft()
