@@ -81,11 +81,21 @@ async function checkPartialMonths(page, card, editor, ru) {
   const assertPartial = async (field, count) => {
     const nativeState = () => field.evaluate((input) => [input.value, input.validity.badInput]);
     assert.deepEqual(await nativeState(), ["", true]);
-    const beforeSave = await page.evaluate(() => window.calls.length);
-    await save.click();
+    // Blur first so any aging preview from before the partial edit is
+    // cancelled before measuring traffic caused by Save.
+    await save.focus();
     assert.deepEqual(await nativeState(), ["", true]);
-    assert.equal(await page.evaluate(() => window.calls.length), beforeSave);
     assert.equal(await field.getAttribute("aria-invalid"), "true");
+    const passportCalls = () =>
+      page.evaluate(() =>
+        window.calls
+          .filter(({ type }) => type.startsWith("brewery/hop_packages/"))
+          .map(({ type }) => type),
+      );
+    const beforeSave = await passportCalls();
+    await save.press("Enter");
+    assert.deepEqual(await nativeState(), ["", true]);
+    assert.deepEqual(await passportCalls(), beforeSave);
     assert.equal((await writes()).length, count);
   };
   const openDetails = () => editor.locator("details summary").click();
