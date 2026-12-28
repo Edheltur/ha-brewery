@@ -1232,7 +1232,8 @@
                 "batch_id": {"type": "string"},
                 "session_id": {"type": "string"},
                 "expected_revision": {"type": "integer"},
-                "session": {"$ref": "batch.json#/properties/carbonations/items"}
+                "session": {"$ref": "batch.json#/properties/carbonations/items"},
+                "forced_co2_inputs": {"$ref": "batch.json#/properties/carbonations/items/properties/forced_co2/properties/inputs"}
               },
               "required": ["batch_id", "session_id", "expected_revision"],
               "additionalProperties": false
@@ -1266,6 +1267,33 @@
             "result": {"type": "null"}
           },
           "required": ["request", "result"],
+          "additionalProperties": false
+        },
+        "brewery/carbonation/forced_co2_preview": {
+          "title": "ForcedCO2PreviewCommand",
+          "type": "object",
+          "properties": {
+            "request": {
+              "title": "ForcedCO2PreviewRequest",
+              "type": "object",
+              "properties": {
+                "inputs": {
+                  "$ref": "batch.json#/properties/carbonations/items/properties/forced_co2/properties/inputs"
+                }
+              },
+              "required": [
+                "inputs"
+              ],
+              "additionalProperties": false
+            },
+            "result": {
+              "$ref": "batch.json#/properties/carbonations/items/properties/forced_co2/properties/calculation"
+            }
+          },
+          "required": [
+            "request",
+            "result"
+          ],
           "additionalProperties": false
         },
         "brewery/carbonation/priming_preview": {
@@ -2630,6 +2658,7 @@
         "brewery/carbonation/save",
         "brewery/carbonation/calculate",
         "brewery/carbonation/priming_preview",
+        "brewery/carbonation/forced_co2_preview",
         "brewery/carbonation/pressure",
         "brewery/brews/get",
         "brewery/brews/report",
@@ -3035,6 +3064,15 @@
         "batch": {"$ref": "batch.json"},
         "revision": {"type": "integer"},
         "transferred_volume_l": {"type": "number"},
+        "gas_inventory": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {"entity_id": {"type": "string"}, "mass_g": {"type": "number"}},
+            "required": ["entity_id", "mass_g"],
+            "additionalProperties": false
+          }
+        },
         "final_estimates_vols": {"type": "object", "additionalProperties": {"type": "number"}},
         "regulator_intervals": {
           "type": "object",

@@ -60,6 +60,10 @@ You can change the valve or beer-temperature sensor during the session. The temp
 
 For a current reading, the form shows the assigned sensor’s latest available temperature and reading time. You can enter the temperature manually. For a historical reading, enter the time in HA’s time zone and add the temperature if known. When editing an interval, enter an unambiguous date and time in the HA time zone. A blank, nonexistent, or ambiguous new time blocks saving. After a revision conflict, read the saved session and reopen the form before making changes again. Older sessions without a start time are available to view and explicitly delete.
 
+In an existing forced session, open **CO₂ mass balance** and enter actual initial conditions for this portion. Leave unknown headspace or composition blank. A complete estimate uses the signed changes in both beer and headspace. With incomplete gas-phase data the beer-only estimate is available when initial dissolved CO₂ is known. It does not bound the full requirement. Confirm the same beer volume or enter separate volumes. Use an actual initial pressure reading and select how you obtained initial dissolved CO₂.
+
+Calculate and explicitly save the estimate to retain its inputs and result. Save the actual total grams supplied in a separate action. Zero is valid. You can optionally compare a full estimate with the last known remaining mass from a permitted ha-gas-management cylinder. The mass balance excludes purging, leaks and CO₂ produced by fermentation. The cylinder balance is read-only and its physical freshness is unknown.
+
 <a name="spunding-sessions"></a>
 
 ## Record spunding

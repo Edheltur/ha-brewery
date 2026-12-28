@@ -33,6 +33,7 @@ type Request = {
   temperature_at?: string;
   temperature_assignment_id?: string;
   priming?: Row["priming"];
+  forced_co2_inputs?: NonNullable<Row["forced_co2"]>["inputs"];
   volume_l?: number;
 };
 function mount(records: Row[] = [row], journal: object[] = []) {
@@ -98,7 +99,11 @@ function mount(records: Row[] = [row], journal: object[] = []) {
               : request.temperature_c === 0 && request.target_vols === 2.4
                 ? { recommended_pressure_bar: 0.488525 }
                 : {};
-    if (request.type === "brewery/carbonation/priming_preview") return preview(request);
+    if (
+      request.type === "brewery/carbonation/priming_preview" ||
+      request.type === "brewery/carbonation/forced_co2_preview"
+    )
+      return preview(request);
     if (
       request.type !== "brewery/carbonation/save" &&
       request.type !== "brewery/carbonation/pressure"
@@ -461,6 +466,50 @@ async function selectPriming(ui: ReturnType<typeof mount>, name: string, value: 
   control.dispatchEvent(new CustomEvent("value-changed", { detail: { value }, bubbles: true }));
   await nextTick();
 }
+
+it("rejects a stale forced preview and recovers the accepted estimate after a lost ACK", async () => {
+  const ui = mount();
+  const old = Promise.withResolvers<unknown>();
+  const current = Promise.withResolvers<unknown>();
+  ui.preview.mockReturnValueOnce(old.promise).mockReturnValueOnce(current.promise);
+  await ui.click(/#original/);
+  await ui.click(/^CO₂ mass balance$/);
+  ui.input(/^Initial beer temperature/, "20");
+  ui.input(/^Target beer temperature/, "4");
+  ui.input(/^Initial gauge pressure/, "0");
+  ui.input(/^Target carbonation/, "2.4");
+  await ui.click(/^Calculate estimate$/);
+  ui.input(/^Initial beer temperature/, "12");
+  await ui.click(/^Calculate estimate$/);
+  old.resolve({ model: "forced-co2-v1", limited_estimate: true, required_g: 52 });
+  await old.promise;
+  await nextTick();
+  expect(ui.root.textContent).not.toContain("52 g");
+  expect(ui.button(/^Save estimate$/)).toBeUndefined();
+  current.resolve({ model: "forced-co2-v1", limited_estimate: false, required_g: 11 });
+  await vi.waitFor(() => expect(ui.root.textContent).toContain("11 g"));
+  ui.loseNext();
+  await ui.click(/^Save estimate$/);
+  await ui.click(/^Read saved session$/);
+  await vi.waitFor(() => expect(ui.button(/^CO₂ mass balance$/)).toBeTruthy());
+  expect(ui.writes()).toHaveLength(1);
+  expect(ui.writes()[0]?.forced_co2_inputs).toMatchObject({
+    liquid_initial_l: 15,
+    liquid_target_l: 15,
+    initial_temperature_c: 12,
+    target_temperature_c: 4,
+  });
+  await ui.click(/^CO₂ mass balance$/);
+  ui.input(/^Actual total supplied/, "0");
+  await ui.click(/^Save actual mass$/);
+  await vi.waitFor(() =>
+    expect(ui.root.textContent).toContain("Actual total supplied CO₂, g · 0 g"),
+  );
+  expect(ui.writes()).toHaveLength(2);
+  expect(ui.writes()[1]?.forced_co2_inputs).toBeUndefined();
+  expect(ui.rows.get("A")?.[0]?.forced_co2?.calculation.required_g).toBe(11);
+  expect(ui.rows.get("A")?.[0]?.facts).toBeUndefined();
+});
 
 it("recovers a priming snapshot after lost acknowledgment and corrects mass after completion", async () => {
   const ui = mount([]);

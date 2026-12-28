@@ -4,11 +4,13 @@
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from math import isfinite
+from sys import float_info
 from typing import TYPE_CHECKING, Literal
 from uuid import uuid4
 
 from jsonschema import FormatChecker  # type: ignore[import-untyped]
 
+from ..domain.calculations.forced_co2 import forced_co2_preview
 from ..domain.calculations.priming import calculate_priming
 from ..domain.carbonation_history import AssignmentInterval
 from ..domain.efsm.transfer import fermentation_anchors
@@ -25,6 +27,7 @@ if TYPE_CHECKING:
         CarbonationFact,
         CarbonationLivePressure,
         CarbonationSession,
+        ForcedCO2RequestInputs,
     )
     from .schema_loader import DocumentLoader
 
@@ -266,6 +269,7 @@ class CarbonationSessions:
         expected_revision: int,
         available_valves: set[str] | None = None,
         available_sensors: set[str] | None = None,
+        forced_co2_inputs: ForcedCO2RequestInputs | None = None,
     ) -> StoredDocument[Batch]:
         """Replace one session after CAS and global reservation checks."""
         with self._store.transaction():
@@ -278,6 +282,8 @@ class CarbonationSessions:
             sessions = batch.setdefault("carbonations", [])
             previous = next((row for row in sessions if row["id"] == session_id), None)
             if candidate is None:
+                if forced_co2_inputs is not None:
+                    raise ValueError("A CO₂ snapshot requires a forced session")
                 if previous is None:
                     raise ValueError("The carbonation session does not exist")
                 sessions.remove(previous)
@@ -304,6 +310,7 @@ class CarbonationSessions:
                     self._prepare_priming(previous, candidate)
                 elif "priming" in candidate:
                     raise ValueError("Priming evidence requires a priming session")
+                self._prepare_forced_co2(previous, candidate, forced_co2_inputs)
                 self._validate_sources(
                     previous, candidate, available_valves, available_sensors
                 )
@@ -395,6 +402,33 @@ class CarbonationSessions:
         priming.pop("calculation", None)
         if "calculation" in original:
             priming["calculation"] = original["calculation"]
+
+    @staticmethod
+    def _prepare_forced_co2(
+        previous: CarbonationSession | None,
+        candidate: CarbonationSession,
+        inputs: ForcedCO2RequestInputs | None,
+    ) -> None:
+        snapshot = candidate.pop("forced_co2", None)
+        actual = candidate.get("forced_actual_mass_g")
+        original = previous.get("forced_co2") if previous else None
+        if candidate["method"] != "forced":
+            if snapshot is not None or actual is not None or inputs is not None:
+                raise ValueError("CO₂ mass requires a forced session")
+            return
+        if actual is not None and (not 0 <= actual <= float_info.max):
+            raise ValueError("Actual CO₂ mass must be finite and nonnegative")
+        if inputs is not None:
+            if previous is None:
+                raise ValueError("Save the forced session before accepting an estimate")
+            candidate["forced_co2"] = {
+                "inputs": inputs,
+                "calculation": forced_co2_preview(inputs),
+            }
+        elif original is not None:
+            candidate["forced_co2"] = original
+        if actual is None and previous and "forced_actual_mass_g" in previous:
+            candidate["forced_actual_mass_g"] = previous["forced_actual_mass_g"]
 
     def _replace(self, batch: Batch, revision: int) -> StoredDocument[Batch]:
         updated = self._loader.batch_payload(batch)
