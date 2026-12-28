@@ -86,7 +86,9 @@ export function useFermentationLookup(
         const epoch = generation;
         const sequence = ++requested;
         const result = await readFermentations(client).catch(() => undefined);
-        if (!current() || epoch !== generation || sequence < applied) return;
+        if (!current() || epoch !== generation) return;
+        // A newer response in this context is authoritative, including a denial.
+        if (sequence < applied) return lookup.value;
         applied = sequence;
         lookup.value = result;
         return result;

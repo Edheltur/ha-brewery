@@ -119,11 +119,13 @@ function mountGravity(independentContext = false) {
     end: null as number | null,
   };
   const authorized = { batches: [batch], recorder: true };
+  const mountedBatches = structuredClone(authorized.batches);
+  const readLookup = vi.fn(async () => structuredClone(authorized));
   const exact = shallowRef<string | undefined>("a");
   const readHistory = vi.fn(async (_request: object): Promise<unknown> => raw);
   const readStats = vi.fn(async (): Promise<unknown> => ({}));
   const callWS = vi.fn(async (request: { type: string }): Promise<unknown> => {
-    if (request.type === lookup) return structuredClone(authorized);
+    if (request.type === lookup) return readLookup();
     if (request.type === history) return readHistory(request);
     if (request.type === stats) return readStats();
     throw Error(request.type);
@@ -167,7 +169,7 @@ function mountGravity(independentContext = false) {
           ? h(CarbonationTraces, {
               session: session.value,
               regulator: [],
-              fermentations: independentContext ? authorized.batches : data.value.batches,
+              fermentations: independentContext ? mountedBatches : data.value.batches,
               fermentationId: exact.value,
               recheckFermentation: independentContext
                 ? () => client.value.callWS<typeof authorized>({ type: lookup })
@@ -198,6 +200,7 @@ function mountGravity(independentContext = false) {
     exact,
     readHistory,
     readStats,
+    readLookup,
     client,
     session,
     visible,
@@ -225,21 +228,55 @@ it("rechecks the exact permission after empty History before it requests Statist
   await vi.waitFor(() => expect(ui.series()).toEqual([manual]));
 });
 
-it("drops a Statistics reply when the role disappears during that request", async () => {
-  const ui = mountGravity();
-  const pending = Promise.withResolvers<unknown>();
-  ui.readStats.mockReturnValueOnce(pending.promise);
-  ui.mount();
-  await vi.waitFor(() =>
-    expect(ui.calls(stats)).toEqual([
-      expect.objectContaining({ statistic_ids: [entity], period: "hour" }),
-    ]),
-  );
-  ui.authorized.batches = [];
-  pending.resolve({ [entity]: [bucket] });
-  await vi.waitFor(() => expect(ui.calls(lookup)).toHaveLength(4));
-  await vi.waitFor(() => expect(ui.series()).toEqual([manual]));
-});
+async function settleChart() {
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  await nextTick();
+}
+
+it.each([false, true])(
+  "drops valid Statistics and detail at the final gate (fixed props: %s)",
+  async (fixedProps) => {
+    const ui = mountGravity(fixedProps);
+    ui.session.value = { ...ui.session.value, ended_at: finish };
+    const later = "2026-12-26T08:30:00.000Z";
+    ui.readHistory.mockResolvedValue({ [entity]: [{ lu: Date.parse(later) / 1000, s: "1.019" }] });
+    const pending = Promise.withResolvers<unknown>();
+    ui.readStats.mockReturnValueOnce(pending.promise);
+    ui.mount();
+    await vi.waitFor(() =>
+      expect(ui.calls(stats)).toEqual([
+        expect.objectContaining({ statistic_ids: [entity], start_time: start, end_time: finish }),
+      ]),
+    );
+    expect(ui.calls(history)).toEqual([
+      expect.objectContaining({ entity_ids: [entity], start_time: start, end_time: finish }),
+    ]);
+    const finalGate = Promise.withResolvers<typeof ui.authorized>();
+    ui.readLookup.mockReturnValueOnce(finalGate.promise);
+    pending.resolve({ [entity]: [bucket] });
+    const lookups = fixedProps ? 3 : 4;
+    await vi.waitFor(() => expect(ui.calls(lookup)).toHaveLength(lookups));
+    await vi.waitFor(() => expect(ui.series()).toEqual([manual]));
+    const before = draw.mock.calls.length;
+    finalGate.resolve({ batches: [], recorder: true });
+    await settleChart();
+    await vi.waitFor(() => expect(ui.series()).toEqual([manual]));
+    expect(
+      draw.mock.calls
+        .slice(before)
+        .every(
+          ([options]) =>
+            Array.isArray(options.series) &&
+            options.series.every(
+              (series) => typeof series === "object" && series.name === manual.name,
+            ),
+        ),
+    ).toBe(true);
+    expect(ui.calls(lookup)).toHaveLength(lookups);
+    expect(ui.calls(stats)).toHaveLength(1);
+    expect(ui.calls(history)).toHaveLength(1);
+  },
+);
 
 it("fills genuinely purged History with complete authorized hours beside the manual measurement", async () => {
   const ui = mountGravity();
@@ -402,3 +439,53 @@ it("restarts history with the newly authorized interval discovered at the Statis
     expect.objectContaining({ statistic_ids: [entity], start_time: start, end_time: cutoff }),
   ]);
 });
+
+it.each(["same", "denied", "shorter"] as const)(
+  "uses the newer %s SG contract when a closed session's earlier recheck resolves late",
+  async (change) => {
+    const ui = mountGravity();
+    ui.session.value = { ...ui.session.value, ended_at: finish };
+    ui.state("sensor.a_beer", "12");
+    const detail = Promise.withResolvers<unknown>();
+    ui.readHistory.mockReturnValueOnce(detail.promise);
+    ui.mount();
+    await vi.waitFor(() => expect(ui.calls(history)).toHaveLength(1));
+
+    const old = structuredClone(ui.authorized);
+    const held = Promise.withResolvers<typeof old>();
+    ui.readLookup.mockReturnValueOnce(held.promise);
+    const oldDetail = { [entity]: [{ lu: Date.parse("2026-12-26T08:30:00Z") / 1000, s: "1.099" }] };
+    detail.resolve(change === "same" ? raw : oldDetail);
+    await vi.waitFor(() => expect(ui.calls(lookup)).toHaveLength(3));
+
+    const cutoff = "2026-12-26T08:00:00.000Z";
+    if (change === "denied") delete ui.batch.roles.sg;
+    if (change === "shorter") ui.batch.end = Date.parse(cutoff) / 1000;
+    ui.state("sensor.a_beer", "unavailable");
+    await vi.waitFor(() => expect(ui.calls(lookup).length).toBeGreaterThanOrEqual(4));
+    await settleChart();
+    held.resolve(old);
+    await settleChart();
+
+    const expected = change === "denied" ? [manual] : [manual, detailed];
+    await vi.waitFor(() => expect(ui.series()).toEqual(expected));
+    expect(ui.calls(history)).toEqual([
+      expect.objectContaining({ entity_ids: [entity], start_time: start, end_time: finish }),
+      ...(change === "shorter"
+        ? [expect.objectContaining({ entity_ids: [entity], start_time: start, end_time: cutoff })]
+        : []),
+    ]);
+    expect(ui.calls(stats)).toEqual(
+      change === "denied"
+        ? []
+        : [
+            expect.objectContaining({
+              statistic_ids: [entity],
+              start_time: start,
+              end_time: change === "shorter" ? cutoff : finish,
+            }),
+          ],
+    );
+    expect(ui.calls(lookup)).toHaveLength(change === "denied" ? 4 : change === "same" ? 5 : 7);
+  },
+);

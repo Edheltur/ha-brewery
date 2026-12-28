@@ -61,7 +61,7 @@ function mount(records: Row[] = [row], journal: object[] = []) {
   ]);
   let revision = 1;
   const preview = vi.fn<(request: Request) => Promise<unknown>>(async () => ({}));
-  let readFermentation = async () => fermentation;
+  let fermentationGate: Promise<void> | undefined;
   let lose: (() => Promise<never>) | undefined;
   const callWS = vi.fn(async (request: Request): Promise<unknown> => {
     request = JSON.parse(JSON.stringify(request)) as Request;
@@ -79,7 +79,13 @@ function mount(records: Row[] = [row], journal: object[] = []) {
       },
     });
     if (request.type === "brewery/carbonation/get") return read();
-    if (request.type === "fermentation/batches") return readFermentation();
+    if (request.type === "fermentation/batches") {
+      const response = structuredClone(fermentation);
+      const gate = fermentationGate;
+      fermentationGate = undefined;
+      await gate;
+      return response;
+    }
     if (request.type === "brewery/carbonation/calculate")
       return request.temperature_c === 20
         ? { recommended_pressure_bar: 1.874149 }
@@ -190,10 +196,7 @@ function mount(records: Row[] = [row], journal: object[] = []) {
     client,
     fermentation,
     holdFermentation: (gate: Promise<void>) => {
-      readFermentation = async () => {
-        await gate;
-        return fermentation;
-      };
+      fermentationGate = gate;
     },
     writes,
     preview,
@@ -927,18 +930,32 @@ it("removes the automatic temperature of ended partial-role fermentation and kee
   await selectPriming(ui, "method", "spunding");
   await selectPriming(ui, "fermentation-anchor", "a");
   await vi.waitFor(() => expect(sensor()).toBe("sensor.a_beer"));
-  batch.end = 2;
-  publish("unavailable");
-  await vi.waitFor(() => expect(sensor()).toBe(""));
-  batch.end = null;
-  publish("1.019");
-  await vi.waitFor(() => expect(sensor()).toBe("sensor.a_beer"));
-  await selectPriming(ui, "beer-temperature-sensor", "sensor.ambient");
   const reads = () =>
     ui.callWS.mock.calls.filter(([request]) => request.type === "fermentation/batches").length;
-  const before = reads();
-  batch.end = 2;
-  publish("unavailable");
-  await vi.waitFor(() => expect(reads()).toBe(before + 1));
+  async function holdInterval(end: number | null, state: string) {
+    const gate = Promise.withResolvers<void>();
+    const before = reads();
+    ui.holdFermentation(gate.promise);
+    batch.end = end;
+    publish(state);
+    await vi.waitFor(() => expect(reads()).toBe(before + 1));
+    await nextTick();
+    return async () => {
+      gate.resolve();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await nextTick();
+    };
+  }
+  const end = await holdInterval(2, "unavailable");
+  expect(sensor()).toBe("sensor.a_beer");
+  await end();
+  expect(sensor()).toBe("");
+  const resume = await holdInterval(null, "1.019");
+  expect(sensor()).toBe("");
+  await resume();
+  expect(sensor()).toBe("sensor.a_beer");
+  await selectPriming(ui, "beer-temperature-sensor", "sensor.ambient");
+  const explicitEnd = await holdInterval(2, "unavailable");
+  await explicitEnd();
   expect(sensor()).toBe("sensor.ambient");
 });
