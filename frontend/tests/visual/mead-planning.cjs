@@ -2,7 +2,12 @@ const assert = require("node:assert/strict");
 
 module.exports = {
   async open(page, url, language, dark) {
-    const params = new URLSearchParams({ batch: "planned", lang: language, meadPlanning: "" });
+    const params = new URLSearchParams({
+      batch: "planned",
+      lang: language,
+      meadPlanning: "",
+      nativeControlFont: "",
+    });
     if (dark) params.set("dark", "");
     async function openBatch(target, query) {
       await target.goto(new URL("?" + query, url).href);
@@ -105,9 +110,12 @@ module.exports = {
       for (const control of [mode, ...(await editor.locator("ha-input").all())]) {
         assert.ok((await control.boundingBox()).height >= 44);
         assert.ok(
-          await control.evaluate((node) => parseFloat(getComputedStyle(node).fontSize) >= 14),
+          await control.evaluate((node) => parseFloat(getComputedStyle(node).fontSize) >= 20),
         );
       }
+    }
+    for (const field of [duration, temperature]) {
+      assert.ok(await field.evaluate((node) => parseFloat(getComputedStyle(node).fontSize) >= 20));
     }
     await check();
     return { card, check };

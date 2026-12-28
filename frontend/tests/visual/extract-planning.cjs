@@ -2,7 +2,12 @@ const assert = require("node:assert/strict");
 
 module.exports = {
   async open(page, url, language, dark) {
-    const params = new URLSearchParams({ batch: "planned", lang: language, extractPlanning: "" });
+    const params = new URLSearchParams({
+      batch: "planned",
+      lang: language,
+      extractPlanning: "",
+      nativeControlFont: "",
+    });
     if (dark) params.set("dark", "");
     await page.goto(new URL("?" + params, url).href);
     const card = page.locator("brewery-card");
@@ -37,6 +42,8 @@ module.exports = {
     assert.deepEqual(await processWrites(), []);
     await chooseMode("heat");
     await duration.fill("900");
+    await temperature.fill("");
+    assert.equal(await save.evaluate((node) => node.disabled), true);
     await temperature.fill("invalid");
     assert.equal(await save.evaluate((node) => node.disabled), true);
     await temperature.fill("72,5");
@@ -53,6 +60,18 @@ module.exports = {
         temperature_c: 72.5,
       },
     ]);
+    const cancel = editor.getByRole("button", {
+      name: language === "ru" ? "Отмена" : "Cancel",
+      exact: true,
+    });
+    await temperature.fill("68.25");
+    await cancel.press("Enter");
+    assert.equal(await temperature.inputValue(), language === "ru" ? "72,5" : "72.5");
+    await card.locator("#batch-tab-overview").click();
+    await card.locator("#batch-tab-technology").click();
+    assert.equal(await modeValue(), "heat");
+    assert.equal(await temperature.inputValue(), language === "ru" ? "72,5" : "72.5");
+    assert.equal((await processWrites()).length, 1);
     await chooseMode("mix");
     await save.click();
     await duration.waitFor();
@@ -73,13 +92,14 @@ module.exports = {
     );
     await chooseMode("heat");
     await duration.fill("900");
-    await temperature.fill("72");
+    await temperature.fill("72.25");
     await save.click();
     await page.waitForFunction(() => {
       const writes = window.calls.filter((call) => call.type === "brewery/batches/confirm_process");
       return writes.length === 4 && writes[3].expected_revision === 8;
     });
     await save.and(editor.locator("ha-button[disabled]")).waitFor({ state: "hidden" });
+    assert.equal((await processWrites()).at(-1).temperature_c, 72.25);
     await chooseMode("mix");
     await save.click();
     await page.waitForFunction(() => Boolean(window.fixture.reconnectExtract));
@@ -118,12 +138,58 @@ module.exports = {
       for (const control of [mode, ...(await editor.locator("ha-input").all())]) {
         assert.ok((await control.boundingBox()).height >= 44);
         assert.ok(
-          await control.evaluate((node) => parseFloat(getComputedStyle(node).fontSize) >= 14),
+          await control.evaluate((node) => parseFloat(getComputedStyle(node).fontSize) >= 20),
         );
       }
     }
+    for (const field of [duration, temperature]) {
+      assert.ok(await field.evaluate((node) => parseFloat(getComputedStyle(node).fontSize) >= 20));
+    }
     await check();
-    return { card, check };
+    const reimport = await page.evaluate(() => window.fixture.reimportExtract());
+    assert.equal(reimport.revision, 2);
+    await save.click();
+    const author = editor.getByText(
+      language === "ru" ? "Кипячение по рецепту" : "Boil according to the recipe",
+      { exact: true },
+    );
+    await author.waitFor();
+    assert.equal(await mode.count(), 0);
+    assert.deepEqual(
+      (await processWrites())
+        .slice(-1)
+        .map(({ expected_revision, expected_recipe_revision }) => [
+          expected_revision,
+          expected_recipe_revision,
+        ]),
+      [[11, 1]],
+    );
+    await editor.locator(":scope > ha-button").click();
+    await editor.locator(":scope > ha-button").waitFor({ state: "detached" });
+    assert.deepEqual((await processWrites()).at(-1), {
+      type: "brewery/batches/confirm_process",
+      batch_id: "batch-1",
+      expected_revision: 12,
+      expected_recipe_revision: 2,
+      mode: "boil",
+    });
+    await card.locator("#batch-tab-overview").click();
+    const gate = card.locator('[data-code="ui.planning.extract_main_water_required"]');
+    await gate.waitFor();
+    const start = card.getByRole("button", {
+      name: language === "ru" ? "Начать варку" : "Start brew",
+      exact: true,
+    });
+    assert.equal(await start.evaluate((node) => node.disabled), true);
+    assert.equal(
+      await page.evaluate(() => window.calls.some(({ type }) => type === "brewery/batches/start")),
+      false,
+    );
+    await page.evaluate(() => window.fixture.planExtractWater());
+    await gate.waitFor({ state: "hidden" });
+    assert.equal(await start.evaluate((node) => node.disabled), false);
+    await card.locator("#batch-tab-technology").click();
+    return { card, check: () => author.waitFor() };
   },
   targets: { editor: { selector: ".process-settings", properties: ["width"] } },
 };

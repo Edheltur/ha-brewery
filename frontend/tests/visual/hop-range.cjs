@@ -1,8 +1,14 @@
 const assert = require("node:assert/strict");
 
 async function open(page, url, language, dark) {
-  const params = new URLSearchParams({ batch: "planned", hopRange: "", lang: language });
+  const params = new URLSearchParams({
+    batch: "planned",
+    hopRange: "",
+    nativeControlFont: "",
+    lang: language,
+  });
   if (dark) params.set("dark", "");
+  params.set("refreshHopBasis", "");
   const unknown = (await page.evaluate(() => innerWidth)) < 400;
   if (unknown) params.set("unknownRangeF", "");
   await page.goto(new URL("?" + params, url).href);
@@ -70,6 +76,41 @@ async function open(page, url, language, dark) {
     await card.locator("#batch-tab-overview").click();
     await result.waitFor();
     assert.match(await result.innerText(), ru ? /Неполный охват/ : /Partial coverage/);
+    assert.equal(await expandedCalls(), 1);
+
+    await card.locator("#batch-tab-technology").click();
+    await edit.click();
+    await heading.and(card.locator('[aria-expanded="false"]')).waitFor();
+    await heading.press("Enter");
+    await heading.and(card.locator('[aria-expanded="true"]')).waitFor();
+    await basis.getByText(/^smph-1/).waitFor();
+    const countPreviews = () =>
+      page.evaluate(
+        () =>
+          window.calls.filter(({ type }) => type === "brewery/batches/preview_hop_calculation")
+            .length,
+      );
+    const previews = await countPreviews();
+    await card.locator(".editor .dose ha-checkbox").getByRole("checkbox").press("Space");
+    await heading.focus();
+    await page.waitForFunction(() => Boolean(window.fixture.finishBasisPreview));
+    await basis.getByText(/^smph-1/).waitFor({ state: "detached" });
+    assert.equal(
+      await heading.evaluate(
+        (node) => node.isConnected && node.getRootNode().activeElement === node,
+      ),
+      true,
+    );
+    await page.evaluate(() => window.fixture.finishBasisPreview());
+    await basis.getByText(/^smph-refresh/).waitFor();
+    assert.equal(await heading.getAttribute("aria-expanded"), "true");
+    assert.equal(
+      await heading.evaluate(
+        (node) => node.isConnected && node.getRootNode().activeElement === node,
+      ),
+      true,
+    );
+    assert.equal(await countPreviews(), previews + 1);
     assert.equal(await expandedCalls(), 1);
   }
 

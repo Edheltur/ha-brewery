@@ -125,6 +125,7 @@ function open(event: Event) {
 }
 function close(focus = true) {
   rows.value = undefined;
+  basisPresented.value = false;
   conflictedPackage.value = undefined;
   picker.value = undefined;
   aging.value = undefined;
@@ -248,6 +249,15 @@ const additions = computed(() => {
 });
 
 const calculation = shallowRef<Calculation>();
+const basisPresented = ref(false);
+// Keep the panel's own disclosure and keyboard focus while its facts are replaced.
+watch(
+  calculation,
+  (result) => {
+    if (result) basisPresented.value = true;
+  },
+  { flush: "sync" },
+);
 const calculationError = ref<"expired" | "failed">();
 const searchResult = ref(false);
 const saveButton = useTemplateRef<HTMLElement>("saveButton");
@@ -921,118 +931,124 @@ function unavailableAging(row: Row) {
             >{{ t("ui.actions.cancel") }}</ha-button
           >
         </div>
-        <div v-if="calculation" class="calculation">
-          <h4>{{ t("hop_plan.day_42") }}</h4>
-          <p>{{ t("hop_plan.target") }} · {{ forecastText(calculation.target) }}</p>
-          <p v-if="calculation.draft.author_ibu?.value">
-            {{ t("hop_plan.author") }} · {{ quantity(calculation.draft.author_ibu.value) }}
-          </p>
-          <div class="forecasts">
-            <section>
-              <strong>{{ t("hop_plan.original_comparison") }}</strong>
-              <ul class="summary">
-                <li v-for="row in rows" :key="row.dose.recipe_addition_index">
-                  {{ row.source.original.name }} · {{ quantity(row.source.original.amount) }}
-                </li>
-              </ul>
-              <p>{{ forecastText(calculation.original) }}</p>
-              <p v-if="calculation.scenario_ranges?.original">
-                {{ rangeText(calculation.scenario_ranges.original) }}
-              </p>
-            </section>
-            <section v-for="kind in ['label', 'aged'] as const" :key="kind">
-              <strong>{{ t(`hop_plan.${kind}`) }}</strong>
-              <template v-if="calculation[kind]">
-                <p>{{ t(`hop_plan.${calculation[kind].status}`) }}</p>
-                <p v-if="calculation[kind].improved_at_limit">
-                  {{ t("hop_plan.capped_improvement") }}
-                </p>
-                <p v-if="kind === 'label'">
-                  {{ t("hop_plan.conditional") }} ·
-                  {{ forecastText(calculation[kind].scenario_forecast) }}
-                </p>
-                <p v-if="kind === 'label' && calculation.scenario_ranges?.label">
-                  {{ rangeText(calculation.scenario_ranges.label, true) }}
-                </p>
+        <div v-if="calculation || basisPresented" class="calculation">
+          <template v-if="calculation">
+            <h4>{{ t("hop_plan.day_42") }}</h4>
+            <p>{{ t("hop_plan.target") }} · {{ forecastText(calculation.target) }}</p>
+            <p v-if="calculation.draft.author_ibu?.value">
+              {{ t("hop_plan.author") }} · {{ quantity(calculation.draft.author_ibu.value) }}
+            </p>
+            <div class="forecasts">
+              <section>
+                <strong>{{ t("hop_plan.original_comparison") }}</strong>
                 <ul class="summary">
-                  <li v-for="(grams, index) in calculation[kind].grams" :key="index">
-                    {{ rows[index]?.dose.variety }} ·
-                    {{ grams == null ? "—" : quantity({ unit: "g", value: grams }) }}
+                  <li v-for="row in rows" :key="row.dose.recipe_addition_index">
+                    {{ row.source.original.name }} · {{ quantity(row.source.original.amount) }}
                   </li>
                 </ul>
-                <p>
-                  {{ t("hop_plan.real_forecast") }} · {{ forecastText(calculation[kind].forecast) }}
+                <p>{{ forecastText(calculation.original) }}</p>
+                <p v-if="calculation.scenario_ranges?.original">
+                  {{ rangeText(calculation.scenario_ranges.original) }}
                 </p>
-                <p v-if="kind === 'aged' && calculation.scenario_ranges?.aged">
-                  {{ rangeText(calculation.scenario_ranges.aged) }}
+              </section>
+              <section v-for="kind in ['label', 'aged'] as const" :key="kind">
+                <strong>{{ t(`hop_plan.${kind}`) }}</strong>
+                <template v-if="calculation[kind]">
+                  <p>{{ t(`hop_plan.${calculation[kind].status}`) }}</p>
+                  <p v-if="calculation[kind].improved_at_limit">
+                    {{ t("hop_plan.capped_improvement") }}
+                  </p>
+                  <p v-if="kind === 'label'">
+                    {{ t("hop_plan.conditional") }} ·
+                    {{ forecastText(calculation[kind].scenario_forecast) }}
+                  </p>
+                  <p v-if="kind === 'label' && calculation.scenario_ranges?.label">
+                    {{ rangeText(calculation.scenario_ranges.label, true) }}
+                  </p>
+                  <ul class="summary">
+                    <li v-for="(grams, index) in calculation[kind].grams" :key="index">
+                      {{ rows[index]?.dose.variety }} ·
+                      {{ grams == null ? "—" : quantity({ unit: "g", value: grams }) }}
+                    </li>
+                  </ul>
+                  <p>
+                    {{ t("hop_plan.real_forecast") }} ·
+                    {{ forecastText(calculation[kind].forecast) }}
+                  </p>
+                  <p v-if="kind === 'aged' && calculation.scenario_ranges?.aged">
+                    {{ rangeText(calculation.scenario_ranges.aged) }}
+                  </p>
+                  <ha-button
+                    v-if="applicable(kind, calculation[kind])"
+                    type="button"
+                    appearance="outlined"
+                    :disabled.prop="blocked"
+                    @click="applyColumn(kind)"
+                    >{{ t("hop_plan.apply") }}</ha-button
+                  >
+                </template>
+                <p v-else>
+                  {{ t(searchResult ? "hop_plan.column_unavailable" : "hop_plan.search_required") }}
                 </p>
-                <ha-button
-                  v-if="applicable(kind, calculation[kind])"
-                  type="button"
-                  appearance="outlined"
-                  :disabled.prop="blocked"
-                  @click="applyColumn(kind)"
-                  >{{ t("hop_plan.apply") }}</ha-button
-                >
-              </template>
-              <p v-else>
-                {{ t(searchResult ? "hop_plan.column_unavailable" : "hop_plan.search_required") }}
-              </p>
-            </section>
-            <section>
-              <strong>{{ t("hop_plan.current_comparison") }}</strong>
-              <ul class="summary">
-                <li v-for="row in rows" :key="row.dose.recipe_addition_index">
-                  {{ row.dose.variety }} · {{ row.grams || "—" }} {{ quantityUnitLabel(i18n, "g") }}
+              </section>
+              <section>
+                <strong>{{ t("hop_plan.current_comparison") }}</strong>
+                <ul class="summary">
+                  <li v-for="row in rows" :key="row.dose.recipe_addition_index">
+                    {{ row.dose.variety }} · {{ row.grams || "—" }}
+                    {{ quantityUnitLabel(i18n, "g") }}
+                  </li>
+                </ul>
+                <p>{{ forecastText(calculation.current) }}</p>
+                <p v-if="calculation.scenario_ranges?.current">
+                  {{ rangeText(calculation.scenario_ranges.current) }}
+                </p>
+              </section>
+            </div>
+            <p v-if="calculation.scenario_ranges">{{ t("hop_plan.range_explanation") }}</p>
+            <p v-if="calculation.direction === 'neutral'">{{ t("hop_plan.neutral") }}</p>
+          </template>
+          <ha-expansion-panel :header="t('hop_plan.basis')">
+            <template v-if="calculation">
+              <p>{{ calculation.model }} · {{ t("hop_plan.beer_age_assumption") }}</p>
+              <ul v-if="calculation.missing_inputs?.length" class="summary">
+                <li v-for="reason in calculation.missing_inputs" :key="reason">
+                  {{ t(`hop_plan.missing_${reason}`) }}
                 </li>
               </ul>
-              <p>{{ forecastText(calculation.current) }}</p>
-              <p v-if="calculation.scenario_ranges?.current">
-                {{ rangeText(calculation.scenario_ranges.current) }}
+              <p v-if="calculation.post_boil_l !== undefined">
+                {{ t("hop_plan.kettle_volume") }} ·
+                {{ quantity({ unit: "l", value: calculation.post_boil_l }) }}
               </p>
-            </section>
-          </div>
-          <p v-if="calculation.scenario_ranges">{{ t("hop_plan.range_explanation") }}</p>
-          <p v-if="calculation.direction === 'neutral'">{{ t("hop_plan.neutral") }}</p>
-          <ha-expansion-panel :header="t('hop_plan.basis')">
-            <p>{{ calculation.model }} · {{ t("hop_plan.beer_age_assumption") }}</p>
-            <ul v-if="calculation.missing_inputs?.length" class="summary">
-              <li v-for="reason in calculation.missing_inputs" :key="reason">
-                {{ t(`hop_plan.missing_${reason}`) }}
-              </li>
-            </ul>
-            <p v-if="calculation.post_boil_l !== undefined">
-              {{ t("hop_plan.kettle_volume") }} ·
-              {{ quantity({ unit: "l", value: calculation.post_boil_l }) }}
-            </p>
-            <p v-if="calculation.post_boil_l !== undefined && conditions">
-              <template v-if="conditions.expected_kettle_residual_volume === undefined">
-                {{ t("hop_plan.residual_unknown") }}
-              </template>
-              <template v-else>
-                {{ t("hop_plan.residual_included") }} ·
-                {{ quantity({ unit: "l", value: conditions.expected_kettle_residual_volume }) }}
-              </template>
-            </p>
-            <p v-if="calculation.evaporation_l !== undefined">
-              {{ t("hop_plan.evaporation") }} ·
-              {{ quantity({ unit: "l", value: calculation.evaporation_l }) }}
-            </p>
-            <p
-              v-if="
-                conditions?.chiller_type === 'counterflow' || conditions?.chiller_type === 'plate'
-              "
-            >
-              {{ t("hop_plan.one_pass_cooling") }}
-            </p>
-            <p v-if="usesPelletAssumption">{{ t("hop_plan.pellet_assumption") }}</p>
-            <p v-if="calculation.limit_grams != null">
-              {{ t("hop_plan.dose_limit") }} ·
-              {{ quantity({ unit: "g", value: calculation.limit_grams }) }}
-            </p>
-            <p v-if="rows.some((row) => !estimate(row)?.aging)">
-              {{ t("hop_plan.unknown_factor") }}
-            </p>
+              <p v-if="calculation.post_boil_l !== undefined && conditions">
+                <template v-if="conditions.expected_kettle_residual_volume === undefined">
+                  {{ t("hop_plan.residual_unknown") }}
+                </template>
+                <template v-else>
+                  {{ t("hop_plan.residual_included") }} ·
+                  {{ quantity({ unit: "l", value: conditions.expected_kettle_residual_volume }) }}
+                </template>
+              </p>
+              <p v-if="calculation.evaporation_l !== undefined">
+                {{ t("hop_plan.evaporation") }} ·
+                {{ quantity({ unit: "l", value: calculation.evaporation_l }) }}
+              </p>
+              <p
+                v-if="
+                  conditions?.chiller_type === 'counterflow' || conditions?.chiller_type === 'plate'
+                "
+              >
+                {{ t("hop_plan.one_pass_cooling") }}
+              </p>
+              <p v-if="usesPelletAssumption">{{ t("hop_plan.pellet_assumption") }}</p>
+              <p v-if="calculation.limit_grams != null">
+                {{ t("hop_plan.dose_limit") }} ·
+                {{ quantity({ unit: "g", value: calculation.limit_grams }) }}
+              </p>
+              <p v-if="rows.some((row) => !estimate(row)?.aging)">
+                {{ t("hop_plan.unknown_factor") }}
+              </p>
+            </template>
           </ha-expansion-panel>
         </div>
       </div>

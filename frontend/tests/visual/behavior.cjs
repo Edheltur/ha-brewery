@@ -39,7 +39,7 @@ async function behavior(browser, { url, manifest }, inputs, names = []) {
       const scenario = require("./hop-passport.cjs");
       for (const width of [320, 360, 768]) {
         for (const [language, dark, fontSize] of [
-          ["en", false, 16],
+          ["en", false, 20],
           ["ru", true, 20],
         ]) {
           await withPage(
@@ -70,12 +70,6 @@ async function behavior(browser, { url, manifest }, inputs, names = []) {
           await withPage(
             { viewport: { width: width + 24, height: 900 } },
             async (page) => {
-              await page.addInitScript(() => {
-                document.addEventListener("DOMContentLoaded", () => {
-                  document.documentElement.style.fontSize = "20px";
-                  document.documentElement.style.setProperty("--ha-font-size-m", "20px");
-                });
-              });
               const state = await scenarios[name].open(page, url, language, dark);
               assert.equal(
                 await state.card.evaluate((node) => node.getBoundingClientRect().width),
