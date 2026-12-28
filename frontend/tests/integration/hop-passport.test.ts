@@ -369,33 +369,64 @@ it.each([
 
 it("formats aging estimates with HA numbers while preserving declared AA", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  const row = passport("first");
-  const declared = 13.64488861;
-  row.package.facts.declared_aa_pct = declared;
-  const ui = await mount((message) =>
-    message.type === list
-      ? [row]
-      : {
-          evaluated_on: row.package.facts.observed_on,
-          aging: {
-            period_days: [0, 0, 0],
-            factor: 0.9803940892907503,
-            remaining_aa: declared / 100,
-          },
-        },
-  );
+  const first = passport("first");
+  const second = passport("second");
+  first.package.facts.declared_aa_pct = 13.64488861;
+  second.package.facts.declared_aa_pct = 13.64512345;
+  let rows = [first, second];
+  const ui = await mount((message) => {
+    if (message.type === list) return structuredClone(rows);
+    if (message.type === update) {
+      const updated = {
+        ...second,
+        revision: 2,
+        package: { id: "second", facts: message.facts as HopPassport["package"]["facts"] },
+      };
+      rows = [first, updated];
+      return structuredClone(updated);
+    }
+    const facts = message.facts as HopPassport["package"]["facts"];
+    return {
+      evaluated_on: facts.observed_on,
+      aging: {
+        period_days: [0, 0, 0],
+        factor: 0.9803940892907503,
+        remaining_aa: facts.declared_aa_pct! / 100,
+      },
+    };
+  });
   ui.client.value = { ...ui.client.value, locale: { number_format: "decimal_comma" } };
   await flush();
+  const status = () =>
+    ui.host.querySelector(".passport-editor p[role=status]")?.textContent?.trim();
   await ui.edit();
   await vi.advanceTimersByTimeAsync(350);
   await flush();
-  const status = ui.host.querySelector(".passport-editor p[role=status]");
-  expect(status?.textContent).toContain("F 0,9804");
-  expect(status?.textContent).toContain("13,6 %");
-  expect(ui.host.textContent).toContain("Label AA 13,64488861 %");
-  expect(
-    ui.request.mock.calls.some(([request]) => JSON.stringify(request).includes(String(declared))),
-  ).toBe(true);
+  const estimate = status();
+  expect(estimate).toMatch(/F 0,9804.*13,6 %/s);
+  await ui.click("Cancel");
+  await ui.edit(1);
+  await vi.advanceTimersByTimeAsync(350);
+  await flush();
+  expect(status()).toBe(estimate);
+  await ui.input(".decimal input", "13,64732109");
+  await ui.click("Save");
+  expect(ui.request.mock.calls.filter(([request]) => request.type === update)).toEqual([
+    [
+      {
+        type: update,
+        package_id: "second",
+        expected_revision: 1,
+        facts: { ...second.package.facts, declared_aa_pct: 13.64732109 },
+      },
+    ],
+  ]);
+  ui.context.value = "addition:readback";
+  await flush();
+  expect(ui.request).toHaveBeenLastCalledWith({ type: list });
+  ui.host.querySelectorAll<HTMLElement>(".passport-choice")[1]!.click();
+  await flush();
+  expect(ui.picked).toHaveBeenLastCalledWith(rows[1]);
 });
 
 it.each(["day", "month"] as const)(

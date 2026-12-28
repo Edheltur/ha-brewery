@@ -1,12 +1,26 @@
 const assert = require("node:assert/strict");
 
-async function open(page, url, language, dark, calendar = false, refinement = false) {
+async function open(
+  page,
+  url,
+  language,
+  dark,
+  enlarged = false,
+  calendar = false,
+  refinement = false,
+) {
   const params = new URLSearchParams({ batch: "completed", hopReport: "", lang: language });
+  if (enlarged) params.set("precisionSummary", "");
   if (dark) params.set("dark", "");
   if (calendar) params.set("hopCalendar", "");
   if (refinement) params.set("hopRefinementReport", "");
   await page.goto(new URL("?" + params, url).href);
   const card = page.locator("brewery-card");
+  if (enlarged)
+    await card.evaluate((node) => {
+      document.documentElement.style.fontSize = node.style.fontSize = "20px";
+      node.style.setProperty("--ha-font-size-m", "20px");
+    });
   await card.locator(".batches ha-list-item-button").first().click();
   await card
     .getByRole("button", {
@@ -56,18 +70,40 @@ async function open(page, url, language, dark, calendar = false, refinement = fa
   async function check() {
     assert.equal(await button.isEnabled(), true);
     assert.deepEqual(await section.locator("tbody tr td:last-child").allTextContents(), [
-      language === "ru" ? "0 г" : "0 g",
+      enlarged ? (language === "ru" ? "31,5 г" : "31.5 g") : language === "ru" ? "0 г" : "0 g",
       "—",
     ]);
+    if (enlarged) {
+      const firstPlan = section.locator("tbody tr").first().locator("td").first();
+      assert.equal(await firstPlan.innerText(), language === "ru" ? "30,7 г" : "30.7 g");
+    }
     assert.ok(await section.evaluate((node) => node.scrollWidth <= node.clientWidth + 1));
   }
-  return { card, section, button, details, check };
+  return { card, section, button, details, check, enlarged, language };
 }
 
 async function behavior(page, state) {
   const { button, details, section, check } = state;
   await check();
   await details.click();
+  if (state.enlarged) {
+    const ru = state.language === "ru";
+    const portion = section.locator(".portion").first();
+    for (const value of [ru ? "0,9773" : "0.9773", ru ? "31,5 г" : "31.5 g"])
+      await portion.getByText(value, { exact: true }).waitFor();
+    assert.ok(
+      await section
+        .locator("tbody td")
+        .first()
+        .evaluate(
+          (node) =>
+            parseFloat(getComputedStyle(node).fontSize) >= 20 &&
+            node.scrollWidth <= node.clientWidth + 1,
+        ),
+    );
+    const box = await button.boundingBox();
+    assert.ok(box.width >= 24 && box.height >= 24);
+  }
   const detailsHeader = await details.elementHandle();
   await button.click();
   await page.waitForFunction(() => typeof fixture.finishFactualIbu === "function");
@@ -211,7 +247,7 @@ module.exports = {
 };
 
 module.exports.calendar = {
-  open: (page, url, language, dark) => open(page, url, language, dark, true),
+  open: (page, url, language, dark) => open(page, url, language, dark, false, true),
   targets: {
     section: { selector: ".report-hops", properties: ["width", "font-size"] },
     first: { selector: ".fermenter-forecast:first-of-type", properties: ["width", "font-size"] },
@@ -219,6 +255,6 @@ module.exports.calendar = {
 };
 
 module.exports.refinement = {
-  open: (page, url, language, dark) => open(page, url, language, dark, false, true),
+  open: (page, url, language, dark) => open(page, url, language, dark, false, false, true),
   targets: module.exports.targets,
 };

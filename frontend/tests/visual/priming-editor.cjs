@@ -1,11 +1,17 @@
 const assert = require("node:assert/strict");
 
 module.exports = {
-  async open(page, url, language, dark) {
+  async open(page, url, language, dark, enlarged = false) {
     const params = new URLSearchParams({ batch: "completed", lang: language, primingVisual: "" });
+    if (enlarged) params.set("primingPrecision", "");
     if (dark) params.set("dark", "");
     await page.goto(new URL("?" + params, url).href);
     const card = page.locator("brewery-card");
+    if (enlarged)
+      await card.evaluate((node) => {
+        document.documentElement.style.fontSize = node.style.fontSize = "20px";
+        node.style.setProperty("--ha-font-size-m", "20px");
+      });
     await card.locator(".batches ha-list-item-button").first().click();
     const editor = card.locator("fieldset.carbonation");
     const messages = await page.evaluate(() =>
@@ -41,10 +47,95 @@ module.exports = {
     await editor.getByLabel(language === "ru" ? "Цель" : "Target", { exact: true }).fill("2.4");
     await editor.getByLabel(messages.priming_source_at, { exact: true }).fill("2026-01-01T10:00");
     await editor.getByLabel(messages.priming_effective_temperature, { exact: true }).fill("20");
-    await editor.getByText(language === "ru" ? /0,8 vols/ : /0\.8 vols/).waitFor();
-    await editor.getByText(language === "ru" ? /104 г/ : /104 g/).waitFor();
+    const label = (name) => page.evaluate((name) => fixture.message("carbonation." + name), name);
+    const line = async (name, value, within = editor) =>
+      within.locator("p").getByText((await label(name)) + " · " + value, { exact: true });
+    const action = async (name) =>
+      editor.getByRole("button", { name: await label(name), exact: true });
+    const ru = language === "ru";
+    const small = (ru ? "< 0,1" : "< 0.1") + " vols";
+    const less = await label("priming_below_step");
+    if (enlarged) {
+      await (
+        await line(
+          "priming_residual",
+          (await label("atmospheric")) + " · " + small,
+          editor.locator("form"),
+        )
+      ).waitFor();
+      await editor.locator("form [role=status]").getByText(less, { exact: false }).waitFor();
+      const save = await action("save");
+      const size = await save.boundingBox();
+      assert.ok(size.width >= 24 && size.height >= 24);
+      await save.click();
+      await editor.locator("form").waitFor({ state: "hidden" });
+      await (await line("priming_added", await label("unknown"))).waitFor();
+      await (await action("priming_add_mass")).click();
+      const amount = editor.getByLabel(await label("priming_added"), { exact: true });
+      await amount.fill("0");
+      await (await action("save")).click();
+      await (await line("priming_added", ru ? "0 г" : "0 g")).waitFor();
+      await (await action("priming_correct_mass")).click();
+      assert.equal(await amount.inputValue(), "0");
+      await amount.fill("123.456789");
+      await (await action("save")).click();
+      await (await line("priming_added", ru ? "123,5 г" : "123.5 g")).waitFor();
+      const sessionId = await page.evaluate(() => fixture.carbonationWrites[0].session.id);
+      const readsBefore = await page.evaluate(
+        () =>
+          calls.filter(
+            ({ type, batch_id }) => type === "brewery/carbonation/get" && batch_id === "batch-1",
+          ).length,
+      );
+      await card.locator(".navigation ha-button").first().click();
+      await card.locator(".batches ha-list-item-button").first().click();
+      await editor.getByRole("button", { name: new RegExp("#" + sessionId) }).click();
+      assert.ok(
+        (await page.evaluate(
+          () =>
+            calls.filter(
+              ({ type, batch_id }) => type === "brewery/carbonation/get" && batch_id === "batch-1",
+            ).length,
+        )) > readsBefore,
+      );
+      await (await action("priming_correct_mass")).click();
+      assert.equal(await amount.inputValue(), "123.456789");
+      await (await action("cancel")).click();
+      const writes = await page.evaluate(() => fixture.carbonationWrites);
+      assert.deepEqual(
+        writes.map(({ expected_revision }) => expected_revision),
+        [5, 6, 7],
+      );
+      assert.equal(writes[0].session.priming.calculation, undefined);
+      assert.equal(writes[1].session.priming.actual_mass_g, 0);
+      assert.equal(writes[2].session.priming.actual_mass_g, 123.456789);
+      assert.deepEqual(writes[2].session.priming.calculation, {
+        model: "priming-v1",
+        residual_vols: 0.002,
+        factor: 4.433123,
+        mass_g: 0.6,
+        limited_estimate: true,
+      });
+      const basis = editor.locator("ha-expansion-panel").filter({ hasText: "priming-v1" });
+      await basis.getByRole("button", { name: await label("priming_basis"), exact: true }).click();
+      await (await line("priming_residual", small, basis)).waitFor();
+      await basis.getByText(ru ? /4,433 g\/\(L·vol\)/ : /4\.433 g\/\(L·vol\)/).waitFor();
+      await (await line("priming_dose", less)).waitFor();
+    } else {
+      await editor.getByText(ru ? /0,8 vols/ : /0\.8 vols/).waitFor();
+      await editor.getByText(ru ? /104 г/ : /104 g/).waitFor();
+    }
     async function check() {
-      assert.equal(await editor.locator("ha-selector").count(), 4);
+      if (enlarged) {
+        const mass = await line("priming_added", ru ? "123,5 г" : "123.5 g");
+        assert.ok(
+          await mass.evaluate(
+            (node) =>
+              parseFloat(getComputedStyle(node).fontSize) >= 20 &&
+              node.scrollWidth <= node.clientWidth + 1,
+          ),
+        );
+      } else assert.equal(await editor.locator("ha-selector").count(), 4);
       assert.equal(await editor.locator("select").count(), 0);
       assert.ok(
         await editor.evaluate((node) => node.scrollWidth <= node.clientWidth + 1),

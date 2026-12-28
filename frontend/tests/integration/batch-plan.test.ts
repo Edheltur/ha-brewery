@@ -179,7 +179,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
     scale: 1,
     conditions: {
       chiller_type: neutral ? "counterflow" : "plate",
-      ...(neutral && { expected_kettle_residual_volume: 0 }),
+      ...(neutral && { expected_kettle_residual_volume: 0.123456 }),
     },
   };
   const forecast = { baseline_ibu: 22.8, model_version: "smph-1", input_basis: "a".repeat(64) };
@@ -311,7 +311,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
             limit_grams: stateChurn ? 60.1234567 : 48,
             ...(neutral && { direction: "neutral" }),
             aged: neutral
-              ? { ...label, grams: [scenario.includes("lower") ? 19.9 : 20.1] }
+              ? { ...label, grams: [scenario.includes("lower") ? 0.003 : 20.1] }
               : { ...label, status: "budget", improved_at_limit: false },
           };
         }
@@ -768,7 +768,14 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
     expect(hops()?.textContent).toContain("2.082 L/min");
     expect(hops()?.textContent).toContain("assumes pellets");
     if (neutral) {
-      expect(hops()?.textContent).toContain(scenario.includes("lower") ? "19.9 g" : "20.1 g");
+      const column = applyButtons[0].closest("section")!;
+      expect(column.querySelector("ul.summary li")?.textContent?.trim()).toBe("Cascade · 20 g");
+      expect(hops()?.querySelector(".forecasts section:nth-child(3)")?.textContent).toContain(
+        scenario.includes("lower") ? "0.003 g" : "20.1 g",
+      );
+      expect(hops()?.querySelector(".calculation ha-expansion-panel")?.textContent).toContain(
+        "0.12 L",
+      );
       expect(applyButtons[0].closest("section")?.textContent).toContain("By label");
     } else {
       expect(hops()?.textContent).toContain("Calculation budget exhausted");

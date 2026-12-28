@@ -63,10 +63,10 @@ const atmosphericResult: ForcedSnapshot["calculation"] = {
 const coldResult: ForcedSnapshot["calculation"] = {
   model: "forced-co2-v1",
   limited_estimate: true,
-  residual_vols: 1.0819390223,
-  liquid_delta_g: 38.9289309758,
-  gas_delta_g: 5.6506664134,
-  required_g: 44.5795973892,
+  residual_vols: 0.002,
+  liquid_delta_g: 0.06,
+  gas_delta_g: -0.01,
+  required_g: 0.05,
   excess_g: 0,
 };
 
@@ -624,7 +624,18 @@ it("rejects a stale forced preview and recovers the accepted estimate after a lo
   expect(ui.root.textContent).not.toContain("52 g");
   expect(ui.button(/^Save estimate$/)).toBeUndefined();
   current.resolve(coldResult);
-  await vi.waitFor(() => expect(ui.root.textContent).toContain("45 g"));
+  const compactBalance = () => {
+    const lines = [...ui.root.querySelectorAll("fieldset.carbonation p")].map((p) =>
+      p.textContent?.trim().replace(/\s+/g, " "),
+    );
+    for (const text of [
+      "Initial dissolved CO₂, vols · < 0.1",
+      "Change in dissolved CO₂ · < 1 g",
+      "Change in headspace CO₂ · > -1 g",
+    ])
+      expect(lines).toContain(text);
+  };
+  await vi.waitFor(compactBalance);
   ui.loseNext();
   await ui.click(/^Save estimate$/);
   expect(ui.writes()).toHaveLength(1);
@@ -632,7 +643,7 @@ it("rejects a stale forced preview and recovers the accepted estimate after a lo
   const beforeReadback = ui.callWS.mock.calls.length;
   await ui.click(/^Read saved session$/);
   await vi.waitFor(() => expect(ui.button(/^CO₂ mass balance$/)).toBeTruthy());
-  expect(ui.root.textContent).toContain("Initial dissolved CO₂, vols · 1.1");
+  compactBalance();
   expect(ui.root.textContent).toContain("Initial equilibrium estimate below 1.5 vols");
   expect(ui.root.textContent).toContain("Actual total supplied CO₂, g · 0 g");
   const readback = ui.callWS.mock.calls.findIndex(
@@ -694,9 +705,9 @@ it.each([
 it("renders a saved priming basis and preserves its full calculation when editing the actual mass", async () => {
   const calculation = {
     model: "priming-v1",
-    residual_vols: 1.234567,
+    residual_vols: 0.002,
     factor: 4.433123,
-    mass_g: 1.037,
+    mass_g: 0.6,
   } as const;
   const entry: Row = {
     ...row,
@@ -717,11 +728,11 @@ it("renders a saved priming basis and preserves its full calculation when editin
   await ui.click(/#original/);
   await vi.waitFor(() => expect(ui.root.textContent).toContain("123,5 g"));
   for (const text of [
-    "1,2 vols",
+    "< 0,1 vols",
     "4,433 g/(L·vol)",
     "12,3 °C",
     "0,12 bar",
-    "Calculated dose · 1 g",
+    "Calculated dose · Less than 1 g",
   ])
     expect(ui.root.textContent).toContain(text);
   await ui.click(/^Correct added mass$/);
@@ -729,6 +740,47 @@ it("renders a saved priming basis and preserves its full calculation when editin
   await ui.click(/^Save$/);
   await vi.waitFor(() => expect(ui.button(/^Correct added mass$/)).toBeTruthy());
   expect(ui.writes()).toHaveLength(1);
+  expect(ui.rows.get("A")).toEqual([entry]);
+});
+
+it("shows regional pressure, temperature and gravity in the completed spunding summary and history", async () => {
+  const entry: Row = {
+    ...row,
+    method: "spunding",
+    ended_at: "2026-12-26T09:00:00Z",
+    final_measurements: { pressure_bar: 0.123456, temperature_c: 12.345678 },
+    facts: [
+      {
+        id: "p",
+        kind: "pressure_reading",
+        at: started,
+        pressure_bar: 0.123456,
+        temperature_c: 12.345678,
+      },
+      { id: "sg", kind: "gravity_reading", at: started, sg_20_20: 1.021 },
+    ],
+  };
+  const ui = mount([entry]);
+  ui.client.value = { ...ui.client.value, locale: { number_format: "decimal_comma" } };
+  await ui.click(/#original/);
+  const scope = ui.root.querySelector("fieldset.carbonation")!;
+  const history = () =>
+    [...scope.querySelectorAll("ha-expansion-panel li")].map((item) => item.textContent);
+  await vi.waitFor(() => {
+    expect(scope.textContent).toContain("Final gauge pressure, bar · 0,12");
+    expect(scope.textContent).toContain("Final beer temperature, °C · 12,3");
+    expect(history()).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("0,12 bar"),
+        expect.stringContaining("1,0210"),
+      ]),
+    );
+    expect(history().join(" ")).toContain("12,3 °C");
+  });
+  ui.client.value = { ...ui.client.value, locale: { number_format: "comma_decimal" } };
+  await vi.waitFor(() => expect(history().join(" ")).toContain("1.0210"));
+  expect(scope.textContent).toContain("Final gauge pressure, bar · 0.12");
+  expect(ui.writes()).toHaveLength(0);
   expect(ui.rows.get("A")).toEqual([entry]);
 });
 
@@ -786,7 +838,7 @@ it("clears incompatible evidence and discards the previous source response", asy
       return { residual_vols: 2.1497298166, mass_g: 23.5 };
     }
     if (priming?.source === "manual_estimate" && priming.residual_vols === 0 && priming.source_at) {
-      return { residual_vols: 0, mass_g: 0.75 };
+      return { residual_vols: 0, mass_g: 0.6 };
     }
     return {};
   });

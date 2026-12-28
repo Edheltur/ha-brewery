@@ -485,8 +485,20 @@ it("downloads once from the batch while a report read fails, then retries the re
   expect(status()?.querySelector("ha-spinner")).toBeTruthy();
   expect(status()?.getAttribute("aria-label")).toContain("BeerJSON");
   expect(status()?.getAttribute("aria-busy")).toBe("true");
-  exported.resolve({ name: "Dry/stout", document: "{}" });
+  const source = JSON.stringify({
+    beerjson: {
+      recipes: [
+        {
+          ingredients: {
+            hop_additions: [{ name: "Cascade", amount: { value: 0.02004321, unit: "kg" } }],
+          },
+        },
+      ],
+    },
+  });
+  exported.resolve({ name: "Dry/stout", document: source });
   await vi.waitFor(() => expect(download).toHaveBeenCalledOnce());
+  expect(await (createUrl.mock.calls[0]![0] as Blob).text()).toBe(source);
   expect(download.mock.contexts[0]).toMatchObject({ download: "Dry_stout — 2026-10-25.json" });
   expect(
     fixture.callWS.mock.calls.filter(([r]) => r.type === "brewery/batches/export"),

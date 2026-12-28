@@ -65,6 +65,7 @@ let extractRecipeRevision = 1;
 let extractMainWater = 20;
 let authorExtractBoil;
 
+const precisionSummary = params.has("precisionSummary");
 const primingVisual = params.has("primingVisual");
 if (primingVisual) {
   const cold = params.has("coldCarbonation");
@@ -96,7 +97,15 @@ if (primingVisual) {
     };
   }
 }
-const carbonationActions = params.has("carbonationActions");
+const primingPrecision = params.has("primingPrecision");
+const precisionPrimingResult = {
+  model: "priming-v1",
+  factor: 4.433123,
+  residual_vols: 0.002,
+  mass_g: 0.6,
+  limited_estimate: true,
+};
+const carbonationActions = params.has("carbonationActions") || primingPrecision;
 const carbonationWrites = [];
 const carbonationBatches = new Map(
   ["batch-1", "batch-2"].map((id, index) => {
@@ -105,33 +114,37 @@ const carbonationBatches = new Map(
       id,
       {
         revision: 5,
-        carbonations: [
-          {
-            id: `session-${key}`,
-            method: "forced",
-            started_at: "2026-10-25T01:00:00Z",
-            destination: index ? "Portion B" : "North cellar · Cornelius keg and serving vessel",
-            target_vols: 2.4,
-            volume_l: 15,
-            spunding_assignments: index
-              ? []
-              : [
-                  {
-                    id: "original-valve",
-                    source_id: "own",
-                    started_at: "2026-10-25T01:00:00Z",
-                  },
-                ],
-          },
-          {
-            id: `second-${key}`,
-            method: "spunding",
-            started_at: "2026-10-25T01:00:00Z",
-            ended_at: "2026-10-25T02:00:00Z",
-            destination: "Second portion",
-            volume_l: 10,
-          },
-        ],
+        carbonations: primingPrecision
+          ? []
+          : [
+              {
+                id: `session-${key}`,
+                method: "forced",
+                started_at: "2026-10-25T01:00:00Z",
+                destination: index
+                  ? "Portion B"
+                  : "North cellar · Cornelius keg and serving vessel",
+                target_vols: 2.4,
+                volume_l: 15,
+                spunding_assignments: index
+                  ? []
+                  : [
+                      {
+                        id: "original-valve",
+                        source_id: "own",
+                        started_at: "2026-10-25T01:00:00Z",
+                      },
+                    ],
+              },
+              {
+                id: `second-${key}`,
+                method: "spunding",
+                started_at: "2026-10-25T01:00:00Z",
+                ended_at: "2026-10-25T02:00:00Z",
+                destination: "Second portion",
+                volume_l: 10,
+              },
+            ],
       },
     ];
   }),
@@ -586,7 +599,7 @@ const reportHopAdditions = [
     occurred_at: date,
     ingredient_kind: "hop",
     recipe_addition_index: 0,
-    amount: { value: 0, unit: "g" },
+    amount: precisionSummary ? { value: 0.031549, unit: "kg" } : { value: 0, unit: "g" },
   },
 ];
 let reportHopCalculated = params.has("hopCalendar");
@@ -603,7 +616,7 @@ if (hopReport) {
     {
       name: reportHopName,
       alpha_acid: { value: 9.1, unit: "%" },
-      amount: { value: 31.5, unit: "g" },
+      amount: precisionSummary ? { value: 0.031549, unit: "kg" } : { value: 31.5, unit: "g" },
       timing: { use: "add_to_boil", time: { value: 60, unit: "min" } },
     },
     {
@@ -1359,9 +1372,16 @@ const callWS = async (msg) => {
       const batch = carbonationBatches.get(msg.batch_id);
       if (msg.expected_revision !== batch.revision) throw { code: "revision_conflict" };
       const index = batch.carbonations.findIndex((row) => row.id === msg.session_id);
-      if (!msg.session) batch.carbonations.splice(index, 1);
-      else if (index < 0) batch.carbonations.push(structuredClone(msg.session));
-      else batch.carbonations[index] = structuredClone(msg.session);
+      const session =
+        primingPrecision && msg.session?.priming
+          ? {
+              ...msg.session,
+              priming: { ...msg.session.priming, calculation: precisionPrimingResult },
+            }
+          : msg.session;
+      if (!session) batch.carbonations.splice(index, 1);
+      else if (index < 0) batch.carbonations.push(structuredClone(session));
+      else batch.carbonations[index] = structuredClone(session);
       batch.revision++;
       const snapshot = carbonationSnapshot(msg.batch_id);
       const held = holdCarbonationAck;
@@ -1383,12 +1403,14 @@ const callWS = async (msg) => {
         msg.priming.source_at &&
         msg.volume_l === 15 &&
         msg.target_vols === 2.4
-        ? {
-            model: "priming-v1",
-            residual_vols: 0.8422111503247287,
-            mass_g: 103.5880436795848,
-            limited_estimate: true,
-          }
+        ? primingPrecision
+          ? precisionPrimingResult
+          : {
+              model: "priming-v1",
+              residual_vols: 0.8422111503247287,
+              mass_g: 103.5880436795848,
+              limited_estimate: true,
+            }
         : { model: "priming-v1", reason: "missing_inputs" };
     case "brewery/batches/confirm_process":
       if (meadPlanning) {
@@ -1474,6 +1496,23 @@ const callWS = async (msg) => {
           ...(rangeReadback && { hop_plan: rangeReadback }),
           ...(startHop !== null && { hop_plan: startHopPlan }),
           ...(notesMode && params.has("scale") && { recipe_scale: Number(params.get("scale")) }),
+          ...(hopReport &&
+            precisionSummary && {
+              hop_plan_at_start: "plan",
+              hop_plan: {
+                additions: [
+                  { recipe_addition_index: 0, variety: reportHopName, package_id: "precision" },
+                ],
+                packages: {
+                  precision: {
+                    passport: { facts: {} },
+                    evaluated_on: "2026-10-25",
+                    aging_version: "garetz-1",
+                    aging: { factor: 0.9773345336599928 },
+                  },
+                },
+              },
+            }),
           ...(hopRefinementReport && {
             hop_plan_at_start: "plan",
             hop_plan: {
@@ -1716,6 +1755,12 @@ const callWS = async (msg) => {
             { index: 1, name: "Saaz", amount: { value: 12, unit: "g" } },
           ],
         }),
+        ...(hopReport &&
+          precisionSummary && {
+            planned_hops: [
+              { index: 0, name: reportHopName, amount: { value: 0.030654, unit: "kg" } },
+            ],
+          }),
         additions: hopReport ? reportHopAdditions : [],
         ...(hopReport && {
           factual_ibu: {
