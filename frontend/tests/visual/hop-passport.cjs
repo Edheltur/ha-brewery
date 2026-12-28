@@ -45,6 +45,63 @@ async function check(page, url, width, language, dark, fontSize) {
   const month = editor.locator("input[type=month]");
   assert.equal(await month.nth(0).inputValue(), "2026-11");
   assert.equal(await month.nth(1).inputValue(), "2026-12");
+  const heading = editor.locator("ha-expansion-panel [part=summary]");
+  const originName = ru ? "Место выращивания" : "Growing location";
+  const origin = editor.getByRole("textbox", { name: originName, exact: true });
+  const updates = () =>
+    page.evaluate(() =>
+      window.calls.filter(({ type }) => /^brewery\/hop_packages\/(create|update)$/.test(type)),
+    );
+  const before = await updates();
+  await heading.press("Enter");
+  await origin.waitFor();
+  await origin.fill("Yakima Valley");
+  await heading.focus();
+  const panelState = () =>
+    heading.evaluate((node) => ({
+      expanded: node.getAttribute("aria-expanded"),
+      focused: node.isConnected && node.getRootNode().activeElement === node,
+      top: node.getBoundingClientRect().top,
+    }));
+  await page.waitForFunction(() =>
+    window.calls.some(
+      ({ type, facts }) =>
+        type === "brewery/hop_packages/preview" && facts.growing_origin?.place === "Yakima Valley",
+    ),
+  );
+  await editor
+    .getByRole("status")
+    .filter({ hasText: /2026-12-28.*0[.,]96/ })
+    .waitFor();
+  assert.equal(await origin.inputValue(), "Yakima Valley");
+  const shown = await panelState();
+  assert.equal(shown.focused, true);
+  assert.equal(shown.expanded, "true");
+  for (const control of [origin, heading]) {
+    assert.ok(
+      await control.evaluate((node, font) => {
+        const bounds = node.getBoundingClientRect();
+        return (
+          parseFloat(getComputedStyle(node).fontSize) >= font - 0.1 &&
+          bounds.left >= 0 &&
+          bounds.right <= innerWidth &&
+          node.scrollWidth <= node.clientWidth + 1
+        );
+      }, fontSize),
+    );
+  }
+  await heading.press("Space");
+  await heading.and(card.locator('[aria-expanded="false"]')).waitFor();
+  await origin.waitFor({ state: "hidden" });
+  assert.equal((await panelState()).focused, true);
+  await heading.press("Enter");
+  await heading.and(card.locator('[aria-expanded="true"]')).waitFor();
+  await origin.waitFor();
+  const reopened = await panelState();
+  assert.equal(reopened.focused, true);
+  assert.ok(Math.abs(shown.top - reopened.top) <= 1);
+  assert.equal(await origin.inputValue(), "Yakima Valley");
+  assert.deepEqual(await updates(), before);
   if (width === 320) {
     await checkPartialMonths(page, card, editor, ru);
     return;
@@ -69,6 +126,7 @@ async function check(page, url, width, language, dark, fontSize) {
     source: "reported",
   });
   assert.equal(saved.facts.retail_storage.packaging, "air");
+  assert.deepEqual(saved.facts.growing_origin, { place: "Yakima Valley", source: "reported" });
 }
 
 async function checkPartialMonths(page, card, editor, ru) {
@@ -98,10 +156,9 @@ async function checkPartialMonths(page, card, editor, ru) {
     assert.deepEqual(await passportCalls(), beforeSave);
     assert.equal((await writes()).length, count);
   };
-  const openDetails = () => editor.locator("details summary").click();
+  const openDetails = () => editor.locator("ha-expansion-panel [part=summary]").click();
   // Chromium builds may focus different segments first. Clear or enter
   // whichever segment has focus, then finish the month with a known value.
-  await openDetails();
   for (const [index, completed] of [
     [0, "2024-11"],
     [1, "2024-12"],
@@ -114,6 +171,14 @@ async function checkPartialMonths(page, card, editor, ru) {
     await field.fill(completed);
     assert.equal(await field.inputValue(), completed);
   }
+
+  const beforeCollapse = await writes();
+  await openDetails();
+  await month.nth(2).waitFor({ state: "hidden" });
+  await openDetails();
+  await month.nth(2).waitFor();
+  assert.equal(await month.nth(2).inputValue(), "2024-11");
+  assert.deepEqual(await writes(), beforeCollapse);
 
   await month.nth(1).fill("2026-12");
   await editor.locator(".date-field ha-button").first().click();
@@ -133,6 +198,7 @@ async function checkPartialMonths(page, card, editor, ru) {
     source: "reported",
   });
   assert.equal(update.facts.retail_storage.packaging, "air");
+  assert.deepEqual(update.facts.growing_origin, { place: "Yakima Valley", source: "reported" });
 
   await card
     .getByRole("button", { name: ru ? "Новый паспорт" : "New passport", exact: true })

@@ -291,7 +291,7 @@ async function checkActionDetails(page, card, lang, dark) {
 
   const raise = card.locator(".gravity-raise");
   await raise.getByRole("button", { name: await message("brew.gravity_raise.title") }).click();
-  const extract = raise.locator("input");
+  const extract = raise.locator("ha-input input");
   await extract.fill(ru ? "82,0" : "82");
   await raise.getByRole("button", { name: await message("brew.gravity_raise.calculate") }).click();
   const estimate = raise.getByRole("status");

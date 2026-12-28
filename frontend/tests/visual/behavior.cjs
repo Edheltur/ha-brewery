@@ -39,7 +39,7 @@ async function behavior(browser, { url, manifest }, inputs, names = []) {
       const scenario = require("./hop-passport.cjs");
       for (const width of [320, 360, 768]) {
         for (const [language, dark, fontSize] of [
-          ["en", false, 16],
+          ["en", false, 20],
           ["ru", true, 20],
         ]) {
           await withPage(
@@ -52,19 +52,32 @@ async function behavior(browser, { url, manifest }, inputs, names = []) {
       }
       continue;
     }
-    if (name === "hop-range") {
+    if (
+      [
+        "extract-planning",
+        "mead-planning",
+        "hop-range",
+        "cold-measurement-destination",
+        "gravity-portion-preview",
+        "stale-hop-start",
+      ].includes(name)
+    ) {
       for (const width of [320, 360, 768]) {
-        for (const language of ["en", "ru"]) {
+        for (const [language, dark] of [
+          ["en", false],
+          ["ru", true],
+        ]) {
           await withPage(
             { viewport: { width: width + 24, height: 900 } },
             async (page) => {
-              const state = await scenarios[name].open(page, url, language, language === "ru");
+              const state = await scenarios[name].open(page, url, language, dark);
               assert.equal(
                 await state.card.evaluate((node) => node.getBoundingClientRect().width),
                 width,
               );
-              await state.save();
-              console.log(name, width, language, "passed");
+              await state.check();
+              await state.save?.();
+              console.log(name, width, language, "20px passed");
             },
             language,
           );

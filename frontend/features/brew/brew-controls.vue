@@ -491,6 +491,8 @@ function openRow(row: (typeof commandRows.value)[number], target: EventTarget | 
     row,
     stageStartedAt: props.state.stage_started_at,
     inputs: row.actions.length > 1 ? new Map() : undefined,
+    // Keep an open destination picker mounted through late HA registration.
+    // Reopening uses HA radio controls once ready.
     useRadio: destinationControl.value === "ready",
   };
   void nextTick(() => draftHeading.value?.focus());

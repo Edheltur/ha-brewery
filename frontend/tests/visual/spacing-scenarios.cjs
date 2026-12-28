@@ -865,6 +865,277 @@ module.exports = {
     },
     peers: [["first", "second"]],
   },
+  "stale-hop-start": {
+    async open(page, url, language, dark) {
+      const card = await open(page, url, language, dark, {
+        batch: "planned",
+        staleHopStart: "",
+        nativeControlFont: "",
+      });
+      await card.locator(".batches ha-list-item-button").click();
+      const ru = language === "ru";
+      const label = ru ? "Начать варку" : "Start brew";
+      const openStart = () => card.getByRole("button", { name: label, exact: true }).click();
+      await openStart();
+      const checkbox = card.locator("ha-checkbox.use-recipe-hops");
+      const checkName = ru
+        ? "План охмеления устарел. Начать с внесениями хмеля по рецепту."
+        : "The hop plan is out of date. Start with the recipe hop additions.";
+      const control = checkbox.getByRole("checkbox", { name: checkName, exact: true });
+      const confirm = card.locator("form").getByRole("button", { name: label, exact: true });
+      const requests = () =>
+        page.evaluate(() => window.calls.filter(({ type }) => type === "brewery/batches/start"));
+      const checked = () => checkbox.evaluate((node) => node.checked);
+      const disabled = () => confirm.evaluate((node) => node.disabled);
+      assert.equal(await checked(), false);
+      assert.equal(await disabled(), true);
+      await control.press("Space");
+      assert.equal(await checked(), true);
+      assert.equal(await disabled(), false);
+      await control.press("Space");
+      assert.equal(await disabled(), true);
+      await control.press("Space");
+      await card
+        .locator("form")
+        .getByRole("button", { name: ru ? "Отмена" : "Cancel", exact: true })
+        .press("Enter");
+      await checkbox.waitFor({ state: "detached" });
+      await openStart();
+      assert.equal(await checked(), false);
+      assert.equal(await disabled(), true);
+      assert.deepEqual(await requests(), []);
+      await within(checkbox);
+      assert.ok(
+        await checkbox.evaluate((node) => parseFloat(getComputedStyle(node).fontSize) >= 20),
+      );
+      await control.press("Space");
+      await confirm.press("Enter");
+      await page.waitForFunction(() => Boolean(window.fixture.releaseHopStart));
+      assert.equal(await checkbox.evaluate((node) => node.disabled), true);
+      assert.equal(await disabled(), true);
+      await control.press("Space");
+      await confirm.press("Enter");
+      assert.equal(await checked(), true);
+      const command = {
+        type: "brewery/batches/start",
+        batch_id: "batch-1",
+        expected_revision: 5,
+        expected_recipe_revision: 1,
+        instruments: [],
+      };
+      assert.deepEqual(await requests(), [{ ...command, use_recipe_hops: true }]);
+      async function verifyStarted(screen, source, grams) {
+        await screen.locator(".brew-controls").waitFor();
+        const addition = screen
+          .locator(".brew-controls .additions .addition-name")
+          .filter({ hasText: /^1\. Magnum$/ });
+        await addition.waitFor();
+        const amount = new RegExp(
+          `\\b${String(grams).replace(".", "[.,]")}\\s*(?:g|г)(?:\\s|$)`,
+          "u",
+        );
+        assert.match(await screen.locator(".brew-controls .additions").innerText(), amount);
+        const { batch, state } = await screen.evaluate(async () => {
+          const batch_id = "batch-1";
+          const batch = await window.fixture.request({ type: "brewery/batches/get", batch_id });
+          const state = await window.fixture.request({ type: "brewery/brews/get", batch_id });
+          return { batch, state };
+        });
+        assert.deepEqual(
+          [batch.batch.id, batch.revision, batch.batch.hop_plan_at_start],
+          ["batch-1", 6, source],
+        );
+        assert.deepEqual(batch.batch.brew.recipe.beerjson.ingredients.hop_additions[0].amount, {
+          value: 24,
+          unit: "g",
+        });
+        assert.deepEqual(batch.batch.hop_plan.additions, [
+          { recipe_addition_index: 0, variety: "Magnum", grams: 31.5 },
+        ]);
+        assert.deepEqual([state.batch_id, state.revision], ["batch-1", 6]);
+        assert.deepEqual(
+          state.additions.map(({ kind, index, name, amount }) => ({ kind, index, name, amount })),
+          [{ kind: "hop", index: 0, name: "Magnum", amount: { value: grams, unit: "g" } }],
+        );
+      }
+      await page.evaluate(() => window.fixture.releaseHopStart());
+      await verifyStarted(card, "recipe", 24);
+      assert.deepEqual(await requests(), [{ ...command, use_recipe_hops: true }]);
+
+      const current = await page.context().browser().newPage({ viewport: page.viewportSize() });
+      try {
+        const currentCard = await open(current, url, language, dark, {
+          batch: "planned",
+          staleHopStart: "current",
+          nativeControlFont: "",
+        });
+        await currentCard.locator(".batches ha-list-item-button").click();
+        await currentCard.getByRole("button", { name: label, exact: true }).click();
+        const currentConfirm = currentCard
+          .locator("form")
+          .getByRole("button", { name: label, exact: true });
+        assert.equal(await currentCard.locator("ha-checkbox.use-recipe-hops").count(), 0);
+        await currentConfirm.press("Enter");
+        await current.waitForFunction(() => Boolean(window.fixture.releaseHopStart));
+        await current.evaluate(() => window.fixture.releaseHopStart());
+        await verifyStarted(currentCard, "plan", 31.5);
+        assert.deepEqual(
+          await current.evaluate(() =>
+            window.calls.filter(({ type }) => type === "brewery/batches/start"),
+          ),
+          [command],
+        );
+      } finally {
+        await current.close();
+      }
+      return { card, check: () => within(card) };
+    },
+  },
+  "gravity-portion-preview": {
+    async open(page, url, language, dark) {
+      const card = await openBrew(page, url, language, dark, {
+        gravityPortions: "",
+        nativeControlFont: "",
+      });
+      await page.evaluate(() => window.fixture.setActionDetails("boil", "belowTarget"));
+      const editor = card.locator(".gravity-raise");
+      const ru = language === "ru";
+      await editor
+        .getByRole("button", { name: ru ? "Повысить плотность" : "Raise gravity" })
+        .click();
+      const portion = (value) => editor.locator(`ha-radio-option[value="${value}"]`).click();
+      const extract = editor.locator("ha-input input");
+      const preview = editor.locator("form > ha-button");
+      await extract.waitFor();
+      assert.ok(
+        await extract.evaluate((node) => parseFloat(getComputedStyle(node).fontSize) >= 20),
+      );
+      await portion("c");
+      assert.equal(await extract.isDisabled(), true);
+      assert.equal(await preview.evaluate((button) => button.disabled), true);
+      await portion("a");
+      await extract.fill("0");
+      await preview.press("Enter");
+      const status = editor.locator("form [role=status]");
+      await status.locator("p").waitFor();
+      await extract.fill("");
+      assert.equal(await preview.evaluate((button) => button.disabled), true);
+      async function holdPreview() {
+        await portion("b");
+        await extract.fill(ru ? "82,5" : "82.5");
+        await preview.click();
+        await page.waitForFunction(() => Boolean(window.fixture.releaseGravity));
+        assert.equal(await preview.evaluate((button) => button.disabled), true);
+      }
+      async function releaseObsoletePreview() {
+        await page.evaluate(async () => {
+          window.fixture.releaseGravity();
+          await new Promise(requestAnimationFrame);
+        });
+        assert.equal(await extract.inputValue(), "");
+        assert.equal(await status.locator("p").count(), 0);
+      }
+
+      await holdPreview();
+      await portion("a");
+      await releaseObsoletePreview();
+
+      await holdPreview();
+      await page.evaluate(() => window.fixture.updateGravityReading());
+      await page.waitForFunction(() => {
+        const input = document
+          .querySelector("brewery-card")
+          .shadowRoot.querySelector(".gravity-raise ha-input");
+        return input?.value === "";
+      });
+      await releaseObsoletePreview();
+      await portion("a");
+      await extract.fill("75");
+      await preview.click();
+      await status.getByText(/1[\s,]?700/).waitFor();
+      const previews = await page.evaluate(() =>
+        window.calls.filter((call) => call.type === "brewery/brews/preview_gravity_raise"),
+      );
+      const request = (portion_id, expected_revision, extract_percent) => ({
+        type: "brewery/brews/preview_gravity_raise",
+        batch_id: "batch-1",
+        expected_revision,
+        portion_id,
+        extract_percent,
+      });
+      assert.deepEqual(previews, [
+        request("a", 6, 0),
+        request("b", 6, 82.5),
+        request("b", 6, 82.5),
+        request("a", 7, 75),
+      ]);
+      assert.equal(
+        await page.evaluate(() =>
+          window.calls.some(({ type }) => type === "brewery/brews/execute"),
+        ),
+        false,
+      );
+      return {
+        card,
+        check: async () => {
+          assert.ok(await editor.evaluate((node) => node.scrollWidth <= node.clientWidth + 1));
+        },
+      };
+    },
+  },
+  "cold-measurement-destination": {
+    async open(page, url, language, dark) {
+      // The fixture delays the real HA editor modules for this query.
+      const card = await openBrew(page, url, language, dark, {
+        coldDestination: "",
+        nativeControlFont: "",
+      });
+      await page.evaluate(() => window.fixture.setActionDetails("boil"));
+      assert.equal(await page.evaluate(() => Boolean(customElements.get("ha-radio-group"))), false);
+      const measure = card.getByRole("button", {
+        name: language === "ru" ? "Измерить сусло" : "Measure wort",
+        exact: true,
+      });
+      const calls = () => page.evaluate(() => window.calls.map(({ type }) => type));
+      const before = await calls();
+      await measure.click();
+      const native = card.locator("select.measurement-destination");
+      const alternative = await native.locator("option").nth(1).getAttribute("value");
+      assert.ok(alternative);
+      await native.selectOption(alternative);
+      await native.focus();
+      const picker = await native.elementHandle();
+      await page.evaluate(async () => {
+        window.registerMeasurementControls();
+        await Promise.all(
+          ["ha-radio-group", "ha-radio-option"].map((tag) => customElements.whenDefined(tag)),
+        );
+        await new Promise(requestAnimationFrame);
+      });
+      assert.deepEqual(
+        await picker.evaluate((node) => [
+          node.isConnected,
+          node.getRootNode().activeElement === node,
+          node.value,
+        ]),
+        [true, true, alternative],
+      );
+      await card
+        .locator("form")
+        .getByRole("button", {
+          name: language === "ru" ? "Отмена" : "Cancel",
+          exact: true,
+        })
+        .press("Enter");
+      await native.waitFor({ state: "detached" });
+      await measure.click();
+      const radio = card.locator("ha-radio-group.measurement-destination");
+      await radio.locator(`ha-radio-option[value="${alternative}"]`).click();
+      assert.equal(await radio.evaluate((node) => node.value), alternative);
+      assert.deepEqual(await calls(), before);
+      return { card, check: () => within(radio) };
+    },
+  },
   "spacing-measurement-form": {
     async open(page, url, language, dark) {
       const card = await openBrew(page, url, language, dark);

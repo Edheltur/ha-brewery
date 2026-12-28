@@ -1,8 +1,14 @@
 const assert = require("node:assert/strict");
 
 async function open(page, url, language, dark) {
-  const params = new URLSearchParams({ batch: "planned", hopRange: "", lang: language });
+  const params = new URLSearchParams({
+    batch: "planned",
+    hopRange: "",
+    nativeControlFont: "",
+    lang: language,
+  });
   if (dark) params.set("dark", "");
+  params.set("refreshHopBasis", "");
   const unknown = (await page.evaluate(() => innerWidth)) < 400;
   if (unknown) params.set("unknownRangeF", "");
   await page.goto(new URL("?" + params, url).href);
@@ -51,6 +57,18 @@ async function open(page, url, language, dark) {
   const fore = card.locator(".forecasts");
   assert.ok(await fore.evaluate((node) => node.scrollWidth <= node.clientWidth));
 
+  const basis = card.locator(".calculation ha-expansion-panel");
+  const heading = basis.locator("[part=summary]");
+  const requests = () => page.evaluate(() => window.calls.length);
+  const before = await requests();
+  await heading.and(card.locator('[aria-expanded="false"]')).waitFor();
+  await heading.press("Enter");
+  await heading.and(card.locator('[aria-expanded="true"]')).waitFor();
+  await heading.press("Enter");
+  await heading.and(card.locator('[aria-expanded="false"]')).waitFor();
+  assert.equal(await heading.evaluate((node) => node.getRootNode().activeElement === node), true);
+  assert.equal(await requests(), before);
+
   async function save() {
     await card.getByRole("button", { name: ru ? "Сохранить" : "Save", exact: true }).click();
     await edit.waitFor();
@@ -58,6 +76,41 @@ async function open(page, url, language, dark) {
     await card.locator("#batch-tab-overview").click();
     await result.waitFor();
     assert.match(await result.innerText(), ru ? /Неполный охват/ : /Partial coverage/);
+    assert.equal(await expandedCalls(), 1);
+
+    await card.locator("#batch-tab-technology").click();
+    await edit.click();
+    await heading.and(card.locator('[aria-expanded="false"]')).waitFor();
+    await heading.press("Enter");
+    await heading.and(card.locator('[aria-expanded="true"]')).waitFor();
+    await basis.getByText(/^smph-1/).waitFor();
+    const countPreviews = () =>
+      page.evaluate(
+        () =>
+          window.calls.filter(({ type }) => type === "brewery/batches/preview_hop_calculation")
+            .length,
+      );
+    const previews = await countPreviews();
+    await card.locator(".editor .dose ha-checkbox").getByRole("checkbox").press("Space");
+    await heading.focus();
+    await page.waitForFunction(() => Boolean(window.fixture.finishBasisPreview));
+    await basis.getByText(/^smph-1/).waitFor({ state: "detached" });
+    assert.equal(
+      await heading.evaluate(
+        (node) => node.isConnected && node.getRootNode().activeElement === node,
+      ),
+      true,
+    );
+    await page.evaluate(() => window.fixture.finishBasisPreview());
+    await basis.getByText(/^smph-refresh/).waitFor();
+    assert.equal(await heading.getAttribute("aria-expanded"), "true");
+    assert.equal(
+      await heading.evaluate(
+        (node) => node.isConnected && node.getRootNode().activeElement === node,
+      ),
+      true,
+    );
+    assert.equal(await countPreviews(), previews + 1);
     assert.equal(await expandedCalls(), 1);
   }
 

@@ -1519,7 +1519,9 @@ it("previews gravity raise without writing and clears input across portion and r
   await fixture.click("Raise gravity");
   const input = () => fixture.root.querySelector<HTMLInputElement>(".gravity-raise input")!;
   function select(id: string) {
-    const field = fixture.root.querySelector<HTMLSelectElement>(".gravity-raise select")!;
+    const field = fixture.root.querySelector<HTMLElementTagNameMap["ha-radio-group"]>(
+      ".gravity-raise ha-radio-group",
+    )!;
     field.value = id;
     field.dispatchEvent(new Event("change"));
   }

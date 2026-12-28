@@ -3,7 +3,11 @@ import "./card/brewery-card.js";
 const params = new URLSearchParams(location.search);
 const language = params.get("lang") || "en";
 document.documentElement.lang = language;
-document.documentElement.style.fontSize = params.has("large") ? "200%" : "";
+document.documentElement.style.fontSize = params.has("nativeControlFont")
+  ? "20px"
+  : params.has("large")
+    ? "200%"
+    : "";
 document.body.classList.toggle("dark", params.has("dark"));
 // The standalone fixture has no HA theme provider. Supply the missing theme
 // inputs for both builds, without styling the controls or their shadow roots.
@@ -57,6 +61,10 @@ const meadJuice = {
 };
 let extractProcess;
 let extractRevision = 5;
+let extractRecipeRevision = 1;
+let extractMainWater = 20;
+let authorExtractBoil;
+
 const primingVisual = params.has("primingVisual");
 if (primingVisual) {
   const cold = params.has("coldCarbonation");
@@ -217,6 +225,17 @@ const rangeDose = {
 };
 const rangeBounds = { lower_ibu: 21.3, upper_ibu: 22.8, coverage: "3/27" };
 const rangeBasis = { scale: 1, conditions: { chiller_type: "plate" } };
+const startHop = params.get("staleHopStart");
+const startHopPlan = {
+  additions: [{ recipe_addition_index: 0, variety: "Magnum", grams: 31.5 }],
+  packages: {},
+};
+let startedHopBatch;
+if (startHop !== null) {
+  recipe.beerjson.ingredients.hop_additions = [
+    { ...rangeHop, name: "Magnum", amount: { value: 24, unit: "g" } },
+  ];
+}
 let savedRangePlan;
 if (hopRange) recipe.beerjson.ingredients.hop_additions = [rangeHop];
 const notesMode = params.get("recipeNotes");
@@ -282,6 +301,7 @@ const kettleProjections = {
   atTarget: { density_sg: 1.05, volume_l: null },
   belowStep: { volume_l: 20, density_sg: 1.05012 },
   belowTarget: { density_sg: 1.045 },
+  newerGravity: { density_sg: 1.047 },
 };
 
 function snapshot(stage, finalPortion = false) {
@@ -348,6 +368,27 @@ function additionProjection(stage) {
   }
   switch (stage) {
     case "boil":
+      if (startedHopBatch) {
+        const batch = startedHopBatch.batch;
+        return batch.brew.recipe.beerjson.ingredients.hop_additions.map((hop, index) => {
+          const dose =
+            batch.hop_plan_at_start === "plan"
+              ? batch.hop_plan.additions.find(
+                  ({ recipe_addition_index }) => recipe_addition_index === index,
+                )
+              : undefined;
+          return row(
+            "hop",
+            index,
+            index + 1,
+            hop.name,
+            dose?.grams ?? hop.amount.value,
+            "g",
+            0,
+            3600,
+          );
+        });
+      }
       return [
         row("hop", 2, 1, "Northern Brewer · " + longIngredient, 22.5, "g", 900, 3600),
         row("hop", 0, 2, "Cascade", 15, "g", 2700, 1800),
@@ -761,7 +802,14 @@ window.fixture = {
               close_to_target: true,
               correction_final_volume_l: 20.048276390811,
             }),
-            ...(scenario === "belowTarget" && { can_raise_gravity: true }),
+            ...(["belowTarget", "newerGravity"].includes(scenario) && { can_raise_gravity: true }),
+            ...(params.has("gravityPortions") && {
+              portion_offers: {
+                a: { label: "A", can_raise_gravity: true },
+                b: { label: "B", can_raise_gravity: true },
+                c: { label: "C", can_raise_gravity: false },
+              },
+            }),
             ...(scenario === "invalidDensity" && {
               density_unavailable: "temperature_outside_correction",
             }),
@@ -980,6 +1028,9 @@ function waterBatch() {
   };
 }
 
+function readBrewState(batchId) {
+  return hopReport ? { ...state, batch_id: batchId } : state;
+}
 const calls = [];
 window.calls = calls;
 const connection = Object.assign(new EventTarget(), {
@@ -992,7 +1043,7 @@ const connection = Object.assign(new EventTarget(), {
         throw { code: "unauthorized" };
       }
       publish = cb;
-      cb(hopReport ? { ...state, batch_id: msg.batch_id } : state);
+      cb(readBrewState(msg.batch_id));
     }
     return async () => {};
   },
@@ -1085,8 +1136,8 @@ const callWS = async (msg) => {
               recipe_id: "stout",
               recipe_name: "Dry stout",
               planned_at: date,
-              status: batchStatus,
-              revision: 5,
+              status: startedHopBatch ? "active" : batchStatus,
+              revision: startedHopBatch ? 6 : 5,
             },
             ...(hopReport || carbonationActions
               ? [
@@ -1199,12 +1250,16 @@ const callWS = async (msg) => {
       if (expanded) {
         await new Promise((resolve) => (window.fixture.finishRange = resolve));
       }
+      const changedDose = msg.additions[0]?.in_correction_group === false;
+      if (params.has("refreshHopBasis") && changedDose && !expanded) {
+        await new Promise((resolve) => (window.fixture.finishBasisPreview = resolve));
+      }
       const result = { status: "available", ibu_42: 22.8 };
       return {
         batch_id: msg.batch_id,
-        batch_revision: 5,
+        batch_revision: savedRangePlan ? 6 : 5,
         recipe_revision: 1,
-        model: "smph-1",
+        model: changedDose ? "smph-refresh" : "smph-1",
         confirmation_id: expanded ? "expanded" : "basic",
         draft: { basis: rangeBasis, additions: msg.additions, packages: {} },
         target: result,
@@ -1305,7 +1360,9 @@ const callWS = async (msg) => {
         };
         return { batch: { id: msg.batch_id }, revision: ++extractRevision };
       }
-      if (!extractPlanning || msg.expected_recipe_revision !== 1) throw Error(msg.type);
+      if (!extractPlanning) throw Error(msg.type);
+      if (msg.expected_recipe_revision !== extractRecipeRevision)
+        throw { code: "planning_conflict" };
       if (extractRevision === 6) extractRevision++;
       if (msg.expected_revision !== extractRevision) throw { code: "planning_conflict" };
       if (extractRevision === 9) {
@@ -1334,12 +1391,13 @@ const callWS = async (msg) => {
       extractProcess = {
         mode: msg.mode,
         recipe_id: recipe.id,
-        recipe_revision: 1,
+        recipe_revision: extractRecipeRevision,
         duration_seconds: msg.duration_seconds,
         temperature_c: msg.temperature_c,
       };
       return { batch: { id: msg.batch_id }, revision: ++extractRevision };
     case "brewery/batches/get":
+      if (startedHopBatch) return structuredClone(startedHopBatch);
       if (waterPlanning) return waterBatch();
       if (failBatchRead) {
         failBatchRead = false;
@@ -1363,6 +1421,7 @@ const callWS = async (msg) => {
             ),
           }),
           ...(savedRangePlan && { hop_plan: savedRangePlan }),
+          ...(startHop !== null && { hop_plan: startHopPlan }),
           ...(notesMode && params.has("scale") && { recipe_scale: Number(params.get("scale")) }),
           ...(hopRefinementReport && {
             hop_plan_at_start: "plan",
@@ -1404,19 +1463,24 @@ const callWS = async (msg) => {
               ...(meadPlanning && {
                 ingredients: { ...recipe.beerjson.ingredients, fermentable_additions: [meadJuice] },
               }),
-              boil: undefined,
+              boil: authorExtractBoil,
             },
           },
-          recipe_revision: 1,
+          recipe_revision: extractRecipeRevision,
+          ...(extractPlanning && { extract_main_water_required: extractMainWater <= 0 }),
           water_scaling_mode: "total",
           water_plan_status: "manual",
           ...(meadPlanning &&
             !extractProcess?.liquid_base_confirmed && {
               juice_base_status: missingJuice ? "missing" : "confirmation_required",
             }),
-          process_selection: extractProcess
-            ? { mode: extractProcess.mode, status: "ready" }
-            : { mode: "mix", status: meadPlanning ? "ready" : "confirmation_required" },
+          process_selection:
+            extractProcess?.recipe_revision === extractRecipeRevision
+              ? { mode: extractProcess.mode, status: "ready" }
+              : {
+                  mode: authorExtractBoil ? "boil" : "mix",
+                  status: meadPlanning ? "ready" : "confirmation_required",
+                },
         }),
         ...(hopRange && {
           effective_recipe: recipe,
@@ -1473,6 +1537,11 @@ const callWS = async (msg) => {
               : [],
             data: {},
           },
+          ...(params.has("staleHopStart") && {
+            recipe_revision: 1,
+            water_plan_status: "manual",
+            hop_plan_outdated: startHop !== "current",
+          }),
           ...(blockerScenario && {
             recipe_revision: 1,
             water_plan_status: "manual",
@@ -1481,8 +1550,33 @@ const callWS = async (msg) => {
         }),
       };
     case "brewery/brews/get":
-      return hopReport ? { ...state, batch_id: msg.batch_id } : state;
+      return readBrewState(msg.batch_id);
     case "brewery/brews/preview_gravity_raise":
+      if (params.has("gravityPortions")) {
+        if (msg.expected_revision !== state.revision) throw Error(msg.type);
+        if (msg.portion_id === "a" && msg.extract_percent === 0) return { outcome: "unreachable" };
+        if (msg.portion_id === "a" && msg.extract_percent === 75)
+          return {
+            outcome: "calculated",
+            dose_g: 1700,
+            final_volume_l: 21,
+            close_to_target: false,
+          };
+        if (msg.portion_id !== "b" || msg.extract_percent !== 82.5) throw Error(msg.type);
+        window.fixture.updateGravityReading = () =>
+          window.fixture.setActionDetails("boil", "newerGravity");
+        return new Promise((resolve) => {
+          window.fixture.releaseGravity = () => {
+            delete window.fixture.releaseGravity;
+            resolve({
+              outcome: "calculated",
+              dose_g: 2619.637274241,
+              final_volume_l: 21.807394869491,
+              close_to_target: false,
+            });
+          };
+        });
+      }
       if (msg.expected_revision !== state.revision || msg.extract_percent !== 82)
         throw Error(msg.type);
       return {
@@ -1727,7 +1821,32 @@ const callWS = async (msg) => {
           });
       });
     case "brewery/batches/start":
-      throw { code: "unauthorized" };
+      if (startHop === null) throw { code: "unauthorized" };
+      if (startedHopBatch || msg.expected_revision !== 5 || msg.expected_recipe_revision !== 1)
+        throw { code: "planning_conflict" };
+      if ((msg.use_recipe_hops === true) !== (startHop !== "current"))
+        throw { code: "invalid_format" };
+      return new Promise((resolve) => {
+        window.fixture.releaseHopStart = () => {
+          startedHopBatch = {
+            batch: {
+              id: msg.batch_id,
+              brew: { recipe, planned_at: date, started_at: date, journal: [] },
+              hop_plan: structuredClone(startHopPlan),
+              hop_plan_at_start: msg.use_recipe_hops === true ? "recipe" : "plan",
+            },
+            revision: 6,
+            recipe_revision: 1,
+          };
+          state = {
+            ...snapshot("boil"),
+            batch_id: msg.batch_id,
+            revision: 6,
+            additions: additionProjection("boil"),
+          };
+          resolve(structuredClone(startedHopBatch));
+        };
+      });
     case "brewery/brews/execute":
       if (measurementStates) {
         if (state === measurementStates.boil && msg.action === "measure_end_sample") {
@@ -1812,6 +1931,19 @@ const callWS = async (msg) => {
           resolve({ outcome: "applied", state: accepted });
         };
       });
+    case "brewery/recipes/reimport": {
+      if (!extractPlanning || msg.expected_revision !== extractRecipeRevision)
+        throw { code: "planning_conflict" };
+      const document = JSON.parse(msg.document);
+      authorExtractBoil = structuredClone(document.beerjson.recipes[msg.position].boil);
+      extractRecipeRevision++;
+      extractRevision++;
+      extractMainWater = 0;
+      return {
+        recipe: { ...recipe, beerjson: document.beerjson.recipes[msg.position] },
+        revision: extractRecipeRevision,
+      };
+    }
     case "brewery/recipes/get":
       if (failRecipeRead) throw { code: "unauthorized" };
       return {
@@ -1915,6 +2047,7 @@ const callWS = async (msg) => {
       throw Error(msg.type);
   }
 };
+if (startHop !== null) window.fixture.request = callWS;
 const el = document.createElement("brewery-card");
 el.setConfig({});
 if (!params.has("ordinaryCard")) el.layout = "panel";
@@ -1947,6 +2080,31 @@ const client = {
   themes: { darkMode: params.has("dark") },
 };
 el.hass = client;
+if (extractPlanning)
+  window.fixture.planExtractWater = () => {
+    extractMainWater = 20;
+    extractRevision++;
+    connection.dispatchEvent(new Event("ready"));
+  };
+if (extractPlanning)
+  window.fixture.reimportExtract = () =>
+    client.callWS({
+      type: "brewery/recipes/reimport",
+      recipe_id: recipe.id,
+      expected_revision: extractRecipeRevision,
+      position: 0,
+      document: JSON.stringify({
+        beerjson: {
+          recipes: [
+            {
+              ...recipe.beerjson,
+              type: "extract",
+              boil: { boil_time: { value: 57, unit: "min" } },
+            },
+          ],
+        },
+      }),
+    });
 window.fixture.environment = () => ({
   language: client.language,
   dark: client.themes.darkMode,

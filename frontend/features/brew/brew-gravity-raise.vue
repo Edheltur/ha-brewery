@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, onScopeDispose, shallowRef, watch } from "vue";
+import { computed, onScopeDispose, shallowRef, useTemplateRef, watch } from "vue";
+import DecimalInput from "../../shared/forms/decimal-input.vue";
+import { useHaComponents } from "../../shared/ha/ha-components";
 import { parseDecimal } from "../../shared/forms/form-values";
 import { useRecipeScreenUi } from "../../shared/components/recipe-screen-ui";
 import { callBreweryWS } from "../../websocket/home-assistant";
@@ -33,6 +35,12 @@ const offered = computed(
 type Result = Commands["brewery/brews/preview_gravity_raise"]["result"];
 const open = shallowRef(false);
 const portion = shallowRef("");
+const surface = useTemplateRef<HTMLElement>("surface");
+const { state: portionControl } = useHaComponents(
+  () => (offers.value.length ? ["radios"] : []),
+  () => hass.value,
+  () => surface.value,
+);
 const extract = shallowRef("");
 const result = shallowRef<Result>();
 const pending = shallowRef(false);
@@ -123,7 +131,7 @@ async function calculate() {
 </script>
 
 <template>
-  <div v-if="offered" class="gravity-raise">
+  <div v-if="offered" ref="surface" class="gravity-raise">
     <ha-button
       type="button"
       appearance="plain"
@@ -134,24 +142,32 @@ async function calculate() {
       {{ i18n.t("brew.gravity_raise.title") }}
     </ha-button>
     <form v-if="open" @submit.prevent="calculate">
-      <label v-if="offers.length">
-        {{ i18n.t("brew.journal.fields.portion") }}
-        <select v-model="portion" :disabled="!enabled">
-          <option value="" disabled>{{ i18n.t("brew.gravity_raise.choose_portion") }}</option>
-          <option v-for="offer in offers" :key="offer.id" :value="offer.id">
+      <template v-if="offers.length">
+        <ha-radio-group
+          v-if="portionControl === 'ready'"
+          :label="i18n.t('brew.journal.fields.portion')"
+          :value.prop="portion"
+          :disabled.prop="!enabled"
+          orientation="vertical"
+          @change="portion = $event.currentTarget.value"
+        >
+          <ha-radio-option v-for="offer in offers" :key="offer.id" :value="offer.id">
             {{ offer.label }}
-          </option>
-        </select>
-      </label>
-      <label>
-        {{ i18n.t("brew.gravity_raise.extract_percent") }}
-        <input
-          v-model="extract"
-          type="text"
-          inputmode="decimal"
-          :disabled="!enabled || !eligible"
-        />
-      </label>
+          </ha-radio-option>
+        </ha-radio-group>
+        <p v-else-if="portionControl === 'error'" role="status">
+          {{ i18n.t("ui.states.component_unavailable") }}
+        </p>
+      </template>
+      <DecimalInput
+        :value="extract"
+        :label="i18n.t('brew.gravity_raise.extract_percent')"
+        unit="%"
+        :disabled="!enabled || !eligible"
+        stack-label
+        upgrade-ha-input
+        @input="extract = $event"
+      />
       <ha-button
         type="button"
         appearance="outlined"
@@ -199,26 +215,10 @@ async function calculate() {
 </template>
 
 <style scoped>
-form,
-label {
+form {
   display: grid;
   gap: var(--ha-space-2);
-}
-form {
   margin-block: var(--ha-space-2);
-}
-input,
-select {
-  box-sizing: border-box;
-  width: 100%;
-  min-width: 0;
-  min-height: 44px;
-  padding-inline: var(--ha-space-2);
-  font: inherit;
-  color: var(--primary-text-color);
-  background: var(--card-background-color);
-  border: 1px solid var(--divider-color);
-  border-radius: var(--ha-border-radius-sm);
 }
 p {
   margin-block: var(--ha-space-2);
