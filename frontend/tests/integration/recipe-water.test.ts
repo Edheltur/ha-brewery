@@ -9,6 +9,13 @@ import { mountCatalog, recipeEntry, stout } from "../fixtures/brewery-card-helpe
 
 installBreweryCardFixture();
 
+function waterConnection(connected = true) {
+  return Object.assign(new EventTarget(), {
+    connected,
+    subscribeMessage: vi.fn(async () => async () => {}),
+  });
+}
+
 async function mountWaterProfileEditor(
   write?: (message: unknown, commit: () => void) => Promise<unknown>,
   options: {
@@ -19,6 +26,8 @@ async function mountWaterProfileEditor(
     nonAdmin?: boolean;
     custom?: boolean;
     qaProfile?: boolean;
+    userId?: string;
+    diagnose?: (request: number) => Record<string, number> | Promise<Record<string, number>>;
     readBack?: () => Promise<void>;
     connection?: HomeAssistant["connection"];
   } = {},
@@ -146,7 +155,12 @@ async function mountWaterProfileEditor(
         if (saved !== recipe) await options.readBack?.();
         return saved;
       case "brewery/recipes/diagnose_water_targets":
-        return ++diagnosisCount === 1 ? firstDiagnosis.promise : { sulfate: 30 };
+        diagnosisCount++;
+        return options.diagnose
+          ? options.diagnose(diagnosisCount)
+          : diagnosisCount === 1
+            ? firstDiagnosis.promise
+            : { sulfate: 30 };
       case "brewery/recipes/set_water_targets": {
         const commit = () => {
           saved = {
@@ -170,6 +184,15 @@ async function mountWaterProfileEditor(
     undefined,
     options.connection,
   );
+  if (options.userId) {
+    card.setConfig({ navigation_history: false });
+    card.hass = {
+      language: "en",
+      callWS: callWS as HomeAssistant["callWS"],
+      user: { id: options.userId, is_admin: !options.nonAdmin },
+      connection: options.connection,
+    };
+  }
   const root = card.shadowRoot!;
   await waitForUi(() => root.querySelector<HTMLElement>(".recipes ha-list-item-button")!.click());
   const editor = await waitForUi(() => {
@@ -824,11 +847,11 @@ it("keeps the water draft and its revision on a conflict, through loss of admin 
 it("keeps a pending and expanded water diagnosis across CardRuntime hass updates", async ({
   onTestFinished,
 }) => {
+  const connection = waterConnection();
+  const user = { id: "brewer-a", is_admin: true };
   const { card, callWS, editor, expand, input, requests, firstDiagnosis } =
-    await mountWaterProfileEditor(undefined, { qaProfile: true });
-  const session = { callWS, language: "en", user: { is_admin: true } };
-  card.hass = session;
-  await nextTick();
+    await mountWaterProfileEditor(undefined, { qaProfile: true, connection, userId: user.id });
+  const session = { callWS, language: "en", user, connection };
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   onTestFinished(() => {
     vi.useRealTimers();
@@ -837,66 +860,93 @@ it("keeps a pending and expanded water diagnosis across CardRuntime hass updates
     await nextTick();
     await vi.advanceTimersByTimeAsync(251);
   };
+  const commands = () => requests("/diagnose_water_targets").map(([command]) => command);
+  const expected = [qaDiagnosis(45)];
   const churn = (index: number) => {
     card.hass = { ...session, states: { "sensor.unrelated": { state: String(index) } } };
   };
-  const status = () => editor.querySelector('.diagnosis [role="status"]')?.textContent;
+  const status = () => editor.querySelector('.diagnosis [role="status"]')?.textContent?.trim();
+  const panel = () => editor.querySelector<ExpansionPanel>(".diagnosis ha-expansion-panel");
   await expand(true);
   await settleDebounce();
-  expect(requests("/diagnose_water_targets").map(([command]) => command)).toEqual([
-    {
-      type: "brewery/recipes/diagnose_water_targets",
-      values: { calcium: 60, magnesium: 5, sodium: 10, chloride: 75, sulfate: 45, bicarbonate: 20 },
-    },
-  ]);
+  expect(commands()).toEqual(expected);
 
   churn(0);
-  await nextTick();
-  firstDiagnosis.resolve({ sulfate: 30 });
   await settleDebounce();
-  expect(requests("/diagnose_water_targets")).toHaveLength(1);
-  expect(status()).toContain("Outside tolerance");
-  const details = editor.querySelector<ExpansionPanel>(".diagnosis ha-expansion-panel")!;
+  expect(commands()).toEqual(expected);
+  firstDiagnosis.resolve({ sulfate: 30 });
+  await nextTick();
+  await waitForUi(() => expect(status()).toBe("Outside tolerance"));
+  const details = panel()!;
   details.expanded = true;
   const deviations = details.querySelector("ul")?.textContent;
   expect(deviations).toContain("30 mg/l");
   const field = input(0);
   field.focus();
+  const expectStable = (label: string, value: string) => {
+    expect(commands()).toEqual(expected);
+    expect(status()).toBe(label);
+    expect(panel()).toBe(details);
+    expect(details.expanded).toBe(true);
+    expect(input(0)).toBe(field);
+    expect(field.value).toBe(value);
+    expect(card.shadowRoot?.activeElement).toBe(field);
+  };
   for (let index = 1; index <= 100; index++) {
     churn(index);
     await nextTick();
-    expect(status()).toContain("Outside tolerance");
+    expect(status()).toBe("Outside tolerance");
+    if (index % 10 === 0) {
+      await settleDebounce();
+      expectStable("Outside tolerance", "60");
+      expect(details.querySelector("ul")?.textContent).toBe(deviations);
+    }
   }
+
+  card.hass = { ...session, language: "ru", locale: { number_format: "decimal_comma" } };
   await settleDebounce();
-  expect(requests("/diagnose_water_targets")).toHaveLength(1);
-  expect(editor.querySelector(".diagnosis ha-expansion-panel")).toBe(details);
-  expect(details.expanded).toBe(true);
-  expect(card.shadowRoot?.activeElement).toBe(field);
+  await waitForUi(() => expect(status()).toBe("Вне допусков"));
+  expectStable("Вне допусков", "60");
 
   field.value = "60,0";
   field.dispatchEvent(new Event("input"));
-  card.hass = { ...session, language: "ru", locale: { number_format: "decimal_comma" } };
   await settleDebounce();
-  await waitForUi(() => expect(status()).toContain("Вне допусков"));
-  expect(details.expanded).toBe(true);
-  expect(field.value).toBe("60,0");
-  expect(card.shadowRoot?.activeElement).toBe(field);
-  expect(requests("/diagnose_water_targets")).toHaveLength(1);
+  expectStable("Вне допусков", "60,0");
   expect(requests("/set_water_targets")).toHaveLength(0);
 });
+
+function qaDiagnosis(sulfate: number) {
+  return {
+    type: "brewery/recipes/diagnose_water_targets",
+    values: { calcium: 60, magnesium: 5, sodium: 10, chloride: 75, sulfate, bicarbonate: 20 },
+  };
+}
 
 it("diagnoses current targets once per eligible connection and permissions context", async ({
   onTestFinished,
 }) => {
-  const makeConnection = (connected: boolean) =>
-    Object.assign(new EventTarget(), {
-      connected,
-      subscribeMessage: vi.fn(async () => async () => {}),
-    });
-  const connection = makeConnection(true);
-  const { card, callWS, editor, expand, input, requests, firstDiagnosis } =
-    await mountWaterProfileEditor(undefined, { qaProfile: true, connection });
-  const session = { callWS, language: "en", user: { is_admin: true }, connection };
+  const connection = waterConnection();
+  const user = { id: "brewer-a", is_admin: true };
+  const reconnect = Promise.withResolvers<Record<string, number>>();
+  const replaced = Promise.withResolvers<Record<string, number>>();
+  const oldRights = Promise.withResolvers<Record<string, number>>();
+  const oldUser = Promise.withResolvers<Record<string, number>>();
+  const answers = [
+    reconnect.promise,
+    { sulfate: 30 },
+    replaced.promise,
+    { sulfate: 31 },
+    oldRights.promise,
+    { sulfate: 32 },
+    oldUser.promise,
+    { sulfate: 33 },
+    { sulfate: 34 },
+  ];
+  const { card, callWS, editor, expand, input, requests } = await mountWaterProfileEditor(
+    undefined,
+    { qaProfile: true, connection, userId: user.id, diagnose: (request) => answers[request - 1] },
+  );
+  const session = { callWS, language: "en", user, connection };
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   onTestFinished(() => {
     vi.useRealTimers();
@@ -905,56 +955,125 @@ it("diagnoses current targets once per eligible connection and permissions conte
     await nextTick();
     await vi.advanceTimersByTimeAsync(251);
   };
-  const expected = (sulfate: number) => ({
-    type: "brewery/recipes/diagnose_water_targets",
-    values: { calcium: 60, magnesium: 5, sodium: 10, chloride: 75, sulfate, bicarbonate: 20 },
-  });
-  const commands = () => requests("/diagnose_water_targets").map(([command]) => command);
+  const expectCommands = (...sulfates: number[]) =>
+    expect(requests("/diagnose_water_targets").map(([command]) => command)).toEqual(
+      sulfates.map(qaDiagnosis),
+    );
+  const editSulfate = (value: string) => {
+    input(4).value = value;
+    input(4).dispatchEvent(new Event("input"));
+  };
+  const expectResult = (section: HTMLElement, target: number, actual: number) => {
+    expect(section.querySelector('.diagnosis [role="status"]')?.textContent?.trim()).toBe(
+      "Outside tolerance",
+    );
+    const deviations = section.querySelector(".diagnosis ha-expansion-panel ul")?.textContent;
+    expect(deviations).toContain(`${target} mg/l`);
+    expect(deviations).toContain(`${actual} mg/l`);
+    expect(deviations).not.toContain("99 mg/l");
+  };
   await expand(true);
   await settleDebounce();
-  expect(commands()).toEqual([expected(45)]);
+  expectCommands(45);
 
   connection.connected = false;
   connection.dispatchEvent(new Event("disconnected"));
-  input(4).value = "120,5";
-  input(4).dispatchEvent(new Event("input"));
+  editSulfate("120,5");
   await settleDebounce();
-  expect(commands()).toEqual([expected(45)]);
-
+  expectCommands(45);
   connection.connected = true;
   connection.dispatchEvent(new Event("ready"));
   await settleDebounce();
-  expect(commands()).toEqual([expected(45), expected(120.5)]);
-  const deviations = () => editor.querySelector(".diagnosis ha-expansion-panel ul")?.textContent;
-  expect(deviations()).toContain("120.5 mg/l");
-  expect(deviations()).toContain("30 mg/l");
-  firstDiagnosis.resolve({ sulfate: 99 });
-  await nextTick();
+  expectCommands(45, 120.5);
+  reconnect.resolve({ sulfate: 99 });
   await settleDebounce();
-  expect(deviations()).toContain("30 mg/l");
-  expect(deviations()).not.toContain("99 mg/l");
+  expectResult(editor, 120.5, 30);
 
-  const replacement = makeConnection(false);
-  card.hass = { ...session, connection: replacement };
+  editSulfate("121");
+  await settleDebounce();
+  expectCommands(45, 120.5, 121);
+  const replacement = waterConnection(false);
+  const replacementSession = { ...session, connection: replacement };
+  card.hass = replacementSession;
   connection.dispatchEvent(new Event("ready"));
   await settleDebounce();
-  expect(commands()).toEqual([expected(45), expected(120.5)]);
+  expectCommands(45, 120.5, 121);
+  expect(editor.querySelector("form")).toBeTruthy();
+  expect(editor.querySelector(".diagnosis ha-expansion-panel")).toBeNull();
   replacement.connected = true;
   replacement.dispatchEvent(new Event("ready"));
   await settleDebounce();
-  expect(commands()).toEqual([expected(45), expected(120.5), expected(120.5)]);
-
-  card.hass = { ...session, connection: replacement, user: { is_admin: false } };
+  expectResult(editor, 121, 31);
+  replaced.resolve({ sulfate: 99 });
   await settleDebounce();
-  expect(commands()).toEqual([expected(45), expected(120.5), expected(120.5), expected(120.5)]);
-  await expand(false);
+  expectResult(editor, 121, 31);
+  expectCommands(45, 120.5, 121, 121);
+
+  editSulfate("122");
+  await settleDebounce();
+  expectCommands(45, 120.5, 121, 121, 122);
+  const ordinarySession = { ...replacementSession, user: { ...user, is_admin: false } };
+  card.hass = ordinarySession;
+  await settleDebounce();
+  expectResult(editor, 122, 32);
+  oldRights.resolve({ sulfate: 99 });
+  await settleDebounce();
+  expectResult(editor, 122, 32);
+  expectCommands(45, 120.5, 121, 121, 122, 122);
+
+  editSulfate("123");
+  await settleDebounce();
+  expectCommands(45, 120.5, 121, 121, 122, 122, 123);
+  const nextSession = { ...ordinarySession, user: { id: "brewer-b", is_admin: false } };
+  const root = card.shadowRoot!;
+  const oldMount = root.firstElementChild;
+  card.hass = nextSession;
+  const openRecipe = async () => {
+    await waitForUi(() => root.querySelector<HTMLElement>(".recipes ha-list-item-button")!.click());
+    return waitForUi(() => {
+      const section = root.querySelector<HTMLElement>(".recipe-water");
+      expect(section).toBeTruthy();
+      return section!;
+    });
+  };
+  const openEditor = async (section: HTMLElement) => {
+    expect(section.querySelector("form")).toBeNull();
+    section
+      .querySelector<HTMLElement>(".profile-heading > :is(ha-button, ha-icon-button)")!
+      .click();
+    await settleDebounce();
+    expect(section.querySelectorAll<HTMLInputElement>('input[type="text"]')[4].value).toBe("45");
+  };
+  await waitForUi(() => expect(root.firstElementChild).not.toBe(oldMount));
+  const current = await openRecipe();
+  expect(current).not.toBe(editor);
+  expect(editor.isConnected).toBe(false);
+  await settleDebounce();
+  expectCommands(45, 120.5, 121, 121, 122, 122, 123);
+  await openEditor(current);
+  expectResult(current, 45, 33);
+  oldUser.resolve({ sulfate: 99 });
+  await settleDebounce();
+  expectResult(current, 45, 33);
+  expectCommands(45, 120.5, 121, 121, 122, 122, 123, 45);
+
+  expect(current.querySelector("form")).toBeTruthy();
+  card.hass = { ...nextSession, user: undefined };
+  await nextTick();
   replacement.dispatchEvent(new Event("ready"));
   await settleDebounce();
-  expect(commands()).toHaveLength(4);
+  expect(root.querySelector(".recipe-water form")).toBeNull();
+  expectCommands(45, 120.5, 121, 121, 122, 122, 123, 45);
 
-  card.hass = { ...session, connection: replacement, user: undefined };
+  const anonymousMount = root.firstElementChild;
+  card.hass = nextSession;
+  await waitForUi(() => expect(root.firstElementChild).not.toBe(anonymousMount));
+  const restored = await openRecipe();
   await settleDebounce();
-  expect(commands()).toHaveLength(4);
+  expectCommands(45, 120.5, 121, 121, 122, 122, 123, 45);
+  await openEditor(restored);
+  expectResult(restored, 45, 34);
+  expectCommands(45, 120.5, 121, 121, 122, 122, 123, 45, 45);
   expect(requests("/set_water_targets")).toHaveLength(0);
 });
 
