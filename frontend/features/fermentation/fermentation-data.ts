@@ -1,4 +1,5 @@
 import { computed, shallowRef, watch } from "vue";
+import type { HomeAssistant } from "../../websocket/home-assistant";
 import { useRecipeScreenUi } from "../../shared/components/recipe-screen-ui";
 
 export interface TransferLink {
@@ -23,7 +24,31 @@ interface FermentationBatch {
   roles: Record<string, string>;
 }
 
-export function useFermentations(links: () => readonly TransferLink[]) {
+export async function readFermentations(client: HomeAssistant) {
+  return client.callWS<{ batches: FermentationBatch[]; recorder?: boolean }>({
+    type: "fermentation/batches",
+  });
+}
+
+export function exactFermentation(
+  batches: FermentationBatch[],
+  id: string | undefined,
+  role: "sg" | "temperature",
+) {
+  if (!id) return;
+  const matches = batches.filter((batch) => batch.id === id);
+  const batch = matches[0];
+  const entity = batch?.roles[role];
+  if (matches.length !== 1 || !batch?.device || !entity) return;
+  if (batches.some((other) => other !== batch && Object.values(other.roles).includes(entity)))
+    return;
+  return { batch, entity };
+}
+
+export function useFermentations(
+  links: () => readonly TransferLink[],
+  invalidateOnRegistryChange = false,
+) {
   const { hass, onlineContext } = useRecipeScreenUi();
   const batches = shallowRef<FermentationBatch[]>([]);
   const linked = computed(() =>
@@ -34,8 +59,14 @@ export function useFermentations(links: () => readonly TransferLink[]) {
   );
 
   watch(
-    [() => hass.value?.connection, () => hass.value?.user?.id, linked, onlineContext],
-    ([connection, , enabled, attached], _, onCleanup) => {
+    [
+      () => hass.value?.connection,
+      () => hass.value?.user?.id,
+      () => hass.value?.user?.is_admin,
+      linked,
+      onlineContext,
+    ],
+    ([connection, , , enabled, attached], _, onCleanup) => {
       batches.value = [];
       const client = hass.value;
       if (!attached || !client || !enabled) return;
@@ -47,9 +78,7 @@ export function useFermentations(links: () => readonly TransferLink[]) {
       const refresh = async () => {
         const requested = ++generation;
         try {
-          const result = await client.callWS<{ batches: FermentationBatch[] }>({
-            type: "fermentation/batches",
-          });
+          const result = await readFermentations(client);
           if (requested === generation) batches.value = result.batches;
         } catch {
           if (requested === generation) batches.value = [];
@@ -57,7 +86,14 @@ export function useFermentations(links: () => readonly TransferLink[]) {
       };
       connection?.addEventListener("ready", refresh);
       connection?.addEventListener("disconnected", reset);
-      const stop = watch([() => hass.value?.entities, () => hass.value?.devices], refresh);
+      const stop = watch(
+        [() => hass.value?.entities, () => hass.value?.devices],
+        () => {
+          if (invalidateOnRegistryChange) reset();
+          if (connection?.connected !== false) void refresh();
+        },
+        { flush: invalidateOnRegistryChange ? "sync" : "pre" },
+      );
       onCleanup(() => {
         stop();
         reset();

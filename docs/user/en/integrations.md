@@ -70,6 +70,10 @@ For gravity context, select the linked fermentation of this portion explicitly. 
 
 Keep the same session through cooling and record beer temperature, measured pressure and valve setting as separate facts. Finish the session manually with optional final measurements and a note. If you then top up with bottled CO₂, start a separate **Forced carbonation** session.
 
+When starting a new session, select the active fermentation for that portion to suggest its beer temperature sensor. You can choose a different sensor or clear the selection. Home Assistant timestamps for cached readings do not establish when the physical sample was taken.
+
+Open a current or closed spunding session to see SG points within the matching fermentation interval. The chart shows available Home Assistant history, complete hourly averages from before the detailed history, and separate manual SG 20/20 readings from the session. If the link, read permission, or Recorder history is unavailable, manual readings are still visible. Recorder retention limits the available history.
+
 <a name="priming"></a>
 
 ## Record carbonation with priming sugar
