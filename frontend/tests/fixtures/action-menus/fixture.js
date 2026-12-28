@@ -1061,6 +1061,11 @@ const callWS = async (msg) => {
         transferred_volume_l: 30,
         batch: { id: msg.batch_id, brew: { recipe }, carbonations: [] },
       };
+    case "brewery/carbonation/calculate":
+      if (!primingVisual) throw Error(msg.type);
+      return msg.temperature_c === 20 && msg.target_vols === 2.4
+        ? { recommended_pressure_bar: 1.8741494354769326 }
+        : {};
     case "brewery/carbonation/priming_preview":
       if (!primingVisual) throw Error(msg.type);
       return msg.priming.source === "atmospheric" &&

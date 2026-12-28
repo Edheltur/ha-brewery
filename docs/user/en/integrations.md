@@ -60,6 +60,16 @@ You can change the valve or beer-temperature sensor during the session. The temp
 
 For a current reading, the form shows the assigned sensor’s latest available temperature and reading time. You can enter the temperature manually. For a historical reading, enter the time in HA’s time zone and add the temperature if known. When editing an interval, enter an unambiguous date and time in the HA time zone. A blank, nonexistent, or ambiguous new time blocks saving. After a revision conflict, read the saved session and reopen the form before making changes again. Older sessions without a start time are available to view and explicitly delete.
 
+<a name="spunding-sessions"></a>
+
+## Record spunding
+
+In the completed batch overview, open **Carbonation** and start a **Spunding** session. Enter the carbonation target and beer temperature or explicitly select its sensor. The equilibrium gauge pressure is available without a valve or fermentation integration. It is a model estimate for the stated temperature. Observe the vessel's working pressure and use independent overpressure protection.
+
+For gravity context, select the linked fermentation of this portion explicitly. The current ha-fermentation SG feed cannot establish when the Pill physically took a sample, even if HA has reported a fresh timestamp. Record a manual SG 20/20 and its measurement time when a suitable reading is unavailable. Use an already normalized value. The editor performs no optical correction and gives no SG or FG threshold for closing the valve.
+
+Keep the same session through cooling and record beer temperature, measured pressure and valve setting as separate facts. Finish the session manually with optional final measurements and a note. If you then top up with bottled CO₂, start a separate **Forced carbonation** session.
+
 <a name="priming"></a>
 
 ## Record carbonation with priming sugar

@@ -33,7 +33,19 @@ type Request = {
   priming?: Row["priming"];
   volume_l?: number;
 };
-function mount(records: Row[] = [row]) {
+function mount(records: Row[] = [row], journal: object[] = []) {
+  const fermentation = {
+    batches: [
+      { id: "batch-a", device: "a", start: 1, end: null, roles: { sg: "sensor.a_sg" } },
+      {
+        id: "batch-b",
+        device: "b",
+        start: 1,
+        end: null,
+        roles: { sg: "sensor.b_sg", end: "sensor.b_end" },
+      },
+    ],
+  };
   const viewId = shallowRef("A");
   const rows = new Map<string, Row[]>([
     ["A", structuredClone(records)],
@@ -53,12 +65,18 @@ function mount(records: Row[] = [row]) {
         : [],
       batch: {
         id: request.batch_id,
-        brew: { recipe: { beerjson: {} } },
+        brew: { recipe: { beerjson: {} }, journal },
         carbonations: structuredClone(sessions),
       },
     });
     if (request.type === "brewery/carbonation/get") return read();
-    if (request.type === "brewery/carbonation/calculate") return {};
+    if (request.type === "fermentation/batches") return fermentation;
+    if (request.type === "brewery/carbonation/calculate")
+      return request.temperature_c === 20
+        ? { recommended_pressure_bar: 1.874149 }
+        : request.temperature_c === 12
+          ? { recommended_pressure_bar: 1.234381 }
+          : {};
     if (request.type === "brewery/carbonation/priming_preview") return preview(request);
     if (
       request.type !== "brewery/carbonation/save" &&
@@ -158,6 +176,7 @@ function mount(records: Row[] = [row]) {
     writes,
     preview,
     rows,
+    callWS,
     setConcurrent(update: Partial<Row>) {
       Object.assign(rows.get("A")![0]!, update);
       revision++;
@@ -566,4 +585,94 @@ it("keeps otherwise identical portions addressable in the list, header and mass 
   await ui.click(/^All sessions$/);
   expect(ui.button(/#portion-a/)).toBeTruthy();
   expect(ui.button(/#portion-b/)).toBeTruthy();
+});
+
+it("calculates spunding pressure independently and keeps cooling and manual SG in the session", async () => {
+  const ui = mount([]);
+  await ui.click(/^Start a session$/);
+  await selectPriming(ui, "method", "spunding");
+  ui.input(/^Target$/, "2.4");
+  ui.input(/^Beer temperature$/, "20");
+  await vi.waitFor(() => expect(ui.root.textContent).toContain("1.87 bar"));
+  expect(ui.root.querySelector("ha-selector[name=fermentation-anchor]")).toBeNull();
+  await ui.click(/^Save$/);
+  await ui.click(/^Record manual SG 20\/20$/);
+  ui.input(/^Manual SG 20\/20$/, "1.021");
+  await ui.click(/^Save$/);
+  expect(ui.rows.get("A")![0]?.facts?.at(-1)).toMatchObject({
+    kind: "gravity_reading",
+    sg_20_20: 1.021,
+    at: expect.stringMatching(/^\d{4}-/),
+  });
+  await ui.click(/^Temperature reading$/);
+  ui.input(/^Beer temperature$/, "12");
+  await ui.click(/^Save$/);
+  await vi.waitFor(() => expect(ui.root.textContent).toContain("1.23 bar"));
+  expect(ui.rows.get("A")).toHaveLength(1);
+  expect(ui.rows.get("A")![0]?.facts?.at(-1)).toMatchObject({ temperature_c: 12 });
+  await ui.click(/^Finish session$/);
+  await ui.click(/^Save$/);
+  expect(ui.rows.get("A")![0]?.ended_at).toBeTruthy();
+});
+
+it("selects only the designated fermentation and never treats cached SG as a new physical sample", async () => {
+  const ui = mount(
+    [],
+    [
+      {
+        type: "transfer",
+        id: "a",
+        name: "Portion A",
+        fermentation_batch_id: "batch-a",
+        fermentation_entry_id: "entry-a",
+      },
+      {
+        type: "transfer",
+        id: "b",
+        name: "Portion B",
+        fermentation_batch_id: "batch-b",
+        fermentation_entry_id: "entry-b",
+      },
+      { type: "transfer", id: "c", name: "Unlinked portion" },
+    ],
+  );
+  const states = (value: string, timestamp: string, end = "unknown") => {
+    ui.client.value = {
+      ...ui.client.value,
+      states: {
+        "sensor.a_sg": { state: "1.011", last_updated: timestamp },
+        "sensor.b_sg": { state: value, last_updated: timestamp },
+        "sensor.b_end": { state: end },
+      },
+    } as HomeAssistant;
+  };
+  states("1.019", "2026-01-01T10:00:00Z");
+  await ui.click(/^Start a session$/);
+  await selectPriming(ui, "method", "spunding");
+  const source = ui.root.querySelector<
+    HTMLElement & { selector: { select: { options: { value: string }[] } } }
+  >("ha-selector[name=fermentation-anchor]")!;
+  expect(source.selector.select.options.map((option) => option.value)).toEqual([
+    "manual",
+    "a",
+    "b",
+  ]);
+  await selectPriming(ui, "fermentation-anchor", "b");
+  await ui.click(/^Save$/);
+  expect(ui.rows.get("A")![0]?.fermentation_anchor_id).toBe("b");
+  await vi.waitFor(() =>
+    expect(ui.root.textContent).toContain("Physical sample freshness unknown"),
+  );
+  expect(ui.root.textContent).toContain("Fermentation of this portion · Portion B");
+  states("1.019", "2026-12-28T10:00:00Z");
+  await nextTick();
+  expect(ui.root.textContent).toContain("Physical sample freshness unknown");
+  expect(ui.root.textContent).not.toContain("1.019");
+  states("unavailable", "2026-12-28T10:01:00Z");
+  await nextTick();
+  expect(ui.root.textContent).toContain("Current SG unavailable");
+  states("1.019", "2026-12-28T10:02:00Z", "2026-01-01T10:00:00Z");
+  await nextTick();
+  expect(ui.root.textContent).toContain("Fermentation ended");
+  expect(ui.button(/^Record manual SG 20\/20$/)).toBeTruthy();
 });

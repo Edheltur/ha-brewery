@@ -12,6 +12,7 @@ Plan and log all-grain brews in Home Assistant. Import a BeerJSON recipe, scale 
 - Record additions, temperatures, volumes, gravity and pH. Compare the plan with the brew report, including final volume, extract recovery, charts and instrument readings.
 - Export BeerJSON or turn a completed batch into a new recipe.
 - The development branch also supports [spunding valve records](docs/user/en/integrations.md#spunding) and [forced carbonation sessions](docs/user/en/integrations.md#carbonation) and [priming sessions](docs/user/en/integrations.md#priming).
+- The development branch supports [spunding sessions](docs/user/en/integrations.md#spunding-sessions) with an equilibrium pressure estimate and a manual log.
 
 The cards follow your Home Assistant profile language (English or Russian). [Check which features are in your version](docs/user/en/README.md#versions).
 

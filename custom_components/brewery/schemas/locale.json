@@ -958,6 +958,14 @@
     "carbonation": {
       "$ref": "#/$defs/message_map",
       "required": [
+        "spunding_method",
+        "fermentation_source",
+        "gravity_manual",
+        "gravity_reading",
+        "linked_gravity_missing",
+        "linked_gravity_ended",
+        "linked_gravity_freshness_unknown",
+        "spunding_equilibrium",
         "priming_method",
         "priming_primer",
         "sucrose",
@@ -1075,7 +1083,7 @@
         "telemetry_missing",
         "hours"
       ],
-      "maxProperties": 116
+      "maxProperties": 124
     },
     "batch": {
       "type": "object",

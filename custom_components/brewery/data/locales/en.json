@@ -1453,6 +1453,14 @@
     }
   },
   "carbonation": {
+    "spunding_method": "Spunding",
+    "fermentation_source": "Fermentation of this portion",
+    "gravity_manual": "Manual SG 20/20",
+    "gravity_reading": "Record manual SG 20/20",
+    "linked_gravity_missing": "Current SG unavailable",
+    "linked_gravity_ended": "Fermentation ended",
+    "linked_gravity_freshness_unknown": "Physical sample freshness unknown",
+    "spunding_equilibrium": "Equilibrium estimate. Use independent overpressure protection and observe the vessel working pressure.",
     "priming_method": "Method",
     "priming_primer": "Primer",
     "sucrose": "Sucrose",
