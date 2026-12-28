@@ -1,0 +1,191 @@
+const assert = require("node:assert/strict");
+
+module.exports = async function runSubject(name, scenarios, url, withPage) {
+  if (["carbonation-precision", "forced-co2", "priming-editor", "report-hops"].includes(name)) {
+    const scenario =
+      name === "carbonation-precision" ? require("./spunding-gravity.cjs") : scenarios[name];
+    for (const width of [320, 360, 768]) {
+      for (const language of ["en", "ru"]) {
+        await withPage(
+          { viewport: { width: width + 24, height: 900 } },
+          async (page) => {
+            const state =
+              name === "carbonation-precision"
+                ? await scenario.open(
+                    page,
+                    url,
+                    language,
+                    language === "ru",
+                    true,
+                    width === 320 && language === "ru",
+                  )
+                : await scenario.open(page, url, language, language === "ru", true);
+            assert.equal(
+              await state.card.evaluate((node) => node.getBoundingClientRect().width),
+              width,
+            );
+            if (name === "report-hops") await scenario.behavior(page, state);
+            else await state.check();
+          },
+          language,
+        );
+        console.log(name, width, language, "20px passed");
+      }
+    }
+    if (name === "report-hops") {
+      await withPage(
+        { viewport: { width: 344, height: 900 } },
+        async (page) => {
+          const state = await scenario.open(page, url, "ru", true, 28);
+          assert.deepEqual(
+            await state.card.evaluate((node) => [
+              node.getBoundingClientRect().width,
+              getComputedStyle(node).fontSize,
+            ]),
+            [320, "28px"],
+          );
+          await scenario.behavior(page, state);
+        },
+        "ru",
+      );
+      console.log(name, 320, "ru", "28px passed");
+    }
+    return true;
+  }
+  if (name === "hop-passport") {
+    const scenario = require("./hop-passport.cjs");
+    for (const width of [320, 360, 768]) {
+      for (const [language, dark, fontSize] of [
+        ["en", false, 20],
+        ["ru", true, 20],
+      ]) {
+        await withPage(
+          { viewport: { width: width + 24, height: 900 } },
+          (page) => scenario.check(page, url, width, language, dark, fontSize),
+          language,
+        );
+        console.log(name, width, language, fontSize, "passed");
+      }
+    }
+    return true;
+  }
+  if (
+    [
+      "extract-planning",
+      "mead-planning",
+      "hop-range",
+      "cold-measurement-destination",
+      "gravity-portion-preview",
+      "stale-hop-start",
+    ].includes(name)
+  ) {
+    for (const width of [320, 360, 768]) {
+      for (const [language, dark] of [
+        ["en", false],
+        ["ru", true],
+      ]) {
+        await withPage(
+          {
+            viewport: { width: width + 24, height: 900 },
+            ...(name === "hop-range" && { timezoneId: "Pacific/Honolulu" }),
+          },
+          async (page) => {
+            if (name === "hop-range") {
+              assert.equal(
+                await page.evaluate(() => new Date("2026-12-01T00:00:00Z").getDate()),
+                30,
+              );
+            }
+            const state = await scenarios[name].open(page, url, language, dark);
+            assert.equal(
+              await state.card.evaluate((node) => node.getBoundingClientRect().width),
+              width,
+            );
+            await state.check();
+            await state.save?.();
+            console.log(name, width, language, "20px passed");
+          },
+          language,
+        );
+      }
+    }
+    return true;
+  }
+  if (name === "kettle-residual") {
+    for (const [width, language] of [
+      [320, "en"],
+      [360, "ru"],
+      [768, "en"],
+    ]) {
+      for (const stale of [false, true]) {
+        await withPage(
+          { viewport: { width: width + 24, height: 900 } },
+          async (page) => {
+            const scenario = scenarios[name];
+            const state = await scenario.open(page, url, language, false, stale);
+            assert.equal(
+              await state.card.evaluate((node) => node.getBoundingClientRect().width),
+              width,
+            );
+            await state.check();
+            console.log(
+              name,
+              width,
+              language,
+              stale ? "outdated scale" : "current scale",
+              "passed",
+            );
+          },
+          language,
+        );
+      }
+    }
+    return true;
+  }
+  if (name === "recipe-notes") {
+    const run = require("./recipe-notes.cjs");
+    for (const options of [
+      {},
+      { batch: "planned", scale: 1.5 },
+      { batch: "active", ordinary: true },
+      { batch: "planned", scale: 1, mode: "sparse", lang: "en", ordinary: true },
+      { mode: "sparse" },
+      { mode: "single" },
+      { mode: "empty" },
+      { batch: "cancelled", scale: 1.5 },
+      { batch: "cancelled", scale: 1, beforeStart: true, mode: "sparse", touch: true },
+      { batch: "cancelled", scale: 1, beforeStart: true, unavailable: true },
+    ]) {
+      const locale = options.lang ?? "ru";
+      const viewport = { width: options.lang === "en" ? 800 : 344, height: 600 };
+      await withPage(
+        { viewport, hasTouch: options.touch },
+        (page) => run(page, url, options),
+        locale,
+      );
+    }
+    return true;
+  }
+  if (name === "brew-hop-refinement") {
+    for (const width of [320, 360, 768]) {
+      for (const language of ["en", "ru"]) {
+        await withPage(
+          { viewport: { width: width + 24, height: 900 } },
+          async (page) => {
+            const state = await scenarios[name].open(page, url, language, language === "ru");
+            assert.equal(
+              await state.card.evaluate((node) => node.getBoundingClientRect().width),
+              width,
+            );
+            await state.check();
+            await state.checkWrites();
+            console.log(name, width, language, "passed");
+          },
+          language,
+        );
+      }
+    }
+    return true;
+  }
+  return false;
+};

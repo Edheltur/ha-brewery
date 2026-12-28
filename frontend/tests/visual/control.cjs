@@ -53,11 +53,12 @@ function mutate(parent, mutations, label) {
 }
 
 function run(script, args, negative) {
+  const start = performance.now();
   const result = spawnSync(process.execPath, [path.join(__dirname, script + ".cjs"), ...args], {
     encoding: "utf8",
   });
   const log = result.stdout + result.stderr;
-  console.log(script, args.join(" "), result.status);
+  console.log(script, args.join(" "), result.status, Math.round(performance.now() - start), "ms");
   if (result.status !== (negative ? 1 : 0)) throw Error(log);
   if (negative) assert.match(log, negative);
   return result.stdout;
@@ -196,7 +197,7 @@ compare(
   base,
   missing,
   ["--report", "sparge/mobile"],
-  /sparge-track[\s\S]*Missing screenshot pairs/,
+  /Missing \.sparge-track[\s\S]*Missing screenshot pairs/,
 );
 const unnamed = mutate(
   base,

@@ -20,7 +20,9 @@ async function sparge(page, url, language, dark) {
   const card = page.locator("brewery-card");
   await card.locator(".batches ha-list-item-button").click();
   await card.getByText(labels[language].open, { exact: true }).click();
-  await card.locator(track).waitFor();
+  // The totals and the track are rendered in the same Vue update.
+  await card.locator(".sparge-total strong").waitFor();
+  assert.ok(await card.locator(track).isVisible(), "Missing .sparge-track");
   const add = card.locator(".sparge-command ha-button").first().getByRole("button");
   await add.waitFor();
   return { card, add, progress: card.locator(track) };
@@ -210,23 +212,7 @@ async function buttonContrast(button) {
 }
 
 module.exports = {
-  "extract-planning": require("./extract-planning.cjs"),
-  "mead-planning": require("./mead-planning.cjs"),
-  "priming-editor": require("./priming-editor.cjs"),
-  "carbonation-registration": require("./carbonation-registration.cjs"),
-  "carbonation-actions": require("./carbonation-actions.cjs"),
-  "forced-co2": require("./forced-co2.cjs"),
-  "spunding-editor": require("./spunding-editor.cjs"),
-  "spunding-gravity": require("./spunding-gravity.cjs"),
-  "hop-range": require("./hop-range.cjs"),
-  "non-grain-transfer": require("./non-grain-report.cjs")("transfer"),
-  "non-grain-transfer-missing": require("./non-grain-report.cjs")("transfer-missing"),
-  "non-grain-heat": require("./non-grain-report.cjs")("heat"),
-  "non-grain-split": require("./non-grain-report.cjs")("split"),
-  "report-hops": require("./report-hops.cjs"),
-  "brew-hop-refinement": require("./brew-hop-refinement.cjs"),
-  "report-refinement": require("./report-hops.cjs").refinement,
-  "report-calendar": require("./report-hops.cjs").calendar,
+  ...require("./subjects/registry.cjs"),
   ...require("./spacing-scenarios.cjs"),
   empty: {
     async open(page, url, language, dark) {

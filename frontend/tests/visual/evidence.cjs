@@ -65,7 +65,13 @@ function observeResponses(page, url, build, common, locale) {
       assets.some(({ file }) => file === "brewery-card.js"),
       "Browser received no card entry point",
     );
-    for (const file of ["index.html", "fixture.js", "process.json", `locales/${locale}.json`])
+    for (const file of [
+      "index.html",
+      "fixture.js",
+      "carbonation.js",
+      "process.json",
+      `locales/${locale}.json`,
+    ])
       assert.ok(
         assets.some((asset) => asset.file === file && asset.source === "fixture"),
         `Browser received no shared fixture input: ${file}`,
