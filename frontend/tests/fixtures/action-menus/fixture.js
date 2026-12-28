@@ -100,7 +100,12 @@ const qaPassport = {
       name: "Magnum",
       declared_aa_pct: 14,
       observed_on: "2026-12-28",
-      retail_repacked: { precision: "month", value: "2026-11", source: "reported" },
+      retail_repacked: {
+        precision: "day",
+        value: "2026-11-18",
+        source: "retail_manufacture_assumption",
+      },
+      industrial_packed: { precision: "day", value: "2025-11-12", source: "label" },
       purchased: { precision: "day", value: "2026-12-28", source: "label" },
       retail_storage: { temperature_c: 4, packaging: "air" },
     },
@@ -938,6 +943,15 @@ const callWS = async (msg) => {
           remaining_aa: 0.134,
         },
       };
+    case "brewery/hop_packages/create": {
+      if (!hopPassport) throw Error(msg.type);
+      const row = {
+        revision: 1,
+        package: { id: "ea3cc848-5505-474d-b01b-ec8f4b9965a4", facts: msg.facts },
+      };
+      passportRows.push(row);
+      return structuredClone(row);
+    }
     case "brewery/hop_packages/update": {
       if (!hopPassport) throw Error(msg.type);
       const old = passportRows.find(({ package: passport }) => passport.id === msg.package_id);

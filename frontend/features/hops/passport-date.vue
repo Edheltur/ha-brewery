@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, useTemplateRef } from "vue";
+import { onMounted, ref, useTemplateRef } from "vue";
 import { validCalendar, type HopDate } from "./hop-passport";
 
 const props = defineProps<{
@@ -17,6 +17,11 @@ const emit = defineEmits<{
 const input = useTemplateRef<HTMLInputElement>("input");
 const invalid = ref(false);
 const original = props.value;
+onMounted(() => {
+  // A native month input owns its segmented draft, including a partial value
+  // that Chromium exposes as an empty string with badInput set.
+  if (input.value) input.value.value = original?.value.slice(0, 7) ?? "";
+});
 
 function setValidity(valid: boolean) {
   invalid.value = !valid;
@@ -54,7 +59,6 @@ function clear() {
         placeholder="YYYY-MM"
         :aria-invalid="invalid"
         :aria-label="label"
-        :value="value?.value.slice(0, 7) ?? ''"
         :disabled="disabled"
         @input="change"
         @blur="change"

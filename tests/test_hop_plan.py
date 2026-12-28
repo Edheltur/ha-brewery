@@ -29,6 +29,7 @@ from custom_components.brewery.documents.hop_packages import HopPackages
 from custom_components.brewery.documents.hop_plan import (
     HopPlanOutdatedError,
     HopPlanStatus,
+    hop_plan_basis,
     snapshot_package,
 )
 from custom_components.brewery.documents.recipe_catalog import RecipeCatalog
@@ -303,6 +304,114 @@ class HopPlanTest(unittest.TestCase):
                     planning.read_hop_plan(self.batch_id),
                     (confirmed, HopPlanStatus.CURRENT),
                 )
+
+    def test_legacy_month_snapshots_change_only_when_refreshed_and_accepted(self):
+        day = {"precision": "day", "value": "2026-06-30", "source": "label"}
+        month = {"precision": "month", "value": "2026-06", "source": "label"}
+        facts = {
+            "name": "Cascade",
+            "observed_on": "2026-06-30",
+            "industrial_packed": {**day, "value": "2026-06-01"},
+            "purchased": day,
+            "declared_aa_pct": 10,
+        }
+        retail = self.packages.create({**facts, "retail_repacked": month}).payload
+        unavailable = self.packages.create({**facts, "purchased": month}).payload
+        self.additions[0]["package_id"] = retail["id"]
+        self.additions[2]["package_id"] = unavailable["id"]
+        historical = {
+            "basis": hop_plan_basis(self.batch.payload, self.recipe.payload),
+            "additions": deepcopy(self.additions),
+            "packages": {
+                retail["id"]: {
+                    "passport": retail,
+                    "evaluated_on": "2026-06-30",
+                    "aging_version": "garetz-1",
+                    "aging": {
+                        "start": "2026-06-01",
+                        "retail": "2026-06-30",
+                        "start_source": "industrial_date",
+                        "calendar_hemisphere": None,
+                        "period_days": [29, 0, 0],
+                        # Independent legacy reference: 29 days at +2 °C, SF=.05.
+                        "factor": 0.9989917847136192,
+                        "remaining_aa": 0.09989917847136193,
+                        "ba": {
+                            "base": 0.0475,
+                            "alternatives": [0.02, 0.09],
+                            "from_catalog": False,
+                            "reference_conditions_unconfirmed": False,
+                        },
+                        "loss": {
+                            "base": 0.25,
+                            "alternatives": [0.35, 0.40],
+                            "from_catalog": False,
+                            "reference_conditions_unconfirmed": False,
+                        },
+                        "exposures": [{"days": 0.63114915838969, "retail_c": None}],
+                    },
+                },
+                unavailable["id"]: {
+                    "passport": unavailable,
+                    "evaluated_on": "2026-06-30",
+                    "aging_version": "garetz-1",
+                    "unavailable_reason": "day_required_for_purchase_or_industrial",
+                },
+            },
+            "forecast": {
+                "baseline_ibu": 23,
+                "model_version": "smph-1",
+                "input_basis": "0" * 64,
+            },
+        }
+        batch = self.loader.batch_payload(
+            {**self.batch.payload, "hop_plan": historical}
+        )
+        with self.store.transaction():
+            revision = self.store.replace(
+                "batch",
+                self.batch_id,
+                batch,
+                expected_revision=self.batch.revision,
+                summary=batch_summary(batch),
+            )
+
+        def assert_read_and_restore(expected, label):
+            backup = self.path.with_name(f"{label}.sqlite3")
+            with (
+                closing(sqlite3.connect(self.path)) as source,
+                closing(sqlite3.connect(backup)) as target,
+            ):
+                source.backup(target)
+            for path in (self.path, backup):
+                with open_document_store(path) as restored:
+                    planning = BatchPlanning(restored, DocumentLoader())
+                    document, status = planning.read_hop_plan(self.batch_id)
+                    self.assertEqual(status, HopPlanStatus.CURRENT)
+                    self.assertEqual(document.payload["hop_plan"], expected)
+
+        assert_read_and_restore(historical, "legacy")
+        draft = self.planning.refresh_hop_plan_aging(
+            self.batch_id, expected_revision=revision
+        )
+        self.assertEqual(draft.plan["additions"], self.additions)
+        self.assertNotIn("forecast", draft.plan)
+        for package in (retail, unavailable):
+            new = draft.plan["packages"][package["id"]]
+            self.assertEqual(new["passport"], package)
+            self.assertEqual(new["evaluated_on"], "2026-06-30")
+            self.assertEqual(new["aging_version"], "garetz-1/month-midpoint-1")
+            self.assertNotIn("unavailable_reason", new)
+        self.assertEqual(
+            draft.plan["packages"][retail["id"]]["aging"]["period_days"], [14, 15, 0]
+        )
+        self.assertEqual(
+            draft.plan["packages"][unavailable["id"]]["aging"]["purchase"], "2026-06-15"
+        )
+        assert_read_and_restore(historical, "pending")
+        accepted = self.planning.accept_hop_plan(draft)
+        self.assertEqual(accepted.payload["hop_plan"], draft.plan)
+        assert_read_and_restore(draft.plan, "accepted")
 
     def test_unknown_aa_and_technology_changes_preserve_absolute_doses(self):
         package = self.packages.create(

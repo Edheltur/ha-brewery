@@ -38,6 +38,7 @@ async function mount(call: (request: Record<string, unknown>) => unknown, admin 
     callWS: <T>(message: Record<string, unknown>) => request(message) as Promise<T>,
   });
   const context = shallowRef("addition:1");
+  const selectedId = shallowRef<string>();
   const picked = vi.fn();
   const closed = vi.fn();
   const picker = shallowRef<InstanceType<typeof HopPassportPicker>>();
@@ -49,6 +50,7 @@ async function mount(call: (request: Record<string, unknown>) => unknown, admin 
         ref: picker,
         hass: client.value,
         contextKey: context.value,
+        selectedId: selectedId.value,
         onSelect: picked,
         onClose: closed,
       }),
@@ -83,7 +85,7 @@ async function mount(call: (request: Record<string, unknown>) => unknown, admin 
     host.querySelectorAll<HTMLElement>("ha-icon-button")[index].click();
     await flush();
   }
-  return { host, request, context, client, picked, closed, click, input, back, edit };
+  return { host, request, context, selectedId, client, picked, closed, click, input, back, edit };
 }
 
 it("selects colliding passports by ID and saves a comma AA with month precision and explicit origin", async () => {
@@ -174,7 +176,7 @@ it("keeps a pending or unknown create mounted on Back until reconciliation", asy
   expect(ui.request.mock.calls.map(([message]) => message.type)).toEqual([list, create, list]);
 });
 
-it("reads after a lost update ACK and ignores a late answer from the previous context", async () => {
+it("reads after a lost update ACK and ignores the reconciled answer", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const first = passport("first");
   let current = first;
@@ -199,13 +201,63 @@ it("reads after a lost update ACK and ignores a late answer from the previous co
   await ui.click("Read current passports");
   expect(ui.request.mock.calls.map(([request]) => request.type)).toEqual([list, update, list]);
   expect(ui.host.textContent).toContain("Label AA 0 %");
-  ui.context.value = "addition:2";
-  await flush();
   late.resolve(passport("outdated"));
   await flush();
   expect(ui.host.textContent).not.toContain("outdated");
   expect(ui.picked).not.toHaveBeenCalled();
 });
+
+it.each(["context", "user"] as const)(
+  "isolates a pending write after changing %s",
+  async (change) => {
+    const first = passport("first");
+    const second = passport("second", 7);
+    second.package.facts.name = "Passport B";
+    const late = Promise.withResolvers<HopPassport>();
+    const listB = Promise.withResolvers<HopPassport[]>();
+    let inB = false;
+    const ui = await mount(
+      (message) => (message.type === list ? (inB ? listB.promise : [first]) : late.promise),
+      true,
+    );
+    await ui.edit();
+    await ui.input(".decimal input", "0");
+    await ui.click("Save");
+    expect(ui.request.mock.calls.map(([message]) => message.type)).toEqual([list, update]);
+    expect(ui.host.querySelector(".passport-editor")).toBeTruthy();
+
+    inB = true;
+    ui.selectedId.value = "second";
+    if (change === "context") ui.context.value = "addition:2";
+    else ui.client.value = { ...ui.client.value, user: { id: "another", is_admin: true } };
+    await flush();
+    expect(ui.request.mock.calls.map(([message]) => message.type)).toEqual([list, update, list]);
+    listB.resolve([second]);
+    await flush();
+    const choice = () => ui.host.querySelector<HTMLElement>(".passport-choice");
+    expect(choice()?.textContent).toContain("Passport B");
+    expect(choice()?.getAttribute("aria-current")).toBe("true");
+    await ui.edit();
+    const editor = () =>
+      ui.host.querySelector<HTMLInputElement>(".passport-editor > label ha-input");
+    await ui.input(".passport-editor > label ha-input", "Draft B");
+    late.resolve({
+      ...first,
+      revision: 2,
+      package: { ...first.package, facts: { ...first.package.facts, name: "Late ACK A" } },
+    });
+    await flush();
+    expect(editor()?.value).toBe("Draft B");
+    expect(choice()?.textContent).toContain("Passport B");
+    expect(choice()?.getAttribute("aria-current")).toBe("true");
+    expect(ui.host.textContent).not.toContain("Late ACK A");
+    expect(ui.picked).not.toHaveBeenCalled();
+    expect(ui.request.mock.calls.map(([message]) => message.type)).toEqual([list, update, list]);
+    await ui.click("Cancel");
+    choice()!.click();
+    expect(ui.picked).toHaveBeenCalledExactlyOnceWith(second);
+  },
+);
 
 it("confirms deletion, preserves the passport after refusal and disables deletion after rights change", async () => {
   const row = passport("first", 3);

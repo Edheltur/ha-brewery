@@ -45,6 +45,10 @@ async function check(page, url, width, language, dark, fontSize) {
   const month = editor.locator("input[type=month]");
   assert.equal(await month.nth(0).inputValue(), "2026-11");
   assert.equal(await month.nth(1).inputValue(), "2026-12");
+  if (width === 320) {
+    await checkPartialMonths(page, card, editor, ru);
+    return;
+  }
   await month.nth(1).fill("2027-01");
   const clear = editor
     .locator("ha-button")
@@ -65,6 +69,94 @@ async function check(page, url, width, language, dark, fontSize) {
     source: "reported",
   });
   assert.equal(saved.facts.retail_storage.packaging, "air");
+}
+
+async function checkPartialMonths(page, card, editor, ru) {
+  const save = editor.getByRole("button", { name: ru ? "Сохранить" : "Save", exact: true });
+  const month = editor.locator("input[type=month]");
+  const writes = () =>
+    page.evaluate(() =>
+      window.calls.filter(({ type }) => /^brewery\/hop_packages\/(create|update)$/.test(type)),
+    );
+  const assertPartial = async (field, count) => {
+    const nativeState = () => field.evaluate((input) => [input.value, input.validity.badInput]);
+    assert.deepEqual(await nativeState(), ["", true]);
+    const beforeSave = await page.evaluate(() => window.calls.length);
+    await save.click();
+    assert.deepEqual(await nativeState(), ["", true]);
+    assert.equal(await page.evaluate(() => window.calls.length), beforeSave);
+    assert.equal(await field.getAttribute("aria-invalid"), "true");
+    assert.equal((await writes()).length, count);
+  };
+  const openDetails = () => editor.locator("details summary").click();
+  const enterYear = async (year) => {
+    for (const digit of year) await page.keyboard.press(digit);
+  };
+
+  // With the fixed Chromium locale the year segment receives initial focus.
+  await openDetails();
+  for (const [index, completed] of [
+    [0, "2024-11"],
+    [1, "2024-12"],
+    [2, "2024-11"],
+  ]) {
+    const field = month.nth(index);
+    await field.focus();
+    await page.keyboard.press("Backspace");
+    await assertPartial(field, 0);
+    await field.focus();
+    await enterYear("2024");
+    assert.equal(await field.inputValue(), completed);
+  }
+
+  await month.nth(1).fill("2026-12");
+  await editor.locator(".date-field ha-button").first().click();
+  await save.click();
+  await editor.waitFor({ state: "hidden" });
+  const [update] = await writes();
+  assert.equal(update.package_id, "ea3cc848-5505-474d-b01b-ec8f4b9965a1");
+  assert.equal(update.facts.retail_repacked, undefined);
+  assert.deepEqual(update.facts.purchased, {
+    precision: "day",
+    value: "2026-12-28",
+    source: "label",
+  });
+  assert.deepEqual(update.facts.industrial_packed, {
+    precision: "month",
+    value: "2024-11",
+    source: "reported",
+  });
+  assert.equal(update.facts.retail_storage.packaging, "air");
+
+  await card
+    .getByRole("button", { name: ru ? "Новый паспорт" : "New passport", exact: true })
+    .click();
+  await editor.waitFor();
+  await editor.locator("ha-input").first().getByRole("textbox").fill("Magnum new");
+  await openDetails();
+  for (const index of [0, 1, 2]) {
+    const field = month.nth(index);
+    await field.focus();
+    await enterYear("2024");
+    await assertPartial(field, 1);
+    await field.focus();
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("1");
+    await page.keyboard.press("2");
+    assert.equal(await field.inputValue(), "2024-12");
+  }
+  await save.click();
+  await editor.waitFor({ state: "hidden" });
+  const allWrites = await writes();
+  assert.equal(allWrites.length, 2);
+  assert.equal(allWrites[1].type, "brewery/hop_packages/create");
+  for (const key of ["retail_repacked", "purchased", "industrial_packed"]) {
+    assert.deepEqual(allWrites[1].facts[key], {
+      precision: "month",
+      value: "2024-12",
+      source: "reported",
+    });
+  }
 }
 
 module.exports = { check };

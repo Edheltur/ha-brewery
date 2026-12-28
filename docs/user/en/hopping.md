@@ -7,11 +7,11 @@
 ## From package to plan
 
 1. Open **Hopping → Edit hop plan**. For an addition, select **Choose package**. Pick a saved package, select **New passport** to record a new one or continue without a package. Select the row to assign the package, or use its pencil button to edit it. Administrators can delete the package from the editor.
-2. Copy the name, hop form and alpha acid content (AA) from the label. Leave unknown AA unknown instead of copying a variety average. For aging estimates, check the harvest year, packing and purchase dates, and storage conditions at the retailer and at home. Record the precision and source of each date. If you reschedule the brew, check the assessment date and use **Refresh aging estimate** if needed.
+2. Copy the name, hop form and alpha acid content (AA) from the label. Leave unknown AA unknown instead of copying a variety average. For aging estimates, check the harvest year, packing and purchase dates, and storage conditions at the retailer and at home. If you reschedule the brew, check the assessment date and use **Refresh aging estimate** if needed.
 3. Check the grams for each addition. Select **Correction group** for eligible rows the search may adjust. Select **Find hop doses**. Compare recipe and current doses, **By label** and **With aging** options, the target and the day-42 forecast.
 4. If the recommendation suits you, select **Apply doses** to copy the amounts into the editor. Check the forecast again and select **Save**. If the package record or plan has changed, reload it and review your selection before confirming.
 
-Enter the month and year for purchase, industrial packaging and retail repacking when known. The estimate uses a representative day for each month. If retail packaging is unknown, the estimate assumes vacuum packaging.
+Enter the month and year for purchase, industrial packaging and retail repacking when known. The estimate uses a representative day for each month. New or changed dates are recorded as reported. An unchanged saved date keeps its original day and source. If the retail pack gives only a manufacture date, you can enter its month and year as the repacking date. The estimate uses saved retail packaging when available and assumes vacuum otherwise.
 
 ## Interpret IBU estimates
 
