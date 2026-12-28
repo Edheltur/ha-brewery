@@ -33,7 +33,7 @@ If the form is open, select **Continue setup**. If the outcome is unknown or the
 
 The report reads HA entity states as Fermentation and its sources update them. You can open the device if authorized. An unavailable reading or device leaves the value missing. **No data** does not mean zero or remove the link.
 
-[Gas Management](https://github.com/Edheltur/ha-gas-management) tracks CO₂ independently. It does not exchange data with Brewery.
+[Gas Management](https://github.com/Edheltur/ha-gas-management) tracks CO₂ independently. Brewery can read the latest permitted CO₂ balance for comparison. Gas Management receives no updates or deductions from Brewery.
 
 <a name="spunding"></a>
 

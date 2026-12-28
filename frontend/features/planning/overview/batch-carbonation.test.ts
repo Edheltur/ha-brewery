@@ -28,6 +28,7 @@ type Request = {
   session?: Row;
   fact_id?: string;
   pressure_bar?: number;
+  inputs?: ForcedSnapshot["inputs"];
   temperature_c?: number;
   target_vols?: number;
   temperature_at?: string;
@@ -36,6 +37,39 @@ type Request = {
   forced_co2_inputs?: NonNullable<Row["forced_co2"]>["inputs"];
   volume_l?: number;
 };
+type ForcedSnapshot = NonNullable<Row["forced_co2"]>;
+const atmosphericInputs: ForcedSnapshot["inputs"] = {
+  liquid_initial_l: 15,
+  liquid_target_l: 15,
+  initial_temperature_c: 20,
+  target_temperature_c: 4,
+  initial_pressure_bar: 0,
+  target_vols: 2.4,
+  headspace_initial_l: 4,
+  headspace_target_l: 4,
+  initial_co2_fraction: 1,
+  residual_source: "equilibrium",
+};
+const coldInputs = { ...atmosphericInputs, initial_temperature_c: 12 };
+const atmosphericResult: ForcedSnapshot["calculation"] = {
+  model: "forced-co2-v1",
+  limited_estimate: true,
+  residual_vols: 0.8422111503,
+  liquid_delta_g: 46.009293675,
+  gas_delta_g: 5.855978996,
+  required_g: 51.865272671,
+  excess_g: 0,
+};
+const coldResult: ForcedSnapshot["calculation"] = {
+  model: "forced-co2-v1",
+  limited_estimate: true,
+  residual_vols: 1.0819390223,
+  liquid_delta_g: 38.9289309758,
+  gas_delta_g: 5.6506664134,
+  required_g: 44.5795973892,
+  excess_g: 0,
+};
+
 function mount(records: Row[] = [row], journal: object[] = []) {
   const fermentation = {
     batches: [
@@ -127,8 +161,17 @@ function mount(records: Row[] = [row], journal: object[] = []) {
       if (session.priming)
         session.priming.calculation = { model: "priming-v1", reason: "missing_inputs" };
       sessions.push(session);
-    } else if (request.session) sessions[position] = structuredClone(request.session);
-    else sessions.splice(position, 1);
+    } else if (request.session) {
+      const session = structuredClone(request.session);
+      delete session.forced_co2;
+      if (request.forced_co2_inputs) {
+        expect(request.forced_co2_inputs).toEqual(coldInputs);
+        session.forced_co2 = structuredClone({ inputs: coldInputs, calculation: coldResult });
+      } else if (sessions[position]?.forced_co2) {
+        session.forced_co2 = structuredClone(sessions[position].forced_co2);
+      }
+      sessions[position] = session;
+    } else sessions.splice(position, 1);
     revision++;
     if (lose) {
       const drop = lose;
@@ -468,54 +511,74 @@ async function selectPriming(ui: ReturnType<typeof mount>, name: string, value: 
 }
 
 it("rejects a stale forced preview and recovers the accepted estimate after a lost ACK", async () => {
-  const ui = mount();
+  const facts: Row["facts"] = [
+    { id: "added", kind: "co2_added", at: started, pressure_after_bar: 1 },
+    { id: "gauge", kind: "pressure_reading", at: started, pressure_bar: 0.9 },
+  ];
+  const original = { ...row, forced_actual_mass_g: 0, facts };
+  const ui = mount([original]);
   const old = Promise.withResolvers<unknown>();
   const current = Promise.withResolvers<unknown>();
   ui.preview.mockReturnValueOnce(old.promise).mockReturnValueOnce(current.promise);
   await ui.click(/#original/);
   await ui.click(/^CO₂ mass balance$/);
-  ui.input(/^Initial beer temperature/, "20");
-  ui.input(/^Target beer temperature/, "4");
-  ui.input(/^Initial gauge pressure/, "0");
-  ui.input(/^Target carbonation/, "2.4");
+  for (const [label, value] of [
+    [/^Initial beer temperature/, "20"],
+    [/^Target beer temperature/, "4"],
+    [/^Initial gauge pressure/, "0"],
+    [/^Target carbonation/, "2.4"],
+    [/^Initial headspace/, "4"],
+    [/^Target headspace/, "4"],
+    [/^Initial CO₂ mole fraction/, "1"],
+  ] as const) {
+    ui.input(label, value);
+  }
+  const source = ui.root.querySelector<HTMLSelectElement>(
+    'select:has(option[value="equilibrium"])',
+  )!;
+  source.value = "equilibrium";
+  source.dispatchEvent(new Event("change", { bubbles: true }));
   await ui.click(/^Calculate estimate$/);
   ui.input(/^Initial beer temperature/, "12");
   await ui.click(/^Calculate estimate$/);
-  old.resolve({ model: "forced-co2-v1", limited_estimate: true, required_g: 52 });
+  expect(ui.preview.mock.calls.map(([request]) => request.inputs)).toEqual([
+    atmosphericInputs,
+    coldInputs,
+  ]);
+  old.resolve(atmosphericResult);
   await old.promise;
   await nextTick();
   expect(ui.root.textContent).not.toContain("52 g");
   expect(ui.button(/^Save estimate$/)).toBeUndefined();
-  current.resolve({
-    model: "forced-co2-v1",
-    limited_estimate: true,
-    residual_vols: 1.082,
-    required_g: 11,
-  });
-  await vi.waitFor(() => expect(ui.root.textContent).toContain("11 g"));
+  current.resolve(coldResult);
+  await vi.waitFor(() => expect(ui.root.textContent).toContain("45 g"));
   ui.loseNext();
   await ui.click(/^Save estimate$/);
+  expect(ui.writes()).toHaveLength(1);
+  expect(ui.writes()[0]?.forced_co2_inputs).toEqual(coldInputs);
+  const beforeReadback = ui.callWS.mock.calls.length;
   await ui.click(/^Read saved session$/);
   await vi.waitFor(() => expect(ui.button(/^CO₂ mass balance$/)).toBeTruthy());
   expect(ui.root.textContent).toContain("Initial dissolved CO₂, vols · 1.082");
   expect(ui.root.textContent).toContain("Initial equilibrium estimate below 1.5 vols");
-  expect(ui.writes()).toHaveLength(1);
-  expect(ui.writes()[0]?.forced_co2_inputs).toMatchObject({
-    liquid_initial_l: 15,
-    liquid_target_l: 15,
-    initial_temperature_c: 12,
-    target_temperature_c: 4,
-  });
-  await ui.click(/^CO₂ mass balance$/);
-  ui.input(/^Actual total supplied/, "0");
-  await ui.click(/^Save actual mass$/);
-  await vi.waitFor(() =>
-    expect(ui.root.textContent).toContain("Actual total supplied CO₂, g · 0 g"),
+  expect(ui.root.textContent).toContain("Actual total supplied CO₂, g · 0 g");
+  const readback = ui.callWS.mock.calls.findIndex(
+    ([request], index) => index >= beforeReadback && request.type === "brewery/carbonation/get",
   );
+  expect(readback).toBeGreaterThanOrEqual(beforeReadback);
+  expect(ui.writes()).toHaveLength(1);
+  const accepted = { ...original, forced_co2: { inputs: coldInputs, calculation: coldResult } };
+  await expect(ui.callWS.mock.results[readback]?.value).resolves.toMatchObject({
+    batch: { carbonations: [accepted] },
+  });
+  expect(ui.rows.get("A")).toEqual([accepted]);
+  await ui.click(/^CO₂ mass balance$/);
+  expect(ui.field(/^Actual total supplied/).value).toBe("0");
+  await ui.click(/^Save actual mass$/);
+  await vi.waitFor(() => expect(ui.button(/^CO₂ mass balance$/)).toBeTruthy());
   expect(ui.writes()).toHaveLength(2);
   expect(ui.writes()[1]?.forced_co2_inputs).toBeUndefined();
-  expect(ui.rows.get("A")?.[0]?.forced_co2?.calculation.required_g).toBe(11);
-  expect(ui.rows.get("A")?.[0]?.facts).toBeUndefined();
+  expect(ui.rows.get("A")).toEqual([accepted]);
 });
 
 it("recovers a priming snapshot after lost acknowledgment and corrects mass after completion", async () => {
