@@ -541,15 +541,20 @@ const missingDetails = computed(
 );
 const agingDetails = computed(() => {
   const result = calculation.value;
-  if (result?.current.status !== "missing_input" || missingDetails.value.length) return [];
-  return [
-    ...new Set(
-      rows.value?.flatMap((row) => {
-        if (!parseDecimal(row.grams) || !row.dose.package_id || estimate(row)?.aging) return [];
-        return [unavailableAging(row)];
-      }),
-    ),
-  ];
+  if (!result || missingDetails.value.length) return [];
+  const reasons = rows.value?.flatMap((row, index) => {
+    const affected =
+      (result.current.status === "missing_input" && Number(parseDecimal(row.grams)) > 0) ||
+      (result.original.status === "missing_input" &&
+        Number(row.source.original.amount?.value) > 0) ||
+      (result.label?.forecast.status === "missing_input" &&
+        Number(result.label.grams[index]) > 0) ||
+      (result.aged?.forecast.status === "missing_input" && Number(result.aged.grams[index]) > 0);
+    if (!affected || row.dose.unsupported_amount) return [];
+    if (!row.dose.package_id) return [t("hop_plan.missing_package")];
+    return estimate(row)?.aging ? [] : [unavailableAging(row)];
+  });
+  return [...new Set(reasons)];
 });
 const hasCorrectionGroup = computed(() =>
   rows.value?.some(
@@ -1074,7 +1079,7 @@ function unavailableAging(row: Row) {
           <p v-if="previewUpdating" role="status">
             {{ t(basisPresented ? "hop_plan.preview_updating" : "hop_plan.preview_initial") }}
           </p>
-          <p v-else-if="!calculation && !calculationRequest && !blocked" role="status">
+          <p v-else-if="!calculation && !additions && !blocked" role="status">
             {{ t("hop_plan.preview_invalid") }}
           </p>
           <div v-if="calculation" class="bitterness">

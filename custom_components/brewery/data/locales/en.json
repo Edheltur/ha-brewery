@@ -1929,6 +1929,7 @@
     "apply_label": "Apply label doses",
     "apply_aged": "Apply aged doses",
     "preview_initial": "Calculating the initial forecast…",
+    "missing_package": "Some additions have no selected hop package.",
     "preview_invalid": "Check the variety and dose for each addition to update the forecast.",
     "preview_updating": "Updating the forecast…",
     "no_correction_group": "Select a positive recipe dose to adjust.",
