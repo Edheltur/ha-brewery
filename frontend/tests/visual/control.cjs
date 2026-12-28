@@ -59,6 +59,7 @@ function run(script, args, negative) {
   });
   const log = result.stdout + result.stderr;
   console.log(script, args.join(" "), result.status, Math.round(performance.now() - start), "ms");
+  for (const hit of log.match(/^Reuse verified card [a-f0-9]{40}$/gm) ?? []) console.log(hit);
   if (result.status !== (negative ? 1 : 0)) throw Error(log);
   if (negative) assert.match(log, negative);
   return result.stdout;

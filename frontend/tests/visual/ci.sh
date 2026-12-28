@@ -18,7 +18,8 @@ if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
   files=$(git diff --name-only --no-renames "$BASE" "$HEAD" -- \
     .github/workflows/visual-comparison.yml 'package*.json' frontend/vite.config.ts \
     frontend/libs/visual-tools "$fixture" frontend/tests/fixtures/action-menus/{serve.py,index.html,fixture.js} \
-    ':!*.md' ":!$fixture/*scenarios.cjs" ":!$fixture/subjects" ":!$fixture/brew-0201")
+    ':!*.md' ":!$fixture/spacing-scenarios.cjs" ":!$fixture/operation-scenarios.cjs" \
+    ":!$fixture/subjects" ":!$fixture/brew-0201")
   if [[ -n "$files" ]]; then controls=true; fi
 fi
 echo "BASE=$BASE HEAD=$HEAD controls=$controls"
