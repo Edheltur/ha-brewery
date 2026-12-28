@@ -85,6 +85,11 @@ export function massInGrams(amount: Quantity): number | undefined {
   return typeof factor === "number" ? amount.value * factor : undefined;
 }
 
+export function volumeInLiters(amount: Quantity): number | undefined {
+  const factor = (unitFactors[1] as Readonly<Record<string, number | undefined>>)[amount.unit];
+  return factor === undefined ? undefined : amount.value * (factor / 1000);
+}
+
 export function grainAmount(amount: Quantity): Quantity {
   const grams = massInGrams(amount);
   if (grams === undefined) return amount;

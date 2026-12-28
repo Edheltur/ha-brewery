@@ -98,6 +98,33 @@ def main():
                 raise ValueError(f"Expected one HA declaration for --{token}: {values}")
             declarations.append(f"--{token}:{values.pop()};")
         (root / "ha-focus.css").write_text("html{" + "".join(declarations) + "}")
+        # Contrast checks need the actual HA theme, including the Web Awesome mapping.
+        theme_blocks = re.findall(r"`(html\{[^{}`]+\})`", source)
+        theme_tokens = (
+            "--primary-text-color:",
+            "--ha-color-black:",
+            "--ha-color-focus:",
+            "--wa-color-brand-fill-loud:",
+        )
+        for theme in ("light", "dark"):
+            tokens = (
+                *theme_tokens[:3],
+                *(
+                    ("--ha-color-text-primary:var(--white-color)",)
+                    if theme == "dark"
+                    else ()
+                ),
+                theme_tokens[-1],
+            )
+            styles = []
+            for token in tokens:
+                matches = [
+                    block for block in theme_blocks if block.startswith("html{" + token)
+                ]
+                if len(matches) != 1:
+                    raise ValueError(f"Expected one HA theme rule containing {token}")
+                styles.extend(matches)
+            (root / f"ha-theme-{theme}.css").write_text("\n".join(styles))
         runtime = source.replace("o(54361);", "export const load=o;")
         (root / "runtime.js").write_text(
             runtime.replace('import("./"+o.u(a))', 'import("./ha/"+o.u(a))')

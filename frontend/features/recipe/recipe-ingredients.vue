@@ -199,6 +199,7 @@ const format = computed(() =>
         :active="mode"
         size="s"
         variant="neutral"
+        active-variant="brand"
         role="group"
         :aria-label="`${i18n.t('recipe.composition.title')}. ${i18n.t(`recipe.composition.${mode}`)}`"
         @value-changed="changeMode"
@@ -243,6 +244,7 @@ const format = computed(() =>
   margin-block: 0;
 }
 .source-volume {
+  margin-block-start: var(--ha-space-2, 8px);
   color: var(--secondary-text-color, inherit);
 }
 .mode-status {

@@ -32,7 +32,7 @@ Use the functional mead water profiles when offered for the recipe’s BJCP Mead
 4. With a target set, select **Set up mineralization**. Select the salt forms you have. Check the automatically calculated doses for mash and sparge water, including the reserve, and any deviations from target. Match each salt form to its label. Avoid adding the author's reference doses twice. Concentrations are estimates.
 5. Select **Save water preparation** to accept the current calculation. Check deviations even if you can start the brew. Changing volumes or targets may require a new calculation. Without a target you can start without mineralization.
 
-**After v1.2.0.** The water editor accepts an **Expected kettle residue**. A target of 25 L in the fermenters plus 3 L left behind gives a planned post-boil kettle volume of 28 L at 20 °C. This field neither adds water nor rescales the recipe. Leave it blank if unknown. Enter 0 only for a known zero residue.
+**After v1.2.0.** The water editor accepts an **Expected kettle residue**. A target of 25 L in the fermenters plus 3 L left behind gives a planned post-boil kettle volume of 28 L at 20 °C. The editor shows these two volumes for the current draft before you save. While a new scale is pending, the volumes are hidden. This field neither adds water nor rescales the recipe. Leave it blank if unknown. Enter 0 only for a known zero residue.
 
 ## Before you start
 

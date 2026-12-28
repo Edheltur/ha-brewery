@@ -38,6 +38,7 @@ declare module "vue" {
       active: string;
       size: "s" | "m";
       variant: "neutral";
+      activeVariant?: "brand" | "neutral" | "success" | "warning" | "danger";
       onValueChanged?: (event: CustomEvent<{ value: string }>) => void;
     }>;
     "ha-icon": Element<{ icon: string }>;
