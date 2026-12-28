@@ -134,11 +134,15 @@ module.exports = {
     const opener = history.getByRole("button", { name: await label("history"), exact: true });
     await opener.focus();
     await opener.press("Enter");
+    await opener.and(history.locator('[aria-expanded="true"]')).waitFor();
     await history.getByText(/0 bar/).waitFor();
     assert.ok(await opener.evaluate((element) => element.matches(":focus")));
+    await history.evaluate((panel) =>
+      Promise.allSettled(panel.shadowRoot.getAnimations().map((animation) => animation.finished)),
+    );
     await opener.press("Enter");
-    await history.getByText(/0 bar/).waitFor({ state: "hidden" });
-
+    await opener.and(history.locator('[aria-expanded="false"]')).waitFor();
+    await history.getByRole("region").waitFor({ state: "hidden" });
     await click("forced_balance");
     for (const [key, value] of [
       ["initial_temperature_c", "12"],
