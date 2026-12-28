@@ -160,27 +160,30 @@ const checkedFacts = computed(() => {
           : "reported",
     };
   else delete result.harvest_year;
-  if (place.value.trim())
+  const previousOrigin = existing?.facts.growing_origin;
+  if (
+    previousOrigin?.place === place.value &&
+    previousOrigin.hemisphere === (hemisphere.value || undefined)
+  ) {
+    result.growing_origin = previousOrigin;
+  } else if (place.value.trim()) {
     result.growing_origin = {
       place: place.value.trim(),
-      source:
-        place.value.trim() === existing?.facts.growing_origin?.place &&
-        (hemisphere.value || undefined) === existing.facts.growing_origin.hemisphere
-          ? existing.facts.growing_origin.source
-          : "reported",
+      source: "reported",
       ...(hemisphere.value ? { hemisphere: hemisphere.value } : {}),
     };
-  else delete result.growing_origin;
+  } else delete result.growing_origin;
   const previousForm = existing?.facts.form;
-  const formSource =
+  if (
     previousForm?.kind === form.value &&
-    (previousForm.kind !== "unsupported" || previousForm.label === formLabel.value.trim())
-      ? previousForm.source
-      : "reported";
-  if (form.value === "unsupported")
-    result.form = { kind: form.value, label: formLabel.value.trim(), source: formSource };
-  else if (form.value) result.form = { kind: form.value, source: formSource };
-  else delete result.form;
+    (previousForm.kind !== "unsupported" || previousForm.label === formLabel.value)
+  ) {
+    result.form = previousForm;
+  } else if (form.value === "unsupported") {
+    result.form = { kind: form.value, label: formLabel.value.trim(), source: "reported" };
+  } else if (form.value) {
+    result.form = { kind: form.value, source: "reported" };
+  } else delete result.form;
   for (const key of ["retail_storage", "home_storage"] as const) {
     if (result[key] && !Object.keys(result[key]).length) delete result[key];
   }

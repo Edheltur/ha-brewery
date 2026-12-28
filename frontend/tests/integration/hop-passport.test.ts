@@ -361,7 +361,9 @@ it.each(["air", "vacuum"] as const)(
         source: "retail_manufacture_assumption",
       },
       harvest_year: { value: 2025, source: "label" },
-      growing_origin: { place: "Yakima", source: "label" },
+      growing_origin: { place: " Yakima ", source: "label" },
+      form: { kind: "unsupported", label: " Cryo ", source: "label" },
+      industrial_packed: { precision: "day", value: "2025-11-18", source: "label" },
       retail_storage: { temperature_c: 4, packaging },
     };
     row.package.facts = original;

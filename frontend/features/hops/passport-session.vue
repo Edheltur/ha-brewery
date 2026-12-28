@@ -412,49 +412,51 @@ function save(facts: HopFacts, selection: HopSelection) {
       <p v-if="!passports.length && !loading && !loadFailed">
         {{ locale.t("hop_passport.empty") }}
       </p>
-      <ul class="passports">
-        <li v-for="entry in rows" :key="entry.id">
-          <ha-list-item-button
-            class="passport-choice"
-            :aria-pressed="entry.id === selectedId"
-            :aria-disabled="blocked"
-            @click="!blocked && emit('select', entry.row)"
-          >
-            <ha-icon
-              slot="start"
-              :icon="entry.id === selectedId ? 'mdi:check-circle' : 'mdi:hops'"
-              aria-hidden="true"
+      <ha-list-base v-if="rows.length" :aria-label="locale.t('hop_passport.title')">
+        <ul class="passports" role="presentation">
+          <li v-for="entry in rows" :key="entry.id" role="presentation">
+            <ha-list-item-button
+              class="passport-choice"
+              :aria-current="entry.id === selectedId ? 'true' : undefined"
+              :aria-disabled="blocked"
+              @click="!blocked && emit('select', entry.row)"
+            >
+              <ha-icon
+                slot="start"
+                :icon="entry.id === selectedId ? 'mdi:check-circle' : 'mdi:hops'"
+                aria-hidden="true"
+              />
+              <strong slot="headline">{{ entry.displayName }}</strong>
+              <span slot="supporting-text" class="passport-description">
+                <span>{{ entry.details }}</span>
+                <span v-if="entry.retail"
+                  >{{ locale.t("hop_passport.retail") }} · {{ entry.retail }}</span
+                >
+                <span v-if="entry.purchase"
+                  >{{ locale.t("hop_passport.purchase") }} · {{ entry.purchase }}</span
+                >
+              </span>
+            </ha-list-item-button>
+            <ha-icon-button
+              v-if="canWrite"
+              :path="pencilIcon"
+              :label="
+                [
+                  locale.t('hop_passport.edit'),
+                  entry.displayName,
+                  entry.details,
+                  entry.retail && `${locale.t('hop_passport.retail')} · ${entry.retail}`,
+                  entry.purchase && `${locale.t('hop_passport.purchase')} · ${entry.purchase}`,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')
+              "
+              :disabled.prop="blocked || !connected"
+              @click="openEditor($event, entry.row)"
             />
-            <strong slot="headline">{{ entry.displayName }}</strong>
-            <span slot="supporting-text" class="passport-description">
-              <span>{{ entry.details }}</span>
-              <span v-if="entry.retail"
-                >{{ locale.t("hop_passport.retail") }} · {{ entry.retail }}</span
-              >
-              <span v-if="entry.purchase"
-                >{{ locale.t("hop_passport.purchase") }} · {{ entry.purchase }}</span
-              >
-            </span>
-          </ha-list-item-button>
-          <ha-icon-button
-            v-if="canWrite"
-            :path="pencilIcon"
-            :label="
-              [
-                locale.t('hop_passport.edit'),
-                entry.displayName,
-                entry.details,
-                entry.retail,
-                entry.purchase,
-              ]
-                .filter(Boolean)
-                .join(' · ')
-            "
-            :disabled.prop="blocked || !connected"
-            @click="openEditor($event, entry.row)"
-          />
-        </li>
-      </ul>
+          </li>
+        </ul>
+      </ha-list-base>
       <div class="actions">
         <ha-button
           v-if="canWrite"

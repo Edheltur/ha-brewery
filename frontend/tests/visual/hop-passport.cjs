@@ -26,9 +26,16 @@ async function check(page, url, width, language, dark, fontSize) {
   assert.doesNotMatch(await list.innerText(), /ea3cc848/);
   assert.ok(await list.evaluate((element) => element.scrollWidth <= element.clientWidth));
   assert.ok((await choices.nth(1).boundingBox()).height >= 44);
-  await choices.nth(1).click();
+  if (width === 320) {
+    await choices.nth(0).focus();
+    await page.keyboard.press("ArrowDown");
+    assert.ok(await choices.nth(1).evaluate((element) => element.matches(":focus-visible")));
+    await page.keyboard.press("Enter");
+  } else {
+    await choices.nth(1).click();
+  }
   await choose.click();
-  assert.equal(await choices.nth(1).getAttribute("aria-pressed"), "true");
+  assert.equal(await choices.nth(1).getAttribute("aria-current"), "true");
   const pencil = card.locator("ul.passports ha-icon-button").nth(0);
   await pencil.focus();
   await pencil.press("Enter");
@@ -46,7 +53,7 @@ async function check(page, url, width, language, dark, fontSize) {
   assert.equal(await month.nth(0).inputValue(), "");
   await editor.getByRole("button", { name: ru ? "Сохранить" : "Save", exact: true }).click();
   await choices.nth(0).waitFor();
-  assert.equal(await choices.nth(1).getAttribute("aria-pressed"), "true");
+  assert.equal(await choices.nth(1).getAttribute("aria-current"), "true");
   const saved = await page.evaluate(() =>
     window.calls.find((call) => call.type === "brewery/hop_packages/update"),
   );
