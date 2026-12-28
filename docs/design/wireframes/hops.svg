@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" xml:space="preserve" width="1120" height="1210" viewBox="0 0 1120 1210" role="img" aria-labelledby="title desc"><title id="title">Охмеление: композиция ключевых экранов</title><desc id="desc">Шесть панелей шириной 360 CSS px: сводка партии, выбор упаковки, паспорт, редактор навесок, уточнение перед кипом, отчёт. Все числа условные.</desc><style>text{font-family:Roboto,Noto Sans,DejaVu Sans,sans-serif;font-size:13px;fill:#222}.h{font-size:17px;font-weight:700}.b{font-weight:600}.m{font-size:12px;fill:#666}.action{fill:#fff;font-weight:600}</style><rect width="1120" height="1210" fill="#f5f5f5"/><g transform="translate(10 24)"><rect width="360" height="470" rx="12" fill="#fff" stroke="#ddd"/><text x="16" y="28" class="h">Партия · Технология</text><text x="16" y="56" class="t">Обзор               Технология               Состав</text><path d="M16 75H344" stroke="#ddd"/><text x="16" y="104" class="t">Водоподготовка                                ✎</text><text x="16" y="128" class="t">Подготовка засыпи                            ✎</text><text x="16" y="152" class="t">Целевой pH                                      ✎</text><text x="16" y="176" class="t">Охлаждение                                     ✎</text><path d="M16 195H344" stroke="#ddd"/><text x="16" y="224" class="b">Охмеление                                    ✎</text><text x="16" y="248" class="t">Цель SMPH            Принятый прогноз</text><text x="16" y="272" class="t">25,4 IBU                       25,3 IBU</text><text x="16" y="296" class="m">По сценариям сырья: 24,1–26,2 IBU · 27/27</text><text x="16" y="320" class="t">Northern Brewer · 60 мин              28,4 г</text><text x="16" y="344" class="t">East Kent Goldings · 10 мин                15 г</text><text x="16" y="368" class="m">Оценка старения на 10.01.2027</text></g><g transform="translate(380 24)">
+<svg xmlns="http://www.w3.org/2000/svg" xml:space="preserve" width="1120" height="1442" viewBox="0 0 1120 1442" role="img" aria-labelledby="title desc"><title id="title">Охмеление: композиция ключевых экранов</title><desc id="desc">Семь состояний шириной 360 CSS px: сводка партии с карандашом, выбор упаковки, единая Material-форма паспорта после подтверждения места выращивания, выбор карточки сорта, редактор навесок, уточнение перед кипом и отчёт. Все числа условные.</desc><style>text{font-family:Roboto,Noto Sans,DejaVu Sans,sans-serif;font-size:13px;fill:#222}.h{font-size:17px;font-weight:700}.b{font-weight:600}.m{font-size:12px;fill:#666}.action{fill:#fff;font-weight:600}</style><rect width="1120" height="1442" fill="#f5f5f5"/><g transform="translate(10 24)"><rect width="360" height="470" rx="12" fill="#fff" stroke="#ddd"/><text x="16" y="28" class="h">Партия · Технология</text><text x="16" y="56" class="t">Обзор               Технология               Состав</text><path d="M16 75H344" stroke="#ddd"/><text x="16" y="104" class="t">Водоподготовка                                ✎</text><text x="16" y="128" class="t">Подготовка засыпи                            ✎</text><text x="16" y="152" class="t">Целевой pH                                      ✎</text><text x="16" y="176" class="t">Охлаждение                                     ✎</text><path d="M16 195H344" stroke="#ddd"/><text x="16" y="224" class="b">Охмеление</text><path d="M320 227l1-5 10-10 4 4-10 10zM329 214l4 4" fill="none" stroke="#666" stroke-width="1.6" stroke-linejoin="round"/><text x="16" y="248" class="t">Цель SMPH            Принятый прогноз</text><text x="16" y="272" class="t">25,4 IBU                       25,3 IBU</text><text x="16" y="296" class="m">По сценариям сырья: 24,1–26,2 IBU · 27/27</text><text x="16" y="320" class="t">Northern Brewer · 60 мин              28,4 г</text><text x="16" y="344" class="t">East Kent Goldings · 10 мин                15 г</text><text x="16" y="368" class="m">Оценка старения на 10.01.2027</text></g><g transform="translate(380 24)">
 <rect width="360" height="510" rx="12" fill="#fff" stroke="#ddd"/>
 <text x="16" y="28" class="h">Выбрать упаковку</text>
 <text x="16" y="49" class="m">Northern Brewer · 60 мин · 28,4 г</text>
@@ -14,7 +14,7 @@
 <text x="48" y="158" class="b">Northern Brewer</text>
 <text x="48" y="175" class="m">AA 8,4 % · Германия · урожай 2025</text>
 <text x="48" y="191" class="m">Перефасовка: 02.2026</text>
-<text x="48" y="207" class="m">Покупка: 15.12.2026</text>
+<text x="48" y="207" class="m">Покупка: 12.2026</text>
 <path d="M318 177l1-5 10-10 4 4-10 10zM327 164l4 4" fill="none" stroke="#666" stroke-width="1.6" stroke-linejoin="round"/>
 <path d="M16 219H344" stroke="#ddd"/>
 <path d="M28 238v5m0-1c-10 6-12 17 0 24 12-7 10-18 0-24m-7 10 7 5 7-5m-7-15v15m-5 3 5 7 5-7" fill="none" stroke="#6c825a" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
@@ -35,56 +35,85 @@
 <text x="180" y="453" text-anchor="middle" style="fill:#007c9e">Продолжить без упаковки</text>
 <text x="180" y="485" class="m" text-anchor="middle">Отмена</text>
 </g><g transform="translate(750 24)">
-<rect width="360" height="640" rx="12" fill="#fff" stroke="#ddd"/>
+<rect width="360" height="904" rx="12" fill="#fff" stroke="#ddd"/>
 <text x="16" y="28" class="h">Редактировать паспорт</text>
 <text x="16" y="49" class="m">Northern Brewer · 60 мин · №1</text>
-<rect x="16" y="60" width="328" height="44" rx="3" fill="#f4f4f4" stroke="#ddd"/>
-<text x="26" y="75" class="m">Название</text>
-<text x="26" y="94" class="t">Northern Brewer</text>
-<rect x="16" y="112" width="120" height="28" rx="14" fill="#fff" stroke="#007c9e"/>
-<text x="76" y="130" text-anchor="middle" style="fill:#007c9e">Найти сорт</text>
-<text x="150" y="130" style="fill:#007c9e">Без привязки</text>
-<text x="16" y="157" class="m">Справочная карточка: Northern Brewer · Германия</text>
-<rect x="16" y="170" width="158" height="44" rx="3" fill="#f4f4f4" stroke="#ddd"/>
-<text x="26" y="185" class="m">Заявленная AA, %</text>
-<text x="26" y="204" class="t">9,1</text>
-<rect x="184" y="170" width="160" height="44" rx="3" fill="#f4f4f4" stroke="#ddd"/>
-<text x="194" y="185" class="m">Год урожая</text>
-<text x="194" y="204" class="t">2025</text>
-<rect x="16" y="224" width="328" height="44" rx="3" fill="#f4f4f4" stroke="#ddd"/>
-<text x="26" y="239" class="m">Перефасовка · месяц и год</text>
-<text x="26" y="258" class="t">Ноябрь</text>
-<path d="M190 244v17" stroke="#ccc"/>
-<text x="204" y="258" class="t">2026</text>
-<text x="326" y="257" class="m" text-anchor="middle">×</text>
-<text x="16" y="284" class="m">Если отдельной даты нет, используйте дату</text>
-<text x="16" y="299" class="m">изготовления на розничной упаковке.</text>
-<rect x="16" y="310" width="328" height="44" rx="3" fill="#f4f4f4" stroke="#ddd"/>
-<text x="26" y="325" class="m">Покупка · месяц и год</text>
-<text x="26" y="344" class="t">Декабрь</text>
-<path d="M190 330v17" stroke="#ccc"/>
-<text x="204" y="344" class="t">2026</text>
-<text x="326" y="343" class="m" text-anchor="middle">×</text>
-<text x="16" y="377" class="b">Хранение</text>
-<rect x="16" y="387" width="328" height="44" rx="3" fill="#f4f4f4" stroke="#ddd"/>
-<text x="26" y="402" class="m">Температура в магазине</text>
-<text x="26" y="421" class="t">+4 °C</text>
-<text x="330" y="420" class="m" text-anchor="middle">⌄</text>
-<text x="16" y="446" class="m">Допущение: барьерная упаковка (вакуум).</text>
-<rect x="16" y="458" width="328" height="44" rx="3" fill="#f4f4f4" stroke="#ddd"/>
-<text x="26" y="473" class="m">Температура дома</text>
-<text x="26" y="492" class="t">−18 °C</text>
-<text x="330" y="491" class="m" text-anchor="middle">⌄</text>
-<text x="16" y="519" class="m">Расчёт по месяцу, день условный.</text>
-<text x="16" y="540" class="b">Основания расчёта</text><text x="334" y="540" class="m" text-anchor="middle">⌄</text>
-<path d="M16 550H344" stroke="#ddd"/>
-<text x="16" y="571" class="b">Дополнительные сведения</text><text x="334" y="571" class="m" text-anchor="middle">⌄</text>
-<path d="M16 582H344" stroke="#ddd"/>
-<text x="202" y="605" class="m" text-anchor="middle">Отмена</text>
-<rect x="245" y="588" width="99" height="30" rx="15" fill="#007c9e" stroke="#007c9e"/>
-<text x="294.5" y="607" class="action" text-anchor="middle">Сохранить</text>
-<text x="16" y="628" style="fill:#b3261e">Удалить паспорт</text>
-<text x="16" y="657" class="m">При раскрытии: форма, место выращивания,</text>
-<text x="16" y="672" class="m">полушарие, пром. упаковка (месяц и год),</text>
-<text x="16" y="687" class="m">дата наблюдения, упаковка дома, примечание.</text>
-</g><g transform="translate(10 714)"><rect width="360" height="470" rx="12" fill="#fff" stroke="#ddd"/><text x="16" y="28" class="h">Охмеление · редактор</text><text x="16" y="56" class="m">Упаковки и выбранные внесения</text><text x="16" y="80" class="t">☑ Northern Brewer · 60 мин</text><text x="16" y="104" class="t">Рецепт 25,0 | Этикетка 27,1 | Стар. 28,4</text><text x="16" y="128" class="t">Выбранная навеска             [ 28,4 ] г</text><text x="16" y="152" class="t">☐ East Kent Goldings · 10 мин</text><text x="16" y="176" class="t">Рецепт 15,0 | Этикетка 15,0 | Стар. 15,0</text><text x="16" y="200" class="t">Выбранная навеска                 [ 15 ] г</text><rect x="16" y="208" width="328" height="22" rx="5" fill="#007c9e"/><text x="180" y="224" class="action" text-anchor="middle">Подобрать навески</text><text x="16" y="248" class="m">Применить колонку: рецепт / этикетка / стар.</text><text x="16" y="272" class="b">Прогноз по выбранным граммам: 25,3 IBU</text><rect x="16" y="280" width="328" height="22" rx="5" fill="#007c9e"/><text x="180" y="296" class="action" text-anchor="middle">Рассчитать диапазон IBU</text><text x="16" y="320" class="m">Допущения и подробности  ⌄</text><rect x="16" y="328" width="328" height="22" rx="5" fill="#007c9e"/><text x="180" y="344" class="action" text-anchor="middle">Сохранить</text><text x="16" y="368" class="t">Отмена</text></g><g transform="translate(380 714)"><rect width="360" height="470" rx="12" fill="#fff" stroke="#ddd"/><text x="16" y="28" class="h">Нагрев · уточнение</text><text x="16" y="56" class="m">Предкипятильный объём: 31 л при 20 °C</text><text x="16" y="80" class="m">Плотность 11,8 °P · pH 5,30</text><text x="16" y="104" class="b">Уточнение охмеления</text><text x="16" y="128" class="t">Цель                           25,3 IBU</text><text x="16" y="152" class="t">Действующие граммы           23,7 IBU</text><rect x="16" y="160" width="328" height="22" rx="5" fill="#007c9e"/><text x="180" y="176" class="action" text-anchor="middle">Уточнить навески</text><path d="M16 195H344" stroke="#ddd"/><text x="16" y="224" class="t">Внесение                   Сейчас → Предложено</text><text x="16" y="248" class="t">Northern Brewer · 60 мин        28,4 → 31,2 г</text><text x="16" y="272" class="t">East Kent Goldings · 10 мин        15 → 15 г</text><text x="16" y="296" class="m">По объёму, плотности и pH</text><rect x="16" y="304" width="328" height="22" rx="5" fill="#007c9e"/><text x="180" y="320" class="action" text-anchor="middle">Применить</text><text x="16" y="344" class="t">Оставить</text><text x="16" y="368" class="m">При принятой поправке:</text><text x="16" y="392" class="t">Вернуть навески плана старта</text><text x="16" y="416" class="m">Основное действие этапа сохраняется</text></g><g transform="translate(750 714)"><rect width="360" height="470" rx="12" fill="#fff" stroke="#ddd"/><text x="16" y="28" class="h">Отчёт · Охмеление</text><text x="16" y="56" class="m">Расчётная горечь на 42-е сутки</text><text x="16" y="80" class="t">План                            По фактам</text><text x="16" y="104" class="b">25,3 IBU                           24,8 IBU</text><path d="M16 123H344" stroke="#ddd"/><text x="16" y="152" class="t">Внесение                             План | Факт</text><text x="16" y="176" class="t">Northern Brewer                    31,2 | 31,5 г</text><text x="16" y="200" class="m">60 мин · AA 9,1 %</text><text x="16" y="224" class="t">East Kent Goldings                     15 | 15 г</text><text x="16" y="248" class="m">10 мин · AA 5,2 %</text><path d="M16 267H344" stroke="#ddd"/><text x="16" y="296" class="m">Основания и подробности  ⌄</text><text x="16" y="320" class="t">Сегодня                         25,0 IBU</text><text x="16" y="344" class="t">Через 30 суток                   23,2 IBU</text><text x="16" y="368" class="m">SMPH, не лабораторное измерение</text><text x="16" y="392" class="m">Вместо результата, при пригодных входах:</text><text x="16" y="416" class="t">Рассчитать IBU (если ещё не рассчитан)</text><text x="16" y="440" class="t">Повторить расчёт IBU (после отказа)</text></g></svg>
+<rect x="16" y="60" width="328" height="46" rx="3" fill="#eee"/><path d="M16 106h328" stroke="#777"/><text x="26" y="75" class="m">Название на упаковке</text><text x="26" y="94">Northern Brewer</text>
+<text x="16" y="132" class="b">Northern Brewer</text>
+<text x="16" y="150" class="m">Германия · справочная AA 8–10 %</text>
+<path d="M320 138l1-5 10-10 4 4-10 10zM329 125l4 4" fill="none" stroke="#666" stroke-width="1.6" stroke-linejoin="round"/>
+<path d="M16 162H344" stroke="#ddd"/>
+<rect x="16" y="178" width="158" height="46" rx="3" fill="#eee"/><path d="M16 224h158" stroke="#777"/><text x="26" y="193" class="m">AA с этикетки</text><text x="26" y="212">9,1</text><text x="164" y="212" class="m" text-anchor="end">%</text>
+<rect x="184" y="178" width="160" height="46" rx="3" fill="#eee"/><path d="M184 224h160" stroke="#777"/><text x="194" y="193" class="m">Форма</text><text x="194" y="212">Гранулы</text><path d="M322 204l4 4 4-4" fill="none" stroke="#666" stroke-width="1.5"/>
+<rect x="16" y="232" width="158" height="46" rx="3" fill="#eee"/><path d="M16 278h158" stroke="#777"/><text x="26" y="247" class="m">Год урожая</text><text x="26" y="266">2025</text><path d="M152 258l4 4 4-4" fill="none" stroke="#666" stroke-width="1.5"/>
+<rect x="184" y="232" width="160" height="46" rx="3" fill="#eee"/><path d="M184 278h160" stroke="#777"/><text x="194" y="247" class="m">Полушарие</text><text x="194" y="266">Северное</text><path d="M322 258l4 4 4-4" fill="none" stroke="#666" stroke-width="1.5"/>
+<rect x="16" y="286" width="328" height="46" rx="3" fill="#eee"/><path d="M16 332h328" stroke="#777"/><text x="26" y="301" class="m">Место выращивания</text><text x="26" y="320">Германия</text>
+<rect x="16" y="340" width="328" height="46" rx="3" fill="#eee"/><path d="M16 386h328" stroke="#777"/><text x="26" y="355" class="m">Заводская упаковка</text><text x="26" y="374">Ноябрь 2025</text><path d="M294 364l8 8m0-8-8 8" stroke="#666" stroke-width="1.5"/><g transform="translate(315 361)" fill="none" stroke="#666" stroke-width="1.3"><rect x="0" y="3" width="15" height="13" rx="1"/><path d="M4 0V5M11 0V5M0 7H15"/></g>
+<rect x="16" y="394" width="328" height="46" rx="3" fill="#eee"/><path d="M16 440h328" stroke="#777"/><text x="26" y="409" class="m">Розничная перефасовка</text><text x="26" y="428">Ноябрь 2026</text><path d="M294 418l8 8m0-8-8 8" stroke="#666" stroke-width="1.5"/><g transform="translate(315 415)" fill="none" stroke="#666" stroke-width="1.3"><rect x="0" y="3" width="15" height="13" rx="1"/><path d="M4 0V5M11 0V5M0 7H15"/></g>
+<text x="16" y="455" class="m">Если отдельной даты нет, используйте дату</text>
+<text x="16" y="470" class="m">изготовления на розничной упаковке</text>
+<rect x="16" y="478" width="328" height="46" rx="3" fill="#eee"/><path d="M16 524h328" stroke="#777"/><text x="26" y="493" class="m">Покупка</text><text x="26" y="512">Декабрь 2026</text><path d="M294 502l8 8m0-8-8 8" stroke="#666" stroke-width="1.5"/><g transform="translate(315 499)" fill="none" stroke="#666" stroke-width="1.3"><rect x="0" y="3" width="15" height="13" rx="1"/><path d="M4 0V5M11 0V5M0 7H15"/></g>
+<text x="16" y="546" class="b">Температура хранения</text>
+<rect x="16" y="556" width="158" height="46" rx="3" fill="#eee"/><path d="M16 602h158" stroke="#777"/><text x="26" y="571" class="m">В магазине</text><text x="26" y="590">+4 °C</text><path d="M152 582l4 4 4-4" fill="none" stroke="#666" stroke-width="1.5"/>
+<rect x="184" y="556" width="160" height="46" rx="3" fill="#eee"/><path d="M184 602h160" stroke="#777"/><text x="194" y="571" class="m">Дома</text><text x="194" y="590">−18 °C</text><path d="M322 582l4 4 4-4" fill="none" stroke="#666" stroke-width="1.5"/>
+<rect x="16" y="610" width="328" height="46" rx="3" fill="#eee"/><path d="M16 656h328" stroke="#777"/><text x="26" y="625" class="m">Упаковка дома</text><text x="26" y="644">Вакуум</text><path d="M322 636l4 4 4-4" fill="none" stroke="#666" stroke-width="1.5"/>
+<path d="M16 668H344" stroke="#ddd"/>
+<text x="16" y="686" class="m">Оценка старения на 29.12.2026</text>
+<text x="16" y="706" class="m">Остаточная AA</text>
+<text x="184" y="706" class="m">Коэффициент F</text>
+<text x="16" y="729" class="h">8,9 %</text>
+<text x="184" y="729" class="h">0,9777</text>
+<text x="16" y="753" class="b">Основания расчёта</text>
+<path d="M326 746l5 5 5-5" fill="none" stroke="#666" stroke-width="1.5"/>
+<path d="M16 762H344" stroke="#ddd"/>
+<rect x="16" y="774" width="328" height="54" rx="3" fill="#eee"/><path d="M16 828h328" stroke="#777"/><text x="26" y="789" class="m">Примечание</text>
+<rect x="16" y="844" width="108" height="34" rx="17" fill="#007c9e"/>
+<text x="70" y="866" class="action" text-anchor="middle">Сохранить</text>
+<text x="150" y="866" style="fill:#007c9e">Отмена</text>
+<text x="16" y="891" style="fill:#b3261e">Удалить паспорт</text>
+</g>
+<g transform="translate(10 514)">
+<rect width="360" height="500" rx="12" fill="#fff" stroke="#ddd"/>
+<text x="16" y="28" class="h">Охмеление · редактор</text>
+<text x="16" y="54" class="m">Отмеченные навески меняются одним</text>
+<text x="16" y="69" class="m">коэффициентом</text>
+<text x="16" y="96" class="b">Northern Brewer · 60 мин</text>
+<rect x="16" y="105" width="17" height="17" rx="3" fill="#007c9e"/><path d="M20 113l3 3 6-7" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><text x="41" y="119" class="t">Разрешить корректировку навески</text>
+<text x="16" y="143" class="t">Рецепт 25,0 | Этикетка 27,1 | Стар. 28,4</text>
+<text x="16" y="167" class="t">Выбранная навеска</text>
+<rect x="248" y="151" width="96" height="25" rx="5" fill="#fff" stroke="#aaa"/><text x="318" y="167" text-anchor="end">28,4</text><text x="334" y="167" class="m">г</text>
+<path d="M16 181H344" stroke="#ddd"/>
+<text x="16" y="205" class="b">East Kent Goldings · 10 мин</text>
+<rect x="16" y="214" width="17" height="17" rx="3" fill="#fff" stroke="#777" stroke-width="1.5"/><text x="41" y="228" class="t">Разрешить корректировку навески</text>
+<text x="16" y="252" class="t">Рецепт 15,0 | Этикетка 15,0 | Стар. 15,0</text>
+<text x="16" y="276" class="t">Выбранная навеска</text>
+<rect x="248" y="260" width="96" height="25" rx="5" fill="#fff" stroke="#aaa"/><text x="318" y="276" text-anchor="end">15</text><text x="334" y="276" class="m">г</text>
+<rect x="16" y="290" width="328" height="32" rx="16" fill="#007c9e"/>
+<text x="180" y="310" class="action" text-anchor="middle">Подобрать навески</text>
+<text x="16" y="341" class="m">Применить колонку: рецепт / этикетка / стар.</text>
+<text x="16" y="366" class="b">Прогноз по выбранным граммам: 25,3 IBU</text>
+<rect x="16" y="382" width="328" height="32" rx="16" fill="#007c9e"/>
+<text x="180" y="402" class="action" text-anchor="middle">Рассчитать диапазон IBU</text>
+<text x="16" y="435" class="m">Допущения и подробности</text><path d="M326 428l5 5 5-5" fill="none" stroke="#666" stroke-width="1.5"/>
+<rect x="16" y="451" width="108" height="34" rx="17" fill="#007c9e"/>
+<text x="70" y="473" class="action" text-anchor="middle">Сохранить</text><text x="150" y="473" style="fill:#007c9e">Отмена</text>
+</g>
+<g transform="translate(380 554)">
+<rect width="360" height="304" rx="12" fill="#fff" stroke="#ddd"/>
+<text x="16" y="28" class="h">Выбор карточки сорта</text>
+<rect x="16" y="42" width="328" height="46" rx="3" fill="#eee"/><path d="M16 88h328" stroke="#777"/><text x="26" y="57" class="m">Название сорта</text><text x="26" y="76">Northern Brewer</text>
+<rect x="16" y="98" width="104" height="32" rx="16" fill="#fff" stroke="#007c9e"/>
+<text x="68" y="119" text-anchor="middle" style="fill:#007c9e">Найти</text>
+<text x="16" y="150" class="b">Результаты</text>
+<text x="16" y="174" class="b">Northern Brewer</text>
+<text x="16" y="193" class="m">Германия · справочная AA 8–10 %</text>
+<text x="336" y="182" text-anchor="middle">›</text>
+<path d="M16 207H344" stroke="#ddd"/>
+<text x="16" y="227" class="b">Northern Brewer (UK)</text>
+<text x="16" y="246" class="m">Великобритания</text>
+<text x="336" y="235" text-anchor="middle">›</text>
+<path d="M16 258H344" stroke="#ddd"/>
+<text x="16" y="282" style="fill:#007c9e">Без карточки сорта</text>
+<text x="344" y="282" text-anchor="end" style="fill:#007c9e">Отмена</text>
+</g>
+<g transform="translate(380 878)"><rect width="360" height="470" rx="12" fill="#fff" stroke="#ddd"/><text x="16" y="28" class="h">Нагрев · уточнение</text><text x="16" y="56" class="m">Предкипятильный объём: 31 л при 20 °C</text><text x="16" y="80" class="m">Плотность 11,8 °P · pH 5,30</text><text x="16" y="104" class="b">Уточнение охмеления</text><text x="16" y="128" class="t">Цель                           25,3 IBU</text><text x="16" y="152" class="t">Действующие граммы           23,7 IBU</text><rect x="16" y="160" width="328" height="22" rx="5" fill="#007c9e"/><text x="180" y="176" class="action" text-anchor="middle">Уточнить навески</text><path d="M16 195H344" stroke="#ddd"/><text x="16" y="224" class="t">Внесение                   Сейчас → Предложено</text><text x="16" y="248" class="t">Northern Brewer · 60 мин        28,4 → 31,2 г</text><text x="16" y="272" class="t">East Kent Goldings · 10 мин        15 → 15 г</text><text x="16" y="296" class="m">По объёму, плотности и pH</text><rect x="16" y="304" width="328" height="22" rx="5" fill="#007c9e"/><text x="180" y="320" class="action" text-anchor="middle">Применить</text><text x="16" y="344" class="t">Оставить</text><text x="16" y="368" class="m">При принятой поправке:</text><text x="16" y="392" class="t">Вернуть навески плана старта</text><text x="16" y="416" class="m">Основное действие этапа сохраняется</text></g><g transform="translate(750 948)"><rect width="360" height="470" rx="12" fill="#fff" stroke="#ddd"/><text x="16" y="28" class="h">Отчёт · Охмеление</text><text x="16" y="56" class="m">Расчётная горечь на 42-е сутки</text><text x="16" y="80" class="t">План                            По фактам</text><text x="16" y="104" class="b">25,3 IBU                           24,8 IBU</text><path d="M16 123H344" stroke="#ddd"/><text x="16" y="152" class="t">Внесение                             План | Факт</text><text x="16" y="176" class="t">Northern Brewer                    31,2 | 31,5 г</text><text x="16" y="200" class="m">60 мин · AA 9,1 %</text><text x="16" y="224" class="t">East Kent Goldings                     15 | 15 г</text><text x="16" y="248" class="m">10 мин · AA 5,2 %</text><path d="M16 267H344" stroke="#ddd"/><text x="16" y="296" class="m">Основания и подробности  ⌄</text><text x="16" y="320" class="t">Сегодня                         25,0 IBU</text><text x="16" y="344" class="t">Через 30 суток                   23,2 IBU</text><text x="16" y="368" class="m">SMPH, не лабораторное измерение</text><text x="16" y="392" class="m">Вместо результата, при пригодных входах:</text><text x="16" y="416" class="t">Рассчитать IBU (если ещё не рассчитан)</text><text x="16" y="440" class="t">Повторить расчёт IBU (после отказа)</text></g></svg>
