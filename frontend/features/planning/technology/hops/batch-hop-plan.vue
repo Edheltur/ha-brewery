@@ -517,7 +517,25 @@ function applicable(kind: "label" | "aged", column: Column) {
 }
 
 const comparisonKinds = ["label", "aged"] as const;
-const doseKinds = ["recipe_dose", ...comparisonKinds, "current_dose"] as const;
+const allDoseKinds = ["recipe_dose", ...comparisonKinds, "current_dose"] as const;
+const alternativesUnavailable = computed(() => {
+  const result = calculation.value;
+  return (
+    result &&
+    !result.label &&
+    !result.aged &&
+    !result.scenario_ranges?.label &&
+    !result.scenario_ranges?.aged &&
+    result.target.ibu_42 === undefined &&
+    result.original.ibu_42 === undefined &&
+    result.current.ibu_42 === undefined &&
+    !result.scenario_ranges?.original?.bounds &&
+    !result.scenario_ranges?.current?.bounds
+  );
+});
+const doseKinds = computed(() =>
+  alternativesUnavailable.value ? (["recipe_dose", "current_dose"] as const) : allDoseKinds,
+);
 const sharedForecastReasons = computed(() => {
   const result = calculation.value;
   if (!result) return [];
@@ -567,28 +585,19 @@ const hasCorrectionGroup = computed(() =>
   ),
 );
 
-function showColumnStatus(column: Column) {
-  return (
-    !sharedForecastReasons.value.some((reason) => reason === column.status) &&
-    !(
-      column.status === "missing_input" &&
-      (missingDetails.value.length || agingDetails.value.length)
-    )
-  );
-}
-
 function forecastText(forecast?: Calculation["current"]) {
   if (forecast?.ibu_42 !== undefined) return ibuText(forecast.ibu_42);
   if (
     !forecast ||
     sharedForecastReasons.value.some((reason) => reason === forecast.status) ||
-    (forecast.status === "missing_input" && missingDetails.value.length)
+    (forecast.status === "missing_input" &&
+      (missingDetails.value.length || agingDetails.value.length))
   )
     return "—";
   return t(`hop_plan.${forecast.status === "available" ? "missing_input" : forecast.status}`);
 }
 
-function doseText(row: Row, index: number, kind: (typeof doseKinds)[number]) {
+function doseText(row: Row, index: number, kind: (typeof allDoseKinds)[number]) {
   if (kind === "recipe_dose") {
     const amount = row.source.original.amount;
     return row.dose.unsupported_amount
@@ -597,12 +606,7 @@ function doseText(row: Row, index: number, kind: (typeof doseKinds)[number]) {
   }
   if (row.dose.unsupported_amount) return quantity(row.dose.unsupported_amount);
   const column = kind === "label" || kind === "aged" ? calculation.value?.[kind] : undefined;
-  const grams =
-    kind === "current_dose"
-      ? parseDecimal(row.grams)
-      : column && proposed(column)
-        ? column.grams[index]
-        : undefined;
+  const grams = kind === "current_dose" ? parseDecimal(row.grams) : column?.grams[index];
   return grams == null
     ? "—"
     : quantities.value.quantity({ unit: "g", value: grams }, "ingredientDose");
@@ -1111,7 +1115,8 @@ function unavailableAging(row: Row) {
               {{ t(`hop_plan.${reason}`) }}
             </p>
 
-            <div class="forecasts">
+            <p v-if="alternativesUnavailable">{{ t("hop_plan.alternatives_unavailable") }}</p>
+            <div v-if="!alternativesUnavailable || calculation.scenario_ranges" class="forecasts">
               <h5>{{ t("hop_plan.compare_forecasts") }}</h5>
               <section>
                 <p class="forecast-line">
@@ -1150,9 +1155,15 @@ function unavailableAging(row: Row) {
                     {{ t("hop_plan.neutral") }}
                   </p>
                   <template v-else-if="calculation[kind]">
-                    <p v-if="showColumnStatus(calculation[kind])">
-                      {{ t(`hop_plan.${calculation[kind].status}`) }}
+                    <p>
+                      {{
+                        t("hop_plan.search_status", {
+                          status:
+                            t(`hop_plan.${calculation[kind].status}`) ?? calculation[kind].status,
+                        })
+                      }}
                     </p>
+                    <p v-if="!proposed(calculation[kind])">{{ t("hop_plan.fallback_basis") }}</p>
                     <p v-if="calculation[kind].improved_at_limit">
                       {{ t("hop_plan.capped_improvement") }}
                     </p>
@@ -1197,10 +1208,25 @@ function unavailableAging(row: Row) {
                     → {{ row.dose.variety }}</span
                   >
                   <small>{{ timing(row.source.original) }}</small>
+                  <small v-if="!row.dose.in_correction_group">{{
+                    t("hop_plan.outside_group")
+                  }}</small>
                 </th>
                 <td v-for="kind in doseKinds" :key="kind" :class="kind" role="cell">
                   <span class="dose-label" aria-hidden="true">{{ t(`hop_plan.${kind}`) }}</span>
-                  <span>{{ doseText(row, index, kind) }}</span>
+                  <span>
+                    {{ doseText(row, index, kind) }}
+                    <small
+                      v-if="
+                        (kind === 'label' || kind === 'aged') &&
+                        calculation?.[kind] &&
+                        !proposed(calculation[kind]) &&
+                        calculation[kind].grams[index] != null
+                      "
+                    >
+                      {{ t("hop_plan.fallback_dose") }}
+                    </small>
+                  </span>
                 </td>
               </tr>
             </tbody>

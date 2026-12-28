@@ -186,7 +186,9 @@ const rangeDose = {
   in_correction_group: true,
 };
 const rangeBounds = { lower_ibu: 21.3, upper_ibu: 22.8, coverage: "3/27" };
-const rangeBasis = { scale: 1, conditions: { chiller_type: "plate" } };
+const missingHopInputs = params.has("unavailableHopResult");
+const unknownRangeF = params.has("unknownRangeF");
+const rangeBasis = { scale: 1, conditions: missingHopInputs ? {} : { chiller_type: "plate" } };
 const startHop = params.get("staleHopStart");
 const startHopPlan = {
   additions: [{ recipe_addition_index: 0, variety: "Magnum", grams: 31.5 }],
@@ -219,22 +221,30 @@ const rangeRows = [
     0.9803940892907503,
   ],
 ].map(([name, grams, id, precision, value, evaluated_on, factor], index) => ({
-  original: { ...rangeHop, name, amount: { unit: "g", value: grams } },
+  // Draft differs from the original dose only in scenarios with a forecast.
+  original: {
+    ...rangeHop,
+    name,
+    amount: { unit: "g", value: index === 0 ? 20 : grams },
+    timing: { ...rangeHop.timing, time: { unit: "min", value: index === 0 ? 60 : 10 } },
+  },
   dose: {
     recipe_addition_index: index,
     package_id: id,
     variety: name,
-    grams,
+    grams: missingHopInputs && index === 0 ? 20 : grams,
     in_correction_group: index === 0,
   },
-  correctable: index === 0,
+  correctable: true,
   snapshot: {
     passport: {
       id,
       facts: { name, declared_aa_pct: 5.7, purchased: { precision, value, source: "reported" } },
     },
     evaluated_on,
-    aging: { factor },
+    ...(unknownRangeF && index === 0
+      ? { unavailable_reason: "missing_start" }
+      : { aging: { factor } }),
   },
 }));
 const rangePackages = assignedRange
@@ -244,10 +254,16 @@ const initialRangePlan = assignedRange
   ? { additions: rangeRows.map(({ dose }) => dose), packages: rangePackages }
   : undefined;
 let savedRangePlan;
+let rangeComparison;
+let rangeConfirmation;
 if (hopRange)
   recipe.beerjson.ingredients.hop_additions = assignedRange
     ? rangeRows.map(({ original }) => original)
     : [rangeHop];
+if (missingHopInputs) {
+  delete recipe.beerjson.original_gravity;
+  delete recipe.beerjson.boil;
+}
 const notesMode = params.get("recipeNotes");
 if (notesMode) {
   recipe.beerjson = await fetch("./recipe-notes.json").then((response) => response.json());
@@ -1264,76 +1280,119 @@ const callWS = async (msg) => {
       waterRevision++;
       return waterBatch();
     case "brewery/batches/preview_hop_calculation":
+    case "brewery/batches/search_hop_calculation":
     case "brewery/batches/range_hop_calculation": {
       if (!hopRange) throw Error(msg.type);
-      const expanded = msg.type === "brewery/batches/range_hop_calculation";
+      const expanded = msg.type.endsWith("/range_hop_calculation");
+      const search = msg.type.endsWith("/search_hop_calculation");
+      const additions = JSON.stringify(msg.additions);
+      const comparison = expanded && msg.comparison_id ? rangeComparison : undefined;
+      if (
+        msg.comparison_id &&
+        (comparison?.id !== msg.comparison_id || comparison.additions !== additions)
+      ) {
+        throw Error("Range requires the current search comparison");
+      }
       if (expanded) {
         await new Promise((resolve) => (window.fixture.finishRange = resolve));
       }
       const changedDose = msg.additions[0]?.in_correction_group === false;
-      if (params.has("refreshHopBasis") && changedDose && !expanded) {
+      if (params.has("refreshHopBasis") && changedDose && !expanded && !search) {
         await new Promise((resolve) => (window.fixture.finishBasisPreview = resolve));
       }
-      if (params.has("unavailableHopResult")) {
-        const missing = { status: "missing_input" };
-        return {
-          batch_id: msg.batch_id,
-          batch_revision: 5,
-          recipe_revision: 1,
-          model: "smph-1",
-          draft: {
-            basis: rangeBasis,
-            additions: msg.additions,
-            packages: structuredClone(rangePackages),
-            author_ibu: { value: { value: 28, unit: "IBU" } },
-          },
-          target: missing,
-          current: missing,
-          original: missing,
-          missing_inputs: ["original_gravity", "boil", "pre_boil_volume", "chiller"],
-        };
-      }
-      const result = { status: "available", ibu_42: 22.8 };
-      return {
+      const missing = { status: "missing_input" };
+      const target = { status: "available", ibu_42: 36.1 };
+      const current =
+        unknownRangeF || missingHopInputs ? missing : { status: "available", ibu_42: 22.8 };
+      const original =
+        unknownRangeF || missingHopInputs ? missing : { status: "available", ibu_42: 20.5 };
+      const result = {
         batch_id: msg.batch_id,
         batch_revision: savedRangePlan ? 6 : 5,
         recipe_revision: 1,
         model: changedDose ? "smph-refresh" : "smph-1",
-        confirmation_id: expanded ? "expanded" : "basic",
         draft: {
           basis: rangeBasis,
           additions: msg.additions,
           packages: structuredClone(rangePackages),
+          ...(missingHopInputs && { author_ibu: { value: { value: 28, unit: "IBU" } } }),
         },
-        target: result,
-        current: result,
-        original: result,
-        ...(expanded && {
-          label: {
-            grams: assignedRange ? [31.5, 15] : [31.5],
-            status: "confirmed",
-            scenario_forecast: { status: "available", ibu_42: 36.1 },
-            forecast: params.has("unknownRangeF") ? { status: "missing_input" } : result,
+        target: missingHopInputs ? missing : target,
+        current,
+        original,
+        ...(missingHopInputs && {
+          missing_inputs: ["original_gravity", "boil", "pre_boil_volume", "chiller"],
+        }),
+      };
+      if (search && !missingHopInputs && !changedDose) {
+        const label = {
+          grams: assignedRange ? [35, 15] : [35],
+          status: "confirmed",
+          factor: 1.75,
+          scenario_forecast: target,
+          forecast: unknownRangeF ? missing : { status: "available", ibu_42: 25.4 },
+        };
+        rangeComparison = {
+          id: "search-comparison",
+          additions,
+          label,
+          aged: {
+            ...label,
+            status: unknownRangeF ? "missing_input" : "budget",
+            factor: null,
+            scenario_forecast: label.forecast,
           },
-          scenario_ranges: {
+        };
+      } else {
+        rangeComparison = comparison ? { ...comparison, id: "range-comparison" } : undefined;
+      }
+      if (rangeComparison) {
+        const { id, label, aged } = rangeComparison;
+        Object.assign(result, { comparison_id: id, label, aged });
+      }
+      rangeConfirmation =
+        current.status === "available"
+          ? { id: rangeComparison?.id ?? (expanded ? "expanded" : "basic"), additions }
+          : undefined;
+      if (rangeConfirmation) result.confirmation_id = rangeConfirmation.id;
+      if (expanded) {
+        const unavailable = { coverage: "0/?", reason: "missing_input" };
+        result.scenario_ranges = {
+          current:
+            current.status === "available"
+              ? { bounds: rangeBounds, coverage: "3/27", reason: "budget" }
+              : unavailable,
+          original:
+            original.status === "available" ? { coverage: "0/27", reason: "budget" } : unavailable,
+          ...(rangeComparison && {
             label: {
               bounds: { lower_ibu: 35.2, upper_ibu: 37.4, coverage: "9/9" },
               coverage: "9/9",
             },
-            current: { bounds: rangeBounds, coverage: "3/27", reason: "budget" },
-            original: { coverage: "0/27", reason: "budget" },
-          },
-        }),
-      };
+            aged: unknownRangeF ? unavailable : { coverage: "0/27", reason: "budget" },
+          }),
+        };
+      }
+      window.fixture.hopCalculation = structuredClone(result);
+      return result;
     }
     case "brewery/batches/save_hop_plan":
-      if (!hopRange || msg.confirmation_id !== "expanded") throw Error(msg.type);
+      if (
+        !hopRange ||
+        (unknownRangeF
+          ? "confirmation_id" in msg
+          : rangeConfirmation?.id !== msg.confirmation_id ||
+            rangeConfirmation.additions !== JSON.stringify(msg.additions))
+      )
+        throw Error(msg.type);
       savedRangePlan = {
         additions: structuredClone(msg.additions),
         packages: structuredClone(rangePackages),
         basis: rangeBasis,
-        target_ibu: 22.8,
-        forecast: { baseline_ibu: 22.8, range: rangeBounds, model_version: "smph-1" },
+        ...(!unknownRangeF && {
+          target_ibu: 36.1,
+          forecast: { baseline_ibu: 22.8, range: rangeBounds, model_version: "smph-1" },
+        }),
       };
       return { batch: { id: "batch-1", hop_plan: structuredClone(savedRangePlan) }, revision: 6 };
     case "brewery/carbonation/get":
@@ -1566,7 +1625,10 @@ const callWS = async (msg) => {
               }))
             : [{ original: rangeHop, dose: rangeDose, correctable: true }],
           hop_plan_status: savedRangePlan ? "current" : "recipe",
-          ...(savedRangePlan && { effective_hop_ibu: 22.8, effective_hop_range: rangeBounds }),
+          ...(savedRangePlan?.forecast && {
+            effective_hop_ibu: 22.8,
+            effective_hop_range: rangeBounds,
+          }),
         }),
         recipe_name: recipe.beerjson.name,
         completed_brew: batchStatus === "completed",
