@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onScopeDispose, ref, shallowRef, useTemplateRef, watch } from "vue";
+import HopRangeResult from "../../hop-range-result.vue";
 import HopPassportPicker from "../../../hops/hop-passport-picker.vue";
 import {
   hopAgingReason,
@@ -10,6 +11,7 @@ import {
 import { useRecipeScreenUi } from "../../../../shared/components/recipe-screen-ui";
 import {
   createQuantityFormatter,
+  massInGrams,
   quantityUnitLabel,
 } from "../../../../shared/formatting/quantity-format";
 import { restoreDeletionFocus } from "../../../../shared/ha/ha-confirm-deletion";
@@ -111,9 +113,145 @@ const referenceOnly = computed(
     props.batch.hop_plan_outdated ||
     (historical.value && props.batch.batch.hop_plan_at_start !== "plan"),
 );
-const savedRange = computed(() =>
-  referenceOnly.value ? saved.value?.forecast?.range : props.batch.effective_hop_range,
+const activePlan = computed(() => (referenceOnly.value ? undefined : saved.value));
+const correction = computed(() =>
+  historical.value && activePlan.value ? props.batch.batch.hop_correction : undefined,
 );
+const summaryForecast = computed(() => props.batch.effective_hop_ibu);
+const summaryTarget = computed(() =>
+  correction.value ? activePlan.value?.forecast?.baseline_ibu : activePlan.value?.target_ibu,
+);
+const summaryBasis = computed(() => correction.value?.forecast ?? activePlan.value?.forecast);
+const knownIssues = computed(() => {
+  const reason = activePlan.value?.unavailable_reason;
+  return reason && reason !== "manual_plan"
+    ? i18n.value.translateOptional(`hop_plan.${reason}`)
+    : undefined;
+});
+const activeSnapshots = computed(() =>
+  summaryGroups.value.flatMap(({ rows }) =>
+    rows.flatMap(({ index, hop, snapshot }) => (snapshot ? [{ index, hop, snapshot }] : [])),
+  ),
+);
+
+const referenceRows = computed(() => {
+  const plan = referenceOnly.value ? saved.value : undefined;
+  return (plan?.additions ?? []).map((dose) => ({
+    dose,
+    timing: timing(plan?.basis?.additions?.[dose.recipe_addition_index] ?? {}),
+    snapshot: dose.package_id ? plan?.packages[dose.package_id] : undefined,
+  }));
+});
+
+type Hop = (typeof summary.value)[number];
+type SummaryRow = { index: number; hop: Hop; original?: Hop; snapshot?: PackageSnapshot };
+type SummaryGroup = {
+  index: number;
+  use: NonNullable<Hop["timing"]>["use"];
+  step: number | undefined;
+  rows: SummaryRow[];
+  total: number | undefined;
+};
+const summaryGroups = computed(() => {
+  const brew = props.batch.batch.brew;
+  const originals = "recipe" in brew ? brew.recipe.beerjson.ingredients.hop_additions : undefined;
+  const packages = new Map(
+    activePlan.value?.additions.map(({ recipe_addition_index, package_id }) => [
+      recipe_addition_index,
+      package_id,
+    ]),
+  );
+  const groups: SummaryGroup[] = [];
+  for (const [index, hop] of summary.value.entries()) {
+    const { use, step } = hop.timing ?? {};
+    const previous = groups.at(-1);
+    const group =
+      previous && previous.use === use && previous.step === step
+        ? previous
+        : { index, use, step, rows: [], total: 0 };
+    if (group !== previous) groups.push(group);
+    const grams = hop.amount && massInGrams(hop.amount);
+    group.total =
+      group.total === undefined || grams === undefined ? undefined : group.total + grams;
+    const id = packages.get(index);
+    group.rows.push({
+      index,
+      hop,
+      original: originals?.[index] ?? props.batch.hop_editor_rows?.[index]?.original,
+      snapshot: id ? activePlan.value?.packages[id] : undefined,
+    });
+  }
+  return groups;
+});
+
+function summaryDose(amount: Hop["amount"]): string {
+  if (!amount) return "—";
+  const grams = massInGrams(amount);
+  return grams === undefined
+    ? quantity(amount)
+    : (quantities.value.quantity({ unit: "g", value: grams }, "ingredientDose") ?? "—");
+}
+
+function changedDose(hop: Hop, original: Hop) {
+  const grams = hop.amount && massInGrams(hop.amount);
+  const originalGrams = original.amount && massInGrams(original.amount);
+  if (grams !== undefined && originalGrams !== undefined) return grams !== originalGrams;
+  return !samePassportValue(hop.amount, original.amount);
+}
+
+function snapshotAA(snapshot: PackageSnapshot) {
+  const label = snapshot.passport.facts.declared_aa_pct;
+  if (label === undefined) return t("hop_passport.unknown_aa");
+  const remaining = snapshot.aging?.remaining_aa;
+  const aa = (value: number) => quantities.value.number(value, "%", "hopRemainingAlpha");
+  return `AA ${aa(label)}${remaining == null ? "" : ` → ${aa(remaining * 100)}`}%`;
+}
+
+function snapshotIssue(snapshot: PackageSnapshot) {
+  if (snapshot.aging) return;
+  const reason = hopAgingReason(snapshot.unavailable_reason);
+  return t(reason ? `hop_passport.${reason}` : "hop_passport.aging_unavailable");
+}
+
+function snapshotBasis(snapshot: PackageSnapshot) {
+  const { aging, passport } = snapshot;
+  const assessed = t("hop_plan.estimated_on", { date: civilDate(snapshot.evaluated_on) });
+  if (!aging) return [assessed, snapshotIssue(snapshot)].filter(Boolean).join(" · ");
+  const { retail_storage: retail, home_storage: home } = passport.facts;
+  const temperature = (value: number) => `${format.value(value)} °C`;
+  return [
+    assessed,
+    `F ${agingFactor(aging.factor)}`,
+    aging.purchase && `${t("hop_passport.month_basis")} (${civilDate(aging.purchase)})`,
+    aging.retail === null && t("hop_passport.unknown_repacking_basis"),
+    aging.retail &&
+      `${t("hop_passport.retail_temp")} ${[
+        retail?.temperature_c === undefined
+          ? t("hop_passport.retail_default")
+          : temperature(retail.temperature_c),
+        t("hop_passport.retail_vacuum_assumption"),
+      ].join(" · ")}`,
+    aging.purchase &&
+      `${t("hop_passport.home_temp")} ${[
+        home?.temperature_c === undefined
+          ? t("hop_passport.home_default")
+          : temperature(home.temperature_c),
+        home?.packaging ? t(`hop_passport.${home.packaging}`) : t("hop_passport.packaging_default"),
+      ].join(" · ")}`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+function acceptedRange(range: ScenarioRange | undefined) {
+  if (!range) return;
+  const { bounds, coverage, reason } = range;
+  return {
+    ...(bounds && { lower_ibu: bounds.lower_ibu, upper_ibu: bounds.upper_ibu }),
+    coverage,
+    ...(reason !== undefined && { reason }),
+  };
+}
 const basisChanged = computed(
   () =>
     base.value &&
@@ -661,7 +799,7 @@ function reconcile(snapshot: Batch, before: typeof attempted.value) {
             plan?.forecast?.model_version === before.calculation.model &&
             samePassportValue(
               plan?.forecast?.range,
-              before.calculation.scenario_ranges?.current.bounds,
+              acceptedRange(before.calculation.scenario_ranges?.current),
             ) &&
             plan?.target_ibu === before.calculation.target.ibu_42 &&
             samePassportValue(plan?.basis, before.calculation.draft.basis)
@@ -846,17 +984,21 @@ function submit(preview: boolean) {
   });
 }
 
-function timing(original: EditorRow["original"]) {
+function timing(original: { timing?: EditorRow["original"]["timing"] }, grouped = false) {
   const { use, time, duration, step, continuous, specific_gravity, pH } = original.timing ?? {};
   const timeKey =
     continuous || specific_gravity || pH || !use
       ? "time"
       : use === "add_to_boil"
-        ? "before_step_end"
-        : "after_step_start";
+        ? grouped
+          ? "hop_summary_before_end"
+          : "before_step_end"
+        : grouped
+          ? "hop_summary_after_start"
+          : "after_step_start";
   return [
-    use && t(`recipe.composition.${use}`),
-    step !== undefined && t("recipe.composition.step", { value: step }),
+    !grouped && use && t(`recipe.composition.${use}`),
+    !grouped && step !== undefined && t("recipe.composition.step", { value: step }),
     time && t(`recipe.composition.${timeKey}`, { value: quantity(time) }),
     duration && t("recipe.composition.duration", { value: quantity(duration) }),
     specific_gravity &&
@@ -904,32 +1046,114 @@ function unavailableAging(row: Row) {
         @click="open"
       />
     </div>
-    <div v-show="!editing">
-      <ul class="summary">
-        <li v-for="(hop, index) in summary" :key="index">
-          {{ hop.name }} · {{ quantity(hop.amount) }} · {{ timing(hop) }}
-        </li>
-      </ul>
-      <template v-if="saved">
-        <p v-if="saved.forecast">
-          {{ t("hop_plan.saved_forecast") }} · {{ ibuText(saved.forecast.baseline_ibu) }}
+    <div v-show="!editing" class="hop-summary">
+      <div v-if="summaryForecast !== undefined" class="summary-bitterness">
+        <div>
+          <div>{{ t("hop_plan.summary_forecast") }}</div>
+          <strong>{{ ibuText(summaryForecast) }}</strong>
+        </div>
+        <div v-if="summaryTarget !== undefined">
+          <div>{{ t(correction ? "hop_plan.refinement_target" : "hop_plan.summary_target") }}</div>
+          <strong>{{ ibuText(summaryTarget) }}</strong>
+          <small v-if="correction">{{ t("hop_plan.start_forecast") }}</small>
+        </div>
+      </div>
+      <p v-else>{{ t(activePlan ? "hop_plan.summary_manual" : "hop_plan.summary_recipe") }}</p>
+      <p v-if="knownIssues">{{ knownIssues }}</p>
+      <p v-if="referenceOnly && saved">
+        {{ t(batch.hop_plan_outdated ? "hop_plan.summary_outdated" : "hop_plan.reference") }}
+      </p>
+      <HopRangeResult
+        v-if="summaryForecast !== undefined && batch.effective_hop_range"
+        :range="batch.effective_hop_range"
+        :markers="{ forecast: summaryForecast, target: summaryTarget }"
+      />
+
+      <div v-for="group in summaryGroups" :key="group.index" class="summary-group">
+        <h4 class="summary-line">
+          <span>
+            {{ group.use ? t(`recipe.composition.${group.use}`) : t("hop_plan.unknown_stage") }}
+            <template v-if="group.step !== undefined">
+              · {{ t("recipe.composition.step", { value: group.step }) }}
+            </template>
+          </span>
+          <span v-if="group.total !== undefined">
+            {{ summaryDose({ unit: "g", value: group.total }) }}
+          </span>
+        </h4>
+        <div v-for="row in group.rows" :key="row.index" class="summary-line">
+          <div>
+            <strong>{{ row.hop.name }}</strong>
+            <small>{{ timing(row.hop, true) || t("hop_plan.unknown_timing") }}</small>
+            <small v-if="row.snapshot">{{ snapshotAA(row.snapshot) }}</small>
+            <small v-if="row.snapshot && snapshotIssue(row.snapshot)">
+              {{ snapshotIssue(row.snapshot) }}
+            </small>
+          </div>
+          <div>
+            <strong>{{ summaryDose(row.hop.amount) }}</strong>
+            <small
+              v-if="
+                row.original &&
+                (changedDose(row.hop, row.original) || row.hop.name !== row.original.name)
+              "
+            >
+              {{
+                t("hop_plan.summary_recipe_dose", {
+                  dose:
+                    row.hop.name === row.original.name
+                      ? summaryDose(row.original.amount)
+                      : `${row.original.name} · ${summaryDose(row.original.amount)}`,
+                })
+              }}
+            </small>
+          </div>
+        </div>
+      </div>
+
+      <ha-expansion-panel
+        v-if="summaryBasis || activeSnapshots.length || (referenceOnly && saved)"
+        :header="t('hop_plan.basis')"
+      >
+        <p v-if="summaryBasis">
+          {{ summaryBasis.model_version }} · {{ t("hop_plan.beer_age_assumption") }}
         </p>
-        <p v-if="savedRange">
-          {{ rangeText({ bounds: savedRange, coverage: savedRange.coverage }) }}
+        <p v-if="batch.effective_hop_range">{{ t("hop_plan.saved_range_basis") }}</p>
+        <p v-for="{ index, hop, snapshot } in activeSnapshots" :key="index">
+          <strong>{{ hop.name }}</strong>
+          <template v-if="timing(hop)"> · {{ timing(hop) }}</template>
+          · {{ snapshotBasis(snapshot) }}
         </p>
-        <p v-if="referenceOnly">{{ t("hop_plan.reference") }}</p>
-        <ul v-if="referenceOnly" class="summary">
-          <li v-for="dose in saved.additions" :key="dose.recipe_addition_index">
-            {{ dose.variety }} ·
-            {{ quantity(dose.unsupported_amount ?? { unit: "g", value: dose.grams ?? 0 }) }}
-          </li>
-        </ul>
-        <p v-for="(snapshot, id) in saved.packages" :key="id">
-          {{ snapshot.passport.facts.name }} ·
-          {{ t("hop_plan.estimated_on", { date: civilDate(snapshot.evaluated_on) }) }}
-          <span v-if="snapshot.aging?.purchase"> · {{ t("hop_passport.month_basis") }}</span>
-        </p>
-      </template>
+        <template v-if="referenceOnly && saved">
+          <h4>{{ t("hop_plan.reference_details") }}</h4>
+          <p v-if="saved.forecast">
+            {{ t("hop_plan.saved_forecast") }} · {{ ibuText(saved.forecast.baseline_ibu) }} ·
+            {{ saved.forecast.model_version }}
+          </p>
+          <HopRangeResult v-if="saved.forecast?.range" :range="saved.forecast.range" />
+          <p v-if="saved.forecast?.range">{{ t("hop_plan.saved_range_basis") }}</p>
+          <p
+            v-for="{ dose, timing: pinnedTiming, snapshot } in referenceRows"
+            :key="dose.recipe_addition_index"
+            class="reference-addition"
+          >
+            <strong>{{ dose.variety }}</strong>
+            <template v-if="pinnedTiming"> · {{ pinnedTiming }}</template>
+            <template v-if="dose.unsupported_amount">
+              · {{ quantity(dose.unsupported_amount) }}</template
+            >
+            <template v-else-if="dose.grams !== undefined">
+              · {{ summaryDose({ unit: "g", value: dose.grams }) }}
+            </template>
+            <template v-if="snapshot">
+              <template v-if="snapshot.passport.facts.name !== dose.variety">
+                · {{ snapshot.passport.facts.name }}
+              </template>
+              · {{ snapshotAA(snapshot) }} · {{ snapshotBasis(snapshot) }}
+            </template>
+          </p>
+        </template>
+      </ha-expansion-panel>
     </div>
 
     <div v-if="rows" class="editor">
@@ -1409,8 +1633,33 @@ section {
   gap: var(--ha-space-2, 8px);
   min-inline-size: 0;
 }
-.summary {
-  padding-inline-start: var(--ha-space-4, 16px);
+.hop-summary,
+.summary-group {
+  display: grid;
+  gap: var(--ha-space-2, 8px);
+}
+.hop-summary > p,
+.summary-line {
+  margin: 0;
+}
+.summary-line,
+.summary-bitterness {
+  display: grid;
+  gap: var(--ha-space-2, 8px);
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+}
+.summary-line > :last-child:not(:first-child) {
+  text-align: end;
+}
+.hop-summary small {
+  display: block;
+}
+.summary-bitterness strong {
+  display: block;
+  font-size: var(--ha-font-size-xl, 20px);
+}
+.summary-group h4 {
+  font-size: inherit;
 }
 .dose {
   padding-block: var(--ha-space-2, 8px);

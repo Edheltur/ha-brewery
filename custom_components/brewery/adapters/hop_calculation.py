@@ -511,11 +511,18 @@ class HopConfirmation:
         ):
             raise HopConfirmationStaleError
         scenario_ranges = self.result.get("scenario_ranges")
+        accepted_range: HopPlanRange | None = None
+        if scenario_ranges is not None:
+            current = scenario_ranges["current"]
+            accepted_range = {"coverage": current["coverage"]}
+            if (bounds := current.get("bounds")) is not None:
+                accepted_range["lower_ibu"] = bounds["lower_ibu"]
+                accepted_range["upper_ibu"] = bounds["upper_ibu"]
+            if "reason" in current:
+                accepted_range["reason"] = current["reason"]
         return (
             forecast["ibu_42"],
             self.result["model"],
             self.result["target"].get("ibu_42"),
-            scenario_ranges["current"].get("bounds")
-            if scenario_ranges is not None
-            else None,
+            accepted_range,
         )

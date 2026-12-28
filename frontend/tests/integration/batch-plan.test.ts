@@ -71,6 +71,9 @@ const hopPlanScenarios = [
   "independent label and limited aged columns",
   "zero and unsupported measures",
   "exact forecast after lost ACK",
+  "same unavailable range after lost ACK",
+  "different unavailable range reason after lost ACK",
+  "absent rather than accepted unavailable range after lost ACK",
   "neutral lower edge after lost ACK",
   "neutral upper edge after lost ACK",
   "improving cap after lost ACK",
@@ -105,6 +108,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
   const stateChurn = scenario === "HA state churn";
   const exact =
     scenario === "exact forecast after lost ACK" ||
+    scenario.includes("unavailable range") ||
     neutral ||
     cap ||
     stateChurn ||
@@ -119,7 +123,13 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
     },
   });
   const delayedRead = scenario === "exact forecast after lost ACK";
+  const unavailableRange = scenario.includes("unavailable range");
   const bounds = { lower_ibu: 22.8, upper_ibu: 22.8, coverage: "1/27" };
+  const unknownCoverage = scenario === "same unavailable range after lost ACK";
+  const expectedRange = unavailableRange
+    ? { coverage: unknownCoverage ? "0/?" : "0/27", reason: "budget" }
+    : { ...bounds, reason: "budget" };
+  const hasRange = delayedRead || unavailableRange;
   let releaseRead: (() => void) | undefined;
   let releaseSearch: (() => void) | undefined;
   let releaseRange: (() => void) | undefined;
@@ -201,7 +211,13 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
     },
   };
   const forecast = { baseline_ibu: 22.8, model_version: "smph-1", input_basis: "a".repeat(64) };
-  let saved: { additions: (typeof dose | typeof ekgDose)[]; packages: object } | undefined =
+  let saved:
+    | {
+        additions: (typeof dose | typeof ekgDose)[];
+        packages: object;
+        forecast?: typeof forecast & { range?: typeof expectedRange };
+      }
+    | undefined =
     lostAck || stateChurn || changedPin
       ? { additions: stateChurn ? [dose, ekgDose] : [dose], packages: initialPins }
       : undefined;
@@ -372,7 +388,9 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
                     reason: "budget",
                   },
                 }),
-                current: { bounds, coverage: bounds.coverage, reason: "budget" },
+                current: unavailableRange
+                  ? expectedRange
+                  : { bounds, coverage: bounds.coverage, reason: "budget" },
                 original: { coverage: "0/27", reason: "budget" },
               },
             };
@@ -488,13 +506,13 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
             packages: saved?.packages ?? {},
             ...(exact && {
               basis,
-              forecast: delayedRead ? { ...forecast, range: bounds } : forecast,
+              forecast: hasRange ? { ...forecast, range: expectedRange } : forecast,
               target_ibu: 26.4,
             }),
           };
           if (exact)
             expect(request.confirmation_id).toBe(
-              delayedRead ? "range:31.5" : neutral ? String(appliedGrams) : "31.5",
+              hasRange ? "range:31.5" : neutral ? String(appliedGrams) : "31.5",
             );
           if (delayedRead) {
             expect(request).toMatchObject({
@@ -515,7 +533,17 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
                       [id]: { ...pinned, evaluated_on: "2026-12-10", aging: { factor: 0.8 } },
                     },
                   }
-                : confirmed;
+                : scenario === "different unavailable range reason after lost ACK"
+                  ? {
+                      ...confirmed,
+                      forecast: {
+                        ...forecast,
+                        range: { ...expectedRange, reason: "missing_input" },
+                      },
+                    }
+                  : scenario === "absent rather than accepted unavailable range after lost ACK"
+                    ? { ...confirmed, forecast }
+                    : confirmed;
             revision = 2;
             throw { code: "disconnected" };
           }
@@ -543,6 +571,11 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
                   : brew,
               hop_plan: saved,
             },
+            ...(unavailableRange &&
+              saved?.forecast && {
+                effective_hop_ibu: saved.forecast.baseline_ibu,
+                effective_hop_range: saved.forecast.range,
+              }),
             revision,
             recipe_revision: recipeRevision,
             edit_form: {
@@ -1213,6 +1246,15 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
     releaseRange!();
     await waitForUi(() => expect(hops()?.textContent).toContain("22.8 IBU · 1/27"));
   }
+  if (unavailableRange) {
+    await waitForUi(() => expect(button("Calculate IBU range")).toHaveProperty("disabled", false));
+    button("Calculate IBU range")!.click();
+    await waitForUi(() => expect(releaseRange).toBeDefined());
+    releaseRange!();
+    await waitForUi(() =>
+      expect(hops()?.textContent).toContain(`Unavailable · ${expectedRange.coverage}`),
+    );
+  }
   button("Save")!.click();
   if (liveSelection || lostAck || firstPin) {
     await waitForUi(() => expect(button("Check the plan")).toBeTruthy());
@@ -1277,6 +1319,8 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
   } else if (
     scenario === "other plan" ||
     scenario === "different pinned aging after lost ACK" ||
+    scenario === "different unavailable range reason after lost ACK" ||
+    scenario === "absent rather than accepted unavailable range after lost ACK" ||
     (firstPin && !withPreview)
   ) {
     await waitForUi(() => expect(hops()?.textContent).toContain("Planning data changed"));
@@ -1287,6 +1331,16 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
       button("Check the plan")!.click();
     }
     await waitForUi(() => expect(grams()).toBeFalsy());
+  }
+  if (scenario === "same unavailable range after lost ACK" || manualFallback) {
+    const accepted = () => hops()?.querySelector(".hop-summary .range-result");
+    if (manualFallback) {
+      expect(accepted()).toBeFalsy();
+    } else {
+      expect(accepted()?.textContent).toContain("IBU range unavailable");
+      expect(accepted()?.textContent).toContain("Checked 0 scenarios, total unknown");
+      expect(accepted()?.querySelector(".scale")).toBeNull();
+    }
   }
   const calls = callWS.mock.calls
     .map(([request]) => request.type)
@@ -2921,48 +2975,384 @@ it("waits for the latest grain preview across tabs and serializes grain writes",
   expect(percentage).toBe(0);
 });
 
-it("shows the effective hop forecast from the same overview revision", async () => {
-  const plannedAt = "2026-12-19T20:17:42Z";
-  const id = "hop-forecast-overview";
-  const initial = { forecast: { baseline_ibu: 21.3 } };
+it("keeps the Technology hop summary aligned with each saved batch revision", async () => {
+  const planned_at = "2026-12-19T20:17:42Z";
+  const id = "hop-forecast-summary";
+  const batchIds = [
+    id,
+    "accepted-at-start",
+    "accepted-without-bounds",
+    "zero-bitterness",
+    "manual-edge",
+  ];
+  const firstReads = new Map([
+    [1, 0],
+    [6, 1],
+    [9, 2],
+    [11, 3],
+    [12, 4],
+  ]);
+
+  const boil = { use: "add_to_boil", time: { value: 60, unit: "min" }, step: 1 };
+  const alpha_acid = { value: 6, unit: "%" };
+  const magnum = { name: "Magnum", amount: { value: 20, unit: "g" }, alpha_acid, timing: boil };
+  const aroma = {
+    ...magnum,
+    name: "Golding",
+    amount: { value: 15, unit: "g" },
+    timing: {
+      ...boil,
+      step: 2,
+      time: { value: 10, unit: "min" },
+      duration: { value: 15, unit: "min" },
+    },
+  };
+  const extract = { ...aroma, name: "Extract", amount: { value: 2, unit: "ml" } };
+  const original = [magnum, aroma];
+  const batch_size = { unit: "l", value: 25 };
+  const original_gravity = { unit: "sg", value: 1.055 };
+  const boil_time = { unit: "min", value: 80 };
+  const pre_boil_size = { unit: "l", value: 31 };
+  const boil_steps = [60, 10, 3, 7].map((minutes, index) => ({
+    name: `Boil step ${index + 1}`,
+    ramp_time: { unit: "sec", value: 0 },
+    step_time: { unit: "min", value: minutes },
+  }));
+  const cooling = { chiller_type: "plate" };
+  const recipe = (hops: typeof original) => ({
+    ...stout.recipe,
+    beerjson: {
+      ...stout.recipe.beerjson,
+      type: "all grain",
+      batch_size,
+      original_gravity,
+      boil: { boil_time, pre_boil_size, boil_steps },
+      ibu_estimate: { method: "Tinseth", value: { unit: "IBUs", value: 30 } },
+      ingredients: {
+        fermentable_additions: stout.recipe.beerjson.ingredients.fermentable_additions.map(
+          (grain) => ({ ...grain, type: "grain" }),
+        ),
+        hop_additions: hops,
+      },
+    },
+  });
+  const planned = { id, clarifications: cooling, brew: { planned_at, recipe_id: stout.recipe.id } };
   const started = {
     id,
-    brew: { planned_at: plannedAt, started_at: plannedAt, recipe: stout.recipe, journal: [] },
-    hop_plan: initial,
-    hop_plan_at_start: "plan",
+    clarifications: cooling,
+    brew: { planned_at, started_at: planned_at, recipe: recipe(original), journal: [] },
   };
-  const planned = {
-    id,
-    brew: { planned_at: plannedAt, recipe_id: stout.recipe.id },
-    hop_plan: initial,
+  const firstPack = "e2f765c2-8732-44c8-be52-70738d619bb1";
+  const secondPack = "4ea490ce-d719-4965-960c-4c811d8fbb03";
+  const pack = (
+    id: string,
+    declared_aa_pct: number,
+    evaluated_on: string,
+    factor: number,
+    remaining_aa: number,
+  ) => ({
+    passport: {
+      id,
+      facts: {
+        name: "Golding",
+        declared_aa_pct,
+        observed_on: "2026-11-15",
+        industrial_packed: { value: "2026-10", precision: "month", source: "reported" },
+        purchased: { value: "2026-11", precision: "month", source: "reported" },
+      },
+    },
+    evaluated_on,
+    aging_version: "garetz-1",
+    aging: {
+      start: "2026-10-15",
+      retail: null,
+      purchase: "2026-11-15",
+      reported_intervals: [{ fact: "purchased", first: "2026-11-01", last: "2026-11-30" }],
+      start_source: "industrial_date",
+      calendar_hemisphere: null,
+      period_days: [31, 0, evaluated_on === "2026-12-01" ? 16 : 17],
+      factor,
+      remaining_aa,
+      ba: {
+        base: 0.045,
+        alternatives: [0.035, 0.055],
+        from_catalog: true,
+        reference_conditions_unconfirmed: false,
+      },
+      loss: {
+        base: 0.3,
+        alternatives: [],
+        from_catalog: true,
+        reference_conditions_unconfirmed: false,
+      },
+      exposures: [
+        {
+          days: evaluated_on === "2026-12-01" ? 112.61188911396366 : 53.17136272310289,
+          retail_c: null,
+        },
+      ],
+    },
+  });
+  const packages = {
+    [firstPack]: pack(firstPack, 5.5, "2026-12-01", 0.8, 0.044),
+    [secondPack]: pack(secondPack, 7, "2026-12-02", 0.9, 0.063),
   };
+  const additions = [
+    {
+      recipe_addition_index: 0,
+      variety: "Golding",
+      grams: 31.5,
+      package_id: firstPack,
+      in_correction_group: true,
+    },
+    {
+      recipe_addition_index: 1,
+      variety: "Golding",
+      grams: 15,
+      package_id: secondPack,
+      in_correction_group: false,
+    },
+  ];
+  const basis = {
+    recipe_id: stout.recipe.id,
+    additions: original,
+    scale: 1,
+    conditions: { batch_size, original_gravity, boil_time, pre_boil_size, ...cooling },
+    version: "1",
+  };
+  const manual = { basis, packages, additions, unavailable_reason: "manual_plan" };
+  type AcceptedRange = {
+    lower_ibu?: number;
+    upper_ibu?: number;
+    coverage: string;
+    reason?: string;
+  };
+  const range: AcceptedRange = { lower_ibu: 20, upper_ibu: 30, coverage: "3/9", reason: "budget" };
+  const unavailable = { coverage: "0/9", reason: "budget" };
+  const point = { lower_ibu: 0, upper_ibu: 0, coverage: "1/1" };
+  const forecast: {
+    baseline_ibu: number;
+    range: AcceptedRange;
+    model_version: string;
+    input_basis: string;
+  } = {
+    baseline_ibu: 25,
+    range,
+    model_version: "smph-1",
+    input_basis: "a".repeat(64),
+  };
+  const plan = {
+    basis,
+    packages,
+    additions,
+    target_ibu: 28,
+    forecast,
+    author_ibu: recipe(original).beerjson.ibu_estimate,
+  };
+  const before = { ...started, hop_plan_at_start: "plan", hop_plan: plan };
+  const adjusted = {
+    ...before,
+    hop_correction: {
+      proposal_id: "corrected",
+      grams: { "0": 35 },
+      calculated_at: planned_at,
+      basis: {},
+      forecast: { baseline_ibu: 25.1, model_version: "smph-1", input_basis: "b".repeat(64) },
+    },
+  };
+  const labelAA = (snapshot: ReturnType<typeof pack>) => ({
+    unit: "%",
+    value: snapshot.passport.facts.declared_aa_pct,
+  });
+  const effective = (grams: number) =>
+    recipe([
+      {
+        ...magnum,
+        name: "Golding",
+        amount: { value: grams, unit: "g" },
+        alpha_acid: labelAA(packages[firstPack]),
+      },
+      { ...aroma, alpha_acid: labelAA(packages[secondPack]) },
+    ]);
+  const editorFields = <Dose>(hops: typeof original, doses: Dose[]) => ({
+    edit_form: { schema: [], data: {} },
+    hop_editor_rows: hops.map((hop, index) => ({
+      original: hop,
+      dose: doses[index],
+      correctable: hop.amount.unit === "g",
+    })),
+  });
+  const draftFields = editorFields(original, additions);
+  const recipeDoses = original.map((hop, index) => ({
+    recipe_addition_index: index,
+    variety: hop.name,
+    grams: hop.amount.value,
+    in_correction_group: index === 0,
+  }));
+  const currentRecipe = recipe([
+    magnum,
+    { ...aroma, timing: { ...aroma.timing, step: 4, time: { value: 7, unit: "min" } } },
+  ]);
+  const acceptedReplies = [
+    { batch: planned, effective_recipe: recipe(original), ...editorFields(original, recipeDoses) },
+    { batch: { ...planned, hop_plan: manual }, effective_recipe: effective(31.5), ...draftFields },
+    {
+      batch: { ...planned, hop_plan: plan },
+      effective_recipe: effective(31.5),
+      effective_hop_ibu: 25,
+      effective_hop_range: range,
+      ...draftFields,
+    },
+    {
+      batch: { ...planned, hop_plan: plan },
+      hop_plan_outdated: true,
+      effective_recipe: currentRecipe,
+      ...editorFields(currentRecipe.beerjson.ingredients.hop_additions, additions),
+    },
+    {
+      batch: {
+        ...started,
+        brew: { ...started.brew, recipe: currentRecipe },
+        hop_plan_at_start: "recipe",
+        hop_plan: plan,
+      },
+      effective_recipe: currentRecipe,
+    },
+    {
+      batch: before,
+      effective_recipe: effective(31.5),
+      effective_hop_ibu: 25,
+      effective_hop_range: range,
+    },
+    { batch: adjusted, effective_recipe: effective(35), effective_hop_ibu: 25.1 },
+    {
+      batch: before,
+      effective_recipe: effective(31.5),
+      effective_hop_ibu: 25,
+      effective_hop_range: range,
+    },
+  ];
+  const noBounds = { ...plan, forecast: { ...forecast, range: unavailable } };
+  const noBoundsStart = { ...before, hop_plan: noBounds };
+  // Zero doses and OG 1 give no hop or malt bitterness. Keep the known
+  // chemistry and timed boil so the zero receipt still has a valid basis.
+  const zeroGravity = { unit: "sg", value: 1 };
+  const zeroHops = original.map((hop) => ({ ...hop, amount: { unit: "g", value: 0 } }));
+  const zeroRecipe = recipe(zeroHops);
+  zeroRecipe.beerjson.original_gravity = zeroGravity;
+  zeroRecipe.beerjson.ibu_estimate.value.value = 0;
+  const zeroEffective = {
+    ...zeroRecipe,
+    beerjson: {
+      ...zeroRecipe.beerjson,
+      ingredients: {
+        ...zeroRecipe.beerjson.ingredients,
+        hop_additions: effective(0).beerjson.ingredients.hop_additions.map((hop) => ({
+          ...hop,
+          amount: { unit: "g", value: 0 },
+        })),
+      },
+    },
+  };
+  const edgeOriginal = [...original, extract];
+  const zeroPack = pack(firstPack, 0, "2026-12-01", 0, 0);
+  const unknownPack = {
+    passport: { id: secondPack, facts: { name: "Golding", observed_on: "2026-11-15" } },
+    evaluated_on: "2026-12-02",
+    aging_version: "garetz-1",
+    unavailable_reason: "missing_start",
+  };
+  const edgePlan = {
+    ...manual,
+    basis: { ...basis, additions: edgeOriginal },
+    packages: { [firstPack]: zeroPack, [secondPack]: unknownPack },
+    additions: [
+      ...additions,
+      {
+        recipe_addition_index: 2,
+        variety: "Extract",
+        unsupported_amount: extract.amount,
+        in_correction_group: false,
+      },
+    ],
+  };
+  const edgeRecipe = recipe([
+    {
+      ...magnum,
+      name: "Golding",
+      amount: { value: 31.5, unit: "g" },
+      alpha_acid: labelAA(zeroPack),
+    },
+    aroma,
+    extract,
+  ]);
   const replies = [
-    { batch: planned, effective_hop_ibu: 21.3 },
-    { batch: planned, hop_plan_outdated: true },
-    { batch: { ...planned, hop_plan: { unavailable_reason: "manual_plan" } } },
-    { batch: started, effective_hop_ibu: 21.3 },
-    { batch: started, effective_hop_ibu: 23.8 },
-    { batch: started, effective_hop_ibu: 21.3 },
-    { batch: started, effective_hop_ibu: 23.8, completed_brew: true },
-    { batch: { ...started, hop_plan_at_start: "recipe" }, completed_brew: true },
-    { batch: { ...planned, hop_plan: undefined } },
-    { batch: planned, effective_hop_ibu: 0 },
+    ...acceptedReplies,
+    {
+      batch: { ...adjusted, hop_plan: noBounds },
+      effective_recipe: effective(35),
+      effective_hop_ibu: 25.1,
+    },
+    {
+      batch: noBoundsStart,
+      effective_recipe: effective(31.5),
+      effective_hop_ibu: 25,
+      effective_hop_range: unavailable,
+    },
+    {
+      batch: {
+        ...before,
+        brew: { ...before.brew, recipe: zeroRecipe },
+        hop_plan: {
+          ...plan,
+          author_ibu: zeroRecipe.beerjson.ibu_estimate,
+          basis: {
+            ...basis,
+            additions: zeroHops,
+            conditions: { ...basis.conditions, original_gravity: zeroGravity },
+          },
+          additions: additions.map((dose) => ({ ...dose, grams: 0, in_correction_group: false })),
+          target_ibu: 0,
+          forecast: { ...forecast, baseline_ibu: 0, range: point },
+        },
+      },
+      effective_recipe: zeroEffective,
+      effective_hop_ibu: 0,
+      effective_hop_range: point,
+    },
+    {
+      batch: { ...planned, hop_plan: edgePlan },
+      effective_recipe: edgeRecipe,
+      ...editorFields(edgeOriginal, edgePlan.additions),
+    },
   ];
   let revision = 0;
-  const callWS = vi.fn(async ({ type }: { type: string }) => {
-    if (type === "brewery/batches/get")
-      return { ...replies[revision++], revision, recipe_revision: 1, recipe_name: "Dry stout" };
+  let selectedBatch = id;
+  const callWS = vi.fn(async ({ type, batch_id }: { type: string; batch_id?: string }) => {
+    if (type === "brewery/batches/get") {
+      const reply = replies[revision++];
+      const start = [...firstReads].findLast(([read]) => read <= revision)!;
+      expect(batch_id).toBe(batchIds[start[1]]);
+      return {
+        ...reply,
+        batch: { ...reply.batch, id: batch_id },
+        revision,
+        recipe_revision: 1,
+        recipe_name: "Dry stout",
+      };
+    }
     if (type === "brewery/batches/list")
       return [
         {
-          batch_id: id,
+          batch_id: selectedBatch,
           recipe_id: stout.recipe.id,
           recipe_name: "Dry stout",
-          planned_at: plannedAt,
+          planned_at,
           status: "planned",
           revision: 1,
         },
       ];
+    if (type === "brewery/batches/preview_grain") return noGrainPreview;
     if (type === "brewery/recipes/list") return [];
     throw new Error(type);
   });
@@ -2970,30 +3360,201 @@ it("shows the effective hop forecast from the same overview revision", async () 
     connected: true,
     subscribeMessage: async () => async () => {},
   });
-  const card = mountCatalog(callWS as HomeAssistant["callWS"]);
-  card.hass = { language: "en", connection, callWS: callWS as HomeAssistant["callWS"] };
-  const root = card.shadowRoot!;
+  let card: ReturnType<typeof createBreweryCard>;
+  let root: ShadowRoot;
+  const context = {
+    language: "en",
+    connection,
+    callWS: callWS as HomeAssistant["callWS"],
+    user: { id: "brewer", is_admin: false },
+    config: { time_zone: "UTC" },
+  };
   const row = () => root.querySelector<HTMLElement>(".batches ha-list-item-button");
-  const forecast = () =>
-    [...root.querySelectorAll("#batch-panel-overview > p")]
-      .find((item) => item.textContent?.includes("Saved day-42 forecast"))
-      ?.textContent?.trim();
-  await waitForUi(() => expect(row()).toBeTruthy());
-  row()!.click();
-  await waitForUi(() => expect(forecast()).toBe("Saved day-42 forecast · 21.3 IBU"));
-  for (const [index, reply] of replies.entries()) {
-    if (index === 0) continue;
-    connection.dispatchEvent(new Event("disconnected"));
-    connection.dispatchEvent(new Event("ready"));
+  const summary = () => root.querySelector<HTMLElement>("#batch-panel-technology .hop-summary")!;
+  const list = (selector: string) =>
+    [...summary().querySelectorAll(selector)].map((item) =>
+      item.textContent?.replace(/\s+/g, " ").trim(),
+    );
+  const pencil = () => root.querySelector('#batch-panel-technology [label="Edit hop plan"]');
+  const mainRange = () => summary().querySelector(":scope > .range-result");
+  const activeBitterness = () => list(".summary-bitterness strong");
+  async function openBatch(batchIndex: number) {
+    card?.remove();
+    selectedBatch = batchIds[batchIndex];
+    card = createBreweryCard();
+    card.setConfig({ navigation_history: false });
+    card.layout = undefined;
+    card.preview = false;
+    card.hass =
+      batchIndex === 0 ? context : { ...context, locale: { number_format: "decimal_comma" } };
+    document.body.append(card);
+    root = card.shadowRoot!;
+    await waitForUi(() => expect(row()).toBeTruthy());
+    row()!.click();
+    await waitForUi(() => expect(summary()).toBeTruthy());
+    root.querySelector<HTMLElement>("#batch-tab-technology")!.click();
+    await nextTick();
+  }
+  await openBatch(0);
+  const summaryCalls = () =>
+    callWS.mock.calls
+      .map(([{ type }]) => type)
+      .filter((type) => type !== "brewery/batches/preview_grain");
+  const initialCalls = summaryCalls();
+  expect(initialCalls.filter((type) => type === "brewery/batches/get")).toHaveLength(1);
+  async function refresh(next: number, verify: () => void) {
+    const start = summaryCalls().length;
+    const batchIndex = firstReads.get(next);
+    if (batchIndex === undefined) {
+      connection.dispatchEvent(new Event("disconnected"));
+      connection.dispatchEvent(new Event("ready"));
+    } else await openBatch(batchIndex);
     await waitForUi(() => {
-      expect(revision).toBe(index + 1);
-      expect(forecast()).toBe(
-        reply.effective_hop_ibu === undefined
-          ? undefined
-          : `Saved day-42 forecast · ${reply.effective_hop_ibu} IBU`,
+      expect(revision).toBe(next);
+      verify();
+    });
+    const requests = summaryCalls().slice(start);
+    expect(
+      batchIndex === undefined
+        ? requests
+        : requests.filter((type) => type === "brewery/batches/get"),
+    ).toEqual(["brewery/batches/get"]);
+  }
+  expect(list(":scope > p")).toEqual(["Per recipe"]);
+  expect(list(".summary-group h4 span:last-child")).toEqual(["20 g", "15 g"]);
+  expect(list(".summary-line > div:last-child > strong")).toEqual(["20 g", "15 g"]);
+  expect(mainRange()).toBeNull();
+  expect(pencil()).toBeTruthy();
+
+  const knownAA = (decimalComma: boolean) =>
+    decimalComma ? ["AA 5,5 → 4,4%", "AA 7 → 6,3%"] : ["AA 5.5 → 4.4%", "AA 7 → 6.3%"];
+  await refresh(2, () => {
+    expect(list(":scope > p")).toEqual(["Manual plan · no IBU forecast"]);
+    expect(list(".summary-line > div:first-child > strong")).toEqual(["Golding", "Golding"]);
+    expect(list(".summary-line > div:first-child > small")).toEqual([
+      "60 min before the end",
+      knownAA(false)[0],
+      "10 min before the end · Duration: 15 min",
+      knownAA(false)[1],
+    ]);
+    expect(list(".summary-group h4 span:last-child")).toEqual(["31.5 g", "15 g"]);
+    expect(list(".summary-line > div:last-child > small")).toEqual(["Per recipe: Magnum · 20 g"]);
+    expect(mainRange()).toBeNull();
+    expect(list("ha-expansion-panel > p").join("\n")).toMatch(
+      /12\/01\/2026.*F 0\.8.*11\/15\/2026[\s\S]*12\/02\/2026.*F 0\.9/,
+    );
+  });
+  await refresh(3, () => {
+    expect(activeBitterness()).toEqual(["25 IBU", "28 IBU"]);
+    expect(summary().textContent).toContain("Recipe target (SMPH)");
+    expect(summary().textContent).not.toContain("30 IBU");
+    expect(mainRange()?.textContent).toContain("Checked 3 of 9 scenarios");
+    expect(list(".mark").length).toBe(2);
+    expect(summary().querySelector<HTMLElement>(".mark.forecast")?.style.insetInlineStart).toBe(
+      "50%",
+    );
+    expect(summary().querySelector<HTMLElement>(".mark.target")?.style.insetInlineStart).toBe(
+      "80%",
+    );
+  });
+  const beforeLocale = callWS.mock.calls.length;
+  card!.hass = { ...context, locale: { number_format: "decimal_comma" } };
+  await nextTick();
+  expect(list(".summary-line > div:last-child > strong")).toEqual(["31,5 g", "15 g"]);
+  expect(list("ha-expansion-panel > p").join("\n")).toContain("12/01/2026");
+  expect(callWS.mock.calls.length).toBe(beforeLocale);
+
+  for (const [next, status] of [
+    [4, "Plan is outdated"],
+    [5, "Previous plan for reference"],
+  ] as const) {
+    await refresh(next, () => {
+      expect(list(":scope > p")).toEqual(["Per recipe", status]);
+      expect(activeBitterness()).toEqual([]);
+      expect(mainRange()).toBeNull();
+      expect(list(".summary-line > div:last-child > strong")).toEqual(["20 g", "15 g"]);
+      expect(summary().querySelector(".summary-group")?.textContent).not.toContain("AA");
+      const [early, late] = list(".reference-addition");
+      expect(early).toMatch(
+        /Golding.*Boil.*Step 1.*60 min before step end.*31,5 g.*AA 5,5 → 4,4%.*12\/01\/2026.*F 0,8/s,
       );
+      expect(late).toMatch(
+        /Golding.*Boil.*Step 2.*10 min before step end.*Duration: 15 min.*15 g.*AA 7 → 6,3%.*12\/02\/2026/s,
+      );
+      expect(list(".reference-addition")).toHaveLength(2);
+      expect(list(".reference-addition").join("")).not.toMatch(/Step 4|7 min/);
+      expect(list("ha-expansion-panel .range-result").join("")).toContain(
+        "Checked 3 of 9 scenarios",
+      );
+      if (next === 5) expect(pencil()).toBeNull();
     });
   }
+  for (const next of [6, 7, 8, 9, 10, 11]) {
+    await refresh(next, () => {
+      const corrected = next === 7 || next === 9;
+      expect(pencil()).toBeNull();
+      expect(activeBitterness()).toEqual(
+        corrected
+          ? ["25,1 IBU", "25 IBU"]
+          : next === 11
+            ? ["0 IBU", "0 IBU"]
+            : ["25 IBU", "28 IBU"],
+      );
+      expect(summary().textContent).toContain(
+        corrected ? "Forecast at brew start" : "Recipe target (SMPH)",
+      );
+      expect(list(".summary-line > div:last-child > strong")).toEqual([
+        next === 11 ? "0 g" : corrected ? "35 g" : "31,5 g",
+        next === 11 ? "0 g" : "15 g",
+      ]);
+      expect(
+        list(".summary-line > div:first-child > small").filter((text) => text?.startsWith("AA")),
+      ).toEqual(knownAA(true));
+      if (corrected) {
+        expect(mainRange()).toBeNull();
+      } else if (next === 10) {
+        expect(mainRange()?.textContent).toMatch(
+          /IBU range unavailable.*Checked 0 of 9 scenarios.*budget/is,
+        );
+        expect(mainRange()?.querySelector(".scale")).toBeNull();
+      } else if (next === 11) {
+        expect(mainRange()?.textContent).toContain("IBU range · 0");
+        expect(mainRange()?.querySelector(".track.point")).toBeTruthy();
+        expect(
+          [...mainRange()!.querySelectorAll<HTMLElement>(".mark")].map(
+            (node) => node.style.insetInlineStart,
+          ),
+        ).toEqual(["50%", "50%"]);
+      } else {
+        expect(mainRange()?.textContent).toMatch(
+          /IBU range · 20–30.*Checked 3 of 9 scenarios.*Partial coverage/s,
+        );
+      }
+    });
+  }
+  await refresh(12, () => {
+    expect(list(":scope > p")).toEqual(["Manual plan · no IBU forecast"]);
+    expect(list(".summary-line > div:first-child > strong")).toEqual([
+      "Golding",
+      "Golding",
+      "Extract",
+    ]);
+    expect(list(".summary-line > div:first-child > small")).toEqual([
+      "60 min before the end",
+      "AA 0 → 0%",
+      "10 min before the end · Duration: 15 min",
+      "Label AA unknown",
+      "Harvest year or a packing date is needed.",
+      "10 min before the end · Duration: 15 min",
+    ]);
+    expect(list(".summary-group h4 span:last-child")).toEqual(["31,5 g", "Boil · Step 2"]);
+    expect(list(".summary-line > div:last-child > small")).toEqual(["Per recipe: Magnum · 20 g"]);
+    expect(list(".summary-line > div:last-child > strong")).toEqual(["31,5 g", "15 g", "2 mL"]);
+    expect(mainRange()).toBeNull();
+    expect(list("ha-expansion-panel > p").join("\n")).toMatch(
+      /12\/01\/2026.*F 0.*11\/15\/2026[\s\S]*12\/02\/2026.*Harvest year/,
+    );
+  });
 });
 
 it("shows only the current saved plan's resolved style through recipe reimports", async () => {

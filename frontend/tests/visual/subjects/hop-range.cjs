@@ -335,16 +335,107 @@ async function open(page, url, language, dark, mode) {
   await checkRows();
 
   async function save() {
+    const summary = card.locator(".hop-summary");
+    const focusReturned = () => edit.and(card.locator(":focus-within")).waitFor();
     await card.getByRole("button", { name: ru ? "Сохранить" : "Save", exact: true }).click();
-    await edit.waitFor();
+    await focusReturned();
+    await summary.getByText(ru ? "Горечь на 42-е сутки" : "Day-42 bitterness").waitFor();
+    const beforeViewing = await page.evaluate(() => window.calls.length);
+    assert.deepEqual(
+      await summary.locator(".summary-bitterness strong").allTextContents(),
+      ru ? ["22,8 IBU", "36,1 IBU"] : ["22.8 IBU", "36.1 IBU"],
+    );
+    assert.equal(await summary.locator(".summary-line strong").count(), 4);
+    assert.deepEqual(
+      await summary
+        .locator(".summary-line > div:first-child > small:first-of-type")
+        .allTextContents(),
+      ru
+        ? ["За 60 мин до конца", "За 10 мин до конца · Длительность: 120 мин"]
+        : ["60 min before the end", "10 min before the end · Duration: 120 min"],
+    );
+    assert.match(await summary.locator(".summary-line").nth(1).innerText(), /20 [гg]/);
+    assert.match(
+      await summary.locator(".legend").innerText(),
+      ru ? /за диапазоном/ : /outside range/,
+    );
+    const expansion = summary.locator("ha-expansion-panel [part=summary]");
+    await expansion.focus();
+    await expansion.press("Enter");
+    await expansion.and(summary.locator('[aria-expanded="true"]')).waitFor();
+    await page.evaluate(() => window.fixture.updateHopHass(5));
+    assert.ok(
+      await expansion.evaluate(
+        (node) =>
+          node.getRootNode().activeElement === node &&
+          node.getAttribute("aria-expanded") === "true",
+      ),
+    );
     for (const expected of expectedPackages) {
-      await card
-        .locator("section > div > p")
-        .filter({ hasText: expected.name })
-        .filter({ hasText: expected.displayDay, visible: true })
-        .waitFor();
+      const row = summary.locator("ha-expansion-panel p").filter({ hasText: expected.name });
+      await row.waitFor();
+      assert.match(await row.innerText(), new RegExp(expected.displayDay.replaceAll(".", "\\.")));
+      assert.ok((await row.innerText()).includes(`F ${expected.displayFactor}`));
     }
-    const { packages, additions } = await page.evaluate(() => window.fixture.rangeReadback);
+    const geometry = await summary.evaluate((node) => {
+      const rowRect = (target) => target.getBoundingClientRect();
+      const within = [node, ...node.querySelectorAll(".summary-line, .range-result")].every(
+        (element) => element.scrollWidth <= element.clientWidth,
+      );
+      const rows = [...node.querySelectorAll(".summary-line")]
+        .map((row) => {
+          const [left, right] = row.children;
+          if (!right) return null;
+          const name = left.querySelector("strong");
+          const timing = left.querySelector("small");
+          const lines = (element) => {
+            if (!element) return 0;
+            const range = document.createRange();
+            range.selectNodeContents(element);
+            return range.getClientRects().length;
+          };
+          return {
+            separated: rowRect(left).right <= rowRect(right).left,
+            rightAligned:
+              getComputedStyle(right).textAlign === "end" &&
+              Math.abs(rowRect(right).right - rowRect(row).right) < 1,
+            nameBeforeTiming: !timing || rowRect(name).bottom <= rowRect(timing).top,
+            nameLines: lines(name),
+            timingLines: lines(timing),
+          };
+        })
+        .filter(Boolean);
+      const scale = rowRect(node.querySelector(".scale"));
+      const marker = rowRect(node.querySelector(".mark.forecast"));
+      return {
+        within,
+        rows,
+        atUpperBound: Math.abs((marker.left + marker.right) / 2 - scale.right) < 1,
+        outsideTargetAbsent: !node.querySelector(".mark.target"),
+      };
+    });
+    assert.ok(geometry.within);
+    assert.ok(
+      geometry.rows.every(
+        ({ separated, rightAligned, nameBeforeTiming }) =>
+          separated && rightAligned && nameBeforeTiming,
+      ),
+    );
+    if (page.viewportSize().width <= 384) {
+      assert.ok(geometry.rows.some(({ nameLines }) => nameLines > 1));
+      assert.ok(geometry.rows.some(({ timingLines }) => timingLines > 1));
+    }
+    assert.ok(geometry.atUpperBound && geometry.outsideTargetAbsent);
+    assert.equal(await page.evaluate(() => window.calls.length), beforeViewing);
+    const { forecast, packages, additions } = await page.evaluate(
+      () => window.fixture.rangeReadback,
+    );
+    assert.deepEqual(forecast.range, {
+      lower_ibu: 21.3,
+      upper_ibu: 22.8,
+      coverage: "3/27",
+      reason: "budget",
+    });
     assert.deepEqual(
       packages,
       Object.fromEntries(
@@ -377,10 +468,10 @@ async function open(page, url, language, dark, mode) {
       ),
       1,
     );
-    await edit.and(card.locator(":focus-within")).waitFor();
     await card.locator("#batch-tab-overview").click();
-    await result.waitFor();
-    assert.match(await result.innerText(), ru ? /Неполный охват/ : /Partial coverage/);
+    const acceptedRange = card.locator("#batch-panel-overview .range-result");
+    await acceptedRange.waitFor();
+    assert.match(await acceptedRange.innerText(), ru ? /Неполный охват/ : /Partial coverage/);
     assert.equal(await expandedCalls(), 1);
 
     await card.locator("#batch-tab-technology").click();
@@ -461,6 +552,10 @@ async function open(page, url, language, dark, mode) {
       await panel.dispose();
       await summary.dispose();
     }
+    const beforeCancel = await page.evaluate(() => window.calls.length);
+    await card.getByRole("button", { name: ru ? "Отмена" : "Cancel", exact: true }).click();
+    await focusReturned();
+    assert.equal(await page.evaluate(() => window.calls.length), beforeCancel);
   }
 
   async function check() {

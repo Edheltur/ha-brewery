@@ -4,6 +4,7 @@ import { useRecipeScreenUi } from "../../../shared/components/recipe-screen-ui";
 import { formatDateTime } from "../../../shared/formatting/date-time-format";
 import { decimalFormatter } from "../../../shared/forms/form-values";
 import type { Commands } from "../../../websocket/models.jsonschema";
+import HopRangeResult from "../hop-range-result.vue";
 import RecipeIngredients from "../../recipe/recipe-ingredients.vue";
 import RecipeDiagnostics from "../../recipe/recipe-diagnostics.vue";
 import RecipeNotes from "../../recipe/recipe-notes.vue";
@@ -32,20 +33,6 @@ const acceptedIbu = computed(() => {
   if (ibu === undefined) return undefined;
   const format = decimalFormatter(hass.value?.language ?? "en", hass.value?.locale?.number_format);
   return format(Math.round(ibu * 10) / 10);
-});
-
-const acceptedRange = computed(() => {
-  const range = props.batch.effective_hop_range;
-  if (!range) return undefined;
-  const format = decimalFormatter(hass.value?.language ?? "en", hass.value?.locale?.number_format);
-  const lower = format(Math.round(range.lower_ibu * 10) / 10);
-  const upper = format(Math.round(range.upper_ibu * 10) / 10);
-  const [covered, total] = range.coverage.split("/");
-  return {
-    value: `${lower === upper ? lower : `${lower}–${upper}`} IBU`,
-    coverage: range.coverage,
-    partial: covered !== total,
-  };
 });
 
 const historicalDates = computed(() => {
@@ -78,15 +65,7 @@ const historicalDates = computed(() => {
     <p v-if="acceptedIbu !== undefined">
       {{ i18n.t("hop_plan.saved_forecast") }} · {{ acceptedIbu }} IBU
     </p>
-    <p v-if="acceptedRange">
-      {{
-        i18n.t("hop_plan.range_result", {
-          value: acceptedRange.value,
-          coverage: acceptedRange.coverage,
-        })
-      }}
-      <template v-if="acceptedRange.partial"> · {{ i18n.t("hop_plan.range_partial") }} </template>
-    </p>
+    <HopRangeResult v-if="batch.effective_hop_range" :range="batch.effective_hop_range" />
     <RecipeDiagnostics
       v-if="hass"
       :key="batch.batch.id"
