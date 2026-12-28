@@ -31,6 +31,14 @@ module.exports = {
         ended_at: "2026-10-25T02:00:00Z",
         volume_l: 27,
         target_vols: 2.4,
+        facts: [
+          {
+            id: "reading",
+            kind: "pressure_reading",
+            at: "2026-10-25T01:15:00Z",
+            pressure_bar: 0,
+          },
+        ],
       };
       let revision = 5;
       const writes = [];
@@ -54,7 +62,10 @@ module.exports = {
         response.gas_inventory = [
           { entity_id: "sensor.cylinder_a_gas_remaining", mass_g: 10 },
           { entity_id: "sensor.cylinder_b_gas_remaining", mass_g: 12 },
-          { entity_id: "sensor.cylinder_c_gas_remaining", mass_g: 11.0871453394 },
+          {
+            entity_id: "sensor.cylinder_c_gas_remaining_purge_station_backup_brewery",
+            mass_g: 11.0871453394,
+          },
         ];
         return response;
       };
@@ -115,6 +126,17 @@ module.exports = {
     await click("new");
     await click("cancel");
     await editor.getByRole("button", { name: /#forced-a/ }).click();
+    const history = editor.locator("ha-expansion-panel").filter({
+      has: page.getByText(await label("history"), { exact: true }),
+    });
+    const opener = history.getByRole("button", { name: await label("history"), exact: true });
+    await opener.focus();
+    await opener.press("Enter");
+    await history.getByText(/0 bar/).waitFor();
+    assert.ok(await opener.evaluate((element) => element.matches(":focus")));
+    await opener.press("Enter");
+    await history.getByText(/0 bar/).waitFor({ state: "hidden" });
+
     await click("forced_balance");
     for (const [key, value] of [
       ["initial_temperature_c", "12"],
@@ -147,7 +169,7 @@ module.exports = {
     await low.waitFor();
     for (const [source, remaining] of [
       ["sensor.cylinder_b_gas_remaining", 12],
-      ["sensor.cylinder_c_gas_remaining", 11],
+      ["sensor.cylinder_c_gas_remaining_purge_station_backup_brewery", 11],
     ]) {
       await choose(cylinder, source);
       await low.waitFor({ state: "hidden" });

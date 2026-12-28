@@ -21,7 +21,9 @@ module.exports = {
     await page.evaluate(() => registerPrimingControls());
 
     async function choose(name, value) {
-      const selector = editor.locator(`ha-selector[name="${name}"]`);
+      const selector = editor
+        .locator(".fields > ha-selector")
+        .nth(["method", "primer", "fermentation", "source"].indexOf(name));
       const control = selector.locator("ha-select");
       await control.locator("ha-picker-field").getByRole("button").click();
       const label = await control.evaluate(

@@ -13,7 +13,7 @@ module.exports = {
     await editor.locator("form").waitFor();
     await page.evaluate(() => registerPrimingControls());
 
-    const method = editor.locator('ha-selector[name="method"] ha-select');
+    const method = editor.locator(".fields > ha-selector").first().locator("ha-select");
     await method.locator("ha-picker-field").getByRole("button").click();
     await method.getByText(language === "ru" ? "Шпунтование" : "Spunding", { exact: true }).click();
     await editor.getByLabel(language === "ru" ? "Цель" : "Target", { exact: true }).fill("2.4");
