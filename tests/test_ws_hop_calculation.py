@@ -45,6 +45,7 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
         hop_minutes=60,
         known_aging=True,
         extra_hop=False,
+        purchase_month=False,
     ):
         scale = 2 if scaled else 1
         self.original["batch_size"] = {"unit": "l", "value": 25 / scale}
@@ -120,8 +121,8 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
                 "declared_aa_pct": 5,
                 "observed_on": "2026-07-13",
                 "purchased": {
-                    "value": "2026-07-13",
-                    "precision": "day",
+                    "value": "2026-07" if purchase_month else "2026-07-13",
+                    "precision": "month" if purchase_month else "day",
                     "source": "label",
                 },
                 **(
@@ -941,7 +942,7 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
         self.assertTrue(original_replies.empty())
 
     async def test_preview_and_search_are_read_only_and_save_never_searches(self):
-        request, _ = await self._draft(scaled=True)
+        request, _ = await self._draft(scaled=True, purchase_month=True)
         self.client = self._connect(admin=False)
         storage = self.hass.data[websocket.STORAGE]
 
@@ -959,6 +960,8 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
         self.assertEqual(preview["result"]["draft"]["basis"]["scale"], 2)
         package = next(iter(preview["result"]["draft"]["packages"].values()))
         aging = package["aging"]
+        self.assertEqual(package["passport"]["facts"]["purchased"]["value"], "2026-07")
+        self.assertEqual(aging["purchase"], "2026-07-07")
         self.assertGreater(aging["factor"], 0)
         self.assertLess(aging["factor"], 1)
         profile = build_hot_profile(
@@ -1002,6 +1005,7 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
         self.assertTrue(save["success"], save)
         plan = save["result"]["batch"]["hop_plan"]
         self.assertEqual(plan["unavailable_reason"], "manual_plan")
+        self.assertEqual(next(iter(plan["packages"].values())), package)
         self.assertNotIn("forecast", plan)
         stale = await self._batch_command("preview_hop_calculation", **request)
         self.assertEqual(stale["error"]["code"], "planning_conflict")

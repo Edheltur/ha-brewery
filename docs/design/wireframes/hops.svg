@@ -52,16 +52,16 @@
 <text x="194" y="185" class="m">Год урожая</text>
 <text x="194" y="204" class="t">2025</text>
 <rect x="16" y="224" width="328" height="44" rx="3" fill="#f4f4f4" stroke="#ddd"/>
-<text x="26" y="239" class="m">Перефасовка</text>
-<text x="26" y="258" class="t">Ноябрь  ⌄</text>
+<text x="26" y="239" class="m">Перефасовка · месяц и год</text>
+<text x="26" y="258" class="t">Ноябрь</text>
 <path d="M190 244v17" stroke="#ccc"/>
 <text x="204" y="258" class="t">2026</text>
 <text x="326" y="257" class="m" text-anchor="middle">×</text>
 <text x="16" y="284" class="m">Если отдельной даты нет, используйте дату</text>
 <text x="16" y="299" class="m">изготовления на розничной упаковке.</text>
 <rect x="16" y="310" width="328" height="44" rx="3" fill="#f4f4f4" stroke="#ddd"/>
-<text x="26" y="325" class="m">Покупка</text>
-<text x="26" y="344" class="t">Декабрь  ⌄</text>
+<text x="26" y="325" class="m">Покупка · месяц и год</text>
+<text x="26" y="344" class="t">Декабрь</text>
 <path d="M190 330v17" stroke="#ccc"/>
 <text x="204" y="344" class="t">2026</text>
 <text x="326" y="343" class="m" text-anchor="middle">×</text>

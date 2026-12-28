@@ -35,6 +35,23 @@ async function behavior(browser, { url, manifest }, inputs, names = []) {
         "kettle-volumes",
       ]) {
     console.log(manifest.sha, name);
+    if (name === "hop-passport") {
+      const scenario = require("./hop-passport.cjs");
+      for (const width of [320, 360, 768]) {
+        for (const [language, dark, fontSize] of [
+          ["en", false, 16],
+          ["ru", true, 20],
+        ]) {
+          await withPage(
+            { viewport: { width: width + 24, height: 900 } },
+            (page) => scenario.check(page, url, width, language, dark, fontSize),
+            language,
+          );
+          console.log(name, width, language, fontSize, "passed");
+        }
+      }
+      continue;
+    }
     if (name === "hop-range") {
       for (const width of [320, 360, 768]) {
         for (const language of ["en", "ru"]) {

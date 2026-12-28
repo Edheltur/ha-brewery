@@ -5,6 +5,7 @@ import { useI18n } from "../../shared/localization/localization";
 import { restoreDeletionFocus } from "../../shared/ha/ha-confirm-deletion";
 import { useHaComponents } from "../../shared/ha/ha-components";
 import { decimalFormatter } from "../../shared/forms/form-values";
+import { pencilIcon } from "../../shared/components/pencil-icon";
 import HopPassportEditor from "./hop-passport-editor.vue";
 import {
   samePassportValue,
@@ -29,13 +30,58 @@ const format = computed(() =>
   decimalFormatter(props.hass.language, props.hass.locale?.number_format),
 );
 const host = useTemplateRef<HTMLElement>("host");
+const newButton = useTemplateRef<HTMLElement>("newButton");
+const cancelDelete = useTemplateRef<HTMLElement>("cancelDelete");
 const components = useHaComponents(
-  () => ["buttons"],
+  () => ["buttons", "lists"],
   () => props.hass,
   () => host.value,
 );
 
 const passports = shallowRef<HopPassport[]>([]);
+const language = computed(() => props.hass.language);
+function displayDate(fact: HopFacts["retail_repacked"]) {
+  if (!fact) return undefined;
+  const formatter = new Intl.DateTimeFormat(language.value, {
+    timeZone: "UTC",
+    year: "numeric",
+    month: "2-digit",
+    ...(fact.precision === "day" ? { day: "2-digit" } : {}),
+  });
+  return formatter.format(
+    new Date(`${fact.value}${fact.precision === "month" ? "-01" : ""}T00:00:00Z`),
+  );
+}
+
+const rows = computed(() => {
+  const groups = new Map<string, string[]>();
+  const entries = passports.value.map((row) => {
+    const { id, facts } = row.package;
+    const name = facts.name;
+    const details = [
+      facts.declared_aa_pct === undefined
+        ? locale.value.t("hop_passport.unknown_aa")
+        : `${locale.value.t("hop_passport.label_aa")} ${format.value(facts.declared_aa_pct)} %`,
+      facts.growing_origin?.place,
+      facts.harvest_year?.value,
+    ]
+      .filter((value) => value !== undefined)
+      .join(" · ");
+    const retail = displayDate(facts.retail_repacked);
+    const purchase = displayDate(facts.purchased);
+    const key = JSON.stringify([name, details, retail, purchase]);
+    const group = groups.get(key) ?? [];
+    group.push(id);
+    groups.set(key, group);
+    return { row, id, name, details, retail, purchase, group };
+  });
+  for (const group of groups.values()) group.sort();
+  return entries.map((entry) => ({
+    ...entry,
+    displayName:
+      entry.group.length > 1 ? `${entry.name} · №${entry.group.indexOf(entry.id) + 1}` : entry.name,
+  }));
+});
 const editor = shallowRef<{ passport?: HopPassport }>();
 const confirmation = shallowRef<HopPassport>();
 const focusReturn = shallowRef<HTMLElement>();
@@ -151,6 +197,7 @@ function reconcile(change: Change, current: HopPassport[]) {
   if (change.kind === "delete" && !row) {
     settle();
     closeConfirmation();
+    closeEditor();
     return;
   }
   if (
@@ -183,8 +230,8 @@ function settle() {
   failure.value = undefined;
 }
 function replace(row: HopPassport) {
-  const rest = passports.value.filter((item) => item.package.id !== row.package.id);
-  passports.value = [...rest, row];
+  const index = passports.value.findIndex((item) => item.package.id === row.package.id);
+  passports.value = index < 0 ? [...passports.value, row] : passports.value.with(index, row);
 }
 async function write(change: Change) {
   if (
@@ -212,6 +259,7 @@ async function write(change: Change) {
       passports.value = passports.value.filter((row) => row.package.id !== id);
       settle();
       closeConfirmation();
+      closeEditor();
     } else {
       const selection = change.selection === undefined ? {} : { selection: change.selection };
       const row =
@@ -260,8 +308,8 @@ async function write(change: Change) {
 
 function back() {
   if (attempt.value) return;
-  if (editor.value) closeEditor();
-  else if (confirmation.value) closeConfirmation();
+  if (confirmation.value) closeConfirmation();
+  else if (editor.value) closeEditor();
   else if (!loading.value) emit("close");
 }
 
@@ -277,7 +325,8 @@ function closeEditor() {
   if (attempt.value) return;
   editor.value = undefined;
   void nextTick(() => {
-    if (focusReturn.value) void restoreDeletionFocus(focusReturn.value, () => live);
+    const trigger = focusReturn.value?.isConnected ? focusReturn.value : newButton.value;
+    if (trigger) void restoreDeletionFocus(trigger, () => live && !editor.value);
   });
 }
 function askDelete(event: Event, passport: HopPassport) {
@@ -285,6 +334,10 @@ function askDelete(event: Event, passport: HopPassport) {
   deleting.value = event.currentTarget as HTMLElement;
   confirmation.value = passport;
   failure.value = undefined;
+  void nextTick(() => {
+    if (cancelDelete.value)
+      void restoreDeletionFocus(cancelDelete.value, () => live && Boolean(confirmation.value));
+  });
 }
 function closeConfirmation() {
   if (attempt.value) return;
@@ -327,109 +380,85 @@ function save(facts: HopFacts, selection: HopSelection) {
       {{ locale.t("hop_passport.reload") }}
     </ha-button>
 
-    <HopPassportEditor
-      v-if="editor"
-      :hass="hass"
-      :passport="editor.passport"
-      :cancel-disabled="Boolean(attempt)"
-      :disabled="
-        !canWrite || !connected || blocked || failure === 'conflict' || failure === 'review_create'
-      "
-      @save="save"
-      @close="closeEditor"
-    />
+    <div v-if="editor" v-show="!confirmation">
+      <HopPassportEditor
+        v-if="editor"
+        :hass="hass"
+        :passport="editor.passport"
+        :cancel-disabled="Boolean(attempt)"
+        :disabled="
+          !canWrite ||
+          !connected ||
+          blocked ||
+          failure === 'conflict' ||
+          failure === 'review_create'
+        "
+        @save="save"
+        @close="closeEditor"
+      >
+        <ha-button
+          v-if="editor.passport && canDelete"
+          type="button"
+          appearance="plain"
+          variant="danger"
+          :disabled.prop="blocked || !connected || failure === 'conflict'"
+          @click="askDelete($event, editor.passport)"
+          >{{ locale.t("ui.deletion.delete") }}</ha-button
+        >
+      </HopPassportEditor>
+    </div>
     <div v-show="!editor" class="passports">
       <h3>{{ locale.t("hop_passport.title") }}</h3>
       <p v-if="!passports.length && !loading && !loadFailed">
         {{ locale.t("hop_passport.empty") }}
       </p>
       <ul class="passports">
-        <li v-for="row in passports" :key="row.package.id">
-          <strong>{{ row.package.facts.name }}</strong>
-          <div>
-            {{
-              row.package.facts.declared_aa_pct === undefined
-                ? locale.t("hop_passport.unknown_aa")
-                : `${locale.t("hop_passport.label_aa")} ${format(row.package.facts.declared_aa_pct)} %`
-            }}
-          </div>
-          <div v-if="row.package.facts.harvest_year">
-            {{ locale.t("hop_passport.harvest") }} · {{ row.package.facts.harvest_year.value }}
-          </div>
-          <div v-if="row.package.facts.retail_repacked">
-            {{ locale.t("hop_passport.retail") }} · {{ row.package.facts.retail_repacked.value }}
-          </div>
-          <div v-if="row.package.facts.purchased">
-            {{ locale.t("hop_passport.purchase") }} · {{ row.package.facts.purchased.value }}
-          </div>
-          <div v-if="row.package.facts.growing_origin">
-            {{ row.package.facts.growing_origin.place }}
-          </div>
-          <div v-if="row.package.catalog">
-            {{ row.package.catalog.card.name }} · {{ row.package.catalog.key.slug }}
-          </div>
-          <code>{{ row.package.id }}</code>
-          <div class="actions">
-            <ha-button
-              type="button"
-              :appearance="row.package.id === selectedId ? 'filled' : 'outlined'"
-              :aria-pressed="row.package.id === selectedId"
-              :disabled.prop="blocked || Boolean(confirmation)"
-              @click="emit('select', row)"
-            >
-              {{ locale.t("hop_passport.select") }}
-            </ha-button>
-            <ha-button
-              v-if="canWrite"
-              type="button"
-              appearance="plain"
-              :disabled.prop="blocked || Boolean(confirmation)"
-              @click="openEditor($event, row)"
-            >
-              {{ locale.t("hop_passport.edit") }}
-            </ha-button>
-            <ha-button
-              v-if="canDelete"
-              type="button"
-              appearance="plain"
-              variant="danger"
-              :disabled.prop="blocked || Boolean(confirmation)"
-              @click="askDelete($event, row)"
-            >
-              {{ locale.t("ui.deletion.delete") }}
-            </ha-button>
-          </div>
+        <li v-for="entry in rows" :key="entry.id">
+          <ha-list-item-button
+            class="passport-choice"
+            :aria-pressed="entry.id === selectedId"
+            :aria-disabled="blocked"
+            @click="!blocked && emit('select', entry.row)"
+          >
+            <ha-icon
+              slot="start"
+              :icon="entry.id === selectedId ? 'mdi:check-circle' : 'mdi:hops'"
+              aria-hidden="true"
+            />
+            <strong slot="headline">{{ entry.displayName }}</strong>
+            <span slot="supporting-text" class="passport-description">
+              <span>{{ entry.details }}</span>
+              <span v-if="entry.retail"
+                >{{ locale.t("hop_passport.retail") }} · {{ entry.retail }}</span
+              >
+              <span v-if="entry.purchase"
+                >{{ locale.t("hop_passport.purchase") }} · {{ entry.purchase }}</span
+              >
+            </span>
+          </ha-list-item-button>
+          <ha-icon-button
+            v-if="canWrite"
+            :path="pencilIcon"
+            :label="
+              [
+                locale.t('hop_passport.edit'),
+                entry.displayName,
+                entry.details,
+                entry.retail,
+                entry.purchase,
+              ]
+                .filter(Boolean)
+                .join(' · ')
+            "
+            :disabled.prop="blocked || !connected"
+            @click="openEditor($event, entry.row)"
+          />
         </li>
       </ul>
-      <div
-        v-if="confirmation"
-        class="confirmation"
-        role="group"
-        :aria-label="locale.t('hop_passport.delete_question')"
-      >
-        <p>{{ locale.t("hop_passport.delete_question") }}</p>
-        <p>{{ confirmation.package.facts.name }} · {{ confirmation.package.id }}</p>
-        <div class="actions">
-          <ha-button
-            type="button"
-            appearance="plain"
-            :disabled.prop="Boolean(attempt)"
-            @click="closeConfirmation"
-            >{{ locale.t("ui.actions.cancel") }}</ha-button
-          >
-          <ha-button
-            type="button"
-            variant="danger"
-            :disabled.prop="blocked || !connected || !canDelete"
-            @click="write({ kind: 'delete', previous: confirmation })"
-          >
-            {{ locale.t("ui.deletion.delete") }}
-          </ha-button>
-        </div>
-      </div>
       <div class="actions">
         <ha-button
           v-if="canWrite"
+          ref="newButton"
           type="button"
           appearance="outlined"
           :disabled.prop="blocked || !connected || loadFailed || Boolean(confirmation)"
@@ -455,6 +484,38 @@ function save(facts: HopFacts, selection: HopSelection) {
         </ha-button>
       </div>
     </div>
+    <div
+      v-if="confirmation"
+      class="confirmation"
+      role="group"
+      :aria-label="locale.t('hop_passport.delete_question')"
+    >
+      <p>{{ locale.t("hop_passport.delete_question") }}</p>
+      <p>
+        {{
+          rows.find((row) => row.id === confirmation?.package.id)?.displayName ??
+          confirmation.package.facts.name
+        }}
+      </p>
+      <div class="actions">
+        <ha-button
+          ref="cancelDelete"
+          type="button"
+          appearance="plain"
+          :disabled.prop="Boolean(attempt)"
+          @click="closeConfirmation"
+          >{{ locale.t("ui.actions.cancel") }}</ha-button
+        >
+        <ha-button
+          type="button"
+          variant="danger"
+          :disabled.prop="blocked || !connected || !canDelete"
+          @click="write({ kind: 'delete', previous: confirmation })"
+        >
+          {{ locale.t("ui.deletion.delete") }}
+        </ha-button>
+      </div>
+    </div>
   </section>
 </template>
 
@@ -470,12 +531,28 @@ ul {
   padding: 0;
   margin: 0;
 }
-li,
-.confirmation {
+li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
   min-inline-size: 0;
-  padding: var(--ha-space-2, 8px);
-  border: 1px solid var(--divider-color);
-  border-radius: var(--ha-border-radius-md, 8px);
+  border-block-end: 1px solid var(--divider-color);
+}
+.passport-choice {
+  min-inline-size: 0;
+}
+ha-list-item-button::part(headline),
+ha-list-item-button::part(supporting-text) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.passport-description {
+  display: grid;
+  min-inline-size: 0;
+}
+.confirmation {
+  display: grid;
+  gap: var(--ha-space-2, 8px);
 }
 .actions {
   display: flex;

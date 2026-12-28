@@ -90,7 +90,37 @@ const recipe = {
     },
   },
 };
-const hopRange = params.has("hopRange");
+const hopPassport = params.has("hopPassport");
+const hopRange = params.has("hopRange") || hopPassport;
+const qaPassport = {
+  revision: 1,
+  package: {
+    id: "ea3cc848-5505-474d-b01b-ec8f4b9965a1",
+    facts: {
+      name: "Magnum",
+      declared_aa_pct: 14,
+      observed_on: "2026-12-28",
+      retail_repacked: { precision: "month", value: "2026-11", source: "reported" },
+      purchased: { precision: "day", value: "2026-12-28", source: "label" },
+      retail_storage: { temperature_c: 4, packaging: "air" },
+    },
+  },
+};
+let passportRows = [
+  qaPassport,
+  { ...qaPassport, package: { ...qaPassport.package, id: "ea3cc848-5505-474d-b01b-ec8f4b9965a2" } },
+  {
+    ...qaPassport,
+    package: {
+      id: "ea3cc848-5505-474d-b01b-ec8f4b9965a3",
+      facts: {
+        ...qaPassport.package.facts,
+        name: "Magnum · Northern growing region with a long package description",
+        declared_aa_pct: 0,
+      },
+    },
+  },
+];
 const rangeHop = {
   name: "Cascade",
   amount: { unit: "g", value: 31.5 },
@@ -893,6 +923,33 @@ const callWS = async (msg) => {
   if (waterPlanning) msg.id = ++waterMessageId;
   calls.push(msg);
   switch (msg.type) {
+    case "brewery/hop_packages/list":
+      if (!hopPassport) throw Error(msg.type);
+      return structuredClone(passportRows);
+    case "brewery/hop_packages/preview":
+      if (!hopPassport) throw Error(msg.type);
+      return {
+        evaluated_on: "2026-12-28",
+        aging_version: "garetz-1/month-midpoint-1",
+        aging: {
+          purchase: "2026-12-28",
+          period_days: [365, 29, 0],
+          factor: 0.96,
+          remaining_aa: 0.134,
+        },
+      };
+    case "brewery/hop_packages/update": {
+      if (!hopPassport) throw Error(msg.type);
+      const old = passportRows.find(({ package: passport }) => passport.id === msg.package_id);
+      if (!old || msg.expected_revision !== old.revision) throw Error("revision_conflict");
+      const row = {
+        ...old,
+        revision: old.revision + 1,
+        package: { id: msg.package_id, facts: msg.facts },
+      };
+      passportRows = passportRows.map((item) => (item === old ? row : item));
+      return structuredClone(row);
+    }
     case "brewery/recipes/list":
       return brew || (buttonStyles && params.has("empty"))
         ? []

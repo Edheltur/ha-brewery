@@ -740,6 +740,7 @@ function unavailableAging(row: Row) {
         <p v-for="(snapshot, id) in saved.packages" :key="id">
           {{ snapshot.passport.facts.name }} ·
           {{ t("hop_plan.estimated_on", { date: snapshot.evaluated_on }) }}
+          <span v-if="snapshot.aging?.purchase"> · {{ t("hop_passport.month_basis") }}</span>
         </p>
       </template>
       <ha-button
@@ -790,7 +791,6 @@ function unavailableAging(row: Row) {
               <span v-if="row.passport.facts.purchased">
                 · {{ row.passport.facts.purchased.value }}</span
               >
-              <span class="uuid">{{ row.passport.id }}</span>
             </small>
             <small v-else>{{ t("hop_passport.none") }}</small>
             <div v-if="pinnedAssignmentChanged(row)" class="package">
@@ -822,6 +822,17 @@ function unavailableAging(row: Row) {
                 · F {{ format(estimate(row)!.aging!.factor) }}</span
               >
               <span v-else> · {{ unavailableAging(row) }}</span>
+              <span v-if="estimate(row)?.aging?.purchase">
+                · {{ t("hop_passport.month_basis") }}</span
+              >
+              <span
+                v-if="
+                  estimate(row)?.passport.facts.retail_repacked?.source ===
+                  'retail_manufacture_assumption'
+                "
+              >
+                · {{ t("hop_passport.retail_manufacture_assumption") }}
+              </span>
             </small>
           </div>
           <div>
@@ -1089,8 +1100,7 @@ section {
   border-block-end: 1px solid var(--divider-color);
 }
 .package label,
-.package-name,
-.uuid {
+.package-name {
   display: block;
 }
 .package ha-input {

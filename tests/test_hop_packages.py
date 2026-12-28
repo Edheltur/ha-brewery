@@ -72,7 +72,14 @@ class HopPackageWebSocketTest(WebSocketTestCase):
         }
         preview = (await self._package("preview", facts=facts))["result"]
         self.assertEqual(preview["passport"]["facts"], facts)
-        self.assertEqual(preview["aging"]["retail"], "2026-12-10")
+        self.assertEqual(preview["aging_version"], "garetz-1/month-midpoint-1")
+        self.assertEqual(preview["aging"]["retail"], "2026-12-05")
+        self.assertEqual(preview["aging"]["purchase"], "2026-12-10")
+        self.assertEqual(preview["aging"]["period_days"], [56, 5, 16])
+        self.assertEqual(
+            preview["aging"]["reported_intervals"][1],
+            {"fact": "retail_repacked", "first": "2026-12-01", "last": "2026-12-31"},
+        )
 
         facts["purchased"]["value"] = "2026-11-30"
         preview = (await self._package("preview", facts=facts))["result"]
