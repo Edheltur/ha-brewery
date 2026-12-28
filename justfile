@@ -70,7 +70,7 @@ test-backend: generate
 
 # Run frontend source tests.
 test-frontend:
-    node --test frontend/libs/ha-css/check.cjs
+    node --test frontend/libs/ha-css/check.cjs frontend/libs/ha-css/native-controls-check.cjs
     node --test scripts/check_frontend_imports.test.cjs
     npm exec --no -- vitest run --config frontend/vite.config.ts --dir frontend
 

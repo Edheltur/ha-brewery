@@ -196,6 +196,7 @@ let restored = false;
     <template v-if="native">
       <div class="native">
         <label v-if="!stacked && label" :for="fieldId ?? id" aria-hidden="true">{{ label }}</label>
+        <!-- ha-native-allow input[type=text] | Preserves decimal editing and accessible descriptions when HA input or cross-shadow ARIA support is unavailable -->
         <input
           ref="control"
           :id="fieldId ?? id"

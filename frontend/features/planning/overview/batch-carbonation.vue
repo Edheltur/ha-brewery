@@ -1831,6 +1831,7 @@ function duration(start?: string, end = now()) {
               <p>{{ t("priming_own_portion") }}</p>
               <label
                 >{{ t("priming_source_at") }}
+                <!-- ha-native-allow input[type=datetime-local] | T15 native local date and time for priming -->
                 <input
                   v-model="primingDraft.at"
                   type="datetime-local"
@@ -1938,6 +1939,7 @@ function duration(start?: string, end = now()) {
                 :key="field"
               >
                 {{ t(field) }}
+                <!-- ha-native-allow input[type=datetime-local] | T15 native local date and time for valve assignment history -->
                 <input
                   :value="
                     assignmentDates.get(assignment)?.[field]?.text ?? localDate(assignment[field])
@@ -2045,7 +2047,13 @@ function duration(start?: string, end = now()) {
           >{{ t("current_measurement") }}</ha-checkbox
         >
         <label v-if="!fact.current && !fact.useNative"
-          >{{ t("fact_at") }}<input v-model="fact.at" type="datetime-local" step="1" required
+          >{{
+            t("fact_at")
+          }}<!-- ha-native-allow input[type=datetime-local] | T15 native local date and time for the measurement fact --><input
+            v-model="fact.at"
+            type="datetime-local"
+            step="1"
+            required
         /></label>
         <DecimalInput
           v-if="['pressure_reading', 'regulator_setting', 'spunding_setting'].includes(fact.kind)"

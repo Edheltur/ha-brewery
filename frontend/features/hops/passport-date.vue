@@ -52,6 +52,7 @@ function clear() {
   <div class="date-field">
     <label>
       <span>{{ label }} · {{ formatHint }}</span>
+      <!-- ha-native-allow input[type=month] | Native month calendar preserves partial keyboard edits for harvest and storage dates -->
       <input
         ref="input"
         type="month"

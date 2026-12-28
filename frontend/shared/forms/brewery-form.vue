@@ -609,6 +609,7 @@ function confirm() {
               ></label
             >
             <div class="input">
+              <!-- ha-native-allow input[:type=row.type] | T15 calendar row narrowed by row.control to date or datetime-local -->
               <input
                 :id="`${id}-${row.field.name}`"
                 :value="draft[row.field.name] ?? ''"
@@ -705,6 +706,7 @@ function confirm() {
         v-for="action in stackedActions ? ['confirm', 'cancel'] : ['cancel', 'confirm']"
         :key="action"
       >
+        <!-- ha-native-allow component[is=nativeActions ? 'button' : 'ha-button'] -> button | Native submit and cancel remain available before HA registration and while the action group holds focus -->
         <component
           :is="nativeActions ? 'button' : 'ha-button'"
           :class="{
@@ -720,6 +722,7 @@ function confirm() {
         >
           {{ confirmLabel ?? t("ui.actions.confirm") }}
         </component>
+        <!-- ha-native-allow component[is=nativeActions ? 'button' : 'ha-button'] -> button | Native submit and cancel remain available before HA registration and while the action group holds focus -->
         <component
           :is="nativeActions ? 'button' : 'ha-button'"
           :class="{

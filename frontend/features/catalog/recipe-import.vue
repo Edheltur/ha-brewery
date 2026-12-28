@@ -246,6 +246,7 @@ defineExpose({ pending });
         @dragover="acceptDrop"
         @drop="acceptDrop"
       >
+        <!-- ha-native-allow input[type=file][hidden] | Hidden BeerJSON file picker opened by the HA import action -->
         <input
           ref="fileInput"
           type="file"
