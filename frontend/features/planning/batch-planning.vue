@@ -29,7 +29,7 @@ import type { PlanningDraft, PlanningDrafts } from "./session/planning-draft";
 import { recipeMetrics, colorDescription } from "../recipe/recipe-heading";
 
 import DecimalInput from "../../shared/forms/decimal-input.vue";
-import { parseDecimal } from "../../shared/forms/form-values";
+import { decimalFormatter, parseDecimal } from "../../shared/forms/form-values";
 import { useHaComponents } from "../../shared/ha/ha-components";
 import BreweryForm from "../../shared/forms/brewery-form.vue";
 import { useBatchStart } from "./start/use-batch-start";
@@ -77,7 +77,8 @@ const emit = defineEmits<{
   tab: [tab: BatchTab];
   catalog: [uncertain?: boolean];
 }>();
-const { opening, hass, i18n, onlineContext, attached } = useRecipeScreenUi();
+const { opening, hass, i18n, onlineContext, attached, language, numberFormat } =
+  useRecipeScreenUi();
 const id = props.batchId;
 let previousCreationKey: string | undefined;
 const session = useBatchSession({
@@ -477,8 +478,11 @@ function restoreProcess() {
   const valid = saved?.recipe_revision === current?.recipe_revision ? saved : undefined;
   const mode = current?.process_selection?.mode;
   processMode.value = mode && mode !== "all_grain" ? mode : "mix";
-  processDuration.value = valid?.duration_seconds?.toString() ?? "";
-  processTemperature.value = valid?.temperature_c?.toString() ?? "";
+  const formatDecimal = decimalFormatter(language.value, numberFormat.value);
+  processDuration.value =
+    valid?.duration_seconds === undefined ? "" : formatDecimal(valid.duration_seconds);
+  processTemperature.value =
+    valid?.temperature_c === undefined ? "" : formatDecimal(valid.temperature_c);
 }
 watch(batch, restoreProcess, { immediate: true });
 const hasProcessParameters = computed(

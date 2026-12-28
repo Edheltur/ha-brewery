@@ -57,6 +57,7 @@ module.exports = {
     await save.click();
     await duration.waitFor();
     assert.equal(await modeValue(), "heat");
+    assert.equal(await temperature.inputValue(), language === "ru" ? "72,5" : "72.5");
     await chooseMode("boil");
     await duration.fill("601");
     await save.click();
