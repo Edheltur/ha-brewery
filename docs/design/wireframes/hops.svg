@@ -73,21 +73,21 @@
 <text x="16" y="891" style="fill:#b3261e">Удалить паспорт</text>
 </g>
 <g transform="translate(10 514)">
-<rect width="360" height="542" rx="12" fill="#fff" stroke="#ddd"/>
+<rect width="360" height="500" rx="12" fill="#fff" stroke="#ddd"/>
 <text x="16" y="28" class="h">Охмеление · редактор</text>
 <text x="16" y="54" class="m">Отмеченные навески меняются одним</text>
 <text x="16" y="69" class="m">коэффициентом</text>
 <text x="16" y="96" class="b">Northern Brewer · 60 мин</text>
-<text x="16" y="119" class="t">☑ Разрешить корректировку навески</text>
+<rect x="16" y="105" width="17" height="17" rx="3" fill="#007c9e"/><path d="M20 113l3 3 6-7" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><text x="41" y="119" class="t">Разрешить корректировку навески</text>
 <text x="16" y="143" class="t">Рецепт 25,0 | Этикетка 27,1 | Стар. 28,4</text>
 <text x="16" y="167" class="t">Выбранная навеска</text>
-<text x="344" y="167" text-anchor="end">28,4 г</text>
+<rect x="248" y="151" width="96" height="25" rx="5" fill="#fff" stroke="#aaa"/><text x="318" y="167" text-anchor="end">28,4</text><text x="334" y="167" class="m">г</text>
 <path d="M16 181H344" stroke="#ddd"/>
 <text x="16" y="205" class="b">East Kent Goldings · 10 мин</text>
-<text x="16" y="228" class="t">☐ Разрешить корректировку навески</text>
+<rect x="16" y="214" width="17" height="17" rx="3" fill="#fff" stroke="#777" stroke-width="1.5"/><text x="41" y="228" class="t">Разрешить корректировку навески</text>
 <text x="16" y="252" class="t">Рецепт 15,0 | Этикетка 15,0 | Стар. 15,0</text>
 <text x="16" y="276" class="t">Выбранная навеска</text>
-<text x="344" y="276" text-anchor="end">15 г</text>
+<rect x="248" y="260" width="96" height="25" rx="5" fill="#fff" stroke="#aaa"/><text x="318" y="276" text-anchor="end">15</text><text x="334" y="276" class="m">г</text>
 <rect x="16" y="290" width="328" height="32" rx="16" fill="#007c9e"/>
 <text x="180" y="310" class="action" text-anchor="middle">Подобрать навески</text>
 <text x="16" y="341" class="m">Применить колонку: рецепт / этикетка / стар.</text>
