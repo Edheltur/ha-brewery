@@ -885,6 +885,11 @@ function confirmSessionDeletion(event: MouseEvent, item?: Fact) {
   if (!row || !snapshot.value || pending.value || uncertain.value || confirmDelete.value) return;
   const trigger = event.currentTarget as HTMLElement;
   const epoch = viewEpoch;
+  const isCurrent = () =>
+    !deleteLifetime.signal.aborted &&
+    props.visible &&
+    epoch === viewEpoch &&
+    session.value?.id === row.id;
   draftRevision.value = snapshot.value.revision;
   factToDelete.value = item;
   confirmDelete.value = true;
@@ -895,15 +900,12 @@ function confirmSessionDeletion(event: MouseEvent, item?: Fact) {
     confirm: t("confirm_delete") ?? "",
     signal: deleteLifetime.signal,
     accept: () => {
-      if (epoch === viewEpoch) executeDeletion();
+      if (isCurrent()) executeDeletion();
     },
     closed: (accepted) => {
-      if (epoch !== viewEpoch) return;
-      if (!accepted) closeForm();
-      void restoreDeletionFocus(
-        trigger,
-        () => epoch === viewEpoch && !pending.value && !uncertain.value,
-      );
+      if (accepted || !isCurrent()) return;
+      closeForm();
+      void restoreDeletionFocus(trigger, () => isCurrent() && !blocked.value);
     },
   });
 }
@@ -1544,7 +1546,7 @@ function duration(start?: string, end = now()) {
         <p v-if="session.final_measurements.note">{{ session.final_measurements.note }}</p>
       </template>
       <p v-else-if="session.ended_at && session.started_at">{{ t("estimate_missing") }}</p>
-      <div v-if="!form && !fact && !confirmDelete" class="actions">
+      <div v-if="!form && !fact" class="actions">
         <ha-button
           v-if="session.method === 'forced' && session.started_at"
           @click="enterForced"
