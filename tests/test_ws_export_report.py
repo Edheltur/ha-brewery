@@ -58,6 +58,15 @@ class ExportReportWebSocketTest(WebSocketTestCase):
         final_measurement=True,
     ):
         unknown_output = incomplete or not final_measurement
+        self.original["style"] = {
+            "type": "mead",
+            "style_guide": "BJCP Mead 2026",
+            "category": "Traditional Mead",
+            "category_number": 1,
+            "style_letter": "A",
+            "name": "Dry Mead",
+        }
+        self.original["final_gravity"] = {"unit": "sg", "value": 1.030}
         self.original["type"] = "mead"
         self.original.pop("boil", None)
         self.original.pop("ibu_estimate", None)
@@ -153,6 +162,7 @@ class ExportReportWebSocketTest(WebSocketTestCase):
             return response["result"]
 
         planned = await batch("get")
+        self._assert_dry_mead_style(planned)
         basis = {
             "expected_revision": planned["revision"],
             "expected_recipe_revision": planned["recipe_revision"],
@@ -199,6 +209,7 @@ class ExportReportWebSocketTest(WebSocketTestCase):
         )
         self.assertEqual(optical["wcf"], 1.0)
         revision = started["revision"]
+        self._assert_dry_mead_style(await batch("get"))
 
         async def execute(action, **values):
             nonlocal revision
@@ -309,6 +320,9 @@ class ExportReportWebSocketTest(WebSocketTestCase):
         self.assertTrue(await brewery.async_unload_entry(self.hass, self.entry))
         self.assertTrue(await brewery.async_setup_entry(self.hass, self.entry))
         self.client = self._connect(admin=False)
+        completed = await batch("get")
+        self.assertTrue(completed["completed_brew"])
+        self._assert_dry_mead_style(completed)
         await self._assert_mead_report(batch_id, mode, optical_only, unknown_output)
         await self._assert_mead_exports(
             batch,
@@ -318,6 +332,37 @@ class ExportReportWebSocketTest(WebSocketTestCase):
             original_target,
             unknown_output,
             water if full_water_profile else None,
+        )
+
+    def _assert_dry_mead_style(self, result):
+        self.assertNotIn("glass", result)
+        self.assertEqual(
+            result["bjcp_style"],
+            {
+                "family": "mead",
+                "edition": 2026,
+                "code": "M1A",
+                "name": "Dry Mead",
+                "name_ru": "Сухая медовуха",
+            },
+        )
+        self.assertEqual(
+            [row for row in result["diagnostics"] if row["code"] == "bjcp"],
+            [
+                {
+                    "code": "bjcp",
+                    "severity": "warning",
+                    "ranges": [
+                        {
+                            "metric": "final_gravity",
+                            "min": 0.99,
+                            "max": 1.01,
+                            "value": 1.030,
+                            "unit": "sg",
+                        }
+                    ],
+                }
+            ],
         )
 
     async def _assert_mead_report(self, batch_id, mode, optical_only, unknown_output):

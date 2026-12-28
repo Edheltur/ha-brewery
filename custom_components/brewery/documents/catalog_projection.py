@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Literal, NotRequired, cast
 from jsonschema import Draft202012Validator, FormatChecker  # type: ignore[import-untyped]
 from typing_extensions import TypedDict
 
+from ..domain.calculations.recipe_style import bjcp_family  # noqa: TID252
 from ..domain.efsm.journal import restored_stage_fact  # noqa: TID252
 from ..domain.efsm.transfer import fermentation_anchors  # noqa: TID252
 from ..domain.storage.sqlite import StorageFormatError  # noqa: TID252
@@ -71,6 +72,7 @@ def recipe_summary(recipe: Recipe) -> RecipeSummary:
         identity: RecipeStyleSummary = {
             "name": style["name"],
             "style_guide": style["style_guide"],
+            "bjcp_family": bjcp_family(beerjson["type"], style["type"]),
         }
         if "category_number" in style:
             identity["category_number"] = style["category_number"]

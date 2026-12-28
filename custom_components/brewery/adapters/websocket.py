@@ -86,7 +86,11 @@ from ..domain.calculations.carbonation import (
 from ..domain.calculations.priming import calculate_priming
 from ..domain.calculations.recipe_composition import recipe_composition
 from ..domain.calculations.recipe_scaling import UnscalableIngredientError
-from ..domain.calculations.recipe_style import recipe_style_ranges, resolve_bjcp_style
+from ..domain.calculations.recipe_style import (
+    bjcp_family,
+    recipe_style_ranges,
+    resolve_bjcp_style,
+)
 from ..domain.calculations.salt_optimization import SaltOptimizationError
 from ..domain.calculations.water_diagnostics import water_diagnostics
 from ..domain.calculations.water_reachability import unreachable_ions
@@ -114,7 +118,11 @@ from .hop_calculation import (
 from .instruments import SampleFormError
 from .planning import BatchNotFoundError, active_brews, run_planning_command
 from .preparation import async_send_preparation, selected_preparation
-from .recipe_diagnostics import recipe_diagnostics, style_diagnostics
+from .recipe_diagnostics import (
+    project_bjcp_style,
+    recipe_diagnostics,
+    style_diagnostics,
+)
 from .spunding import (
     LIVE_PRESSURE_REQUEST,
     MAX_PRESSURE,
@@ -131,7 +139,7 @@ if TYPE_CHECKING:
     from ..domain.storage.sqlite import DocumentStore
     from ..models.generated.batch import Batch, HopCorrection
     from ..models.generated.beer_glassware import BeerGlass
-    from ..models.generated.bjcp import BjcpCatalog
+    from ..models.generated.bjcp import BjcpCatalog, Style
     from ..models.generated.hop_package import HopPackage
     from ..models.generated.hop_plan import HopPlanPackage
     from ..models.generated.ions import Ions
@@ -146,7 +154,6 @@ if TYPE_CHECKING:
         CatalogWaterProfileOption,
         HopCalculation,
         HopPackageResult,
-        RecipeBjcpStyle,
         RecipeListEntry,
         RecipePreview,
         RecipeResult,
@@ -300,27 +307,16 @@ def _read_recipe_result(store: DocumentStore, recipe_id: str) -> RecipeResult | 
     match = None
     edition = None
     style_code = None
-    if style is not None and (beerjson["type"] != "mead" or style["type"] == "mead"):
-        family: Literal["beer", "mead"] = (
-            "mead" if beerjson["type"] == "mead" else "beer"
-        )
+    if style is not None and (family := bjcp_family(beerjson["type"], style["type"])):
         bjcp = _bjcp_catalog(family)
         edition = bjcp["edition"]
         match, style_code = resolve_bjcp_style(bjcp, style, family=family)
         if match is not None:
-            confirmed: RecipeBjcpStyle = {
-                "edition": edition,
-                "code": match["code"],
-                "name": match["name"],
-            }
+            confirmed = project_bjcp_style(match, edition, family)
             if "official_url" in match:
                 confirmed["official_url"] = match["official_url"]
             result["bjcp_style"] = confirmed
-            if family == "mead":
-                confirmed["family"] = family
-                if "name_ru" in match:
-                    confirmed["name_ru"] = match["name_ru"]
-            else:
+            if family == "beer":
                 result["glass"] = _glassware()[f"{match['code']}:{match['name']}"]
     # Mead water uses the identity already resolved for the recipe projection.
     # An unconfirmed style code is sufficient only for the existing beer matrix.
@@ -573,7 +569,11 @@ def _async_subscribe_catalog(
 
 
 def _recipe_list_entry(
-    recipe_id: str, revision: int, summary: RecipeSummary
+    recipe_id: str,
+    revision: int,
+    summary: RecipeSummary,
+    *,
+    store: DocumentStore | None = None,
 ) -> RecipeListEntry:
     row: RecipeListEntry = {
         "id": recipe_id,
@@ -584,9 +584,16 @@ def _recipe_list_entry(
     if "style" in summary:
         identity = summary["style"]
         row["style"] = identity["name"]
-        match, _ = resolve_bjcp_style(_bjcp_catalog(), identity)
-        if match is not None:
-            row["glass"] = _glassware()[f"{match['code']}:{match['name']}"]
+        if identity.get("bjcp_family", "beer") == "beer":
+            match, _ = resolve_bjcp_style(_bjcp_catalog(), identity)
+            if match is not None and (
+                "bjcp_family" in identity
+                or (
+                    store is not None
+                    and _legacy_beer_style_matches(store, recipe_id, match)
+                )
+            ):
+                row["glass"] = _glassware()[f"{match['code']}:{match['name']}"]
     if "alcohol_by_volume" in summary:
         row["alcohol_by_volume"] = summary["alcohol_by_volume"]
     if "ibu" in summary:
@@ -596,6 +603,21 @@ def _recipe_list_entry(
     return row
 
 
+def _legacy_beer_style_matches(
+    store: DocumentStore, recipe_id: str, match: Style
+) -> bool:
+    """Verify legacy summary candidates against the recipe without rewriting storage."""
+    document = _catalog(store).read(recipe_id)
+    if document is None:
+        return False
+    recipe = document.payload["beerjson"]
+    style = recipe.get("style")
+    if style is None or bjcp_family(recipe["type"], style["type"]) != "beer":
+        return False
+    resolved, _ = resolve_bjcp_style(_bjcp_catalog(), style)
+    return resolved == match
+
+
 def _create_recipe_heading(
     recipe_id: str, revision: int, recipe: Recipe
 ) -> RecipeListEntry:
@@ -603,10 +625,11 @@ def _create_recipe_heading(
 
 
 def _recipe_list(store: DocumentStore) -> list[RecipeListEntry]:
-    return [
-        _recipe_list_entry(recipe_id, revision, summary)
-        for recipe_id, (revision, summary) in recipe_summaries(store).items()
-    ]
+    with store.read_transaction():
+        return [
+            _recipe_list_entry(recipe_id, revision, summary, store=store)
+            for recipe_id, (revision, summary) in recipe_summaries(store).items()
+        ]
 
 
 @websocket_api.async_response

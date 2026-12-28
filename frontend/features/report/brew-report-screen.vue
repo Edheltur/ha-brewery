@@ -108,7 +108,13 @@ const recipe = shallowRef<{
 }>();
 const styleName = computed(() => {
   const bjcp = recipe.value?.bjcp;
-  return bjcp ? bjcpStyleWithOriginal(i18n.value, bjcp) : recipe.value?.style;
+  return bjcp
+    ? bjcpStyleWithOriginal(
+        i18n.value,
+        bjcp,
+        bjcp.family === "mead" ? recipe.value?.style : undefined,
+      )
+    : recipe.value?.style;
 });
 const batchReading = shallowRef<Commands["brewery/batches/get"]["result"]>();
 const recipeFailure = ref(false);

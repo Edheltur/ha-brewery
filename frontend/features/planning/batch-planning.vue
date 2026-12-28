@@ -787,7 +787,14 @@ watch(technologyEditable, (editable) => {
         :i18n="i18n"
       />
       <p v-else-if="batch.bjcp_style" class="batch-style">
-        {{ bjcpStyleWithOriginal(i18n, batch.bjcp_style) }} · BJCP {{ batch.bjcp_style.code }}
+        {{
+          bjcpStyleWithOriginal(
+            i18n,
+            batch.bjcp_style,
+            batch.bjcp_style.family === "mead" ? savedRecipe?.beerjson.style?.name : undefined,
+          )
+        }}
+        · BJCP {{ batch.bjcp_style.code }}
       </p>
       <BatchCalendar
         :date="displayDate"

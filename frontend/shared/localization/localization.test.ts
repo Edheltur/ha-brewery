@@ -1,10 +1,15 @@
 import { IntlMessageFormat } from "intl-messageformat";
+import mead from "../../../custom_components/brewery/data/bjcp-mead-2026.json";
 import process from "../../../custom_components/brewery/data/processes/all_grain.json";
 import en from "../../../custom_components/brewery/data/locales/en.json";
 import ru from "../../../custom_components/brewery/data/locales/ru.json";
 import historicalProcess from "../../../tests/fixtures/process-with-separate-measurements.json";
 import { expect, it } from "vitest";
-import { createBreweryLocalization } from "./localization";
+import {
+  bjcpStyleWithOriginal,
+  createBreweryLocalization,
+  translateBjcpStyle,
+} from "./localization";
 
 it("uses Russian plural forms for added preparation tasks", async () => {
   const { state, setLocale } = createBreweryLocalization();
@@ -28,6 +33,34 @@ it("resolves distinct Russian BJCP variants sharing a style code", async () => {
   expect(translateDynamic(belgian)).not.toBe(belgian);
   expect(translateDynamic(black)).not.toBe(black);
   expect(translateDynamic(belgian)).not.toBe(translateDynamic(black));
+});
+
+it("uses the factual Mead 2026 names in RU/EN while preserving distinct author names", async () => {
+  const { state, setLocale } = createBreweryLocalization();
+  const styles = mead.categories.flatMap<{ code: string; name: string; name_ru: string }>(
+    ({ styles }) => styles,
+  );
+  const selected = ["M1A", "M2A"].map((code) => ({
+    ...styles.find((style) => style.code === code)!,
+    edition: mead.edition,
+  }));
+  const beer = { code: "1A", name: "American Light Lager", edition: 2021 };
+  await setLocale("ru-RU");
+  expect(selected.map((style) => translateBjcpStyle(state.get(), style))).toEqual([
+    "Сухая медовуха",
+    "Яблочная медовуха",
+  ]);
+  expect(bjcpStyleWithOriginal(state.get(), selected[0], "Мёд с пасеки")).toContain("Мёд с пасеки");
+  expect(translateBjcpStyle(state.get(), beer)).not.toBe(beer.name);
+  await setLocale("en");
+  expect(selected.map((style) => translateBjcpStyle(state.get(), style))).toEqual([
+    "Dry Mead",
+    "Cyser",
+  ]);
+  expect(bjcpStyleWithOriginal(state.get(), selected[1], "Orchard batch")).toContain(
+    "Orchard batch",
+  );
+  expect(translateBjcpStyle(state.get(), beer)).toBe(beer.name);
 });
 
 type MessageElement = ReturnType<IntlMessageFormat["getAst"]>[number];

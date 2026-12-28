@@ -4,9 +4,54 @@ module.exports = {
   async open(page, url, language, dark) {
     const params = new URLSearchParams({ batch: "planned", lang: language, meadPlanning: "" });
     if (dark) params.set("dark", "");
-    await page.goto(new URL("?" + params, url).href);
-    const card = page.locator("brewery-card");
-    await card.locator(".batches ha-list-item-button").first().click();
+    async function openBatch(target, query) {
+      await target.goto(new URL("?" + query, url).href);
+      const card = target.locator("brewery-card");
+      await card.locator(".batches ha-list-item-button").first().click();
+      return card;
+    }
+    const startButton = (card) =>
+      card.getByRole("button", {
+        name: language === "ru" ? "Начать варку" : "Start brew",
+        exact: true,
+      });
+    async function verifyBlocked(card, code, reason) {
+      const message = card.locator(`[data-code="ui.planning.juice_base_${code}"]`);
+      await message.waitFor();
+      assert.equal(
+        (await message.locator(":scope > span[aria-hidden=true]").innerText()).trim(),
+        reason,
+      );
+      assert.equal(
+        await startButton(card).evaluate((button) => button.disabled),
+        true,
+        `Start must be disabled when juice base is ${code}`,
+      );
+    }
+    const card = await openBatch(page, params);
+    const start = startButton(card);
+    await verifyBlocked(
+      card,
+      "confirmation_required",
+      language === "ru"
+        ? "Подтвердите сок как жидкую основу перед стартом"
+        : "Confirm juice as the liquid base before starting",
+    );
+    const missing = new URLSearchParams(params);
+    missing.set("missingJuice", "");
+    const missingPage = await page.context().newPage();
+    try {
+      await missingPage.setViewportSize(page.viewportSize());
+      await verifyBlocked(
+        await openBatch(missingPage, missing),
+        "missing",
+        language === "ru"
+          ? "Укажите положительный объём сока в рецепте или запланируйте основную воду"
+          : "Specify a positive juice volume in the recipe or plan main water",
+      );
+    } finally {
+      await missingPage.close();
+    }
     await card.locator("#batch-tab-technology").click();
     const editor = card.locator(".process-settings");
     const mode = editor.locator("select");
@@ -49,6 +94,13 @@ module.exports = {
         },
       ],
     );
+    await card.locator("#batch-tab-overview").click();
+    await start.waitFor();
+    assert.equal(await start.evaluate((button) => button.disabled), false);
+    await card
+      .locator('[data-code="ui.planning.juice_base_confirmation_required"]')
+      .waitFor({ state: "hidden" });
+    await card.locator("#batch-tab-technology").click();
     async function check() {
       assert.equal(await mode.inputValue(), "heat");
       assert.equal(await duration.inputValue(), "900");

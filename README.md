@@ -12,7 +12,7 @@ Plan and log all-grain brews in Home Assistant. Import a BeerJSON recipe, scale 
 - Record additions, temperatures, volumes, gravity and pH. Compare the plan with the brew report, including final volume, extract recovery, charts and instrument readings.
 - Export BeerJSON or turn a completed batch into a new recipe.
 - The development branch supports [extract brewing](docs/user/en/planning.md#extract) with mixing, heat treatment or boiling and a positive main water volume.
-- The development branch also supports [mead](docs/user/en/planning.md#mead), including juice-based cyser and pyment. Optical readings in new batches use WCF = 1 as an approximation for unfermented must.
+- The development branch also supports [mead](docs/user/en/planning.md#mead), including juice-based cyser and pyment. Optical readings in new batches use WCF = 1 as an approximation for unfermented must. Matched BJCP Mead 2026 styles display in English or Russian.
 - The development branch also supports [spunding valve records](docs/user/en/integrations.md#spunding) and [forced carbonation sessions](docs/user/en/integrations.md#carbonation) and [priming sessions](docs/user/en/integrations.md#priming).
 
 The cards follow your Home Assistant profile language (English or Russian). [Check which features are in your version](docs/user/en/README.md#versions).
