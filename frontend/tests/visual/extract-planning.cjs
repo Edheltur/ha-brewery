@@ -40,10 +40,35 @@ module.exports = {
       const writes = window.calls.filter((call) => call.type === "brewery/batches/confirm_process");
       return writes.length === 4 && writes[3].expected_revision === 8;
     });
+    await editor.locator("ha-button[disabled]").waitFor({ state: "hidden" });
+    await mode.selectOption("mix");
+    await save.click();
+    await page.waitForFunction(() => Boolean(window.fixture.reconnectExtract));
+    await page.evaluate(() => window.fixture.reconnectExtract());
+    await duration.waitFor();
+    assert.equal(await duration.inputValue(), "960");
+    const reads = () =>
+      page.evaluate(
+        () => window.calls.filter((call) => call.type === "brewery/batches/get").length,
+      );
+    const reloaded = await reads();
+    await page.evaluate(async () => {
+      window.fixture.releaseExtract();
+      await new Promise(requestAnimationFrame);
+      await new Promise(requestAnimationFrame);
+    });
+    assert.equal(await reads(), reloaded);
+    const writes = await page.evaluate(() =>
+      window.calls.filter((call) => call.type === "brewery/batches/confirm_process"),
+    );
+    assert.deepEqual(
+      writes.map((call) => call.expected_revision),
+      [5, 6, 7, 8, 9],
+    );
     async function check() {
       assert.equal(await mode.inputValue(), "heat");
-      assert.equal(await duration.inputValue(), "900");
-      assert.equal(await temperature.inputValue(), "72");
+      assert.equal(await duration.inputValue(), "960");
+      assert.equal(await temperature.inputValue(), "74");
       assert.ok(await editor.evaluate((node) => node.scrollWidth <= node.clientWidth + 1));
       for (const control of [mode, duration, temperature]) {
         assert.ok((await control.boundingBox()).height >= 44);

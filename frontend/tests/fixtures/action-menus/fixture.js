@@ -1082,6 +1082,29 @@ const callWS = async (msg) => {
       if (!extractPlanning || msg.expected_recipe_revision !== 1) throw Error(msg.type);
       if (extractRevision === 6) extractRevision++;
       if (msg.expected_revision !== extractRevision) throw { code: "planning_conflict" };
+      if (extractRevision === 9) {
+        return new Promise((resolve) => {
+          window.fixture.reconnectExtract = () => {
+            connection.connected = false;
+            connection.dispatchEvent(new Event("disconnected"));
+            extractProcess = {
+              mode: "heat",
+              recipe_id: recipe.id,
+              recipe_revision: 1,
+              duration_seconds: 960,
+              temperature_c: 74,
+            };
+            extractRevision = 11;
+            connection.connected = true;
+            connection.dispatchEvent(new Event("ready"));
+          };
+          window.fixture.releaseExtract = () =>
+            resolve({
+              batch: { id: msg.batch_id, clarifications: { process: { mode: "mix" } } },
+              revision: 10,
+            });
+        });
+      }
       extractProcess = {
         mode: msg.mode,
         recipe_id: recipe.id,
