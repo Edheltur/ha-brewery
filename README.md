@@ -13,6 +13,7 @@ Plan and log all-grain brews in Home Assistant. Import a BeerJSON recipe, scale 
 - Export BeerJSON or turn a completed batch into a new recipe.
 - The development branch supports [extract brewing](docs/user/en/planning.md#extract) with mixing, heat treatment or boiling and a positive main water volume.
 - The development branch also supports [spunding valve records](docs/user/en/integrations.md#spunding) and [forced carbonation sessions](docs/user/en/integrations.md#carbonation) and [priming sessions](docs/user/en/integrations.md#priming).
+- The development branch supports [spunding sessions](docs/user/en/integrations.md#spunding-sessions) with an equilibrium pressure estimate and a manual log. The linked fermentation can provide a read-only SG observation.
 
 The cards follow your Home Assistant profile language (English or Russian). [Check which features are in your version](docs/user/en/README.md#versions).
 

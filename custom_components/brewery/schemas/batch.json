@@ -132,7 +132,8 @@
           "method": {
             "enum": [
               "priming",
-              "forced"
+              "forced",
+              "spunding"
             ]
           },
           "started_at": {
@@ -256,6 +257,7 @@
                   "enum": [
                     "pressure_reading",
                     "temperature_reading",
+                    "gravity_reading",
                     "regulator_setting",
                     "regulator_disconnected",
                     "spunding_setting",
@@ -277,6 +279,7 @@
                 "temperature_c": {
                   "type": "number"
                 },
+                "sg_20_20": {"type": "number", "minimum": 0.8, "maximum": 1.5},
                 "temperature_at": {"type": "string", "format": "date-time"},
                 "temperature_assignment_id": {
                   "type": "string",
@@ -295,6 +298,7 @@
               "additionalProperties": false
             }
           },
+          "fermentation_anchor_id": {"type": "string", "minLength": 1},
           "priming": {
             "title": "Priming",
             "type": "object",

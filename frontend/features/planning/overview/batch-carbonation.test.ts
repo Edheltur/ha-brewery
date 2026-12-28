@@ -2,6 +2,7 @@
 import { createApp, h, nextTick, shallowRef } from "vue";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { provideRecipeScreenUi } from "../../../shared/components/recipe-screen-ui";
+import { formatDateTime } from "../../../shared/formatting/date-time-format";
 import type { Commands } from "../../../websocket/models.jsonschema";
 import type { HomeAssistant } from "../../../websocket/home-assistant";
 import BatchCarbonation from "./batch-carbonation.vue";
@@ -28,12 +29,31 @@ type Request = {
   fact_id?: string;
   pressure_bar?: number;
   temperature_c?: number;
+  target_vols?: number;
   temperature_at?: string;
   temperature_assignment_id?: string;
   priming?: Row["priming"];
   volume_l?: number;
 };
-function mount(records: Row[] = [row]) {
+function mount(records: Row[] = [row], journal: object[] = []) {
+  const fermentation = {
+    batches: [
+      {
+        id: "batch-a",
+        device: "a",
+        start: 1,
+        end: null,
+        roles: { sg: "sensor.a_sg", end: "sensor.a_end" },
+      },
+      {
+        id: "batch-b",
+        device: "b",
+        start: 1,
+        end: null,
+        roles: { sg: "sensor.b_sg", end: "sensor.b_end" },
+      },
+    ],
+  };
   const viewId = shallowRef("A");
   const rows = new Map<string, Row[]>([
     ["A", structuredClone(records)],
@@ -53,12 +73,24 @@ function mount(records: Row[] = [row]) {
         : [],
       batch: {
         id: request.batch_id,
-        brew: { recipe: { beerjson: {} } },
+        brew: { recipe: { beerjson: {} }, journal },
         carbonations: structuredClone(sessions),
       },
     });
     if (request.type === "brewery/carbonation/get") return read();
-    if (request.type === "brewery/carbonation/calculate") return {};
+    if (request.type === "fermentation/batches") return fermentation;
+    if (request.type === "brewery/carbonation/calculate")
+      return request.temperature_c === 20
+        ? { recommended_pressure_bar: 1.874149 }
+        : request.temperature_c === 12
+          ? { recommended_pressure_bar: 1.234381 }
+          : request.temperature_c === 30
+            ? { recommendation_reason: "outside_model" }
+            : request.temperature_c === 0 && request.target_vols === 1.5
+              ? { recommendation_reason: "negative_pressure" }
+              : request.temperature_c === 0 && request.target_vols === 2.4
+                ? { recommended_pressure_bar: 0.488525 }
+                : {};
     if (request.type === "brewery/carbonation/priming_preview") return preview(request);
     if (
       request.type !== "brewery/carbonation/save" &&
@@ -158,6 +190,7 @@ function mount(records: Row[] = [row]) {
     writes,
     preview,
     rows,
+    callWS,
     setConcurrent(update: Partial<Row>) {
       Object.assign(rows.get("A")![0]!, update);
       revision++;
@@ -236,22 +269,25 @@ it.each(["create", "edit", "native", "delete"] as const)(
   },
 );
 
-it("blocks related controls while saving and discards a late result after navigation", async () => {
-  const ui = mount();
-  await ui.click(/#original/);
-  await ui.click(/^Correct session$/);
-  const late = Promise.withResolvers<never>();
-  ui.loseNext(() => late.promise);
-  await ui.click(/^Save$/);
-  expect(ui.button(/^All sessions$/)?.closest("fieldset")?.disabled).toBe(true);
-  expect(ui.button(/^Cancel$/)?.closest("fieldset")?.disabled).toBe(true);
-  ui.viewId.value = "B";
-  await nextTick();
-  late.reject({ code: "connection_lost" });
-  await nextTick();
-  expect(ui.root.querySelector('[role="alert"]')).toBeNull();
-  expect(ui.writes()).toHaveLength(1);
-});
+it.each(["forced", "spunding"] as const)(
+  "blocks %s controls while saving and discards a late result after navigation",
+  async (method) => {
+    const ui = mount([{ ...row, method }]);
+    await ui.click(/#original/);
+    await ui.click(/^Correct session$/);
+    const late = Promise.withResolvers<never>();
+    ui.loseNext(() => late.promise);
+    await ui.click(/^Save$/);
+    expect(ui.button(/^All sessions$/)?.closest("fieldset")?.disabled).toBe(true);
+    expect(ui.button(/^Cancel$/)?.closest("fieldset")?.disabled).toBe(true);
+    ui.viewId.value = "B";
+    await nextTick();
+    late.reject({ code: "connection_lost" });
+    await nextTick();
+    expect(ui.root.querySelector('[role="alert"]')).toBeNull();
+    expect(ui.writes()).toHaveLength(1);
+  },
+);
 
 it.each([true, false])(
   "refreshes the current beer-temperature suggestion with valve=%s",
@@ -566,4 +602,236 @@ it("keeps otherwise identical portions addressable in the list, header and mass 
   await ui.click(/^All sessions$/);
   expect(ui.button(/#portion-a/)).toBeTruthy();
   expect(ui.button(/#portion-b/)).toBeTruthy();
+});
+
+it("calculates spunding pressure independently and keeps cooling and manual SG in the session", async () => {
+  const ui = mount([]);
+  await ui.click(/^Start a session$/);
+  await selectPriming(ui, "method", "spunding");
+  ui.input(/^Target$/, "2.4");
+  ui.input(/^Beer temperature$/, "20");
+  await vi.waitFor(() => expect(ui.root.textContent).toContain("1.87 bar"));
+  expect(ui.root.querySelector("ha-selector[name=fermentation-anchor]")).toBeNull();
+  await ui.click(/^Save$/);
+  await ui.click(/^Record manual SG 20\/20$/);
+  ui.input(/^Manual SG 20\/20$/, "1.021");
+  await ui.click(/^Save$/);
+  expect(ui.rows.get("A")![0]?.facts?.at(-1)).toMatchObject({
+    kind: "gravity_reading",
+    sg_20_20: 1.021,
+    at: expect.stringMatching(/^\d{4}-/),
+  });
+  await ui.click(/^Temperature reading$/);
+  ui.input(/^Beer temperature$/, "12");
+  await ui.click(/^Save$/);
+  await vi.waitFor(() => expect(ui.root.textContent).toContain("1.23 bar"));
+  expect(ui.rows.get("A")).toHaveLength(1);
+  expect(ui.rows.get("A")![0]?.facts?.at(-1)).toMatchObject({ temperature_c: 12 });
+  const writesBeforeFinish = ui.writes().length;
+  ui.loseNext();
+  await ui.click(/^Finish session$/);
+  await ui.click(/^Save$/);
+  expect(ui.writes()).toHaveLength(writesBeforeFinish + 1);
+  await ui.click(/^Read saved session$/);
+  await vi.waitFor(() => expect(ui.root.querySelector("form")).toBeNull());
+  expect(ui.writes()).toHaveLength(writesBeforeFinish + 1);
+  expect(ui.rows.get("A")![0]?.ended_at).toBeTruthy();
+  await ui.click(/^All sessions$/);
+  await ui.click(/^Start a session$/);
+  await ui.click(/^Save$/);
+  expect(ui.rows.get("A")!.map(({ method }) => method)).toEqual(["spunding", "forced"]);
+});
+
+it("selects only the designated fermentation and never treats cached SG as a new physical sample", async () => {
+  const ui = mount(
+    [],
+    [
+      {
+        type: "transfer",
+        id: "a",
+        name: "Portion A",
+        fermentation_batch_id: "batch-a",
+        fermentation_entry_id: "entry-a",
+      },
+      {
+        type: "transfer",
+        id: "b",
+        name: "Portion B",
+        fermentation_batch_id: "batch-b",
+        fermentation_entry_id: "entry-b",
+      },
+      { type: "transfer", id: "c", name: "Unlinked portion" },
+    ],
+  );
+  const states = (value: string, timestamp: string, end = "unknown") => {
+    ui.client.value = {
+      ...ui.client.value,
+      states: {
+        "sensor.a_sg": { state: value, last_updated: timestamp },
+        "sensor.b_sg": { state: "1.011", last_updated: timestamp },
+        "sensor.a_end": { state: end },
+      },
+    } as HomeAssistant;
+  };
+  states("1.019", "2026-01-01T10:00:00Z");
+  await ui.click(/^Start a session$/);
+  await selectPriming(ui, "method", "spunding");
+  const source = ui.root.querySelector<
+    HTMLElement & { selector: { select: { options: { value: string }[] } } }
+  >("ha-selector[name=fermentation-anchor]")!;
+  expect(source.selector.select.options.map((option) => option.value)).toEqual([
+    "manual",
+    "a",
+    "b",
+  ]);
+  await selectPriming(ui, "fermentation-anchor", "a");
+  ui.input(/^Started/, "2026-12-26T12:00");
+  ui.input(/^Target$/, "2.4");
+  ui.input(/^Beer temperature$/, "12");
+  await ui.click(/^Save$/);
+  expect(ui.rows.get("A")![0]?.fermentation_anchor_id).toBe("a");
+  await vi.waitFor(() =>
+    expect(ui.root.textContent).toContain("Physical sample freshness unknown"),
+  );
+  expect(ui.root.textContent).toContain("Fermentation of this portion · Portion A");
+  expect(ui.root.textContent).not.toContain("1.011");
+  expect(ui.root.textContent).toContain("sensor.a_sg");
+  states("1.019", "2026-12-28T10:00:00Z");
+  await nextTick();
+  expect(ui.root.textContent).toContain("Physical sample freshness unknown");
+  expect(ui.root.textContent).toContain("1.019");
+  await vi.waitFor(() => expect(ui.root.textContent).toContain("1.23 bar"));
+  expect(ui.callWS).toHaveBeenCalledWith(
+    expect.objectContaining({
+      type: "brewery/carbonation/calculate",
+      temperature_c: 12,
+      target_vols: 2.4,
+    }),
+  );
+  expect(ui.writes()).toHaveLength(1);
+  expect(ui.writes()[0]?.session?.facts).toEqual([
+    expect.objectContaining({ kind: "temperature_reading", temperature_c: 12 }),
+  ]);
+  await ui.click(/^Record manual SG 20\/20$/);
+  expect(ui.field(/^Manual SG 20\/20$/).value).toBe("");
+  ui.field(/^Record now$/).click();
+  await nextTick();
+  ui.input(/^Time of action$/, "2026-12-26T12:15:00");
+  ui.input(/^Manual SG 20\/20$/, "1.021");
+  await ui.click(/^Save$/);
+  expect(ui.writes()).toHaveLength(2);
+  const manual = ui.writes()[1]?.session?.facts?.at(-1);
+  expect(manual).toMatchObject({
+    kind: "gravity_reading",
+    sg_20_20: 1.021,
+  });
+  expect(new Date(manual!.at).toISOString()).toBe("2026-12-26T07:15:00.000Z");
+  await vi.waitFor(() => expect(ui.root.textContent).toContain("1.23 bar"));
+  const calculations = ui.callWS.mock.calls
+    .map(([request]) => request)
+    .filter(({ type }) => type === "brewery/carbonation/calculate");
+  expect(calculations.at(-1)).toMatchObject({ temperature_c: 12, target_vols: 2.4 });
+  states("unavailable", "2026-12-28T10:01:00Z");
+  await nextTick();
+  expect(ui.root.textContent).toContain("Current SG unavailable");
+  expect(ui.root.textContent).not.toContain("1.019");
+  states("1.019", "2026-12-28T10:02:00Z", "2026-01-01T10:00:00Z");
+  await nextTick();
+  expect(ui.root.textContent).toContain("Fermentation ended");
+  expect(ui.root.textContent).not.toContain("1.019");
+  expect(ui.rows.get("A")![0]?.facts?.at(-1)).toEqual(manual);
+  expect(ui.root.textContent).toContain("1.021");
+  expect(ui.writes()).toHaveLength(2);
+});
+
+it("uses the current assignment interval for temperature and clears obsolete pressure", async () => {
+  const ui = mount([
+    {
+      ...row,
+      method: "spunding",
+      target_vols: 2.4,
+      temperature_assignments: [{ id: "beer", source_id: "sensor.beer", started_at: started }],
+      facts: [{ id: "manual", kind: "temperature_reading", at: started, temperature_c: 12 }],
+    },
+  ]);
+  const publish = (temperature: string, last_updated: string, sensor = "sensor.beer") => {
+    ui.client.value = {
+      ...ui.client.value,
+      states: {
+        ...ui.client.value.states,
+        [sensor]: {
+          state: temperature,
+          last_updated,
+          attributes: { unit_of_measurement: "°C" },
+        },
+      },
+    } as HomeAssistant;
+  };
+  publish("20", "2026-12-26T06:59:59Z");
+  await ui.click(/Spunding/);
+  await vi.waitFor(() => expect(ui.root.textContent).toContain("1.23 bar"));
+  expect(ui.callWS).toHaveBeenCalledWith(
+    expect.objectContaining({
+      type: "brewery/carbonation/calculate",
+      temperature_c: 12,
+      target_vols: 2.4,
+    }),
+  );
+  publish("20", started);
+  await vi.waitFor(() => expect(ui.root.textContent).toContain("1.87 bar"));
+  expect(ui.root.textContent).toContain("sensor.beer");
+  const late = Promise.withResolvers<unknown>();
+  ui.callWS.mockImplementationOnce(() => late.promise);
+  publish("12", started);
+  await nextTick();
+  publish("30", started);
+  await vi.waitFor(() => expect(ui.root.textContent).toContain("outside the Haffmans model range"));
+  expect(ui.root.textContent).not.toContain("1.87 bar");
+  late.resolve({ recommended_pressure_bar: 1.234381 });
+  await nextTick();
+  expect(ui.root.textContent).not.toContain("1.23 bar");
+  publish("0", started);
+  await vi.waitFor(() => expect(ui.root.textContent).toContain("0.49 bar"));
+  await ui.click(/^Correct session$/);
+  ui.input(/^Target$/, "1.5");
+  await ui.click(/^Save$/);
+  await vi.waitFor(() => expect(ui.root.textContent).toContain("non-negative gauge pressure"));
+  expect(ui.root.textContent).not.toContain("1.87 bar");
+  expect(ui.root.textContent).not.toContain("0.49 bar");
+  expect(ui.callWS).toHaveBeenCalledWith(
+    expect.objectContaining({
+      type: "brewery/carbonation/calculate",
+      temperature_c: 0,
+      target_vols: 1.5,
+    }),
+  );
+  await ui.click(/^Correct session$/);
+  ui.input(/^Target$/, "2.4");
+  await ui.click(/^Save$/);
+  await vi.waitFor(() => expect(ui.root.textContent).toContain("0.49 bar"));
+  publish("20", started, "sensor.other_beer");
+  await ui.click(/^Change equipment$/);
+  await selectPriming(ui, "beer-temperature-sensor", "sensor.other_beer");
+  await ui.click(/^Save$/);
+  await vi.waitFor(() => expect(ui.root.textContent).toContain("1.23 bar"));
+  expect(ui.rows.get("A")![0]?.temperature_assignments?.at(-1)?.source_id).toBe(
+    "sensor.other_beer",
+  );
+  const assignedAt = ui.rows.get("A")![0]!.temperature_assignments!.at(-1)!.started_at;
+  expect(Date.parse(assignedAt)).toBeGreaterThan(Date.parse(started));
+  publish("20", assignedAt, "sensor.other_beer");
+  await vi.waitFor(() => expect(ui.root.textContent).toContain("1.87 bar"));
+  const currentTemperature = [...ui.root.querySelectorAll("p")].find((line) =>
+    line.textContent?.trim().startsWith("Beer temperature, °C"),
+  );
+  expect(currentTemperature?.textContent).toContain("sensor.other_beer");
+  expect(currentTemperature?.textContent).toContain(formatDateTime(assignedAt, ui.client.value));
+  expect(
+    ui.callWS.mock.calls
+      .filter(([request]) => request.type === "brewery/carbonation/calculate")
+      .at(-1)?.[0],
+  ).toMatchObject({
+    temperature_c: 20,
+    target_vols: 2.4,
+  });
 });

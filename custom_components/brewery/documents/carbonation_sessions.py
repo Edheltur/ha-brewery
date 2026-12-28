@@ -3,6 +3,7 @@
 # ruff: noqa: TID252
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from math import isfinite
 from typing import TYPE_CHECKING, Literal
 from uuid import uuid4
 
@@ -10,6 +11,7 @@ from jsonschema import FormatChecker  # type: ignore[import-untyped]
 
 from ..domain.calculations.priming import calculate_priming
 from ..domain.carbonation_history import AssignmentInterval
+from ..domain.efsm.transfer import fermentation_anchors
 from ..domain.storage.sqlite import RevisionConflictError, StoredDocument
 from .catalog_projection import batch_summary
 
@@ -91,6 +93,7 @@ def _validate_fact_values(fact: CarbonationFact) -> None:
         "pressure_before_bar",
         "pressure_after_bar",
         "temperature_c",
+        "sg_20_20",
     }
     match fact["kind"]:
         case "pressure_reading":
@@ -100,12 +103,18 @@ def _validate_fact_values(fact: CarbonationFact) -> None:
             }
         case "spunding_setting" | "regulator_setting":
             valid = values == {"pressure_bar"}
+        case "gravity_reading":
+            valid = values == {"sg_20_20"} and isfinite(fact["sg_20_20"])
         case "temperature_reading":
             valid = values == {"temperature_c"}
         case "regulator_disconnected":
             valid = not values
         case "co2_added":
-            valid = "pressure_bar" not in values
+            valid = values <= {
+                "pressure_before_bar",
+                "pressure_after_bar",
+                "temperature_c",
+            }
     if not valid:
         raise ValueError("The measurement values do not match the carbonation fact")
 
@@ -289,6 +298,7 @@ class CarbonationSessions:
                     and "ended_at" not in candidate
                 ):
                     raise ValueError("A completed session must remain completed")
+                self._validate_fermentation_anchor(batch, previous, candidate)
                 self._validate_times(candidate)
                 if candidate["method"] == "priming":
                     self._prepare_priming(previous, candidate)
@@ -304,6 +314,44 @@ class CarbonationSessions:
                 else:
                     sessions[sessions.index(previous)] = candidate
             return self._replace(batch, expected_revision)
+
+    @staticmethod
+    def _validate_fermentation_anchor(
+        batch: Batch, previous: CarbonationSession | None, candidate: CarbonationSession
+    ) -> None:
+        anchor_id = candidate.get("fermentation_anchor_id")
+        if previous is not None and anchor_id != previous.get("fermentation_anchor_id"):
+            raise ValueError("The session fermentation source cannot be reassigned")
+        if anchor_id is not None:
+            if candidate["method"] != "spunding":
+                raise ValueError("A fermentation source requires a spunding session")
+            brew = batch["brew"]
+            anchor = (
+                next(
+                    (
+                        row
+                        for row in fermentation_anchors(brew)
+                        if row["id"] == anchor_id
+                    ),
+                    None,
+                )
+                if "recipe" in brew
+                else None
+            )
+            if previous is None and (
+                anchor is None
+                or not (
+                    anchor.get("fermentation_entry_id")
+                    or anchor.get("fermentation_device_id")
+                )
+            ):
+                raise ValueError("Expected a linked fermentation of this batch")
+            if anchor is not None and _instant(anchor["occurred_at"]) > _instant(
+                candidate["started_at"]
+            ):
+                raise ValueError(
+                    "The session cannot start before its fermentation anchor"
+                )
 
     @staticmethod
     def _prepare_priming(
@@ -435,6 +483,20 @@ class CarbonationSessions:
                     or not interval.contains(timestamp)
                 ):
                     raise ValueError("The temperature fact is outside its assignment")
+            if fact["kind"] == "gravity_reading" and (
+                session["method"] != "spunding"
+                or "spunding_assignment_id" in fact
+                or "temperature_assignment_id" in fact
+            ):
+                raise ValueError("Manual gravity belongs to a spunding session")
+            if session["method"] == "spunding" and fact["kind"] in {
+                "regulator_setting",
+                "regulator_disconnected",
+                "co2_added",
+            }:
+                raise ValueError(
+                    "Regulator and CO₂ addition facts require forced carbonation"
+                )
             _validate_fact_values(fact)
 
     @staticmethod

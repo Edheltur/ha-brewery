@@ -9,6 +9,13 @@ import { useRecipeScreenUi } from "../../../shared/components/recipe-screen-ui";
 import { formatDateTime, zonedWallTime } from "../../../shared/formatting/date-time-format";
 import { callBreweryWS, wsErrorCode } from "../../../websocket/home-assistant";
 import type { Commands } from "../../../websocket/models.jsonschema";
+import {
+  fermentationStatus,
+  hasFermentation,
+  isFermentationAnchor,
+  resolveFermentation,
+  useFermentations,
+} from "../../fermentation/fermentation-data";
 import { planningTimestamp } from "../planning-date";
 import CarbonationTraces from "./carbonation-traces.vue";
 import { degreesC } from "./carbonation-history";
@@ -23,6 +30,7 @@ type Fields = {
   started: string;
   ended: string;
   destination: string;
+  fermentationAnchor: string;
   volume: string;
   target: string;
   temperature: string;
@@ -55,6 +63,40 @@ const sessions = computed(
 const session = computed(() => sessions.value.find((row) => row.id === selected.value));
 const fields = ref<Fields>();
 const method = ref<Session["method"]>("forced");
+const spunding = computed(() => session.value?.method === "spunding");
+const links = computed(() => {
+  const brew = snapshot.value?.batch.brew;
+  return brew && "journal" in brew
+    ? brew.journal.filter(isFermentationAnchor).filter(hasFermentation)
+    : [];
+});
+const fermentationData = useFermentations(() =>
+  props.visible && spunding.value && session.value?.fermentation_anchor_id ? links.value : [],
+);
+const selectedFermentation = computed(() =>
+  links.value.find((link) => link.id === session.value?.fermentation_anchor_id),
+);
+const linkName = (link: (typeof links.value)[number]) =>
+  [link.name ?? link.id, link.portion_id].filter(Boolean).join(" · ");
+const linkLabel = (link: (typeof links.value)[number]) => {
+  const name = linkName(link);
+  const sameName = links.value.filter((option) => linkName(option) === name);
+  return sameName.length > 1 ? `${name} · ${sameName.indexOf(link) + 1}` : name;
+};
+const linkedGravity = computed(() => {
+  const link = selectedFermentation.value;
+  if (!link) return { status: "linked_gravity_missing" };
+  const data = fermentationData.value;
+  const status = fermentationStatus(data, link, Date.now() / 1000).status;
+  if (status === "ended") return { status: "linked_gravity_ended" };
+  const entity = resolveFermentation(data, link)?.roles.sg;
+  const state = entity ? data.states?.[entity]?.state : undefined;
+  const sg = state?.trim() ? Number(state) : NaN;
+  // ha-fermentation reports cached source state without physical sample provenance.
+  return status === "active" && sg >= 0.8 && sg <= 1.5
+    ? { status: "linked_gravity_freshness_unknown", sg, entity }
+    : { status: "linked_gravity_missing" };
+});
 const primers = ["sucrose", "dextrose_anhydrous", "dextrose_monohydrate", "other"] as const;
 const residualSources = [
   "unknown",
@@ -88,6 +130,15 @@ const dateDefinition = shallowRef<FormDefinition>();
 const editedSpunding = ref<Assignment[]>([]);
 const editedTemperature = ref<Assignment[]>([]);
 
+const factKinds = computed<FactKind[]>(() => [
+  "pressure_reading",
+  "temperature_reading",
+  ...(spunding.value
+    ? (["gravity_reading"] as const)
+    : (["regulator_setting", "regulator_disconnected", "co2_added"] as const)),
+  "spunding_setting",
+]);
+
 const fact = ref<{
   id: string;
   kind: FactKind;
@@ -100,6 +151,7 @@ const fact = ref<{
   current: boolean;
   suggestTemperature: boolean;
   temperatureEdited: boolean;
+  gravity: string;
 }>();
 const pending = ref(false);
 const error = ref<string>();
@@ -114,11 +166,12 @@ const pressureCalculation = shallowRef<Commands["brewery/carbonation/calculate"]
 const measuredCalculation = shallowRef<Commands["brewery/carbonation/calculate"]["result"]>();
 const finalCalculation = shallowRef<Commands["brewery/carbonation/calculate"]["result"]>();
 const live = computed(
-  () => session.value?.started_at && !session.value.ended_at && session.value.method === "forced",
+  () => session.value?.started_at && !session.value.ended_at && session.value.method !== "priming",
 );
 const latest = computed(() =>
   (session.value?.facts ?? []).toReversed().sort((a, b) => Date.parse(b.at) - Date.parse(a.at)),
 );
+const lastGravity = computed(() => latest.value.find((row) => row.kind === "gravity_reading"));
 const lastPressure = computed(() => latest.value.find((row) => row.kind === "pressure_reading"));
 const lastCo2 = computed(() => latest.value.find((row) => row.kind === "co2_added"));
 const currentValve = computed(() =>
@@ -194,7 +247,10 @@ const primingControls = computed(() => {
   ): Extract<HaSelectorConfig, { select: unknown }> => ({
     select: {
       mode: "dropdown",
-      options: values.map((value) => ({ value, label: t(prefix + value) ?? value })),
+      options: values.map((value) => ({
+        value,
+        label: t(value === "spunding" ? "spunding_method" : prefix + value) ?? value,
+      })),
     },
   });
   const controls: {
@@ -208,15 +264,37 @@ const primingControls = computed(() => {
       name: "method",
       value: method.value,
       label: t("priming_method"),
-      config: options(["forced", "priming"]),
+      config: options(["forced", "priming", "spunding"]),
       change: (value: string) => {
-        if ((value === "forced" || value === "priming") && value !== method.value) {
+        if (
+          (value === "forced" || value === "priming" || value === "spunding") &&
+          value !== method.value
+        ) {
           method.value = value;
           changeMethod();
         }
       },
     },
   ];
+  if (method.value === "spunding" && links.value.length && fields.value) {
+    controls.push({
+      name: "fermentation-anchor",
+      value: fields.value.fermentationAnchor,
+      label: t("fermentation_source"),
+      config: {
+        select: {
+          mode: "dropdown",
+          options: [
+            { value: "manual", label: t("gravity_manual") ?? "Manual" },
+            ...links.value.map((link) => ({ value: link.id, label: linkLabel(link) })),
+          ],
+        },
+      },
+      change: (value) => {
+        if (fields.value) fields.value.fermentationAnchor = value;
+      },
+    });
+  }
   if (method.value === "priming") {
     const draft = primingDraft.value;
     controls.push(
@@ -351,7 +429,7 @@ function formatTime(value?: string) {
 }
 function identity(row: Session) {
   const values = [
-    t(row.method),
+    t(row.method === "spunding" ? "spunding_method" : row.method),
     row.destination,
     row.volume_l === undefined ? undefined : `${formatNumber(row.volume_l)} L`,
     formatTime(row.started_at),
@@ -488,6 +566,7 @@ function enter(mode: NonNullable<typeof form.value>) {
     started: localDate(row?.started_at ?? now()),
     ended: localDate(row?.ended_at ?? now()),
     destination: row?.destination ?? "",
+    fermentationAnchor: row?.fermentation_anchor_id ?? "manual",
     volume: text(row ? row.volume_l : snapshot.value?.transferred_volume_l),
     target: text(row ? row.target_vols : recipeTarget),
     temperature: "",
@@ -731,7 +810,11 @@ function submit(dates: FormValues) {
     const candidate: Session = {
       ...old,
       id: old?.id ?? newSessionId(),
-      method: "forced",
+      method: method.value,
+      fermentation_anchor_id:
+        method.value === "spunding" && values.fermentationAnchor !== "manual"
+          ? values.fermentationAnchor
+          : undefined,
       started_at: started,
       ended_at: ended,
       destination: values.destination || undefined,
@@ -766,6 +849,7 @@ function enterFact(kind: FactKind, previous?: Fact) {
     useNative,
     current: !previous && !!live.value,
     temperatureEdited: false,
+    gravity: text(previous?.sg_20_20),
     suggestTemperature:
       !previous && ["pressure_reading", "temperature_reading", "co2_added"].includes(kind),
   };
@@ -857,6 +941,7 @@ function submitFact() {
       at,
       kind: draft.kind,
       pressure_bar: pressure,
+      sg_20_20: numeric(draft.gravity),
       spunding_assignment_id:
         previous?.spunding_assignment_id ??
         (draft.kind === "pressure_reading" || draft.kind === "spunding_setting"
@@ -883,34 +968,41 @@ function submitFact() {
     error.value = "invalid";
   }
 }
-const sensorTemperature = computed(() => {
-  const id =
-    fields.value && (form.value === "new" || form.value === "equipment")
-      ? fields.value.sensor
-      : live.value
-        ? currentSensor.value?.source_id
-        : undefined;
-  const state = id ? hass.value?.states?.[id] : undefined;
-  return state?.state.trim()
+const temperatureSample = computed(() => {
+  const assignment = live.value ? currentSensor.value : undefined;
+  const choosing = form.value === "new" || form.value === "equipment";
+  const entityId = choosing ? fields.value?.sensor : assignment?.source_id;
+  if (!entityId) return undefined;
+  let start = assignment?.started_at;
+  try {
+    if (form.value === "new" && fields.value) start = iso(fields.value.started);
+    if (form.value === "equipment" && entityId !== assignment?.source_id) return undefined;
+  } catch {
+    return undefined;
+  }
+  const state = hass.value?.states?.[entityId];
+  const at = state?.last_updated;
+  if (!start || !at || !(Date.parse(at) >= Date.parse(start) && Date.parse(at) <= Date.now()))
+    return undefined;
+  const value = state.state.trim()
     ? degreesC(Number(state.state), state.attributes?.unit_of_measurement)
     : undefined;
+  return value === undefined ? undefined : { at, entityId, value };
 });
+const sensorTemperature = computed(() => temperatureSample.value?.value);
 const suggestedTemperature = computed(() => {
   const draft = fact.value;
   const assignment = currentSensor.value;
-  if (!draft?.current || !draft.suggestTemperature || !assignment || !live.value) return undefined;
-  const at = hass.value?.states?.[assignment.source_id]?.last_updated;
-  const value = sensorTemperature.value;
-  if (!at || value === undefined || !(Date.parse(at) >= Date.parse(assignment.started_at)))
-    return undefined;
-  return { at, value, assignmentId: assignment.id, entityId: assignment.source_id };
+  const sample = temperatureSample.value;
+  if (!draft?.current || !draft.suggestTemperature || !assignment || !sample) return undefined;
+  return { ...sample, assignmentId: assignment.id };
 });
 const missingStatistics = computed(() => {
   const id = fields.value?.sensor;
   return Boolean(id && hass.value?.states?.[id]?.attributes?.state_class !== "measurement");
 });
 const manualTemperatureReading = computed(() =>
-  latest.value.find((row) => row.kind === "temperature_reading"),
+  latest.value.find((row) => row.kind === "temperature_reading" && !row.temperature_assignment_id),
 );
 const manualTemperature = computed(() => manualTemperatureReading.value?.temperature_c);
 const displayedTemperature = computed(() => sensorTemperature.value ?? manualTemperature.value);
@@ -920,7 +1012,9 @@ const recommendationInputs = computed(() => {
   let target: number | undefined;
   try {
     temperature = fields.value
-      ? (numeric(fields.value.temperature) ?? sensorTemperature.value)
+      ? (numeric(fields.value.temperature) ??
+        sensorTemperature.value ??
+        (newForm.value ? undefined : manualTemperature.value))
       : (sensorTemperature.value ?? manualTemperature.value);
     target = fields.value ? numeric(fields.value.target) : session.value?.target_vols;
   } catch {
@@ -1065,12 +1159,28 @@ function duration(start?: string, end = now()) {
       </p>
       <p v-if="live && !form && displayedTemperature !== undefined">
         {{ t("temperature") }} · {{ formatNumber(displayedTemperature, 1) }}
-        <template v-if="sensorTemperature !== undefined && currentSensor">
-          · {{ currentSensor.source_id }}
+        <template v-if="temperatureSample">
+          · {{ temperatureSample.entityId }} · {{ formatTime(temperatureSample.at) }}
         </template>
         <template v-else-if="manualTemperatureReading">
           · {{ formatTime(manualTemperatureReading.at) }}
         </template>
+      </p>
+      <p v-if="spunding && session.fermentation_anchor_id">
+        {{ t("fermentation_source") }} ·
+        {{
+          selectedFermentation ? linkLabel(selectedFermentation) : session.fermentation_anchor_id
+        }}
+        <template v-if="live">
+          <template v-if="linkedGravity.sg !== undefined">
+            · SG {{ formatNumber(linkedGravity.sg, 4) }} · {{ linkedGravity.entity }}
+          </template>
+          · {{ t(linkedGravity.status) }}
+        </template>
+      </p>
+      <p v-if="spunding && lastGravity?.sg_20_20 !== undefined">
+        {{ t("gravity_manual") }} · {{ formatNumber(lastGravity.sg_20_20, 4) }} ·
+        {{ formatTime(lastGravity.at) }}
       </p>
       <p v-if="lastPressure?.pressure_bar !== undefined">
         {{ t("last_pressure") }} · {{ formatNumber(lastPressure.pressure_bar) }} bar ·
@@ -1180,7 +1290,7 @@ function duration(start?: string, end = now()) {
           {{ t("equipment") }}
         </button>
         <button
-          v-if="session.started_at && session.method === 'forced'"
+          v-if="session.started_at && session.method !== 'priming'"
           type="button"
           @click="enter('edit')"
         >
@@ -1199,13 +1309,16 @@ function duration(start?: string, end = now()) {
       </div>
     </template>
 
+    <p v-if="(form && method === 'spunding') || (!form && spunding)">
+      {{ t("spunding_equilibrium") }}
+    </p>
     <p v-if="pressureCalculation?.recommended_pressure_bar !== undefined">
       {{ t("recommendation") }} ·
       {{ formatNumber(pressureCalculation.recommended_pressure_bar) }} bar
     </p>
     <p
       v-else-if="
-        (form && method === 'forced') || (session?.started_at && session.method === 'forced')
+        (form && method !== 'priming') || (session?.started_at && session.method !== 'priming')
       "
     >
       {{ t(pressureCalculation?.recommendation_reason ?? "missing_inputs") }}
@@ -1310,7 +1423,7 @@ function duration(start?: string, end = now()) {
               @input="fields.target = $event"
             />
             <DecimalInput
-              v-if="newForm && method === 'forced'"
+              v-if="newForm && method !== 'priming'"
               :value="fields.temperature"
               :label="fieldLabel('temperature')"
               unit="°C"
@@ -1436,7 +1549,9 @@ function duration(start?: string, end = now()) {
               </label>
             </fieldset>
           </template>
-          <template v-if="method === 'forced' && ['new', 'historical', 'equipment'].includes(form)">
+          <template
+            v-if="method !== 'priming' && ['new', 'historical', 'equipment'].includes(form)"
+          >
             <label
               >{{ t("spunding") }}
               <select v-model="fields.valve">
@@ -1472,7 +1587,7 @@ function duration(start?: string, end = now()) {
           </template>
           <template
             v-if="
-              method === 'forced' &&
+              method !== 'priming' &&
               (form === 'historical' || form === 'finish' || session?.ended_at)
             "
           >
@@ -1497,21 +1612,9 @@ function duration(start?: string, end = now()) {
       </template>
     </BreweryForm>
 
-    <template v-if="session?.started_at && session.method === 'forced' && !form">
+    <template v-if="session?.started_at && session.method !== 'priming' && !form">
       <div v-if="live && !fact" class="actions">
-        <button
-          v-for="kind in [
-            'pressure_reading',
-            'temperature_reading',
-            'regulator_setting',
-            'regulator_disconnected',
-            'co2_added',
-            'spunding_setting',
-          ] as const"
-          :key="kind"
-          type="button"
-          @click="enterFact(kind)"
-        >
+        <button v-for="kind in factKinds" :key="kind" type="button" @click="enterFact(kind)">
           {{ t(kind) }}
         </button>
       </div>
@@ -1548,6 +1651,14 @@ function duration(start?: string, end = now()) {
           required
           :disabled="pending || uncertain"
           @input="fact.pressure = $event"
+        />
+        <DecimalInput
+          v-if="fact.kind === 'gravity_reading'"
+          :value="fact.gravity"
+          :label="t('gravity_manual')"
+          :disabled="pending || uncertain"
+          required
+          @input="fact.gravity = $event"
         />
         <template v-if="fact.kind === 'co2_added'">
           <DecimalInput
@@ -1616,6 +1727,9 @@ function duration(start?: string, end = now()) {
               }}<template v-if="assignment.ended_at">
                 – {{ formatTime(assignment.ended_at) }}</template
               >)
+            </template>
+            <template v-if="item.sg_20_20 !== undefined">
+              · {{ formatNumber(item.sg_20_20, 4) }}
             </template>
             <template v-if="item.temperature_at"> · {{ formatTime(item.temperature_at) }}</template>
             <template v-if="item.pressure_bar !== undefined">
