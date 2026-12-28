@@ -13,6 +13,8 @@
 
 Enter the month and year for purchase, industrial packaging and retail repacking when known. The estimate uses a representative day for each month. New or changed dates are recorded as reported. An unchanged saved date keeps its original day and source. If the retail pack gives only a manufacture date, you can enter its month and year as the repacking date. The estimate uses saved retail packaging when available and assumes vacuum otherwise.
 
+The hop editor keeps the current forecast during unrelated Home Assistant updates. Aging factors (F) show up to four decimal places using the Home Assistant number format. Purchase and evaluation dates follow the display language and preserve the recorded month or day.
+
 ## Interpret IBU estimates
 
 Brewery estimates whole-batch bitterness with the SMPH model. Distinguish the author's estimate from the target calculated from the original recipe. Results depend on hop properties, volume, gravity, boil and cooling. Without an aging estimate, a label-based forecast may be conditional. An unreachable target differs from an exhausted calculation budget. In the latter case the search was inconclusive.

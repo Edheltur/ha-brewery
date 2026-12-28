@@ -236,8 +236,53 @@ if (startHop !== null) {
     { ...rangeHop, name: "Magnum", amount: { value: 24, unit: "g" } },
   ];
 }
+const assignedRange = params.has("assignedHopRange");
+const rangeRows = [
+  [
+    "Magnum · Northern growing region with a long package description",
+    31.5,
+    "e2f765c2-8732-44c8-be52-70738d619bb1",
+    "month",
+    "2026-11",
+    "2026-12-01",
+    0.9773345336599928,
+  ],
+  [
+    "East Kent Golding · Long English retail label for the aroma addition",
+    15,
+    "4ea490ce-d719-4965-960c-4c811d8fbb03",
+    "day",
+    "2026-11-07",
+    "2026-12-02",
+    0.9803940892907503,
+  ],
+].map(([name, grams, id, precision, value, evaluated_on, factor], index) => ({
+  original: { ...rangeHop, name, amount: { unit: "g", value: grams } },
+  dose: {
+    recipe_addition_index: index,
+    package_id: id,
+    variety: name,
+    grams,
+    in_correction_group: index === 0,
+  },
+  correctable: index === 0,
+  snapshot: {
+    passport: { id, facts: { name, declared_aa_pct: 5.7, purchased: { precision, value } } },
+    evaluated_on,
+    aging: { factor },
+  },
+}));
+const rangePackages = assignedRange
+  ? Object.fromEntries(rangeRows.map(({ snapshot }) => [snapshot.passport.id, snapshot]))
+  : {};
+const initialRangePlan = assignedRange
+  ? { additions: rangeRows.map(({ dose }) => dose), packages: rangePackages }
+  : undefined;
 let savedRangePlan;
-if (hopRange) recipe.beerjson.ingredients.hop_additions = [rangeHop];
+if (hopRange)
+  recipe.beerjson.ingredients.hop_additions = assignedRange
+    ? rangeRows.map(({ original }) => original)
+    : [rangeHop];
 const notesMode = params.get("recipeNotes");
 if (notesMode) {
   recipe.beerjson = await fetch("./recipe-notes.json").then((response) => response.json());
@@ -1261,13 +1306,17 @@ const callWS = async (msg) => {
         recipe_revision: 1,
         model: changedDose ? "smph-refresh" : "smph-1",
         confirmation_id: expanded ? "expanded" : "basic",
-        draft: { basis: rangeBasis, additions: msg.additions, packages: {} },
+        draft: {
+          basis: rangeBasis,
+          additions: msg.additions,
+          packages: structuredClone(rangePackages),
+        },
         target: result,
         current: result,
         original: result,
         ...(expanded && {
           label: {
-            grams: [31.5],
+            grams: assignedRange ? [31.5, 15] : [31.5],
             status: "confirmed",
             scenario_forecast: { status: "available", ibu_42: 36.1 },
             forecast: params.has("unknownRangeF") ? { status: "missing_input" } : result,
@@ -1286,13 +1335,13 @@ const callWS = async (msg) => {
     case "brewery/batches/save_hop_plan":
       if (!hopRange || msg.confirmation_id !== "expanded") throw Error(msg.type);
       savedRangePlan = {
-        additions: msg.additions,
-        packages: {},
+        additions: structuredClone(msg.additions),
+        packages: structuredClone(rangePackages),
         basis: rangeBasis,
         target_ibu: 22.8,
         forecast: { baseline_ibu: 22.8, range: rangeBounds, model_version: "smph-1" },
       };
-      return { batch: { id: "batch-1", hop_plan: savedRangePlan }, revision: 6 };
+      return { batch: { id: "batch-1", hop_plan: structuredClone(savedRangePlan) }, revision: 6 };
     case "brewery/carbonation/get":
       if (!primingVisual) throw Error(msg.type);
       if (carbonationActions) return carbonationSnapshot(msg.batch_id);
@@ -1397,6 +1446,8 @@ const callWS = async (msg) => {
       };
       return { batch: { id: msg.batch_id }, revision: ++extractRevision };
     case "brewery/batches/get":
+      const rangeReadback = structuredClone(savedRangePlan ?? initialRangePlan);
+      if (assignedRange && savedRangePlan) window.fixture.rangeReadback = rangeReadback;
       if (startedHopBatch) return structuredClone(startedHopBatch);
       if (waterPlanning) return waterBatch();
       if (failBatchRead) {
@@ -1420,7 +1471,7 @@ const callWS = async (msg) => {
               ),
             ),
           }),
-          ...(savedRangePlan && { hop_plan: savedRangePlan }),
+          ...(rangeReadback && { hop_plan: rangeReadback }),
           ...(startHop !== null && { hop_plan: startHopPlan }),
           ...(notesMode && params.has("scale") && { recipe_scale: Number(params.get("scale")) }),
           ...(hopRefinementReport && {
@@ -1485,7 +1536,13 @@ const callWS = async (msg) => {
         ...(hopRange && {
           effective_recipe: recipe,
           recipe_revision: 1,
-          hop_editor_rows: [{ original: rangeHop, dose: rangeDose, correctable: true }],
+          hop_editor_rows: assignedRange
+            ? rangeRows.map(({ original, correctable }, index) => ({
+                original,
+                correctable,
+                dose: rangeReadback.additions[index],
+              }))
+            : [{ original: rangeHop, dose: rangeDose, correctable: true }],
           hop_plan_status: savedRangePlan ? "current" : "recipe",
           ...(savedRangePlan && { effective_hop_ibu: 22.8, effective_hop_range: rangeBounds }),
         }),
@@ -2050,7 +2107,8 @@ const callWS = async (msg) => {
 if (startHop !== null) window.fixture.request = callWS;
 const el = document.createElement("brewery-card");
 el.setConfig({});
-if (!params.has("ordinaryCard")) el.layout = "panel";
+if (assignedRange) el.layout = "masonry";
+else if (!params.has("ordinaryCard")) el.layout = "panel";
 if (blockerScenario) {
   el.style.fontSize = "28px";
   el.style.setProperty("--ha-font-size-m", "28px");
@@ -2080,6 +2138,11 @@ const client = {
   themes: { darkMode: params.has("dark") },
 };
 el.hass = client;
+if (hopRange) {
+  window.fixture.updateHopHass = (state) => {
+    el.hass = { ...client, states: { "sensor.unrelated": { state: String(state) } } };
+  };
+}
 if (extractPlanning)
   window.fixture.planExtractWater = () => {
     extractMainWater = 20;
