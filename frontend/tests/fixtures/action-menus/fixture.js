@@ -59,6 +59,7 @@ let extractProcess;
 let extractRevision = 5;
 const primingVisual = params.has("primingVisual");
 if (primingVisual) {
+  document.body.style.color = "var(--primary-text-color)";
   const { load } = await import("./runtime.js");
   const context = load(97403);
   const values = new Map([

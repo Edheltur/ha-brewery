@@ -212,6 +212,29 @@ module.exports = {
     await click("forced_balance");
     assert.equal(await cylinder.evaluate((node) => node.value), "__none__");
     await choose(cylinder, short);
+    // The real picker can keep its focus or hover styling while its close transition ends.
+    await page.mouse.move(0, 0);
+    await page.evaluate(() => {
+      document.body.tabIndex = -1;
+      document.body.focus({ preventScroll: true });
+    });
+    await cylinder.evaluate(async (select) => {
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      function animations(root) {
+        return [
+          ...root.getAnimations(),
+          ...Array.from(root.querySelectorAll("*")).flatMap((node) =>
+            node.shadowRoot ? animations(node.shadowRoot) : [],
+          ),
+        ];
+      }
+      const transitions = animations(select.shadowRoot).filter((animation) =>
+        Number.isFinite(animation.effect?.getComputedTiming().endTime),
+      );
+      await Promise.allSettled(transitions.map((animation) => animation.finished));
+    });
+    assert.ok(await cylinder.evaluate((node) => !node.matches(":focus-within")));
+
     const { writes, unexpected } = await page.evaluate(() => window.forcedFixtureCommands);
     assert.deepEqual(unexpected, []);
     assert.deepEqual(
