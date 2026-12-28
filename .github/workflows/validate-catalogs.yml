@@ -54,6 +54,13 @@ jobs:
           node-version: '26'
           cache: npm
       - run: just setup
+      - name: Cache incremental mypy analysis
+        uses: actions/cache@v5
+        with:
+          path: .mypy_cache
+          key: mypy-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.python-version', 'uv.lock', 'pyproject.toml') }}-${{ github.sha }}
+          restore-keys: |
+            mypy-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.python-version', 'uv.lock', 'pyproject.toml') }}-
       - name: Set preview version for packaging
         if: inputs.prerelease
         shell: bash
@@ -63,7 +70,7 @@ jobs:
           updated=$(jq -e --arg suffix "$suffix" '.version += $suffix' "$manifest")
           printf '%s\n' "$updated" > "$manifest"
       - name: Check sources, build and smoke-test the package
-        run: just check build check-package
+        run: just ci
       - uses: actions/upload-artifact@v7
         id: upload
         with:

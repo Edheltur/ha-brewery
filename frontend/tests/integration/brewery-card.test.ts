@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { waitForUi } from "../wait-for-ui";
 import { expect, it, vi } from "vitest";
 import { nextTick } from "vue";
 import { stylesheetUrl } from "../../app/stylesheet-url";
@@ -24,11 +25,11 @@ it("waits for the first catalog before showing interactive controls", async ({
   });
 
   const card = mountCatalog(vi.fn(async () => []) as HomeAssistant["callWS"], true);
-  await vi.waitFor(() => expect(started).toHaveBeenCalledOnce());
+  await waitForUi(() => expect(started).toHaveBeenCalledOnce());
   expect(card.shadowRoot!.querySelector("ha-button")).toBeNull();
 
   catalog.resolve();
-  await vi.waitFor(() => expect(card.shadowRoot!.textContent).toContain("Import recipe"));
+  await waitForUi(() => expect(card.shadowRoot!.textContent).toContain("Import recipe"));
 });
 
 it("lists Brewery in the Lovelace card picker", () => {
@@ -54,7 +55,7 @@ it("loads CSS once and shares the sheet across separate shadow roots", async () 
 
   const firstRoot = first.shadowRoot!;
   const secondRoot = second.shadowRoot!;
-  await vi.waitFor(() => expect(secondRoot.adoptedStyleSheets).toHaveLength(1));
+  await waitForUi(() => expect(secondRoot.adoptedStyleSheets).toHaveLength(1));
   const sheet = secondRoot.adoptedStyleSheets[0];
 
   expect(firstRoot.adoptedStyleSheets).toEqual([sheet]);

@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { waitForUi } from "../wait-for-ui";
 import { expect, it, vi } from "vitest";
 import { nextTick } from "vue";
 import type { HomeAssistant } from "../../websocket/home-assistant";
@@ -8,7 +9,7 @@ import { mountCatalog, recipeEntry, selectMenuItem, stout } from "../fixtures/br
 installBreweryCardFixture();
 
 async function openImport(root: ShadowRoot) {
-  await vi.waitFor(() => expect(root.querySelector(".catalog-import-action")).toBeTruthy());
+  await waitForUi(() => expect(root.querySelector(".catalog-import-action")).toBeTruthy());
   root.querySelector<HTMLElement>(".catalog-import-action")?.click();
   await nextTick();
   return root.querySelector<HTMLInputElement>('input[type="file"]')!;
@@ -35,13 +36,13 @@ it("restores import focus to the heading if the user becomes unavailable during 
   const card = mountCatalog(callWS, true);
   const root = card.shadowRoot!;
   await openImport(root);
-  await vi.waitFor(() => expect(root.querySelector("input[type=file]")).toBeTruthy());
+  await waitForUi(() => expect(root.querySelector("input[type=file]")).toBeTruthy());
   root.querySelector<HTMLElement>("ha-button")!.click();
-  await vi.waitFor(() => expect(awaitingButton).toBe(true));
+  await waitForUi(() => expect(awaitingButton).toBe(true));
   card.hass = { language: "en", callWS, user: undefined };
-  await vi.waitFor(() => expect(root.querySelector(".catalog-import-action")).toBeNull());
+  await waitForUi(() => expect(root.querySelector(".catalog-import-action")).toBeNull());
   gate.resolve();
-  await vi.waitFor(() => expect(root.activeElement).toBe(root.querySelector(".empty-heading")));
+  await waitForUi(() => expect(root.activeElement).toBe(root.querySelector(".empty-heading")));
 });
 
 function chooseFile(input: HTMLInputElement, contents: string) {
@@ -74,24 +75,24 @@ it("keeps a live single-recipe import locked when remounting the same element", 
   const card = mountCatalog(callWS as HomeAssistant["callWS"], true);
   const root = card.shadowRoot!;
   chooseFile(await openImport(root), "first");
-  await vi.waitFor(() => expect(imported).toHaveBeenCalledOnce());
+  await waitForUi(() => expect(imported).toHaveBeenCalledOnce());
   card.remove();
   document.body.append(card);
   const input = () => root.querySelector<HTMLInputElement>('input[type="file"]')!;
-  await vi.waitFor(() => expect(input()?.disabled).toBe(true));
+  await waitForUi(() => expect(input()?.disabled).toBe(true));
   expect(root.textContent).not.toContain("I checked the result");
   chooseFile(input(), "duplicate");
   await nextTick();
   expect(imported).toHaveBeenCalledOnce();
   reply.resolve(stout);
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(callWS).toHaveBeenCalledWith({ type: "brewery/recipes/get", recipe_id: "stout" }),
   );
   root.querySelector("ha-button")!.click();
   chooseFile(await openImport(root), "next");
-  await vi.waitFor(() => expect(imported).toHaveBeenCalledTimes(2));
+  await waitForUi(() => expect(imported).toHaveBeenCalledTimes(2));
   next.resolve({ ...stout, recipe: { ...stout.recipe, id: "next" } });
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(callWS).toHaveBeenCalledWith({ type: "brewery/recipes/get", recipe_id: "next" }),
   );
 });
@@ -114,7 +115,7 @@ it("imports the second entry, returns to the catalog and reopens its ingredients
   });
   const root = mountCatalog(callWS as HomeAssistant["callWS"], true).shadowRoot!;
   chooseFile(await openImport(root), "example");
-  await vi.waitFor(() => expect(root.querySelectorAll("ha-radio-option")).toHaveLength(2));
+  await waitForUi(() => expect(root.querySelectorAll("ha-radio-option")).toHaveLength(2));
   const group = root.querySelector("ha-radio-group")!;
   group.value = root.querySelectorAll("ha-radio-option")[1].getAttribute("value")!;
   group.dispatchEvent(new Event("change"));
@@ -135,7 +136,7 @@ it("imports the second entry, returns to the catalog and reopens its ingredients
   [...root.querySelectorAll("ha-button")]
     .find((button) => button.textContent?.trim() === "Import recipe")!
     .click();
-  await vi.waitFor(() => expect(root.textContent).toContain("3.8 kg"));
+  await waitForUi(() => expect(root.textContent).toContain("3.8 kg"));
   expect(callWS).toHaveBeenCalledWith({
     type: "brewery/recipes/import",
     position: 1,
@@ -143,11 +144,9 @@ it("imports the second entry, returns to the catalog and reopens its ingredients
   });
 
   root.querySelector("ha-button")?.click();
-  await vi.waitFor(() =>
-    expect(root.querySelector(".recipes")?.textContent).toContain("Dry stout"),
-  );
+  await waitForUi(() => expect(root.querySelector(".recipes")?.textContent).toContain("Dry stout"));
   root.querySelector<HTMLElement>(".recipes ha-list-item-button")?.click();
-  await vi.waitFor(() => expect(root.textContent).toContain("3.8 kg"));
+  await waitForUi(() => expect(root.textContent).toContain("3.8 kg"));
   expect(
     callWS.mock.calls.filter(([message]) => message.type === "brewery/recipes/get"),
   ).toHaveLength(2);
@@ -183,7 +182,7 @@ it("localizes invalid BeerJSON and keeps internal errors out of the card", async
   input.dispatchEvent(new Event("cancel"));
   expect(callWS.mock.calls.some(([{ type }]) => type === "brewery/recipes/preview")).toBe(false);
   chooseFile(input, "invalid");
-  await vi.waitFor(() => expect(root.querySelector("[role=alert]")?.textContent).toContain(path));
+  await waitForUi(() => expect(root.querySelector("[role=alert]")?.textContent).toContain(path));
   expect(root.querySelector(".file-name")?.textContent).toBe("recipes.json");
   const remove = root.querySelector<HTMLElement>(
     '.selected-file ha-icon-button[label="Remove file"]',
@@ -199,7 +198,7 @@ it("localizes invalid BeerJSON and keeps internal errors out of the card", async
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   try {
     chooseFile(input, "unknown");
-    await vi.waitFor(() =>
+    await waitForUi(() =>
       expect(root.querySelector("[role=alert]")?.textContent).toContain(
         "Could not complete the request",
       ),
@@ -215,7 +214,7 @@ it("explains an empty BeerJSON preview", async () => {
   const callWS = vi.fn(async () => []);
   const root = mountCatalog(callWS as HomeAssistant["callWS"], true).shadowRoot!;
   chooseFile(await openImport(root), "empty");
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(root.querySelector("[role=status]")?.textContent).toContain(
       "This file contains no recipes",
     ),
@@ -241,7 +240,7 @@ it("shows a safe message and the field path when HA has no translation", async (
     async () => () => "",
   ).shadowRoot!;
   chooseFile(await openImport(root), "invalid");
-  await vi.waitFor(() => {
+  await waitForUi(() => {
     const alert = root.querySelector("[role=alert]");
     expect(alert?.textContent).toContain("Could not complete the request");
     expect(alert?.querySelector("code")?.textContent).toBe(path);
@@ -262,7 +261,7 @@ it("auto-imports a single recipe once while keeping another card independently u
   const input = await openImport(first);
   chooseFile(input, "example");
   const confirm = () => first.querySelectorAll("ha-button")[1];
-  await vi.waitFor(() => expect(confirm()?.disabled).toBe(true));
+  await waitForUi(() => expect(confirm()?.disabled).toBe(true));
   confirm().click();
   chooseFile(input, "another file");
   await nextTick();
@@ -279,7 +278,7 @@ it("auto-imports a single recipe once while keeping another card independently u
   expect(second.textContent).not.toContain("Dry stout");
 
   submitted.resolve(stout);
-  await vi.waitFor(() => expect(first.textContent).toContain("3.8 kg"));
+  await waitForUi(() => expect(first.textContent).toContain("3.8 kg"));
   expect(first.textContent).toContain("Pale malt");
   expect(second.querySelector('input[type="file"]')).toBe(secondFile);
   expect(second.textContent).not.toContain("Pale malt");
@@ -311,12 +310,12 @@ it("retains the selected recipe for retry after a failed import", async () => {
     [...root.querySelectorAll("ha-button")].find(
       (button) => button.textContent?.trim() === "Import recipe",
     )!;
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(root.querySelector("[role=alert]")?.textContent).toContain("Import failed"),
   );
   expect(confirm().disabled).toBe(false);
   confirm().click();
-  await vi.waitFor(() => expect(root.textContent).toContain("Pale malt"));
+  await waitForUi(() => expect(root.textContent).toContain("Pale malt"));
   expect(callWS.mock.calls.filter(([{ type }]) => type === "brewery/recipes/import")).toEqual([
     [{ type: "brewery/recipes/import", document: "example", position: 0 }],
     [{ type: "brewery/recipes/import", document: "example", position: 0 }],
@@ -384,9 +383,9 @@ it.each(["matched", "without ranges", "without URL", "unmatched", "missing"] as 
     );
     const card = mountCatalog(callWS as HomeAssistant["callWS"]);
     const root = card.shadowRoot!;
-    await vi.waitFor(() => expect(root.querySelector(".recipes ha-list-item-button")).toBeTruthy());
+    await waitForUi(() => expect(root.querySelector(".recipes ha-list-item-button")).toBeTruthy());
     root.querySelector<HTMLElement>(".recipes ha-list-item-button")?.click();
-    await vi.waitFor(() => expect(root.textContent).toContain("10 SRM"));
+    await waitForUi(() => expect(root.textContent).toContain("10 SRM"));
 
     if (hasRange) {
       expect(root.textContent).toContain("1.040 SG");
@@ -402,7 +401,7 @@ it.each(["matched", "without ranges", "without URL", "unmatched", "missing"] as 
       expect(link?.getAttribute("rel")).toBe("noopener noreferrer");
       if (hasRange) {
         card.hass = { ...card.hass, language: "ru" };
-        await vi.waitFor(() =>
+        await waitForUi(() =>
           expect(root.querySelector(".recipe-style")?.textContent).toContain("(Blonde Ale)"),
         );
       }
@@ -439,14 +438,14 @@ it("preserves imported water-agent quantities and still rounds other small doses
         : entry,
   );
   const root = mountCatalog(callWS as HomeAssistant["callWS"]).shadowRoot!;
-  const recipe = await vi.waitFor(() => {
+  const recipe = await waitForUi(() => {
     const button = root.querySelector<HTMLElement>(".recipes ha-list-item-button");
     expect(button).toBeTruthy();
     return button!;
   });
   recipe.click();
 
-  await vi.waitFor(() => {
+  await waitForUi(() => {
     const rows = [...root.querySelectorAll(".ingredient-table tbody tr")];
     const quantities = rows
       .filter((row) =>
@@ -529,18 +528,18 @@ it.each(["empty", "absent"] as const)(
       callWS.mock.calls
         .map(([request]) => request)
         .filter(({ type }) => type === "brewery/recipes/reimport");
-    await vi.waitFor(() => expect(root.querySelector(".recipes ha-list-item-button")).toBeTruthy());
+    await waitForUi(() => expect(root.querySelector(".recipes ha-list-item-button")).toBeTruthy());
     root.querySelector<HTMLElement>(".recipes ha-list-item-button")!.click();
-    await vi.waitFor(() => expect(reimport()).toBeTruthy());
+    await waitForUi(() => expect(reimport()).toBeTruthy());
     selectMenuItem(reimport()!);
-    await vi.waitFor(() => expect(root.textContent).toContain("Replace recipe Dry stout"));
+    await waitForUi(() => expect(root.textContent).toContain("Replace recipe Dry stout"));
     const back = root.querySelector<HTMLElement & { accessibleLabel: string }>(
       ".navigation ha-button",
     )!;
     expect(back.textContent?.trim()).toBe("Recipe");
     expect(back.accessibleLabel).toBe("Return to recipe");
     back.click();
-    await vi.waitFor(() => expect(reimport()?.localName).toBe("ha-dropdown-item"));
+    await waitForUi(() => expect(reimport()?.localName).toBe("ha-dropdown-item"));
     expect(writes()).toHaveLength(0);
     const panel = root.querySelector<ExpansionPanel>(".recipe-diagnostics ha-expansion-panel")!;
     const callsBeforeDisclosure = callWS.mock.calls.length;
@@ -550,13 +549,13 @@ it.each(["empty", "absent"] as const)(
     expect(panel.textContent).toContain("6.04");
     expect(callWS.mock.calls).toHaveLength(callsBeforeDisclosure);
     selectMenuItem(reimport()!);
-    await vi.waitFor(() => expect(root.querySelector('input[type="file"]')).toBeTruthy());
+    await waitForUi(() => expect(root.querySelector('input[type="file"]')).toBeTruthy());
     const file = root.querySelector<HTMLInputElement>('input[type="file"]')!;
     chooseFile(file, "missing yeast");
-    await vi.waitFor(() => expect(root.textContent).toContain("Planned batches: 1."));
+    await waitForUi(() => expect(root.textContent).toContain("Planned batches: 1."));
     expect(writes()).toHaveLength(0);
     reimport()!.click();
-    await vi.waitFor(() =>
+    await waitForUi(() =>
       expect(root.querySelector("[role=alert]")?.textContent).toContain(requestFailed),
     );
     expect(root.querySelector("[role=alert]")?.textContent).toContain(path);
@@ -574,9 +573,9 @@ it.each(["empty", "absent"] as const)(
     expect(root.querySelector(".file-name")?.textContent).toBe("recipes.json");
     chooseFile(file, "valid recipe");
     await nextTick();
-    await vi.waitFor(() => expect(reimport()?.disabled).toBe(false));
+    await waitForUi(() => expect(reimport()?.disabled).toBe(false));
     reimport()!.click();
-    await vi.waitFor(() => {
+    await waitForUi(() => {
       expect(
         callWS.mock.calls.filter(([request]) => request.type === "brewery/recipes/get"),
       ).toHaveLength(3);
@@ -585,7 +584,7 @@ it.each(["empty", "absent"] as const)(
     expect(root.textContent).not.toContain("Revised stout");
     expect(root.querySelector(".diagnostics-unavailable")).toBeNull();
     refreshed.resolve(projection === "empty" ? { ...current, diagnostics: [] } : current);
-    await vi.waitFor(() => expect(root.querySelector("h2")?.textContent).toBe("Revised stout"));
+    await waitForUi(() => expect(root.querySelector("h2")?.textContent).toBe("Revised stout"));
     expect(root.querySelector(".recipe-diagnostics")).toBeNull();
     expect(Boolean(root.querySelector(".diagnostics-unavailable"))).toBe(projection === "absent");
     expect(root.activeElement).toBe(root.querySelector("h2"));

@@ -1,3 +1,4 @@
+import { waitForUi } from "../wait-for-ui";
 import { expect, vi } from "vitest";
 import { nextTick } from "vue";
 import type { HomeAssistant } from "../../websocket/home-assistant";
@@ -81,7 +82,7 @@ export function brewFixture(
       ),
     ].find((item) => (item.querySelector(".command-label") ?? item).textContent?.trim() === label);
   async function click(label: string) {
-    await vi.waitFor(() => expect(button(label), label).toBeDefined());
+    await waitForUi(() => expect(button(label), label).toBeDefined());
     const action = button(label)!;
     if (action.localName === "ha-dropdown-item") selectMenuItem(action);
     else action.click();
@@ -89,14 +90,14 @@ export function brewFixture(
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
   }
   async function openBatch() {
-    await vi.waitFor(() => expect(root.querySelector(".batches ha-list-item-button")).toBeTruthy());
+    await waitForUi(() => expect(root.querySelector(".batches ha-list-item-button")).toBeTruthy());
     root.querySelector<HTMLElement>(".batches ha-list-item-button")!.click();
     await nextTick();
   }
   async function open() {
     await openBatch();
     await click(language === "ru" ? "Открыть варку" : "Open brew");
-    await vi.waitFor(() => expect(root.querySelector(".stage")).toBeTruthy());
+    await waitForUi(() => expect(root.querySelector(".stage")).toBeTruthy());
   }
   function push(state: BrewState, publish = true) {
     snapshot = state;
@@ -111,7 +112,7 @@ export function brewFixture(
     const count = subscribers.length;
     socket.connected = true;
     socket.dispatchEvent(new Event("ready"));
-    await vi.waitFor(() => expect(subscribers).toHaveLength(count + 1));
+    await waitForUi(() => expect(subscribers).toHaveLength(count + 1));
   }
   function enter(name: string, value: string) {
     const field = input(name);

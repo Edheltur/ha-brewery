@@ -99,3 +99,17 @@ check-package:
 # Print Markdown with the model diagrams.
 diagrams:
     @uv run --no-sync python scripts/model_diagrams.py
+
+# Run the complete unittest suite in worker processes.
+test-backend-parallel: generate
+    uv run --no-sync python -m scripts.parallel_tests
+
+_ci-backend: lint-backend typecheck-backend test-backend-parallel contracts
+
+_ci-frontend: check-frontend build-frontend
+
+[parallel]
+_ci-check: _ci-backend _ci-frontend
+
+# Validate both stacks, then package and smoke-test the fresh outputs.
+ci: _ci-check build check-package

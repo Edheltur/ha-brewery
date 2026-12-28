@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { waitForUi } from "../wait-for-ui";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { createApp } from "vue";
 import type { CatalogEvent } from "../../websocket/models.jsonschema";
@@ -66,7 +67,7 @@ it.each(["restore", "moved", "left", "emptied"] as const)(
       ready.resolve(HTMLElement);
     });
 
-    const retry = await vi.waitFor(() => {
+    const retry = await waitForUi(() => {
       const action = root.querySelector("ha-button")!;
       expect(action?.textContent).toContain("Retry");
       return action;
@@ -75,7 +76,7 @@ it.each(["restore", "moved", "left", "emptied"] as const)(
     retry.focus();
     expect(root.activeElement).toBe(retry);
     retry.click();
-    await vi.waitFor(() => {
+    await waitForUi(() => {
       expect(register).toHaveBeenCalledWith("ha-list-item-button");
       expect(retry.isConnected).toBe(false);
       expect(root.querySelector(".catalog-heading")).toBeNull();
@@ -92,9 +93,9 @@ it.each(["restore", "moved", "left", "emptied"] as const)(
     }
     if (scenario === "left") {
       navigation.push({ name: "recipe", id: "recipe-1" });
-      await vi.waitFor(() => expect(root.querySelector(".catalog-region")).toBeNull());
+      await waitForUi(() => expect(root.querySelector(".catalog-region")).toBeNull());
       navigation.back();
-      await vi.waitFor(() => expect(root.querySelector("ha-card.initial")).toBeTruthy());
+      await waitForUi(() => expect(root.querySelector("ha-card.initial")).toBeTruthy());
     }
 
     if (scenario === "emptied") {
@@ -104,7 +105,7 @@ it.each(["restore", "moved", "left", "emptied"] as const)(
       });
       recipes = [];
       publish({ catalogs: ["recipes"] });
-      const heading = await vi.waitFor(() => {
+      const heading = await waitForUi(() => {
         const element = root.querySelector<HTMLElement>(".empty-heading");
         expect(element?.textContent).toBe("No recipes");
         return element!;
@@ -123,7 +124,7 @@ it.each(["restore", "moved", "left", "emptied"] as const)(
       recipes = [recipe];
       publish({ catalogs: ["recipes"] });
     }
-    const heading = await vi.waitFor(() => {
+    const heading = await waitForUi(() => {
       const element = root.querySelector(".catalog-heading h2");
       expect(element?.textContent).toBe("Recipes");
       expect(root.querySelector(".catalog-row")?.textContent).toContain("Dry stout");

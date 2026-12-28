@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { waitForUi } from "../wait-for-ui";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { nextTick } from "vue";
 import { sessionKey } from "../../app/navigation/navigation-session";
@@ -20,15 +21,15 @@ it.each([3, 1])(
     plan.state.kettleResidualEnabled = true;
     await plan.open();
     const field = 'input[id$="-expected_kettle_residual_volume"]';
-    await vi.waitFor(() => expect(plan.input(field)?.value).toBe(""));
+    await waitForUi(() => expect(plan.input(field)?.value).toBe(""));
     plan.enter(field, "3");
     plan.confirm().click();
-    await vi.waitFor(() => expect(plan.writes()).toHaveLength(1));
+    await waitForUi(() => expect(plan.writes()).toHaveLength(1));
     submitted.reject(new Error("Lost ACK"));
     if (stored === 3) {
-      await vi.waitFor(() => expect(plan.input(field)).toBeNull());
+      await waitForUi(() => expect(plan.input(field)).toBeNull());
     } else {
-      await vi.waitFor(() => expect(plan.confirm().disabled).toBe(false));
+      await waitForUi(() => expect(plan.confirm().disabled).toBe(false));
       expect(plan.input(field).value).toBe("3");
     }
     expect(plan.writes()).toEqual([
@@ -64,10 +65,10 @@ it.each([1, undefined])(
     await plan.open();
     const mash = 'input[id$="-mash_water_volume"]';
     const dilution = 'input[id$="-sparge_water_volume"]';
-    await vi.waitFor(() => expect(plan.input(dilution)?.value).toBe("8"));
+    await waitForUi(() => expect(plan.input(dilution)?.value).toBe("8"));
     plan.enter(mash, "16");
     plan.enter(dilution, "4");
-    await vi.waitFor(() =>
+    await waitForUi(() =>
       expect(plan.requests("brewery/batches/preview_scaling").at(-1)).toMatchObject({
         enabled: true,
         mash: 16,
@@ -83,17 +84,17 @@ it.each([1, undefined])(
       effective: stout.recipe,
     };
     plan.previews.at(-1)!.resolve(preview);
-    await vi.waitFor(() => expect(plan.confirm().disabled).toBe(false));
+    await waitForUi(() => expect(plan.confirm().disabled).toBe(false));
     plan.confirm().click();
-    await vi.waitFor(() => expect(plan.writes()).toHaveLength(1));
+    await waitForUi(() => expect(plan.writes()).toHaveLength(1));
     const previewCount = plan.previews.length;
     submitted.reject(new Error("Lost ACK"));
     if (storedScale === 1) {
-      await vi.waitFor(() => expect(plan.input(dilution)).toBeNull());
+      await waitForUi(() => expect(plan.input(dilution)).toBeNull());
     } else {
-      await vi.waitFor(() => expect(plan.previews).toHaveLength(previewCount + 1));
+      await waitForUi(() => expect(plan.previews).toHaveLength(previewCount + 1));
       plan.previews.at(-1)!.resolve(preview);
-      await vi.waitFor(() => expect(plan.confirm().disabled).toBe(false));
+      await waitForUi(() => expect(plan.confirm().disabled).toBe(false));
       expect(plan.input(dilution).value).toBe("4");
     }
     expect(plan.writes()).toEqual([
@@ -130,13 +131,13 @@ it("uses the same reserve-only salt column in technology and ingredients", async
     Array.from(
       plan.root().querySelectorAll(`#batch-panel-${panel} .salt-doses th[scope="col"] span`),
     ).map((cell) => cell.textContent?.trim());
-  await vi.waitFor(() => expect(labels("ingredients")).toEqual(["Dilution and reserve vessel"]));
+  await waitForUi(() => expect(labels("ingredients")).toEqual(["Dilution and reserve vessel"]));
   plan.root().querySelector<HTMLElement>("#batch-tab-technology")!.click();
   const details = plan
     .root()
     .querySelector<HTMLElement>("#batch-panel-technology ha-expansion-panel");
   expect(details).toBeTruthy();
-  await vi.waitFor(() => expect(labels("technology")).toEqual(labels("ingredients")));
+  await waitForUi(() => expect(labels("technology")).toEqual(labels("ingredients")));
 });
 
 const residueInput = 'input[id$="-expected_kettle_residual_volume"]';
@@ -191,7 +192,7 @@ it("shows only the current QA-01 draft volumes and commits them atomically", asy
       .map((node) => node.nextElementSibling?.textContent?.trim());
   const pair = () => [metric("Target in fermenters"), metric("Kettle volume after boil")];
   const expectPair = async (target: string, kettle: string) => {
-    await vi.waitFor(() => expect(pair()).toEqual([[target], [kettle]]));
+    await waitForUi(() => expect(pair()).toEqual([[target], [kettle]]));
   };
   const unknown = () => plan.root().textContent?.includes("Kettle residue is unaccounted for");
   const mash = 'input[id$="-mash_water_volume"]';
@@ -200,9 +201,9 @@ it("shows only the current QA-01 draft volumes and commits them atomically", asy
   plan.button("Add water preparation")!.click();
   await expectPair("20 L", "23 L");
   plan.scaling(true);
-  await vi.waitFor(() => expect(plan.previews).toHaveLength(1));
+  await waitForUi(() => expect(plan.previews).toHaveLength(1));
   plan.enter(mash, "25");
-  await vi.waitFor(() => expect(plan.previews).toHaveLength(2));
+  await waitForUi(() => expect(plan.previews).toHaveLength(2));
   await expectPair("Loading…", "Loading…");
   plan.previews[1]!.resolve(preview(1.25));
   await expectPair("25 L", "28 L");
@@ -228,7 +229,7 @@ it("shows only the current QA-01 draft volumes and commits them atomically", asy
   expect(plan.root().textContent).toContain("43 L");
   expect(plan.root().textContent).toContain("×1.25");
   plan.confirm().click();
-  await vi.waitFor(() => expect(plan.input(residueInput)).toBeNull());
+  await waitForUi(() => expect(plan.input(residueInput)).toBeNull());
   await expectPair("25 L", "28 L");
   expect(plan.writes()).toEqual([
     expect.objectContaining({
@@ -239,11 +240,11 @@ it("shows only the current QA-01 draft volumes and commits them atomically", asy
     }),
   ]);
   plan.button("Add water preparation")!.click();
-  await vi.waitFor(() => expect(plan.previews).toHaveLength(3));
+  await waitForUi(() => expect(plan.previews).toHaveLength(3));
   plan.previews[2]!.resolve(preview(1.25));
   await expectPair("25 L", "28 L");
   plan.scaling(false);
-  await vi.waitFor(() => expect(plan.previews).toHaveLength(4));
+  await waitForUi(() => expect(plan.previews).toHaveLength(4));
   plan.previews[3]!.reject(new Error("Preview unavailable"));
   await expectPair("Unavailable", "Unavailable");
   plan.button("Discard changes")!.click();
@@ -279,21 +280,21 @@ it.each([
   plan.state.kettleResidualEnabled = true;
   plan.state.waterPlan = { ...storedWater(), ...storedMineralization };
   await plan.open(true, "Edit water preparation");
-  await vi.waitFor(() => expect(plan.input(residueInput)).toBeTruthy());
+  await waitForUi(() => expect(plan.input(residueInput)).toBeTruthy());
   if (change === "cleared") plan.enter('input[id$="-mash_water_volume"]', "24");
   plan.enter(residueInput, "3");
-  await vi.waitFor(() => expect(plan.confirm().disabled).toBe(false));
+  await waitForUi(() => expect(plan.confirm().disabled).toBe(false));
   const timers = vi.spyOn(globalThis, "setTimeout");
   onTestFinished(() => timers.mockRestore());
   plan.confirm().click();
-  await vi.waitFor(() => expect(plan.writes()).toHaveLength(1));
+  await waitForUi(() => expect(plan.writes()).toHaveLength(1));
   const timeout = timers.mock.calls.find(([, delay]) => delay === 15_000)?.[0];
   expect(timeout).toBeTypeOf("function");
   (timeout as () => void)();
   if (change === "preserved" || change === "cleared") {
-    await vi.waitFor(() => expect(plan.input(residueInput)).toBeNull());
+    await waitForUi(() => expect(plan.input(residueInput)).toBeNull());
   } else {
-    await vi.waitFor(() => expect(plan.confirm().disabled).toBe(false));
+    await waitForUi(() => expect(plan.confirm().disabled).toBe(false));
     expect(plan.input(residueInput).value).toBe("3");
     plan.enter(residueInput, "4");
   }
@@ -324,18 +325,18 @@ it.each(["edit", "masonry", "cancel"] as const)(
       plan.replace();
     }
     await plan.open(true, "Edit water preparation");
-    await vi.waitFor(() => expect(plan.input(residueInput)).toBeTruthy());
+    await waitForUi(() => expect(plan.input(residueInput)).toBeTruthy());
     plan.enter(residueInput, "3");
-    await vi.waitFor(() => expect(plan.confirm().disabled).toBe(false));
+    await waitForUi(() => expect(plan.confirm().disabled).toBe(false));
     const timers = vi.spyOn(globalThis, "setTimeout");
     onTestFinished(() => timers.mockRestore());
     const readsBeforeSave = plan.requests("brewery/batches/get").length;
     plan.confirm().click();
-    await vi.waitFor(() => expect(plan.writes()).toHaveLength(1));
+    await waitForUi(() => expect(plan.writes()).toHaveLength(1));
     const timeout = timers.mock.calls.find(([, delay]) => delay === 15_000)?.[0];
     expect(timeout).toBeTypeOf("function");
     (timeout as () => void)();
-    await vi.waitFor(() => {
+    await waitForUi(() => {
       expect(plan.requests("brewery/batches/get")).toHaveLength(readsBeforeSave + 1);
       expect(plan.input(residueInput).disabled).toBe(false);
       expect(plan.confirm().disabled).toBe(true);
@@ -352,16 +353,16 @@ it.each(["edit", "masonry", "cancel"] as const)(
         ).toBe("4");
     } else {
       plan.button("Discard changes")!.click();
-      await vi.waitFor(() => expect(plan.input(residueInput)).toBeNull());
+      await waitForUi(() => expect(plan.input(residueInput)).toBeNull());
       expect(sessionStorage.getItem(key)).toBeNull();
     }
     const currentDraft = sessionStorage.getItem(key);
     readback.resolve();
     if (action !== "cancel") {
-      await vi.waitFor(() => expect(plan.confirm()?.disabled).toBe(false));
+      await waitForUi(() => expect(plan.confirm()?.disabled).toBe(false));
       expect(plan.input(residueInput).value).toBe("4");
     } else {
-      await vi.waitFor(() =>
+      await waitForUi(() =>
         expect(plan.button("Edit water preparation")).toMatchObject({ disabled: false }),
       );
     }
@@ -372,7 +373,7 @@ it.each(["edit", "masonry", "cancel"] as const)(
     if (action !== "cancel") expect(plan.input(residueInput).value).toBe("4");
     else {
       plan.button("Edit water preparation")!.click();
-      await vi.waitFor(() => expect(plan.input(residueInput)?.value).toBe("3"));
+      await waitForUi(() => expect(plan.input(residueInput)?.value).toBe("3"));
     }
     expect(plan.requests("brewery/batches/get")).toHaveLength(readsBeforeSave + 1);
     expect(plan.writes()).toEqual([
@@ -405,7 +406,7 @@ it.each(["dosed", "empty", "missing"] as const)(
     plan.state.kettleResidualEnabled = true;
     plan.state.waterTargets = { sulfate: additions === "dosed" ? 50 : 0 };
     await plan.open();
-    await vi.waitFor(() => expect(plan.waterPreviews).toHaveLength(1));
+    await waitForUi(() => expect(plan.waterPreviews).toHaveLength(1));
     plan.waterPreviews[0]!.resolve({
       confirmation: "reviewed",
       expected_water_plan: expected,
@@ -414,19 +415,19 @@ it.each(["dosed", "empty", "missing"] as const)(
       sparge: null,
     });
     plan.enter(residueInput, "3");
-    await vi.waitFor(() => expect(plan.confirm().disabled).toBe(false));
+    await waitForUi(() => expect(plan.confirm().disabled).toBe(false));
     const readsBeforeSave = plan.requests("brewery/batches/get").length;
     plan.confirm().click();
-    await vi.waitFor(() => expect(plan.writes()).toHaveLength(1));
+    await waitForUi(() => expect(plan.writes()).toHaveLength(1));
     submitted.reject(new Error("Lost ACK"));
     if (additions === "missing") {
-      await vi.waitFor(() => {
+      await waitForUi(() => {
         expect(plan.requests("brewery/batches/get")).toHaveLength(readsBeforeSave + 1);
         expect(plan.input(residueInput)?.disabled).toBe(false);
       });
       expect(plan.input(residueInput).value).toBe("3");
     } else {
-      await vi.waitFor(() => expect(plan.input(residueInput)).toBeNull());
+      await waitForUi(() => expect(plan.input(residueInput)).toBeNull());
     }
     expect(plan.writes()).toEqual([
       expect.objectContaining({
@@ -443,10 +444,10 @@ it("keeps the submitted residue draft when write access disappears before the AC
   const plan = planningReviewFixture(user, "residue-rights", 15, () => submitted.promise);
   plan.state.kettleResidualEnabled = true;
   await plan.open();
-  await vi.waitFor(() => expect(plan.input(residueInput)).toBeTruthy());
+  await waitForUi(() => expect(plan.input(residueInput)).toBeTruthy());
   plan.enter(residueInput, "3");
   plan.confirm().click();
-  await vi.waitFor(() => expect(plan.writes()).toHaveLength(1));
+  await waitForUi(() => expect(plan.writes()).toHaveLength(1));
   const key = Object.keys(sessionStorage).find(
     (key) => key.startsWith("ha-brewery/planning:") && key.includes(user),
   )!;
@@ -454,7 +455,7 @@ it("keeps the submitted residue draft when write access disappears before the AC
   expect(before).toContain("expected_kettle_residual_volume");
   const card = plan.card();
   card.hass = { ...card.hass!, user: undefined };
-  await vi.waitFor(() => expect(plan.input(residueInput)).toBeNull());
+  await waitForUi(() => expect(plan.input(residueInput)).toBeNull());
   submitted.resolve(null);
   await nextTick();
   expect(sessionStorage.getItem(key)).toBe(before);
@@ -473,13 +474,13 @@ it("reopens and changes the absolute residue while the stored scale is outdated"
   plan.state.scalingOutdated = true;
   plan.state.waterPlan = storedWater();
   await plan.open(true, "Edit water preparation");
-  await vi.waitFor(() => expect(plan.input(residueInput)?.value).toBe("3"));
+  await waitForUi(() => expect(plan.input(residueInput)?.value).toBe("3"));
   expect(plan.root().textContent).toContain("Kettle volume after boil");
   expect(plan.root().textContent).toContain("Unavailable");
   plan.enter(residueInput, "1");
-  await vi.waitFor(() => expect(plan.confirm().disabled).toBe(false));
+  await waitForUi(() => expect(plan.confirm().disabled).toBe(false));
   plan.confirm().click();
-  await vi.waitFor(() => expect(plan.input(residueInput)).toBeNull());
+  await waitForUi(() => expect(plan.input(residueInput)).toBeNull());
   expect(plan.writes()).toEqual([
     expect.objectContaining({
       recipe_scale: 0.5,
@@ -488,7 +489,7 @@ it("reopens and changes the absolute residue while the stored scale is outdated"
   ]);
   expect(plan.previews).toHaveLength(0);
   plan.button("Edit water preparation")!.click();
-  await vi.waitFor(() => expect(plan.input(residueInput)?.value).toBe("1"));
+  await waitForUi(() => expect(plan.input(residueInput)?.value).toBe("1"));
 });
 
 it.each([
@@ -510,7 +511,7 @@ it.each([
   plan.state.savedSparge = sparge;
   plan.state.savedScale = scale;
   await plan.open(false);
-  await vi.waitFor(() => {
+  await waitForUi(() => {
     expect(plan.root().querySelector(".water-volumes div:nth-child(2) dd")?.textContent).toBe(
       `${summary} L`,
     );
@@ -518,13 +519,13 @@ it.each([
   });
   const edit = plan.button("Add water preparation") ?? plan.button("Edit water preparation");
   edit!.click();
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(plan.input('input[id$="-sparge_water_volume"]')?.value).toBe(String(summary)),
   );
   expect(plan.writes()).toHaveLength(0);
   if (mash !== 16) return;
 
-  await vi.waitFor(() => expect(plan.previews).toHaveLength(1));
+  await waitForUi(() => expect(plan.previews).toHaveLength(1));
   plan.previews[0].resolve({
     recipe_revision: 1,
     recipe_scale: scale,
@@ -532,11 +533,11 @@ it.each([
     original: stout.recipe,
     effective: stout.recipe,
   });
-  await vi.waitFor(() => expect(plan.confirm().disabled).toBe(false));
+  await waitForUi(() => expect(plan.confirm().disabled).toBe(false));
   const reads = () => plan.requests("brewery/batches/get");
   const count = reads().length;
   plan.confirm().click();
-  await vi.waitFor(() => {
+  await waitForUi(() => {
     expect(reads()).toHaveLength(count + 1);
     expect(plan.root().querySelector(".water-volumes div:nth-child(2) dd")?.textContent).toBe(
       "12.63 L",
@@ -558,7 +559,7 @@ it.each([
     revision: 11,
   });
   (plan.button("Add water preparation") ?? plan.button("Edit water preparation"))!.click();
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(plan.input('input[id$="-sparge_water_volume"]')?.value).toBe(String(summary)),
   );
 });
@@ -574,14 +575,14 @@ it("tracks invalid raw water input in Masonry without a navigation session", asy
   await plan.open(true, "Добавить водоподготовку");
   const mash = 'input[id$="-mash_water_volume"]';
   const dirty = () => plan.root().querySelector(".water-dirty");
-  await vi.waitFor(() => expect(plan.input(mash)?.value).toBe(""));
+  await waitForUi(() => expect(plan.input(mash)?.value).toBe(""));
   expect(dirty()).toBeNull();
 
   plan.enter(mash, ",");
-  await vi.waitFor(() => expect(dirty()?.textContent?.trim()).toBe("Есть несохранённые изменения"));
+  await waitForUi(() => expect(dirty()?.textContent?.trim()).toBe("Есть несохранённые изменения"));
   expect(plan.input(mash).value).toBe(",");
   plan.enter(mash, "");
-  await vi.waitFor(() => expect(dirty()).toBeNull());
+  await waitForUi(() => expect(dirty()).toBeNull());
   expect(plan.input(mash).value).toBe("");
   expect(plan.writes()).toHaveLength(0);
   expect(storage).not.toHaveBeenCalled();
@@ -596,37 +597,37 @@ it("compares restored raw water input with the latest confirmed plan", async () 
   await plan.open(true, "Добавить водоподготовку");
   const mash = 'input[id$="-mash_water_volume"]';
   const dirty = () => plan.root().querySelector(".water-dirty");
-  await vi.waitFor(() => expect(plan.input(mash)?.value).toBe(""));
+  await waitForUi(() => expect(plan.input(mash)?.value).toBe(""));
   expect(dirty()).toBeNull();
   plan.enter(mash, ",");
-  await vi.waitFor(() => expect(dirty()).not.toBeNull());
+  await waitForUi(() => expect(dirty()).not.toBeNull());
   plan.replace();
-  await vi.waitFor(() => {
+  await waitForUi(() => {
     expect(plan.input(mash)?.value).toBe(",");
     expect(dirty()).not.toBeNull();
   });
   plan.enter(mash, "");
-  await vi.waitFor(() => expect(dirty()).toBeNull());
+  await waitForUi(() => expect(dirty()).toBeNull());
   expect(plan.writes()).toHaveLength(0);
 
   plan.button("Отменить изменения")!.click();
   plan.state.savedMash = 23;
   plan.reconnect();
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(plan.button("Добавить водоподготовку")).toMatchObject({ disabled: false }),
   );
   plan.button("Добавить водоподготовку")!.click();
-  await vi.waitFor(() => expect(plan.input(mash)?.value).toBe("23"));
+  await waitForUi(() => expect(plan.input(mash)?.value).toBe("23"));
   expect(dirty()).toBeNull();
   plan.enter(mash, "2,125470");
-  await vi.waitFor(() => expect(dirty()).not.toBeNull());
+  await waitForUi(() => expect(dirty()).not.toBeNull());
   const reads = plan.requests("brewery/batches/get").length;
   plan.confirm().click();
-  await vi.waitFor(() => expect(plan.confirm().disabled).toBe(true));
+  await waitForUi(() => expect(plan.confirm().disabled).toBe(true));
   plan.state.savedMash = 25;
   plan.state.batchRevision++;
   save.reject({ code: "planning_conflict" });
-  await vi.waitFor(() => {
+  await waitForUi(() => {
     expect(plan.requests("brewery/batches/get")).toHaveLength(reads + 1);
     expect(plan.confirm().disabled).toBe(false);
   });
@@ -635,7 +636,7 @@ it("compares restored raw water input with the latest confirmed plan", async () 
   await nextTick();
   expect(dirty()).not.toBeNull();
   plan.enter(mash, "25");
-  await vi.waitFor(() => expect(dirty()).toBeNull());
+  await waitForUi(() => expect(dirty()).toBeNull());
   expect(plan.writes()).toEqual([
     expect.objectContaining({
       type: "brewery/batches/set_water_volumes",
@@ -659,17 +660,17 @@ it("accepts only the latest automatic water preview after a failure and retry", 
     },
     sparge: null,
   });
-  await vi.waitFor(() => expect(plan.waterPreviews).toHaveLength(1));
+  await waitForUi(() => expect(plan.waterPreviews).toHaveLength(1));
   plan.enter(reserve, "4.125");
-  await vi.waitFor(() => expect(plan.waterPreviews).toHaveLength(2));
+  await waitForUi(() => expect(plan.waterPreviews).toHaveLength(2));
   plan.waterPreviews[1]!.reject(new Error("Preview unavailable"));
-  await vi.waitFor(() => expect(plan.button("Retry")).toBeTruthy());
+  await waitForUi(() => expect(plan.button("Retry")).toBeTruthy());
   expect(plan.confirm().disabled).toBe(true);
   expect(plan.writes()).toHaveLength(0);
   plan.button("Retry")!.click();
-  await vi.waitFor(() => expect(plan.waterPreviews).toHaveLength(3));
+  await waitForUi(() => expect(plan.waterPreviews).toHaveLength(3));
   plan.waterPreviews[2]!.resolve(reply("current", 1.24));
-  await vi.waitFor(() => {
+  await waitForUi(() => {
     expect(plan.root().textContent).toContain("Outside tolerance");
     expect(plan.root().querySelector(".mineralization table")?.textContent).toContain("1.24");
     expect(plan.confirm().disabled).toBe(false);
@@ -680,7 +681,7 @@ it("accepts only the latest automatic water preview after a failure and retry", 
   expect(plan.writes()).toHaveLength(0);
   plan.confirm().click();
   plan.confirm().click();
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(plan.writes()).toEqual([
       expect.objectContaining({
         type: "brewery/batches/set_water_volumes",
@@ -706,7 +707,7 @@ it("tracks available potassium forms through revisions, reconnect and a late quo
         .querySelectorAll<HTMLElement & { checked: boolean }>(".mineralization ha-checkbox"),
     ].find((field) => field.textContent?.trim() === "Potassium bicarbonate");
   async function check(revision: number, selected: boolean, visible: boolean) {
-    await vi.waitFor(() => {
+    await waitForUi(() => {
       const request = plan.requests("brewery/batches/preview_draft_water_plan").at(-1);
       expect(request?.expected_recipe_revision).toBe(revision);
       const forms = (request!.calculation as { preferred_forms: string[] }).preferred_forms;
@@ -764,13 +765,13 @@ it("restores ordered salt preferences and parks selected KHCO₃ until available
   plan.state.waterTargets = { sulfate: 50 };
   await plan.open(false);
   const preview = () => plan.requests("brewery/batches/preview_draft_water_plan").at(-1);
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(preview()?.calculation).toEqual({ preferred_forms: [forms[0], forms[2]] }),
   );
   plan.state.waterTargets = { sulfate: 50, potassium: 0 };
   plan.state.revision++;
   plan.reconnect();
-  await vi.waitFor(() => expect(preview()?.calculation).toEqual({ preferred_forms: forms }));
+  await waitForUi(() => expect(preview()?.calculation).toEqual({ preferred_forms: forms }));
   expect(plan.writes()).toHaveLength(0);
 });
 
@@ -778,20 +779,20 @@ it("discards a preview on reconnect and keeps volume edits on local cancellation
   const plan = planningReviewFixture("water-cancel", "water-cancel");
   plan.state.waterTargets = { sulfate: 50 };
   await plan.open();
-  await vi.waitFor(() => expect(plan.waterPreviews).toHaveLength(1));
+  await waitForUi(() => expect(plan.waterPreviews).toHaveLength(1));
   const reserve = 'input[id$="-sparge_water_reserve_volume"]';
   plan.enter(reserve, "4.125");
-  await vi.waitFor(() => expect(plan.waterPreviews).toHaveLength(2));
+  await waitForUi(() => expect(plan.waterPreviews).toHaveLength(2));
   plan.reconnect();
   plan.waterPreviews[1]!.resolve({ confirmation: "obsolete", doses_g_l: {} });
-  await vi.waitFor(() => expect(plan.waterPreviews).toHaveLength(3));
+  await waitForUi(() => expect(plan.waterPreviews).toHaveLength(3));
   expect(plan.confirm().disabled).toBe(true);
   plan.button("Cancel mineralization editing")!.click();
-  await vi.waitFor(() => expect(plan.confirm().disabled).toBe(false));
+  await waitForUi(() => expect(plan.confirm().disabled).toBe(false));
   expect(plan.input(reserve).value).toBe("4.125");
   expect(plan.writes()).toHaveLength(0);
   plan.button("Discard changes")!.click();
-  await vi.waitFor(() => expect(plan.button("Add water preparation")).toBeTruthy());
+  await waitForUi(() => expect(plan.button("Add water preparation")).toBeTruthy());
   expect(plan.writes()).toHaveLength(0);
 });
 
@@ -801,20 +802,20 @@ it.each(["unchanged", "cancelled", "removed"])(
     const plan = planningReviewFixture(`legacy-${action}`, `legacy-${action}`);
     plan.state.legacySalts = true;
     await plan.open(true, "Edit water preparation");
-    await vi.waitFor(() => expect(plan.confirm()?.disabled).toBe(false));
+    await waitForUi(() => expect(plan.confirm()?.disabled).toBe(false));
     expect(plan.root().textContent).toContain("Calcium chloride dihydrate");
     expect(plan.waterPreviews).toHaveLength(0);
     if (action !== "unchanged") {
       plan.button("Remove salt additions")!.click();
-      await vi.waitFor(() => expect(plan.root().textContent).toContain("Saving will remove"));
+      await waitForUi(() => expect(plan.root().textContent).toContain("Saving will remove"));
       if (action === "cancelled") {
         plan.button("Cancel")!.click();
-        await vi.waitFor(() => expect(plan.button("Remove salt additions")).toBeTruthy());
+        await waitForUi(() => expect(plan.button("Remove salt additions")).toBeTruthy());
       }
     }
     expect(plan.writes()).toHaveLength(0);
     plan.confirm().click();
-    await vi.waitFor(() => expect(plan.writes()).toHaveLength(1));
+    await waitForUi(() => expect(plan.writes()).toHaveLength(1));
     expect(plan.writes()[0]).toMatchObject({
       mash_water_volume: 23,
       sparge_water_volume: 15,
@@ -850,27 +851,27 @@ it.each(["correction", "restore"] as const)(
       expect(plan.writes()).toHaveLength(0);
     };
     await plan.open();
-    await vi.waitFor(() => expect(plan.confirm()?.disabled).toBe(false));
+    await waitForUi(() => expect(plan.confirm()?.disabled).toBe(false));
     plan.scaling(true);
-    await vi.waitFor(() => expect(plan.previews).toHaveLength(1));
+    await waitForUi(() => expect(plan.previews).toHaveLength(1));
     plan.previews[0].resolve(scaledReply(1, 23, 1));
-    await vi.waitFor(() => expect(plan.confirm().disabled).toBe(false));
+    await waitForUi(() => expect(plan.confirm().disabled).toBe(false));
     plan.enter(mash, "11,500");
-    await vi.waitFor(() => expect(plan.previews).toHaveLength(2));
+    await waitForUi(() => expect(plan.previews).toHaveLength(2));
     plan.previews[1].resolve(scaledReply(1, 11.5, 0.5));
-    await vi.waitFor(() => expect(plan.confirm().disabled).toBe(false));
+    await waitForUi(() => expect(plan.confirm().disabled).toBe(false));
 
     plan.enter(sparge, "1,25");
-    await vi.waitFor(blocked);
+    await waitForUi(blocked);
     plan.state.revision = 2;
     plan.state.batchRevision = 11;
     plan.replace();
-    await vi.waitFor(blocked);
+    await waitForUi(blocked);
     plan.enter('input[id$="-sparge_water_reserve_volume"]', "2,125470");
-    await vi.waitFor(blocked);
+    await waitForUi(blocked);
     if (action === "restore") plan.button("Restore original water volumes")!.click();
     else plan.enter(sparge, "0");
-    await vi.waitFor(() => expect(plan.previews).toHaveLength(3));
+    await waitForUi(() => expect(plan.previews).toHaveLength(3));
     expect(plan.requests("brewery/batches/preview_scaling").at(-1)).toMatchObject({
       batch_id: batchId,
       expected_revision: 11,
@@ -880,7 +881,7 @@ it.each(["correction", "restore"] as const)(
     expect(plan.writes()).toHaveLength(0);
     const restored = action === "restore";
     plan.previews[2].resolve(scaledReply(2, restored ? 23 : 11.5, restored ? 1 : 0.5));
-    await vi.waitFor(() => expect(plan.confirm().disabled).toBe(false));
+    await waitForUi(() => expect(plan.confirm().disabled).toBe(false));
     expect(plan.input(mash).value).toBe(restored ? "23" : "11,500");
     expect(plan.input(sparge).value).toBe("0");
     plan.confirm().click();
@@ -918,7 +919,7 @@ it.each(
   const restoreLabel = "Restore original water volumes";
   const error = "This recipe or water input cannot be scaled";
   await plan.open();
-  await vi.waitFor(() => expect(plan.confirm()?.disabled).toBe(false));
+  await waitForUi(() => expect(plan.confirm()?.disabled).toBe(false));
   const reserve = 'input[id$="-sparge_water_reserve_volume"]';
   const sparge = 'input[id$="-sparge_water_volume"]';
   plan.enter(reserve, "2,125470");
@@ -926,33 +927,33 @@ it.each(
     plan.button(restoreLabel)!.click();
   } else {
     plan.scaling(true);
-    await vi.waitFor(() => expect(plan.previews).toHaveLength(1));
+    await waitForUi(() => expect(plan.previews).toHaveLength(1));
     plan.previews[0].resolve(reply(1, true));
-    await vi.waitFor(() => expect(plan.confirm().disabled).toBe(false));
+    await waitForUi(() => expect(plan.confirm().disabled).toBe(false));
     plan.enter(sparge, "15,000");
     plan.scaling(false);
   }
   const oldCount = restore ? 1 : 2;
-  await vi.waitFor(() => expect(plan.previews).toHaveLength(oldCount));
+  await waitForUi(() => expect(plan.previews).toHaveLength(oldCount));
   if (refused) {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     onTestFinished(() => warn.mockRestore());
     plan.previews.at(-1)!.reject(new Error("refused"));
-    await vi.waitFor(() => expect(plan.root().textContent).toContain(error));
+    await waitForUi(() => expect(plan.root().textContent).toContain(error));
   }
   plan.state.revision = 2;
   plan.state.batchRevision = 11;
   plan.replace();
-  await vi.waitFor(() => expect(plan.confirm()?.disabled).toBe(true));
+  await waitForUi(() => expect(plan.confirm()?.disabled).toBe(true));
   if (refused) {
-    await vi.waitFor(() => expect(plan.root().textContent).toContain(error));
+    await waitForUi(() => expect(plan.root().textContent).toContain(error));
     expect(plan.previews).toHaveLength(oldCount);
     plan.reconnect();
-    await vi.waitFor(() => expect(plan.requests("brewery/batches/get")).toHaveLength(3));
+    await waitForUi(() => expect(plan.requests("brewery/batches/get")).toHaveLength(3));
     expect(plan.previews).toHaveLength(oldCount);
     plan.button(restore ? restoreLabel : "Retry")!.click();
   }
-  await vi.waitFor(() => expect(plan.previews).toHaveLength(oldCount + 1));
+  await waitForUi(() => expect(plan.previews).toHaveLength(oldCount + 1));
   expect(plan.requests("brewery/batches/preview_scaling").at(-1)).toMatchObject({
     enabled: false,
     anchor: restore ? "restore" : "manual",
@@ -963,7 +964,7 @@ it.each(
   expect(plan.confirm().disabled).toBe(true);
   expect(plan.writes()).toHaveLength(0);
   plan.previews.at(-1)!.resolve(reply(2, restore));
-  await vi.waitFor(() => expect(plan.confirm().disabled).toBe(false));
+  await waitForUi(() => expect(plan.confirm().disabled).toBe(false));
   expect(plan.input(reserve).value).toBe("2,125470");
   if (!restore) expect(plan.input(sparge).value).toBe("15,000");
   expect(plan.writes()).toHaveLength(0);
@@ -982,18 +983,18 @@ it("keeps the water form during replacement and ignores a late refresh failure",
   const plan = planningReviewFixture("handoff-water", "saved-batch");
   const field = 'input[id$="-mash_water_volume"]';
   await plan.open();
-  await vi.waitFor(() => expect(plan.input(field)).toBeTruthy());
+  await waitForUi(() => expect(plan.input(field)).toBeTruthy());
   plan.enter(field, "24");
-  await vi.waitFor(() => expect(plan.confirm().disabled).toBe(false));
+  await waitForUi(() => expect(plan.confirm().disabled).toBe(false));
   const editor = plan.input(field);
   const read = Promise.withResolvers<void>();
   plan.state.readGate = read.promise;
   const before = plan.requests("brewery/batches/get").length;
   plan.reconnect();
-  await vi.waitFor(() => expect(plan.requests("brewery/batches/get")).toHaveLength(before + 1));
+  await waitForUi(() => expect(plan.requests("brewery/batches/get")).toHaveLength(before + 1));
   plan.state.readGate = undefined;
   plan.replace();
-  await vi.waitFor(() => expect(plan.requests("brewery/batches/get")).toHaveLength(before + 2));
+  await waitForUi(() => expect(plan.requests("brewery/batches/get")).toHaveLength(before + 2));
   expect(plan.input(field)).toBe(editor);
   expect(editor.value).toBe("24");
   expect(plan.root().getElementById("batch-tab-technology")?.getAttribute("aria-selected")).toBe(
@@ -1023,13 +1024,13 @@ it.each([
       (key) => key.startsWith("ha-brewery/planning:") && key.includes(user),
     );
   await plan.open();
-  await vi.waitFor(() => expect(plan.input(mash)).toBeTruthy());
+  await waitForUi(() => expect(plan.input(mash)).toBeTruthy());
   plan.enter(mash, "24");
-  await vi.waitFor(() => expect(plan.confirm().disabled).toBe(false));
+  await waitForUi(() => expect(plan.confirm().disabled).toBe(false));
   const key = storedDraftKey()!;
   expect(sessionStorage.getItem(key)).toContain("24");
   plan.confirm().click();
-  await vi.waitFor(() => expect(plan.writes()).toHaveLength(1));
+  await waitForUi(() => expect(plan.writes()).toHaveLength(1));
 
   const card = plan.card();
   const timers = vi.spyOn(window, "setTimeout");
@@ -1044,13 +1045,13 @@ it.each([
   if (scenario === "replacement before ACK" || scenario === "competing edit") {
     if (scenario === "competing edit") expire();
     plan.replace();
-    await vi.waitFor(() => expect(plan.input(mash)?.value).toBe("24"));
+    await waitForUi(() => expect(plan.input(mash)?.value).toBe("24"));
     if (scenario === "competing edit") {
       const old = sessionStorage.getItem(key);
       plan.enter(mash, "25");
       await nextTick();
       plan.enter(mash, "24");
-      await vi.waitFor(() => {
+      await waitForUi(() => {
         expect(sessionStorage.getItem(key)).not.toBe(old);
         expect(JSON.parse(sessionStorage.getItem(key)!).form.numbers.mash_water_volume).toBe("24");
       });
@@ -1059,15 +1060,15 @@ it.each([
 
   const beforeAck = sessionStorage.getItem(key);
   submitted.resolve(null);
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(sessionStorage.getItem(key)).toBe(scenario === "competing edit" ? beforeAck : null),
   );
   if (scenario === "replacement before ACK") {
-    await vi.waitFor(() => expect(plan.input(mash)).toBeNull());
+    await waitForUi(() => expect(plan.input(mash)).toBeNull());
   }
   if (scenario === "reattach") {
     document.body.append(card);
-    await vi.waitFor(() => expect(plan.button("Add water preparation")).toBeTruthy());
+    await waitForUi(() => expect(plan.button("Add water preparation")).toBeTruthy());
     expect(plan.input(mash)).toBeNull();
   }
   if (scenario === "expiry after ACK") {
@@ -1075,11 +1076,11 @@ it.each([
     expect(card.shadowRoot!.querySelector("section")).toBeNull();
   }
   plan.replace();
-  await vi.waitFor(() => expect(plan.root().getElementById("batch-tab-technology")).toBeTruthy());
+  await waitForUi(() => expect(plan.root().getElementById("batch-tab-technology")).toBeTruthy());
   if (scenario === "competing edit") {
-    await vi.waitFor(() => expect(plan.input(mash)?.value).toBe("24"));
+    await waitForUi(() => expect(plan.input(mash)?.value).toBe("24"));
   } else {
-    await vi.waitFor(() => expect(plan.button("Add water preparation")).toBeTruthy());
+    await waitForUi(() => expect(plan.button("Add water preparation")).toBeTruthy());
     expect(plan.input(mash)).toBeNull();
   }
   expect(plan.writes()).toHaveLength(1);
@@ -1102,7 +1103,7 @@ it.each(["derived focus", "competing edit"] as const)(
     const plan = planningReviewFixture(user, batch, 15, () => submitted.promise);
     const mash = 'input[id$="-mash_water_volume"]';
     await plan.open(false);
-    await vi.waitFor(() => {
+    await waitForUi(() => {
       expect(plan.input(mash)?.value).toBe("24");
       expect(plan.confirm()?.disabled).toBe(false);
     });
@@ -1110,14 +1111,14 @@ it.each(["derived focus", "competing edit"] as const)(
     expect(plan.previews).toHaveLength(0);
 
     plan.confirm().click();
-    await vi.waitFor(() => expect(plan.writes()).toHaveLength(1));
+    await waitForUi(() => expect(plan.writes()).toHaveLength(1));
     expect(plan.writes()[0]).toMatchObject({ mash_water_volume: 24 });
     const accepted = JSON.parse(sessionStorage.getItem(key)!);
 
     plan.replace(undefined, true);
-    await vi.waitFor(() => expect(plan.input(mash)?.value).toBe("24"));
+    await waitForUi(() => expect(plan.input(mash)?.value).toBe("24"));
     plan.input(mash).dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
-    await vi.waitFor(() =>
+    await waitForUi(() =>
       expect(JSON.parse(sessionStorage.getItem(key)!).focus).toBe("mash_water_volume"),
     );
     expect(JSON.parse(sessionStorage.getItem(key)!).version).toBe(accepted.version);
@@ -1128,7 +1129,7 @@ it.each(["derived focus", "competing edit"] as const)(
       expect(intermediate).not.toBe(accepted.version);
       await nextTick();
       plan.enter(mash, "24");
-      await vi.waitFor(() => {
+      await waitForUi(() => {
         const current = JSON.parse(sessionStorage.getItem(key)!);
         expect(current.form.numbers.mash_water_volume).toBe("24");
         expect(current.version).not.toBe(intermediate);
@@ -1142,11 +1143,11 @@ it.each(["derived focus", "competing edit"] as const)(
     expect(sessionStorage.getItem(key)).toBe(change === "competing edit" ? beforeAck : null);
 
     plan.replace(undefined, true);
-    await vi.waitFor(() => expect(plan.root().getElementById("batch-tab-technology")).toBeTruthy());
+    await waitForUi(() => expect(plan.root().getElementById("batch-tab-technology")).toBeTruthy());
     if (change === "competing edit") {
-      await vi.waitFor(() => expect(plan.input(mash)?.value).toBe("24"));
+      await waitForUi(() => expect(plan.input(mash)?.value).toBe("24"));
     } else {
-      await vi.waitFor(() => expect(plan.button("Add water preparation")).toBeTruthy());
+      await waitForUi(() => expect(plan.button("Add water preparation")).toBeTruthy());
       expect(plan.input(mash)).toBeNull();
     }
     expect(plan.writes()).toHaveLength(1);

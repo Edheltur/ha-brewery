@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { waitForUi } from "../wait-for-ui";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { nextTick } from "vue";
 import type { BrewState } from "../../websocket/models.jsonschema";
@@ -46,7 +47,7 @@ it("saves the mash reading without showing a draft pH status", async () => {
       .filter(({ type }) => type === "brewery/brews/execute");
   await fixture.open();
   await fixture.click("Measure sample");
-  await vi.waitFor(() => expect(fixture.input("ph")).toBeTruthy());
+  await waitForUi(() => expect(fixture.input("ph")).toBeTruthy());
   const submit = () => fixture.root.querySelector<HTMLButtonElement>("form .confirm")!;
   expect(submit().disabled).toBe(true);
   fixture.enter("ph", "5.39");
@@ -56,11 +57,11 @@ it("saves the mash reading without showing a draft pH status", async () => {
   await nextTick();
   expect(submit().disabled).toBe(true);
   fixture.enter("ph", "5.4");
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(fixture.root.querySelector("form")?.textContent).not.toContain("Within range"),
   );
   fixture.enter("ph", "5.9");
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(fixture.root.querySelector("form")?.textContent).not.toContain("Out of range"),
   );
   expect(writes()).toEqual([]);
@@ -72,12 +73,12 @@ it("saves the mash reading without showing a draft pH status", async () => {
     expected_revision: 1,
     values: { ph: 5.9 },
   };
-  await vi.waitFor(() => expect(fixture.root.querySelector("ha-alert[role=alert]")).toBeTruthy());
+  await waitForUi(() => expect(fixture.root.querySelector("ha-alert[role=alert]")).toBeTruthy());
   expect(writes()).toEqual([write]);
   expect(fixture.input("ph").value).toBe("5.9");
   expect(fixture.root.querySelector(".mash-ph .warning, .mash-ph .success")).toBeNull();
   fixture.root.querySelector<HTMLFormElement>("form")!.requestSubmit();
-  await vi.waitFor(() => expect(fixture.root.querySelector("form")).toBeNull());
+  await waitForUi(() => expect(fixture.root.querySelector("form")).toBeNull());
   expect(fixture.root.querySelector("ha-alert[role=alert]")).toBeNull();
   expect(writes()).toEqual([write, write]);
 });
@@ -151,8 +152,8 @@ it.each([false, true])(
       expect(fixture.root.activeElement).toBe(other);
     }
     reply.resolve({ outcome: "revision_conflict", state: { ...snapshot, revision: 2 } });
-    await vi.waitFor(() => expect(fixture.root.querySelector("ha-alert[role=alert]")).toBeTruthy());
-    await vi.waitFor(() => expect(fixture.root.activeElement).toBe(moveFocus ? other : heading));
+    await waitForUi(() => expect(fixture.root.querySelector("ha-alert[role=alert]")).toBeTruthy());
+    await waitForUi(() => expect(fixture.root.activeElement).toBe(moveFocus ? other : heading));
     expect(selector.textContent).toContain("Record post-boil volume");
     expect(selector.value).toBe("measure_end_volume");
     expect(fixture.input("value").value).toBe("22,5");
@@ -246,7 +247,7 @@ it.each([1, 2])(
     });
     fixture.disconnect();
     reply.reject({ code: "brew_action_unavailable", translation_domain: "brewery" });
-    await vi.waitFor(() => expect(fixture.root.querySelector("ha-alert[role=alert]")).toBeTruthy());
+    await waitForUi(() => expect(fixture.root.querySelector("ha-alert[role=alert]")).toBeTruthy());
     expect(selector.value).toBe("measure_end_volume");
     expect(fixture.input("value").value).toBe("22");
     const confirm = form().querySelector<HTMLElement>(".confirm")!;
@@ -256,7 +257,7 @@ it.each([1, 2])(
     form().requestSubmit();
     expect(writes()).toHaveLength(1);
     fixture.push({ ...snapshot, revision });
-    await vi.waitFor(() =>
+    await waitForUi(() =>
       expect(fixture.root.activeElement).toBe(
         revision === 1 ? confirm : fixture.root.querySelector('h4[tabindex="-1"]'),
       ),
@@ -266,7 +267,7 @@ it.each([1, 2])(
     expect(writes()).toHaveLength(1);
     form().requestSubmit();
     if (revision === 1) {
-      await vi.waitFor(() => expect(fixture.root.querySelector("form")).toBeNull());
+      await waitForUi(() => expect(fixture.root.querySelector("form")).toBeNull());
       expect(writes()).toEqual([writes()[0], writes()[0]]);
     } else {
       await nextTick();
@@ -323,7 +324,7 @@ it.each([
     expect(selector).toHaveProperty("disabled", true);
     expect(fixture.input("value").value).toBe("22,5");
     fixture.push(snapshot);
-    await vi.waitFor(() => expect(selector).toHaveProperty("disabled", false));
+    await waitForUi(() => expect(selector).toHaveProperty("disabled", false));
     expect(selector.value).toBe(end);
     expect(fixture.input("value").value).toBe("22,5");
     expect(writes()).toHaveLength(0);
@@ -341,7 +342,7 @@ it.each([
       revision: 2,
       commands: cooling ? [fresh] : [fresh, checkpoint],
     });
-    await vi.waitFor(() => expect(selector).toHaveProperty("disabled", true));
+    await waitForUi(() => expect(selector).toHaveProperty("disabled", true));
     expect(selector.textContent).toContain(label);
     expect(selector.value).toBe(end);
     expect(fixture.input("value").value).toBe("22,5");
@@ -352,12 +353,12 @@ it.each([
     onTestFinished(() => focus.mockRestore());
     await fixture.click("Cancel");
     if (cooling) {
-      await vi.waitFor(() =>
+      await waitForUi(() =>
         expect(fixture.root.activeElement).toBe(fixture.root.querySelector("h3")),
       );
       expect(focus).not.toHaveBeenCalled();
     } else {
-      await vi.waitFor(() => expect(focus.mock.instances).toContain(fixture.button(group)));
+      await waitForUi(() => expect(focus.mock.instances).toContain(fixture.button(group)));
     }
     await fixture.click(group);
     expect(fixture.input("value").value).toBe("18");
@@ -394,9 +395,9 @@ it.each([false, true])(
     await fixture.readyWithoutSnapshot();
     expect(fixture.root.activeElement).not.toBe(row);
     fixture.push(snapshot);
-    await vi.waitFor(() => expect(row).toHaveProperty("disabled", false));
+    await waitForUi(() => expect(row).toHaveProperty("disabled", false));
     if (moveFocus) expect(fixture.root.activeElement).not.toBe(row);
-    else await vi.waitFor(() => expect(fixture.root.activeElement).toBe(row));
+    else await waitForUi(() => expect(fixture.root.activeElement).toBe(row));
   },
 );
 
@@ -457,7 +458,7 @@ it.each(["en", "ru"] as const)(
     expect(ph.querySelector(".info")?.textContent).toContain(empty);
 
     fixture.push({ ...snapshot, revision: 2 });
-    await vi.waitFor(() => {
+    await waitForUi(() => {
       expect(ph.querySelector(".warning")?.textContent).toBe(outside);
       expect(ph.querySelector(".warning ha-icon")?.getAttribute("icon")).toBe("mdi:alert-outline");
       expect(ph.textContent).toContain(`5${separator}70`);
@@ -475,7 +476,7 @@ it.each(["en", "ru"] as const)(
       },
     });
     fixture.push({ ...snapshot, revision: 3, journal });
-    await vi.waitFor(() => {
+    await waitForUi(() => {
       expect(ph.querySelector(".warning")).toBeNull();
       expect(ph.querySelector(".success")?.textContent).toBe(within);
       expect(ph.querySelector(".success ha-icon")?.getAttribute("icon")).toBe(
@@ -486,7 +487,7 @@ it.each(["en", "ru"] as const)(
     expect(fixture.root.querySelector(".transitions ha-button")).toMatchObject({ disabled: false });
     const { mash_ph_target: _, ...historic } = snapshot;
     fixture.push({ ...historic, revision: 4, journal });
-    await vi.waitFor(() => expect(ph.querySelector(".message")).toBeNull());
+    await waitForUi(() => expect(ph.querySelector(".message")).toBeNull());
     expect(ph.textContent).toContain(`5${separator}40`);
   },
 );
@@ -597,7 +598,7 @@ it("keeps a sample correction draft after a field error and submits the correcte
   });
   await fixture.open();
   await fixture.click("Open log");
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(fixture.root.querySelector(".entry-content ha-icon-button")).toBeTruthy(),
   );
   const openEdit = async () => {
@@ -607,7 +608,7 @@ it("keeps a sample correction draft after a field error and submits the correcte
   await openEdit();
   expect(fixture.input("hydrometer").value).toBe("12.123");
   await fixture.click("Cancel");
-  await vi.waitFor(() => expect(fixture.root.querySelector("form")).toBeNull());
+  await waitForUi(() => expect(fixture.root.querySelector("form")).toBeNull());
   await openEdit();
   const selectHydrometer = async (value: string) => {
     const picker = Array.from(fixture.root.querySelectorAll("form ha-selector")).find(
@@ -632,7 +633,7 @@ it("keeps a sample correction draft after a field error and submits the correcte
   fixture.enter("hydrometer", "12.345");
   await fixture.click("Save entry");
   const hint = "Enter the hydrometer sample temperature";
-  await vi.waitFor(() => expect(fixture.root.textContent).toContain(hint));
+  await waitForUi(() => expect(fixture.root.textContent).toContain(hint));
   expect(fixture.root.textContent).not.toContain("Could not complete the request");
   expect(fixture.input("hydrometer").value).toBe("12.345");
 
@@ -653,7 +654,7 @@ it("keeps a sample correction draft after a field error and submits the correcte
       ph: 5.432,
     },
   });
-  await vi.waitFor(() => expect(fixture.root.querySelector("form")).toBeNull());
+  await waitForUi(() => expect(fixture.root.querySelector("form")).toBeNull());
 });
 
 it("explains an unavailable gravity reading without opening a form", async () => {
@@ -678,7 +679,7 @@ it("explains an unavailable gravity reading without opening a form", async () =>
   );
   await fixture.open();
   const button = () => fixture.button("Record end-of-boil gravity");
-  await vi.waitFor(() => expect(button()).toHaveProperty("disabled", true));
+  await waitForUi(() => expect(button()).toHaveProperty("disabled", true));
   expect(fixture.root.textContent).toContain("No density instruments were selected at brew start");
   button()!.click();
   await nextTick();
@@ -737,12 +738,12 @@ it.each([true, false])(
       expect(newest).toContain("1.055");
       expect(newest).not.toContain("5.32");
     };
-    await vi.waitFor(check);
+    await waitForUi(check);
     const warning = fixture.root.querySelector(".measurements .warning");
     if (usable) expect(warning).toBeNull();
     else expect(warning?.textContent).toContain("Temp. outside correction range");
     fixture.push({ ...initial, stage: "pre_boil", revision: 2, sparge: null });
-    await vi.waitFor(() => expect(fixture.root.querySelector("h3")?.textContent).toBe("Pre-boil"));
+    await waitForUi(() => expect(fixture.root.querySelector("h3")?.textContent).toBe("Pre-boil"));
     check();
   },
 );
@@ -799,7 +800,7 @@ it("cancels the heating-stage mash water form without recording the plan", async
       stage_program: { mash_water: { value: 40, unit: "l" }, mash_water_source: "plan" },
     }),
   );
-  await vi.waitFor(() => expect(fixture.root.textContent).toContain("(from plan)"));
+  await waitForUi(() => expect(fixture.root.textContent).toContain("(from plan)"));
   expect(fixture.button(title)).toBeUndefined();
 });
 
@@ -958,7 +959,7 @@ it.each([
       } else {
         await fixture.click(language === "ru" ? "Отмена" : "Cancel");
       }
-      await vi.waitFor(() => {
+      await waitForUi(() => {
         expect(fixture.root.querySelector("form")).toBeNull();
         expect(fixture.root.activeElement).toBe(edit);
         if (reading.id === "optical") {
@@ -968,7 +969,7 @@ it.each([
     }
     await fixture.click(back);
     await fixture.click(report);
-    await vi.waitFor(() => {
+    await waitForUi(() => {
       const table = fixture.root
         .querySelector(".scale")
         ?.closest("section")
@@ -1116,7 +1117,7 @@ it("renders each paired reading and invalidates only the broken link in a new re
       ),
       context: Array.from(row.querySelectorAll(".pair-heading span, .pair-context"), text),
     }));
-  await vi.waitFor(() => expect(groups()).toHaveLength(2));
+  await waitForUi(() => expect(groups()).toHaveLength(2));
   const [first, other] = groups();
   expect(text(first!.querySelector("h4")!)).toBe("hydro_a / optical_a");
   expect(text(other!.querySelector("h4")!)).toBe("hydro_a / optical_b");
@@ -1156,7 +1157,7 @@ it("renders each paired reading and invalidates only the broken link in a new re
     return row;
   });
   fixture.push(state(2, revised));
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(stats(groups()[0]!)).toEqual(["1.040", "1.060", "1.060–1.060", "1"]),
   );
   expect(groups()).toHaveLength(2);
@@ -1189,7 +1190,7 @@ it("renders each paired reading and invalidates only the broken link in a new re
     ],
   });
   fixture.push(state(3, observations.map(unlink)));
-  await vi.waitFor(() => expect(groups()).toHaveLength(1));
+  await waitForUi(() => expect(groups()).toHaveLength(1));
   expect(rows(groups()[0]!)[0]).toMatchObject({
     values: ["14.5 °P", "15.1 °Bx", "1.020", "+0.2 °P"],
     sources: ["14.456 % · 20 °C", "—"],
@@ -1197,7 +1198,7 @@ it("renders each paired reading and invalidates only the broken link in a new re
 
   report = brewReport(4);
   fixture.push(state(4, observations.map(unlink)));
-  await vi.waitFor(() => expect(section()?.textContent).toContain("Нет пригодных пар измерений"));
+  await waitForUi(() => expect(section()?.textContent).toContain("Нет пригодных пар измерений"));
   expect(section()?.querySelector("figure")).toBeNull();
   expect(section()?.querySelector(".pairs")).toBeNull();
 });
@@ -1246,7 +1247,7 @@ it("keeps an open scaled brew note through measurement ACK, event, reconnect, an
   fixture.root.querySelector<HTMLFormElement>("form")!.requestSubmit();
   const measured = { ...snapshot, revision: snapshot.revision + 1 };
   reply.resolve({ outcome: "applied", state: structuredClone(measured) });
-  await vi.waitFor(() => expect(fixture.root.querySelector("form")).toBeNull());
+  await waitForUi(() => expect(fixture.root.querySelector("form")).toBeNull());
   expect(fixture.root.querySelector(".note p")).toBe(body);
   fixture.push({ ...structuredClone(measured), observed_at: "2026-12-10T12:15:00Z" });
   await nextTick();
@@ -1264,7 +1265,7 @@ it("keeps an open scaled brew note through measurement ACK, event, reconnect, an
   ]);
   await fixture.click("Open log");
   await fixture.click("Brew");
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(fixture.root.querySelector(".note p")?.textContent).toContain("Lactose 500 g."),
   );
   const returnedBody = fixture.root.querySelector(".note p");

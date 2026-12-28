@@ -1,3 +1,4 @@
+import { waitForUi } from "../wait-for-ui";
 import { expect, vi } from "vitest";
 import { nextTick } from "vue";
 import type { HomeAssistant } from "../../websocket/home-assistant";
@@ -122,7 +123,7 @@ export function waterEditor(root: ShadowRoot) {
     )!;
   }
   async function click(label: string) {
-    await vi.waitFor(() => expect(action(label)?.disabled).toBe(false));
+    await waitForUi(() => expect(action(label)?.disabled).toBe(false));
     action(label).click();
     await nextTick();
   }

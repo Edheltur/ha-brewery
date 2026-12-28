@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
-import { expect, it, vi } from "vitest";
+import { waitForUi } from "../wait-for-ui";
+import { expect, it } from "vitest";
 import type { BrewState, Commands } from "../../websocket/models.jsonschema";
 import { brewFixture } from "../fixtures/active-brew";
 import { installBreweryCardFixture } from "../fixtures/brewery-card";
@@ -135,12 +136,12 @@ it("discards a late proposal after a newer fact and resets accepted doses after 
   await fixture.click("Refine hop doses");
   fixture.push(noControl);
   delayed.resolve(proposal);
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(fixture.button("Refine hop doses")).toHaveProperty("disabled", true),
   );
   expect(fixture.button("Apply")).toBeUndefined();
   await fixture.click("Restore start-plan doses");
-  await vi.waitFor(() => expect(fixture.button("Restore start-plan doses")).toBeUndefined());
+  await waitForUi(() => expect(fixture.button("Restore start-plan doses")).toBeUndefined());
   expect(fixture.root.querySelector(".refinement")?.textContent).toContain("31.5");
   expect(fixture.callWS.mock.calls.filter(([r]) => r.type === reset)).toEqual([
     [{ type: reset, batch_id: heating.batch_id, expected_revision: 2 }],
@@ -157,13 +158,13 @@ it("reconciles an apply with lost acknowledgement from live revision and proposa
   await fixture.open();
   await fixture.click("Refine hop doses");
   await fixture.click("Apply");
-  await vi.waitFor(() => expect(fixture.button("Check saved doses")).toBeDefined());
+  await waitForUi(() => expect(fixture.button("Check saved doses")).toBeDefined());
   expect(fixture.button("Refine hop doses")).toHaveProperty("disabled", true);
   fixture.disconnect();
   await fixture.readyWithoutSnapshot();
   expect(fixture.button("Refine hop doses")).toHaveProperty("disabled", true);
   fixture.push(corrected);
-  await vi.waitFor(() => expect(fixture.button("Check saved doses")).toBeUndefined());
+  await waitForUi(() => expect(fixture.button("Check saved doses")).toBeUndefined());
   expect(fixture.root.querySelector(".refinement")?.textContent).toContain("35");
   expect(fixture.callWS.mock.calls.filter(([r]) => r.type === apply)).toEqual([
     [
@@ -176,7 +177,7 @@ it("reconciles an apply with lost acknowledgement from live revision and proposa
     ],
   ]);
   fixture.push({ ...corrected, revision: 3, stage: "boil", hop_refinement: undefined });
-  await vi.waitFor(() => expect(fixture.root.querySelector(".refinement")).toBeNull());
+  await waitForUi(() => expect(fixture.root.querySelector(".refinement")).toBeNull());
 });
 
 it.each(["apply", "reset"] as const)(
@@ -198,13 +199,13 @@ it.each(["apply", "reset"] as const)(
     }
     await fixture.open();
     await attempt();
-    await vi.waitFor(() => expect(fixture.button("Stop waiting")).toBeDefined());
+    await waitForUi(() => expect(fixture.button("Stop waiting")).toBeDefined());
     expect(writes()).toHaveLength(1);
     expect(fixture.root.querySelector('[role="status"]')?.textContent).toContain("waiting");
     fixture.disconnect();
     await fixture.readyWithoutSnapshot();
     fixture.push(initial);
-    await vi.waitFor(() => expect(fixture.button("Stop waiting")).toBeUndefined());
+    await waitForUi(() => expect(fixture.button("Stop waiting")).toBeUndefined());
     await fixture.click("Check saved doses");
     await fixture.click("Stop waiting");
     expect(fixture.root.querySelector(".refinement")?.textContent).toContain("still unconfirmed");
@@ -244,7 +245,7 @@ it("ignores an abandoned ACK, then accepts the later authoritative revision duri
   expect(fixture.root.querySelector(".refinement")?.textContent).toContain("Finding hop doses");
   fixture.push(corrected);
   newSearch.resolve({ ...proposal, proposal_id: "new-proposal" });
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(fixture.root.querySelector(".refinement")?.textContent).toContain("35"),
   );
   expect(fixture.button("Apply")).toBeUndefined();
@@ -328,7 +329,7 @@ it.each(["apply", "reset"] as const)(
       hop_refinement: undefined,
     };
     fixture.push(afterAddition);
-    await vi.waitFor(() => expect(fixture.root.querySelector(".refinement")).toBeNull());
+    await waitForUi(() => expect(fixture.root.querySelector(".refinement")).toBeNull());
     const stage = fixture.root.querySelector(".stage h3");
     expect(fixture.root.activeElement).toBe(stage);
 
@@ -365,7 +366,7 @@ it.each(["Apply", "Keep current doses", "outside"] as const)(
         revision: heating.revision + 1,
         hop_refinement: { ...context, basis: { ...basis, post_boil_ph: 5.3 } },
       });
-      await vi.waitFor(() => expect(fixture.button("Apply")).toBeUndefined());
+      await waitForUi(() => expect(fixture.button("Apply")).toBeUndefined());
       expect(fixture.root.querySelector(".refinement h3")).toBe(heading);
       if (focus === "outside") expect(document.activeElement).toBe(outside);
       else expect(fixture.root.activeElement).toBe(heading);

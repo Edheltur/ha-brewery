@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { waitForUi } from "../wait-for-ui";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { nextTick } from "vue";
 import type { HomeAssistant } from "../../websocket/home-assistant";
@@ -86,7 +87,7 @@ async function openBatchCreation(
   if (options.history) card.setConfig({ navigation_history: true });
   await openPlanFromCatalog(root);
   const confirm = () => root.querySelector<HTMLButtonElement>("form .confirm")!;
-  await vi.waitFor(() => expect(confirm()).toBeTruthy());
+  await waitForUi(() => expect(confirm()).toBeTruthy());
   return { card, root, confirm, callWS };
 }
 
@@ -120,12 +121,12 @@ it("keeps ordinary confirmation available after a confirmed create rejection", a
   waterEditor(root).enter("mash_water_volume", "21,5");
   await nextTick();
   confirm().click();
-  await vi.waitFor(() => expect(root.textContent).toContain("Invalid plan"));
+  await waitForUi(() => expect(root.textContent).toContain("Invalid plan"));
   expect(root.textContent).not.toContain("Create again despite duplicate risk");
   expect(create).toHaveBeenCalledOnce();
   expect(confirm().disabled).toBe(false);
   confirm().click();
-  await vi.waitFor(() => expect(create).toHaveBeenCalledTimes(2));
+  await waitForUi(() => expect(create).toHaveBeenCalledTimes(2));
   const writes = callWS.mock.calls
     .map(([r]) => r)
     .filter((r) => r.type === "brewery/batches/create");
@@ -146,21 +147,21 @@ it("keeps the active plan and its create warning across detach and reattach", as
   confirm().click();
   card.remove();
   document.body.append(card);
-  await vi.waitFor(() => expect(confirm()?.disabled).toBe(true));
+  await waitForUi(() => expect(confirm()?.disabled).toBe(true));
   expect(confirm()).toBe(original);
   expect(callWS.mock.calls.filter(([r]) => r.type === "brewery/batches/create_form")).toHaveLength(
     1,
   );
   submitted.reject({ code: 3, message: "Connection lost" });
 
-  await vi.waitFor(() => expect(root.textContent).toContain("The batch may have been saved."));
+  await waitForUi(() => expect(root.textContent).toContain("The batch may have been saved."));
   expect(confirm().disabled).toBe(true);
   expect(confirm().closest("form")?.style.display).toBe("none");
   expect(create).toHaveBeenCalledOnce();
   const writes = () => callWS.mock.calls.filter(([r]) => r.type === "brewery/batches/create");
   const [originalWrite] = writes();
   await waterEditor(root).click("Create again despite duplicate risk");
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(root.getElementById("batch-tab-technology")?.getAttribute("aria-selected")).toBe("true"),
   );
   expect(writes()).toEqual([originalWrite, originalWrite]);
@@ -210,7 +211,7 @@ it("commits a detached create once at Technology without losing its History entr
   const reads = () => callWS.mock.calls.filter(([r]) => r.type === "brewery/batches/get");
   scroller.scrollTop = 320;
   window.dispatchEvent(new Event("scroll"));
-  await vi.waitFor(() => expect(active().context?.scroll).toBe(320));
+  await waitForUi(() => expect(active().context?.scroll).toBe(320));
   const original = active().key;
   const position = history.state;
   const length = history.length;
@@ -233,7 +234,7 @@ it("commits a detached create once at Technology without losing its History entr
   expect(replace).not.toHaveBeenCalled();
 
   document.body.append(card);
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(root.getElementById("batch-tab-technology")?.getAttribute("aria-selected")).toBe("true"),
   );
   expect(active()).toMatchObject({
@@ -250,7 +251,7 @@ it("commits a detached create once at Technology without losing its History entr
   expect(replace).not.toHaveBeenCalled();
 
   history.back();
-  await vi.waitFor(() => expect(root.querySelector("h2")?.textContent).toBe("Dry stout"));
+  await waitForUi(() => expect(root.querySelector("h2")?.textContent).toBe("Dry stout"));
   expect(active().screen).toEqual({ name: "recipe", id: "stout" });
   expect(writes()).toHaveLength(1);
 });
@@ -273,17 +274,17 @@ it("finds the saved batch after losing the create response", async () => {
     list: () => batches.slice(),
   });
   confirm().click();
-  await vi.waitFor(() => expect(root.textContent).toContain("The batch may have been saved."));
+  await waitForUi(() => expect(root.textContent).toContain("The batch may have been saved."));
   root.querySelector("ha-button")!.click();
-  await vi.waitFor(() => expect(root.querySelector("h2")?.textContent).toBe("Dry stout"));
+  await waitForUi(() => expect(root.querySelector("h2")?.textContent).toBe("Dry stout"));
   root.querySelector("ha-button")!.click();
   const row = () => root.querySelector<HTMLElement>(".batches ha-list-item-button");
-  await vi.waitFor(() => expect(row()?.textContent).toContain("Dry stout"));
+  await waitForUi(() => expect(row()?.textContent).toContain("Dry stout"));
   row()!.click();
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(callWS).toHaveBeenCalledWith({ type: "brewery/batches/get", batch_id: saved.batch_id }),
   );
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(root.getElementById("batch-tab-overview")?.getAttribute("aria-selected")).toBe("true"),
   );
   expect(create).toHaveBeenCalledOnce();
@@ -304,19 +305,19 @@ it("retries the recipe in its Back entry and preserves Forward to the batch", as
   });
   const { click, action } = waterEditor(root);
   confirm().click();
-  await vi.waitFor(() => expect(root.getElementById("batch-tab-overview")).toBeTruthy());
+  await waitForUi(() => expect(root.getElementById("batch-tab-overview")).toBeTruthy());
   const batchEntry = history.state;
   const recipeHistoryEntry = previous.at(-1);
   expect(previous).toHaveLength(2);
   pop(recipeHistoryEntry);
-  await vi.waitFor(() => expect(action("Retry")).toBeTruthy());
+  await waitForUi(() => expect(action("Retry")).toBeTruthy());
   expect(root.querySelector("form")).toBeNull();
   expect(history.state).toEqual(recipeHistoryEntry);
   await click("Retry");
-  await vi.waitFor(() => expect(root.querySelector("h2")?.textContent).toBe("Dry stout"));
+  await waitForUi(() => expect(root.querySelector("h2")?.textContent).toBe("Dry stout"));
   expect(history.state).toEqual(recipeHistoryEntry);
   pop(batchEntry);
-  await vi.waitFor(() => expect(root.getElementById("batch-tab-overview")).toBeTruthy());
+  await waitForUi(() => expect(root.getElementById("batch-tab-overview")).toBeTruthy());
   expect(history.state).toEqual(batchEntry);
   expect(previous).toHaveLength(2);
   expect(recipeReads).toBe(3);
@@ -332,12 +333,12 @@ it("keeps the confirmed batch on Forward when the first get fails", async ({ onT
   const create = vi.fn(async () => ({ batch: { id: "batch-1" } }));
   const { root, confirm, callWS } = await openBatchCreation(create, { get, history: true });
   confirm().click();
-  await vi.waitFor(() => expect(root.querySelector("ha-alert")).toBeTruthy());
+  await waitForUi(() => expect(root.querySelector("ha-alert")).toBeTruthy());
   const saved = history.state;
   pop(previous.at(-1));
-  await vi.waitFor(() => expect(root.querySelector("h2")?.textContent).toBe("Dry stout"));
+  await waitForUi(() => expect(root.querySelector("h2")?.textContent).toBe("Dry stout"));
   pop(saved);
-  await vi.waitFor(() => expect(root.getElementById("batch-tab-overview")).toBeTruthy());
+  await waitForUi(() => expect(root.getElementById("batch-tab-overview")).toBeTruthy());
   const reads = callWS.mock.calls.flatMap(([request]) =>
     request.type === "brewery/batches/get" ? [request] : [],
   );
@@ -384,33 +385,33 @@ it("preserves the uncertain create through the catalog until explicit retry", as
   const { action, click } = waterEditor(root);
   const retryLabel = "Create again despite duplicate risk";
   confirm().click();
-  await vi.waitFor(() => expect(root.textContent).toContain("The batch may have been saved."));
+  await waitForUi(() => expect(root.textContent).toContain("The batch may have been saved."));
 
   root.querySelector("ha-button")!.click(); // Back to recipe
-  await vi.waitFor(() => expect(root.querySelector("h2")?.textContent).toBe("Dry stout"));
+  await waitForUi(() => expect(root.querySelector("h2")?.textContent).toBe("Dry stout"));
   root.querySelector("ha-button")!.click(); // Back to catalog
   revision = 2;
   await openPlanFromCatalog(root);
-  await vi.waitFor(() => expect(formReads).toBe(2));
+  await waitForUi(() => expect(formReads).toBe(2));
   expect(action(retryLabel)?.disabled).not.toBe(false);
   expect(create).toHaveBeenCalledOnce();
   rejectedRead.reject(new Error("Cannot read planning proposal"));
-  await vi.waitFor(() => expect(action("Retry")?.disabled).toBe(false));
+  await waitForUi(() => expect(action("Retry")?.disabled).toBe(false));
   expect(action(retryLabel)).toBeUndefined();
   expect(root.querySelector("h2")?.textContent).toBe("Dry stout");
   expect(create).toHaveBeenCalledOnce();
   await click("Retry");
-  await vi.waitFor(() => expect(formReads).toBe(3));
+  await waitForUi(() => expect(formReads).toBe(3));
   expect(action(retryLabel)?.disabled).not.toBe(false);
   retryRead.resolve(projection());
-  await vi.waitFor(() => expect(action(retryLabel).disabled).toBe(false));
+  await waitForUi(() => expect(action(retryLabel).disabled).toBe(false));
   expect(confirm().disabled).toBe(true);
   expect(confirm().closest("form")?.style.display).toBe("none");
   expect(create).toHaveBeenCalledOnce();
 
   expect(sessionStorage.getItem(key)).not.toBeNull();
   await click(retryLabel);
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(root.getElementById("batch-tab-technology")?.getAttribute("aria-selected")).toBe("true"),
   );
   expect(sessionStorage.getItem(key)).toBeNull();
@@ -452,19 +453,19 @@ it("restores creation only for the same user and discards it on Cancel", async (
     card.shadowRoot!.querySelector<HTMLInputElement>('input[id$="-mash_water_volume"]');
   const first = mount(user);
   await openPlanFromCatalog(first.shadowRoot!);
-  await vi.waitFor(() => expect(input(first)).toBeTruthy());
+  await waitForUi(() => expect(input(first)).toBeTruthy());
   input(first)!.focus();
   input(first)!.value = "21,125470";
   input(first)!.dispatchEvent(new Event("input"));
   detachAndExpire(first);
 
   const other = mount("planning-draft-other");
-  await vi.waitFor(() => expect(other.shadowRoot!.querySelector(".recipes")).toBeTruthy());
+  await waitForUi(() => expect(other.shadowRoot!.querySelector(".recipes")).toBeTruthy());
   expect(input(other)).toBeNull();
   other.remove();
 
   const second = mount(user);
-  await vi.waitFor(() => {
+  await waitForUi(() => {
     expect(input(second)?.value).toBe("21,125470");
     expect(second.shadowRoot!.activeElement).toBe(input(second));
   });
@@ -472,25 +473,25 @@ it("restores creation only for the same user and discards it on Cancel", async (
   [...second.shadowRoot!.querySelectorAll<HTMLElement>("form ha-button")]
     .find((button) => button.textContent?.trim() === "Cancel")!
     .click();
-  await vi.waitFor(() => expect(input(second)).toBeNull());
+  await waitForUi(() => expect(input(second)).toBeNull());
   second.remove();
 
   const third = mount(user);
-  await vi.waitFor(() => {
+  await waitForUi(() => {
     const plan = [...third.shadowRoot!.querySelectorAll<HTMLElement>("ha-button")].find(
       (button) => button.textContent?.trim() === "Plan a batch",
     );
     expect(plan).toBeTruthy();
     plan!.click();
   });
-  await vi.waitFor(() => expect(input(third)?.value).toBe(""));
+  await waitForUi(() => expect(input(third)?.value).toBe(""));
 });
 
 it("opens a clean creation form with the current proposals when storage contains a pre-1.0 draft", async () => {
   const user = "obsolete-create-draft";
   const plan = planningReviewFixture(user);
   await plan.open();
-  await vi.waitFor(() => expect(plan.confirm()?.disabled).toBe(false));
+  await waitForUi(() => expect(plan.confirm()?.disabled).toBe(false));
   const date = 'input[id$="-planned_at"]';
   plan.enter(date, "2026-12-11T12:15:00");
   const key = Object.keys(sessionStorage).find(
@@ -501,7 +502,7 @@ it("opens a clean creation form with the current proposals when storage contains
     sessionStorage.setItem(key.replace(":[2,", ":[1,"), sessionStorage.getItem(key)!);
     sessionStorage.removeItem(key);
   }, true);
-  await vi.waitFor(() => expect(plan.input(date)?.value).toBe("2026-12-10T12:15"));
+  await waitForUi(() => expect(plan.input(date)?.value).toBe("2026-12-10T12:15"));
   expect(plan.input('input[id$="-mash_water_volume"]')).toBeNull();
   expect(plan.writes()).toHaveLength(0);
 });
@@ -564,7 +565,7 @@ it.each([
       grain_conditioning: 2,
       use_prechiller: false,
     };
-    await vi.waitFor(() =>
+    await waitForUi(() =>
       expect(
         callWS.mock.calls.map(([r]) => r).filter((r) => r.type === "brewery/batches/create"),
       ).toEqual([expected]),
@@ -604,14 +605,14 @@ it("rereads the whole creation proposal on conflict and waits for an explicit ne
   enter("mash_water_volume", "20");
   await nextTick();
   confirm().click();
-  await vi.waitFor(() => {
+  await waitForUi(() => {
     expect(root.querySelector(".creation-heading")?.textContent).toContain("21 L");
     expect(confirm().disabled).toBe(false);
   });
   expect(input("mash_water_volume")).toBeNull();
   expect(create).toHaveBeenCalledOnce();
   confirm().click();
-  await vi.waitFor(() => expect(create).toHaveBeenCalledTimes(2));
+  await waitForUi(() => expect(create).toHaveBeenCalledTimes(2));
   expect(
     callWS.mock.calls.map(([r]) => r).filter((r) => r.type === "brewery/batches/create"),
   ).toMatchObject([
@@ -680,14 +681,14 @@ it.each([
       socket.dispatchEvent(new Event("ready"));
     }
     if (route === "read retry") {
-      await vi.waitFor(() => expect(action("Retry")?.disabled).toBe(false));
+      await waitForUi(() => expect(action("Retry")?.disabled).toBe(false));
       expect(confirm().disabled).toBe(true);
       expect(input(field)).toBeNull();
       confirm().click();
       expect(writes()).toHaveLength(0);
       await click("Retry");
     }
-    await vi.waitFor(() => expect(input(field)?.value).toBe(""));
+    await waitForUi(() => expect(input(field)?.value).toBe(""));
     expect(input("planned_at").value).toBe("2026-12-11T12:15");
     const before = route === "conflict" ? 1 : 0;
     expect(writes()).toHaveLength(before);
@@ -696,7 +697,7 @@ it.each([
     enter(field, "21,50");
     await nextTick();
     confirm().click();
-    await vi.waitFor(() => expect(writes()).toHaveLength(before + 1));
+    await waitForUi(() => expect(writes()).toHaveLength(before + 1));
     expect(writes().at(-1)).toMatchObject({
       planned_at: "2026-12-11T12:15:00+02:00",
       [field]: 21.5,
@@ -735,17 +736,17 @@ it("keeps applicable manual input but drops it once the proposal replaces its fi
     revision++;
     socket.dispatchEvent(new Event("disconnected"));
     socket.dispatchEvent(new Event("ready"));
-    await vi.waitFor(() =>
+    await waitForUi(() =>
       expect(
         callWS.mock.calls.filter(([r]) => r.type === "brewery/batches/create_form"),
       ).toHaveLength(revision),
     );
   }
   await reconnect();
-  await vi.waitFor(() => expect(input("mash_water_volume")).toBeNull());
+  await waitForUi(() => expect(input("mash_water_volume")).toBeNull());
   expect(input("sparge_water_volume").value).toBe("14,75");
   await reconnect();
-  await vi.waitFor(() => expect(input("mash_water_volume")?.value).toBe(""));
+  await waitForUi(() => expect(input("mash_water_volume")?.value).toBe(""));
   expect(input("sparge_water_volume").value).toBe("14,75");
   expect(create).not.toHaveBeenCalled();
 });

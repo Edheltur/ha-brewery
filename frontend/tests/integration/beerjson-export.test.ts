@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { waitForUi } from "../wait-for-ui";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { nextTick } from "vue";
 import type { HomeAssistant } from "../../websocket/home-assistant";
@@ -40,9 +41,9 @@ it("downloads server BeerJSON unchanged and suppresses downloads on errors", asy
     [...root.querySelectorAll<HTMLElement>("ha-dropdown-item")].find(
       (element) => element.textContent?.trim() === "Export BeerJSON",
     )!;
-  await vi.waitFor(() => expect(root.querySelector(".recipes ha-list-item-button")).toBeTruthy());
+  await waitForUi(() => expect(root.querySelector(".recipes ha-list-item-button")).toBeTruthy());
   root.querySelector<HTMLElement>(".recipes ha-list-item-button")!.click();
-  await vi.waitFor(() => expect(button()).toBeTruthy());
+  await waitForUi(() => expect(button()).toBeTruthy());
   expect(root.querySelector(".planning-actions ha-button")).toBeTruthy();
   expect(root.querySelector(".planning-actions ha-dropdown-item[value=delete]")).toBeNull();
   const trigger = root.querySelector<HTMLElement>(".planning-actions ha-icon-button")!;
@@ -55,12 +56,12 @@ it("downloads server BeerJSON unchanged and suppresses downloads on errors", asy
   await nextTick();
   expect(trigger.getAttribute("aria-busy")).toBe("true");
   expect(root.querySelector("ha-spinner")).toBeNull();
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect([...root.querySelectorAll("ha-spinner")]).toEqual([trigger.querySelector("ha-spinner")]),
   );
   result.resolve({ name: "Dry/stout", document });
-  await vi.waitFor(() => expect(download).toHaveBeenCalledOnce());
-  await vi.waitFor(() => expect(focus).toHaveBeenCalledOnce());
+  await waitForUi(() => expect(download).toHaveBeenCalledOnce());
+  await waitForUi(() => expect(focus).toHaveBeenCalledOnce());
   expect(trigger.getAttribute("aria-busy")).toBe("false");
   expect(download.mock.contexts[0]).toMatchObject({ download: "Dry_stout.json" });
   const [blob] = createUrl.mock.calls[0]!;
@@ -70,7 +71,7 @@ it("downloads server BeerJSON unchanged and suppresses downloads on errors", asy
 
   callWS.mockRejectedValueOnce({ code: "export_failed" });
   selectMenuItem(button());
-  await vi.waitFor(() => expect(root.querySelector('[role="alert"]')).toBeTruthy());
+  await waitForUi(() => expect(root.querySelector('[role="alert"]')).toBeTruthy());
   expect(download).toHaveBeenCalledOnce();
 });
 
@@ -114,20 +115,20 @@ it.each(["disconnect", "replacement"] as const)(
     const root = card.shadowRoot!;
     const item = () => root.querySelector<HTMLElement>('ha-dropdown-item[value="export"]')!;
     const trigger = () => root.querySelector<HTMLElement>(".planning-actions ha-icon-button")!;
-    await vi.waitFor(() => expect(root.querySelector(".recipes ha-list-item-button")).toBeTruthy());
+    await waitForUi(() => expect(root.querySelector(".recipes ha-list-item-button")).toBeTruthy());
     root.querySelector<HTMLElement>(".recipes ha-list-item-button")!.click();
-    await vi.waitFor(() => expect(item()).toBeTruthy());
+    await waitForUi(() => expect(item()).toBeTruthy());
     const oldTrigger = trigger();
     const oldFocus = vi.spyOn(oldTrigger, "focus");
     selectMenuItem(item());
-    await vi.waitFor(() => expect(trigger().getAttribute("aria-busy")).toBe("true"));
+    await waitForUi(() => expect(trigger().getAttribute("aria-busy")).toBe("true"));
     if (change === "disconnect") {
       a.connected = false;
       a.dispatchEvent(new Event("disconnected"));
       a.connected = true;
       a.dispatchEvent(new Event("ready"));
     } else setConnection(b);
-    await vi.waitFor(() => {
+    await waitForUi(() => {
       expect(reads).toBe(2);
       expect(trigger()).toBeTruthy();
       expect(trigger()).not.toBe(oldTrigger);
@@ -151,9 +152,9 @@ it.each(["disconnect", "replacement"] as const)(
       [{ type: "brewery/recipes/export", recipe_id: stout.recipe.id }],
     ]);
     second.resolve({ name: "New", document: "new" });
-    await vi.waitFor(() => expect(download).toHaveBeenCalledOnce());
+    await waitForUi(() => expect(download).toHaveBeenCalledOnce());
     expect(download.mock.contexts[0]).toMatchObject({ download: "New.json" });
-    await vi.waitFor(() => expect(newFocus).toHaveBeenCalledOnce());
+    await waitForUi(() => expect(newFocus).toHaveBeenCalledOnce());
   },
 );
 
@@ -180,14 +181,14 @@ it("creates a named recipe from a live completed brew and opens it in Russian", 
     "ru",
   );
   await fixture.open();
-  await vi.waitFor(() => expect(fixture.root.querySelector(".stage h3")).toBeTruthy());
+  await waitForUi(() => expect(fixture.root.querySelector(".stage h3")).toBeTruthy());
   expect(fixture.button("Экспорт плана партии в BeerJSON")).toBeUndefined();
   expect(fixture.button(label)).toBeUndefined();
   fixture.push(brewSnapshot({ stage: "completed", revision: 2 }));
   await fixture.click("Детали партии");
   await fixture.click(label);
   const selector = () => fixture.root.querySelector("ha-selector")!;
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(selector()).toMatchObject({ label: "Имя нового рецепта", disabled: false }),
   );
   selector().dispatchEvent(
@@ -204,7 +205,7 @@ it("creates a named recipe from a live completed brew and opens it in Russian", 
     [{ type: "brewery/batches/create_recipe", batch_id: "batch-1", name: "Уточнённый стаут" }],
   ]);
   created.resolve({ ...stout, recipe: { ...stout.recipe, id: "refined" } });
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(fixture.root.querySelector("h2")?.textContent).toBe("Уточнённый стаут"),
   );
 });
@@ -250,7 +251,7 @@ it.each(["rejection", "uncertain", "other screen"] as const)(
     };
     await fixture.openBatch();
     await fixture.click(label);
-    await vi.waitFor(() => expect(selector()?.disabled).toBe(false));
+    await waitForUi(() => expect(selector()?.disabled).toBe(false));
     const original = selector();
     enter("Refined stout");
     submit();
@@ -258,7 +259,7 @@ it.each(["rejection", "uncertain", "other screen"] as const)(
     expect(creates).toBe(1);
 
     reconnect();
-    await vi.waitFor(() =>
+    await waitForUi(() =>
       expect(fixture.button("Export refined BeerJSON")).toMatchObject({ disabled: true }),
     );
     expect(selector()).toBe(original);
@@ -266,7 +267,7 @@ it.each(["rejection", "uncertain", "other screen"] as const)(
 
     if (outcome === "other screen") {
       await fixture.click("Brew report");
-      await vi.waitFor(() => expect(fixture.button("Batch details")).toBeTruthy());
+      await waitForUi(() => expect(fixture.button("Batch details")).toBeTruthy());
       reply.resolve(refined);
       await new Promise((resolve) => setTimeout(resolve, 0));
       expect(fixture.button("Batch details")).toBeTruthy();
@@ -274,7 +275,7 @@ it.each(["rejection", "uncertain", "other screen"] as const)(
         fixture.callWS.mock.calls.some(([request]) => request.type === "brewery/recipes/get"),
       ).toBe(false);
       await fixture.click("Batch details");
-      await vi.waitFor(() =>
+      await waitForUi(() =>
         expect(
           [...fixture.root.querySelectorAll(".batch-actions ha-dropdown-item")].map((item) =>
             item.getAttribute("value"),
@@ -284,21 +285,21 @@ it.each(["rejection", "uncertain", "other screen"] as const)(
       await fixture.click("Open recipe");
       const spinner = () => fixture.root.querySelector(".batch-actions ha-icon-button ha-spinner");
       expect(spinner()).toBeNull();
-      await vi.waitFor(() => expect(spinner()).toBeTruthy());
+      await waitForUi(() => expect(spinner()).toBeTruthy());
       await fixture.click("Brew report");
-      await vi.waitFor(() => expect(spinner()).toBeNull());
+      await waitForUi(() => expect(spinner()).toBeNull());
       delayedRecipe.resolve(refined);
-      await vi.waitFor(() => expect(fixture.button("Brew report")).toHaveProperty("loading", true));
+      await waitForUi(() => expect(fixture.button("Brew report")).toHaveProperty("loading", true));
       expect(spinner()).toBeNull();
       await fixture.click("Open recipe");
       supersededReport.resolve(brewReport(1));
-      await vi.waitFor(() => expect(fixture.button("Retry")).toBeTruthy());
+      await waitForUi(() => expect(fixture.button("Retry")).toBeTruthy());
       expect(spinner()).toBeNull();
       expect(fixture.button("Open recipe")).toBeTruthy();
       await fixture.click("Retry");
     } else if (outcome === "rejection") {
       reply.reject({ code: "invalid_recipe_name" });
-      await vi.waitFor(() =>
+      await waitForUi(() =>
         expect(selector()).toMatchObject({ value: "Refined stout", disabled: false }),
       );
       enter("Corrected stout");
@@ -313,15 +314,15 @@ it.each(["rejection", "uncertain", "other screen"] as const)(
       reply.reject({ code: "connection_lost" });
       const warning =
         "The connection was interrupted. Check the recipe catalog before trying again.";
-      await vi.waitFor(() => expect(fixture.root.textContent).toContain(warning));
+      await waitForUi(() => expect(fixture.root.textContent).toContain(warning));
       reconnect();
-      await vi.waitFor(() => expect(fixture.root.textContent).toContain(warning));
+      await waitForUi(() => expect(fixture.root.textContent).toContain(warning));
       expect(selector()).toBeNull();
       expect(fixture.button(label)).toBeUndefined();
       expect(creates).toBe(1);
       return;
     }
-    await vi.waitFor(() =>
+    await waitForUi(() =>
       expect(fixture.root.querySelector("h2")?.textContent).toBe("Refined stout"),
     );
     expect(creates).toBe(outcome === "rejection" ? 2 : 1);
@@ -396,7 +397,7 @@ it("refreshes the scaled batch after refusing export and waits for manual previe
       ...root.querySelectorAll<HTMLElement>("button, ha-button, ha-icon-button, ha-dropdown-item"),
     ].find((element) => (element.getAttribute("label") ?? element.textContent?.trim()) === label);
   async function click(label: string) {
-    await vi.waitFor(() => expect(button(label)).toMatchObject({ disabled: false }));
+    await waitForUi(() => expect(button(label)).toMatchObject({ disabled: false }));
     const action = button(label)!;
     if (action.localName === "ha-dropdown-item") selectMenuItem(action);
     else {
@@ -405,18 +406,18 @@ it("refreshes the scaled batch after refusing export and waits for manual previe
       action.click();
     }
   }
-  await vi.waitFor(() => expect(root.querySelector(".batches ha-list-item-button")).toBeTruthy());
+  await waitForUi(() => expect(root.querySelector(".batches ha-list-item-button")).toBeTruthy());
   root.querySelector<HTMLElement>(".batches ha-list-item-button")!.click();
   await click("Export batch plan as BeerJSON");
   exportReply.reject({ code: "recipe_scale_outdated" });
-  await vi.waitFor(() => expect(reads).toBe(2));
+  await waitForUi(() => expect(reads).toBe(2));
   refreshed.resolve({
     ...batch,
     recipe_revision: 11,
     scaling_outdated: true,
     original_water_volumes: { mash: 24, sparge: 16 },
   });
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(root.textContent).toContain("Confirm the water volumes against the current recipe"),
   );
   expect(download).not.toHaveBeenCalled();
@@ -424,7 +425,7 @@ it("refreshes the scaled batch after refusing export and waits for manual previe
     "brewery/batches/preview_scaling",
   );
   await click("Add water preparation");
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(callWS).toHaveBeenLastCalledWith(
       expect.objectContaining({
         type: "brewery/batches/preview_scaling",
@@ -462,23 +463,23 @@ it("downloads once from the batch while a report read fails, then retries the re
   });
   await fixture.openBatch();
   const item = () => fixture.root.querySelector<HTMLElement>('ha-dropdown-item[value="export"]')!;
-  await vi.waitFor(() => expect(item()).toHaveProperty("disabled", false));
+  await waitForUi(() => expect(item()).toHaveProperty("disabled", false));
   selectMenuItem(item());
   expect(
     fixture.callWS.mock.calls.filter(([r]) => r.type === "brewery/batches/export"),
   ).toHaveLength(1);
   selectMenuItem(item());
   await fixture.click("Brew report");
-  await vi.waitFor(() => expect(readReport).toHaveBeenCalledTimes(1));
+  await waitForUi(() => expect(readReport).toHaveBeenCalledTimes(1));
   expect(fixture.root.getElementById("batch-tab-overview")).toBeTruthy();
-  await vi.waitFor(() => expect(fixture.button("Brew report")).toHaveProperty("loading", true));
-  await vi.waitFor(() =>
+  await waitForUi(() => expect(fixture.button("Brew report")).toHaveProperty("loading", true));
+  await waitForUi(() =>
     expect(fixture.root.querySelector("ha-icon-button ha-spinner")).toBeTruthy(),
   );
   expect(fixture.root.querySelectorAll("ha-spinner")).toHaveLength(1);
   report.reject(new Error("Temporary report failure"));
   await fixture.click("Retry");
-  await vi.waitFor(() => expect(fixture.root.querySelector(".report")).toBeTruthy());
+  await waitForUi(() => expect(fixture.root.querySelector(".report")).toBeTruthy());
   expect(readReport).toHaveBeenCalledTimes(2);
   expect(fixture.root.querySelectorAll("ha-spinner")).toHaveLength(1);
   const status = () => fixture.root.querySelector(".report-title [role=status]");
@@ -497,7 +498,7 @@ it("downloads once from the batch while a report read fails, then retries the re
     },
   });
   exported.resolve({ name: "Dry/stout", document: source });
-  await vi.waitFor(() => expect(download).toHaveBeenCalledOnce());
+  await waitForUi(() => expect(download).toHaveBeenCalledOnce());
   expect(await (createUrl.mock.calls[0]![0] as Blob).text()).toBe(source);
   expect(download.mock.contexts[0]).toMatchObject({ download: "Dry_stout — 2026-10-25.json" });
   expect(
@@ -558,25 +559,25 @@ it.each([
   }
   await fixture.openBatch();
   const item = () => fixture.root.querySelector<HTMLElement>('ha-dropdown-item[value="export"]')!;
-  await vi.waitFor(() => expect(item()).toHaveProperty("disabled", false));
+  await waitForUi(() => expect(item()).toHaveProperty("disabled", false));
   selectMenuItem(item());
   expect(
     fixture.callWS.mock.calls.filter(([r]) => r.type === "brewery/batches/export"),
   ).toHaveLength(1);
   if (context !== "planning") {
     await fixture.click("Brew report");
-    await vi.waitFor(() => expect(fixture.root.querySelector(".report")).toBeTruthy());
+    await waitForUi(() => expect(fixture.root.querySelector(".report")).toBeTruthy());
   }
   if (context === "other batch") {
     const back = () => fixture.root.querySelector<HTMLButtonElement>(".navigation ha-button")!;
     back().click();
-    await vi.waitFor(() => expect(fixture.root.getElementById("batch-tab-overview")).toBeTruthy());
+    await waitForUi(() => expect(fixture.root.getElementById("batch-tab-overview")).toBeTruthy());
     await fixture.click("Catalog");
-    await vi.waitFor(() =>
+    await waitForUi(() =>
       expect(fixture.root.querySelectorAll(".batches ha-list-item-button")).toHaveLength(2),
     );
     fixture.root.querySelectorAll<HTMLElement>(".batches ha-list-item-button")[1]!.click();
-    await vi.waitFor(() =>
+    await waitForUi(() =>
       expect(fixture.root.querySelector("h2")?.textContent).toBe("Another stout"),
     );
   } else if (context === "reconnect") {
@@ -613,7 +614,7 @@ it.each([
       alert.textContent?.includes(message),
     );
   if (context === "report" || context === "planning") {
-    await vi.waitFor(() => expect(error()).toBeTruthy());
+    await waitForUi(() => expect(error()).toBeTruthy());
     if (context === "report") {
       expect(error()?.textContent).toContain("Export refined BeerJSON");
       expect(
