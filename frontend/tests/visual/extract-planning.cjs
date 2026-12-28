@@ -45,6 +45,8 @@ module.exports = {
     await save.click();
     await page.waitForFunction(() => Boolean(window.fixture.reconnectExtract));
     await page.evaluate(() => window.fixture.reconnectExtract());
+    await card.locator(".batches ha-list-item-button").first().click();
+    await card.locator("#batch-tab-technology").click();
     await duration.waitFor();
     assert.equal(await duration.inputValue(), "960");
     const reads = () =>

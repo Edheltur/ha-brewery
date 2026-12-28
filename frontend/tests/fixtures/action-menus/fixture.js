@@ -1097,6 +1097,10 @@ const callWS = async (msg) => {
             extractRevision = 11;
             connection.connected = true;
             connection.dispatchEvent(new Event("ready"));
+            const replacement = document.createElement("brewery-card");
+            replacement.setConfig({});
+            replacement.hass = client;
+            el.replaceWith(replacement);
           };
           window.fixture.releaseExtract = () =>
             resolve({
