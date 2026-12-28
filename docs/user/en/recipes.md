@@ -19,6 +19,8 @@ For a matched BJCP Mead 2026 style, the recipe, batch plan and report use the ca
 
 Select **Original** to see the author's quantities. Both views show the original batch volume and known addition details. Weigh ingredients using the [individual batch plan](planning.md).
 
+In **Water profile**, the custom profile check updates when you change an ion target or reconnect to Home Assistant. During routine Home Assistant updates, the current result and any expanded deviations stay visible. You can save a valid profile even if the check reports deviations or is unavailable.
+
 ## Diagnostics and notes
 
 **After v1.2.0.** Expand **Recipe diagnostics** below the targets. Distinguish a planning or start restriction from a manual step, missing calculation inputs or a target outside the BJCP style range. A style deviation alone does not block brewing. Ranges also appear alongside the targets. A successful read with no messages hides the section. Replacing the recipe refreshes diagnostics.
