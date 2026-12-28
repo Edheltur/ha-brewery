@@ -44,29 +44,33 @@ module.exports = {
     await mode.selectOption("mix");
     await save.click();
     await page.waitForFunction(() => Boolean(window.fixture.reconnectExtract));
-    await page.evaluate(() => window.fixture.reconnectExtract());
-    await card.locator(".batches ha-list-item-button").first().click();
-    await card.locator("#batch-tab-technology").click();
-    await duration.waitFor();
-    assert.equal(await duration.inputValue(), "960");
-    const reads = () =>
-      page.evaluate(
-        () => window.calls.filter((call) => call.type === "brewery/batches/get").length,
-      );
-    const reloaded = await reads();
+    const trace = () =>
+      page.evaluate(() => ({
+        reads: window.calls.filter((call) => call.type === "brewery/batches/get").length,
+        writes: window.calls
+          .filter((call) => call.type === "brewery/batches/confirm_process")
+          .map((call) => call.expected_revision),
+      }));
+    const pending = await trace();
+    assert.deepEqual(pending.writes, [5, 6, 7, 8, 9]);
     await page.evaluate(async () => {
-      window.fixture.releaseExtract();
+      window.fixture.reconnectExtract();
       await new Promise(requestAnimationFrame);
       await new Promise(requestAnimationFrame);
     });
-    assert.equal(await reads(), reloaded);
-    const writes = await page.evaluate(() =>
-      window.calls.filter((call) => call.type === "brewery/batches/confirm_process"),
-    );
-    assert.deepEqual(
-      writes.map((call) => call.expected_revision),
-      [5, 6, 7, 8, 9],
-    );
+    assert.equal(await save.evaluate((node) => node.disabled), true);
+    assert.equal(await mode.isDisabled(), true);
+    assert.equal(await mode.inputValue(), "mix");
+    assert.deepEqual(await trace(), pending);
+
+    await page.evaluate(() => window.fixture.releaseExtract());
+    await duration.waitFor();
+    await editor.locator("ha-button[disabled]").waitFor({ state: "hidden" });
+    await page.evaluate(async () => {
+      await new Promise(requestAnimationFrame);
+      await new Promise(requestAnimationFrame);
+    });
+    assert.deepEqual(await trace(), { reads: pending.reads + 1, writes: [5, 6, 7, 8, 9] });
     async function check() {
       assert.equal(await mode.inputValue(), "heat");
       assert.equal(await duration.inputValue(), "960");
