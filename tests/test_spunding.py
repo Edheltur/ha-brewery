@@ -929,8 +929,19 @@ class SpundingTest(WebSocketTestCase):
         self.assertTrue(manual["success"], manual)
         self.assertEqual(float(self.hass.states.get(reading).state), 1.1)
         self.assertEqual(
-            [fact["kind"] for fact in candidate["facts"]],
-            ["spunding_setting", "pressure_reading", "pressure_reading"],
+            [
+                (fact["kind"], fact.get("spunding_assignment_id"), fact["pressure_bar"])
+                for fact in (
+                    await self._command(
+                        "get", namespace="carbonation", batch_id=batch_id
+                    )
+                )["result"]["batch"]["carbonations"][0]["facts"]
+            ],
+            [
+                ("spunding_setting", "assignment", 1.5),
+                ("pressure_reading", "assignment", 1.1),
+                ("pressure_reading", None, 0.9),
+            ],
         )
 
         restore_path = Path(self.hass.config.path(".storage", "core.restore_state"))
@@ -998,6 +1009,7 @@ class SpundingTest(WebSocketTestCase):
             setter.assert_not_awaited()
         self.assertEqual(native_cache_values, [1.5])
         self.assertEqual(float(self.hass.states.get(setpoint).state), 2)
+        self.assertEqual(float(self.hass.states.get(reading).state), 1.1)
         self.assertEqual(await read(), committed)
         self.client = self._connect(admin=True)
         export = await self._batch_command("export", batch_id=batch_id)

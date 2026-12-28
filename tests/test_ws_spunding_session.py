@@ -116,6 +116,7 @@ class SpundingSessionTest(WebSocketTestCase):
                 }
                 for kind, values in (
                     ("regulator_setting", {"pressure_bar": 1}),
+                    ("regulator_disconnected", {}),
                     ("co2_added", {"pressure_after_bar": 1}),
                 )
             ),
