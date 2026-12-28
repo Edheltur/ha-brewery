@@ -98,6 +98,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
   const stateChurn = scenario === "HA state churn";
   const exact = scenario === "exact forecast after lost ACK" || neutral || cap || stateChurn;
   const manualFallback = scenario === "manual fallback after lost ACK";
+  const appliedGrams = 20.04321;
   const socket = Object.assign(new EventTarget(), {
     connected: true,
     async subscribeMessage() {
@@ -178,7 +179,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
     scale: 1,
     conditions: {
       chiller_type: neutral ? "counterflow" : "plate",
-      ...(neutral && { expected_kettle_residual_volume: 0 }),
+      ...(neutral && { expected_kettle_residual_volume: 0.123456 }),
     },
   };
   const forecast = { baseline_ibu: 22.8, model_version: "smph-1", input_basis: "a".repeat(64) };
@@ -261,8 +262,8 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
                       : initialPins,
               additions: request.additions,
             },
-            post_boil_l: 28,
-            evaporation_l: 3.5,
+            post_boil_l: stateChurn ? 28.123456789 : 28,
+            evaporation_l: stateChurn ? 3.456789 : 3.5,
           };
           if (manualFallback)
             return {
@@ -300,17 +301,17 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
           const label = {
             status: cap ? "unreachable" : "confirmed",
             improved_at_limit: improves,
-            grams: stateChurn ? [30, 15] : [neutral ? 20 : 30],
+            grams: stateChurn ? [30, 15] : [neutral ? appliedGrams : 30],
             forecast: result.current,
             scenario_forecast: result.target,
           };
           return {
             ...result,
             label,
-            limit_grams: 48,
+            limit_grams: stateChurn ? 60.1234567 : 48,
             ...(neutral && { direction: "neutral" }),
             aged: neutral
-              ? { ...label, grams: [scenario.includes("lower") ? 19.9 : 20.1] }
+              ? { ...label, grams: [scenario.includes("lower") ? 0.003 : 20.1] }
               : { ...label, status: "budget", improved_at_limit: false },
           };
         }
@@ -318,7 +319,9 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
           expect(withPreview).toBe(true);
           return { packages: { [id]: evaluated } };
         case "brewery/batches/save_hop_plan": {
-          expect(request).toMatchObject({ additions: [{ grams: 31.5 }] });
+          expect(request).toMatchObject({
+            additions: [{ grams: neutral ? appliedGrams : manualFallback ? 31.543219 : 31.5 }],
+          });
           if (firstPin) {
             expect(request).toMatchObject({
               refresh_aging: withPreview,
@@ -374,7 +377,10 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
               target_ibu: 26.4,
             }),
           };
-          if (exact) expect(request.confirmation_id).toBe(delayedRead ? "range:31.5" : "31.5");
+          if (exact)
+            expect(request.confirmation_id).toBe(
+              delayedRead ? "range:31.5" : neutral ? String(appliedGrams) : "31.5",
+            );
           if (delayedRead) {
             expect(request).toMatchObject({
               batch_id: batch.id,
@@ -541,6 +547,8 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
       expect(button("Find hop doses")).toHaveProperty("disabled", false);
       expect(button("Calculate IBU range")).toHaveProperty("disabled", false);
       expect(hops()?.textContent).toContain("F 0.9773");
+      expect(hops()?.textContent).toContain("28.12 L");
+      expect(hops()?.textContent).toContain("3.46 L");
       expect(hops()?.textContent).toContain("F 0.9804");
       expect(hops()?.textContent).toContain("11/2026");
       expect(hops()?.textContent).toContain("11/07/2026");
@@ -569,7 +577,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
       await nextTick();
 
       for (const [action, release, evidence, nextDose] of [
-        ["Find hop doses", () => releaseSearch, "48 g", 21],
+        ["Find hop doses", () => releaseSearch, "60.1 g", 21],
         ["Calculate IBU range", () => releaseRange, "22.8 IBU · 1/27", 22],
       ] as const) {
         const before = previews();
@@ -760,7 +768,14 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
     expect(hops()?.textContent).toContain("2.082 L/min");
     expect(hops()?.textContent).toContain("assumes pellets");
     if (neutral) {
-      expect(hops()?.textContent).toContain(scenario.includes("lower") ? "19.9 g" : "20.1 g");
+      const column = applyButtons[0].closest("section")!;
+      expect(column.querySelector("ul.summary li")?.textContent?.trim()).toBe("Cascade · 20 g");
+      expect(hops()?.querySelector(".forecasts section:nth-child(3)")?.textContent).toContain(
+        scenario.includes("lower") ? "0.003 g" : "20.1 g",
+      );
+      expect(hops()?.querySelector(".calculation ha-expansion-panel")?.textContent).toContain(
+        "0.12 L",
+      );
       expect(applyButtons[0].closest("section")?.textContent).toContain("By label");
     } else {
       expect(hops()?.textContent).toContain("Calculation budget exhausted");
@@ -770,7 +785,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
     }
     applyButtons[0]?.click();
     await nextTick();
-    expect(grams()?.value).toBe(neutral || (cap && !improves) ? "20" : "30");
+    expect(grams()?.value).toBe(neutral ? String(appliedGrams) : cap && !improves ? "20" : "30");
   }
   if (manualFallback) {
     await vi.waitFor(() => expect(hops()?.textContent).toContain("extract volume contribution"));
@@ -790,9 +805,11 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
     expect(button("Calculate IBU range")).toHaveProperty("disabled", true);
     expect(hops()?.textContent).toContain("Calculating scenario range");
   }
-  grams()!.value = "31,5";
-  grams()!.dispatchEvent(new Event("input", { bubbles: true }));
-  await nextTick();
+  if (!neutral) {
+    grams()!.value = manualFallback ? "31,543219" : "31,5";
+    grams()!.dispatchEvent(new Event("input", { bubbles: true }));
+    await nextTick();
+  }
   if (liveSelection || firstPin) {
     button("Choose package")!.click();
     const passportChoice = () =>

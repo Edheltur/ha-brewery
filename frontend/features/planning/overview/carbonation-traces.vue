@@ -3,6 +3,7 @@ import { computed, shallowRef, useTemplateRef, watch } from "vue";
 import type ApexCharts from "apexcharts";
 import type { ApexOptions } from "apexcharts";
 import { useRecipeScreenUi } from "../../../shared/components/recipe-screen-ui";
+import { createQuantityFormatter } from "../../../shared/formatting/quantity-format";
 import { formatDateTime } from "../../../shared/formatting/date-time-format";
 import { callBreweryWS } from "../../../websocket/home-assistant";
 import type { Commands } from "../../../websocket/models.jsonschema";
@@ -30,7 +31,7 @@ const props = defineProps<{
   recorder?: boolean;
   recheckFermentation?: ReturnType<typeof useFermentationLookup>["recheck"];
 }>();
-const { hass, i18n } = useRecipeScreenUi();
+const { hass, i18n, language, numberFormat, dark } = useRecipeScreenUi();
 const t = (key: string) => i18n.value.translateDynamic(`carbonation.${key}`) ?? key;
 const pressureHost = useTemplateRef<HTMLElement>("pressureHost");
 const gravityHost = useTemplateRef<HTMLElement>("gravityHost");
@@ -311,13 +312,12 @@ watch(
 function renderTrace(
   host: typeof pressureHost,
   series: () => Trace[],
-  unit: string,
+  unit: "bar" | "C" | "sg",
   marks = () => [] as typeof additions.value,
-  digits = 2,
 ) {
   watch(
-    [host, series, () => hass.value?.themes?.darkMode, marks],
-    ([node, data, dark, annotations], _previous, cleanup) => {
+    [host, series, dark, marks, language, numberFormat],
+    ([node, data, dark, annotations, lang, regionalFormat], _previous, cleanup) => {
       if (!node || !data.length) return;
       let current = true;
       let chart: ApexCharts | undefined;
@@ -331,7 +331,9 @@ function renderTrace(
       void import("./carbonation-apex")
         .then(async ({ default: Apex }) => {
           if (!current) return;
-          const clock = new Intl.DateTimeFormat(hass.value?.language ?? "en", {
+          const quantities = createQuantityFormatter(i18n.value, lang, regionalFormat);
+          const formatY = (value: number) => quantities.number(value, unit, "carbonation");
+          const clock = new Intl.DateTimeFormat(lang, {
             timeZone: hass.value?.config?.time_zone ?? "UTC",
             day: "numeric",
             month: "short",
@@ -367,12 +369,17 @@ function renderTrace(
               min: start - padding,
               max: finish + padding,
             },
-            yaxis: { title: { text: unit }, decimalsInFloat: digits },
+            yaxis: {
+              title: { text: { bar: "bar", C: "°C", sg: "SG" }[unit] },
+              labels: { formatter: formatY },
+            },
             stroke: { width: 2, curve: "straight" },
             markers: { size: 3 },
             tooltip: {
               shared: false,
-              ...(digits === 4 ? { y: { formatter: (value: number) => value.toFixed(4) } } : {}),
+              fixed: { enabled: true, position: "topLeft" },
+              style: { fontSize: "inherit" },
+              y: { formatter: formatY },
               x: { formatter: (timestamp) => clock.format(Number(timestamp)) },
             },
           };
@@ -392,8 +399,8 @@ renderTrace(
   "bar",
   () => additions.value,
 );
-renderTrace(temperatureHost, () => temperatureSeries.value, "°C");
-renderTrace(gravityHost, () => gravitySeries.value, "SG", undefined, 4);
+renderTrace(temperatureHost, () => temperatureSeries.value, "C");
+renderTrace(gravityHost, () => gravitySeries.value, "sg");
 </script>
 
 <template>
@@ -435,3 +442,12 @@ renderTrace(gravityHost, () => gravitySeries.value, "SG", undefined, 4);
     <p v-else>{{ t("linked_gravity_freshness_unknown") }}</p>
   </section>
 </template>
+
+<style scoped>
+:deep(.apexcharts-tooltip) {
+  max-width: calc(100% - 24px);
+  font-size: inherit;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+</style>

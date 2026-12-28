@@ -1,12 +1,29 @@
 const assert = require("node:assert/strict");
 
-async function open(page, url, language, dark, calendar = false, refinement = false) {
+async function open(
+  page,
+  url,
+  language,
+  dark,
+  enlarged = false,
+  calendar = false,
+  refinement = false,
+) {
   const params = new URLSearchParams({ batch: "completed", hopReport: "", lang: language });
+  if (enlarged) params.set("precisionSummary", "");
   if (dark) params.set("dark", "");
   if (calendar) params.set("hopCalendar", "");
   if (refinement) params.set("hopRefinementReport", "");
   await page.goto(new URL("?" + params, url).href);
   const card = page.locator("brewery-card");
+  if (enlarged)
+    await card.evaluate(
+      (node, size) => {
+        document.documentElement.style.fontSize = node.style.fontSize = size;
+        node.style.setProperty("--ha-font-size-m", size);
+      },
+      typeof enlarged === "number" ? enlarged + "px" : "20px",
+    );
   await card.locator(".batches ha-list-item-button").first().click();
   await card
     .getByRole("button", {
@@ -56,18 +73,40 @@ async function open(page, url, language, dark, calendar = false, refinement = fa
   async function check() {
     assert.equal(await button.isEnabled(), true);
     assert.deepEqual(await section.locator("tbody tr td:last-child").allTextContents(), [
-      language === "ru" ? "0 г" : "0 g",
+      enlarged ? (language === "ru" ? "31,5 г" : "31.5 g") : language === "ru" ? "0 г" : "0 g",
       "—",
     ]);
+    if (enlarged) {
+      const firstPlan = section.locator("tbody tr").first().locator("td").first();
+      assert.equal(await firstPlan.innerText(), language === "ru" ? "30,7 г" : "30.7 g");
+    }
     assert.ok(await section.evaluate((node) => node.scrollWidth <= node.clientWidth + 1));
   }
-  return { card, section, button, details, check };
+  return { card, section, button, details, check, enlarged, language };
 }
 
 async function behavior(page, state) {
   const { button, details, section, check } = state;
   await check();
   await details.click();
+  if (state.enlarged) {
+    const ru = state.language === "ru";
+    const portion = section.locator(".portion").first();
+    for (const value of [ru ? "0,9773" : "0.9773", ru ? "31,5 г" : "31.5 g"])
+      await portion.getByText(value, { exact: true }).waitFor();
+    assert.ok(
+      await section
+        .locator("tbody td")
+        .first()
+        .evaluate(
+          (node) =>
+            parseFloat(getComputedStyle(node).fontSize) >= 20 &&
+            node.scrollWidth <= node.clientWidth + 1,
+        ),
+    );
+    const box = await button.boundingBox();
+    assert.ok(box.width >= 24 && box.height >= 24);
+  }
   const detailsHeader = await details.elementHandle();
   await button.click();
   await page.waitForFunction(() => typeof fixture.finishFactualIbu === "function");
@@ -118,12 +157,20 @@ async function behavior(page, state) {
   await forecasts.nth(1).waitFor({ state: "detached" });
   assert.equal(await forecasts.first().locator("dd").count(), 2);
   assert.match(await forecasts.first().locator("dd").first().innerText(), /22[,.]8/);
-  await details.click();
-  assert.equal(
-    await section.locator("ha-expansion-panel").evaluate((node) => node.expanded),
-    false,
-  );
-  await details.click();
+  const panel = section.locator("ha-expansion-panel");
+  async function toggleDetails(expanded) {
+    await details.click();
+    await details.and(panel.locator(`[aria-expanded="${expanded}"]`)).waitFor();
+    await panel.evaluate(async (host) => {
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      await Promise.allSettled(
+        host.shadowRoot.getAnimations().map((animation) => animation.finished),
+      );
+    });
+    assert.equal(await panel.evaluate((node) => node.expanded), expanded);
+  }
+  await toggleDetails(false);
+  await toggleDetails(true);
   assert.match(await forecasts.first().locator("dd").first().innerText(), /22[,.]8/);
   const traceStart = await page.evaluate(() => calls.length);
   const observation = section.locator("time");
@@ -211,7 +258,7 @@ module.exports = {
 };
 
 module.exports.calendar = {
-  open: (page, url, language, dark) => open(page, url, language, dark, true),
+  open: (page, url, language, dark) => open(page, url, language, dark, false, true),
   targets: {
     section: { selector: ".report-hops", properties: ["width", "font-size"] },
     first: { selector: ".fermenter-forecast:first-of-type", properties: ["width", "font-size"] },
@@ -219,6 +266,6 @@ module.exports.calendar = {
 };
 
 module.exports.refinement = {
-  open: (page, url, language, dark) => open(page, url, language, dark, false, true),
+  open: (page, url, language, dark) => open(page, url, language, dark, false, false, true),
   targets: module.exports.targets,
 };

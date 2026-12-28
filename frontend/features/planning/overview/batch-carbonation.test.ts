@@ -63,10 +63,10 @@ const atmosphericResult: ForcedSnapshot["calculation"] = {
 const coldResult: ForcedSnapshot["calculation"] = {
   model: "forced-co2-v1",
   limited_estimate: true,
-  residual_vols: 1.0819390223,
-  liquid_delta_g: 38.9289309758,
-  gas_delta_g: 5.6506664134,
-  required_g: 44.5795973892,
+  residual_vols: 0.002,
+  liquid_delta_g: 0.06,
+  gas_delta_g: -0.01,
+  required_g: 0.05,
   excess_g: 0,
 };
 
@@ -93,7 +93,12 @@ function registerControls(deferred?: string) {
   }
 }
 
-function mount(records: Row[] = [row], journal: object[] = [], deferred?: string) {
+function mount(
+  records: Row[] = [row],
+  journal: object[] = [],
+  deferred?: string,
+  remaining?: number,
+) {
   registerControls(deferred);
   const fermentation = {
     batches: [
@@ -128,6 +133,8 @@ function mount(records: Row[] = [row], journal: object[] = [], deferred?: string
     const read = () => ({
       revision,
       transferred_volume_l: 30,
+      gas_inventory:
+        remaining === undefined ? [] : [{ entity_id: "sensor.cylinder", mass_g: remaining }],
       devices: sessions.some((item) => item.spunding_assignments?.length)
         ? [{ id: "valve", name: "Valve" }]
         : [],
@@ -617,7 +624,18 @@ it("rejects a stale forced preview and recovers the accepted estimate after a lo
   expect(ui.root.textContent).not.toContain("52 g");
   expect(ui.button(/^Save estimate$/)).toBeUndefined();
   current.resolve(coldResult);
-  await vi.waitFor(() => expect(ui.root.textContent).toContain("45 g"));
+  const compactBalance = () => {
+    const lines = [...ui.root.querySelectorAll("fieldset.carbonation p")].map((p) =>
+      p.textContent?.trim().replace(/\s+/g, " "),
+    );
+    for (const text of [
+      "Initial dissolved CO₂, vols · < 0.1",
+      "Change in dissolved CO₂ · < 1 g",
+      "Change in headspace CO₂ · > -1 g",
+    ])
+      expect(lines).toContain(text);
+  };
+  await vi.waitFor(compactBalance);
   ui.loseNext();
   await ui.click(/^Save estimate$/);
   expect(ui.writes()).toHaveLength(1);
@@ -625,7 +643,7 @@ it("rejects a stale forced preview and recovers the accepted estimate after a lo
   const beforeReadback = ui.callWS.mock.calls.length;
   await ui.click(/^Read saved session$/);
   await vi.waitFor(() => expect(ui.button(/^CO₂ mass balance$/)).toBeTruthy());
-  expect(ui.root.textContent).toContain("Initial dissolved CO₂, vols · 1.082");
+  compactBalance();
   expect(ui.root.textContent).toContain("Initial equilibrium estimate below 1.5 vols");
   expect(ui.root.textContent).toContain("Actual total supplied CO₂, g · 0 g");
   const readback = ui.callWS.mock.calls.findIndex(
@@ -645,6 +663,125 @@ it("rejects a stale forced preview and recovers the accepted estimate after a lo
   expect(ui.writes()).toHaveLength(2);
   expect(ui.writes()[1]?.forced_co2_inputs).toBeUndefined();
   expect(ui.rows.get("A")).toEqual([accepted]);
+});
+
+it.each([
+  [100.49, 100.45, true],
+  [100.45, 100.49, false],
+])(
+  "compares raw required %s g to %s g even when both display as 100 g",
+  async (required, remaining, shortage) => {
+    const calculation = {
+      ...coldResult,
+      required_g: required,
+      gas_delta_g: -0.06,
+      liquid_delta_g: 0.06,
+    };
+    const entry = { ...row, forced_co2: { inputs: coldInputs, calculation } };
+    const ui = mount([entry], [], undefined, remaining);
+    await ui.click(/#original/);
+    await vi.waitFor(() => expect(ui.button(/^CO₂ mass balance$/)).toBeTruthy());
+    const summary = ui.root.textContent!;
+    expect(summary).toMatch(/· 100 g/);
+    expect(summary).toContain(">\u00a0-1 g");
+    expect(summary).toContain("<\u00a01 g");
+    await ui.click(/^CO₂ mass balance$/);
+    const picker = [...ui.root.querySelectorAll("ha-select")].find((item) =>
+      (item as HTMLElement & { options?: { value: string }[] }).options?.some(
+        ({ value }) => value === "sensor.cylinder",
+      ),
+    )!;
+    picker.dispatchEvent(new CustomEvent("selected", { detail: { value: "sensor.cylinder" } }));
+    await nextTick();
+    expect(ui.root.textContent).toMatch(/· 100 g ·/);
+    expect(
+      ui.root.textContent!.includes("Last known mass is below the complete theoretical estimate."),
+    ).toBe(shortage);
+    expect(ui.writes()).toHaveLength(0);
+    expect(ui.rows.get("A")).toEqual([entry]);
+  },
+);
+
+it("renders a saved priming basis and preserves its full calculation when editing the actual mass", async () => {
+  const calculation = {
+    model: "priming-v1",
+    residual_vols: 0.002,
+    factor: 4.433123,
+    mass_g: 0.6,
+  } as const;
+  const entry: Row = {
+    ...row,
+    method: "priming",
+    priming: {
+      primer: "dextrose_monohydrate",
+      source: "closed",
+      fermentation: "finished",
+      source_at: started,
+      temperature_c: 12.345678,
+      pressure_bar: 0.123456,
+      actual_mass_g: 123.456789,
+      calculation,
+    },
+  };
+  const ui = mount([entry]);
+  ui.client.value = { ...ui.client.value, locale: { number_format: "decimal_comma" } };
+  await ui.click(/#original/);
+  await vi.waitFor(() => expect(ui.root.textContent).toContain("123,5 g"));
+  for (const text of [
+    "< 0,1 vols",
+    "4,433 g/(L·vol)",
+    "12,3 °C",
+    "0,12 bar",
+    "Calculated dose · Less than 1 g",
+  ])
+    expect(ui.root.textContent).toContain(text);
+  await ui.click(/^Correct added mass$/);
+  expect(ui.field(/^Added$/).value).toBe("123.456789");
+  await ui.click(/^Save$/);
+  await vi.waitFor(() => expect(ui.button(/^Correct added mass$/)).toBeTruthy());
+  expect(ui.writes()).toHaveLength(1);
+  expect(ui.rows.get("A")).toEqual([entry]);
+});
+
+it("shows regional pressure, temperature and gravity in the completed spunding summary and history", async () => {
+  const entry: Row = {
+    ...row,
+    method: "spunding",
+    ended_at: "2026-12-26T09:00:00Z",
+    final_measurements: { pressure_bar: 0.123456, temperature_c: 12.345678 },
+    facts: [
+      {
+        id: "p",
+        kind: "pressure_reading",
+        at: started,
+        pressure_bar: 0.123456,
+        temperature_c: 12.345678,
+      },
+      { id: "sg", kind: "gravity_reading", at: started, sg_20_20: 1.021 },
+    ],
+  };
+  const ui = mount([entry]);
+  ui.client.value = { ...ui.client.value, locale: { number_format: "decimal_comma" } };
+  await ui.click(/#original/);
+  const scope = ui.root.querySelector("fieldset.carbonation")!;
+  const history = () =>
+    [...scope.querySelectorAll("ha-expansion-panel li")].map((item) => item.textContent);
+  await vi.waitFor(() => {
+    expect(scope.textContent).toContain("Final gauge pressure, bar · 0,12");
+    expect(scope.textContent).toContain("Final beer temperature, °C · 12,3");
+    expect(history()).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("0,12 bar"),
+        expect.stringContaining("1,0210"),
+      ]),
+    );
+    expect(history().join(" ")).toContain("12,3 °C");
+  });
+  ui.client.value = { ...ui.client.value, locale: { number_format: "comma_decimal" } };
+  await vi.waitFor(() => expect(history().join(" ")).toContain("1.0210"));
+  expect(scope.textContent).toContain("Final gauge pressure, bar · 0.12");
+  expect(ui.writes()).toHaveLength(0);
+  expect(ui.rows.get("A")).toEqual([entry]);
 });
 
 it("recovers a priming snapshot after lost acknowledgment and corrects mass after completion", async () => {
@@ -672,9 +809,12 @@ it("recovers a priming snapshot after lost acknowledgment and corrects mass afte
   note.dispatchEvent(new Event("input"));
   await ui.click(/^Save$/);
   await ui.click(/^Correct added mass$/);
-  ui.input(/^Added$/, "61");
+  ui.input(/^Added$/, "123.456789");
   await ui.click(/^Save$/);
-  await vi.waitFor(() => expect(ui.root.textContent).toContain("61 g"));
+  await vi.waitFor(() => expect(ui.root.textContent).toContain("123.5 g"));
+  await ui.click(/^Correct added mass$/);
+  expect(ui.field(/^Added$/).value).toBe("123.456789");
+  expect(ui.rows.get("A")![0]?.priming?.actual_mass_g).toBe(123.456789);
   expect(ui.writes()).toHaveLength(4);
   expect(ui.rows.get("A")![0]?.final_measurements?.note).toBe(note.value);
   expect(ui.rows.get("A")![0]?.facts).toBeUndefined();
@@ -698,7 +838,7 @@ it("clears incompatible evidence and discards the previous source response", asy
       return { residual_vols: 2.1497298166, mass_g: 23.5 };
     }
     if (priming?.source === "manual_estimate" && priming.residual_vols === 0 && priming.source_at) {
-      return { residual_vols: 0, mass_g: 0.75 };
+      return { residual_vols: 0, mass_g: 0.6 };
     }
     return {};
   });
@@ -709,7 +849,7 @@ it("clears incompatible evidence and discards the previous source response", asy
   await selectPriming(ui, "source", "atmospheric");
   ui.input(/^Evidence time$/, "2026-01-01T12:00");
   ui.input(/^Effective fermentation temperature$/, "20");
-  await vi.waitFor(() => expect(ui.root.textContent).toContain("0.842211 vols"));
+  await vi.waitFor(() => expect(ui.root.textContent).toContain("0.8 vols"));
   expect(ui.root.textContent).toContain("104 g");
   ui.input(/^Started/, "");
   await vi.waitFor(() => expect(ui.root.textContent).toContain("Calculated dose · Unknown"));
@@ -733,14 +873,14 @@ it("clears incompatible evidence and discards the previous source response", asy
   late.resolve({ residual_vols: 0.8422111503, mass_g: 186.4584786 });
   await new Promise<void>((resolve) => setTimeout(resolve, 0));
   await nextTick();
-  expect(ui.root.textContent).not.toContain("0.842211 vols");
+  expect(ui.root.textContent).not.toContain("0.8 vols");
   expect(ui.root.textContent).not.toContain("186 g");
   expect(ui.root.textContent).toContain("Closed fermentation estimate · Unknown");
   expect(ui.root.textContent).toContain("Calculated dose · Unknown");
   ui.input(/^Evidence time$/, "2026-01-01T12:00");
   ui.input(/^Measured beer temperature$/, "12");
   ui.input(/^Measured gauge pressure$/, "1");
-  await vi.waitFor(() => expect(ui.root.textContent).toContain("2.149730 vols"));
+  await vi.waitFor(() => expect(ui.root.textContent).toContain("2.1 vols"));
   expect(ui.root.textContent).toContain("24 g");
   expect(ui.root.textContent).not.toContain("186 g");
   await selectPriming(ui, "source", "manual_estimate");

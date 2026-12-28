@@ -82,6 +82,8 @@ When starting a new session, select the active fermentation for that portion to 
 
 Open a current or closed spunding session to see SG points within the matching fermentation interval. The chart shows available Home Assistant history, complete hourly averages from before the detailed history, and separate manual SG 20/20 readings from the session. If the link, read permission, or Recorder history is unavailable, manual readings are still visible. Recorder retention limits the available history.
 
+Summaries and charts follow the Home Assistant number format. Dissolved CO₂ uses 0.1 vols, pressure 0.01 bar, temperature 0.1 °C, and SG four decimal places. The added primer mass displays in 0.1 g steps, with the original precision available for editing. Small nonzero CO₂ mass changes keep their sign. The gas shortage warning compares full values and can appear when the displayed gram amounts match.
+
 <a name="priming"></a>
 
 ## Record carbonation with priming sugar

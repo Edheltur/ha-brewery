@@ -1,8 +1,9 @@
 const assert = require("node:assert/strict");
 
 module.exports = {
-  async open(page, url, language, dark) {
+  async open(page, url, language, dark, enlarged = false) {
     const params = new URLSearchParams({ batch: "completed", lang: language, primingVisual: "" });
+    if (enlarged) params.set("precisionSummary", "");
     if (dark) params.set("dark", "");
     await page.addInitScript(() => {
       const define = customElements.define.bind(customElements);
@@ -103,6 +104,11 @@ module.exports = {
         },
       };
     });
+    if (enlarged)
+      await card.evaluate((node) => {
+        document.documentElement.style.fontSize = node.style.fontSize = "20px";
+        node.style.setProperty("--ha-font-size-m", "20px");
+      });
     await card.locator(".batches ha-list-item-button").first().click();
     const editor = card.locator("fieldset.carbonation");
     const label = (name) => page.evaluate((name) => fixture.message("carbonation." + name), name);
@@ -158,8 +164,33 @@ module.exports = {
     await click("forced_preview");
     const gasNeeded = language === "ru" ? /11 г/ : /11 g/;
     const actualMass = language === "ru" ? /Фактическая.*0 г/ : /Actual total.*0 g/;
+    const exact = async (key, value) =>
+      editor.locator("p").getByText((await label(key)) + " · " + value, { exact: true });
+    const checkBalance = async () => {
+      const row = await exact("forced_required", language === "ru" ? "11 г" : "11 g");
+      await row.waitFor();
+      let residual = await exact("forced_residual_vols", language === "ru" ? "2,1" : "2.1");
+      await residual.waitFor();
+      assert.ok(
+        await residual.evaluate(
+          (node) =>
+            parseFloat(getComputedStyle(node).fontSize) >= 20 &&
+            node.scrollWidth <= node.clientWidth + 1,
+        ),
+      );
+    };
+    if (enlarged) {
+      await checkBalance();
+      const accept = editor.getByRole("button", {
+        name: await label("forced_accept"),
+        exact: true,
+      });
+      const { width, height } = await accept.boundingBox();
+      assert.ok(width >= 24 && height >= 24);
+    }
     await editor.getByText(gasNeeded).waitFor();
     await click("forced_accept");
+    if (enlarged) await checkBalance();
     await click("forced_balance");
     await (await field("forced_actual")).fill("0");
     await click("forced_save_actual");
@@ -244,6 +275,7 @@ module.exports = {
     for (const write of writes) {
       assert.doesNotMatch(JSON.stringify(write), /cylinder_|debit|gas_inventory/);
       assert.equal(write.session.id, "forced-a");
+      if (write.forced_co2_inputs) assert.equal(write.forced_co2_inputs.initial_temperature_c, 12);
     }
 
     async function check() {
@@ -256,7 +288,7 @@ module.exports = {
         font: parseFloat(getComputedStyle(node.querySelector("ha-checkbox")).fontSize),
       }));
       assert.ok(bounds.width > 0 && bounds.scroll <= bounds.width + 1, JSON.stringify(bounds));
-      assert.ok(bounds.font >= 14);
+      assert.ok(bounds.font >= (enlarged ? 20 : 14));
     }
 
     await check();

@@ -24,6 +24,8 @@ If a completed brew has enough saved inputs but no estimate yet, select **Calcul
 
 <a name="export"></a>
 
+The report compares recipe, planned, and actual hop doses in steps of 0.1 g. Small nonzero doses, zero, and missing values stay distinct. The log, fact editor, and export retain the original precision.
+
 ## History and export
 
 - In a recipe, select **Export BeerJSON**.

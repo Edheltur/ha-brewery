@@ -1462,7 +1462,7 @@ it("reports pinned label AA and the original target independently of hop contrib
     occurred_at: brewObserved,
     ingredient_kind: "hop",
     recipe_addition_index: 0,
-    amount: { value: 31.5, unit: "g" },
+    amount: { value: 0.032849, unit: "kg" },
   } as const;
   const projection = {
     accepted: { baseline_ibu: 25.3, model_version: "smph-1", input_basis: "a".repeat(64) },
@@ -1481,15 +1481,28 @@ it("reports pinned label AA and the original target independently of hop contrib
     passport: { facts: { declared_aa_pct: 9.1 } },
     evaluated_on: "2026-10-25",
     aging_version: "test",
-    unavailable_reason: "missing_start",
+    aging: { factor: 0.9773345336599928 },
   };
   const planned = (grams: number) => [
-    { index: 0, name: "Northern Brewer", amount: { value: grams, unit: "g" as const } },
-    { index: 1, name: "Saaz", amount: { value: 2, unit: "g" as const } },
+    { index: 0, name: "Northern Brewer", amount: { value: grams / 1000, unit: "kg" as const } },
+    { index: 1, name: "Saaz", amount: { value: 0.000003, unit: "kg" as const } },
+    { index: 2, name: "Zero", amount: { value: 0, unit: "g" as const } },
   ];
+  const tiny = {
+    ...addition,
+    id: "tiny-hop",
+    recipe_addition_index: 1,
+    amount: { value: 0.000003, unit: "kg" as const },
+  };
+  const zero = {
+    ...addition,
+    id: "zero-hop",
+    recipe_addition_index: 2,
+    amount: { value: 0, unit: "g" as const },
+  };
   let report = brewReport(state.revision, {
-    planned_hops: planned(31.5),
-    additions: [addition],
+    planned_hops: planned(31.549),
+    additions: [addition, tiny, zero],
     conclusion_issues: [],
     factual_ibu: projection,
   });
@@ -1497,7 +1510,7 @@ it("reports pinned label AA and the original target independently of hop contrib
     if (type === "brewery/brews/report") return report;
     throw new Error(String(type));
   });
-  fixture.card.hass = {
+  const client: HomeAssistant = {
     ...fixture.client,
     callWS: async <T>(request: { type: string }) => {
       if (request.type !== "brewery/batches/get") return fixture.client.callWS<T>(request);
@@ -1514,7 +1527,12 @@ it("reports pinned label AA and the original target independently of hop contrib
                 ...stout.recipe.beerjson,
                 ingredients: {
                   ...stout.recipe.beerjson.ingredients,
-                  hop_additions: [{ name: "Northern Brewer", amount: { value: 20, unit: "g" } }],
+                  hop_additions: [
+                    { name: "Northern Brewer", amount: { value: 0.02004321, unit: "kg" } },
+                    { name: "Saaz", amount: { value: 0.000003, unit: "kg" } },
+                    { name: "Zero", amount: { value: 0, unit: "g" } },
+                    { name: "Unknown", amount: { value: 0.001, unit: "kg" } },
+                  ],
                 },
               },
             },
@@ -1528,8 +1546,14 @@ it("reports pinned label AA and the original target independently of hop contrib
                 package_id: "p",
                 grams: 31.5,
               },
+              { recipe_addition_index: 1, variety: "Saaz", package_id: "q" },
+              { recipe_addition_index: 2, variety: "Zero", package_id: "r" },
             ],
-            packages: { p: pin },
+            packages: {
+              p: pin,
+              q: { ...pin, aging: { factor: 0.9803940892907503 } },
+              r: { ...pin, aging: undefined },
+            },
             author_ibu: { value: { value: 24, unit: "IBUs" } },
             target_ibu: 25.4,
           },
@@ -1537,17 +1561,33 @@ it("reports pinned label AA and the original target independently of hop contrib
       } as T;
     },
   };
+  fixture.card.hass = client;
   await fixture.openBatch();
   await fixture.click("Brew report");
   const section = fixture.root.querySelector(".report-hops")!;
   const fact = () => section.querySelector("tbody tr td:last-child")!;
   await vi.waitFor(() => expect(fact().textContent).toContain("9.1"));
-  expect(fact().textContent).toContain("31.5");
+  expect(fact().textContent).toContain("32.8");
   const values = () =>
     [...section.querySelectorAll("ha-expansion-panel dt")].map((element) => [
       element.textContent?.trim(),
       element.nextElementSibling?.textContent?.trim(),
     ]);
+  const factors = () =>
+    values()
+      .filter(([key]) => key === "F")
+      .map(([, value]) => value);
+  expect(factors()).toEqual(["0.9773", "0.9804", "—"]);
+  const actuals = () =>
+    [...section.querySelectorAll("tbody td:last-child")].map((cell) =>
+      cell.firstChild?.textContent?.trim(),
+    );
+  expect(actuals()).toEqual(["32.8 g", "0.003 g", "0 g", "—"]);
+  fixture.card.hass = { ...client, locale: { number_format: "decimal_comma" } };
+  await vi.waitFor(() => expect(factors()).toEqual(["0,9773", "0,9804", "—"]));
+  expect(actuals()).toEqual(["32,8 g", "0,003 g", "0 g", "—"]);
+  fixture.card.hass = client;
+  await vi.waitFor(() => expect(factors()).toEqual(["0.9773", "0.9804", "—"]));
   expect(values()).toContainEqual(["Original SMPH target", expect.stringContaining("25.4")]);
   expect(values()).toContainEqual(["Start plan · day 42", expect.stringMatching(/26\.1.*smph-1/)]);
   expect(values().some(([, value]) => value?.startsWith("24 "))).toBe(true);
@@ -1561,10 +1601,15 @@ it("reports pinned label AA and the original target independently of hop contrib
     [...section.querySelectorAll("tbody tr td:first-of-type")].map((cell) =>
       cell.textContent?.trim(),
     );
-  expect(planCells()).toEqual([expect.stringMatching(/^31.5 g/), "2 g"]);
+  expect(planCells()).toEqual([
+    expect.stringMatching(/^31.5 g/),
+    expect.stringMatching(/^0.003 g/),
+    expect.stringMatching(/^0 g/),
+    "—",
+  ]);
   report = brewReport(state.revision + 1, {
     planned_hops: planned(35),
-    additions: [{ ...addition, actual_hop: { variety: "Saaz" } }],
+    additions: [{ ...addition, actual_hop: { variety: "Saaz" } }, tiny, zero],
     conclusion_issues: [],
     factual_ibu: {
       ...projection,
@@ -1576,22 +1621,34 @@ it("reports pinned label AA and the original target independently of hop contrib
   await vi.waitFor(() =>
     expect(section.querySelector("tbody tr:first-child th")?.textContent).toContain("Saaz"),
   );
-  expect(fact().textContent).toContain("31.5");
+  expect(fact().textContent).toContain("32.8");
   expect(fact().querySelector("small")).toBeNull();
   expect(fixture.root.querySelector(".report-limitations")).toBe(limitations);
   expect(limitations.textContent).toContain("Factual IBU estimate is partial");
-  expect(planCells()).toEqual([expect.stringMatching(/^35 g/), "2 g"]);
+  expect(planCells()).toEqual([
+    expect.stringMatching(/^35 g/),
+    expect.stringMatching(/^0.003 g/),
+    expect.stringMatching(/^0 g/),
+    "—",
+  ]);
   expect(values()).toContainEqual(["Recipe dose", "20 g"]);
   expect(values()).toContainEqual(["Start plan · day 42", expect.stringMatching(/26.1.*smph-1/)]);
   expect(section.querySelector("dd")?.textContent).toContain("26.2");
 
   report = brewReport(state.revision + 2, {
     planned_hops: planned(31.5),
-    additions: [addition],
+    additions: [addition, tiny, zero],
     factual_ibu: { ...projection, accepted: projection.at_start, at_start: undefined },
   });
   fixture.push({ ...state, revision: report.revision });
-  await vi.waitFor(() => expect(planCells()).toEqual([expect.stringMatching(/^31.5 g/), "2 g"]));
+  await vi.waitFor(() =>
+    expect(planCells()).toEqual([
+      expect.stringMatching(/^31.5 g/),
+      expect.stringMatching(/^0.003 g/),
+      expect.stringMatching(/^0 g/),
+      "—",
+    ]),
+  );
   expect(section.querySelector("dd")?.textContent).toContain("26.1");
   expect(values()).toContainEqual(["Recipe dose", "20 g"]);
   expect(section.textContent).not.toContain("Start plan · day 42");

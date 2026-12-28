@@ -9,8 +9,7 @@ import {
 } from "../../../hops/hop-passport";
 import { useRecipeScreenUi } from "../../../../shared/components/recipe-screen-ui";
 import {
-  createRegionalNumberFormatter,
-  formatCompactNumber,
+  createQuantityFormatter,
   quantityUnitLabel,
 } from "../../../../shared/formatting/quantity-format";
 import { restoreDeletionFocus } from "../../../../shared/ha/ha-confirm-deletion";
@@ -42,19 +41,16 @@ const props = defineProps<{
   editable: boolean;
   pending: boolean;
 }>();
-const { hass, i18n, onlineContext } = useRecipeScreenUi();
+const { hass, i18n, language, numberFormat, onlineContext } = useRecipeScreenUi();
 const t: typeof i18n.value.t = (key, values) => i18n.value.t(key, values);
 const format = computed(() =>
   decimalFormatter(hass.value?.language ?? "en", hass.value?.locale?.number_format),
 );
-const agingFactorFormatter = computed(() =>
-  createRegionalNumberFormatter(hass.value?.language ?? "en", hass.value?.locale?.number_format, {
-    maximumFractionDigits: 4,
-  }),
+const quantities = computed(() =>
+  createQuantityFormatter(i18n.value, language.value, numberFormat.value),
 );
-
 function agingFactor(value: number) {
-  return formatCompactNumber(value, agingFactorFormatter.value, 0.0001);
+  return quantities.value.number(value, "1", "hopAgingFactor");
 }
 
 function civilDate(value?: string, precision: "month" | "day" = "day") {
@@ -1000,7 +996,11 @@ function unavailableAging(row: Row) {
                   <ul class="summary">
                     <li v-for="(grams, index) in calculation[kind].grams" :key="index">
                       {{ rows[index]?.dose.variety }} ·
-                      {{ grams == null ? "—" : quantity({ unit: "g", value: grams }) }}
+                      {{
+                        grams == null
+                          ? "—"
+                          : quantities.quantity({ unit: "g", value: grams }, "ingredientDose")
+                      }}
                     </li>
                   </ul>
                   <p>
@@ -1050,7 +1050,12 @@ function unavailableAging(row: Row) {
               </ul>
               <p v-if="calculation.post_boil_l !== undefined">
                 {{ t("hop_plan.kettle_volume") }} ·
-                {{ quantity({ unit: "l", value: calculation.post_boil_l }) }}
+                {{
+                  quantities.quantity(
+                    { unit: "l", value: calculation.post_boil_l },
+                    "hopCalculation",
+                  )
+                }}
               </p>
               <p v-if="calculation.post_boil_l !== undefined && conditions">
                 <template v-if="conditions.expected_kettle_residual_volume === undefined">
@@ -1058,12 +1063,22 @@ function unavailableAging(row: Row) {
                 </template>
                 <template v-else>
                   {{ t("hop_plan.residual_included") }} ·
-                  {{ quantity({ unit: "l", value: conditions.expected_kettle_residual_volume }) }}
+                  {{
+                    quantities.quantity(
+                      { unit: "l", value: conditions.expected_kettle_residual_volume },
+                      "hopCalculation",
+                    )
+                  }}
                 </template>
               </p>
               <p v-if="calculation.evaporation_l !== undefined">
                 {{ t("hop_plan.evaporation") }} ·
-                {{ quantity({ unit: "l", value: calculation.evaporation_l }) }}
+                {{
+                  quantities.quantity(
+                    { unit: "l", value: calculation.evaporation_l },
+                    "hopCalculation",
+                  )
+                }}
               </p>
               <p
                 v-if="
@@ -1075,7 +1090,12 @@ function unavailableAging(row: Row) {
               <p v-if="usesPelletAssumption">{{ t("hop_plan.pellet_assumption") }}</p>
               <p v-if="calculation.limit_grams != null">
                 {{ t("hop_plan.dose_limit") }} ·
-                {{ quantity({ unit: "g", value: calculation.limit_grams }) }}
+                {{
+                  quantities.quantity(
+                    { unit: "g", value: calculation.limit_grams },
+                    "hopCalculation",
+                  )
+                }}
               </p>
               <p v-if="rows.some((row) => !estimate(row)?.aging)">
                 {{ t("hop_plan.unknown_factor") }}

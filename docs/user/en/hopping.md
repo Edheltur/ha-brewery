@@ -15,6 +15,8 @@ Enter the month and year for purchase, industrial packaging and retail repacking
 
 The hop editor keeps the current forecast during unrelated Home Assistant updates. Aging factors (F) show up to four decimal places using the Home Assistant number format. Purchase and evaluation dates follow the display language and preserve the recorded month or day.
 
+The passport, plan, and report show the aging factor F with up to four decimal places. The passport shows remaining AA in 0.1 percentage-point steps. The comparison rounds doses to 0.1 g and calculated volumes to 0.01 L. Applying a suggestion or saving a manual dose uses the full numeric value.
+
 ## Interpret IBU estimates
 
 Brewery estimates whole-batch bitterness with the SMPH model. Distinguish the author's estimate from the target calculated from the original recipe. Results depend on hop properties, volume, gravity, boil and cooling. Without an aging estimate, a label-based forecast may be conditional. An unreachable target differs from an exhausted calculation budget. In the latter case the search was inconclusive.
