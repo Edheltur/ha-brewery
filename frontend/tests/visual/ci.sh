@@ -38,7 +38,7 @@ if ! $controls && (( ${#args[@]} + ${#checks[@]} == 0 )); then
   exit 0
 fi
 if [[ ${1:-} == --setup ]]; then
-  python -m pip install 'home-assistant-frontend==20261028.4' &
+  python -m pip install "$BREW_HA_PACKAGE" &
   ha_pid=$!
   npm ci --ignore-scripts &
   npm_pid=$!
