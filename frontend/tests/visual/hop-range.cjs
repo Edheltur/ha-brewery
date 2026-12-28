@@ -55,10 +55,11 @@ async function open(page, url, language, dark) {
   const heading = basis.locator("[part=summary]");
   const requests = () => page.evaluate(() => window.calls.length);
   const before = await requests();
+  await heading.and(card.locator('[aria-expanded="false"]')).waitFor();
   await heading.press("Enter");
-  assert.equal(await basis.evaluate((panel) => panel.expanded), true);
+  await heading.and(card.locator('[aria-expanded="true"]')).waitFor();
   await heading.press("Enter");
-  assert.equal(await basis.evaluate((panel) => panel.expanded), false);
+  await heading.and(card.locator('[aria-expanded="false"]')).waitFor();
   assert.equal(await heading.evaluate((node) => node.getRootNode().activeElement === node), true);
   assert.equal(await requests(), before);
 
