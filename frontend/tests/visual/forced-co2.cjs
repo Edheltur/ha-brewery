@@ -119,7 +119,9 @@ module.exports = {
         (node, value) => node.options.find((item) => item.value === value).label,
         value,
       );
-      await control.locator("ha-dropdown-item").filter({ hasText: option }).click();
+      const item = control.locator("ha-dropdown-item").filter({ hasText: option });
+      await item.click();
+      await item.waitFor({ state: "hidden" });
     }
 
     await page.evaluate(() => registerPrimingControls());

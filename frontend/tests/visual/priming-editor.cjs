@@ -30,7 +30,9 @@ module.exports = {
         (node, value) => node.options.find((item) => item.value === value).label,
         value,
       );
-      await control.getByText(label, { exact: true }).click();
+      const item = control.locator("ha-dropdown-item").getByText(label, { exact: true });
+      await item.click();
+      await item.waitFor({ state: "hidden" });
     }
     await choose("method", "priming");
     await choose("primer", "dextrose_monohydrate");
