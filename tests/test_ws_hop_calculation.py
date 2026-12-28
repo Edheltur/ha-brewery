@@ -33,6 +33,10 @@ from custom_components.brewery.domain.calculations.smph_forecast import (
 from custom_components.brewery.domain.calculations.smph_kinetics import (
     prepare_hot_kinetics,
 )
+from custom_components.brewery.domain.calculations.smph_range import (
+    IbuRange,
+    RangeIncomplete,
+)
 from custom_components.brewery.serialization.strict_json import loads
 
 
@@ -157,7 +161,7 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
             ],
         }, recipe_id
 
-    async def _started_refinement(self, *, hop_minutes=60):
+    async def _started_refinement(self, *, hop_minutes=60, saved_range=None):
         request, _ = await self._draft(pre_boil_l=31.5, hop_minutes=hop_minutes)
         batch_id = request["batch_id"]
         saved = await self._batch_command("save_hop_plan", **request)
@@ -181,6 +185,8 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
                 "model_version": "smph-1",
                 "input_basis": "0" * 64,
             }
+            if saved_range is not None:
+                plan["forecast"]["range"] = saved_range
             brew = batch["brew"]
             at = datetime.now(UTC).isoformat()
             plan["basis"]["conditions"]["expected_kettle_residual_volume"] = 3
@@ -251,7 +257,10 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
         )
 
     async def test_poststart_proposal_uses_one_revision_and_reset_preserves_start(self):
-        storage, batch_id, revision = await self._started_refinement()
+        start_range = {"coverage": "0/9", "reason": "budget"}
+        storage, batch_id, revision = await self._started_refinement(
+            saved_range=start_range
+        )
 
         async def read():
             return await storage.async_run(lambda store: store.read("batch", batch_id))
@@ -270,6 +279,7 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
             self.assertTrue(response["success"], response)
             return response["result"]
 
+        self.assertEqual((await overview())["effective_hop_range"], start_range)
         self.assertEqual((await overview())["effective_hop_ibu"], 12)
         before = await read()
         with patch.object(
@@ -304,6 +314,7 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
             self.assertEqual(forecast["at_start"]["baseline_ibu"], 12)
             refreshed = await overview()
             self.assertEqual(refreshed["revision"], corrected.revision)
+            self.assertNotIn("effective_hop_range", refreshed)
             self.assertEqual(
                 refreshed["effective_hop_ibu"], forecast["accepted"]["baseline_ibu"]
             )
@@ -327,6 +338,7 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
             self.assertEqual(reset["result"]["outcome"], "applied")
             self.assertNotIn("hop_correction", reset["result"]["state"])
             self.assertEqual((await read()).payload, before.payload)
+            self.assertEqual((await overview())["effective_hop_range"], start_range)
             stale = await command(
                 "apply_hop_refinement",
                 corrected.revision,
@@ -1058,11 +1070,74 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
                 "save_hop_plan", **request, **confirmation
             )
         self.assertTrue(saved["success"], saved)
+        accepted = {**bounds, "reason": current["reason"]}
         self.assertEqual(
-            saved["result"]["batch"]["hop_plan"]["forecast"]["range"], bounds
+            saved["result"]["batch"]["hop_plan"]["forecast"]["range"], accepted
         )
-        overview = await self._batch_command("get", batch_id=request["batch_id"])
-        self.assertEqual(overview["result"]["effective_hop_range"], bounds)
+        with patch.object(websocket, "calculate_hop_draft", side_effect=AssertionError):
+            overview = await self._batch_command("get", batch_id=request["batch_id"])
+        self.assertEqual(overview["result"]["effective_hop_range"], accepted)
+        self.assertEqual(overview["result"]["batch"], saved["result"]["batch"])
+
+    async def test_confirmed_range_readback_distinguishes_unavailable_and_absent(self):
+        for command, covered, total, expected in (
+            (
+                "range_hop_calculation",
+                9,
+                9,
+                {"lower_ibu": 0.0, "upper_ibu": 23.123456, "coverage": "9/9"},
+            ),
+            ("range_hop_calculation", 0, 9, {"coverage": "0/9", "reason": "budget"}),
+            ("range_hop_calculation", 2, None, {"coverage": "2/?", "reason": "budget"}),
+            ("preview_hop_calculation", 0, None, None),
+        ):
+            with self.subTest(command=command, covered=covered, total=total):
+                request, _ = await self._draft(pre_boil_l=31.5)
+                # Isolate the scenario result while keeping the real base, ticket and WS path.
+                lower = expected.get("lower_ibu") if expected else None
+                upper = expected.get("upper_ibu") if expected else None
+                incomplete = RangeIncomplete.BUDGET if lower is None else None
+                with patch(
+                    "custom_components.brewery.adapters.hop_calculation.forecast_ibu_range",
+                    return_value=IbuRange(
+                        RangeIncomplete.BUDGET,
+                        lower,
+                        upper,
+                        covered,
+                        total,
+                        incomplete,
+                    ),
+                ):
+                    preview = await self._batch_command(command, **request)
+                self.assertTrue(preview["success"], preview)
+                result = preview["result"]
+                scenario = (
+                    {"bounds": expected, "coverage": expected["coverage"]}
+                    if expected is not None and lower is not None
+                    else expected
+                )
+                self.assertEqual(
+                    result.get("scenario_ranges", {}).get("current"), scenario
+                )
+                with patch.object(
+                    websocket, "calculate_hop_draft", side_effect=AssertionError
+                ):
+                    saved = await self._batch_command(
+                        "save_hop_plan",
+                        **request,
+                        confirmation_id=result["confirmation_id"],
+                    )
+                    readback = await self._batch_command(
+                        "get", batch_id=request["batch_id"]
+                    )
+                self.assertTrue(saved["success"], saved)
+                self.assertTrue(readback["success"], readback)
+                projection = readback["result"]
+                self.assertEqual(projection["batch"], saved["result"]["batch"])
+                forecast = projection["batch"]["hop_plan"]["forecast"]
+                self.assertEqual(forecast["baseline_ibu"], result["current"]["ibu_42"])
+                self.assertEqual(forecast.get("range"), expected)
+                self.assertEqual(projection.get("effective_hop_range"), expected)
 
     async def test_kinetic_refusal_keeps_unknown_aging_coverage_unknown(self):
         request, _ = await self._draft(known_aging=False)
@@ -1387,6 +1462,7 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
         overview = await self._batch_command("get", batch_id=batch_id)
         self.assertTrue(overview["success"], overview)
         self.assertNotIn("effective_hop_ibu", overview["result"])
+        self.assertNotIn("effective_hop_range", overview["result"])
 
     async def test_kettle_residual_converges_on_the_preview_and_invalidates_the_plan(
         self,

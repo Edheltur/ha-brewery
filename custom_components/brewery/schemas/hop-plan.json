@@ -375,8 +375,8 @@
         }
       ]
     },
-    "HopPlanRange": {
-      "title": "HopPlanRange",
+    "HopRangeBounds": {
+      "title": "HopRangeBounds",
       "type": "object",
       "properties": {
         "lower_ibu": {
@@ -397,6 +397,25 @@
         "upper_ibu",
         "coverage"
       ],
+      "additionalProperties": false
+    },
+    "HopRangeReason": {
+      "enum": ["budget", "missing_input", "unsupported_addition", "outside_model", "ambiguous_gravity"]
+    },
+    "HopPlanRange": {
+      "title": "HopPlanRange",
+      "type": "object",
+      "properties": {
+        "lower_ibu": {"$ref": "#/$defs/HopRangeBounds/properties/lower_ibu"},
+        "upper_ibu": {"$ref": "#/$defs/HopRangeBounds/properties/upper_ibu"},
+        "coverage": {"$ref": "#/$defs/HopRangeBounds/properties/coverage"},
+        "reason": {"$ref": "#/$defs/HopRangeReason"}
+      },
+      "required": ["coverage"],
+      "dependentRequired": {
+        "lower_ibu": ["upper_ibu"],
+        "upper_ibu": ["lower_ibu"]
+      },
       "additionalProperties": false
     },
     "HopPlanForecast": {

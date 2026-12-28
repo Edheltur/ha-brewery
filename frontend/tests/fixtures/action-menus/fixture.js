@@ -1389,6 +1389,10 @@ const callWS = async (msg) => {
           }),
         };
       }
+      if (rangeConfirmation && result.scenario_ranges) {
+        const { bounds, coverage, reason } = result.scenario_ranges.current;
+        rangeConfirmation.range = { ...bounds, coverage, ...(reason && { reason }) };
+      }
       window.fixture.hopCalculation = structuredClone(result);
       return result;
     }
@@ -1407,7 +1411,11 @@ const callWS = async (msg) => {
         basis: rangeBasis,
         ...(!unknownRangeF && {
           target_ibu: 36.1,
-          forecast: { baseline_ibu: 22.8, range: rangeBounds, model_version: "smph-1" },
+          forecast: {
+            baseline_ibu: 22.8,
+            ...(rangeConfirmation.range && { range: rangeConfirmation.range }),
+            model_version: "smph-1",
+          },
         }),
       };
       return { batch: { id: "batch-1", hop_plan: structuredClone(savedRangePlan) }, revision: 6 };
@@ -1631,7 +1639,26 @@ const callWS = async (msg) => {
                 },
         }),
         ...(hopRange && {
-          effective_recipe: recipe,
+          effective_recipe:
+            assignedRange && rangeReadback
+              ? {
+                  ...recipe,
+                  beerjson: {
+                    ...recipe.beerjson,
+                    ingredients: {
+                      ...recipe.beerjson.ingredients,
+                      hop_additions: rangeRows.map(({ original }, index) => {
+                        const dose = rangeReadback.additions[index];
+                        return {
+                          ...original,
+                          name: dose.variety,
+                          amount: { unit: "g", value: dose.grams },
+                        };
+                      }),
+                    },
+                  },
+                }
+              : recipe,
           recipe_revision: 1,
           hop_editor_rows: assignedRange
             ? rangeRows.map(({ original, correctable }, index) => ({
@@ -1643,7 +1670,9 @@ const callWS = async (msg) => {
           hop_plan_status: savedRangePlan ? "current" : "recipe",
           ...(savedRangePlan?.forecast && {
             effective_hop_ibu: 22.8,
-            effective_hop_range: rangeBounds,
+            ...(savedRangePlan.forecast.range && {
+              effective_hop_range: savedRangePlan.forecast.range,
+            }),
           }),
         }),
         recipe_name: recipe.beerjson.name,

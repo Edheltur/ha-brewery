@@ -126,11 +126,9 @@
       "title": "HopScenarioRange",
       "type": "object",
       "properties": {
-        "bounds": {"$ref": "hop-plan.json#/$defs/HopPlanRange"},
+        "bounds": {"$ref": "hop-plan.json#/$defs/HopRangeBounds"},
         "coverage": {"type": "string"},
-        "reason": {
-          "enum": ["budget", "missing_input", "unsupported_addition", "outside_model", "ambiguous_gravity"]
-        }
+        "reason": {"$ref": "hop-plan.json#/$defs/HopRangeReason"}
       },
       "required": ["coverage"],
       "additionalProperties": false

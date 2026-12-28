@@ -4,6 +4,8 @@
 
 **After v1.2.0.** Use **Technology** in a saved batch to select hops and estimate bitterness. Calculations are optional. If inputs are missing, keep the recipe doses or save a manual plan without a forecast.
 
+The **Hopping** summary on **Technology** groups effective doses by stage and step and shows the recipe dose when the amount or variety changes. Open **Calculation basis** to see saved aging estimates and details of a previous plan. An accepted range keeps its coverage and reason even when bounds are unavailable. The summary omits the range when none was accepted. After refinement, the target is the forecast at brew start. Restoring the starting plan restores its range.
+
 ## From package to plan
 
 1. Open the **Edit hop plan** pencil next to the **Hopping** heading. For an addition, select **Choose package**. Pick a saved package, select **New passport** to record a new one or continue without a package. Select the row to assign the package, or use its pencil button to edit it. Administrators can delete the package from the editor.

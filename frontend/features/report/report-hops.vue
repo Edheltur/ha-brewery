@@ -253,8 +253,19 @@ function calculate() {
       <dl v-if="accepted?.range">
         <dt>{{ t("plan_range") }}</dt>
         <dd>
-          {{ ibu(accepted.range.lower_ibu) }} – {{ ibu(accepted.range.upper_ibu) }} ·
-          {{ accepted.range.coverage }}
+          <template
+            v-if="accepted.range.lower_ibu !== undefined && accepted.range.upper_ibu !== undefined"
+          >
+            {{ ibu(accepted.range.lower_ibu) }}
+            <template v-if="accepted.range.lower_ibu !== accepted.range.upper_ibu">
+              – {{ ibu(accepted.range.upper_ibu) }}
+            </template>
+          </template>
+          <template v-else>{{ i18n.t("hop_plan.range_unavailable") }}</template>
+          · {{ accepted.range.coverage }}
+          <template v-if="accepted.range.reason">
+            · {{ i18n.t(`hop_plan.${accepted.range.reason}`) }}</template
+          >
         </dd>
       </dl>
       <dl v-if="actual?.inputs">

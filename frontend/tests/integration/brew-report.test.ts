@@ -1467,7 +1467,12 @@ it("reports pinned label AA and the original target independently of hop contrib
   } as const;
   const projection = {
     accepted: { baseline_ibu: 25.3, model_version: "smph-1", input_basis: "a".repeat(64) },
-    at_start: { baseline_ibu: 26.1, model_version: "smph-1", input_basis: "c".repeat(64) },
+    at_start: {
+      baseline_ibu: 26.1,
+      model_version: "smph-1",
+      input_basis: "c".repeat(64),
+      range: { coverage: "0/9", reason: "budget" },
+    },
     actual: {
       basis_version: 1,
       input_basis: "b".repeat(64),
@@ -1652,6 +1657,10 @@ it("reports pinned label AA and the original target independently of hop contrib
   );
   expect(section.querySelector("dd")?.textContent).toContain("26.1");
   expect(values()).toContainEqual(["Recipe dose", "20 g"]);
+  expect(values()).toContainEqual([
+    "Plan range",
+    expect.stringMatching(/Unavailable.*0\/9.*budget/is),
+  ]);
   expect(section.textContent).not.toContain("Start plan · day 42");
 });
 

@@ -71,6 +71,8 @@ const hopPlanScenarios = [
   "independent label and limited aged columns",
   "zero and unsupported measures",
   "exact forecast after lost ACK",
+  "same unavailable range after lost ACK",
+  "different unavailable range after lost ACK",
   "neutral lower edge after lost ACK",
   "neutral upper edge after lost ACK",
   "improving cap after lost ACK",
@@ -105,6 +107,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
   const stateChurn = scenario === "HA state churn";
   const exact =
     scenario === "exact forecast after lost ACK" ||
+    scenario.includes("unavailable range") ||
     neutral ||
     cap ||
     stateChurn ||
@@ -119,7 +122,12 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
     },
   });
   const delayedRead = scenario === "exact forecast after lost ACK";
+  const unavailableRange = scenario.includes("unavailable range");
   const bounds = { lower_ibu: 22.8, upper_ibu: 22.8, coverage: "1/27" };
+  const expectedRange = unavailableRange
+    ? { coverage: "0/27", reason: "budget" }
+    : { ...bounds, reason: "budget" };
+  const hasRange = delayedRead || unavailableRange;
   let releaseRead: (() => void) | undefined;
   let releaseSearch: (() => void) | undefined;
   let releaseRange: (() => void) | undefined;
@@ -201,7 +209,13 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
     },
   };
   const forecast = { baseline_ibu: 22.8, model_version: "smph-1", input_basis: "a".repeat(64) };
-  let saved: { additions: (typeof dose | typeof ekgDose)[]; packages: object } | undefined =
+  let saved:
+    | {
+        additions: (typeof dose | typeof ekgDose)[];
+        packages: object;
+        forecast?: typeof forecast & { range?: typeof expectedRange };
+      }
+    | undefined =
     lostAck || stateChurn || changedPin
       ? { additions: stateChurn ? [dose, ekgDose] : [dose], packages: initialPins }
       : undefined;
@@ -372,7 +386,9 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
                     reason: "budget",
                   },
                 }),
-                current: { bounds, coverage: bounds.coverage, reason: "budget" },
+                current: unavailableRange
+                  ? expectedRange
+                  : { bounds, coverage: bounds.coverage, reason: "budget" },
                 original: { coverage: "0/27", reason: "budget" },
               },
             };
@@ -488,13 +504,13 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
             packages: saved?.packages ?? {},
             ...(exact && {
               basis,
-              forecast: delayedRead ? { ...forecast, range: bounds } : forecast,
+              forecast: hasRange ? { ...forecast, range: expectedRange } : forecast,
               target_ibu: 26.4,
             }),
           };
           if (exact)
             expect(request.confirmation_id).toBe(
-              delayedRead ? "range:31.5" : neutral ? String(appliedGrams) : "31.5",
+              hasRange ? "range:31.5" : neutral ? String(appliedGrams) : "31.5",
             );
           if (delayedRead) {
             expect(request).toMatchObject({
@@ -515,7 +531,12 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
                       [id]: { ...pinned, evaluated_on: "2026-12-10", aging: { factor: 0.8 } },
                     },
                   }
-                : confirmed;
+                : scenario === "different unavailable range after lost ACK"
+                  ? {
+                      ...confirmed,
+                      forecast: { ...forecast, range: { ...expectedRange, coverage: "0/9" } },
+                    }
+                  : confirmed;
             revision = 2;
             throw { code: "disconnected" };
           }
@@ -543,6 +564,11 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
                   : brew,
               hop_plan: saved,
             },
+            ...(unavailableRange &&
+              saved?.forecast && {
+                effective_hop_ibu: saved.forecast.baseline_ibu,
+                effective_hop_range: saved.forecast.range,
+              }),
             revision,
             recipe_revision: recipeRevision,
             edit_form: {
@@ -1213,6 +1239,13 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
     releaseRange!();
     await waitForUi(() => expect(hops()?.textContent).toContain("22.8 IBU · 1/27"));
   }
+  if (unavailableRange) {
+    await waitForUi(() => expect(button("Calculate IBU range")).toHaveProperty("disabled", false));
+    button("Calculate IBU range")!.click();
+    await waitForUi(() => expect(releaseRange).toBeDefined());
+    releaseRange!();
+    await waitForUi(() => expect(hops()?.textContent).toContain("Unavailable · 0/27"));
+  }
   button("Save")!.click();
   if (liveSelection || lostAck || firstPin) {
     await waitForUi(() => expect(button("Check the plan")).toBeTruthy());
@@ -1277,6 +1310,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
   } else if (
     scenario === "other plan" ||
     scenario === "different pinned aging after lost ACK" ||
+    scenario === "different unavailable range after lost ACK" ||
     (firstPin && !withPreview)
   ) {
     await waitForUi(() => expect(hops()?.textContent).toContain("Planning data changed"));
@@ -1287,6 +1321,16 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
       button("Check the plan")!.click();
     }
     await waitForUi(() => expect(grams()).toBeFalsy());
+  }
+  if (scenario === "same unavailable range after lost ACK" || manualFallback) {
+    const accepted = () => hops()?.querySelector(".hop-summary .range-result");
+    if (manualFallback) {
+      expect(accepted()).toBeFalsy();
+    } else {
+      expect(accepted()?.textContent).toContain("IBU range unavailable");
+      expect(accepted()?.textContent).toContain("Checked 0 of 27 scenarios");
+      expect(accepted()?.querySelector(".scale")).toBeNull();
+    }
   }
   const calls = callWS.mock.calls
     .map(([request]) => request.type)
