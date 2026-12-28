@@ -159,7 +159,11 @@ class MeasurementHandler:
                 ):
                     return False
             return isinstance(
-                reference_density(latest[2], density_profiles(brew["instruments"])),
+                reference_density(
+                    latest[2],
+                    density_profiles(brew["instruments"]),
+                    hydrometer_only=brew["recipe"]["beerjson"]["type"] == "mead",
+                ),
                 NormalizedDensity,
             )
         if parameters["metric"] == "volume" and parameters.get("checkpoint") == "end":

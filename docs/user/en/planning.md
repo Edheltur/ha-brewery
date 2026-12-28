@@ -12,6 +12,16 @@ Open the recipe, select **Plan a batch**, enter the planned start and supply any
 
 Plan main and dilution water separately. Every extract mode requires a positive main water volume at start. Dilution water and reserve can be zero. A saved zero main volume keeps the batch planned even when dilution or reserve is positive. A reserve is independent and only actual top-ups consume it. Water-based scaling requires a known positive original total of main and dilution water. A recipe with unknown original water can still be planned manually.
 
+<a name="mead"></a>
+
+## Plan a mead batch
+
+Choose mixing, heat treatment or boiling in **Technology → Wort preparation**, using the same mode controls as for extract. Softening honey for mixing is part of preparation. If the recipe has no boil duration, select the route explicitly.
+
+For a cyser or pyment using juice as the liquid base, the recipe needs a positive juice volume. Set main water to 0 L and select **Confirm juice as the liquid base**. Dilution and reserve are separate. A 0/0/0 plan needs no mineralization. With 0/0/2 and a water target, calculate mineralization for the 2 L reserve. Juice stays out of the water total. Water scaling requires a known positive original water volume.
+
+Use the functional mead water profiles when offered for the recipe’s BJCP Mead 2026 style. Choose a profile for the intended purpose or enter your own target. An omitted potassium target and an explicit 0 mg/L target have distinct meanings.
+
 <a name="water"></a>
 
 ## Prepare grain and water

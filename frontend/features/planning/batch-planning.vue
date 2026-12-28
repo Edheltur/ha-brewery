@@ -388,6 +388,7 @@ const canStart = computed(
     !batch.value?.scaling_outdated &&
     !startDiagnosticReasons.value.length &&
     !batch.value?.extract_main_water_required &&
+    !batch.value?.juice_base_status &&
     !technologyBlocked() &&
     !waterDirty.value &&
     !activeScale.value &&
@@ -396,9 +397,11 @@ const canStart = computed(
 );
 const startReasons = computed(() => {
   const block = waterBlock.value;
+  const juice = batch.value?.juice_base_status;
   return (
     [
       ...startDiagnosticReasons.value,
+      juice && (`ui.planning.juice_base_${juice}` as const),
       batch.value?.extract_main_water_required && "ui.planning.extract_main_water_required",
       batch.value?.scaling_outdated && "ui.planning.scaling_outdated",
       block === "required"
@@ -434,8 +437,11 @@ const savedRecipe = computed(() => {
   const brew = batch.value?.batch.brew;
   return batch.value?.effective_recipe ?? (brew && "recipe" in brew ? brew.recipe : undefined);
 });
-const extractPlanning = computed(
-  () => savedRecipe.value?.beerjson.type === "extract" && Boolean(batch.value?.edit_form),
+const nonGrainPlanning = computed(
+  () =>
+    (savedRecipe.value?.beerjson.type === "extract" ||
+      savedRecipe.value?.beerjson.type === "mead") &&
+    Boolean(batch.value?.edit_form),
 );
 const authorBoil = computed(() => (savedRecipe.value?.beerjson.boil?.boil_time.value ?? 0) > 0);
 const processMode = ref<"boil" | "heat" | "mix">("mix");
@@ -461,12 +467,12 @@ const hasProcessParameters = computed(
       processDuration.value > 0 &&
       (processMode.value !== "heat" || Number.isFinite(processTemperature.value))),
 );
-function saveProcess() {
+function saveProcess(liquidBaseConfirmed = false) {
   const current = batch.value;
   if (
     !current ||
     current.recipe_revision === undefined ||
-    !extractPlanning.value ||
+    !nonGrainPlanning.value ||
     (!authorBoil.value && !hasProcessParameters.value)
   )
     return;
@@ -474,6 +480,12 @@ function saveProcess() {
   const expected_recipe_revision = current.recipe_revision;
   const duration_seconds = mode === "mix" || authorBoil.value ? undefined : processDuration.value;
   const temperature_c = mode === "heat" ? processTemperature.value : undefined;
+  const saved = current.batch.clarifications?.process;
+  const confirmedJuice =
+    liquidBaseConfirmed ||
+    (saved?.recipe_revision === expected_recipe_revision &&
+      saved.recipe_id === savedRecipe.value?.id &&
+      saved.liquid_base_confirmed);
   void run(async (client) => {
     if (!client.user || reloadRequired.value) return;
     const epoch = session.connectionEpoch;
@@ -482,6 +494,7 @@ function saveProcess() {
       ...revision(current),
       expected_recipe_revision,
       mode,
+      ...(confirmedJuice ? { liquid_base_confirmed: true } : {}),
       ...(duration_seconds === undefined ? {} : { duration_seconds }),
       ...(temperature_c === undefined ? {} : { temperature_c }),
     });
@@ -988,7 +1001,7 @@ watch(technologyEditable, (editable) => {
         @retry="retryTechnology"
         @reload="run(read)"
       >
-        <section v-if="extractPlanning" class="process-settings">
+        <section v-if="nonGrainPlanning" class="process-settings">
           <h3>{{ i18n.t("ui.planning.process_title") }}</h3>
           <template v-if="authorBoil">
             <p>{{ i18n.t("ui.planning.process_author_boil") }}</p>
@@ -996,7 +1009,7 @@ watch(technologyEditable, (editable) => {
               v-if="batch.process_selection?.status === 'confirmation_required'"
               type="button"
               :disabled="!technologyEditable || pending || reloadRequired"
-              @click="saveProcess"
+              @click="saveProcess()"
             >
               {{ i18n.t("ui.planning.process_confirm") }}
             </ha-button>
@@ -1032,7 +1045,7 @@ watch(technologyEditable, (editable) => {
             <ha-button
               type="button"
               :disabled="!technologyEditable || pending || reloadRequired || !hasProcessParameters"
-              @click="saveProcess"
+              @click="saveProcess()"
             >
               {{ i18n.t("ui.planning.process_confirm") }}
             </ha-button>
@@ -1040,6 +1053,19 @@ watch(technologyEditable, (editable) => {
               {{ i18n.t("ui.planning.process_confirmation_required") }}
             </p>
           </fieldset>
+          <ha-button
+            v-if="batch.juice_base_status === 'confirmation_required'"
+            type="button"
+            :disabled="
+              !technologyEditable ||
+              pending ||
+              reloadRequired ||
+              (!authorBoil && !hasProcessParameters)
+            "
+            @click="saveProcess(true)"
+          >
+            {{ i18n.t("ui.planning.juice_base_confirm") }}
+          </ha-button>
         </section>
         <BatchWaterPlan
           :batch="batch"

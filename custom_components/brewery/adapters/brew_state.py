@@ -312,15 +312,13 @@ def project(
             view["ingredient"] = recipe_ingredient(
                 brew, "malt", steeping["ingredient_index"]
             )
-        if (
-            entry["type"] == "measurement"
-            and entry["metric"] == "density"
-            and (
-                not is_mead
-                or profiles[entry["instrument"]]["principle"] == "hydrometer"
+        if entry["type"] == "measurement" and entry["metric"] == "density":
+            profile = profiles[entry["instrument"]]
+            view["density"] = (
+                {"reason_key": reason_key(DensityUnavailable.WCF)}
+                if is_mead and profile["principle"] == "refractometer"
+                else density_projection(entry, profile)
             )
-        ):
-            view["density"] = density_projection(entry, profiles[entry["instrument"]])
         elif entry["type"] == "sample":
             density = observed_density(entry, profiles, hydrometer_only=is_mead)
             projection: dict[str, object] = {}

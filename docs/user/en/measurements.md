@@ -28,6 +28,8 @@ For unfermented wort, Brewery converts usable gravity readings to SG 20/20. It a
 
 If the latest checkpoint reading is unusable, verify the value and time in the log. Brewery will not automatically substitute an earlier reading.
 
+For mead, the log keeps the original refractometer reading. When WCF applicability is unknown, take a suitable hydrometer reading to use SG for gravity correction, reporting or initial gravity in Fermentation.
+
 <a name="gravity-correction"></a>
 
 ## Gravity correction

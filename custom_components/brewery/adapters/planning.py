@@ -33,6 +33,7 @@ from ..domain.calculations.recipe_style import resolve_bjcp_style
 from ..domain.calculations.water_volumes import (
     WaterVolumeDefaults,
     extract_main_water_required,
+    has_juice_base,
     liters,
     uses_total_water,
     water_volume_defaults,
@@ -288,6 +289,17 @@ def _project_process_and_diagnostics(
         )
         if extract_main_water_required(original, main_l):
             result["extract_main_water_required"] = True
+        if original["beerjson"]["type"] == "mead" and main_l == 0:
+            confirmation = result["batch"].get("clarifications", {}).get("process")
+            if not has_juice_base(original):
+                result["juice_base_status"] = "missing"
+            elif not (
+                confirmation
+                and confirmation.get("liquid_base_confirmed")
+                and confirmation["recipe_revision"] == recipe_revision
+                and confirmation["recipe_id"] == original["id"]
+            ):
+                result["juice_base_status"] = "confirmation_required"
     if selected.selection["status"] == "ready":
         result["start_form"] = {
             "schema": [

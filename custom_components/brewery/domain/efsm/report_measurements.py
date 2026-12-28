@@ -317,19 +317,12 @@ def observed_density(
 ) -> NormalizedDensity | DensityUnavailable | None:
     """Distinguish a density attempt with no usable result from an unrelated fact."""
     if entry["type"] == "sample":
-        if not hydrometer_only:
-            return reference_density(entry, profiles)
-        reading = entry.get("hydrometer")
-        if reading is not None:
-            return normalize_density(
-                reading["value"],
-                reading["temperature"],
-                profiles[reading["instrument"]],
-            )
+        return reference_density(entry, profiles, hydrometer_only=hydrometer_only)
     if entry["type"] == "measurement" and entry["metric"] == "density":
         profile = profiles[entry["instrument"]]
-        if not hydrometer_only or profile["principle"] == "hydrometer":
-            return normalize_density(entry["value"], entry["temperature"], profile)
+        if hydrometer_only and profile["principle"] == "refractometer":
+            return DensityUnavailable.WCF
+        return normalize_density(entry["value"], entry["temperature"], profile)
     return None
 
 

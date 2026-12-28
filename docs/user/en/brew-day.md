@@ -24,6 +24,8 @@ Start the brew from the [reviewed plan](planning.md). The card shows the current
 
 These instructions apply to extract brewing after v1.2.0. Record dry or liquid extract against its recipe position. With pre-hopped extract, follow the author’s conditions. An absent IBU estimate remains unknown.
 
+For mead, confirm honey and juice doses against their recipe positions. Check the author’s timing for fruit, juice, spices and nutrients. Additions scheduled after preparation appear for reference.
+
 - Record actual main-water portions during preparation and record planned dilution water as a separate operation. Manual top-up records the actual amount added, even when a calculation is unavailable. For a top-up from the prepared reserve, select **Water from reserve**.
 - Confirm whether each grain is suitable for steeping and enter the temperature and duration for this brew. Grain entries with the same name are distinguished by their recipe position. After heating the water, steeping, and removing the grain, mark the steep as complete.
 - In heat, check the elapsed time, planned duration, and target temperature. Record the initial cooling temperature manually when needed.

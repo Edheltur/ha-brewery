@@ -3,6 +3,7 @@
 from math import isfinite
 from typing import TYPE_CHECKING, Literal
 
+from custom_components.brewery.documents.process_registry import supports_start
 from custom_components.brewery.domain.calculations.brew_context import (
     grain_preparation_issues,
 )
@@ -431,7 +432,7 @@ def recipe_diagnostics(
             {"code": "grain_total", "severity": "info", "positions": positions}
         )
     recipe_type = beer.get("type")
-    if recipe_type is not None and recipe_type != "all grain":
+    if recipe_type is not None and not supports_start(recipe_type):
         result.append(
             {"code": "recipe_type", "severity": "warning", "recipe_type": recipe_type}
         )
