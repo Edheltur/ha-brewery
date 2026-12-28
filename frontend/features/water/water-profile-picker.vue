@@ -19,7 +19,7 @@ const props = defineProps<{
   visible?: boolean;
 }>();
 const emit = defineEmits<{ save: [targets?: Targets]; cancel: []; dirty: [changed: boolean] }>();
-const { hass, i18n } = useRecipeScreenUi();
+const { hass, i18n, onlineContext, canBrew, admin } = useRecipeScreenUi();
 const id = useId();
 type Tab = "functional" | "historical" | "custom";
 const tabs = computed<Tab[]>(() => {
@@ -221,27 +221,62 @@ const diagnosis = shallowRef<Targets>();
 const status = ref<"insufficient" | "checking" | "reachable" | "unreachable" | "unavailable">(
   "insufficient",
 );
+const diagnosisTargets = computed<Targets | undefined>((previous) => {
+  if (
+    props.visible === false ||
+    tab.value !== "custom" ||
+    selected.value !== "custom" ||
+    !customReady.value
+  )
+    return undefined;
+  return previous && sameTargets(previous, targets.value) ? previous : targets.value;
+});
+const connection = computed(() => hass.value?.connection);
+const connected = ref(false);
+const connectionEpoch = ref(0);
+watch(
+  [onlineContext, connection],
+  ([online, current], _, onCleanup) => {
+    connected.value = online && current?.connected !== false;
+    if (!online || !current) return;
+    const ready = () => {
+      connectionEpoch.value++;
+      connected.value = true;
+    };
+    const disconnected = () => {
+      connectionEpoch.value++;
+      connected.value = false;
+    };
+    current.addEventListener("ready", ready);
+    current.addEventListener("disconnected", disconnected);
+    onCleanup(() => {
+      current.removeEventListener("ready", ready);
+      current.removeEventListener("disconnected", disconnected);
+    });
+  },
+  { immediate: true, flush: "sync" },
+);
 watch(
   [
-    () =>
-      props.visible !== false &&
-      tab.value === "custom" &&
-      selected.value === "custom" &&
-      customReady.value
-        ? targets.value
-        : undefined,
-    () => hass.value?.callWS,
+    diagnosisTargets,
+    connected,
+    connection,
+    connectionEpoch,
+    canBrew,
+    () => hass.value?.user?.id,
+    admin,
   ],
-  ([values], _, onCleanup) => {
+  ([values, online, , , allowed], _, onCleanup) => {
     diagnosis.value = undefined;
-    const client = hass.value;
-    if (!values || !client) {
-      status.value = "insufficient";
+    if (!values || !allowed || !online) {
+      status.value = values && allowed ? "unavailable" : "insufficient";
       return;
     }
     status.value = "checking";
     let stale = false;
     const timer = setTimeout(async () => {
+      const client = hass.value;
+      if (!client) return;
       try {
         const result = await recipeCatalog(client).diagnoseWaterTargets(values);
         if (stale) return;
@@ -256,7 +291,7 @@ watch(
       clearTimeout(timer);
     });
   },
-  { immediate: true },
+  { immediate: true, flush: "sync" },
 );
 
 function save() {
