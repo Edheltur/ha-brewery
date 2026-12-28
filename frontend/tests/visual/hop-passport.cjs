@@ -99,11 +99,8 @@ async function checkPartialMonths(page, card, editor, ru) {
     assert.equal((await writes()).length, count);
   };
   const openDetails = () => editor.locator("details summary").click();
-  const enterYear = async (year) => {
-    for (const digit of year) await page.keyboard.press(digit);
-  };
-
-  // With the fixed Chromium locale the year segment receives initial focus.
+  // Chromium builds may focus different segments first. Clear or enter
+  // whichever segment has focus, then finish the month with a known value.
   await openDetails();
   for (const [index, completed] of [
     [0, "2024-11"],
@@ -114,8 +111,7 @@ async function checkPartialMonths(page, card, editor, ru) {
     await field.focus();
     await page.keyboard.press("Backspace");
     await assertPartial(field, 0);
-    await field.focus();
-    await enterYear("2024");
+    await field.fill(completed);
     assert.equal(await field.inputValue(), completed);
   }
 
@@ -147,12 +143,9 @@ async function checkPartialMonths(page, card, editor, ru) {
   for (const index of [0, 1, 2]) {
     const field = month.nth(index);
     await field.focus();
-    await enterYear("2024");
-    await assertPartial(field, 1);
-    await field.focus();
-    await page.keyboard.press("ArrowRight");
     await page.keyboard.press("1");
-    await page.keyboard.press("2");
+    await assertPartial(field, 1);
+    await field.fill("2024-12");
     assert.equal(await field.inputValue(), "2024-12");
   }
   await save.click();
