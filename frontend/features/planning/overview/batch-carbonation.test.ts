@@ -42,15 +42,15 @@ function mount(records: Row[] = [row], journal: object[] = []) {
         id: "batch-a",
         device: "a",
         start: 1,
-        end: null,
-        roles: { sg: "sensor.a_sg", end: "sensor.a_end" },
+        end: null as number | null,
+        roles: { sg: "sensor.a_sg", end: "sensor.a_end", temperature: "sensor.a_beer" },
       },
       {
         id: "batch-b",
         device: "b",
         start: 1,
-        end: null,
-        roles: { sg: "sensor.b_sg", end: "sensor.b_end" },
+        end: null as number | null,
+        roles: { sg: "sensor.b_sg", end: "sensor.b_end", temperature: "sensor.b_beer" },
       },
     ],
   };
@@ -61,6 +61,7 @@ function mount(records: Row[] = [row], journal: object[] = []) {
   ]);
   let revision = 1;
   const preview = vi.fn<(request: Request) => Promise<unknown>>(async () => ({}));
+  let fermentationGate: Promise<void> | undefined;
   let lose: (() => Promise<never>) | undefined;
   const callWS = vi.fn(async (request: Request): Promise<unknown> => {
     request = JSON.parse(JSON.stringify(request)) as Request;
@@ -78,7 +79,13 @@ function mount(records: Row[] = [row], journal: object[] = []) {
       },
     });
     if (request.type === "brewery/carbonation/get") return read();
-    if (request.type === "fermentation/batches") return fermentation;
+    if (request.type === "fermentation/batches") {
+      const response = structuredClone(fermentation);
+      const gate = fermentationGate;
+      fermentationGate = undefined;
+      await gate;
+      return response;
+    }
     if (request.type === "brewery/carbonation/calculate")
       return request.temperature_c === 20
         ? { recommended_pressure_bar: 1.874149 }
@@ -187,6 +194,10 @@ function mount(records: Row[] = [row], journal: object[] = []) {
     field,
     viewId,
     client,
+    fermentation,
+    holdFermentation: (gate: Promise<void>) => {
+      fermentationGate = gate;
+    },
     writes,
     preview,
     rows,
@@ -834,4 +845,117 @@ it("uses the current assignment interval for temperature and clears obsolete pre
     temperature_c: 20,
     target_vols: 2.4,
   });
+});
+
+it.each(["sensor.ambient", ""])(
+  "keeps an explicit temperature choice %j when an old proposal resolves",
+  async (manual) => {
+    const ui = mount(
+      [],
+      ["a", "b"].map((id) => ({
+        type: "transfer",
+        id,
+        portion_id: id,
+        fermentation_batch_id: `batch-${id}`,
+        fermentation_entry_id: `entry-${id}`,
+      })),
+    );
+    const sensor = () =>
+      ui.root.querySelector<HTMLElement & { value?: string }>(
+        "ha-selector[name=beer-temperature-sensor]",
+      )?.value;
+    ui.client.value = {
+      ...ui.client.value,
+      states: {
+        "sensor.ambient": { state: "18", attributes: { unit_of_measurement: "°C" } },
+        "sensor.a_beer": { state: "12", attributes: { unit_of_measurement: "°C" } },
+        "sensor.b_beer": { state: "15", attributes: { unit_of_measurement: "°C" } },
+      },
+    };
+    await ui.click(/^Start a session$/);
+    await selectPriming(ui, "method", "spunding");
+    expect(sensor()).toBeUndefined();
+    await selectPriming(ui, "fermentation-anchor", "a");
+    await vi.waitFor(() => expect(sensor()).toBe("sensor.a_beer"));
+    await selectPriming(ui, "fermentation-anchor", "b");
+    await vi.waitFor(() => expect(sensor()).toBe("sensor.b_beer"));
+    await selectPriming(ui, "beer-temperature-sensor", manual);
+    const gate = Promise.withResolvers<void>();
+    ui.holdFermentation(gate.promise);
+    await selectPriming(ui, "fermentation-anchor", "a");
+    gate.resolve();
+    await nextTick();
+    await nextTick();
+    expect(sensor() ?? "").toBe(manual);
+    ui.input(/^Started/, "2026-12-26T12:00");
+    await ui.click(/^Save$/);
+    const saved = ui.writes()[0]?.session;
+    expect(saved?.fermentation_anchor_id).toBe("a");
+    expect(saved?.temperature_assignments?.map((row) => row.source_id) ?? []).toEqual(
+      manual ? [manual] : [],
+    );
+  },
+);
+
+it("removes the automatic temperature of ended partial-role fermentation and keeps an explicit choice", async () => {
+  const ui = mount(
+    [],
+    [
+      {
+        type: "transfer",
+        id: "a",
+        fermentation_batch_id: "batch-a",
+        fermentation_entry_id: "entry-a",
+      },
+    ],
+  );
+  const batch = ui.fermentation.batches[0]!;
+  delete (batch.roles as Record<string, string>).end;
+  const sensor = () =>
+    ui.root.querySelector<HTMLElement & { value?: string }>(
+      "ha-selector[name=beer-temperature-sensor]",
+    )?.value ?? "";
+  const publish = (state: string) => {
+    ui.client.value = {
+      ...ui.client.value,
+      states: {
+        "sensor.a_sg": { state },
+        "sensor.a_beer": { state: state === "unavailable" ? state : "12" },
+        "sensor.ambient": { state: "19" },
+      },
+    };
+  };
+  publish("1.020");
+  await ui.click(/^Start a session$/);
+  await selectPriming(ui, "method", "spunding");
+  await selectPriming(ui, "fermentation-anchor", "a");
+  await vi.waitFor(() => expect(sensor()).toBe("sensor.a_beer"));
+  const reads = () =>
+    ui.callWS.mock.calls.filter(([request]) => request.type === "fermentation/batches").length;
+  async function holdInterval(end: number | null, state: string) {
+    const gate = Promise.withResolvers<void>();
+    const before = reads();
+    ui.holdFermentation(gate.promise);
+    batch.end = end;
+    publish(state);
+    await vi.waitFor(() => expect(reads()).toBe(before + 1));
+    await nextTick();
+    return async () => {
+      gate.resolve();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await nextTick();
+    };
+  }
+  const end = await holdInterval(2, "unavailable");
+  expect(sensor()).toBe("sensor.a_beer");
+  await end();
+  expect(sensor()).toBe("");
+  const resume = await holdInterval(null, "1.019");
+  expect(sensor()).toBe("");
+  await resume();
+  expect(sensor()).toBe("sensor.a_beer");
+  await selectPriming(ui, "beer-temperature-sensor", "sensor.ambient");
+  const explicitEnd = await holdInterval(2, "unavailable");
+  await explicitEnd();
+  expect(sensor()).toBe("sensor.ambient");
 });

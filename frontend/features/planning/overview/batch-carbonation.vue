@@ -10,11 +10,12 @@ import { formatDateTime, zonedWallTime } from "../../../shared/formatting/date-t
 import { callBreweryWS, wsErrorCode } from "../../../websocket/home-assistant";
 import type { Commands } from "../../../websocket/models.jsonschema";
 import {
+  exactFermentation,
   fermentationStatus,
   hasFermentation,
   isFermentationAnchor,
   resolveFermentation,
-  useFermentations,
+  useFermentationLookup,
 } from "../../fermentation/fermentation-data";
 import { planningTimestamp } from "../planning-date";
 import CarbonationTraces from "./carbonation-traces.vue";
@@ -70,12 +71,46 @@ const links = computed(() => {
     ? brew.journal.filter(isFermentationAnchor).filter(hasFermentation)
     : [];
 });
-const fermentationData = useFermentations(() =>
-  props.visible && spunding.value && session.value?.fermentation_anchor_id ? links.value : [],
-);
 const selectedFermentation = computed(() =>
   links.value.find((link) => link.id === session.value?.fermentation_anchor_id),
 );
+const newFermentation = computed(() =>
+  form.value === "new" && method.value === "spunding"
+    ? links.value.find((link) => link.id === fields.value?.fermentationAnchor)
+    : undefined,
+);
+const {
+  data: fermentationData,
+  recorder: fermentationRecorder,
+  recheck: recheckFermentation,
+} = useFermentationLookup(() => {
+  const link = newFermentation.value ?? (spunding.value ? selectedFermentation.value : undefined);
+  return props.visible && link ? [link] : [];
+}, true);
+const explicitTemperature = ref(false);
+const temperatureProposal = computed(() => {
+  const link = newFermentation.value;
+  const data = fermentationData.value;
+  const source = exactFermentation(data.batches, link?.fermentation_batch_id, "temperature");
+  if (!props.visible || form.value !== "new" || method.value !== "spunding") return undefined;
+  if (!link || !source) return "";
+  const { start, end } = source.batch;
+  const now = Date.now() / 1000;
+  return start !== null && start <= now && (end === null || end > now) ? source.entity : "";
+});
+watch(
+  temperatureProposal,
+  (entity) => {
+    if (form.value === "new" && fields.value && !explicitTemperature.value)
+      fields.value.sensor = entity ?? currentSensor.value?.source_id ?? "";
+  },
+  { flush: "sync" },
+);
+function chooseTemperature(value: unknown) {
+  if (!fields.value) return;
+  explicitTemperature.value = true;
+  fields.value.sensor = typeof value === "string" ? value : "";
+}
 const linkName = (link: (typeof links.value)[number]) =>
   [link.name ?? link.id, link.portion_id].filter(Boolean).join(" · ");
 const linkLabel = (link: (typeof links.value)[number]) => {
@@ -562,6 +597,7 @@ function enter(mode: NonNullable<typeof form.value>) {
   };
   const brew = snapshot.value?.batch.brew;
   const recipeTarget = brew && "recipe" in brew ? brew.recipe.beerjson.carbonation : undefined;
+  explicitTemperature.value = false;
   fields.value = {
     started: localDate(row?.started_at ?? now()),
     ended: localDate(row?.ended_at ?? now()),
@@ -984,10 +1020,13 @@ const temperatureSample = computed(() => {
   const at = state?.last_updated;
   if (!start || !at || !(Date.parse(at) >= Date.parse(start) && Date.parse(at) <= Date.now()))
     return undefined;
+  const cached = fermentationData.value.batches.some(
+    (batch) => batch.roles.temperature === entityId,
+  );
   const value = state.state.trim()
     ? degreesC(Number(state.state), state.attributes?.unit_of_measurement)
     : undefined;
-  return value === undefined ? undefined : { at, entityId, value };
+  return value === undefined ? undefined : { at, entityId, value, cached };
 });
 const sensorTemperature = computed(() => temperatureSample.value?.value);
 const suggestedTemperature = computed(() => {
@@ -1161,6 +1200,9 @@ function duration(start?: string, end = now()) {
         {{ t("temperature") }} · {{ formatNumber(displayedTemperature, 1) }}
         <template v-if="temperatureSample">
           · {{ temperatureSample.entityId }} · {{ formatTime(temperatureSample.at) }}
+          <template v-if="temperatureSample.cached"
+            >· {{ t("linked_gravity_freshness_unknown") }}</template
+          >
         </template>
         <template v-else-if="manualTemperatureReading">
           · {{ formatTime(manualTemperatureReading.at) }}
@@ -1579,10 +1621,9 @@ function duration(start?: string, end = now()) {
               :selector.prop="thermostat"
               :value.prop="fields.sensor || undefined"
               :label.prop="t('temperature_sensor')"
-              @value-changed="
-                fields.sensor = typeof $event.detail.value === 'string' ? $event.detail.value : ''
-              "
+              @value-changed="chooseTemperature($event.detail.value)"
             />
+            <p v-if="temperatureSample?.cached">{{ t("linked_gravity_freshness_unknown") }}</p>
             <p v-if="missingStatistics" role="status">{{ t("no_statistics") }}</p>
           </template>
           <template
@@ -1688,6 +1729,9 @@ function duration(start?: string, end = now()) {
         />
         <p v-if="suggestedTemperature">
           {{ suggestedTemperature.entityId }} · {{ formatTime(suggestedTemperature.at) }}
+          <template v-if="suggestedTemperature.cached">
+            · {{ t("linked_gravity_freshness_unknown") }}
+          </template>
           <button type="button" @click="editFactTemperature('')">
             {{ t("manual_temperature") }}
           </button>
@@ -1710,6 +1754,10 @@ function duration(start?: string, end = now()) {
       <CarbonationTraces
         v-if="visible && snapshot"
         :session="session"
+        :fermentation-id="selectedFermentation?.fermentation_batch_id"
+        :fermentations="fermentationData.batches"
+        :recheck-fermentation="recheckFermentation"
+        :recorder="fermentationRecorder"
         :regulator="snapshot?.regulator_intervals?.[session.id] ?? []"
       />
       <details v-if="latest.length">

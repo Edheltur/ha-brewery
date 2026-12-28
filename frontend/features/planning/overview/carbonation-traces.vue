@@ -6,17 +6,159 @@ import { useRecipeScreenUi } from "../../../shared/components/recipe-screen-ui";
 import { formatDateTime } from "../../../shared/formatting/date-time-format";
 import { callBreweryWS } from "../../../websocket/home-assistant";
 import type { Commands } from "../../../websocket/models.jsonschema";
-import { assignedTemperature, type Point } from "./carbonation-history";
+import {
+  exactFermentation,
+  type useFermentationLookup,
+} from "../../fermentation/fermentation-data";
+import {
+  assignedTemperature,
+  gravityWindow,
+  recordedGravity,
+  type Point,
+} from "./carbonation-history";
 
 type Session = NonNullable<Commands["brewery/carbonation/save"]["request"]["session"]>;
 type Trace = { name: string; data: Point[]; type: "line" | "scatter" };
 type RegulatorInterval = NonNullable<
   Commands["brewery/carbonation/get"]["result"]["regulator_intervals"]
 >[string][number];
-const props = defineProps<{ session: Session; regulator: RegulatorInterval[] }>();
+const props = defineProps<{
+  session: Session;
+  regulator: RegulatorInterval[];
+  fermentationId?: string;
+  fermentations?: ReturnType<typeof useFermentationLookup>["data"]["value"]["batches"];
+  recorder?: boolean;
+  recheckFermentation?: ReturnType<typeof useFermentationLookup>["recheck"];
+}>();
 const { hass, i18n } = useRecipeScreenUi();
 const t = (key: string) => i18n.value.translateDynamic(`carbonation.${key}`) ?? key;
 const pressureHost = useTemplateRef<HTMLElement>("pressureHost");
+const gravityHost = useTemplateRef<HTMLElement>("gravityHost");
+const sgSource = computed(() =>
+  props.session.method === "spunding"
+    ? exactFermentation(props.fermentations ?? [], props.fermentationId, "sg")
+    : undefined,
+);
+const reconnect = shallowRef(0);
+watch(
+  () => hass.value?.connection,
+  (connection, _, cleanup) => {
+    const ready = () => {
+      reconnect.value++;
+    };
+    connection?.addEventListener("ready", ready);
+    cleanup(() => connection?.removeEventListener("ready", ready));
+  },
+  { immediate: true, flush: "sync" },
+);
+const gravity = shallowRef<Awaited<ReturnType<typeof recordedGravity>>>();
+const gravitySeries = computed<Trace[]>(() =>
+  [
+    {
+      name: t("gravity_manual"),
+      type: "scatter",
+      data: (props.session.facts ?? []).flatMap((fact) =>
+        fact.kind === "gravity_reading" && fact.sg_20_20 !== undefined
+          ? [{ x: Date.parse(fact.at), y: fact.sg_20_20 }]
+          : [],
+      ),
+    },
+    { name: t("recorder_detail"), type: "scatter", data: gravity.value?.raw ?? [] },
+    { name: t("recorder_hourly"), type: "scatter", data: gravity.value?.hourly ?? [] },
+  ].filter((trace): trace is Trace => trace.data.length > 0),
+);
+
+watch(
+  [
+    () => hass.value?.connection,
+    () => reconnect.value,
+    () => props.recorder,
+    () => hass.value?.user?.id,
+    () => hass.value?.user?.is_admin,
+    () => props.session.id,
+    () => props.session.started_at,
+    () => props.session.ended_at,
+    () => props.fermentationId,
+    () => sgSource.value?.entity,
+    () => sgSource.value?.batch.start,
+    () => sgSource.value?.batch.end,
+    () => sgSource.value?.batch.device,
+    () => hass.value?.states?.[sgSource.value?.batch.roles.start ?? ""]?.state,
+    () => hass.value?.states?.[sgSource.value?.batch.roles.end ?? ""]?.state,
+    () => Boolean(sgSource.value && hass.value?.states?.[sgSource.value.entity]),
+  ],
+  (_, _previous, cleanup) => {
+    gravity.value = undefined;
+    const source = sgSource.value;
+    const client = hass.value;
+    const connection = client?.connection;
+    const recheck = props.recheckFermentation;
+    if (
+      !props.recorder ||
+      !source ||
+      !recheck ||
+      !client?.states?.[source.entity] ||
+      connection?.connected === false
+    )
+      return;
+    const id = source.entity;
+    const batch = source.batch;
+    let current = true;
+    let busy = false;
+    let dirty = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const authorized = async () => {
+      if (!current) return false;
+      const response = await recheck(() => current);
+      const resolved = exactFermentation(response?.batches ?? [], batch.id, "sg");
+      return (
+        current &&
+        response?.recorder === true &&
+        resolved?.entity === id &&
+        resolved.batch.device === batch.device &&
+        resolved.batch.start === batch.start &&
+        resolved.batch.end === batch.end
+      );
+    };
+    const refresh = async () => {
+      timer = undefined;
+      const window = gravityWindow(props.session, batch, Date.now());
+      if (!window) return;
+      busy = true;
+      dirty = false;
+      const points = await recordedGravity(client, id, window, authorized, () => current);
+      busy = false;
+      if (!current) return;
+      gravity.value = points;
+      if (dirty) schedule();
+    };
+    const schedule = () => {
+      dirty = true;
+      if (!busy && timer === undefined) timer = setTimeout(refresh, 30_000);
+    };
+    const stop = watch(
+      () => hass.value?.states?.[id]?.last_updated,
+      () => {
+        if (!props.session.ended_at && (batch.end == null || batch.end * 1000 > Date.now()))
+          schedule();
+      },
+    );
+    const disconnect = () => {
+      current = false;
+      gravity.value = undefined;
+      clearTimeout(timer);
+    };
+    connection?.addEventListener("disconnected", disconnect);
+    cleanup(() => {
+      disconnect();
+      stop();
+      connection?.removeEventListener("disconnected", disconnect);
+    });
+    void refresh();
+  },
+  { immediate: true, flush: "sync" },
+);
+
 const temperatureHost = useTemplateRef<HTMLElement>("temperatureHost");
 const temperatures = shallowRef<Trace[]>([]);
 const manualTemperatures = computed<Trace>(() => ({
@@ -171,6 +313,7 @@ function renderTrace(
   series: () => Trace[],
   unit: string,
   marks = () => [] as typeof additions.value,
+  digits = 2,
 ) {
   watch(
     [host, series, () => hass.value?.themes?.darkMode, marks],
@@ -224,11 +367,12 @@ function renderTrace(
               min: start - padding,
               max: finish + padding,
             },
-            yaxis: { title: { text: unit }, decimalsInFloat: 2 },
+            yaxis: { title: { text: unit }, decimalsInFloat: digits },
             stroke: { width: 2, curve: "straight" },
             markers: { size: 3 },
             tooltip: {
               shared: false,
+              ...(digits === 4 ? { y: { formatter: (value: number) => value.toFixed(4) } } : {}),
               x: { formatter: (timestamp) => clock.format(Number(timestamp)) },
             },
           };
@@ -249,6 +393,7 @@ renderTrace(
   () => additions.value,
 );
 renderTrace(temperatureHost, () => temperatureSeries.value, "°C");
+renderTrace(gravityHost, () => gravitySeries.value, "SG", undefined, 4);
 </script>
 
 <template>
@@ -278,4 +423,15 @@ renderTrace(temperatureHost, () => temperatureSeries.value, "°C");
       t(session.temperature_assignments?.length ? "telemetry_missing" : "temperature_data_missing")
     }}
   </p>
+  <section v-if="session.method === 'spunding'">
+    <h5>{{ t("gravity_history") }}</h5>
+    <div
+      v-if="gravitySeries.length"
+      ref="gravityHost"
+      :aria-label="t('gravity_history')"
+      role="img"
+    ></div>
+    <p v-if="!gravity?.raw.length && !gravity?.hourly.length">{{ t("gravity_history_missing") }}</p>
+    <p v-else>{{ t("linked_gravity_freshness_unknown") }}</p>
+  </section>
 </template>

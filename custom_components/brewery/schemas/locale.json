@@ -962,6 +962,8 @@
         "fermentation_source",
         "gravity_manual",
         "gravity_reading",
+        "gravity_history",
+        "gravity_history_missing",
         "linked_gravity_missing",
         "linked_gravity_ended",
         "linked_gravity_freshness_unknown",
@@ -1083,7 +1085,7 @@
         "telemetry_missing",
         "hours"
       ],
-      "maxProperties": 124
+      "maxProperties": 126
     },
     "batch": {
       "type": "object",

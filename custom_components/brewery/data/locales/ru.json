@@ -1457,6 +1457,8 @@
     "fermentation_source": "Брожение этой порции",
     "gravity_manual": "Ручная SG 20/20",
     "gravity_reading": "Записать ручную SG 20/20",
+    "gravity_history": "История плотности (SG)",
+    "gravity_history_missing": "История SG связанного брожения недоступна",
     "linked_gravity_missing": "Текущая SG недоступна",
     "linked_gravity_ended": "Брожение завершено",
     "linked_gravity_freshness_unknown": "Свежесть физической пробы неизвестна",

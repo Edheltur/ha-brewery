@@ -190,6 +190,7 @@ module.exports = {
   "extract-planning": require("./extract-planning.cjs"),
   "priming-editor": require("./priming-editor.cjs"),
   "spunding-editor": require("./spunding-editor.cjs"),
+  "spunding-gravity": require("./spunding-gravity.cjs"),
   "hop-range": require("./hop-range.cjs"),
   "non-grain-transfer": require("./non-grain-report.cjs")("transfer"),
   "non-grain-transfer-missing": require("./non-grain-report.cjs")("transfer-missing"),
