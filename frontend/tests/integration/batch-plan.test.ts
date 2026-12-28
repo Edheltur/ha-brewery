@@ -419,8 +419,10 @@ it.each([
   await nextTick();
   if (liveSelection || firstPin) {
     button("Choose package")!.click();
-    await vi.waitFor(() => expect(button("Select")).toBeTruthy());
-    button("Select")!.click();
+    const passportChoice = () =>
+      root.querySelector<HTMLElement>("ha-list-item-button.passport-choice");
+    await vi.waitFor(() => expect(passportChoice()).toBeTruthy());
+    passportChoice()!.click();
     await nextTick();
   }
   if (withPreview) {

@@ -38,6 +38,7 @@ async function mount(call: (request: Record<string, unknown>) => unknown, admin 
     callWS: <T>(message: Record<string, unknown>) => request(message) as Promise<T>,
   });
   const context = shallowRef("addition:1");
+  const selectedId = shallowRef<string>();
   const picked = vi.fn();
   const closed = vi.fn();
   const picker = shallowRef<InstanceType<typeof HopPassportPicker>>();
@@ -49,6 +50,7 @@ async function mount(call: (request: Record<string, unknown>) => unknown, admin 
         ref: picker,
         hass: client.value,
         contextKey: context.value,
+        selectedId: selectedId.value,
         onSelect: picked,
         onClose: closed,
       }),
@@ -79,7 +81,11 @@ async function mount(call: (request: Record<string, unknown>) => unknown, admin 
     picker.value?.back();
     await flush();
   }
-  return { host, request, context, client, picked, closed, click, input, back };
+  async function edit(index = 0) {
+    host.querySelectorAll<HTMLElement>("ha-icon-button")[index].click();
+    await flush();
+  }
+  return { host, request, context, selectedId, client, picked, closed, click, input, back, edit };
 }
 
 it("selects colliding passports by ID and saves a comma AA with month precision and explicit origin", async () => {
@@ -94,19 +100,23 @@ it("selects colliding passports by ID and saves a comma AA with month precision 
         },
   );
   expect(ui.host.textContent).toContain("Label AA unknown");
-  expect(ui.host.querySelectorAll("code")).toHaveLength(2);
-  await ui.click("Select", 1);
+  expect(ui.host.querySelectorAll("code")).toHaveLength(0);
+  expect([...ui.host.querySelectorAll("li strong")].map((item) => item.textContent)).toEqual([
+    "Northern Brewer · №1",
+    "Northern Brewer · №2",
+  ]);
+  await ui.edit(1);
+  expect(ui.picked).not.toHaveBeenCalled();
+  await ui.click("Cancel");
+  ui.host.querySelectorAll<HTMLElement>(".passport-choice")[1].click();
+  await flush();
   expect(ui.picked).toHaveBeenLastCalledWith(second);
   expect(ui.host.textContent).not.toContain("Permanently delete");
   await ui.click("New passport");
-  await ui.input("textarea", "Northern Brewer");
+  await ui.input(".passport-editor > label ha-input", "Northern Brewer");
   await ui.input(".decimal input", "7,25");
-  const precision = [...ui.host.querySelectorAll<HTMLSelectElement>("fieldset select")][0];
-  precision.value = "month";
-  precision.dispatchEvent(new Event("change"));
-  await flush();
   await ui.input("input[type=month]", "2026-12");
-  await ui.input("details input[type=text]", "Yakima");
+  await ui.input("details ha-input[type=text]", "Yakima");
   const hemisphere = [...ui.host.querySelectorAll<HTMLSelectElement>("details select")].find(
     (item) => [...item.options].some((option) => option.value === "north"),
   )!;
@@ -146,10 +156,12 @@ it("keeps a pending or unknown create mounted on Back until reconciliation", asy
   expect(ui.host.querySelector("textarea")).toBeNull();
   expect(ui.closed).not.toHaveBeenCalled();
   await ui.click("New passport");
-  await ui.input("textarea", "Pending create");
+  await ui.input(".passport-editor > label ha-input", "Pending create");
   await ui.click("Save");
   await ui.back();
-  expect(ui.host.querySelector("textarea")?.value).toBe("Pending create");
+  expect(ui.host.querySelector<HTMLInputElement>(".passport-editor > label ha-input")?.value).toBe(
+    "Pending create",
+  );
   await vi.advanceTimersByTimeAsync(15_000);
   await ui.back();
   expect(ui.closed).not.toHaveBeenCalled();
@@ -164,7 +176,7 @@ it("keeps a pending or unknown create mounted on Back until reconciliation", asy
   expect(ui.request.mock.calls.map(([message]) => message.type)).toEqual([list, create, list]);
 });
 
-it("reads after a lost update ACK and ignores a late answer from the previous context", async () => {
+it("reads after a lost update ACK and ignores the reconciled answer", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const first = passport("first");
   let current = first;
@@ -179,7 +191,7 @@ it("reads after a lost update ACK and ignores a late answer from the previous co
     };
     return late.promise;
   }, true);
-  await ui.click("Edit passport");
+  await ui.edit();
   await ui.input(".decimal input", "0");
   await ui.click("Save");
   await vi.advanceTimersByTimeAsync(15_000);
@@ -189,13 +201,63 @@ it("reads after a lost update ACK and ignores a late answer from the previous co
   await ui.click("Read current passports");
   expect(ui.request.mock.calls.map(([request]) => request.type)).toEqual([list, update, list]);
   expect(ui.host.textContent).toContain("Label AA 0 %");
-  ui.context.value = "addition:2";
-  await flush();
   late.resolve(passport("outdated"));
   await flush();
   expect(ui.host.textContent).not.toContain("outdated");
   expect(ui.picked).not.toHaveBeenCalled();
 });
+
+it.each(["context", "user"] as const)(
+  "isolates a pending write after changing %s",
+  async (change) => {
+    const first = passport("first");
+    const second = passport("second", 7);
+    second.package.facts.name = "Passport B";
+    const late = Promise.withResolvers<HopPassport>();
+    const listB = Promise.withResolvers<HopPassport[]>();
+    let inB = false;
+    const ui = await mount(
+      (message) => (message.type === list ? (inB ? listB.promise : [first]) : late.promise),
+      true,
+    );
+    await ui.edit();
+    await ui.input(".decimal input", "0");
+    await ui.click("Save");
+    expect(ui.request.mock.calls.map(([message]) => message.type)).toEqual([list, update]);
+    expect(ui.host.querySelector(".passport-editor")).toBeTruthy();
+
+    inB = true;
+    ui.selectedId.value = "second";
+    if (change === "context") ui.context.value = "addition:2";
+    else ui.client.value = { ...ui.client.value, user: { id: "another", is_admin: true } };
+    await flush();
+    expect(ui.request.mock.calls.map(([message]) => message.type)).toEqual([list, update, list]);
+    listB.resolve([second]);
+    await flush();
+    const choice = () => ui.host.querySelector<HTMLElement>(".passport-choice");
+    expect(choice()?.textContent).toContain("Passport B");
+    expect(choice()?.getAttribute("aria-current")).toBe("true");
+    await ui.edit();
+    const editor = () =>
+      ui.host.querySelector<HTMLInputElement>(".passport-editor > label ha-input");
+    await ui.input(".passport-editor > label ha-input", "Draft B");
+    late.resolve({
+      ...first,
+      revision: 2,
+      package: { ...first.package, facts: { ...first.package.facts, name: "Late ACK A" } },
+    });
+    await flush();
+    expect(editor()?.value).toBe("Draft B");
+    expect(choice()?.textContent).toContain("Passport B");
+    expect(choice()?.getAttribute("aria-current")).toBe("true");
+    expect(ui.host.textContent).not.toContain("Late ACK A");
+    expect(ui.picked).not.toHaveBeenCalled();
+    expect(ui.request.mock.calls.map(([message]) => message.type)).toEqual([list, update, list]);
+    await ui.click("Cancel");
+    choice()!.click();
+    expect(ui.picked).toHaveBeenCalledExactlyOnceWith(second);
+  },
+);
 
 it("confirms deletion, preserves the passport after refusal and disables deletion after rights change", async () => {
   const row = passport("first", 3);
@@ -204,14 +266,15 @@ it("confirms deletion, preserves the passport after refusal and disables deletio
     expect(message).toEqual({ type: remove, package_id: "first", expected_revision: 3 });
     throw { code: "unauthorized" };
   }, true);
+  await ui.edit();
   await ui.click("Delete");
   expect(ui.request).toHaveBeenCalledTimes(1);
   await ui.click("Cancel");
   expect(ui.request).toHaveBeenCalledTimes(1);
   await ui.click("Delete");
-  await ui.click("Delete", 1);
+  await ui.click("Delete");
   expect(ui.host.textContent).toContain("The server rejected the request");
-  expect(ui.host.querySelector("code")?.textContent).toBe("first");
+  expect(ui.host.querySelector("li strong")?.textContent).toBe("Northern Brewer");
   ui.client.value = { ...ui.client.value, user: { id: "brewer", is_admin: false } };
   await flush();
   expect(
@@ -242,12 +305,13 @@ it.each([
     ui.client.value = { ...ui.client.value, connection: readyConnection() };
     await flush();
     if (command === update) {
-      await ui.click("Edit passport");
-      await ui.input("textarea", "Draft on A");
+      await ui.edit();
+      await ui.input(".passport-editor > label ha-input", "Draft on A");
       await ui.click("Save");
     } else {
+      await ui.edit();
       await ui.click("Delete");
-      await ui.click("Delete", 1);
+      await ui.click("Delete");
     }
     expect(ui.request.mock.calls.filter(([request]) => request.type === command)).toEqual([
       [expect.objectContaining({ type: command, package_id: "first", expected_revision: 1 })],
@@ -279,7 +343,7 @@ it.each([
     if (ack === "before") {
       await resolveOld();
       expect(ui.host.textContent).toContain("The outcome is unknown");
-      expect(ui.host.querySelector("code")?.textContent).toBe("first");
+      expect(ui.host.querySelector("li strong")?.textContent).toBe("Northern Brewer");
     }
 
     await ui.click("Read current passports");
@@ -294,7 +358,9 @@ it.each([
     expect(ui.request.mock.calls.filter(([request]) => request.type !== list)).toHaveLength(1);
     expect(ui.host.querySelector("li strong")?.textContent).toBe("Read from B");
     if (command === update) {
-      expect(ui.host.querySelector("textarea")?.value).toBe("Draft on A");
+      expect(
+        ui.host.querySelector<HTMLInputElement>(".passport-editor > label ha-input")?.value,
+      ).toBe("Draft on A");
     } else {
       expect(ui.host.textContent).toContain("Permanently delete the selected passport?");
     }
@@ -321,13 +387,70 @@ it.each(["day", "month"] as const)(
             aging: { period_days: [0, 0, 0], factor: 1, remaining_aa: null },
           },
     );
-    await ui.click("Edit passport");
+    await ui.edit();
     const zeroPeriod = () => ui.host.textContent?.includes("Retail period is 0 days.");
     expect(zeroPeriod()).toBe(precision === "day");
     await vi.advanceTimersByTimeAsync(350);
     await flush();
     expect(zeroPeriod()).toBe(true);
     expect(ui.host.textContent).not.toContain("Without a repacking date");
-    expect(ui.host.querySelector<HTMLInputElement>("fieldset input")?.value).toBe(retailDate);
+    expect(ui.host.querySelector<HTMLInputElement>("input[type=month]")?.value).toBe(
+      retailDate.slice(0, 7),
+    );
+  },
+);
+
+it.each(["air", "vacuum"] as const)(
+  "preserves saved day, origin and retail %s when editing",
+  async (packaging) => {
+    let row = passport("first");
+    const original: HopPassport["package"]["facts"] = {
+      ...row.package.facts,
+      purchased: { precision: "day", value: "2026-12-26", source: "label" },
+      retail_repacked: {
+        precision: "day",
+        value: "2026-11-24",
+        source: "retail_manufacture_assumption",
+      },
+      harvest_year: { value: 2025, source: "label" },
+      growing_origin: { place: " Yakima ", source: "label" },
+      form: { kind: "unsupported", label: " Cryo ", source: "label" },
+      industrial_packed: { precision: "day", value: "2025-11-18", source: "label" },
+      retail_storage: { temperature_c: 4, packaging },
+    };
+    row.package.facts = original;
+    const ui = await mount((message) => {
+      if (message.type === list) return [row];
+      row = {
+        ...row,
+        revision: row.revision + 1,
+        package: {
+          ...row.package,
+          facts: message.facts as HopPassport["package"]["facts"],
+        },
+      };
+      return row;
+    });
+    await ui.edit();
+    await ui.input(".decimal input", "0");
+    await ui.input("input[aria-label='Purchase']", "2026-10");
+    await ui.input("input[aria-label='Purchase']", "2026-12");
+    await ui.click("Save");
+    expect(row.package.facts).toEqual({ ...original, declared_aa_pct: 0 });
+    await ui.edit();
+    await ui.input("input[aria-label='Purchase']", "2027-01");
+    const clear = ui.host.querySelector<HTMLElement>(
+      "ha-button[aria-label='Clear date · Retail repacking']",
+    );
+    expect(clear).toBeTruthy();
+    clear!.click();
+    await flush();
+    await ui.click("Save");
+    const { retail_repacked: _, ...remaining } = original;
+    expect(row.package.facts).toEqual({
+      ...remaining,
+      declared_aa_pct: 0,
+      purchased: { precision: "month", value: "2027-01", source: "reported" },
+    });
   },
 );

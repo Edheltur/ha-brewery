@@ -8,7 +8,7 @@ from datetime import date
 from enum import StrEnum
 from hashlib import sha256
 from json import dumps
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from ..domain.calculations.hop_aging import (
     ASSUMPTIONS_VERSION,
@@ -197,36 +197,57 @@ def _earliest(reported: RetailDate) -> date:
     return date(reported.year, reported.month, reported.day or 1)
 
 
-def _imprecise_date_issue(
+def _resolve_month_dates(
     purchase: RetailDate | None,
     industrial: RetailDate | None,
     retail: RetailDate | None,
     observed: date,
     harvest_year: int | None,
     evaluated_on: date,
-) -> DateIssue | None:
-    """Check that the ranges admit an ordering without choosing actual days."""
-    limit = min(purchase.latest(), observed) if purchase else observed
-    if retail is not None:
-        if _earliest(retail) > limit:
-            return DateIssue.RETAIL_AFTER_LIMIT
-        limit = min(limit, retail.latest())
-    if industrial is not None and _earliest(industrial) > limit:
-        return DateIssue.INDUSTRIAL_AFTER_LIMIT
+) -> tuple[date, date | None, RetailDate | None] | DateIssue:
+    """Choose earlier midpoints in reverse chronological order."""
     harvest = date(harvest_year, 1, 1) if harvest_year is not None else date.min
-    if limit < harvest or (industrial is not None and industrial.latest() < harvest):
+    retail_limit = min(observed, purchase.latest()) if purchase else observed
+    if retail is not None and _earliest(retail) > retail_limit:
+        return DateIssue.RETAIL_AFTER_LIMIT
+    industrial_limit = min(retail_limit, retail.latest()) if retail else retail_limit
+    if industrial is not None and _earliest(industrial) > industrial_limit:
+        return DateIssue.INDUSTRIAL_AFTER_LIMIT
+    if industrial_limit < harvest or (industrial and industrial.latest() < harvest):
         return DateIssue.BEFORE_HARVEST_YEAR
     if purchase is None:
         return DateIssue.MISSING_PURCHASE
-    first_possible_purchase = max(
-        harvest,
-        _earliest(purchase),
-        _earliest(industrial) if industrial else date.min,
-        _earliest(retail) if retail else date.min,
+
+    industrial_first = max(harvest, _earliest(industrial)) if industrial else harvest
+    retail_first = (
+        max(industrial_first, _earliest(retail)) if retail else industrial_first
     )
-    if evaluated_on < first_possible_purchase:
+    purchase_first = max(retail_first, _earliest(purchase))
+    purchase_last = min(purchase.latest(), evaluated_on)
+    if purchase_last < purchase_first:
         return DateIssue.BREW_BEFORE_PURCHASE
-    return None
+
+    def midpoint(first: date, last: date) -> date:
+        return first + (last - first) // 2
+
+    purchase_day = midpoint(purchase_first, purchase_last)
+    retail_day = None
+    if retail is not None:
+        chosen = midpoint(
+            retail_first, min(retail_limit, retail.latest(), purchase_day)
+        )
+        retail_day = RetailDate(
+            chosen.year, chosen.month, chosen.day, retail.from_manufacture_label
+        )
+        industrial_limit = chosen
+    industrial_day = (
+        midpoint(
+            industrial_first, min(industrial_limit, industrial.latest(), purchase_day)
+        )
+        if industrial is not None
+        else None
+    )
+    return purchase_day, industrial_day, retail_day
 
 
 def snapshot_package(passport: HopPackage, evaluated_on: date) -> HopPlanPackage:
@@ -237,25 +258,39 @@ def snapshot_package(passport: HopPackage, evaluated_on: date) -> HopPlanPackage
         "evaluated_on": evaluated_on.isoformat(),
         "aging_version": ASSUMPTIONS_VERSION,
     }
-    purchase, industrial = facts.get("purchased"), facts.get("industrial_packed")
+    purchase = _reported_date(facts.get("purchased"))
+    industrial = _reported_date(facts.get("industrial_packed"))
+    retail_date = _reported_date(facts.get("retail_repacked"))
     observed = date.fromisoformat(facts["observed_on"])
     harvest_year = facts["harvest_year"]["value"] if "harvest_year" in facts else None
-    retail_date = _reported_date(facts.get("retail_repacked"))
-    if (purchase and purchase["precision"] == "month") or (
-        industrial and industrial["precision"] == "month"
-    ):
-        issue = _imprecise_date_issue(
-            _reported_date(purchase),
-            _reported_date(industrial),
-            retail_date,
-            observed,
-            harvest_year,
-            evaluated_on,
+    uses_month = any(
+        item is not None and item.day is None
+        for item in (purchase, industrial, retail_date)
+    )
+    reported_dates: tuple[
+        tuple[
+            Literal["industrial_packed", "retail_repacked", "purchased"],
+            RetailDate | None,
+        ],
+        ...,
+    ] = (
+        ("industrial_packed", industrial),
+        ("retail_repacked", retail_date),
+        ("purchased", purchase),
+    )
+    purchase_day: date | None
+    if uses_month:
+        snapshot["aging_version"] = f"{ASSUMPTIONS_VERSION}/month-midpoint-1"
+        resolved = _resolve_month_dates(
+            purchase, industrial, retail_date, observed, harvest_year, evaluated_on
         )
-        snapshot["unavailable_reason"] = (
-            issue.value if issue else "day_required_for_purchase_or_industrial"
-        )
-        return snapshot
+        if isinstance(resolved, DateIssue):
+            snapshot["unavailable_reason"] = resolved.value
+            return snapshot
+        purchase_day, industrial_day, retail_date = resolved
+    else:
+        purchase_day = _earliest(purchase) if purchase else None
+        industrial_day = _earliest(industrial) if industrial else None
 
     ba, loss = catalog_acid_ranges(passport.get("catalog"))
     retail, home = facts.get("retail_storage", {}), facts.get("home_storage", {})
@@ -264,8 +299,8 @@ def snapshot_package(passport: HopPackage, evaluated_on: date) -> HopPlanPackage
     result = estimate_aging(
         PackageDates(
             observed=observed,
-            purchase=date.fromisoformat(purchase["value"]) if purchase else None,
-            industrial=date.fromisoformat(industrial["value"]) if industrial else None,
+            purchase=purchase_day,
+            industrial=industrial_day,
             retail=retail_date,
             harvest_year=harvest_year,
             hemisphere=Hemisphere(hemisphere) if hemisphere is not None else None,
@@ -305,6 +340,17 @@ def snapshot_package(passport: HopPackage, evaluated_on: date) -> HopPlanPackage
             {"days": exp.days, "retail_c": exp.retail_c} for exp in result.exposures
         ],
     }
+    if uses_month and purchase_day is not None:
+        snapshot["aging"]["purchase"] = purchase_day.isoformat()
+        snapshot["aging"]["reported_intervals"] = [
+            {
+                "fact": key,
+                "first": _earliest(item).isoformat(),
+                "last": item.latest().isoformat(),
+            }
+            for key, item in reported_dates
+            if item is not None
+        ]
     return snapshot
 
 

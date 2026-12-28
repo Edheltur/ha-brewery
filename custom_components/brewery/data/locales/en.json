@@ -1924,6 +1924,11 @@
     "missing_extract_contribution": "The extract volume contribution between checkpoints is unknown, so evaporation cannot be inferred from the volume difference."
   },
   "hop_passport": {
+    "month_year": "Month and year",
+    "clear_date": "Clear date",
+    "retail_date_hint": "If the retail pack gives only a manufacture date, enter it as the assumed repacking date.",
+    "month_basis": "Month-based estimate, day assumed",
+    "retail_vacuum_assumption": "Vacuum (assumed)",
     "title": "Hop packages",
     "new": "New passport",
     "edit": "Edit passport",

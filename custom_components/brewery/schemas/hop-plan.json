@@ -242,6 +242,26 @@
           ],
           "format": "date"
         },
+        "purchase": {
+          "type": "string",
+          "format": "date"
+        },
+        "reported_intervals": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 3,
+          "items": {
+            "title": "HopPlanDateInterval",
+            "type": "object",
+            "properties": {
+              "fact": {"enum": ["industrial_packed", "retail_repacked", "purchased"]},
+              "first": {"type": "string", "format": "date"},
+              "last": {"type": "string", "format": "date"}
+            },
+            "required": ["fact", "first", "last"],
+            "additionalProperties": false
+          }
+        },
         "start_source": {
           "type": "string",
           "enum": [
