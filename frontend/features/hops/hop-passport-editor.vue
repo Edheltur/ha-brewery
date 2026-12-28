@@ -180,12 +180,12 @@ const proposedPlace = computed(() => {
     ? countryName(countries[0])
     : undefined;
 });
-const catalogAA = computed(() => {
-  const value = card.value?.aa_pct;
+function catalogAlpha(value: HopCandidate["aa_pct"] | undefined) {
   if (value?.kind === "point") return `${format.value(value.value)} %`;
   if (value?.kind === "range") return `${format.value(value.min)}–${format.value(value.max)} %`;
   return undefined;
-});
+}
+const catalogAA = computed(() => catalogAlpha(card.value?.aa_pct));
 
 const checkedFacts = computed(() => {
   const result: HopFacts = JSON.parse(JSON.stringify(facts));
@@ -402,7 +402,12 @@ function save() {
                   · №{{ index + 1 }}
                 </template>
               </span>
-              <span v-if="candidate.warning" slot="supporting-text">{{ candidate.warning }}</span>
+              <span slot="supporting-text">
+                <template v-if="candidate.aa_pct.kind !== 'unknown'">
+                  {{ t("hop_passport.catalog_aa") }} {{ catalogAlpha(candidate.aa_pct) }}
+                </template>
+                <span v-if="candidate.warning">{{ candidate.warning }}</span>
+              </span>
             </ha-list-item-button>
           </li>
         </ul>

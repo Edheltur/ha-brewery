@@ -205,6 +205,13 @@ class HopPackageWebSocketTest(WebSocketTestCase):
                     "source": "retail_manufacture_assumption",
                 }
             },
+            {
+                "purchased": {
+                    "precision": "day",
+                    "value": "2026-12-01",
+                    "source": "reported",
+                }
+            },
             {"form": {"kind": "unsupported", "source": "label"}},
             {"growing_origin": {"place": "Yakima", "hemisphere": "north"}},
             {

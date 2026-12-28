@@ -132,7 +132,7 @@ async function open(page, url, language, dark) {
     {
       id: "e2f765c2-8732-44c8-be52-70738d619bb1",
       name: "Magnum · Northern growing region with a long package description",
-      purchase: { precision: "month", value: "2026-11" },
+      purchase: { precision: "month", value: "2026-11", source: "reported" },
       evaluated: "2026-12-01",
       factor: 0.9773345336599928,
       displayPurchase: ru ? "11.2026" : "11/2026",
@@ -144,7 +144,7 @@ async function open(page, url, language, dark) {
     {
       id: "4ea490ce-d719-4965-960c-4c811d8fbb03",
       name: "East Kent Golding · Long English retail label for the aroma addition",
-      purchase: { precision: "month", value: "2026-11" },
+      purchase: { precision: "month", value: "2026-11", source: "reported" },
       evaluated: "2026-12-02",
       factor: 0.9803940892907503,
       displayPurchase: ru ? "11.2026" : "11/2026",
