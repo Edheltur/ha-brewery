@@ -17,7 +17,7 @@ async function open(page, url, language, dark) {
   await card.locator(".batches ha-list-item-button").click();
   await card.locator("#batch-tab-technology").click();
   const ru = language === "ru";
-  const edit = card.getByRole("button", { name: ru ? "Настроить охмеление" : "Edit hop plan" });
+  const edit = card.getByRole("button", { name: ru ? "Изменить план охмеления" : "Edit hop plan" });
   await edit.click();
   const range = card.getByRole("button", {
     name: ru ? "Рассчитать диапазон IBU" : "Calculate IBU range",
@@ -144,10 +144,10 @@ async function open(page, url, language, dark) {
     {
       id: "4ea490ce-d719-4965-960c-4c811d8fbb03",
       name: "East Kent Golding · Long English retail label for the aroma addition",
-      purchase: { precision: "day", value: "2026-11-07" },
+      purchase: { precision: "month", value: "2026-11" },
       evaluated: "2026-12-02",
       factor: 0.9803940892907503,
-      displayPurchase: ru ? "07.11.2026" : "11/07/2026",
+      displayPurchase: ru ? "11.2026" : "11/2026",
       displayDay: ru ? "02.12.2026" : "12/02/2026",
       displayFactor: ru ? "0,9804" : "0.9804",
       grams: 15,

@@ -29,7 +29,6 @@ from custom_components.brewery.documents.hop_packages import HopPackages
 from custom_components.brewery.documents.hop_plan import (
     HopPlanOutdatedError,
     HopPlanStatus,
-    hop_plan_basis,
     snapshot_package,
 )
 from custom_components.brewery.documents.recipe_catalog import RecipeCatalog
@@ -41,7 +40,7 @@ from custom_components.brewery.domain.storage.sqlite import (
 )
 from scripts.catalog_validation.schemas import SCHEMAS
 
-_DAY = {"precision": "day", "value": "2026-01-01", "source": "label"}
+_MONTH = {"precision": "month", "value": "2026-01", "source": "reported"}
 _PLANNED = "2026-06-30T10:00:00+05:00"
 _VOLUMES = {
     "mash_water_volume": 20,
@@ -229,8 +228,8 @@ class HopPlanTest(unittest.TestCase):
         facts = {
             "name": "Cascade",
             "observed_on": "2026-01-01",
-            "purchased": _DAY,
-            "industrial_packed": _DAY,
+            "purchased": _MONTH,
+            "industrial_packed": _MONTH,
             "declared_aa_pct": 10,
             "home_storage": {"temperature_c": 20, "packaging": "air"},
         }
@@ -254,11 +253,18 @@ class HopPlanTest(unittest.TestCase):
         snapshot = original["packages"][package_id]
         self.assertEqual(snapshot["passport"], package.payload)
         aging = snapshot["aging"]
-        self.assertEqual(aging["exposures"], [{"days": 180, "retail_c": None}])
+        # Jan 1 industrial (observation bound), Jan 16 purchase, June 30 evaluation.
+        self.assertEqual(aging["period_days"], [15, 0, 165])
+        expected_days = 165 + 15 * 2 ** (-18 / 15) * 0.05
+        self.assertEqual(
+            aging["exposures"], [{"days": expected_days, "retail_c": None}]
+        )
         self.assertEqual(aging["loss"]["base"], 0.125)
         self.assertEqual(aging["loss"]["alternatives"], [0.25])
-        self.assertAlmostEqual(aging["factor"], 0.875)
-        self.assertAlmostEqual(aging["remaining_aa"], 0.0875)
+        self.assertAlmostEqual(aging["factor"], 0.875 ** (expected_days / 180))
+        self.assertAlmostEqual(
+            aging["remaining_aa"], 0.1 * 0.875 ** (expected_days / 180)
+        )
 
         moved = self.planning.reschedule(
             self.batch_id, "2026-12-27T10:00:00+05:00", expected_revision=saved.revision
@@ -288,7 +294,9 @@ class HopPlanTest(unittest.TestCase):
         refreshed = draft.plan["packages"][package_id]
         self.assertEqual(refreshed["passport"], package.payload)
         self.assertEqual(refreshed["evaluated_on"], "2026-12-27")
-        self.assertAlmostEqual(refreshed["aging"]["factor"], 0.875**2)
+        self.assertAlmostEqual(
+            refreshed["aging"]["factor"], 0.875 ** ((expected_days + 180) / 180)
+        )
 
         confirmed = self.planning.accept_hop_plan(draft)
         backup = self.path.with_name("restored.sqlite3")
@@ -305,121 +313,13 @@ class HopPlanTest(unittest.TestCase):
                     (confirmed, HopPlanStatus.CURRENT),
                 )
 
-    def test_legacy_month_snapshots_change_only_when_refreshed_and_accepted(self):
-        day = {"precision": "day", "value": "2026-06-30", "source": "label"}
-        month = {"precision": "month", "value": "2026-06", "source": "label"}
-        facts = {
-            "name": "Cascade",
-            "observed_on": "2026-06-30",
-            "industrial_packed": {**day, "value": "2026-06-01"},
-            "purchased": day,
-            "declared_aa_pct": 10,
-        }
-        retail = self.packages.create({**facts, "retail_repacked": month}).payload
-        unavailable = self.packages.create({**facts, "purchased": month}).payload
-        self.additions[0]["package_id"] = retail["id"]
-        self.additions[2]["package_id"] = unavailable["id"]
-        historical = {
-            "basis": hop_plan_basis(self.batch.payload, self.recipe.payload),
-            "additions": deepcopy(self.additions),
-            "packages": {
-                retail["id"]: {
-                    "passport": retail,
-                    "evaluated_on": "2026-06-30",
-                    "aging_version": "garetz-1",
-                    "aging": {
-                        "start": "2026-06-01",
-                        "retail": "2026-06-30",
-                        "start_source": "industrial_date",
-                        "calendar_hemisphere": None,
-                        "period_days": [29, 0, 0],
-                        # Independent legacy reference: 29 days at +2 °C, SF=.05.
-                        "factor": 0.9989917847136192,
-                        "remaining_aa": 0.09989917847136193,
-                        "ba": {
-                            "base": 0.0475,
-                            "alternatives": [0.02, 0.09],
-                            "from_catalog": False,
-                            "reference_conditions_unconfirmed": False,
-                        },
-                        "loss": {
-                            "base": 0.25,
-                            "alternatives": [0.35, 0.40],
-                            "from_catalog": False,
-                            "reference_conditions_unconfirmed": False,
-                        },
-                        "exposures": [{"days": 0.63114915838969, "retail_c": None}],
-                    },
-                },
-                unavailable["id"]: {
-                    "passport": unavailable,
-                    "evaluated_on": "2026-06-30",
-                    "aging_version": "garetz-1",
-                    "unavailable_reason": "day_required_for_purchase_or_industrial",
-                },
-            },
-            "forecast": {
-                "baseline_ibu": 23,
-                "model_version": "smph-1",
-                "input_basis": "0" * 64,
-            },
-        }
-        batch = self.loader.batch_payload(
-            {**self.batch.payload, "hop_plan": historical}
-        )
-        with self.store.transaction():
-            revision = self.store.replace(
-                "batch",
-                self.batch_id,
-                batch,
-                expected_revision=self.batch.revision,
-                summary=batch_summary(batch),
-            )
-
-        def assert_read_and_restore(expected, label):
-            backup = self.path.with_name(f"{label}.sqlite3")
-            with (
-                closing(sqlite3.connect(self.path)) as source,
-                closing(sqlite3.connect(backup)) as target,
-            ):
-                source.backup(target)
-            for path in (self.path, backup):
-                with open_document_store(path) as restored:
-                    planning = BatchPlanning(restored, DocumentLoader())
-                    document, status = planning.read_hop_plan(self.batch_id)
-                    self.assertEqual(status, HopPlanStatus.CURRENT)
-                    self.assertEqual(document.payload["hop_plan"], expected)
-
-        assert_read_and_restore(historical, "legacy")
-        draft = self.planning.refresh_hop_plan_aging(
-            self.batch_id, expected_revision=revision
-        )
-        self.assertEqual(draft.plan["additions"], self.additions)
-        self.assertNotIn("forecast", draft.plan)
-        for package in (retail, unavailable):
-            new = draft.plan["packages"][package["id"]]
-            self.assertEqual(new["passport"], package)
-            self.assertEqual(new["evaluated_on"], "2026-06-30")
-            self.assertEqual(new["aging_version"], "garetz-1/month-midpoint-1")
-            self.assertNotIn("unavailable_reason", new)
-        self.assertEqual(
-            draft.plan["packages"][retail["id"]]["aging"]["period_days"], [14, 15, 0]
-        )
-        self.assertEqual(
-            draft.plan["packages"][unavailable["id"]]["aging"]["purchase"], "2026-06-15"
-        )
-        assert_read_and_restore(historical, "pending")
-        accepted = self.planning.accept_hop_plan(draft)
-        self.assertEqual(accepted.payload["hop_plan"], draft.plan)
-        assert_read_and_restore(draft.plan, "accepted")
-
     def test_unknown_aa_and_technology_changes_preserve_absolute_doses(self):
         package = self.packages.create(
             {
                 "name": "Cascade",
                 "observed_on": "2026-01-01",
-                "industrial_packed": _DAY,
-                "purchased": _DAY,
+                "industrial_packed": _MONTH,
+                "purchased": _MONTH,
             }
         )
         package_id = package.payload["id"]
@@ -621,53 +521,40 @@ class HopPlanTest(unittest.TestCase):
         def month(value):
             return {"precision": "month", "value": value, "source": "reported"}
 
-        for packaging, expected in (
-            (None, (13.6448866141, 13.3756542123)),
-            ("vacuum", (13.6448866141, 13.3756542123)),
-            ("air", (13.49475254, 13.11544331)),
-        ):
-            with self.subTest(packaging=packaging):
-                retail = {"temperature_c": 4}
-                if packaging:
-                    retail["packaging"] = packaging
-                package = self.packages.create(
-                    {
-                        "name": "Magnum",
-                        "declared_aa_pct": 14,
-                        "observed_on": "2026-12-28",
-                        "harvest_year": {"value": 2025, "source": "reported"},
-                        "industrial_packed": month("2025-11"),
-                        "retail_repacked": month("2026-11"),
-                        "purchased": month("2026-12"),
-                        "retail_storage": retail,
-                        "home_storage": {"temperature_c": -18, "packaging": "vacuum"},
-                    }
-                )
-                evaluated_on = date(2026, 12, 28)
-                snapshot = snapshot_package(package.payload, evaluated_on)
-                aging = snapshot["aging"]
-                self.assertEqual(snapshot["passport"], package.payload)
-                self.assertEqual(snapshot["aging_version"], "garetz-1/month-midpoint-1")
-                self.assertEqual(
-                    (aging["start"], aging["retail"], aging["purchase"]),
-                    ("2025-11-15", "2026-11-15", "2026-12-14"),
-                )
-                self.assertEqual(aging["period_days"], [365, 29, 14])
-                self.assertEqual(
-                    aging["reported_intervals"][-1],
-                    {"fact": "purchased", "first": "2026-12-01", "last": "2026-12-31"},
-                )
-                self.assertAlmostEqual(
-                    aging["remaining_aa"] * 100, expected[0], places=7
-                )
-                self.assertAlmostEqual(
-                    14 * retention(aging["exposures"][0]["days"], 0.40),
-                    expected[1],
-                    places=7,
-                )
-                self.assertEqual(
-                    snapshot_package(package.payload, evaluated_on), snapshot
-                )
+        package = self.packages.create(
+            {
+                "name": "Magnum",
+                "declared_aa_pct": 14,
+                "observed_on": "2026-12-28",
+                "harvest_year": {"value": 2025, "source": "reported"},
+                "industrial_packed": month("2025-11"),
+                "retail_repacked": month("2026-11"),
+                "purchased": month("2026-12"),
+                "retail_storage": {"temperature_c": 4},
+                "home_storage": {"temperature_c": -18, "packaging": "vacuum"},
+            }
+        )
+        evaluated_on = date(2026, 12, 28)
+        snapshot = snapshot_package(package.payload, evaluated_on)
+        aging = snapshot["aging"]
+        self.assertEqual(snapshot["passport"], package.payload)
+        self.assertEqual(snapshot["aging_version"], "garetz-1/month-midpoint-1")
+        self.assertEqual(
+            (aging["start"], aging["retail"], aging["purchase"]),
+            ("2025-11-15", "2026-11-15", "2026-12-14"),
+        )
+        self.assertEqual(aging["period_days"], [365, 29, 14])
+        self.assertEqual(
+            aging["reported_intervals"][-1],
+            {"fact": "purchased", "first": "2026-12-01", "last": "2026-12-31"},
+        )
+        self.assertAlmostEqual(aging["remaining_aa"] * 100, 13.6448866141, places=7)
+        self.assertAlmostEqual(
+            14 * retention(aging["exposures"][0]["days"], 0.40),
+            13.3756542123,
+            places=7,
+        )
+        self.assertEqual(snapshot_package(package.payload, evaluated_on), snapshot)
 
         moved = self.planning.reschedule(
             self.batch_id,
@@ -717,17 +604,22 @@ class HopPlanTest(unittest.TestCase):
             (
                 "2024-02-29",
                 "2024-02",
-                "2024-02-29",
-                ("2024-02-15", "2024-02-29", "2024-02-29"),
+                "2024-02",
+                ("2024-02-04", "2024-02-08", "2024-02-15"),
             ),
-            ("2025-02-28", "2025-02-28", "2025-02", ("2025-02-28",) * 3),
+            (
+                "2025-02-28",
+                "2025-02",
+                "2025-02",
+                ("2025-02-04", "2025-02-07", "2025-02-14"),
+            ),
             (
                 "2026-01-31",
                 "2026-01",
                 "2026-01",
                 ("2026-01-04", "2026-01-08", "2026-01-16"),
             ),
-            ("2026-01-14", "2026-01-15", "2026-01", None),
+            ("2026-01-14", "2026-02", "2026-01", None),
         ):
             with self.subTest(observed=observed):
                 facts = {"name": "Magnum", "observed_on": observed}
@@ -738,7 +630,7 @@ class HopPlanTest(unittest.TestCase):
                 ):
                     facts[key] = {
                         "value": value,
-                        "precision": "month" if len(value) == 7 else "day",
+                        "precision": "month",
                         "source": "reported",
                     }
                 package = self.packages.create(facts)
@@ -764,12 +656,12 @@ class HopPlanTest(unittest.TestCase):
                     )
 
     def test_partial_dates_distinguish_conflicts_and_keep_original_precision(self):
-        month = {"precision": "month", "value": "2026-01", "source": "label"}
+        month = {"precision": "month", "value": "2026-01", "source": "reported"}
         facts = {"name": "Cascade", "observed_on": "2026-03-01", "purchased": month}
         for industrial, reason in (
-            (_DAY, None),
+            (_MONTH, None),
             (
-                {**_DAY, "value": "2026-02-01"},
+                {**_MONTH, "value": "2026-02"},
                 "industrial_after_retail_purchase_or_observation",
             ),
             (
@@ -833,11 +725,11 @@ class HopPlanTest(unittest.TestCase):
             "name": variety,
             "declared_aa_pct": 9,
             "observed_on": "2026-06-30",
-            "form": {"kind": "pellet", "source": "label"},
-            "harvest_year": {"value": 2026, "source": "label"},
+            "form": {"kind": "pellet", "source": "reported"},
+            "harvest_year": {"value": 2026, "source": "reported"},
         }
         if origin is not None:
-            facts["growing_origin"] = {"place": origin, "source": "label"}
+            facts["growing_origin"] = {"place": origin, "source": "reported"}
         pkg = self.packages.create(facts)
         self.additions = [
             {
@@ -1167,11 +1059,11 @@ class HopPlanTest(unittest.TestCase):
         facts = {
             "name": "Cascade",
             "observed_on": "2026-12-16",
-            "purchased": {**_DAY, "value": "2026-12-16"},
-            "retail_repacked": {**_DAY, "value": "2026-10-20"},
+            "purchased": {**_MONTH, "value": "2026-12"},
+            "retail_repacked": {**_MONTH, "value": "2026-10"},
             "growing_origin": {"place": "Yakima", "source": "reported"},
         }
-        for hemisphere, days in ((None, 172), ("south", 172), ("north", 353)):
+        for hemisphere, days in ((None, 168), ("south", 168), ("north", 349)):
             with self.subTest(hemisphere=hemisphere):
                 origin = dict(facts["growing_origin"])
                 if hemisphere is not None:
@@ -1185,7 +1077,7 @@ class HopPlanTest(unittest.TestCase):
                 self.assertEqual(
                     snapshot["passport"]["facts"]["growing_origin"], origin
                 )
-                self.assertEqual(snapshot["aging"]["period_days"], [days, 57, 0])
+                self.assertEqual(snapshot["aging"]["period_days"], [days, 53, 8])
                 self.packages.update(package_id, package.revision, facts)
                 self.assertEqual(
                     self.planning.read_hop_plan(self.batch_id),
@@ -1236,11 +1128,11 @@ class HopPlanTest(unittest.TestCase):
                     {
                         "name": "Cascade",
                         "observed_on": "2026-12-05",
-                        "purchased": {**_DAY, "value": "2026-12-05"},
+                        "purchased": {**_MONTH, "value": "2026-12"},
                         "retail_repacked": {
                             "precision": "month",
                             "value": f"2026-{month}",
-                            "source": "retail_manufacture_assumption",
+                            "source": "reported",
                         },
                     }
                 )

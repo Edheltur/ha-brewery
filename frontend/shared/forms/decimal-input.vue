@@ -33,6 +33,7 @@ const props = defineProps<{
   restoreFocus?: boolean;
   draftFocusName?: string;
   upgradeHaInput?: boolean;
+  appearance?: "outlined" | "material";
 }>();
 const emit = defineEmits<{
   input: [value: string];
@@ -170,7 +171,12 @@ let restored = false;
     ref="frame"
     @focusout="blurred = Boolean(deferredError)"
     class="decimal"
-    :class="{ stacked, invalid: error || pairInvalid, disabled }"
+    :class="{
+      stacked,
+      invalid: error || pairInvalid,
+      disabled,
+      material: appearance === 'material',
+    }"
     :style="{
       '--decimal-reading-width': `${readingWidth}px`,
       flexBasis: fitReading ? `min(100%, max(16ch, ${readingWidth}px))` : undefined,
@@ -234,7 +240,8 @@ let restored = false;
         'accessible-label': accessibleLabel ?? label,
       }"
       type="text"
-      appearance="outlined"
+      :appearance="appearance ?? 'outlined'"
+      :label.prop="appearance === 'material' && !stacked ? label : undefined"
       :inputmode="signed ? undefined : 'decimal'"
       :value.prop="value"
       :hint.prop="error ? undefined : helper"
@@ -245,7 +252,7 @@ let restored = false;
       @input="$emit('input', ($event.currentTarget as HTMLInputElement).value)"
     >
       <span
-        v-if="!stacked && label"
+        v-if="!stacked && label && appearance !== 'material'"
         class="start"
         slot="start"
         aria-hidden="true"
@@ -404,5 +411,21 @@ ha-input:focus-within::part(wa-base) {
   box-shadow:
     inset 1px 0 var(--field-border),
     inset -1px 0 var(--field-border);
+}
+.material .native,
+.material .heading {
+  background: var(--secondary-background-color);
+  border-inline: 0;
+  border-block-start: 0;
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
+  box-shadow: none;
+}
+.material:not(.stacked) .native {
+  min-block-size: 56px;
+}
+.material ha-input::part(wa-base),
+.material ha-input:focus-within::part(wa-base) {
+  box-shadow: none;
 }
 </style>

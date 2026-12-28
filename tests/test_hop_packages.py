@@ -50,38 +50,38 @@ class HopPackageWebSocketTest(WebSocketTestCase):
             **_FACTS,
             "declared_aa_pct": 0,
             "industrial_packed": {
-                "precision": "day",
-                "value": "2026-10-10",
-                "source": "label",
+                "precision": "month",
+                "value": "2026-10",
+                "source": "reported",
             },
             "purchased": {
-                "precision": "day",
-                "value": "2026-12-10",
+                "precision": "month",
+                "value": "2026-12",
                 "source": "reported",
             },
         }
         preview = (await self._package("preview", facts=facts))["result"]
         self.assertEqual(preview["evaluated_on"], facts["observed_on"])
-        self.assertEqual(preview["aging"]["period_days"], [61, 0, 16])
+        self.assertEqual(preview["aging"]["period_days"], [58, 0, 13])
         self.assertEqual(preview["aging"]["remaining_aa"], 0)
 
         facts["retail_repacked"] = {
             "precision": "month",
             "value": "2026-12",
-            "source": "retail_manufacture_assumption",
+            "source": "reported",
         }
         preview = (await self._package("preview", facts=facts))["result"]
         self.assertEqual(preview["passport"]["facts"], facts)
         self.assertEqual(preview["aging_version"], "garetz-1/month-midpoint-1")
-        self.assertEqual(preview["aging"]["retail"], "2026-12-05")
-        self.assertEqual(preview["aging"]["purchase"], "2026-12-10")
-        self.assertEqual(preview["aging"]["period_days"], [56, 5, 16])
+        self.assertEqual(preview["aging"]["retail"], "2026-12-07")
+        self.assertEqual(preview["aging"]["purchase"], "2026-12-13")
+        self.assertEqual(preview["aging"]["period_days"], [52, 6, 13])
         self.assertEqual(
             preview["aging"]["reported_intervals"][1],
             {"fact": "retail_repacked", "first": "2026-12-01", "last": "2026-12-31"},
         )
 
-        facts["purchased"]["value"] = "2026-11-30"
+        facts["purchased"]["value"] = "2026-11"
         preview = (await self._package("preview", facts=facts))["result"]
         self.assertEqual(
             preview["unavailable_reason"], "retail_after_purchase_or_observation"
@@ -103,22 +103,26 @@ class HopPackageWebSocketTest(WebSocketTestCase):
         facts = {
             **_FACTS,
             "declared_aa_pct": 0,
-            "form": {"kind": "unsupported", "label": "CO₂ extract", "source": "label"},
+            "form": {
+                "kind": "unsupported",
+                "label": "CO₂ extract",
+                "source": "reported",
+            },
             "growing_origin": {
                 "place": "Germany",
                 "source": "reported",
                 "hemisphere": "north",
             },
-            "harvest_year": {"value": 2027, "source": "label"},
+            "harvest_year": {"value": 2027, "source": "reported"},
             "industrial_packed": {
-                "precision": "day",
-                "value": "2027-01-03",
-                "source": "label",
+                "precision": "month",
+                "value": "2027-01",
+                "source": "reported",
             },
             "retail_repacked": {
                 "precision": "month",
                 "value": "2026-11",
-                "source": "retail_manufacture_assumption",
+                "source": "reported",
             },
             "home_storage": {"temperature_c": -18, "packaging": "vacuum"},
         }
@@ -211,7 +215,14 @@ class HopPackageWebSocketTest(WebSocketTestCase):
                 }
             },
             {"retail_storage": {"temperature_c": -18}},
-            {"retail_storage": {"packaging": "nitrogen"}},
+            {"retail_storage": {"packaging": "air"}},
+            {
+                "purchased": {
+                    "precision": "month",
+                    "value": "2026-12",
+                    "source": "label",
+                }
+            },
             {"remaining_aa_pct": 7},
             {"weight_g": 100},
             {"f": 0.9},

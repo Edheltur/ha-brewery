@@ -1,6 +1,5 @@
 """Garetz storage estimates from one package's dated facts."""
 
-from calendar import monthrange
 from dataclasses import dataclass
 from datetime import date
 from enum import StrEnum
@@ -11,7 +10,7 @@ ASSUMPTIONS_VERSION = "garetz-1"
 
 
 class Packaging(StrEnum):
-    """Barrier conditions selectable for retail and home storage."""
+    """Barrier conditions selectable for home storage."""
 
     VACUUM = "vacuum"
     AIR = "air"
@@ -36,33 +35,13 @@ class DateIssue(StrEnum):
 
 
 @dataclass(frozen=True, slots=True)
-class RetailDate:
-    """Original retail date, optionally month-precision or inferred from a label."""
-
-    year: int
-    month: int
-    day: int | None = None
-    from_manufacture_label: bool = False
-
-    def __post_init__(self) -> None:
-        date(self.year, self.month, self.day if self.day is not None else 1)
-
-    def latest(self) -> date:
-        """Return the upper endpoint before applying other package facts."""
-        day = self.day
-        if day is None:
-            day = monthrange(self.year, self.month)[1]
-        return date(self.year, self.month, day)
-
-
-@dataclass(frozen=True, slots=True)
 class PackageDates:
     """Original facts. Hemisphere comes only from the growing location."""
 
     observed: date
     purchase: date | None = None
     industrial: date | None = None
-    retail: RetailDate | None = None
+    retail: date | None = None
     harvest_year: int | None = None
     hemisphere: Hemisphere | None = None
 
@@ -92,17 +71,11 @@ class StorageTimeline:
 
 
 def resolve_timeline(facts: PackageDates, brew: date) -> StorageTimeline | DateIssue:
-    """Resolve the latest compatible retail date and the AA reference date."""
+    """Resolve the AA reference date for the selected calendar days."""
     limit = min(facts.purchase, facts.observed) if facts.purchase else facts.observed
-    retail = None
-    if facts.retail is not None:
-        retail = facts.retail.latest()
-        if facts.retail.day is None:
-            retail = min(retail, limit)
-        if retail > limit or (retail.year, retail.month) != (
-            facts.retail.year,
-            facts.retail.month,
-        ):
+    retail = facts.retail
+    if retail is not None:
+        if retail > limit:
             return DateIssue.RETAIL_AFTER_LIMIT
         limit = retail
     if facts.industrial is not None and facts.industrial > limit:
@@ -190,7 +163,6 @@ class StorageConditions:
 
     retail_c: Literal[4, 12, 20] | None = None
     home_c: Literal[-18, 4, 20] | None = None
-    retail_packaging: Packaging | None = None
     home_packaging: Packaging | None = None
 
 
@@ -301,7 +273,7 @@ def estimate_aging(
                         StoragePeriod(
                             retail,
                             temperature,
-                            _packing_factor(conditions.retail_packaging),
+                            0.5,
                         ),
                     )
                 ),

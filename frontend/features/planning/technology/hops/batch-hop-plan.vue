@@ -13,6 +13,7 @@ import {
   quantityUnitLabel,
 } from "../../../../shared/formatting/quantity-format";
 import { restoreDeletionFocus } from "../../../../shared/ha/ha-confirm-deletion";
+import { pencilIcon } from "../../../../shared/components/pencil-icon";
 import DecimalInput from "../../../../shared/forms/decimal-input.vue";
 import { decimalFormatter, parseDecimal } from "../../../../shared/forms/form-values";
 import { callBreweryWS, wsErrorCode } from "../../../../websocket/home-assistant";
@@ -69,6 +70,7 @@ const picker = shallowRef<{ index: number; returnTo: HTMLElement }>();
 const passportPicker = useTemplateRef<InstanceType<typeof HopPassportPicker>>("passportPicker");
 const conflictedPackage = ref<string>();
 const editButton = shallowRef<HTMLElement>();
+const editHeading = useTemplateRef<HTMLElement>("editHeading");
 const restoreEditFocus = ref(false);
 const aging = shallowRef<Plan>();
 const base = shallowRef<Batch>();
@@ -142,6 +144,7 @@ function open(event: Event) {
       : undefined,
     pinned: source.dose.package_id ? reviewedPackages.value?.[source.dose.package_id] : undefined,
   }));
+  void nextTick(() => editHeading.value?.focus({ preventScroll: true }));
 }
 function close(focus = true) {
   rows.value = undefined;
@@ -746,7 +749,18 @@ function unavailableAging(row: Row) {
 
 <template>
   <section v-if="summary.length || saved || editing" :aria-label="t('hop_plan.title')">
-    <h3>{{ t("hop_plan.title") }}</h3>
+    <div class="editor-heading">
+      <h3 ref="editHeading" tabindex="-1">{{ t("hop_plan.title") }}</h3>
+      <ha-icon-button
+        v-if="writable && batch.hop_editor_rows?.length"
+        v-show="!editing"
+        :path="pencilIcon"
+        :label="t('hop_plan.edit')"
+        :title="t('hop_plan.edit')"
+        :disabled.prop="blocked"
+        @click="open"
+      />
+    </div>
     <div v-show="!editing">
       <ul class="summary">
         <li v-for="(hop, index) in summary" :key="index">
@@ -773,16 +787,6 @@ function unavailableAging(row: Row) {
           <span v-if="snapshot.aging?.purchase"> · {{ t("hop_passport.month_basis") }}</span>
         </p>
       </template>
-      <ha-button
-        v-if="writable && batch.hop_editor_rows?.length"
-        type="button"
-        appearance="outlined"
-        :disabled.prop="blocked"
-        @click="open"
-      >
-        <ha-icon slot="start" icon="mdi:pencil" />
-        {{ t("hop_plan.edit") }}
-      </ha-button>
     </div>
 
     <div v-if="rows" class="editor">
@@ -863,14 +867,6 @@ function unavailableAging(row: Row) {
               <span v-if="estimate(row)?.aging?.purchase">
                 · {{ t("hop_passport.month_basis") }}</span
               >
-              <span
-                v-if="
-                  estimate(row)?.passport.facts.retail_repacked?.source ===
-                  'retail_manufacture_assumption'
-                "
-              >
-                · {{ t("hop_passport.retail_manufacture_assumption") }}
-              </span>
             </small>
           </div>
           <div>
@@ -897,6 +893,9 @@ function unavailableAging(row: Row) {
             </ha-checkbox>
           </div>
         </div>
+        <small v-if="rows.some((row) => row.source.correctable)">
+          {{ t("hop_plan.correction_hint") }}
+        </small>
         <div class="actions">
           <ha-button
             type="button"
@@ -1149,6 +1148,16 @@ section {
   min-inline-size: 0;
   overflow-wrap: anywhere;
   container-type: inline-size;
+}
+.editor-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--ha-space-2, 8px);
+  --ha-icon-button-size: 44px;
+}
+.editor-heading ha-icon-button {
+  flex-shrink: 0;
 }
 .forecasts,
 .rows,

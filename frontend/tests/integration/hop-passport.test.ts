@@ -115,10 +115,10 @@ it("selects colliding passports by ID and saves a comma AA with month precision 
   await ui.click("New passport");
   await ui.input(".passport-editor > label ha-input", "Northern Brewer");
   await ui.input(".decimal input", "7,25");
-  await ui.input("input[type=month]", "2026-12");
-  await ui.input("ha-expansion-panel ha-input[type=text]", "Yakima");
+  await ui.input("input[aria-label='Retail repacking']", "2026-12");
+  await ui.input('ha-input[accessible-label="Growing location"]', "Yakima");
   const hemisphere = [
-    ...ui.host.querySelectorAll<HTMLSelectElement>("ha-expansion-panel select"),
+    ...ui.host.querySelectorAll<HTMLSelectElement>(".passport-editor select"),
   ].find((item) => [...item.options].some((option) => option.value === "north"))!;
   hemisphere.value = "north";
   hemisphere.dispatchEvent(new Event("change"));
@@ -389,6 +389,8 @@ it("formats aging estimates with HA numbers while preserving declared AA", async
     return {
       evaluated_on: facts.observed_on,
       aging: {
+        start: facts.observed_on,
+        purchase: facts.observed_on,
         period_days: [0, 0, 0],
         factor: 0.9803940892907503,
         remaining_aa: facts.declared_aa_pct! / 100,
@@ -446,90 +448,156 @@ it("formats aging estimates with HA numbers while preserving declared AA", async
   expect(ui.picked).toHaveBeenLastCalledWith(rows[1]);
 });
 
-it.each(["day", "month"] as const)(
-  "shows a zero retail period with a recorded %s date",
-  async (precision) => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    const row = passport("first");
-    row.package.facts.purchased = { precision: "day", value: "2026-12-26", source: "reported" };
-    const retailDate = precision === "month" ? "2026-12" : "2026-12-26";
-    row.package.facts.retail_repacked = {
-      precision,
-      value: retailDate,
-      source: "label",
-    };
-    const ui = await mount((message) =>
-      message.type === list
-        ? [row]
-        : {
-            evaluated_on: row.package.facts.observed_on,
-            aging: { period_days: [0, 0, 0], factor: 1, remaining_aa: null },
-          },
-    );
-    await ui.edit();
-    const zeroPeriod = () => ui.host.textContent?.includes("Retail period is 0 days.");
-    expect(zeroPeriod()).toBe(precision === "day");
-    await vi.advanceTimersByTimeAsync(350);
-    await flush();
-    expect(zeroPeriod()).toBe(true);
-    expect(ui.host.textContent).not.toContain("Without a repacking date");
-    expect(ui.host.querySelector<HTMLInputElement>("input[type=month]")?.value).toBe(
-      retailDate.slice(0, 7),
-    );
-  },
-);
-
-it.each(["air", "vacuum"] as const)(
-  "preserves saved day, origin and retail %s when editing",
-  async (packaging) => {
-    let row = passport("first");
-    const original: HopPassport["package"]["facts"] = {
-      ...row.package.facts,
-      purchased: { precision: "day", value: "2026-12-26", source: "label" },
-      retail_repacked: {
-        precision: "day",
-        value: "2026-11-24",
-        source: "retail_manufacture_assumption",
+it("preserves reported month dates and home packaging when editing", async () => {
+  let row = passport("first");
+  const original: HopPassport["package"]["facts"] = {
+    ...row.package.facts,
+    purchased: { precision: "month", value: "2026-12", source: "reported" },
+    retail_repacked: {
+      precision: "month",
+      value: "2026-11",
+      source: "reported",
+    },
+    harvest_year: { value: 2025, source: "reported" },
+    growing_origin: { place: " Yakima ", source: "reported" },
+    form: { kind: "unsupported", label: " Cryo ", source: "reported" },
+    industrial_packed: { precision: "month", value: "2025-11", source: "reported" },
+    retail_storage: { temperature_c: 4 },
+    home_storage: { temperature_c: 4, packaging: "air" },
+  };
+  row.package.facts = original;
+  const ui = await mount((message) => {
+    if (message.type === list) return [row];
+    row = {
+      ...row,
+      revision: row.revision + 1,
+      package: {
+        ...row.package,
+        facts: message.facts as HopPassport["package"]["facts"],
       },
-      harvest_year: { value: 2025, source: "label" },
-      growing_origin: { place: " Yakima ", source: "label" },
-      form: { kind: "unsupported", label: " Cryo ", source: "label" },
-      industrial_packed: { precision: "day", value: "2025-11-18", source: "label" },
-      retail_storage: { temperature_c: 4, packaging },
     };
-    row.package.facts = original;
-    const ui = await mount((message) => {
-      if (message.type === list) return [row];
-      row = {
-        ...row,
-        revision: row.revision + 1,
-        package: {
-          ...row.package,
-          facts: message.facts as HopPassport["package"]["facts"],
-        },
-      };
-      return row;
-    });
-    await ui.edit();
-    await ui.input(".decimal input", "0");
-    await ui.input("input[aria-label='Purchase']", "2026-10");
-    await ui.input("input[aria-label='Purchase']", "2026-12");
-    await ui.click("Save");
-    expect(row.package.facts).toEqual({ ...original, declared_aa_pct: 0 });
-    await ui.edit();
-    await ui.input("input[aria-label='Purchase']", "2027-01");
-    const clear = ui.host.querySelector<HTMLElement>(
-      "ha-button[aria-label='Clear date · Retail repacking']",
-    );
-    expect(clear).toBeTruthy();
-    clear!.click();
+    return row;
+  });
+  await ui.edit();
+  await ui.input(".decimal input", "0");
+  await ui.input("input[aria-label='Purchase']", "2026-10");
+  await ui.input("input[aria-label='Purchase']", "2026-12");
+  await ui.click("Save");
+  expect(row.package.facts).toEqual({ ...original, declared_aa_pct: 0 });
+  await ui.edit();
+  await ui.input("input[aria-label='Purchase']", "2027-01");
+  const clear = ui.host.querySelector<HTMLElement>(
+    "ha-icon-button[label='Clear date · Retail repacking']",
+  );
+  expect(clear).toBeTruthy();
+  clear!.click();
+  await flush();
+  await ui.click("Save");
+  const { retail_repacked: _, ...remaining } = original;
+  expect(row.package.facts).toEqual({
+    ...remaining,
+    declared_aa_pct: 0,
+    purchased: { precision: "month", value: "2027-01", source: "reported" },
+  });
+});
+
+it("records the selected variety and only confirmed growing locations", async () => {
+  const match = (slug: string, countries: string[]) => ({
+    name: "East Kent Golding",
+    key: { slug, source: "listehoublon", version: "fixture" },
+    countries,
+    aa_pct: { kind: "point", value: 5.5 },
+  });
+  const matches = [
+    match("england", ["Royaume-Uni"]),
+    match("several", ["Royaume-Uni", "France"]),
+    match("unknown", ["Author's region"]),
+  ];
+  const ui = await mount((message) => {
+    if (message.type === list) return [];
+    if (message.type === "brewery/hop_packages/search") return matches;
+    expect(message.type).toBe(create);
+    return {
+      ...passport("created"),
+      package: { id: "created", facts: message.facts },
+    };
+  });
+  await ui.click("New passport");
+  await ui.input(".passport-editor > label ha-input", "East Kent Golding");
+  const search = async () => {
+    const pencil = ui.host.querySelector<HTMLElement>(".selected-card ha-icon-button");
+    if (pencil) {
+      pencil.click();
+      await flush();
+    } else await ui.click("Find variety card");
+    expect(ui.host.textContent).not.toContain("england");
+    expect(ui.host.textContent).toContain("United Kingdom");
+  };
+  const choose = async (index: number) => {
+    ui.host.querySelectorAll<HTMLElement>(".candidates ha-list-item-button")[index].click();
     await flush();
-    await ui.click("Save");
-    const { retail_repacked: _, ...remaining } = original;
-    expect(row.package.facts).toEqual({
-      ...remaining,
-      declared_aa_pct: 0,
-      purchased: { precision: "month", value: "2027-01", source: "reported" },
-    });
-  },
-);
+  };
+  const originSelector = 'ha-input[accessible-label="Growing location"]';
+  const origin = () => ui.host.querySelector<HTMLInputElement>(originSelector)?.value;
+  await search();
+  await choose(1);
+  expect(ui.host.textContent).not.toContain("Use growing location");
+  await search();
+  await choose(2);
+  expect(ui.host.textContent).not.toContain("Use growing location");
+  await search();
+  await choose(0);
+  expect(origin()).toBe("");
+  expect(ui.host.textContent).toContain("Use growing location United Kingdom");
+  await ui.click("Use growing location United Kingdom");
+  expect(origin()).toBe("United Kingdom");
+  await ui.input(originSelector, "Kent");
+  await search();
+  await ui.click("Cancel");
+  expect(origin()).toBe("Kent");
+  await ui.click("Save");
+  expect(ui.request).toHaveBeenLastCalledWith({
+    type: create,
+    facts: {
+      name: "East Kent Golding",
+      observed_on: expect.any(String),
+      growing_origin: { source: "reported", place: "Kent" },
+    },
+    selection: matches[0].key,
+  });
+});
+
+it("refreshes the new passport preview when the Home Assistant day changes before save", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  vi.setSystemTime(new Date("2026-12-28T18:59:50Z"));
+  const preview = "brewery/hop_packages/preview";
+  const ui = await mount((message) => {
+    if (message.type === list) return [];
+    if (message.type === preview)
+      return { evaluated_on: (message.facts as HopPassport["package"]["facts"]).observed_on };
+    expect(message.type).toBe(create);
+    return { ...passport("created"), package: { id: "created", facts: message.facts } };
+  });
+  ui.client.value = { ...ui.client.value, config: { time_zone: "Asia/Yekaterinburg" } };
+  await flush();
+  await ui.click("New passport");
+  await ui.input(".passport-editor > label ha-input", "Magnum");
+  await vi.advanceTimersByTimeAsync(350);
+  expect(ui.request).toHaveBeenLastCalledWith({
+    type: preview,
+    facts: { name: "Magnum", observed_on: "2026-12-28" },
+  });
+  vi.setSystemTime(new Date("2026-12-28T19:00:10Z"));
+  await ui.click("Save");
+  expect(ui.request.mock.calls.some(([request]) => request.type === create)).toBe(false);
+  await vi.advanceTimersByTimeAsync(350);
+  expect(ui.request).toHaveBeenLastCalledWith({
+    type: preview,
+    facts: { name: "Magnum", observed_on: "2026-12-29" },
+  });
+  await ui.click("Save");
+  expect(ui.request).toHaveBeenLastCalledWith({
+    type: create,
+    facts: { name: "Magnum", observed_on: "2026-12-29" },
+  });
+});

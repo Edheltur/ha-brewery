@@ -12,7 +12,6 @@ const agingReasons = {
   retail_after_purchase_or_observation: "retail_after_limit",
   industrial_after_retail_purchase_or_observation: "industrial_after_limit",
   date_before_harvest_year: "before_harvest",
-  day_required_for_purchase_or_industrial: "day_required",
   missing_purchase: "missing_purchase",
   missing_start: "missing_start",
 } as const;

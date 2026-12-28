@@ -12,7 +12,6 @@ from custom_components.brewery.domain.calculations.hop_aging import (
     AgingEstimate,
     Exposure,
     PackageDates,
-    RetailDate,
     StorageConditions,
     estimate_aging,
 )
@@ -51,7 +50,7 @@ def _aging(*, retail_c=None, aa0=0.10, repacked=True) -> AgingEstimate:
             purchase,
             purchase=purchase,
             industrial=date(2025, 11, 1),
-            retail=RetailDate(2025, 12, 1) if repacked else None,
+            retail=date(2025, 12, 1) if repacked else None,
         ),
         date(2026, 9, 1),
         aa0=aa0,

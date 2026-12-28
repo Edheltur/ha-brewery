@@ -138,16 +138,26 @@ const qaPassport = {
       declared_aa_pct: 14,
       observed_on: "2026-12-28",
       retail_repacked: {
-        precision: "day",
-        value: "2026-11-18",
-        source: "retail_manufacture_assumption",
+        precision: "month",
+        value: "2026-11",
+        source: "reported",
       },
-      industrial_packed: { precision: "day", value: "2025-11-12", source: "label" },
-      purchased: { precision: "day", value: "2026-12-28", source: "label" },
-      retail_storage: { temperature_c: 4, packaging: "air" },
+      industrial_packed: { precision: "month", value: "2025-11", source: "reported" },
+      purchased: { precision: "month", value: "2026-12", source: "reported" },
+      retail_storage: { temperature_c: 4 },
+      home_storage: { packaging: "air" },
     },
   },
 };
+const passportCandidates = [
+  ["east-kent-golding", "East Kent Golding", ["Royaume-Uni"], 5.5],
+  ["golding-two", "East Kent Golding", ["Royaume-Uni", "France"], 5.8],
+].map(([slug, name, countries, aa]) => ({
+  key: { slug, source: "listehoublon", version: "fixture" },
+  name,
+  countries,
+  aa_pct: { kind: "point", value: aa },
+}));
 let passportRows = [
   qaPassport,
   { ...qaPassport, package: { ...qaPassport.package, id: "ea3cc848-5505-474d-b01b-ec8f4b9965a2" } },
@@ -203,8 +213,8 @@ const rangeRows = [
     "East Kent Golding · Long English retail label for the aroma addition",
     15,
     "4ea490ce-d719-4965-960c-4c811d8fbb03",
-    "day",
-    "2026-11-07",
+    "month",
+    "2026-11",
     "2026-12-02",
     0.9803940892907503,
   ],
@@ -219,7 +229,10 @@ const rangeRows = [
   },
   correctable: index === 0,
   snapshot: {
-    passport: { id, facts: { name, declared_aa_pct: 5.7, purchased: { precision, value } } },
+    passport: {
+      id,
+      facts: { name, declared_aa_pct: 5.7, purchased: { precision, value, source: "reported" } },
+    },
     evaluated_on,
     aging: { factor },
   },
@@ -1083,23 +1096,33 @@ const callWS = async (msg) => {
     case "brewery/hop_packages/list":
       if (!hopPassport) throw Error(msg.type);
       return structuredClone(passportRows);
+    case "brewery/hop_packages/search":
+      if (!hopPassport) throw Error(msg.type);
+      return structuredClone(passportCandidates);
     case "brewery/hop_packages/preview":
       if (!hopPassport) throw Error(msg.type);
       return {
         evaluated_on: "2026-12-28",
         aging_version: "garetz-1/month-midpoint-1",
         aging: {
-          purchase: "2026-12-28",
-          period_days: [365, 29, 0],
+          start: "2025-11-15",
+          retail: "2026-11-15",
+          purchase: "2026-12-14",
+          period_days: [365, 29, 14],
           factor: 0.96,
           remaining_aa: 0.134,
         },
       };
     case "brewery/hop_packages/create": {
       if (!hopPassport) throw Error(msg.type);
+      const candidate = passportCandidates.find(({ key }) => key.slug === msg.selection?.slug);
       const row = {
         revision: 1,
-        package: { id: "ea3cc848-5505-474d-b01b-ec8f4b9965a4", facts: msg.facts },
+        package: {
+          id: "ea3cc848-5505-474d-b01b-ec8f4b9965a4",
+          facts: msg.facts,
+          ...(candidate && { catalog: { key: candidate.key, card: candidate } }),
+        },
       };
       passportRows.push(row);
       return structuredClone(row);

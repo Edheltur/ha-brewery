@@ -1,7 +1,10 @@
 <script setup lang="ts">
+import { pencilIcon } from "../../shared/components/pencil-icon";
+import { useDelayedPending } from "../../shared/components/use-delayed-pending";
 import { createQuantityFormatter } from "../../shared/formatting/quantity-format";
 import {
   computed,
+  nextTick,
   onMounted,
   onScopeDispose,
   reactive,
@@ -34,12 +37,14 @@ const props = defineProps<{
   passport?: HopPassport;
   disabled: boolean;
   cancelDisabled?: boolean;
+  saving?: boolean;
 }>();
 const emit = defineEmits<{
   save: [facts: HopFacts, selection: HopSelection];
   close: [];
 }>();
 const nameInput = useTemplateRef<HTMLElement>("nameInput");
+const searchButton = useTemplateRef<HTMLElement>("searchButton");
 onMounted(() => nameInput.value?.focus({ preventScroll: true }));
 const { state: selectorState } = useHaComponents(
   () => ["selector"],
@@ -57,6 +62,22 @@ const facts = reactive<HopFacts>(
 );
 const aa = ref(facts.declared_aa_pct === undefined ? "" : format.value(facts.declared_aa_pct));
 const year = ref(facts.harvest_year?.value.toString() ?? "");
+const earliestYear = ref<number>();
+const harvestYears = computed(() => {
+  const current = Number(passportDateToday(props.hass.config?.time_zone).slice(0, 4));
+  const first = earliestYear.value ?? Math.max(1, current - 15);
+  const known = Number(year.value);
+  const years = Array.from({ length: current - first + 1 }, (_, index) => current - index);
+  if (known && !years.includes(known)) years.push(known);
+  return [
+    { value: "", label: t("hop_passport.unknown") },
+    ...years.sort((a, b) => b - a).map((value) => ({ value: String(value), label: String(value) })),
+  ];
+});
+function showEarlierYears() {
+  const current = Number(passportDateToday(props.hass.config?.time_zone).slice(0, 4));
+  earliestYear.value = Math.max(1, (earliestYear.value ?? current - 15) - 25);
+}
 const place = ref(facts.growing_origin?.place ?? "");
 const hemisphere = ref<"north" | "south" | "">(facts.growing_origin?.hemisphere ?? "");
 const form = ref<NonNullable<HopFacts["form"]>["kind"] | "">(facts.form?.kind ?? "");
@@ -65,6 +86,7 @@ const selection = ref<HopSelection>(undefined);
 const chosen = ref<HopCandidate>();
 const list = ref<HopCandidate[]>();
 const searching = ref(false);
+const searchIndicator = useDelayedPending(() => searching.value);
 const searchFailed = ref(false);
 const invalid = ref(false);
 const dateValidity = reactive({ purchased: true, retail_repacked: true, industrial_packed: true });
@@ -114,7 +136,13 @@ async function search() {
   }
 }
 
+function finishSearch() {
+  clearSearch();
+  void nextTick(() => searchButton.value?.focus({ preventScroll: true }));
+}
+
 function select(card: HopCandidate | null) {
+  finishSearch();
   chosen.value = card ?? undefined;
   selection.value = card?.key ?? null;
 }
@@ -122,6 +150,36 @@ function select(card: HopCandidate | null) {
 const card = computed(() =>
   selection.value === undefined ? existing?.catalog?.card : chosen.value,
 );
+const catalogCountries: Readonly<Record<string, { en: string; ru: string }>> = {
+  "Afrique du Sud": { en: "South Africa", ru: "ЮАР" },
+  Allemagne: { en: "Germany", ru: "Германия" },
+  Argentine: { en: "Argentina", ru: "Аргентина" },
+  Australie: { en: "Australia", ru: "Австралия" },
+  Belgique: { en: "Belgium", ru: "Бельгия" },
+  Canada: { en: "Canada", ru: "Канада" },
+  Danemark: { en: "Denmark", ru: "Дания" },
+  France: { en: "France", ru: "Франция" },
+  Japon: { en: "Japan", ru: "Япония" },
+  "Nouvelle-Zélande": { en: "New Zealand", ru: "Новая Зеландия" },
+  Pologne: { en: "Poland", ru: "Польша" },
+  "Royaume-Uni": { en: "United Kingdom", ru: "Великобритания" },
+  Russie: { en: "Russia", ru: "Россия" },
+  "République tchèque": { en: "Czechia", ru: "Чехия" },
+  Serbie: { en: "Serbia", ru: "Сербия" },
+  Slovénie: { en: "Slovenia", ru: "Словения" },
+  Suisse: { en: "Switzerland", ru: "Швейцария" },
+  "États-Unis": { en: "United States", ru: "США" },
+};
+function countryName(value: string) {
+  const language = locale.value.locale?.split("-")[0] === "ru" ? "ru" : "en";
+  return Object.hasOwn(catalogCountries, value) ? catalogCountries[value][language] : value;
+}
+const proposedPlace = computed(() => {
+  const countries = card.value?.countries;
+  return countries?.length === 1 && Object.hasOwn(catalogCountries, countries[0])
+    ? countryName(countries[0])
+    : undefined;
+});
 const catalogAA = computed(() => {
   const value = card.value?.aa_pct;
   if (value?.kind === "point") return `${format.value(value.value)} %`;
@@ -144,44 +202,32 @@ const checkedFacts = computed(() => {
     (hemisphere.value && !place.value.trim()) ||
     (form.value === "unsupported" && !formLabel.value.trim()) ||
     [result.industrial_packed, result.retail_repacked, result.purchased].some(
-      (date) =>
-        date &&
-        (!validCalendar(date.value) || date.value.length !== (date.precision === "month" ? 7 : 10)),
+      (date) => date && (!validCalendar(date.value) || date.value.length !== 7),
     )
   )
     return undefined;
   if (number === undefined) delete result.declared_aa_pct;
   else result.declared_aa_pct = number;
-  if (year.value)
-    result.harvest_year = {
-      value: harvest,
-      source:
-        harvest === existing?.facts.harvest_year?.value
-          ? existing.facts.harvest_year.source
-          : "reported",
-    };
+  if (year.value) result.harvest_year = { value: harvest, source: "reported" };
   else delete result.harvest_year;
-  const previousOrigin = existing?.facts.growing_origin;
-  if (
-    previousOrigin?.place === place.value &&
-    previousOrigin.hemisphere === (hemisphere.value || undefined)
-  ) {
-    result.growing_origin = previousOrigin;
-  } else if (place.value.trim()) {
+  if (place.value.trim()) {
     result.growing_origin = {
-      place: place.value.trim(),
+      place:
+        place.value === existing?.facts.growing_origin?.place ? place.value : place.value.trim(),
       source: "reported",
       ...(hemisphere.value ? { hemisphere: hemisphere.value } : {}),
     };
   } else delete result.growing_origin;
-  const previousForm = existing?.facts.form;
-  if (
-    previousForm?.kind === form.value &&
-    (previousForm.kind !== "unsupported" || previousForm.label === formLabel.value)
-  ) {
-    result.form = previousForm;
-  } else if (form.value === "unsupported") {
-    result.form = { kind: form.value, label: formLabel.value.trim(), source: "reported" };
+  if (form.value === "unsupported") {
+    result.form = {
+      kind: form.value,
+      label:
+        existing?.facts.form?.kind === "unsupported" &&
+        formLabel.value === existing.facts.form.label
+          ? formLabel.value
+          : formLabel.value.trim(),
+      source: "reported",
+    };
   } else if (form.value) {
     result.form = { kind: form.value, source: "reported" };
   } else delete result.form;
@@ -193,6 +239,7 @@ const checkedFacts = computed(() => {
 type Preview = Commands["brewery/hop_packages/preview"]["result"];
 const preview = ref<Preview>();
 const previewFailed = ref(false);
+const observationRefreshed = ref(false);
 const issue = computed(() => hopAgingReason(preview.value?.unavailable_reason));
 watch(
   [checkedFacts, selection, () => props.disabled],
@@ -226,13 +273,24 @@ watch(
   { immediate: true, flush: "sync" },
 );
 const retailZero = computed(
-  () =>
-    !facts.retail_repacked ||
-    preview.value?.aging?.period_days[1] === 0 ||
-    (facts.retail_repacked.precision === "day" &&
-      facts.purchased?.precision === "day" &&
-      facts.retail_repacked.value === facts.purchased.value),
+  () => !facts.retail_repacked || preview.value?.aging?.period_days[1] === 0,
 );
+const showRetailTemperature = computed(
+  () => !retailZero.value || facts.retail_storage?.temperature_c !== undefined,
+);
+const showHomeTemperature = computed(
+  () => Boolean(facts.purchased) || facts.home_storage?.temperature_c !== undefined,
+);
+const dateFormat = computed(
+  () =>
+    new Intl.DateTimeFormat(props.hass.language, {
+      dateStyle: "medium",
+      timeZone: "UTC",
+    }),
+);
+function displayDay(value: string) {
+  return dateFormat.value.format(new Date(`${value}T00:00:00Z`));
+}
 const quantities = computed(() =>
   createQuantityFormatter(locale.value, props.hass.language, props.hass.locale?.number_format),
 );
@@ -257,7 +315,17 @@ function setHomePackaging(value: "" | "vacuum" | "air") {
 }
 function save() {
   if (props.disabled) return;
+  if (!existing) {
+    const today = passportDateToday(props.hass.config?.time_zone);
+    if (today !== facts.observed_on) {
+      // Refresh the preview before submitting a draft left open over midnight.
+      observationRefreshed.value = true;
+      facts.observed_on = today;
+      return;
+    }
+  }
   const data = checkedFacts.value;
+  if (observationRefreshed.value && data && !preview.value && !previewFailed.value) return;
   invalid.value = !data;
   if (data)
     emit(
@@ -272,11 +340,11 @@ function save() {
   <div class="passport-editor">
     <h3>{{ t(passport ? "hop_passport.edit" : "hop_passport.new") }}</h3>
     <label>
-      {{ t("hop_passport.name") }}
       <ha-input
         ref="nameInput"
         type="text"
-        appearance="outlined"
+        appearance="material"
+        :label.prop="t('hop_passport.name')"
         v-bind="{ 'accessible-label': t('hop_passport.name') }"
         :value.prop="facts.name"
         :invalid.prop="false"
@@ -285,80 +353,145 @@ function save() {
         @input="facts.name = ($event.currentTarget as HTMLInputElement).value"
       />
     </label>
-    <div class="actions">
+    <div v-if="card" class="selected-card">
+      <div>
+        <strong>{{ card.name }}</strong>
+        <div v-if="card.countries.length">{{ card.countries.map(countryName).join(", ") }}</div>
+        <div v-if="catalogAA">{{ t("hop_passport.catalog_aa") }} {{ catalogAA }}</div>
+      </div>
+      <ha-icon-button
+        ref="searchButton"
+        :path="searchIndicator ? '' : pencilIcon"
+        :label="t('hop_passport.search')"
+        :title="t('hop_passport.search')"
+        :disabled.prop="disabled || searching || !facts.name.trim()"
+        @click="search"
+      >
+        <ha-spinner v-if="searchIndicator" aria-hidden="true" />
+      </ha-icon-button>
+      <ha-button type="button" appearance="plain" :disabled.prop="disabled" @click="select(null)">
+        {{ t("hop_passport.remove_card") }}
+      </ha-button>
+    </div>
+    <div v-else class="actions">
       <ha-button
         type="button"
         appearance="outlined"
+        ref="searchButton"
+        :loading.prop="searchIndicator"
         :disabled.prop="disabled || searching || !facts.name.trim()"
         @click="search"
       >
         {{ t("hop_passport.search") }}
       </ha-button>
-      <ha-button
-        v-if="card"
-        type="button"
-        appearance="plain"
-        :disabled.prop="disabled"
-        @click="select(null)"
-      >
-        {{ t("hop_passport.no_card") }}
-      </ha-button>
     </div>
-    <p v-if="searching" role="status">{{ t("ui.states.loading") }}</p>
     <p v-if="searchFailed" role="alert">{{ t("hop_passport.refused") }}</p>
     <div v-if="list">
       <p v-if="!list.length">{{ t("hop_passport.no_matches") }}</p>
       <p v-else-if="list.length > 1">{{ t("hop_passport.ambiguous") }}</p>
-      <div v-for="candidate in list" :key="candidate.key.slug" class="candidate">
-        <ha-button
-          type="button"
-          appearance="outlined"
-          :disabled.prop="disabled"
-          @click="select(candidate)"
-        >
-          <span class="candidate-label">
-            {{ candidate.name }}
-            <template v-if="candidate.countries.length">
-              · {{ candidate.countries.join(", ") }}</template
-            >
-            · {{ candidate.key.slug }}
-          </span>
-        </ha-button>
-        <span v-if="candidate.warning">{{ candidate.warning }}</span>
-      </div>
+      <ha-list-base v-if="list.length" :aria-label="t('hop_passport.search')">
+        <ul class="candidates" role="presentation">
+          <li v-for="(candidate, index) in list" :key="candidate.key.slug" role="presentation">
+            <ha-list-item-button :aria-disabled="disabled" @click="!disabled && select(candidate)">
+              <span slot="headline" class="candidate-label">
+                {{ candidate.name }}
+                <template v-if="candidate.countries.length">
+                  · {{ candidate.countries.map(countryName).join(", ") }}
+                </template>
+                <template v-if="list.filter((item) => item.name === candidate.name).length > 1">
+                  · №{{ index + 1 }}
+                </template>
+              </span>
+              <span v-if="candidate.warning" slot="supporting-text">{{ candidate.warning }}</span>
+            </ha-list-item-button>
+          </li>
+        </ul>
+      </ha-list-base>
+      <ha-button type="button" appearance="plain" @click="finishSearch">
+        {{ t("ui.actions.cancel") }}
+      </ha-button>
     </div>
-    <p v-if="card">
-      {{ t("hop_passport.suggestion") }} · {{ card.name }}
-      <template v-if="catalogAA"> · {{ t("hop_passport.catalog_aa") }} {{ catalogAA }}</template>
-    </p>
-    <p v-else>{{ t("hop_passport.no_card") }}</p>
     <div class="fields">
       <DecimalInput
         :value="aa"
         :label="t('hop_passport.label_aa')"
         unit="%"
+        appearance="material"
         upgrade-ha-input
-        :helper="!aa.trim() ? t('hop_passport.unknown_aa') : undefined"
         :disabled="disabled"
         @input="aa = $event"
       />
-      <div class="field-stack">
-        <label>
-          {{ t("hop_passport.harvest") }}
-          <ha-input
-            type="text"
-            appearance="outlined"
-            v-bind="{ 'accessible-label': t('hop_passport.harvest') }"
-            :value.prop="year"
-            :invalid.prop="false"
-            :required.prop="false"
-            :disabled.prop="disabled"
-            @input="year = ($event.currentTarget as HTMLInputElement).value"
-          />
-        </label>
-      </div>
+      <PassportSelect
+        :hass="hass"
+        :label="t('hop_passport.form')"
+        :value="form"
+        :options="translatedOptions(['pellet', 'cone', 'unsupported'])"
+        :disabled="disabled"
+        @change="form = $event"
+      />
+      <label v-if="form === 'unsupported'">
+        <ha-input
+          type="text"
+          appearance="material"
+          :label.prop="t('hop_passport.form_label')"
+          v-bind="{ 'accessible-label': t('hop_passport.form_label') }"
+          :value.prop="formLabel"
+          :invalid.prop="false"
+          :required.prop="true"
+          :disabled.prop="disabled"
+          @input="formLabel = ($event.currentTarget as HTMLInputElement).value"
+        />
+      </label>
+      <label>
+        <ha-input
+          type="text"
+          appearance="material"
+          :label.prop="t('hop_passport.origin')"
+          v-bind="{ 'accessible-label': t('hop_passport.origin') }"
+          :value.prop="place"
+          :invalid.prop="false"
+          :required.prop="false"
+          :disabled.prop="disabled"
+          @input="place = ($event.currentTarget as HTMLInputElement).value"
+        />
+      </label>
+      <ha-button
+        v-if="proposedPlace && !place.trim()"
+        type="button"
+        appearance="plain"
+        :disabled.prop="disabled"
+        @click="place = proposedPlace"
+      >
+        {{ t("hop_passport.use_place") }} {{ proposedPlace }}
+      </ha-button>
+      <PassportSelect
+        :hass="hass"
+        :label="t('hop_passport.hemisphere')"
+        :value="hemisphere"
+        :options="translatedOptions(['north', 'south'])"
+        :disabled="disabled"
+        @change="hemisphere = $event"
+      />
+      <PassportSelect
+        :hass="hass"
+        :label="t('hop_passport.harvest')"
+        :value="year"
+        :options="harvestYears"
+        :disabled="disabled"
+        @change="year = $event"
+      />
+      <ha-button
+        v-if="earliestYear !== 1"
+        type="button"
+        appearance="plain"
+        :disabled.prop="disabled"
+        @click="showEarlierYears"
+      >
+        {{ t("hop_passport.earlier_years") }}
+      </ha-button>
       <PassportDate
         v-for="entry in [
+          ['industrial_packed', 'industrial'],
           ['retail_repacked', 'retail'],
           ['purchased', 'purchase'],
         ] as const"
@@ -373,14 +506,16 @@ function save() {
         @change="
           (value) => {
             if (!value) delete facts[entry[0]];
-            else if (entry[0] === 'retail_repacked') facts.retail_repacked = value;
-            else if (value.source !== 'retail_manufacture_assumption')
-              facts.purchased = { ...value, source: value.source };
+            else facts[entry[0]] = value;
           }
         "
       />
-      <div v-if="!retailZero || facts.retail_storage?.temperature_c !== undefined">
+    </div>
+    <div v-if="showRetailTemperature || showHomeTemperature" class="storage">
+      <span>{{ t("hop_passport.storage_temperature") }}</span>
+      <div class="storage-fields">
         <PassportSelect
+          v-if="showRetailTemperature"
           :hass="hass"
           :label="t('hop_passport.retail_temp')"
           :value="String(facts.retail_storage?.temperature_c ?? '')"
@@ -388,13 +523,8 @@ function save() {
           :disabled="disabled"
           @change="setTemperature('retail_storage', $event)"
         />
-        <p v-if="!retailZero && facts.retail_storage?.temperature_c === undefined">
-          {{ t("hop_passport.retail_default") }}
-        </p>
-      </div>
-      <p v-if="retailZero">{{ t("hop_passport.zero_retail") }}</p>
-      <div v-if="facts.purchased || facts.home_storage?.temperature_c !== undefined">
         <PassportSelect
+          v-if="showHomeTemperature"
           :hass="hass"
           :label="t('hop_passport.home_temp')"
           :value="String(facts.home_storage?.temperature_c ?? '')"
@@ -402,143 +532,91 @@ function save() {
           :disabled="disabled"
           @change="setTemperature('home_storage', $event)"
         />
-        <p v-if="facts.home_storage?.temperature_c === undefined">
-          {{ t("hop_passport.home_default") }}
-        </p>
       </div>
+      <PassportSelect
+        v-if="facts.purchased || facts.home_storage?.packaging"
+        :hass="hass"
+        :label="t('hop_passport.home_packaging')"
+        :value="facts.home_storage?.packaging ?? ''"
+        :options="translatedOptions(['vacuum', 'air'])"
+        :disabled="disabled"
+        @change="setHomePackaging($event)"
+      />
     </div>
     <p v-if="preview?.unavailable_reason || previewFailed" role="status">
       {{ t("hop_passport.aging_unavailable") }}.
       {{ issue ? t(`hop_passport.${issue}`) : "" }}
     </p>
     <p v-else-if="preview?.aging" role="status">
-      {{ t("hop_passport.aging_estimate") }} · {{ preview.evaluated_on }} · F
+      {{ t("hop_passport.aging_estimate") }} ·
+      {{ displayDay(preview.evaluated_on) }}
+      · F
       {{ quantities.number(preview.aging.factor, "1", "hopAgingFactor") }}
       <template v-if="preview.aging.remaining_aa !== null">
         · {{ t("hop_passport.remaining_aa") }}
         {{ quantities.number(preview.aging.remaining_aa * 100, "%", "hopRemainingAlpha") }} %
       </template>
+      <template v-else> · {{ t("hop_passport.unknown_aa") }}</template>
     </p>
-    <template v-if="preview?.aging">
-      <p v-if="preview.aging.purchase">{{ t("hop_passport.month_basis") }}</p>
-      <p v-if="facts.retail_repacked?.source === 'retail_manufacture_assumption'">
-        {{ t("hop_passport.retail_manufacture_assumption") }}
-      </p>
-      <p v-if="preview.aging.period_days[1] > 0">
-        {{ t("hop_passport.retail_packaging") }} ·
-        {{
-          facts.retail_storage?.packaging
-            ? t(`hop_passport.${facts.retail_storage.packaging}`)
-            : t("hop_passport.retail_vacuum_assumption")
-        }}
-      </p>
-    </template>
-    <ha-expansion-panel :header="t('hop_passport.more')">
-      <div class="fields">
-        <PassportSelect
-          :hass="hass"
-          :label="t('hop_passport.form')"
-          :value="form"
-          :options="translatedOptions(['pellet', 'cone', 'unsupported'])"
-          :disabled="disabled"
-          @change="form = $event"
-        />
-        <label v-if="form === 'unsupported'">
-          {{ t("hop_passport.form_label") }}
-          <ha-input
-            type="text"
-            appearance="outlined"
-            v-bind="{ 'accessible-label': t('hop_passport.form_label') }"
-            :value.prop="formLabel"
-            :invalid.prop="false"
-            :required.prop="true"
-            :disabled.prop="disabled"
-            @input="formLabel = ($event.currentTarget as HTMLInputElement).value"
-          />
-        </label>
-        <label>
-          {{ t("hop_passport.origin") }}
-          <ha-input
-            type="text"
-            appearance="outlined"
-            v-bind="{ 'accessible-label': t('hop_passport.origin') }"
-            :value.prop="place"
-            :invalid.prop="false"
-            :required.prop="false"
-            :disabled.prop="disabled"
-            @input="place = ($event.currentTarget as HTMLInputElement).value"
-          />
-        </label>
-        <PassportSelect
-          :hass="hass"
-          :label="t('hop_passport.hemisphere')"
-          :value="hemisphere"
-          :options="translatedOptions(['north', 'south'])"
-          :disabled="disabled"
-          @change="hemisphere = $event"
-        />
-        <PassportDate
-          :clear-label="t('hop_passport.clear_date')"
-          :format-hint="t('hop_passport.month_year')"
-          @validity="dateValidity.industrial_packed = $event"
-          :label="t('hop_passport.industrial')"
-          :value="facts.industrial_packed"
-          :disabled="disabled"
-          @change="
-            (value) => {
-              if (!value) delete facts.industrial_packed;
-              else if (value.source !== 'retail_manufacture_assumption')
-                facts.industrial_packed = { ...value, source: value.source };
-            }
-          "
-        />
-        <label>
-          {{ t("hop_passport.observed") }}
-          <!-- ha-native-allow input[type=date] | T15 native civil date for the alpha observation -->
-          <input v-model="facts.observed_on" type="date" :disabled="disabled" />
-        </label>
-        <PassportSelect
-          v-if="facts.purchased || facts.home_storage?.packaging"
-          :hass="hass"
-          :label="t('hop_passport.home_packaging')"
-          :value="facts.home_storage?.packaging ?? ''"
-          :options="translatedOptions(['vacuum', 'air'])"
-          :disabled="disabled"
-          @change="setHomePackaging($event)"
-        />
+    <ha-expansion-panel v-if="preview?.aging" :header="t('hop_passport.basis')">
+      <div class="storage">
+        <p>{{ t("hop_passport.month_basis") }}</p>
+        <p>{{ t("hop_passport.storage_start") }} · {{ displayDay(preview.aging.start) }}</p>
+        <p v-if="preview.aging.retail">
+          {{ t("hop_passport.retail") }} · {{ displayDay(preview.aging.retail) }}
+        </p>
+        <p>{{ t("hop_passport.purchase") }} · {{ displayDay(preview.aging.purchase) }}</p>
+        <p v-if="preview.aging.period_days[1] > 0">
+          {{ t("hop_passport.retail_packaging") }} ·
+          {{ t("hop_passport.retail_vacuum_assumption") }}
+        </p>
         <p
           v-if="
-            (!retailZero && !facts.retail_storage?.packaging) ||
-            (facts.purchased && !facts.home_storage?.packaging)
+            preview.aging.period_days[1] > 0 && facts.retail_storage?.temperature_c === undefined
           "
         >
+          {{ t("hop_passport.retail_default") }}
+        </p>
+        <p
+          v-if="preview.aging.period_days[2] > 0 && facts.home_storage?.temperature_c === undefined"
+        >
+          {{ t("hop_passport.home_default") }}
+        </p>
+        <p v-if="preview.aging.period_days[2] > 0 && !facts.home_storage?.packaging">
           {{ t("hop_passport.packaging_default") }}
         </p>
       </div>
-      <ha-selector
-        v-if="selectorState === 'ready'"
-        :hass.prop="hass"
-        :selector.prop="{ text: { multiline: true } }"
-        :label.prop="t('hop_passport.notes')"
-        name="notes"
-        :required.prop="false"
-        :value.prop="facts.notes ?? ''"
-        :disabled.prop="disabled"
-        @value-changed="
-          facts.notes = typeof $event.detail?.value === 'string' ? $event.detail.value : ''
-        "
-      />
-      <label v-else>
-        {{ t("hop_passport.notes") }}
-        <!-- ha-native-allow textarea | Keeps passport notes editable while the HA multiline selector is unavailable -->
-        <textarea v-model="facts.notes" :disabled="disabled" />
-      </label>
     </ha-expansion-panel>
+    <ha-selector
+      v-if="selectorState === 'ready'"
+      :hass.prop="hass"
+      :selector.prop="{ text: { multiline: true } }"
+      :label.prop="t('hop_passport.notes')"
+      name="notes"
+      :required.prop="false"
+      :value.prop="facts.notes ?? ''"
+      :disabled.prop="disabled"
+      @value-changed="
+        facts.notes = typeof $event.detail?.value === 'string' ? $event.detail.value : ''
+      "
+    />
+    <label v-else>
+      {{ t("hop_passport.notes") }}
+      <!-- ha-native-allow textarea | Keeps passport notes editable while the HA multiline selector is unavailable -->
+      <textarea v-model="facts.notes" :disabled="disabled" />
+    </label>
+
+    <p v-if="observationRefreshed" role="status">{{ t("hop_passport.observation_refreshed") }}</p>
     <p v-if="invalid && !checkedFacts" role="alert">{{ t("hop_passport.invalid") }}</p>
     <div class="actions">
-      <ha-button type="button" variant="brand" :disabled.prop="disabled" @click="save">{{
-        t("ui.actions.save")
-      }}</ha-button>
+      <ha-button
+        type="button"
+        variant="brand"
+        :loading.prop="saving ?? false"
+        :disabled.prop="disabled"
+        @click="save"
+        >{{ t("ui.actions.save") }}</ha-button
+      >
       <ha-button
         type="button"
         appearance="plain"
@@ -553,10 +631,10 @@ function save() {
 
 <style scoped>
 .passport-editor,
+.storage,
+.storage-fields,
 .fields,
-.field-stack,
-label,
-.candidate {
+label {
   display: grid;
   min-inline-size: 0;
   gap: var(--ha-space-2, 8px);
@@ -566,12 +644,19 @@ label,
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
   align-items: start;
 }
+.storage-fields {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 120px), 1fr));
+}
 .actions {
   display: flex;
   flex-wrap: wrap;
   gap: var(--ha-space-2, 8px);
 }
-input,
+ha-input {
+  display: block;
+  min-inline-size: 0;
+  inline-size: 100%;
+}
 textarea {
   box-sizing: border-box;
   inline-size: 100%;
@@ -581,9 +666,20 @@ textarea {
   color: var(--primary-text-color);
   background: var(--card-background-color);
 }
-.candidate ha-button {
-  justify-self: start;
-  max-inline-size: 100%;
+.selected-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ha-space-2, 8px);
+}
+.selected-card > div {
+  flex: 1;
+  min-inline-size: 0;
+}
+.candidates {
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 .candidate-label {
   display: block;

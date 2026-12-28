@@ -163,7 +163,7 @@ class FactualIbuTest(TestCase):
             at_limit = {
                 "id": transfer["id"],
                 "name": transfer["name"],
-                "today_ibu": 8.365702949206401,
+                "today_ibu": 8.372312606449448,
             }
             self.assertEqual(read(plateau)["fermenters"][0], at_limit)
             self.assertEqual(
@@ -232,7 +232,7 @@ class FactualIbuTest(TestCase):
             "yeast_occurred_at": second_pitch,
         }
         brew["journal"].insert(-1, second)
-        # Captured via BrewJournal.calculate_factual_ibu on master 4f9452a28ab17a40113052d2314fc4d8e08096e6.
+        # Captured via BrewJournal.calculate_factual_ibu with month-precision passport facts.
         self.batch["factual_ibu"] = json.loads(
             (
                 Path(__file__).parent / "fixtures" / "factual-ibu-smph-1-archive.json"
@@ -733,14 +733,14 @@ class FactualIbuTest(TestCase):
                     "name": "Saaz",
                     "observed_on": "2026-09-01",
                     "industrial_packed": {
-                        "precision": "day",
-                        "value": "2026-09-01",
-                        "source": "label",
+                        "precision": "month",
+                        "value": "2026-09",
+                        "source": "reported",
                     },
                     "purchased": {
-                        "precision": "day",
-                        "value": "2026-09-01",
-                        "source": "label",
+                        "precision": "month",
+                        "value": "2026-09",
+                        "source": "reported",
                     },
                     "declared_aa_pct": 6,
                 }

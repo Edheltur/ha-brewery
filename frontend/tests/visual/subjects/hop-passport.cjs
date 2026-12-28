@@ -8,7 +8,9 @@ async function check(page, url, width, language, dark, fontSize) {
   await card.locator(".batches ha-list-item-button").click();
   await card.locator("#batch-tab-technology").click();
   const ru = language === "ru";
-  await card.getByRole("button", { name: ru ? "Настроить охмеление" : "Edit hop plan" }).click();
+  await card
+    .getByRole("button", { name: ru ? "Изменить план охмеления" : "Edit hop plan" })
+    .click();
   const choose = card.getByRole("button", { name: ru ? "Выбрать пачку" : "Choose package" });
   await choose.click();
   const choices = card.locator("ha-list-item-button.passport-choice");
@@ -41,10 +43,11 @@ async function check(page, url, width, language, dark, fontSize) {
   await pencil.press("Enter");
   const editor = card.locator(".passport-editor");
   await editor.waitFor();
-  assert.ok(await editor.evaluate((element) => element.scrollWidth <= element.clientWidth));
+  const geometry = await editor.evaluate((element) => [element.scrollWidth, element.clientWidth]);
+  assert.ok(geometry[0] <= geometry[1], `Passport editor widths: ${geometry.join("/")}`);
   const month = editor.locator("input[type=month]");
-  assert.equal(await month.nth(0).inputValue(), "2026-11");
-  assert.equal(await month.nth(1).inputValue(), "2026-12");
+  assert.equal(await month.nth(1).inputValue(), "2026-11");
+  assert.equal(await month.nth(2).inputValue(), "2026-12");
   const heading = editor.locator("ha-expansion-panel [part=summary]");
   const originName = ru ? "Место выращивания" : "Growing location";
   const origin = editor.getByRole("textbox", { name: originName, exact: true });
@@ -53,10 +56,8 @@ async function check(page, url, width, language, dark, fontSize) {
       window.calls.filter(({ type }) => /^brewery\/hop_packages\/(create|update)$/.test(type)),
     );
   const before = await updates();
-  await heading.press("Enter");
   await origin.waitFor();
   await origin.fill("Yakima Valley");
-  await heading.focus();
   const panelState = () =>
     heading.evaluate((node) => ({
       expanded: node.getAttribute("aria-expanded"),
@@ -71,9 +72,12 @@ async function check(page, url, width, language, dark, fontSize) {
   );
   await editor
     .getByRole("status")
-    .filter({ hasText: /2026-12-28.*0[.,]96/ })
+    .filter({ hasText: /0[.,]96/ })
     .waitFor();
   assert.equal(await origin.inputValue(), "Yakima Valley");
+  await heading.focus();
+  await heading.press("Enter");
+  await heading.and(card.locator('[aria-expanded="true"]')).waitFor();
   const shown = await panelState();
   assert.equal(shown.focused, true);
   assert.equal(shown.expanded, "true");
@@ -92,7 +96,7 @@ async function check(page, url, width, language, dark, fontSize) {
   }
   await heading.press("Space");
   await heading.and(card.locator('[aria-expanded="false"]')).waitFor();
-  await origin.waitFor({ state: "hidden" });
+  await origin.waitFor();
   assert.equal((await panelState()).focused, true);
   await heading.press("Enter");
   await heading.and(card.locator('[aria-expanded="true"]')).waitFor();
@@ -106,12 +110,9 @@ async function check(page, url, width, language, dark, fontSize) {
     await checkPartialMonths(page, card, editor, ru);
     return;
   }
-  await month.nth(1).fill("2027-01");
-  const clear = editor
-    .locator("ha-button")
-    .filter({ hasText: ru ? "Очистить дату" : "Clear date" });
-  await clear.first().click();
-  assert.equal(await month.nth(0).inputValue(), "");
+  await month.nth(2).fill("2027-01");
+  await editor.locator(".date-field ha-icon-button").nth(1).click();
+  assert.equal(await month.nth(1).inputValue(), "");
   await editor.getByRole("button", { name: ru ? "Сохранить" : "Save", exact: true }).click();
   await choices.nth(0).waitFor();
   assert.equal(await choices.nth(1).getAttribute("aria-current"), "true");
@@ -125,8 +126,9 @@ async function check(page, url, width, language, dark, fontSize) {
     value: "2027-01",
     source: "reported",
   });
-  assert.equal(saved.facts.retail_storage.packaging, "air");
+  assert.equal(saved.facts.home_storage.packaging, "air");
   assert.deepEqual(saved.facts.growing_origin, { place: "Yakima Valley", source: "reported" });
+  if (width === 360 && ru) await checkNewPassport(page, card);
 }
 
 async function checkPartialMonths(page, card, editor, ru) {
@@ -156,7 +158,6 @@ async function checkPartialMonths(page, card, editor, ru) {
     assert.deepEqual(await passportCalls(), beforeSave);
     assert.equal((await writes()).length, count);
   };
-  const openDetails = () => editor.locator("ha-expansion-panel [part=summary]").click();
   // Chromium builds may focus different segments first. Clear or enter
   // whichever segment has focus, then finish the month with a known value.
   for (const [index, completed] of [
@@ -172,32 +173,24 @@ async function checkPartialMonths(page, card, editor, ru) {
     assert.equal(await field.inputValue(), completed);
   }
 
-  const beforeCollapse = await writes();
-  await openDetails();
-  await month.nth(2).waitFor({ state: "hidden" });
-  await openDetails();
-  await month.nth(2).waitFor();
-  assert.equal(await month.nth(2).inputValue(), "2024-11");
-  assert.deepEqual(await writes(), beforeCollapse);
-
-  await month.nth(1).fill("2026-12");
-  await editor.locator(".date-field ha-button").first().click();
+  await month.nth(2).fill("2026-12");
+  await editor.locator(".date-field ha-icon-button").nth(1).click();
   await save.click();
   await editor.waitFor({ state: "hidden" });
   const [update] = await writes();
   assert.equal(update.package_id, "ea3cc848-5505-474d-b01b-ec8f4b9965a1");
   assert.equal(update.facts.retail_repacked, undefined);
   assert.deepEqual(update.facts.purchased, {
-    precision: "day",
-    value: "2026-12-28",
-    source: "label",
+    precision: "month",
+    value: "2026-12",
+    source: "reported",
   });
   assert.deepEqual(update.facts.industrial_packed, {
     precision: "month",
     value: "2024-11",
     source: "reported",
   });
-  assert.equal(update.facts.retail_storage.packaging, "air");
+  assert.equal(update.facts.home_storage.packaging, "air");
   assert.deepEqual(update.facts.growing_origin, { place: "Yakima Valley", source: "reported" });
 
   await card
@@ -205,7 +198,6 @@ async function checkPartialMonths(page, card, editor, ru) {
     .click();
   await editor.waitFor();
   await editor.locator("ha-input").first().getByRole("textbox").fill("Magnum new");
-  await openDetails();
   for (const index of [0, 1, 2]) {
     const field = month.nth(index);
     await field.focus();
@@ -226,6 +218,42 @@ async function checkPartialMonths(page, card, editor, ru) {
       source: "reported",
     });
   }
+}
+
+async function checkNewPassport(page, card) {
+  await card.getByRole("button", { name: "Новый паспорт", exact: true }).click();
+  const editor = card.locator(".passport-editor");
+  const name = editor.getByRole("textbox", { name: "Название на упаковке" });
+  await name.fill("East Kent Golding");
+  const searchLabel = "Найти карточку сорта";
+  await editor.getByRole("button", { name: searchLabel, exact: true }).click();
+  const candidates = editor.locator(".candidates ha-list-item-button");
+  await candidates.nth(1).waitFor();
+  assert.match(await candidates.first().innerText(), /Великобритания/);
+  assert.doesNotMatch(await editor.innerText(), /east-kent-golding/);
+  await candidates.first().click();
+  await editor.getByRole("button", { name: /Указать место выращивания.*Великобритания/ }).click();
+  await editor.getByRole("button", { name: searchLabel, exact: true }).click();
+  await candidates.nth(1).waitFor();
+  await editor.getByRole("button", { name: "Отмена", exact: true }).first().click();
+  assert.match(await editor.locator(".selected-card").innerText(), /5[.,]5/);
+  await editor.locator(".decimal").getByRole("textbox").fill("5,5");
+  const months = editor.locator("input[type=month]");
+  await months.nth(0).fill("2025-11");
+  await months.nth(1).fill("2026-11");
+  await months.nth(2).fill("2026-12");
+  await editor.getByRole("button", { name: "Сохранить", exact: true }).click();
+  await editor.waitFor({ state: "hidden" });
+  const create = await page.evaluate(() =>
+    window.calls.find(({ type }) => type === "brewery/hop_packages/create"),
+  );
+  assert.equal(create.selection.slug, "east-kent-golding");
+  assert.equal(create.facts.declared_aa_pct, 5.5);
+  assert.deepEqual(create.facts.growing_origin, { place: "Великобритания", source: "reported" });
+  const choice = card.locator(".passport-choice").filter({ hasText: "East Kent Golding" });
+  await choice.click();
+  await card.getByRole("button", { name: "Выбрать пачку" }).click();
+  assert.equal(await choice.getAttribute("aria-current"), "true");
 }
 
 module.exports = { check };

@@ -1,6 +1,6 @@
 {
   "basis_version": 1,
-  "input_basis": "389e91ae991241f8d703e91d745ae2191826b4062d030e9521c4069b78d0ea5e",
+  "input_basis": "ee2bdad3ee6e94d5a4da1bd6b8f9a47b8afe357ca3593685001bd9018aa8cd46",
   "model_version": "smph-1",
   "age_days": 42,
   "inputs": {
@@ -38,20 +38,20 @@
   },
   "issues": [],
   "status": "complete",
-  "ibu_42": 9.230487764473114,
-  "age_a": 7.950204833534321,
+  "ibu_42": 9.238034688009197,
+  "age_a": 7.958821380543087,
   "age_b": 2.267189367349071,
   "malt_ibu": 2.1271857142857162,
   "contributions": [
     {
       "index": 0,
-      "ibu": 7.103302050187398,
+      "ibu": 7.110848973723482,
       "grams": 25,
       "minute": 30,
       "fact_id": "hop",
       "evaluated_on": "2026-12-09",
       "aa_pct": 6,
-      "remaining_aa_pct": 5.918562712154774
+      "remaining_aa_pct": 5.927124608591022
     }
   ]
 }
