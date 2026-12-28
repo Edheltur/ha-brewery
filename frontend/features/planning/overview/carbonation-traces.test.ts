@@ -294,14 +294,14 @@ it.each(["user", "session", "reconnect"] as const)(
   "discards a held History response on %s and accepts the fresh context",
   async (change) => {
     const ui = mountGravity(true);
+    ui.session.value = { ...ui.session.value, ended_at: finish };
     const held = Promise.withResolvers<unknown>();
     ui.readHistory.mockReturnValueOnce(held.promise);
     ui.mount();
     await vi.waitFor(() => expect(ui.calls(history)).toHaveLength(1));
     if (change === "user")
       ui.client.value = { ...ui.client.value, user: { id: "second", is_admin: false } };
-    if (change === "session")
-      ui.session.value = { ...ui.session.value, id: "next", ended_at: finish };
+    if (change === "session") ui.session.value = { ...ui.session.value, id: "next" };
     if (change === "reconnect") {
       ui.connection.connected = false;
       ui.connection.dispatchEvent(new Event("disconnected"));
@@ -310,12 +310,8 @@ it.each(["user", "session", "reconnect"] as const)(
     }
     await vi.waitFor(() => expect(ui.series()).toEqual([manual, detailed]));
     expect(ui.calls(history)).toEqual([
-      expect.objectContaining({ entity_ids: [entity], start_time: start }),
-      expect.objectContaining({
-        entity_ids: [entity],
-        start_time: start,
-        ...(change === "session" ? { end_time: finish } : {}),
-      }),
+      expect.objectContaining({ entity_ids: [entity], start_time: start, end_time: finish }),
+      expect.objectContaining({ entity_ids: [entity], start_time: start, end_time: finish }),
     ]);
     held.resolve({ [entity]: [{ lu: Date.parse(at) / 1000, s: "1.099" }] });
     await nextTick();
