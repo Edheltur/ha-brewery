@@ -685,6 +685,7 @@ it("selects only the designated fermentation and never treats cached SG as a new
     "b",
   ]);
   await selectPriming(ui, "fermentation-anchor", "a");
+  ui.input(/^Started/, "2026-12-26T12:00");
   ui.input(/^Target$/, "2.4");
   ui.input(/^Beer temperature$/, "12");
   await ui.click(/^Save$/);
@@ -699,15 +700,7 @@ it("selects only the designated fermentation and never treats cached SG as a new
   await nextTick();
   expect(ui.root.textContent).toContain("Physical sample freshness unknown");
   expect(ui.root.textContent).toContain("1.019");
-  states("unavailable", "2026-12-28T10:01:00Z");
-  await nextTick();
-  expect(ui.root.textContent).toContain("Current SG unavailable");
-  expect(ui.root.textContent).not.toContain("1.019");
-  states("1.019", "2026-12-28T10:02:00Z", "2026-01-01T10:00:00Z");
-  await nextTick();
-  expect(ui.root.textContent).toContain("Fermentation ended");
-  expect(ui.root.textContent).not.toContain("1.019");
-  expect(ui.root.textContent).toContain("1.23 bar");
+  await vi.waitFor(() => expect(ui.root.textContent).toContain("1.23 bar"));
   expect(ui.callWS).toHaveBeenCalledWith(
     expect.objectContaining({
       type: "brewery/carbonation/calculate",
@@ -716,16 +709,39 @@ it("selects only the designated fermentation and never treats cached SG as a new
     }),
   );
   expect(ui.writes()).toHaveLength(1);
+  expect(ui.writes()[0]?.session?.facts).toEqual([
+    expect.objectContaining({ kind: "temperature_reading", temperature_c: 12 }),
+  ]);
   await ui.click(/^Record manual SG 20\/20$/);
   expect(ui.field(/^Manual SG 20\/20$/).value).toBe("");
+  ui.field(/^Record now$/).click();
+  await nextTick();
+  ui.input(/^Time of action$/, "2026-12-26T12:15:00");
   ui.input(/^Manual SG 20\/20$/, "1.021");
   await ui.click(/^Save$/);
   expect(ui.writes()).toHaveLength(2);
-  expect(ui.rows.get("A")![0]?.facts?.at(-1)).toMatchObject({
+  const manual = ui.writes()[1]?.session?.facts?.at(-1);
+  expect(manual).toMatchObject({
     kind: "gravity_reading",
     sg_20_20: 1.021,
-    at: expect.stringMatching(/^\d{4}-/),
   });
+  expect(new Date(manual!.at).toISOString()).toBe("2026-12-26T07:15:00.000Z");
+  await vi.waitFor(() => expect(ui.root.textContent).toContain("1.23 bar"));
+  const calculations = ui.callWS.mock.calls
+    .map(([request]) => request)
+    .filter(({ type }) => type === "brewery/carbonation/calculate");
+  expect(calculations.at(-1)).toMatchObject({ temperature_c: 12, target_vols: 2.4 });
+  states("unavailable", "2026-12-28T10:01:00Z");
+  await nextTick();
+  expect(ui.root.textContent).toContain("Current SG unavailable");
+  expect(ui.root.textContent).not.toContain("1.019");
+  states("1.019", "2026-12-28T10:02:00Z", "2026-01-01T10:00:00Z");
+  await nextTick();
+  expect(ui.root.textContent).toContain("Fermentation ended");
+  expect(ui.root.textContent).not.toContain("1.019");
+  expect(ui.rows.get("A")![0]?.facts?.at(-1)).toEqual(manual);
+  expect(ui.root.textContent).toContain("1.021");
+  expect(ui.writes()).toHaveLength(2);
 });
 
 it("uses the current assignment interval for temperature and clears obsolete pressure", async () => {
