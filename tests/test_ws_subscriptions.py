@@ -426,9 +426,12 @@ class SubscriptionWebSocketTest(WebSocketTestCase):
             {
                 "name": source["name"],
                 "style": {
-                    k: v
-                    for k, v in source["style"].items()
-                    if k not in {"category", "type"}
+                    "bjcp_family": "beer",
+                    **{
+                        k: v
+                        for k, v in source["style"].items()
+                        if k not in {"category", "type"}
+                    },
                 },
                 "alcohol_by_volume": source["alcohol_by_volume"],
                 "ibu": source["ibu_estimate"]["value"],
