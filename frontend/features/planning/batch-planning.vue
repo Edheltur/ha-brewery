@@ -387,6 +387,7 @@ const canStart = computed(
     status.value !== undefined &&
     !batch.value?.scaling_outdated &&
     !startDiagnosticReasons.value.length &&
+    !batch.value?.extract_main_water_required &&
     !technologyBlocked() &&
     !waterDirty.value &&
     !activeScale.value &&
@@ -398,6 +399,7 @@ const startReasons = computed(() => {
   return (
     [
       ...startDiagnosticReasons.value,
+      batch.value?.extract_main_water_required && "ui.planning.extract_main_water_required",
       batch.value?.scaling_outdated && "ui.planning.scaling_outdated",
       block === "required"
         ? "ui.planning.mineralization_missing"

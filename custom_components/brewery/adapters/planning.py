@@ -32,6 +32,7 @@ from ..domain.calculations.recipe_scaling import RecipeScalingError
 from ..domain.calculations.recipe_style import resolve_bjcp_style
 from ..domain.calculations.water_volumes import (
     WaterVolumeDefaults,
+    extract_main_water_required,
     liters,
     uses_total_water,
     water_volume_defaults,
@@ -279,6 +280,14 @@ def _project_process_and_diagnostics(
     result["process_selection"] = selected.selection
     if uses_total_water(original):
         result["water_scaling_mode"] = "total"
+        main = result["batch"].get("water_plan", {}).get("mash_water_volume")
+        main_l = (
+            TemperedVolume(main).liters_at(REFERENCE_TEMPERATURE_C)
+            if main is not None
+            else None
+        )
+        if extract_main_water_required(original, main_l):
+            result["extract_main_water_required"] = True
     if selected.selection["status"] == "ready":
         result["start_form"] = {
             "schema": [

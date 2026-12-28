@@ -85,6 +85,9 @@
     "unsupported_mash": {
       "message": "The recipe contains an unsupported mash step"
     },
+    "extract_main_water_required": {
+      "message": "Enter a positive main water volume to start an extract brew"
+    },
     "liquid_base_required": {
       "message": "Confirm a suitable liquid base or enter a positive main water volume"
     },

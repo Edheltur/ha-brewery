@@ -37,6 +37,82 @@ class ExportReportWebSocketTest(WebSocketTestCase):
     async def test_extract_incomplete_second_fermenter_keeps_export_plan(self) -> None:
         await self._extract_through_export("boil", incomplete=True)
 
+    async def test_extract_start_requires_positive_main_water_in_each_mode(
+        self,
+    ) -> None:
+        for mode in ("boil", "heat", "mix"):
+            with self.subTest(mode=mode):
+                await self._check_extract_main_water(mode)
+
+    async def _check_extract_main_water(self, mode: str) -> None:
+        self._extract_ingredients(mode)
+        self.original["name"] = f"Water requirement {mode}"
+        self.original["ingredients"].pop("water_additions", None)
+        recipe_id = await self._import_plannable_recipe()
+        form = await self._batch_command("create_form", recipe_id=recipe_id)
+        self.assertTrue(form["success"], form)
+        self.assertNotIn("mash_water_volume", form["result"]["form"]["data"])
+
+        created = await self._batch_command(
+            "create",
+            recipe_id=recipe_id,
+            planned_at="2026-07-12T21:30:00Z",
+            mash_water_volume=0,
+            sparge_water_volume=7,
+            sparge_water_reserve_volume=2,
+        )
+        self.assertTrue(created["success"], created)
+        batch_id = created["result"]["batch"]["id"]
+
+        async def read():
+            reply = await self._batch_command("get", batch_id=batch_id)
+            self.assertTrue(reply["success"], reply)
+            return reply["result"]
+
+        def basis(plan):
+            return {
+                "batch_id": batch_id,
+                "expected_revision": plan["revision"],
+                "expected_recipe_revision": plan["recipe_revision"],
+            }
+
+        plan = await read()
+        confirmed = await self._batch_command(
+            "confirm_process",
+            **basis(plan),
+            mode=mode,
+            **(
+                {"duration_seconds": 900, "temperature_c": 72} if mode == "heat" else {}
+            ),
+        )
+        self.assertTrue(confirmed["success"], confirmed)
+        blocked = await read()
+        self.assertEqual(
+            blocked["process_selection"], {"status": "ready", "mode": mode}
+        )
+        self.assertTrue(blocked["extract_main_water_required"])
+        rejected = await self._batch_command("start", **basis(blocked))
+        self.assertEqual(rejected["error"]["code"], "extract_main_water_required")
+        self.assertEqual((await read())["batch"], blocked["batch"])
+
+        updated = await self._batch_command(
+            "set_water_volumes",
+            **basis(blocked),
+            mash_water_volume=10,
+            sparge_water_volume=7,
+            sparge_water_reserve_volume=2,
+        )
+        self.assertTrue(updated["success"], updated)
+        allowed = await read()
+        self.assertNotIn("extract_main_water_required", allowed)
+        started = await self._batch_command("start", **basis(allowed))
+        self.assertTrue(started["success"], started)
+        for field, liters in (("mash_water_volume", 10), ("sparge_water_volume", 7)):
+            self.assertEqual(
+                started["result"]["batch"]["water_plan"][field]["volume"],
+                {"value": liters, "unit": "l"},
+            )
+
     def _extract_ingredients(self, mode: str) -> list[dict]:
         self.original["type"] = "extract"
         if mode == "boil":

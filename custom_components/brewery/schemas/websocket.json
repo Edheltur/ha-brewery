@@ -3208,6 +3208,7 @@
             "accepted"
           ]
         },
+        "extract_main_water_required": {"const": true},
         "suggest_ice": {"type": "boolean"},
         "preparation_tasks": {"type": "array", "items": {"$ref": "#/$defs/PreparationTask"}},
         "start_form": { "$ref": "forms.json#/$defs/FormDefinition" },

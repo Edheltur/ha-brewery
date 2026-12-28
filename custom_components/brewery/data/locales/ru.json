@@ -2154,6 +2154,7 @@
       "no_salts": "Без добавления солей",
       "reschedule": "Перенести дату",
       "add_water_preparation": "Добавить водоподготовку",
+      "extract_main_water_required": "Для старта экстрактной варки укажите положительный объём основной воды",
       "mineralization_missing": "Не сохранена минерализация воды",
       "mineralization_not_calculated": "Минерализация не рассчитана",
       "edit_volumes": "Изменить водоподготовку",

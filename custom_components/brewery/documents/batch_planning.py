@@ -30,6 +30,7 @@ from ..domain.calculations.recipe_scaling import (
 )
 from ..domain.calculations.salt_optimization import suggest_mineralization
 from ..domain.calculations.water_volumes import (
+    extract_main_water_required,
     has_juice_base,
     liters,
     uses_total_water,
@@ -117,6 +118,10 @@ def validate_milling_selection(recipe: Recipe, indices: list[int]) -> None:
 
 class WaterPlanOutdatedError(ValueError):
     """The preview or accepted plan no longer matches its inputs."""
+
+
+class ExtractMainWaterRequiredError(ValueError):
+    """The available extract routes require a positive main water charge."""
 
 
 class LiquidBaseRequiredError(ValueError):
@@ -851,6 +856,8 @@ class BatchPlanning:
             scale = batch.get("recipe_scale", 1)
             recipe = original
             total_water = uses_total_water(original)
+            if extract_main_water_required(original, volumes[0]):
+                raise ExtractMainWaterRequiredError(batch_id)
             if total_water and volumes[0] == 0:
                 clarification = batch.get("clarifications", {}).get("process")
                 if not (

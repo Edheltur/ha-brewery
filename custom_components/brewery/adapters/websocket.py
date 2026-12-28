@@ -32,6 +32,7 @@ from jsonschema import Draft202012Validator  # type: ignore[import-untyped]
 from ..documents.batch_planning import (
     BatchPlanning,
     BatchStartedError,
+    ExtractMainWaterRequiredError,
     HopPlanDraft,
     HopPlanPassportConflictError,
     LiquidBaseRequiredError,
@@ -767,6 +768,10 @@ _PLANNING_ERRORS: dict[type[Exception], tuple[str, str]] = {
     UnsupportedMashError: (
         "unsupported_mash",
         "The recipe contains an unsupported mash step",
+    ),
+    ExtractMainWaterRequiredError: (
+        "extract_main_water_required",
+        "Enter a positive main water volume to start an extract brew",
     ),
     LiquidBaseRequiredError: (
         "liquid_base_required",

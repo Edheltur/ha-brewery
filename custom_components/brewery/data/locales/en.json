@@ -2154,6 +2154,7 @@
       "no_salts": "No salt additions",
       "reschedule": "Reschedule",
       "add_water_preparation": "Add water preparation",
+      "extract_main_water_required": "Enter a positive main water volume to start an extract brew",
       "mineralization_missing": "Water mineralization has not been saved",
       "mineralization_not_calculated": "Mineralization has not been calculated",
       "edit_volumes": "Edit water preparation",
