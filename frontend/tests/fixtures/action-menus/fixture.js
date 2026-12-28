@@ -1887,4 +1887,13 @@ el.addEventListener("show-dialog", async ({ detail }) => {
   const dialog = document.createElement(detail.dialogTag);
   dialog.params = detail.dialogParams;
   document.body.append(dialog);
+  if (carbonationActions && detail.dialogTag === "brewery-delete-dialog") {
+    dialog.shadowRoot.querySelector("ha-dialog").addEventListener(
+      "after-show",
+      () => {
+        dialog.setAttribute("data-after-show", "");
+      },
+      { once: true },
+    );
+  }
 });

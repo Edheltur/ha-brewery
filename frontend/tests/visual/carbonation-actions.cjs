@@ -53,8 +53,9 @@ module.exports = {
       const trigger = await action(name, root);
       await trigger.focus();
       await trigger.press("Enter");
+      await dialog.and(page.locator("[data-after-show]")).waitFor({ state: "attached" });
       await dialog.getByRole("dialog").or(dialog.getByRole("alertdialog")).waitFor();
-      if (mode === "escape") await page.keyboard.press("Escape");
+      if (mode === "escape") await (await action("cancel", dialog)).press("Escape");
       else await click(mode === "cancel" ? "cancel" : "confirm_delete", dialog);
       await dialog.waitFor({ state: "detached" });
       if (mode !== "confirm") {
