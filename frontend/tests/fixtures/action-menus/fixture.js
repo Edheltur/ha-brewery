@@ -143,6 +143,12 @@ const longIngredient = "Hallertauer Mittelfrüh (whole cone, late-kettle additio
   .repeat(2)
   .trim();
 
+if (params.has("recipeComposition")) {
+  catalogRecipe.beerjson.batch_size = { value: 20, unit: "l" };
+  catalogRecipe.beerjson.ingredients.fermentable_additions[0].name =
+    "Pale malt with a deliberately long ingredient name for the compact recipe layout";
+}
+
 const spargeReference = { value: 20, unit: "C" };
 const volumeField = {
   ...numberField,
@@ -1621,6 +1627,11 @@ const callWS = async (msg) => {
             ? secondNotesRecipe
             : catalogRecipe,
         revision: recipeWater.revision,
+        ...(params.has("recipeComposition") && {
+          normalized_ingredients: catalogRecipe.beerjson.ingredients.fermentable_additions.map(
+            (_, index) => ({ array: "fermentable_additions", index, value: 75, unit: "g/l" }),
+          ),
+        }),
         water: {
           targets: recipeWater.targets,
           author: numericEditors

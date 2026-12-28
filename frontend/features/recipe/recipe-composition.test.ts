@@ -78,6 +78,8 @@ it("keeps recipe rows, author timing and the original volume across mode changes
   await nextTick();
   const control = root.querySelector("ha-button-toggle-group")!;
   expect(control.getAttribute("aria-label")).toBe("Ingredients. Per unit");
+  expect(control.getAttribute("variant")).toBe("neutral");
+  expect(control.getAttribute("active-variant")).toBe("brand");
   const rows = [...root.querySelectorAll("tbody tr")];
   const volume = root.querySelector(".source-volume");
   const labels = () =>

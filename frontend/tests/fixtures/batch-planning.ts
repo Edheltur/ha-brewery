@@ -97,6 +97,8 @@ export function planningReviewFixture(
     readGate: undefined as Promise<void> | undefined,
     savedMash: 23 as number | undefined,
     savedSparge: originalSparge,
+    savedReserve: 2,
+    originalTarget: undefined as number | undefined,
     savedScale: undefined as number | undefined,
     scalingOutdated: false,
     waterPlan: undefined as Record<string, unknown> | undefined,
@@ -163,12 +165,17 @@ export function planningReviewFixture(
             ),
             mash_water_volume: state.savedMash,
             sparge_water_volume: state.savedSparge,
+            sparge_water_reserve_volume: state.savedReserve,
             scale_recipe: state.savedScale !== undefined,
             ...(state.savedResidual !== undefined && {
               expected_kettle_residual_volume: state.savedResidual,
             }),
           },
         };
+        const target =
+          state.originalTarget === undefined || state.scalingOutdated
+            ? undefined
+            : state.originalTarget * (state.savedScale ?? 1);
         return {
           batch: {
             id: batchId,
@@ -198,7 +205,17 @@ export function planningReviewFixture(
           },
           water_targets: state.waterTargets,
           water_plan_status: state.legacySalts || state.canStart ? "accepted" : undefined,
-          effective_recipe: state.scalingOutdated ? undefined : stout.recipe,
+          fermenter_target_l: target,
+          planned_kettle_post_boil_l:
+            target === undefined ? undefined : target + (state.savedResidual ?? 0),
+          effective_recipe: state.scalingOutdated
+            ? undefined
+            : target === undefined
+              ? stout.recipe
+              : {
+                  ...stout.recipe,
+                  beerjson: { ...stout.recipe.beerjson, batch_size: { value: target, unit: "l" } },
+                },
           scaling_outdated: state.scalingOutdated,
           recipe_revision: state.revision,
           revision: state.batchRevision,

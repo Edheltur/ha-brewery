@@ -141,6 +141,117 @@ it("uses the same reserve-only salt column in technology and ingredients", async
 
 const residueInput = 'input[id$="-expected_kettle_residual_volume"]';
 
+it("shows only the current QA-01 draft volumes and commits them atomically", async () => {
+  const plan = planningReviewFixture("qa-01", "qa-01", 12, (request) => {
+    plan.state.savedMash = Number(request.mash_water_volume);
+    plan.state.savedSparge = Number(request.sparge_water_volume);
+    plan.state.savedScale = Number(request.recipe_scale);
+    if (typeof request.expected_kettle_residual_volume === "number")
+      plan.state.savedResidual = request.expected_kettle_residual_volume;
+    plan.state.batchRevision++;
+    return {};
+  });
+  const original = {
+    ...stout.recipe,
+    beerjson: {
+      ...stout.recipe.beerjson,
+      batch_size: { value: 20, unit: "l" },
+      ingredients: {
+        fermentable_additions: [{ type: "grain", amount: { value: 5, unit: "kg" } }],
+      },
+    },
+  };
+  const preview = (scale: number) => ({
+    recipe_revision: 1,
+    recipe_scale: scale,
+    volumes: { mash: 20 * scale, sparge: 12 * scale },
+    original,
+    effective: {
+      ...original,
+      beerjson: {
+        ...original.beerjson,
+        batch_size: { value: 20 * scale, unit: "l" },
+        ingredients: {
+          fermentable_additions: [{ type: "grain", amount: { value: 5 * scale, unit: "kg" } }],
+        },
+      },
+    },
+  });
+  Object.assign(plan.state, {
+    originalTarget: 20,
+    savedMash: 20,
+    basis: { mash: 20, sparge: 12 },
+    savedReserve: 3,
+    savedResidual: 3,
+    kettleResidualEnabled: true,
+  });
+  const metric = (label: string) =>
+    [...plan.root().querySelectorAll(".water-metrics dt")]
+      .filter((node) => node.textContent === label)
+      .map((node) => node.nextElementSibling?.textContent?.trim());
+  const pair = () => [metric("Target in fermenters"), metric("Kettle volume after boil")];
+  const expectPair = async (target: string, kettle: string) => {
+    await vi.waitFor(() => expect(pair()).toEqual([[target], [kettle]]));
+  };
+  const unknown = () => plan.root().textContent?.includes("Kettle residue is unaccounted for");
+  const mash = 'input[id$="-mash_water_volume"]';
+  await plan.open(false);
+  await expectPair("20 L", "23 L");
+  plan.button("Add water preparation")!.click();
+  await expectPair("20 L", "23 L");
+  plan.scaling(true);
+  await vi.waitFor(() => expect(plan.previews).toHaveLength(1));
+  plan.enter(mash, "25");
+  await vi.waitFor(() => expect(plan.previews).toHaveLength(2));
+  await expectPair("Loading…", "Loading…");
+  plan.previews[1]!.resolve(preview(1.25));
+  await expectPair("25 L", "28 L");
+  plan.previews[0]!.resolve(preview(1));
+  await nextTick();
+  await nextTick();
+  await expectPair("25 L", "28 L");
+  for (const [raw, kettle, hasCaveat] of [
+    ["1", "26 L", false],
+    ["0", "25 L", false],
+    ["", "25 L", true],
+    ["-", "Unavailable", false],
+    ["-1", "Unavailable", false],
+    ["3", "28 L", false],
+  ] as const) {
+    plan.enter(residueInput, raw);
+    await expectPair(kettle === "Unavailable" ? kettle : "25 L", kettle);
+    expect(unknown()).toBe(hasCaveat);
+    expect(metric("Mash ratio")).toEqual(["4 L/kg"]);
+    expect(metric("Total water")).toEqual(["43 L"]);
+    expect(plan.previews).toHaveLength(2);
+    expect(plan.writes()).toHaveLength(0);
+  }
+  expect(plan.root().textContent).toContain("43 L");
+  expect(plan.root().textContent).toContain("×1.25");
+  plan.confirm().click();
+  await vi.waitFor(() => expect(plan.input(residueInput)).toBeNull());
+  await expectPair("25 L", "28 L");
+  expect(plan.writes()).toEqual([
+    expect.objectContaining({
+      recipe_scale: 1.25,
+      mash_water_volume: 25,
+      sparge_water_volume: 15,
+      sparge_water_reserve_volume: 3,
+    }),
+  ]);
+  plan.button("Add water preparation")!.click();
+  await vi.waitFor(() => expect(plan.previews).toHaveLength(3));
+  plan.previews[2]!.resolve(preview(1.25));
+  await expectPair("25 L", "28 L");
+  plan.scaling(false);
+  await vi.waitFor(() => expect(plan.previews).toHaveLength(4));
+  plan.previews[3]!.reject(new Error("Preview unavailable"));
+  await expectPair("Unavailable", "Unavailable");
+  plan.button("Discard changes")!.click();
+  await expectPair("25 L", "28 L");
+  expect(plan.writes()).toHaveLength(1);
+});
+
 it.each([
   "preserved",
   "salt_additions",

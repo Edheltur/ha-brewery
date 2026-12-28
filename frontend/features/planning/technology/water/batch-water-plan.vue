@@ -98,6 +98,7 @@ const {
   originalPreview,
   effectivePreview,
   draftRatio,
+  draftKettleVolumes,
   totalWater,
   liters,
   ratio,
@@ -193,6 +194,7 @@ const {
       </dl>
       <dl
         v-if="
+          !form &&
           id &&
           (batch.fermenter_target_l !== undefined ||
             batch.scaling_outdated ||
@@ -229,6 +231,7 @@ const {
       </dl>
       <p
         v-if="
+          !form &&
           id &&
           batch.fermenter_target_l !== undefined &&
           !batch.batch.clarifications?.expected_kettle_residual_volume
@@ -340,6 +343,29 @@ const {
               {{ i18n.t("ui.actions.retry") }}
             </ha-button>
 
+            <dl
+              v-if="form.schema.some(({ name }) => name === 'expected_kettle_residual_volume')"
+              class="water-metrics"
+              :aria-busy="scaleWaiting"
+            >
+              <div>
+                <dt>{{ i18n.t("ui.planning.fermenter_target") }}</dt>
+                <dd v-if="draftKettleVolumes">{{ liters(draftKettleVolumes.fermenters) }}</dd>
+                <dd v-else>
+                  {{ i18n.t(scaleWaiting ? "ui.states.loading" : "ui.states.unavailable") }}
+                </dd>
+              </div>
+              <div>
+                <dt>{{ i18n.t("ui.planning.kettle_post_boil") }}</dt>
+                <dd v-if="draftKettleVolumes">{{ liters(draftKettleVolumes.kettle) }}</dd>
+                <dd v-else>
+                  {{ i18n.t(scaleWaiting ? "ui.states.loading" : "ui.states.unavailable") }}
+                </dd>
+              </div>
+            </dl>
+            <p v-if="draftKettleVolumes?.residualUnknown && id">
+              {{ i18n.t("ui.planning.kettle_residual_unknown") }}
+            </p>
             <dl class="water-metrics">
               <div>
                 <dt>{{ i18n.t("ui.planning.water_total") }}</dt>

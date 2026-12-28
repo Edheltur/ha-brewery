@@ -35,6 +35,7 @@
 
 ## Связанные интеграции
 
+- [Редактор воды](docs/user/ru/planning.md) показывает целевой выход и объём после кипа для черновика до сохранения.
 - [Fermentation](https://github.com/Edheltur/ha-fermentation) ведёт наблюдение за брожением и поддерживает связь с отдельными переливами.
 - [Gas Management](https://github.com/Edheltur/ha-gas-management) независимо ведёт учёт остатка CO₂ в баллонах.
 

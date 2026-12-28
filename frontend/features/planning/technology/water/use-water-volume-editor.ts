@@ -6,6 +6,7 @@ import type { FormDefinition, FormValues } from "../../../../shared/forms/models
 import {
   createRegionalNumberFormatter,
   massInGrams,
+  volumeInLiters,
   type createQuantityFormatter,
 } from "../../../../shared/formatting/quantity-format";
 import { useHaComponents } from "../../../../shared/ha/ha-components";
@@ -442,6 +443,28 @@ export function useWaterVolumeEditor({
   });
   const originalPreview = computed(() => scaling.value?.original ?? unscaledRecipe.value);
   const effectivePreview = computed(() => scaling.value?.effective ?? unscaledRecipe.value);
+  const draftKettleVolumes = computed(() => {
+    const view = formView.value;
+    const values = view?.values();
+    if (
+      !values ||
+      !waterVolumes(values) ||
+      scaleWaiting.value ||
+      reloadRequired.value ||
+      (batch.value?.scaling_outdated && !scaling.value)
+    )
+      return;
+
+    const residual = values.expected_kettle_residual_volume;
+    if (residual === undefined && view?.hasNumberText("expected_kettle_residual_volume")) return;
+
+    const target = effectivePreview.value?.beerjson.batch_size;
+    const fermenters = target && volumeInLiters(target);
+    if (fermenters === undefined) return;
+    const kettle = fermenters + (typeof residual === "number" ? residual : 0);
+    if (!Number.isFinite(kettle)) return;
+    return { fermenters, kettle, residualUnknown: residual === undefined };
+  });
   const draftRatio = computed(() => mashRatio(draftWater.value, effectivePreview.value));
 
   function totalWater(water: ReturnType<typeof waterVolumes>) {
@@ -569,6 +592,7 @@ export function useWaterVolumeEditor({
     originalPreview,
     effectivePreview,
     draftRatio,
+    draftKettleVolumes,
     totalWater,
     liters,
     ratio,

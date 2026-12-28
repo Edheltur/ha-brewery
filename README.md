@@ -47,6 +47,7 @@ Prepare recipes in an external editor. Supported mash steps are `infusion`, `tem
 
 ## Related integrations
 
+- The [water editor](docs/user/en/planning.md) shows the draft fermenter target and post-boil kettle volume before saving.
 - [Fermentation](https://github.com/Edheltur/ha-fermentation) tracks fermentation and can link to individual transfers.
 - [Gas Management](https://github.com/Edheltur/ha-gas-management) tracks CO₂ cylinders independently.
 

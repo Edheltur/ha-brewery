@@ -186,6 +186,29 @@ async function recipe(page, url, language, dark) {
   return { card, action };
 }
 
+async function buttonContrast(button) {
+  return button.evaluate((element) => {
+    const { color, backgroundColor } = getComputedStyle(element);
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 1;
+    const context = canvas.getContext("2d");
+    const luminance = (paint) => {
+      context.clearRect(0, 0, 1, 1);
+      context.fillStyle = paint;
+      context.fillRect(0, 0, 1, 1);
+      const rgba = context.getImageData(0, 0, 1, 1).data;
+      if (rgba[3] !== 255) throw new Error(`Expected opaque paint, got ${paint}`);
+      const [r, g, b] = Array.from(rgba.slice(0, 3), (byte) => {
+        const channel = byte / 255;
+        return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const colors = [luminance(color), luminance(backgroundColor)].sort((a, b) => b - a);
+    return { color, backgroundColor, ratio: (colors[0] + 0.05) / (colors[1] + 0.05) };
+  });
+}
+
 module.exports = {
   "extract-planning": require("./extract-planning.cjs"),
   "mead-planning": require("./mead-planning.cjs"),
@@ -235,6 +258,45 @@ module.exports = {
         properties: ["padding", "color", "background-color"],
       },
       block: { selector: ".planning-actions", properties: ["gap"] },
+    },
+  },
+  "recipe-composition": {
+    async open(page, url, language, dark) {
+      const params = new URLSearchParams({
+        recipeComposition: "",
+        lang: language,
+        visualEvidence: "",
+      });
+      if (dark) params.set("dark", "");
+      await page.goto(new URL("?" + params, url).href);
+      await page.addStyleTag({ url: new URL(`ha-theme-${dark ? "dark" : "light"}.css`, url).href });
+      const card = page.locator("brewery-card");
+      await card.locator(".recipes .recipe-row").click();
+      const toggle = card.locator("ha-button-toggle-group");
+      await toggle.getByRole("button").first().waitFor();
+      const volume = card.locator(".source-volume");
+      return {
+        card,
+        async check() {
+          const box = await volume.boundingBox();
+          const heading = await card.locator(".composition-heading").boundingBox();
+          assert.equal(Math.round(box.y - heading.y - heading.height), 8);
+          const contrast = await buttonContrast(toggle.getByRole("button").first());
+          console.log("Recipe composition contrast", language, dark ? "dark" : "light", contrast);
+          const from = await page.evaluate(() => window.calls.length);
+          for (const [index, mode] of ["original", "normalized"].entries()) {
+            const button = toggle.getByRole("button").nth(1 - index);
+            await button.press("Enter");
+            assert.equal(await toggle.evaluate((node) => node.active), mode);
+            assert.deepEqual(await volume.boundingBox(), box);
+          }
+          assert.deepEqual(await callsSince(page, from), []);
+        },
+      };
+    },
+    targets: {
+      toggle: { selector: "ha-button-toggle-group", properties: ["width", "height"] },
+      volume: { selector: ".source-volume", properties: ["margin-block-start"] },
     },
   },
   "recipe-water-overview": {

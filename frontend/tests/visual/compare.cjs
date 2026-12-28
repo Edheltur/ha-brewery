@@ -16,6 +16,7 @@ const profiles = {
   wide: { language: "ru", dark: true, width: 760, size: 14 },
   compact: { language: "en", dark: false, width: 320, size: 14 },
   light: { language: "en", dark: false, width: 760, size: 14 },
+  tablet: { language: "ru", dark: true, width: 768, size: 14 },
   stress: { language: "ru", dark: false, width: 320, size: 28 },
   large: { language: "en", dark: true, width: 760, size: 28 },
 };
