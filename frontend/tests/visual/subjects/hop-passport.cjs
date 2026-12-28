@@ -46,7 +46,7 @@ async function check(page, url, width, language, dark, fontSize) {
   } else {
     await choices.nth(1).click();
   }
-  await choose.click();
+  await card.getByRole("button", { name: ru ? "Заменить пачку" : "Replace package" }).click();
   assert.equal(await choices.nth(1).getAttribute("aria-current"), "true");
   const pencil = card.locator("ul.passports ha-icon-button").nth(0);
   await pencil.focus();
@@ -366,7 +366,7 @@ async function checkNewPassport(page, card) {
     page.evaluate(() => window.calls.filter(({ type }) => type === "brewery/hop_packages/list"));
   const readsBefore = await reads();
   await choice.click();
-  await card.getByRole("button", { name: "Выбрать пачку" }).click();
+  await card.getByRole("button", { name: "Заменить пачку" }).click();
   await choice.waitFor();
   assert.equal(await choice.getAttribute("aria-current"), "true");
   assert.deepEqual(await reads(), [...readsBefore, { type: "brewery/hop_packages/list" }]);
@@ -390,6 +390,28 @@ async function checkNewPassport(page, card) {
     assert.equal(await select(label).evaluate((node) => node.value), value);
   }
   await editor.getByRole("button", { name: "Отмена", exact: true }).click();
+  await choice.waitFor();
+  await card.getByRole("button", { name: "Отмена", exact: true }).click();
+  const dose = card.locator(".editor .dose");
+  const replace = dose.getByRole("button", { name: "Заменить пачку" });
+  const input = dose.locator(".decimal").getByRole("textbox");
+  await replace.waitFor();
+  assert.equal(await dose.locator(".package-name").innerText(), create.facts.name);
+  await input.fill("15,123456");
+  await replace.click();
+  const none = card.getByRole("button", { name: "Без упаковки", exact: true });
+  await none.click();
+  const variety = dose.getByRole("textbox", { name: "Сорт", exact: true });
+  await variety.waitFor();
+  assert.equal(await variety.inputValue(), await dose.locator(".original strong").innerText());
+  assert.equal(await input.inputValue(), "15,123456");
+  assert.equal(await dose.locator(".package").count(), 0);
+  assert.equal(
+    await page.evaluate(
+      () => window.calls.filter(({ type }) => type.endsWith("/save_hop_plan")).length,
+    ),
+    0,
+  );
 }
 
 module.exports = { check };

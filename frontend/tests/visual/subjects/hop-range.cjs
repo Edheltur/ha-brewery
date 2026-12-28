@@ -323,11 +323,24 @@ async function open(page, url, language, dark, mode) {
     for (const [index, expected] of expectedPackages.entries()) {
       const row = card.locator(".editor .dose").nth(index);
       const assigned = row.locator(".package > small").first();
-      const evaluated = row.locator(".package > small").nth(1);
-      assert.equal(await assigned.locator(".package-name").innerText(), expected.name);
+      const redesigned = await row.locator(".dose-fields").count();
+      const evaluated = redesigned
+        ? card.locator(".calculation ha-expansion-panel > p").filter({ hasText: expected.name })
+        : row.locator(".package > small").nth(1);
+      assert.equal(
+        await row.locator(redesigned ? ".original strong" : ".package-name").innerText(),
+        expected.name,
+      );
       assert.ok((await assigned.innerText()).includes(expected.displayPurchase));
-      assert.ok((await evaluated.innerText()).includes(expected.displayDay));
-      assert.ok((await evaluated.innerText()).includes(`F ${expected.displayFactor}`));
+      assert.ok((await evaluated.textContent()).includes(expected.displayDay));
+      assert.ok((await evaluated.textContent()).includes(`F ${expected.displayFactor}`));
+      if (redesigned) {
+        assert.equal(await row.locator("ha-input[appearance=outlined]").count(), 0);
+        const dose = row.locator(".decimal ha-input");
+        assert.equal(await dose.getAttribute("appearance"), "material");
+        assert.ok((await dose.boundingBox()).height >= 44);
+        assert.equal(await row.locator(".variety-field").count(), 0);
+      }
       assert.ok(!(await row.innerText()).includes(expected.id));
       assert.ok(await row.evaluate((node) => node.scrollWidth <= node.clientWidth));
     }
@@ -633,8 +646,46 @@ async function open(page, url, language, dark, mode) {
   return { card, check, save };
 }
 
+const editorQa = {
+  async open(page, url, language, dark) {
+    const params = new URLSearchParams({
+      batch: "planned",
+      hopRange: "",
+      assignedHopRange: "",
+      hopEditorQa: "",
+      technologyInline: "",
+      lang: language,
+    });
+    if (dark) params.set("dark", "");
+    await page.goto(new URL("?" + params, url).href);
+    const card = page.locator("brewery-card");
+    await card.locator(".batches ha-list-item-button").click();
+    await card.locator("#batch-tab-technology").click();
+    await card
+      .getByRole("button", {
+        name: language === "ru" ? "Изменить план охмеления" : "Edit hop plan",
+      })
+      .click();
+    const rows = card.locator(".editor .dose");
+    assert.deepEqual(await rows.locator(".original strong").allTextContents(), [
+      "Magnum",
+      "East Kent Golding",
+    ]);
+    await card
+      .locator(".calculation")
+      .getByText(/28 IBU/)
+      .waitFor();
+    return { card };
+  },
+  targets: {
+    editor: { selector: ".rows", properties: ["width", "font-size"] },
+    firstForecast: { selector: ".bitterness", properties: ["width", "font-size"] },
+  },
+};
+
 module.exports = {
   open,
+  editorQa,
   unavailable: {
     open: (page, url, language, dark) => open(page, url, language, dark, "unavailable"),
     targets: {
@@ -647,6 +698,8 @@ module.exports = {
     targets: { calculation: { selector: ".calculation", properties: ["width", "font-size"] } },
   },
   targets: {
+    editor: { selector: ".rows", properties: ["width", "font-size"] },
+    firstForecast: { selector: ".bitterness", properties: ["width", "font-size"] },
     calculation: { selector: ".calculation", properties: ["width", "font-size"] },
     forecasts: { selector: ".forecasts", properties: ["width", "grid-template-columns"] },
   },

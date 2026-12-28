@@ -67,16 +67,44 @@ function civilDate(value?: string, precision: "month" | "day" = "day") {
 }
 
 const rows = ref<Row[]>();
+const editorGroups = computed(() => {
+  const groups: {
+    use: NonNullable<Hop["timing"]>["use"];
+    step?: number;
+    entries: { row: Row; index: number }[];
+  }[] = [];
+  for (const [index, row] of (rows.value ?? []).entries()) {
+    const { use, step } = row.source.original.timing ?? {};
+    const previous = groups.at(-1);
+    if (previous && previous.use === use && previous.step === step) {
+      previous.entries.push({ row, index });
+    } else {
+      groups.push({ use, step, entries: [{ row, index }] });
+    }
+  }
+  return groups;
+});
 const editing = computed(() => Boolean(rows.value));
 const picker = shallowRef<{ index: number; returnTo: HTMLElement }>();
 const passportPicker = useTemplateRef<InstanceType<typeof HopPassportPicker>>("passportPicker");
 const conflictedPackage = ref<string>();
 const editButton = shallowRef<HTMLElement>();
 const editHeading = useTemplateRef<HTMLElement>("editHeading");
+const canRecheck = computed(
+  () =>
+    Boolean(hass.value?.user) &&
+    onlineContext.value &&
+    !props.pending &&
+    !props.session.running.value &&
+    status.value !== "busy",
+);
 const restoreEditFocus = ref(false);
 const aging = shallowRef<Plan>();
 const base = shallowRef<Batch>();
 const status = ref<"busy" | "uncertain" | "rejected" | "conflict">();
+const readConflict = ref(false);
+const recheckFailed = ref(false);
+const busyOperation = ref<"refresh" | "save" | "recheck">();
 const attempted = shallowRef<{
   additions: Dose[];
   batchId: string;
@@ -268,6 +296,29 @@ watch(
   },
   { flush: "sync" },
 );
+watch(
+  writable,
+  (allowed) => {
+    if (!allowed && editing.value) close(false);
+  },
+  { flush: "sync" },
+);
+watch(
+  () => props.session.reloadRequired.value,
+  (required) => {
+    if (!required && readConflict.value) {
+      readConflict.value = false;
+      recheckFailed.value = false;
+      if (editing.value && status.value !== "busy") status.value = "conflict";
+    }
+  },
+);
+function requireReadback() {
+  recheckFailed.value = false;
+  readConflict.value = true;
+  props.session.reloadRequired.value = true;
+  status.value = "conflict";
+}
 function open(event: Event) {
   if (blocked.value || !props.batch.hop_editor_rows?.length) return;
   restoreEditFocus.value = false;
@@ -291,6 +342,7 @@ function close(focus = true) {
   picker.value = undefined;
   aging.value = undefined;
   refreshAging.value = false;
+  refreshError.value = false;
   calculationError.value = undefined;
   base.value = undefined;
   if (!attempted.value) status.value = undefined;
@@ -309,7 +361,7 @@ watch(
 
 function back() {
   if (picker.value) passportPicker.value?.back();
-  else if (editing.value && !attempted.value) close();
+  else if (editing.value && !attempted.value && status.value !== "busy") close();
   else return false;
   return true;
 }
@@ -428,6 +480,7 @@ const previewScheduled = ref(false);
 const saveButton = useTemplateRef<HTMLElement>("saveButton");
 const calculationPending = ref<"preview" | "search" | "range">();
 const refreshAging = ref(false);
+const refreshError = ref(false);
 const calculationRequest = computed(() => {
   const snapshot = base.value;
   if (
@@ -480,13 +533,6 @@ watch(
 watch(
   () => props.batch.batch.id,
   () => close(false),
-  { flush: "sync" },
-);
-watch(
-  () => props.editable,
-  (editable) => {
-    if (!editable) close(false);
-  },
   { flush: "sync" },
 );
 
@@ -571,8 +617,7 @@ async function calculate(search: boolean, range = false) {
     if (!current()) return;
     const code = wsErrorCode(error);
     if (code === "planning_conflict") {
-      props.session.reloadRequired.value = true;
-      status.value = "uncertain";
+      requireReadback();
     } else {
       if (code === "hop_calculation_stale") {
         clearTimeout(expiry);
@@ -592,7 +637,28 @@ const previewUpdating = computed(
   () =>
     calculationPending.value === "preview" || (!calculationPending.value && previewScheduled.value),
 );
-const basisVisible = computed(() => Boolean(calculation.value || previewUpdating.value));
+const estimatedRows = computed(() =>
+  (rows.value ?? []).flatMap((row) => {
+    const snapshot = estimate(row);
+    return snapshot ? [{ row, snapshot }] : [];
+  }),
+);
+const evaluationDates = computed(
+  () => new Set(estimatedRows.value.map(({ snapshot }) => snapshot.evaluated_on)),
+);
+const commonEvaluationDate = computed(() => {
+  const assigned = rows.value?.filter((row) => row.dose.package_id).length;
+  return estimatedRows.value.length === assigned && evaluationDates.value.size === 1
+    ? estimatedRows.value[0]?.snapshot.evaluated_on
+    : undefined;
+});
+const basisVisible = computed(() =>
+  Boolean(
+    calculation.value ||
+    (basisPresented.value && previewUpdating.value) ||
+    estimatedRows.value.length,
+  ),
+);
 watch([calculation, basisVisible], () => {
   const root = resultHeading.value?.getRootNode() as Document | ShadowRoot | undefined;
   const active = root?.activeElement;
@@ -782,7 +848,7 @@ function rangeText(range: ScenarioRange, labelOnly = false) {
 
 function reconcile(snapshot: Batch, before: typeof attempted.value) {
   if (!before) {
-    status.value = "conflict";
+    status.value = editing.value ? "conflict" : undefined;
     return;
   }
   if (snapshot.batch.id !== before.batchId) return;
@@ -821,18 +887,36 @@ function reconcile(snapshot: Batch, before: typeof attempted.value) {
 }
 
 function recheck() {
-  if (props.pending || !onlineContext.value) return;
+  if (!canRecheck.value || (!attempted.value && !readConflict.value)) return;
   void props.session.run(async (client) => {
     const epoch = props.session.connectionEpoch;
     const before = attempted.value;
+    const user = client.user?.id;
+    recheckFailed.value = false;
+    busyOperation.value = "recheck";
     status.value = "busy";
     try {
       await props.session.read(client, true, readPassportDeadline);
-      if (props.session.disposed || epoch !== props.session.connectionEpoch) return;
+      if (
+        props.session.disposed ||
+        epoch !== props.session.connectionEpoch ||
+        user !== hass.value?.user?.id
+      )
+        return;
       const snapshot = props.session.batch.value;
       if (!snapshot || props.session.reloadRequired.value) return;
       reconcile(snapshot, before);
+    } catch (error) {
+      if (wsErrorCode(error) === "batch_not_found") throw error;
+      if (
+        !props.session.disposed &&
+        epoch === props.session.connectionEpoch &&
+        user === hass.value?.user?.id
+      ) {
+        recheckFailed.value = true;
+      }
     } finally {
+      busyOperation.value = undefined;
       if (status.value === "busy") status.value = attempted.value ? "uncertain" : "conflict";
     }
   }, true);
@@ -897,6 +981,8 @@ function submit(preview: boolean) {
       onlineContext.value &&
       epoch === props.session.connectionEpoch &&
       hass.value?.user?.id === user;
+    if (preview) refreshError.value = false;
+    busyOperation.value = preview ? "refresh" : "save";
     status.value = "busy";
     if (!preview) {
       // The form already carries the canonical calendar date in HA's zone.
@@ -972,12 +1058,11 @@ function submit(preview: boolean) {
         attempted.value = undefined;
         status.value = "rejected";
       } else if (preview) {
-        if (code === "planning_conflict") {
-          props.session.reloadRequired.value = true;
-          status.value = "uncertain";
-        } else status.value = "rejected";
+        if (code === "planning_conflict") requireReadback();
+        else refreshError.value = true;
       }
     } finally {
+      busyOperation.value = undefined;
       if (status.value === "busy") status.value = attempted.value ? "uncertain" : undefined;
       if (attempted.value) props.session.reloadRequired.value = true;
     }
@@ -1029,6 +1114,65 @@ function estimate(row: Row) {
 function unavailableAging(row: Row) {
   const reason = hopAgingReason(estimate(row)?.unavailable_reason);
   return t(reason ? `hop_passport.${reason}` : "hop_passport.aging_unavailable");
+}
+function rawMaterialDetails(passport: HopPassport["package"]) {
+  const { growing_origin, harvest_year, retail_repacked } = passport.facts;
+  return [
+    growing_origin?.place,
+    harvest_year?.value !== undefined && String(harvest_year.value),
+    retail_repacked &&
+      `${t("hop_passport.retail")} ${civilDate(retail_repacked.value, retail_repacked.precision)}`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+const packageNumbers = computed(() => {
+  const groups = new Map<string, Set<string>>();
+  const numbers = new Map<string, number>();
+  for (const { passport } of rows.value ?? []) {
+    if (!passport) continue;
+    const { name, declared_aa_pct, purchased } = passport.facts;
+    const key = JSON.stringify([
+      name,
+      declared_aa_pct,
+      purchased?.value,
+      rawMaterialDetails(passport),
+    ]);
+    const ids = groups.get(key) ?? new Set<string>();
+    ids.add(passport.id);
+    groups.set(key, ids);
+  }
+  for (const ids of groups.values()) {
+    if (ids.size < 2) continue;
+    for (const [index, id] of [...ids].sort().entries()) numbers.set(id, index + 1);
+  }
+  return numbers;
+});
+function editorSnapshotBasis(snapshot: PackageSnapshot) {
+  const days = snapshot.aging?.period_days;
+  return [
+    snapshotBasis(snapshot),
+    days &&
+      t("hop_plan.editor_aging_days", {
+        industrial: format.value(days[0]),
+        retail: format.value(days[1]),
+        home: format.value(days[2]),
+      }),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+function assignedAA(row: Row) {
+  const snapshot = estimate(row);
+  const remaining = snapshot?.aging?.remaining_aa;
+  const label = labelAA(snapshot?.passport ?? row.passport);
+  return remaining == null
+    ? label
+    : `${label} → ${quantities.value.number(remaining * 100, "%", "hopRemainingAlpha")} %`;
+}
+function invalidGrams(row: Row) {
+  const value = parseDecimal(row.grams);
+  return value === undefined || value < 0;
 }
 </script>
 
@@ -1158,154 +1302,223 @@ function unavailableAging(row: Row) {
 
     <div v-if="rows" class="editor">
       <div v-show="!picker" class="rows">
-        <div v-for="(row, index) in rows" :key="row.dose.recipe_addition_index" class="dose">
-          <div class="original">
-            <strong>{{ row.source.original.name }}</strong>
-            <div>{{ timing(row.source.original) }}</div>
-            <div>{{ t("hop_plan.recipe_dose") }} · {{ quantity(row.source.original.amount) }}</div>
+        <div class="editor-additions">
+          <div v-for="group in editorGroups" :key="group.entries[0]!.index" class="editor-group">
+            <h4>
+              {{ group.use ? t(`recipe.composition.${group.use}`) : t("hop_plan.unknown_stage") }}
+              <template v-if="group.step !== undefined">
+                · {{ t("recipe.composition.step", { value: group.step }) }}
+              </template>
+            </h4>
+            <div
+              v-for="{ row, index } in group.entries"
+              :key="row.dose.recipe_addition_index"
+              class="dose"
+            >
+              <header class="original">
+                <strong>{{ row.source.original.name }}</strong>
+                <small>
+                  {{ timing(row.source.original, true) || t("hop_plan.unknown_timing") }} ·
+                  {{
+                    t("hop_plan.summary_recipe_dose", {
+                      dose: summaryDose(row.source.original.amount),
+                    })
+                  }}
+                </small>
+              </header>
+              <div class="dose-fields">
+                <div v-if="row.passport" class="package">
+                  <strong v-if="row.dose.variety !== row.source.original.name" class="package-name">
+                    {{ row.dose.variety }}
+                  </strong>
+                  <small>
+                    {{ assignedAA(row) }}
+                    <template v-if="packageNumbers.has(row.passport.id)">
+                      · №{{ packageNumbers.get(row.passport.id) }}
+                    </template>
+                    <template v-if="row.passport.facts.purchased">
+                      · {{ t("hop_passport.purchase") }}
+                      {{
+                        civilDate(
+                          row.passport.facts.purchased.value,
+                          row.passport.facts.purchased.precision,
+                        )
+                      }}
+                    </template>
+                  </small>
+                  <small v-if="rawMaterialDetails(row.passport)">{{
+                    rawMaterialDetails(row.passport)
+                  }}</small>
+                  <small v-if="!estimate(row)">{{ t("hop_plan.editor_not_evaluated") }}</small>
+                  <small v-else-if="!estimate(row)?.aging">{{ unavailableAging(row) }}</small>
+                </div>
+                <div v-else class="variety-field">
+                  <ha-input
+                    type="text"
+                    appearance="material"
+                    :label.prop="t('hop_plan.variety')"
+                    v-bind="{ 'accessible-label': t('hop_plan.variety') }"
+                    :value.prop="row.dose.variety"
+                    :invalid.prop="!row.dose.variety.trim()"
+                    :required.prop="true"
+                    :disabled.prop="draftLocked"
+                    @input="row.dose.variety = ($event.currentTarget as HTMLInputElement).value"
+                  />
+                  <small v-if="!row.dose.variety.trim()" role="alert">
+                    {{ t("hop_plan.editor_variety_error") }}
+                  </small>
+                </div>
+                <DecimalInput
+                  v-if="!row.dose.unsupported_amount"
+                  :value="row.grams"
+                  :label="t('hop_plan.grams')"
+                  :unit="quantityUnitLabel(i18n, 'g')"
+                  :disabled="draftLocked"
+                  :error="invalidGrams(row) ? t('hop_plan.editor_dose_error') : undefined"
+                  appearance="material"
+                  upgrade-ha-input
+                  @input="row.grams = $event"
+                />
+                <div v-else>
+                  <strong>{{ quantity(row.dose.unsupported_amount) }}</strong>
+                  <small>{{ t("hop_plan.editor_nonmass") }}</small>
+                </div>
+              </div>
+              <div class="actions dose-actions">
+                <div class="actions assignment">
+                  <small v-if="!row.passport">{{ t("hop_plan.editor_no_package") }}</small>
+                  <ha-button
+                    type="button"
+                    appearance="plain"
+                    :disabled.prop="blocked"
+                    @click="picker = { index, returnTo: $event.currentTarget as HTMLElement }"
+                  >
+                    {{
+                      t(
+                        row.passport
+                          ? "hop_plan.editor_replace_package"
+                          : "hop_plan.choose_package",
+                      )
+                    }}
+                  </ha-button>
+                </div>
+                <ha-checkbox
+                  v-if="row.source.correctable"
+                  class="correction"
+                  :checked.prop="row.dose.in_correction_group"
+                  :disabled.prop="draftLocked"
+                  @change="
+                    row.dose.in_correction_group = (
+                      $event.currentTarget as HTMLInputElement
+                    ).checked
+                  "
+                >
+                  {{ t("hop_plan.correction") }}
+                </ha-checkbox>
+              </div>
+              <p
+                v-if="
+                  conflictedPackage &&
+                  conflictedPackage === row.dose.package_id &&
+                  rows.findIndex((entry) => entry.dose.package_id === conflictedPackage) === index
+                "
+                role="alert"
+              >
+                {{ t("hop_plan.passport_changed") }}
+              </p>
+              <div
+                v-if="
+                  pinnedAssignmentChanged(row) &&
+                  rows.findIndex((entry) => entry.dose.package_id === row.dose.package_id) === index
+                "
+                class="package pin-conflict"
+              >
+                <small role="alert">{{
+                  t(currentPin(row) ? "hop_plan.pin_changed" : "hop_plan.passport_changed")
+                }}</small>
+                <template v-if="currentPin(row)">
+                  <small v-if="row.pinned" class="previous-pin"
+                    >{{ labelAA(row.pinned.passport) }} · {{ snapshotBasis(row.pinned) }}</small
+                  >
+                  <small>
+                    {{ currentPin(row)?.passport.facts.name }} ·
+                    {{ labelAA(currentPin(row)?.passport) }} ·
+                    {{
+                      t("hop_plan.estimated_on", { date: civilDate(currentPin(row)?.evaluated_on) })
+                    }}
+                    <span v-if="currentPin(row)?.aging">
+                      · F {{ agingFactor(currentPin(row)!.aging!.factor) }}
+                    </span>
+                  </small>
+                  <ha-button
+                    type="button"
+                    appearance="outlined"
+                    :disabled.prop="blocked || Boolean(basisChanged)"
+                    @click="confirmPin(row)"
+                  >
+                    {{ t("hop_plan.confirm_pin") }}
+                  </ha-button>
+                </template>
+              </div>
+            </div>
           </div>
-          <div class="package">
-            <label>
-              {{ t("hop_plan.variety") }}
-              <ha-input
-                type="text"
-                appearance="outlined"
-                v-bind="{ 'accessible-label': t('hop_plan.variety') }"
-                :value.prop="row.dose.variety"
-                :invalid.prop="!row.dose.variety.trim()"
-                :required.prop="true"
-                :disabled.prop="draftLocked || Boolean(row.passport)"
-                @input="row.dose.variety = ($event.currentTarget as HTMLInputElement).value"
-              />
-            </label>
+          <div v-if="rows.some((row) => row.passport)" class="actions">
+            <ha-button
+              type="button"
+              appearance="plain"
+              :disabled.prop="
+                blocked ||
+                Boolean(conflictedPackage) ||
+                assignmentChanged ||
+                !additions ||
+                Boolean(basisChanged) ||
+                !rows.some((row) => row.passport)
+              "
+              @click="submit(true)"
+              >{{ t("hop_plan.refresh") }}</ha-button
+            >
+            <small v-if="busyOperation === 'refresh'" role="status">{{
+              t("ui.states.loading")
+            }}</small>
+            <small v-if="refreshError" role="alert">{{
+              t("hop_plan.editor_refresh_failed")
+            }}</small>
+            <small v-if="evaluationDates.size > 1">{{ t("hop_plan.editor_dates_differ") }}</small>
+            <small v-else-if="commonEvaluationDate">
+              {{ t("hop_plan.estimated_on", { date: civilDate(commonEvaluationDate) }) }}
+            </small>
+          </div>
+          <small v-if="rows.some((row) => row.source.correctable)">
+            {{ t("hop_plan.correction_hint") }}
+          </small>
+          <div class="actions">
             <ha-button
               type="button"
               appearance="outlined"
-              :disabled.prop="blocked"
-              @click="picker = { index, returnTo: $event.currentTarget as HTMLElement }"
+              :disabled.prop="blocked || Boolean(calculationPending) || !calculationRequest"
+              @click="calculate(true)"
+              >{{ t("hop_plan.search") }}</ha-button
             >
-              {{ t("hop_plan.choose_package") }}
-            </ha-button>
-            <small v-if="row.passport">
-              <strong class="package-name">{{ row.passport.facts.name }}</strong>
-              {{ labelAA(row.passport) }}
-              <span v-if="row.passport.facts.purchased">
-                ·
-                {{
-                  civilDate(
-                    row.passport.facts.purchased.value,
-                    row.passport.facts.purchased.precision,
-                  )
-                }}</span
-              >
-            </small>
-            <small v-else>{{ t("hop_passport.none") }}</small>
-            <div v-if="pinnedAssignmentChanged(row)" class="package">
-              <small role="alert">{{
-                t(currentPin(row) ? "hop_plan.pin_changed" : "hop_plan.passport_changed")
-              }}</small>
-              <template v-if="currentPin(row)">
-                <small>
-                  {{ currentPin(row)?.passport.facts.name }} ·
-                  {{ labelAA(currentPin(row)?.passport) }} ·
-                  {{
-                    t("hop_plan.estimated_on", { date: civilDate(currentPin(row)?.evaluated_on) })
-                  }}
-                  <span v-if="currentPin(row)?.aging">
-                    · F {{ agingFactor(currentPin(row)!.aging!.factor) }}
-                  </span>
-                </small>
-                <ha-button
-                  type="button"
-                  appearance="outlined"
-                  :disabled.prop="blocked || Boolean(basisChanged)"
-                  @click="confirmPin(row)"
-                >
-                  {{ t("hop_plan.confirm_pin") }}
-                </ha-button>
-              </template>
-            </div>
-            <small v-if="estimate(row)">
-              {{ t("hop_plan.estimated_on", { date: civilDate(estimate(row)?.evaluated_on) }) }}
-              <span v-if="estimate(row)?.aging">
-                · F {{ agingFactor(estimate(row)!.aging!.factor) }}</span
-              >
-              <span v-else> · {{ unavailableAging(row) }}</span>
-              <span v-if="estimate(row)?.aging?.purchase">
-                · {{ t("hop_passport.month_basis") }}</span
-              >
+            <small v-if="calculationPending === 'search'" role="status">
+              {{ t("hop_plan.searching") }}
             </small>
           </div>
-          <div>
-            <DecimalInput
-              v-if="!row.dose.unsupported_amount"
-              :value="row.grams"
-              :label="t('hop_plan.grams')"
-              :unit="quantityUnitLabel(i18n, 'g')"
-              :disabled="draftLocked"
-              upgrade-ha-input
-              @input="row.grams = $event"
-            />
-            <p v-else>{{ quantity(row.dose.unsupported_amount) }}</p>
-            <ha-checkbox
-              v-if="row.source.correctable"
-              class="correction"
-              :checked.prop="row.dose.in_correction_group"
-              :disabled.prop="draftLocked"
-              @change="
-                row.dose.in_correction_group = ($event.currentTarget as HTMLInputElement).checked
-              "
-            >
-              {{ t("hop_plan.correction") }}
-            </ha-checkbox>
-          </div>
-        </div>
-        <small v-if="rows.some((row) => row.source.correctable)">
-          {{ t("hop_plan.correction_hint") }}
-        </small>
-        <div class="actions">
-          <ha-button
-            type="button"
-            appearance="outlined"
-            :disabled.prop="blocked || Boolean(calculationPending) || !calculationRequest"
-            @click="calculate(true)"
-            >{{ t("hop_plan.search") }}</ha-button
-          >
-          <ha-button
-            type="button"
-            appearance="outlined"
-            :disabled.prop="blocked || Boolean(calculationPending) || !calculationRequest"
-            @click="calculate(false, true)"
-            >{{ t("hop_plan.range_action") }}</ha-button
-          >
-          <small v-if="calculationPending === 'range'" role="status">
-            {{ t("hop_plan.range_pending") }}
-          </small>
-          <small v-if="calculationPending === 'search'" role="status">
-            {{ t("hop_plan.searching") }}
-          </small>
-          <small v-if="calculationError" role="status">
-            {{ t(`hop_plan.${calculationError}`) }}
-          </small>
-        </div>
-        <div class="actions">
-          <ha-button
-            type="button"
-            appearance="outlined"
-            :disabled.prop="
-              blocked ||
-              Boolean(conflictedPackage) ||
-              assignmentChanged ||
-              !additions ||
-              Boolean(basisChanged) ||
-              !rows.some((row) => row.passport)
-            "
-            @click="submit(true)"
-            >{{ t("hop_plan.refresh") }}</ha-button
-          >
         </div>
         <div class="calculation">
           <h4 ref="resultHeading" tabindex="-1">{{ t("hop_plan.day_42") }}</h4>
+          <div class="actions">
+            <ha-button
+              type="button"
+              appearance="outlined"
+              :disabled.prop="blocked || Boolean(calculationPending) || !calculationRequest"
+              @click="calculate(false, true)"
+              >{{ t("hop_plan.range_action") }}</ha-button
+            >
+            <small v-if="calculationPending === 'range'" role="status">
+              {{ t("hop_plan.range_pending") }}
+            </small>
+          </div>
+          <p v-if="calculationError" role="status">{{ t(`hop_plan.${calculationError}`) }}</p>
           <p v-if="previewUpdating" role="status">
             {{ t(basisPresented ? "hop_plan.preview_updating" : "hop_plan.preview_initial") }}
           </p>
@@ -1483,11 +1696,21 @@ function unavailableAging(row: Row) {
             </template>
           </div>
           <ha-expansion-panel
-            v-if="basisPresented"
+            v-if="basisPresented || estimatedRows.length"
             v-show="basisVisible"
             ref="basisPanel"
             :header="t('hop_plan.basis')"
           >
+            <p v-for="{ row, snapshot } in estimatedRows" :key="row.dose.recipe_addition_index">
+              <strong
+                >{{ row.dose.variety
+                }}<template v-if="packageNumbers.has(snapshot.passport.id)">
+                  · №{{ packageNumbers.get(snapshot.passport.id) }}</template
+                ></strong
+              >
+              · {{ timing(row.source.original) }} ·
+              {{ editorSnapshotBasis(snapshot) }}
+            </p>
             <template v-if="calculation">
               <p>{{ calculation.model }} · {{ t("hop_plan.beer_age_assumption") }}</p>
               <p v-if="calculation.post_boil_l !== undefined">
@@ -1567,6 +1790,7 @@ function unavailableAging(row: Row) {
             @click="close()"
             >{{ t("ui.actions.cancel") }}</ha-button
           >
+          <small v-if="busyOperation === 'save'" role="status">{{ t("ui.states.loading") }}</small>
         </div>
       </div>
       <HopPassportPicker
@@ -1580,21 +1804,28 @@ function unavailableAging(row: Row) {
         @select="selectPackage"
       />
     </div>
-    <p v-if="status === 'busy'" role="status">{{ t("ui.states.loading") }}</p>
-    <div v-if="status === 'uncertain'" role="alert">
-      {{ t("ui.planning.technology_uncertain") }}
-      <ha-button
-        type="button"
-        appearance="plain"
-        :disabled.prop="pending || !onlineContext"
-        @click="recheck"
-      >
-        {{ t("ui.planning.technology_check") }}
+    <div
+      v-if="
+        (attempted && (busyOperation !== 'save' || !editing)) ||
+        (readConflict && session.reloadRequired.value)
+      "
+      role="alert"
+      class="actions recovery"
+    >
+      {{ t(attempted ? "hop_plan.editor_save_uncertain" : "hop_plan.editor_read_conflict") }}
+      <ha-button type="button" appearance="plain" :disabled.prop="!canRecheck" @click="recheck">
+        {{ t(attempted ? "hop_plan.editor_check_save" : "hop_plan.editor_check_batch") }}
       </ha-button>
+      <small v-if="busyOperation === 'recheck'" role="status">{{ t("ui.states.loading") }}</small>
+      <small v-else-if="recheckFailed">{{ t("hop_plan.editor_recheck_failed") }}</small>
     </div>
-    <p v-if="conflictedPackage" role="alert">{{ t("hop_plan.passport_changed") }}</p>
-    <p v-if="status === 'rejected'" role="alert">{{ t("ui.planning.technology_failed") }}</p>
-    <div v-if="editing && !attempted && (basisChanged || status === 'conflict')" role="alert">
+    <p v-if="editing && status === 'rejected'" role="alert">
+      {{ t("ui.planning.technology_failed") }}
+    </p>
+    <div
+      v-if="editing && !attempted && !readConflict && (basisChanged || status === 'conflict')"
+      role="alert"
+    >
       {{ t(canReview ? "hop_plan.changed" : "hop_plan.reopen") }}
       <ha-button
         v-if="canReview"
@@ -1626,6 +1857,7 @@ section {
   flex-shrink: 0;
 }
 .rows,
+.editor-additions,
 .package,
 .dose {
   display: grid;
@@ -1665,12 +1897,40 @@ section {
   padding-block: var(--ha-space-2, 8px);
   border-block-end: 1px solid var(--divider-color);
 }
-.package label,
-.package-name {
+.editor-group h4,
+.dose p {
+  margin: 0;
+}
+.editor-group h4,
+.dose small {
+  color: var(--secondary-text-color);
+}
+.dose small {
   display: block;
 }
-.package ha-input {
+.dose-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ha-space-2, 8px);
+  align-items: start;
+}
+.variety-field,
+.variety-field ha-input {
+  min-inline-size: 0;
   inline-size: 100%;
+}
+@container (min-width: 34rem) {
+  .dose {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  }
+  .dose > :not(.original, .dose-fields) {
+    grid-column: 1 / -1;
+  }
+}
+@container (min-width: 17rem) {
+  .dose-fields {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  }
 }
 .actions {
   display: flex;
@@ -1684,11 +1944,6 @@ ha-checkbox.correction::part(base) {
 ha-checkbox.correction::part(label) {
   overflow-wrap: anywhere;
   white-space: normal;
-}
-@container (min-width: 34rem) {
-  .dose {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
 }
 .calculation {
   display: grid;

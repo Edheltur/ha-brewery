@@ -201,10 +201,11 @@ if (startHop !== null) {
   ];
 }
 const assignedRange = params.has("assignedHopRange");
+const hopEditorQa = params.has("hopEditorQa");
 const rangeRows = [
   [
-    "Magnum · Northern growing region with a long package description",
-    31.5,
+    hopEditorQa ? "Magnum" : "Magnum · Northern growing region with a long package description",
+    hopEditorQa ? 20 : 31.5,
     "e2f765c2-8732-44c8-be52-70738d619bb1",
     "month",
     "2026-11",
@@ -212,13 +213,15 @@ const rangeRows = [
     0.9773345336599928,
   ],
   [
-    "East Kent Golding · Long English retail label for the aroma addition",
+    hopEditorQa
+      ? "East Kent Golding"
+      : "East Kent Golding · Long English retail label for the aroma addition",
     15,
     "4ea490ce-d719-4965-960c-4c811d8fbb03",
     "month",
     "2026-11",
     "2026-12-02",
-    0.9803940892907503,
+    hopEditorQa ? 0.9781 : 0.9803940892907503,
   ],
 ].map(([name, grams, id, precision, value, evaluated_on, factor], index) => ({
   // Draft differs from the original dose only in scenarios with a forecast.
@@ -234,7 +237,7 @@ const rangeRows = [
   },
   dose: {
     recipe_addition_index: index,
-    package_id: id,
+    ...(!hopEditorQa || index === 1 ? { package_id: id } : {}),
     variety: name,
     grams: missingHopInputs && index === 0 ? 20 : grams,
     in_correction_group: index === 0,
@@ -243,16 +246,24 @@ const rangeRows = [
   snapshot: {
     passport: {
       id,
-      facts: { name, declared_aa_pct: 5.7, purchased: { precision, value, source: "reported" } },
+      facts: {
+        name,
+        declared_aa_pct: hopEditorQa ? 5.5 : 5.7,
+        purchased: { precision, value, source: "reported" },
+      },
     },
     evaluated_on,
     ...(unknownRangeF && index === 0
       ? { unavailable_reason: "missing_start" }
-      : { aging: { factor } }),
+      : { aging: { factor, ...(hopEditorQa && { remaining_aa: 0.0537955 }) } }),
   },
 }));
 const rangePackages = assignedRange
-  ? Object.fromEntries(rangeRows.map(({ snapshot }) => [snapshot.passport.id, snapshot]))
+  ? Object.fromEntries(
+      rangeRows
+        .filter(({ dose }) => dose.package_id)
+        .map(({ snapshot }) => [snapshot.passport.id, snapshot]),
+    )
   : {};
 const initialRangePlan = assignedRange
   ? { additions: rangeRows.map(({ dose }) => dose), packages: rangePackages }
@@ -1337,7 +1348,9 @@ const callWS = async (msg) => {
           basis: rangeBasis,
           additions: msg.additions,
           packages: structuredClone(rangePackages),
-          ...(missingHopInputs && { author_ibu: { value: { value: 28, unit: "IBU" } } }),
+          ...((missingHopInputs || hopEditorQa) && {
+            author_ibu: { value: { value: 28, unit: "IBU" } },
+          }),
         },
         target: hasMissingInputs ? missing : target,
         current,
