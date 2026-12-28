@@ -113,7 +113,7 @@ it.each([
   const lostAck = !firstPin && scenario.endsWith("after lost ACK");
   if (stateChurn) original.name = "Magnum";
   const ekg = { ...original, name: "East Kent Golding", amount: { value: 15, unit: "g" } };
-  const id = stateChurn ? "e2f765c2-8732-44c8-be52-70738d619bb1" : "hop-package";
+  const id = stateChurn || liveSelection ? "e2f765c2-8732-44c8-be52-70738d619bb1" : "hop-package";
   const ekgId = "4ea490ce-d719-4965-960c-4c811d8fbb03";
   const passport = {
     id,
@@ -257,7 +257,7 @@ it.each([
           const label = {
             status: cap ? "unreachable" : "confirmed",
             improved_at_limit: improves,
-            grams: [neutral ? 20 : 30],
+            grams: stateChurn ? [30, 15] : [neutral ? 20 : 30],
             forecast: result.current,
             scenario_forecast: result.target,
           };
@@ -331,6 +331,15 @@ it.each([
             }),
           };
           if (exact) expect(request.confirmation_id).toBe(delayedRead ? "range:31.5" : "31.5");
+          if (delayedRead) {
+            expect(request).toMatchObject({
+              batch_id: batch.id,
+              expected_revision: 1,
+              expected_recipe_revision: 1,
+              additions: [{ package_id: id, grams: 31.5 }],
+            });
+          }
+
           if (manualFallback) expect(request.confirmation_id).toBeUndefined();
           if (lostAck) {
             saved =
@@ -664,6 +673,7 @@ it.each([
     button("Confirm pinned passport")!.click();
     await nextTick();
     expect(hops()?.textContent).not.toContain("Label AA 9 %");
+    expect(hops()?.textContent).not.toContain(id);
     expect(grams()?.value).toBe("31,5");
     button("Save")!.click();
     await vi.waitFor(() => expect(grams()).toBeFalsy());
