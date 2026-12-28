@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { waitForUi } from "../wait-for-ui";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { createApp, h, nextTick } from "vue";
 import type { HomeAssistant } from "../../websocket/home-assistant";
@@ -79,9 +80,9 @@ it("keeps the original overlap instant and atomically submits volume and tempera
         element.querySelector("ha-icon-button") &&
         element.querySelector("time")?.dateTime !== neighbor.entry.occurred_at,
     )!;
-  await vi.waitFor(() => expect(row()?.querySelector(".results")?.textContent).toBe("0 L80 °C"));
+  await waitForUi(() => expect(row()?.querySelector(".results")?.textContent).toBe("0 L80 °C"));
   row().querySelector<HTMLElement>("ha-icon-button")!.click();
-  await vi.waitFor(() => expect(fixture.input("value")?.value).toBe("0"));
+  await waitForUi(() => expect(fixture.input("value")?.value).toBe("0"));
   const time = fixture.input("occurred_at");
   const label = fixture.root.querySelector<HTMLLabelElement>(`label[for="${time.id}"]`);
   expect(label?.textContent?.trim()).toBe("Time of event*");
@@ -99,7 +100,7 @@ it("keeps the original overlap instant and atomically submits volume and tempera
   fixture.enter("temperature", "81,5");
   fixture.enter("occurred_at", "2026-10-25T03:31");
   await fixture.click("Save entry");
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(fixture.root.querySelector("form")?.textContent).toContain("unambiguous"),
   );
   expect(
@@ -120,7 +121,7 @@ it("keeps the original overlap instant and atomically submits volume and tempera
 
   fixture.enter("occurred_at", "2026-10-25T03:30");
   await fixture.click("Save entry");
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(fixture.root.querySelector("ha-alert")?.textContent).toContain("Could not complete"),
   );
   expect(fixture.input("temperature").value).toBe("81,5");
@@ -143,7 +144,7 @@ it("keeps the original overlap instant and atomically submits volume and tempera
     occurred_at: "2026-10-25T04:00:17+02:00",
     values: { value: 0, temperature: 81.5 },
   });
-  await vi.waitFor(() => expect(fixture.root.querySelector("form")).toBeNull());
+  await waitForUi(() => expect(fixture.root.querySelector("form")).toBeNull());
   expect(
     [
       ...fixture.root.querySelectorAll<HTMLTimeElement>(".entry-content:has(ha-icon-button) time"),
@@ -151,13 +152,13 @@ it("keeps the original overlap instant and atomically submits volume and tempera
   ).toEqual([neighbor.entry.occurred_at, edited.entry.occurred_at]);
 
   row().querySelector<HTMLElement>("ha-icon-button")!.click();
-  await vi.waitFor(() => expect(fixture.input("value")).toBeTruthy());
+  await waitForUi(() => expect(fixture.input("value")).toBeTruthy());
   fixture.enter("value", "2,12547");
   const deleted = structuredClone(moved);
   deleted.revision++;
   deleted.journal[0]!.entries.pop();
   fixture.push(deleted);
-  await vi.waitFor(() => expect(fixture.button("Save entry")).toHaveProperty("disabled", true));
+  await waitForUi(() => expect(fixture.button("Save entry")).toHaveProperty("disabled", true));
   expect(fixture.input("value").value).toBe("2,12547");
   const sends = fixture.callWS.mock.calls.length;
   fixture.root.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
@@ -273,7 +274,7 @@ it.each(["completed", "cancelled"] as const)(
       if (ending === "cancelled" && reads === 1) state = { ...state, revision: state.revision + 1 };
       return { ...state, observed_at: fresh };
     });
-    await vi.waitFor(() =>
+    await waitForUi(() =>
       expect(fixture.root.querySelectorAll("ha-expansion-panel")).toHaveLength(2),
     );
     const [cooling, terminal] = fixture.root.querySelectorAll("ha-expansion-panel");
@@ -296,7 +297,7 @@ it.each(["completed", "cancelled"] as const)(
         .dispatchEvent(new CustomEvent("value-changed", { detail: { value } }));
     };
     edit(terminal!).click();
-    await vi.waitFor(() => expect(fixture.root.querySelector("form ha-selector")).toBeTruthy());
+    await waitForUi(() => expect(fixture.root.querySelector("form ha-selector")).toBeTruthy());
     expect(terminal!.querySelector(".editor")?.firstElementChild?.tagName).toBe("FORM");
     expect(fixture.input("occurred_at")).toBeFalsy();
     expect(fixture.button("Delete entry")).toBeUndefined();
@@ -313,23 +314,21 @@ it.each(["completed", "cancelled"] as const)(
       entry_id: "finish",
       values: { text: "End confirmed" },
     });
-    await vi.waitFor(() => expect(terminal!.textContent).toContain("End confirmed"));
-    await vi.waitFor(() => expect(fixture.root.querySelector("form")).toBeNull());
+    await waitForUi(() => expect(terminal!.textContent).toContain("End confirmed"));
+    await waitForUi(() => expect(fixture.root.querySelector("form")).toBeNull());
     expect(terminal?.expanded).toBe(true);
 
     edit(cooling!).click();
-    await vi.waitFor(() => expect(fixture.input("value")).toBeTruthy());
+    await waitForUi(() => expect(fixture.input("value")).toBeTruthy());
     fixture.enter("value", "2,12547");
     expect(fixture.button("Delete entry")?.getAttribute("variant")).toBe("danger");
     await fixture.click("Delete entry");
-    await vi.waitFor(() => expect(showDialog()).toBeTruthy());
+    await waitForUi(() => expect(showDialog()).toBeTruthy());
     expect(showDialog()!.shadowRoot!.textContent).toContain("23:45");
     expect(showDialog()!.shadowRoot!.textContent).toContain("0 L · 80 °C");
     expect(showDialog()!.shadowRoot!.textContent).toContain("recalculated");
     showDialog()!.closeDialog();
-    await vi.waitFor(() =>
-      expect(fixture.button("Delete entry")).toHaveProperty("disabled", false),
-    );
+    await waitForUi(() => expect(fixture.button("Delete entry")).toHaveProperty("disabled", false));
     const deletes = () =>
       fixture.callWS.mock.calls.filter(([r]) => r.type === "brewery/brews/delete_entry");
     expect(deletes()).toHaveLength(0);
@@ -337,11 +336,11 @@ it.each(["completed", "cancelled"] as const)(
     await fixture.click("Delete entry");
     showDialog()!.shadowRoot!.querySelector<HTMLElement>("[slot=primaryAction]")!.click();
     if (ending === "cancelled") {
-      await vi.waitFor(() => expect(fixture.root.querySelector("ha-alert")).toBeTruthy());
+      await waitForUi(() => expect(fixture.root.querySelector("ha-alert")).toBeTruthy());
       expect(fixture.input("value").value).toBe("2,12547");
       await fixture.click("Cancel");
     } else {
-      await vi.waitFor(() => expect(fixture.root.querySelector("form")).toBeNull());
+      await waitForUi(() => expect(fixture.root.querySelector("form")).toBeNull());
       expect(cooling!.textContent).not.toContain("23:45");
     }
     expect(deletes().map(([r]) => r)).toEqual([
@@ -355,19 +354,19 @@ it.each(["completed", "cancelled"] as const)(
 
     await fixture.click("Add note");
     if (ending === "cancelled") {
-      await vi.waitFor(() =>
+      await waitForUi(() =>
         expect(fixture.root.querySelector("ha-alert")?.textContent).toContain("The brew changed"),
       );
       expect(fixture.root.querySelector("form")).toBeNull();
       await fixture.click("Add note");
     }
     expect(reads).toBe(ending === "completed" ? 1 : 2);
-    await vi.waitFor(() => expect(fixture.root.querySelector("form ha-selector")).toBeTruthy());
+    await waitForUi(() => expect(fixture.root.querySelector("form ha-selector")).toBeTruthy());
     expect(fixture.input("occurred_at")).toBeFalsy();
     expect(fixture.root.querySelector("form ha-selector")).toHaveProperty("label", "Text");
     text("Packaged next day");
     await fixture.click("Save entry");
-    await vi.waitFor(() =>
+    await waitForUi(() =>
       expect(fixture.root.querySelector("ha-alert")?.textContent).toContain("Could not complete"),
     );
     fixture.push({ ...state, observed_at: "2026-10-25T08:00:00Z" });
@@ -385,12 +384,12 @@ it.each(["completed", "cancelled"] as const)(
       values: { text: "Packaged next day" },
     };
     expect(notes.map(([r]) => r)).toEqual([note, note]);
-    await vi.waitFor(() => expect(terminal!.textContent).toContain("Packaged next day"));
+    await waitForUi(() => expect(terminal!.textContent).toContain("Packaged next day"));
     expect(terminal!.querySelector('time[datetime="' + fresh + '"]')?.textContent).toBe("07:30");
     if (ending === "completed") {
       fixture.push(state, false);
       await fixture.click("Report");
-      await vi.waitFor(() =>
+      await waitForUi(() =>
         expect(fixture.root.querySelector(".report .summary-grid dd")?.textContent).toBe("18 L"),
       );
       expect(
@@ -498,10 +497,10 @@ it("changes transfer volume and preserves temperature, yeast and both timestamps
   await fixture.open();
   await fixture.click("Open log");
   const pencil = () => fixture.root.querySelector<HTMLElement>(".entry-content ha-icon-button");
-  await vi.waitFor(() => expect(pencil()).toBeTruthy());
+  await waitForUi(() => expect(pencil()).toBeTruthy());
   expect(pencil()!.parentElement!.textContent).toContain("18 L · 53.6 °F · Lager yeast · 03:56");
   pencil()!.click();
-  await vi.waitFor(() => expect(fixture.input("yeast_occurred_at")).toBeTruthy());
+  await waitForUi(() => expect(fixture.input("yeast_occurred_at")).toBeTruthy());
   const yeastTime = fixture.input("yeast_occurred_at");
   const yeastLabel = fixture.root.querySelector<HTMLLabelElement>(`label[for="${yeastTime.id}"]`);
   expect(yeastLabel?.textContent).toContain("Yeast pitched at");
@@ -523,7 +522,7 @@ it("changes transfer volume and preserves temperature, yeast and both timestamps
       yeast_index: "0",
     },
   });
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(pencil()!.parentElement!.textContent).toContain(
       "19.25 L · 53.6 °F · Lager yeast · 03:56",
     ),
@@ -563,9 +562,7 @@ it("renders the same journal clock and initially closed stages in read-only mode
   await nextTick();
   expect(stages.map(({ expanded }) => expanded)).toEqual([true, false]);
   expect(stages[0]!.textContent).toContain("03:30");
-  await vi.waitFor(() =>
-    expect(stages[0]!.querySelector(".results")?.textContent).toBe("0 L80 °C"),
-  );
+  await waitForUi(() => expect(stages[0]!.querySelector(".results")?.textContent).toBe("0 L80 °C"));
   expect(root.querySelector("ha-icon-button, ha-button, form")).toBeNull();
   expect(mutate).not.toHaveBeenCalled();
 });

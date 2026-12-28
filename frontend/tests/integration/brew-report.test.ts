@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { waitForUi } from "../wait-for-ui";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { createApp, h, nextTick, shallowRef } from "vue";
 import Card from "../../app/brewery-card.vue";
@@ -37,7 +38,7 @@ it("shows non-grain output in the summary and leaves transfer as a separate fact
   await fixture.open();
   await fixture.click("Open report");
   const content = () => fixture.root.querySelector(".report");
-  await vi.waitFor(() => {
+  await waitForUi(() => {
     const summary = content()?.querySelector(".summary-grid > div")?.textContent;
     expect(summary).toContain("Final volume");
     expect(summary).toContain("19");
@@ -131,7 +132,7 @@ it.each([
       },
     };
     fixture.card.hass = client;
-    await vi.waitFor(() =>
+    await waitForUi(() =>
       expect(fixture.root.querySelector(".fermentation-line")?.textContent).toContain(days),
     );
     expect(fixture.root.querySelectorAll(".fermentation-line")[1]?.textContent?.trim()).toBe(
@@ -166,7 +167,7 @@ it.each([
     ];
     for (const scenario of cases) {
       fixture.card.hass = scenario.client;
-      await vi.waitFor(() =>
+      await waitForUi(() =>
         expect(fixture.root.querySelector(".fermentation-line")?.textContent?.trim()).toBe(
           scenario.label,
         ),
@@ -181,7 +182,7 @@ it.each([
           ".report .fermentation-row:first-of-type .fermentation-metrics dd",
         ),
       ].map((node) => node.textContent);
-    await vi.waitFor(() => expect(values()).toEqual([abv, "0", `< +${step}`]));
+    await waitForUi(() => expect(values()).toEqual([abv, "0", `< +${step}`]));
     expect(fixture.root.querySelector(".report .fermentation-heading")?.textContent).toContain(
       days,
     );
@@ -201,10 +202,10 @@ it.each([
         "sensor.delta": { state: "-0.02" },
       },
     };
-    await vi.waitFor(() => expect(values()).toEqual([abv, "—", `> -${step}`]));
+    await waitForUi(() => expect(values()).toEqual([abv, "—", `> -${step}`]));
     for (const scenario of cases) {
       fixture.card.hass = scenario.client;
-      await vi.waitFor(() =>
+      await waitForUi(() =>
         expect(
           fixture.root
             .querySelector(".report .fermentation-status")
@@ -286,7 +287,7 @@ it("recovers a direct preparation from the finished report using its journal ID"
       })) as T;
     },
   };
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(fixture.root.querySelector(".fermentation-line")?.textContent).toContain("No data"),
   );
   expect(fixture.callWS).not.toHaveBeenCalledWith(
@@ -294,7 +295,7 @@ it("recovers a direct preparation from the finished report using its journal ID"
   );
   await fixture.openBatch();
   await fixture.click("Brew report");
-  await vi.waitFor(() => expect(fixture.subscribers.length).toBeGreaterThan(0));
+  await waitForUi(() => expect(fixture.subscribers.length).toBeGreaterThan(0));
   await fixture.click("Recover link");
   expect(fixture.callWS).toHaveBeenCalledWith({
     type: "brewery/brews/fermentation",
@@ -303,12 +304,12 @@ it("recovers a direct preparation from the finished report using its journal ID"
     action: "recover",
   });
   fixture.push(state(true));
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(
       fixture.callWS.mock.calls.filter(([r]) => r.type === "brewery/brews/report"),
     ).toHaveLength(2),
   );
-  await vi.waitFor(() => {
+  await waitForUi(() => {
     const [a, b] = fixture.root.querySelectorAll(".report .fermentation-row");
     expect(a?.querySelector(".fermentation-summary")?.textContent).toContain("Tank A");
     expect(a?.querySelector(".fermentation-status")?.textContent).toBe("No data");
@@ -344,7 +345,7 @@ it("marks computed water rows based on the server's plan source", async () => {
   });
   await fixture.open();
   await fixture.click("Open report");
-  await vi.waitFor(() => expect(fixture.root.textContent).toContain("(from plan)"));
+  await waitForUi(() => expect(fixture.root.textContent).toContain("(from plan)"));
   expect(fixture.root.textContent?.match(/\(plan-based estimate\)/g)).toHaveLength(6);
 });
 
@@ -395,7 +396,7 @@ it.each([
         (element) => element.querySelector("h3")?.textContent?.trim() === heading,
       );
     }
-    await vi.waitFor(() => expect(section("Volume balance")).toBeDefined());
+    await waitForUi(() => expect(section("Volume balance")).toBeDefined());
     for (const heading of ["Volume balance", "Efficiency"]) {
       const content = section(heading)?.textContent;
       expect(content).toContain(label);
@@ -471,11 +472,11 @@ it.each([
   card.hass = { language, callWS: callWS as HomeAssistant["callWS"] };
   const root = card.shadowRoot!;
   const batch = () => root.querySelector<HTMLElement>(".batches ha-list-item-button");
-  await vi.waitFor(() => expect(batch()).toBeTruthy());
+  await waitForUi(() => expect(batch()).toBeTruthy());
   batch()!.click();
-  await vi.waitFor(() => expect(root.querySelector(".batch-actions > ha-button")).toBeTruthy());
+  await waitForUi(() => expect(root.querySelector(".batch-actions > ha-button")).toBeTruthy());
   root.querySelector<HTMLElement>(".batch-actions > ha-button")!.click();
-  await vi.waitFor(() => {
+  await waitForUi(() => {
     expect(root.querySelector(".report header h3")?.textContent).toBe("Pinned recipe");
     expect(
       root
@@ -496,13 +497,13 @@ it("keeps the batch visible through a failed brew read and opens it after Retry"
   await fixture.click("Open brew");
   expect(fixture.root.getElementById("batch-tab-overview")).toBeTruthy();
   expect(fixture.root.querySelector("ha-spinner")).toBeNull();
-  await vi.waitFor(() => expect(fixture.button("Open brew")).toHaveProperty("loading", true));
+  await waitForUi(() => expect(fixture.button("Open brew")).toHaveProperty("loading", true));
   expect(fixture.root.querySelector("ha-spinner")).toBeNull();
   incomplete.reject(new Error("Temporary brew read failure"));
-  await vi.waitFor(() => expect(fixture.button("Retry")).toBeTruthy());
+  await waitForUi(() => expect(fixture.button("Retry")).toBeTruthy());
   expect(fixture.root.getElementById("batch-tab-overview")).toBeTruthy();
   await fixture.click("Retry");
-  await vi.waitFor(() => expect(fixture.button("Open log")).toBeTruthy());
+  await waitForUi(() => expect(fixture.button("Open log")).toBeTruthy());
   expect(fixture.readBrew).toHaveBeenCalledTimes(2);
 });
 
@@ -523,9 +524,9 @@ it.each(["success", "failure", "failed already", "same socket reconnect"] as con
     fixture.readBrew.mockReturnValueOnce(journal.promise);
     await fixture.click("Open log");
     await fixture.click("Open report");
-    await vi.waitFor(() => expect(readReport).toHaveBeenCalledOnce());
+    await waitForUi(() => expect(readReport).toHaveBeenCalledOnce());
     const spinner = () => fixture.root.querySelector("ha-icon-button ha-spinner");
-    await vi.waitFor(() => expect(spinner()).toBeTruthy());
+    await waitForUi(() => expect(spinner()).toBeTruthy());
 
     const reconnect = scenario === "same socket reconnect";
     const failedAlready = scenario === "failed already";
@@ -533,11 +534,11 @@ it.each(["success", "failure", "failed already", "same socket reconnect"] as con
       fixture.disconnect();
       await fixture.readyWithoutSnapshot();
       fixture.push(snapshot);
-      await vi.waitFor(() => expect(readReport).toHaveBeenCalledTimes(2));
-      await vi.waitFor(() => expect(spinner()).toBeTruthy());
+      await waitForUi(() => expect(readReport).toHaveBeenCalledTimes(2));
+      await waitForUi(() => expect(spinner()).toBeTruthy());
     } else if (failedAlready) {
       results[0]!.reject(new Error("Report temporarily unavailable"));
-      await vi.waitFor(() => expect(fixture.button("Retry")).toBeTruthy());
+      await waitForUi(() => expect(fixture.button("Retry")).toBeTruthy());
     }
 
     journal.resolve(snapshot);
@@ -548,17 +549,17 @@ it.each(["success", "failure", "failed already", "same socket reconnect"] as con
 
     if (scenario === "failure") {
       results[0]!.reject(new Error("Report temporarily unavailable"));
-      await vi.waitFor(() => expect(fixture.button("Retry")).toBeTruthy());
+      await waitForUi(() => expect(fixture.button("Retry")).toBeTruthy());
     }
     if (scenario === "failure" || failedAlready) {
       await fixture.click("Retry");
-      await vi.waitFor(() => expect(readReport).toHaveBeenCalledTimes(2));
+      await waitForUi(() => expect(readReport).toHaveBeenCalledTimes(2));
     }
     if (reconnect) results[0]!.resolve(brewReport(snapshot.revision));
     results[scenario === "success" ? 0 : 1]!.resolve(
       brewReport(snapshot.revision, { stage: snapshot.stage }),
     );
-    await vi.waitFor(() => expect(fixture.root.querySelector(".report")).toBeTruthy());
+    await waitForUi(() => expect(fixture.root.querySelector(".report")).toBeTruthy());
     expect(fixture.button("Retry")).toBeUndefined();
     expect(readReport).toHaveBeenCalledTimes(scenario === "success" ? 1 : 2);
   },
@@ -571,15 +572,15 @@ it("opens a completed catalog batch in Overview and returns through it from the 
     throw new Error(String(type));
   });
   await fixture.openBatch();
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(fixture.root.getElementById("batch-tab-overview")?.getAttribute("aria-selected")).toBe(
       "true",
     ),
   );
   expect(fixture.callWS.mock.calls.some(([r]) => r.type === "brewery/brews/report")).toBe(false);
   await fixture.click("Brew report");
-  await vi.waitFor(() => expect(fixture.root.querySelector("h2")?.textContent).toBe("Brew report"));
-  await vi.waitFor(() => expect(fixture.root.querySelectorAll(".report h3")).toHaveLength(11));
+  await waitForUi(() => expect(fixture.root.querySelector("h2")?.textContent).toBe("Brew report"));
+  await waitForUi(() => expect(fixture.root.querySelectorAll(".report h3")).toHaveLength(11));
   expect(
     [...fixture.root.querySelectorAll(".report section h3")].map((h) => h.textContent),
   ).toEqual([
@@ -615,25 +616,25 @@ it("opens a completed catalog batch in Overview and returns through it from the 
   )!;
   expect(stage.expanded).toBe(false);
   stage.dispatchEvent(new CustomEvent("expanded-changed", { detail: { expanded: true } }));
-  await vi.waitFor(() => expect(stage.expanded).toBe(true));
+  await waitForUi(() => expect(stage.expanded).toBe(true));
   expect(stage.textContent).toContain("Boil sample");
   expect(stage.querySelector("ha-icon-button")).toBeNull();
   expect(fixture.root.querySelector("form")).toBeNull();
   await fixture.click("Batch details");
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(fixture.root.getElementById("batch-tab-overview")?.getAttribute("aria-selected")).toBe(
       "true",
     ),
   );
   await fixture.click("Brew report");
   await fixture.click("Batch");
-  await vi.waitFor(() => expect(fixture.root.getElementById("batch-tab-overview")).toBeTruthy());
+  await waitForUi(() => expect(fixture.root.getElementById("batch-tab-overview")).toBeTruthy());
   fixture.root.getElementById("batch-tab-technology")!.click();
   await nextTick();
   await fixture.click("Catalog");
-  await vi.waitFor(() => expect(fixture.root.querySelector(".batches")).toBeTruthy());
+  await waitForUi(() => expect(fixture.root.querySelector(".batches")).toBeTruthy());
   await fixture.openBatch();
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(fixture.root.getElementById("batch-tab-overview")?.getAttribute("aria-selected")).toBe(
       "true",
     ),
@@ -747,7 +748,7 @@ it("keeps the original instruments, events and unavailable reasons separate from
   await fixture.click("Brew");
   await fixture.click("Open report");
 
-  const gravity = await vi.waitFor(() => {
+  const gravity = await waitForUi(() => {
     const group = fixture.root.querySelector(".scale")?.closest("section");
     expect(group?.querySelector("tbody")).toBeTruthy();
     return group!;
@@ -804,12 +805,12 @@ it("loads an analytical snapshot, ignores stale revisions and retries a refused 
   );
   await fixture.open();
   await fixture.click("Открыть отчёт");
-  await vi.waitFor(() => expect(reports).toHaveLength(1));
+  await waitForUi(() => expect(reports).toHaveLength(1));
   expect(fixture.root.querySelector(".report")).toBeNull();
   reports[0]!.resolve(brewReport(1, { stage: "lautering" }));
-  await vi.waitFor(() => expect(fixture.root.querySelector(".report")).toBeTruthy());
+  await waitForUi(() => expect(fixture.root.querySelector(".report")).toBeTruthy());
   fixture.push(brewSnapshot({ revision: 2 }));
-  await vi.waitFor(() => expect(reports).toHaveLength(2));
+  await waitForUi(() => expect(reports).toHaveLength(2));
   const article = fixture.root.querySelector(".report")!;
   const busy = () => article.closest("ha-card")?.getAttribute("aria-busy");
   const stale = () => article.querySelector(".report-status span:not([aria-hidden])");
@@ -817,25 +818,25 @@ it("loads an analytical snapshot, ignores stale revisions and retries a refused 
   expect(stale()).toBeNull();
   expect(article.textContent).not.toContain("Отчёт обновляется");
   reports[1]!.reject(new Error("report unavailable"));
-  await vi.waitFor(() => expect(fixture.root.querySelector('[role="alert"]')).toBeTruthy());
+  await waitForUi(() => expect(fixture.root.querySelector('[role="alert"]')).toBeTruthy());
   expect(stale()?.textContent).toContain("Отчёт устарел");
   expect(busy()).toBe("false");
   await fixture.click("Повторить");
-  await vi.waitFor(() => expect(reports).toHaveLength(3));
+  await waitForUi(() => expect(reports).toHaveLength(3));
   expect(busy()).toBe("true");
   reports[2]!.resolve(brewReport(2, { stage: "lautering" }));
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(fixture.root.querySelector(".report")?.textContent).toContain("Промежуточный отчёт"),
   );
-  await vi.waitFor(() => expect(busy()).toBe("false"));
+  await waitForUi(() => expect(busy()).toBe("false"));
   expect(stale()).toBeNull();
   expect(fixture.root.querySelector(".report")).toBe(article);
   await fixture.click("Журнал варки");
   fixture.push(brewSnapshot({ revision: 3 }));
   await fixture.click("Отчёт");
-  await vi.waitFor(() => expect(reports).toHaveLength(4));
+  await waitForUi(() => expect(reports).toHaveLength(4));
   reports[3]!.resolve(brewReport(3, { stage: "lautering", elapsed_seconds: 600 }));
-  await vi.waitFor(() => expect(fixture.root.querySelector(".report")).toBeTruthy());
+  await waitForUi(() => expect(fixture.root.querySelector(".report")).toBeTruthy());
 });
 
 it.each([true, false])(
@@ -850,9 +851,9 @@ it.each([true, false])(
     });
     await fixture.open();
     await fixture.click("Open report");
-    await vi.waitFor(() => expect(reports).toHaveLength(1));
+    await waitForUi(() => expect(reports).toHaveLength(1));
     reports[0]!.resolve(brewReport(1));
-    const panel = await vi.waitFor(() => {
+    const panel = await waitForUi(() => {
       const current = fixture.root.querySelector(".report-limitations ha-expansion-panel");
       expect(current).toBeTruthy();
       return current!;
@@ -861,14 +862,14 @@ it.each([true, false])(
     nested.focus();
     expect(panel.shadowRoot!.activeElement).toBe(nested);
     fixture.push(brewSnapshot({ revision: 2 }));
-    await vi.waitFor(() => expect(reports).toHaveLength(2));
+    await waitForUi(() => expect(reports).toHaveLength(2));
     expect(fixture.root.querySelector(".report-limitations ha-expansion-panel")).toBe(panel);
     expect(panel.shadowRoot!.activeElement).toBe(nested);
     const heading = fixture.root.querySelector(".report header h3");
     const back = fixture.button("Brew")!;
     if (left) back.focus();
     reports[1]!.resolve(brewReport(2, { conclusion_issues: [] }));
-    await vi.waitFor(() => expect(fixture.root.querySelector(".report-limitations")).toBeNull());
+    await waitForUi(() => expect(fixture.root.querySelector(".report-limitations")).toBeNull());
     expect(fixture.root.activeElement).toBe(left ? back : heading);
   },
 );
@@ -895,21 +896,21 @@ it("system Back restores the brew screen after its interim report becomes final"
   const brewPosition = history.state;
   await fixture.click("Open report");
   const reportPosition = history.state;
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(fixture.root.querySelector(".report")?.textContent).toContain("Interim report"),
   );
 
   expect(calendarTime()?.dateTime).toBe(brewSnapshot().started_at);
   report = brewReport(2);
   fixture.push(brewSnapshot({ stage: "completed", revision: 2, stage_started_at: endedAt }));
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(fixture.root.querySelector(".report header")?.textContent).toContain("Completed"),
   );
   expect(fixture.root.querySelector(".report header")?.textContent).not.toContain("Interim report");
   expect(calendarTime()?.dateTime).toBe(endedAt);
 
   history.back();
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(fixture.root.querySelector(".stage h3")?.textContent).toBe("Completed"),
   );
   expect(fixture.button("Export refined BeerJSON")).toBeUndefined();
@@ -917,14 +918,14 @@ it("system Back restores the brew screen after its interim report becomes final"
   expect(fixture.root.querySelector(".report")).toBeNull();
 
   history.forward();
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(fixture.root.querySelector(".report header")?.textContent).toContain("Completed"),
   );
   expect(history.state).toEqual(reportPosition);
   expect(push).toHaveBeenCalledTimes(3);
 
   history.go(-3);
-  await vi.waitFor(() => expect(fixture.root.querySelector(".batches")).toBeTruthy());
+  await waitForUi(() => expect(fixture.root.querySelector(".batches")).toBeTruthy());
 });
 
 it.each([true, false])(
@@ -976,12 +977,12 @@ it.each([true, false])(
     const length = history.length;
     const expectFinalReport = () =>
       expect(fixture.root.querySelector(".report header")?.textContent).toContain("Completed");
-    await vi.waitFor(() =>
+    await waitForUi(() =>
       expect(fixture.root.querySelector(".report header")?.textContent).toContain("Interim report"),
     );
 
     history.back();
-    await vi.waitFor(() =>
+    await waitForUi(() =>
       expect(fixture.root.querySelector(".stage h3")?.textContent).toBe("Transfer to fermenters"),
     );
     expect(history.state).toEqual(brewPosition);
@@ -992,33 +993,33 @@ it.each([true, false])(
     const finish = async () => {
       await fixture.click("Finish brew day");
       if (warn) {
-        await vi.waitFor(() => expect(dialog()).not.toBeNull());
+        await waitForUi(() => expect(dialog()).not.toBeNull());
         dialogButton(dialog(), "Finish stage")!.click();
       }
     };
     if (warn) {
       await fixture.click("Finish brew day");
-      await vi.waitFor(() => expect(dialog()).not.toBeNull());
+      await waitForUi(() => expect(dialog()).not.toBeNull());
       dialogButton(dialog(), "Cancel")!.click();
-      await vi.waitFor(() => expect(dialog()).toBeNull());
+      await waitForUi(() => expect(dialog()).toBeNull());
       expect(writes()).toHaveLength(1);
       expect(writes()[0]).not.toHaveProperty("confirm_skips");
     }
     for (const attempt of [1, 2]) {
       await finish();
       if (attempt === 2 && warn) {
-        await vi.waitFor(() => expect(dialog()).not.toBeNull());
+        await waitForUi(() => expect(dialog()).not.toBeNull());
         expect(fixture.root.querySelector(".report")).toBeNull();
         dialogButton(dialog(), "Cancel")!.click();
-        await vi.waitFor(() => expect(dialog()).toBeNull());
+        await waitForUi(() => expect(dialog()).toBeNull());
       }
-      await vi.waitFor(() => expect(fixture.root.querySelector('[role="alert"]')).toBeTruthy());
+      await waitForUi(() => expect(fixture.root.querySelector('[role="alert"]')).toBeTruthy());
       expect(attempts).toBe(attempt);
       expect(fixture.root.querySelector(".report")).toBeNull();
       expect(history.state).toEqual(brewPosition);
     }
     await finish();
-    await vi.waitFor(expectFinalReport);
+    await waitForUi(expectFinalReport);
     const request = (revision: number) => ({
       type: "brewery/brews/execute",
       batch_id: active.batch_id,
@@ -1042,7 +1043,7 @@ it.each([true, false])(
     expect(history.length).toBe(length);
 
     history.back();
-    await vi.waitFor(() =>
+    await waitForUi(() =>
       expect(fixture.root.querySelector(".stage h3")?.textContent).toBe("Completed"),
     );
     expect(fixture.button("Export refined BeerJSON")).toBeUndefined();
@@ -1050,10 +1051,10 @@ it.each([true, false])(
     expect(history.state).toEqual(brewPosition);
 
     history.forward();
-    await vi.waitFor(expectFinalReport);
+    await waitForUi(expectFinalReport);
     expect(history.state).toEqual(reportPosition);
     history.go(-3);
-    await vi.waitFor(() => expect(fixture.root.querySelector(".batches")).toBeTruthy());
+    await waitForUi(() => expect(fixture.root.querySelector(".batches")).toBeTruthy());
   },
 );
 
@@ -1089,15 +1090,15 @@ it("isolates an outstanding report read after navigating to another batch", asyn
   });
   app.mount(root);
   onTestFinished(() => app.unmount());
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(callWS).toHaveBeenCalledWith({ type: "brewery/brews/report", batch_id: "batch-1" }),
   );
   navigation.push({ name: "report", batchId: "batch-2", recipeName: "Batch B" });
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(callWS).toHaveBeenCalledWith({ type: "brewery/brews/report", batch_id: "batch-2" }),
   );
   reportB.resolve(b.report);
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(
       root.querySelector<HTMLElementTagNameMap["ha-expansion-panel"]>(
         ".report-chronology ha-expansion-panel",
@@ -1122,7 +1123,7 @@ it("isolates an outstanding report read after navigating to another batch", asyn
     expect(view?.textContent).not.toContain("62 %");
     expect(view?.textContent).not.toContain("Batch A boil note");
   }
-  await vi.waitFor(expectBatchB);
+  await waitForUi(expectBatchB);
   reportA.resolve(a.report);
   await new Promise((resolve) => setTimeout(resolve, 0));
   expectBatchB();
@@ -1173,18 +1174,18 @@ it("retries the pinned recipe independently and discards late recipes across nav
     root.remove();
   });
 
-  await vi.waitFor(() => expect(pending.map(({ id }) => id)).toEqual(["a"]));
+  await waitForUi(() => expect(pending.map(({ id }) => id)).toEqual(["a"]));
   navigation.push({ name: "report", batchId: "b" });
-  await vi.waitFor(() => expect(pending.map(({ id }) => id)).toEqual(["a", "b"]));
+  await waitForUi(() => expect(pending.map(({ id }) => id)).toEqual(["a", "b"]));
   pending[1].reject(new Error("Refused recipe"));
   const alert = () => root.querySelector(".report header ha-alert");
-  await vi.waitFor(() => expect(alert()?.textContent).toContain("Could not load the recipe"));
+  await waitForUi(() => expect(alert()?.textContent).toContain("Could not load the recipe"));
   expect(root.querySelector(".summary-grid")?.textContent).toContain("19 L");
   alert()!.querySelector<HTMLElement>("ha-button")!.click();
-  await vi.waitFor(() => expect(pending.map(({ id }) => id)).toEqual(["a", "b", "b"]));
+  await waitForUi(() => expect(pending.map(({ id }) => id)).toEqual(["a", "b", "b"]));
   pending[2].resolve(reply("b", "Pinned B", "Porter"));
   const header = () => root.querySelector(".report header")?.textContent;
-  await vi.waitFor(() => expect(header()).toContain("Porter"));
+  await waitForUi(() => expect(header()).toContain("Porter"));
   expect(header()).toContain("Pinned B");
   expect(alert()).toBeNull();
   pending[0].resolve(reply("a", "Pinned A", "Pilsner"));
@@ -1193,14 +1194,14 @@ it("retries the pinned recipe independently and discards late recipes across nav
   expect(callWS.mock.calls.filter(([r]) => r.type === "brewery/brews/report")).toHaveLength(2);
 
   hass.value = undefined;
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(root.querySelector(".report-status")?.textContent).toContain("out of date"),
   );
   expect(header()).toContain("Pinned B");
   hass.value = client;
-  await vi.waitFor(() => expect(pending.map(({ id }) => id)).toEqual(["a", "b", "b", "b"]));
+  await waitForUi(() => expect(pending.map(({ id }) => id)).toEqual(["a", "b", "b", "b"]));
   pending[3].resolve(reply("b", "Pinned B", "Porter"));
-  await vi.waitFor(() => expect(header()).toContain("Pinned B"));
+  await waitForUi(() => expect(header()).toContain("Pinned B"));
   expect(header()).toContain("Porter");
 });
 
@@ -1260,9 +1261,9 @@ it("retains batch diagnostics and recipe notes through reconnect until a fresh o
   const row = () => root.querySelector<HTMLElement>(".batches ha-list-item-button");
   const diagnostics = () =>
     root.querySelector<ExpansionPanel>(".recipe-diagnostics ha-expansion-panel");
-  await vi.waitFor(() => expect(row()).toBeTruthy());
+  await waitForUi(() => expect(row()).toBeTruthy());
   row()!.click();
-  await vi.waitFor(() => expect(diagnostics()).toBeTruthy());
+  await waitForUi(() => expect(diagnostics()).toBeTruthy());
   const panel = diagnostics()!;
   const notes = [...root.querySelectorAll<ExpansionPanel>("ha-expansion-panel")].find(
     (section) => section.header === "Recipe notes",
@@ -1283,14 +1284,14 @@ it("retains batch diagnostics and recipe notes through reconnect until a fresh o
     connection.dispatchEvent(new Event("ready"));
   }
   reconnect();
-  await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(2));
+  await waitForUi(() => expect(reads).toHaveBeenCalledTimes(2));
   expect(diagnostics()).toBe(panel);
   expect(panel.expanded).toBe(true);
   expect(notes.expanded).toBe(true);
   reconnect();
-  await vi.waitFor(() => expect(reads).toHaveBeenCalledTimes(3));
+  await waitForUi(() => expect(reads).toHaveBeenCalledTimes(3));
   fresh.resolve(clean);
-  await vi.waitFor(() => expect(diagnostics()).toBeNull());
+  await waitForUi(() => expect(diagnostics()).toBeNull());
   expect(restoreFocus).toHaveBeenCalledWith({ preventScroll: true });
   expect(notes.isConnected && notes.expanded).toBe(true);
   late.resolve(initial);
@@ -1352,7 +1353,7 @@ it.each(["first", "retry", "retry-fails", "lost", "concurrent", "rights"] as con
     await fixture.openBatch();
     await fixture.click("Brew report");
     const label = retry ? "Retry IBU calculation" : "Calculate IBU";
-    await vi.waitFor(() => expect(fixture.button(label)).toBeTruthy());
+    await waitForUi(() => expect(fixture.button(label)).toBeTruthy());
     const section = fixture.root.querySelector(".report-hops")!;
     expect(section.previousElementSibling?.querySelector("h3")?.textContent).toBe("Cooling");
     const panel = section.querySelector<ExpansionPanel>("ha-expansion-panel")!;
@@ -1382,7 +1383,7 @@ it.each(["first", "retry", "retry-fails", "lost", "concurrent", "rights"] as con
     if (retry || scenario === "first") result.resolve({ outcome: "applied", state: savedState });
     if (scenario === "concurrent")
       result.resolve({ outcome: "revision_conflict", state: savedState });
-    await vi.waitFor(() =>
+    await waitForUi(() =>
       expect(
         fixture.callWS.mock.calls.filter(([r]) => r.type === "brewery/brews/report").length,
       ).toBeGreaterThan(1),
@@ -1394,9 +1395,9 @@ it.each(["first", "retry", "retry-fails", "lost", "concurrent", "rights"] as con
     );
     reread.resolve(final);
     if (scenario === "retry-fails") {
-      await vi.waitFor(() => expect(section.textContent).toContain("outside the model’s range"));
+      await waitForUi(() => expect(section.textContent).toContain("outside the model’s range"));
     } else {
-      await vi.waitFor(() => expect(section.textContent).toContain("Partial estimate"));
+      await waitForUi(() => expect(section.textContent).toContain("Partial estimate"));
       expect(section.textContent).toContain("0");
       expect(section.textContent).toContain("21.3");
       expect(section.textContent).toContain("different model versions");
@@ -1445,7 +1446,7 @@ it.each(["unavailable", "retryable", "complete"] as const)(
     });
     await fixture.openBatch();
     await fixture.click("Brew report");
-    await vi.waitFor(() => expect(fixture.root.querySelector(".report-hops")).toBeTruthy());
+    await waitForUi(() => expect(fixture.root.querySelector(".report-hops")).toBeTruthy());
     expect(fixture.root.querySelector(".report-hops ha-button")).toBeNull();
     expect(fixture.callWS).not.toHaveBeenCalledWith(
       expect.objectContaining({ type: "brewery/brews/calculate_factual_ibu" }),
@@ -1566,7 +1567,7 @@ it("reports pinned label AA and the original target independently of hop contrib
   await fixture.click("Brew report");
   const section = fixture.root.querySelector(".report-hops")!;
   const fact = () => section.querySelector("tbody tr td:last-child")!;
-  await vi.waitFor(() => expect(fact().textContent).toContain("9.1"));
+  await waitForUi(() => expect(fact().textContent).toContain("9.1"));
   expect(fact().textContent).toContain("32.8");
   const values = () =>
     [...section.querySelectorAll("ha-expansion-panel dt")].map((element) => [
@@ -1584,10 +1585,10 @@ it("reports pinned label AA and the original target independently of hop contrib
     );
   expect(actuals()).toEqual(["32.8 g", "0.003 g", "0 g", "—"]);
   fixture.card.hass = { ...client, locale: { number_format: "decimal_comma" } };
-  await vi.waitFor(() => expect(factors()).toEqual(["0,9773", "0,9804", "—"]));
+  await waitForUi(() => expect(factors()).toEqual(["0,9773", "0,9804", "—"]));
   expect(actuals()).toEqual(["32,8 g", "0,003 g", "0 g", "—"]);
   fixture.card.hass = client;
-  await vi.waitFor(() => expect(factors()).toEqual(["0.9773", "0.9804", "—"]));
+  await waitForUi(() => expect(factors()).toEqual(["0.9773", "0.9804", "—"]));
   expect(values()).toContainEqual(["Original SMPH target", expect.stringContaining("25.4")]);
   expect(values()).toContainEqual(["Start plan · day 42", expect.stringMatching(/26\.1.*smph-1/)]);
   expect(values().some(([, value]) => value?.startsWith("24 "))).toBe(true);
@@ -1618,7 +1619,7 @@ it("reports pinned label AA and the original target independently of hop contrib
     },
   });
   fixture.push({ ...state, revision: report.revision });
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(section.querySelector("tbody tr:first-child th")?.textContent).toContain("Saaz"),
   );
   expect(fact().textContent).toContain("32.8");
@@ -1641,7 +1642,7 @@ it("reports pinned label AA and the original target independently of hop contrib
     factual_ibu: { ...projection, accepted: projection.at_start, at_start: undefined },
   });
   fixture.push({ ...state, revision: report.revision });
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(planCells()).toEqual([
       expect.stringMatching(/^31.5 g/),
       expect.stringMatching(/^0.003 g/),
@@ -1692,18 +1693,25 @@ it("reconciles an IBU timeout on the same socket across a mismatched report and 
   });
   await fixture.openBatch();
   await fixture.click("Brew report");
-  await vi.waitFor(() => expect(fixture.button("Calculate IBU")).toBeTruthy());
+  await waitForUi(() => expect(fixture.button("Calculate IBU")).toBeTruthy());
   const section = fixture.root.querySelector(".report-hops")!;
   const panel = section.querySelector<ExpansionPanel>("ha-expansion-panel")!;
   panel.expanded = true;
 
-  const started = performance.now();
-  fixture.button("Calculate IBU")!.click();
-  fixture.push(saved, false);
-  await vi.waitFor(() => expect(section.textContent).toContain("Calculating IBU"));
-  expect(read).not.toHaveBeenCalled();
-  await vi.waitFor(() => expect(fixture.button("Retry")).toBeTruthy(), { timeout: 17_000 });
-  expect(performance.now() - started).toBeGreaterThanOrEqual(14_999);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    fixture.button("Calculate IBU")!.click();
+    fixture.push(saved, false);
+    await vi.advanceTimersByTimeAsync(14_999);
+    expect(section.textContent).toContain("Calculating IBU");
+    expect(read).not.toHaveBeenCalled();
+    expect(fixture.button("Retry")).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(read).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.useRealTimers();
+  }
+  await waitForUi(() => expect(fixture.button("Retry")).toBeTruthy());
   expect(fixture.socket.connected).toBe(true);
   expect(read).toHaveBeenCalledTimes(1);
   expect(section.textContent).toContain("The calculation response was lost");
@@ -1711,16 +1719,16 @@ it("reconciles an IBU timeout on the same socket across a mismatched report and 
   expect(fixture.button("Calculate IBU")).toBeUndefined();
 
   await fixture.click("Retry");
-  await vi.waitFor(() => expect(section.textContent).toContain("Reading the current report"));
+  await waitForUi(() => expect(section.textContent).toContain("Reading the current report"));
   failedRead.reject({ code: "read_failed" });
-  await vi.waitFor(() => expect(fixture.button("Retry")).toBeTruthy());
+  await waitForUi(() => expect(fixture.button("Retry")).toBeTruthy());
   expect(section.textContent).not.toContain("Reading the current report");
   expect(section.textContent).toContain("The calculation response was lost");
   expect(fixture.button("Calculate IBU")).toBeUndefined();
   expect(read).toHaveBeenCalledTimes(2);
 
   await fixture.click("Retry");
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(section.querySelector("dl dd:last-child")?.textContent).toContain("0"),
   );
   expect(section.textContent).not.toContain("The calculation response was lost");
@@ -1765,7 +1773,7 @@ it.each(["complete", "partial"] as const)(
     });
     await fixture.openBatch();
     await fixture.click("Brew report");
-    await vi.waitFor(() => expect(fixture.button("Calculate IBU")).toBeTruthy());
+    await waitForUi(() => expect(fixture.button("Calculate IBU")).toBeTruthy());
     const section = fixture.root.querySelector(".report-hops")!;
     const reads = () =>
       fixture.callWS.mock.calls.filter(([r]) => r.type === "brewery/brews/report").length;
@@ -1777,7 +1785,7 @@ it.each(["complete", "partial"] as const)(
     } finally {
       vi.useRealTimers();
     }
-    await vi.waitFor(() => expect(fixture.button("Calculate IBU")).toBeTruthy());
+    await waitForUi(() => expect(fixture.button("Calculate IBU")).toBeTruthy());
     expect(reads()).toBe(before + 1);
     expect(fixture.socket.connected).toBe(true);
     expect(section.textContent).toContain("The calculation response was lost");
@@ -1798,7 +1806,7 @@ it.each(["complete", "partial"] as const)(
       },
     });
     fixture.push(saved);
-    await vi.waitFor(() =>
+    await waitForUi(() =>
       expect(section.querySelector("dl dd:last-child")?.textContent).toContain("12.5"),
     );
     expect(section.textContent).not.toContain("The calculation response was lost");

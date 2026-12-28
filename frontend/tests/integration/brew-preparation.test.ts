@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { waitForUi } from "../wait-for-ui";
 import { expect, it, vi } from "vitest";
 import { nextTick } from "vue";
 import type { BrewState } from "../../websocket/models.jsonschema";
@@ -47,9 +48,7 @@ it("opens the same readiness program from the catalog and the current brew card"
 
   for (const card of [catalog.card, current]) {
     const root = card.shadowRoot!;
-    await vi.waitFor(() =>
-      expect(root.querySelector(".stage h3")?.textContent).toBe("Preparation"),
-    );
+    await waitForUi(() => expect(root.querySelector(".stage h3")?.textContent).toBe("Preparation"));
     expect(currentButton(card, "Export batch plan as BeerJSON")).toBeUndefined();
     expect(root.querySelector(".readiness-count")?.textContent).toContain("Ready: 0 of 1");
     expect(currentButton(card, "Start heating mash water")).toHaveProperty("disabled", true);
@@ -286,7 +285,7 @@ it("retries readiness refusals and heats only after both groups are confirmed", 
     expect(control.getAttribute("aria-disabled")).toBe("true");
   }
   async function expectRefusal() {
-    await vi.waitFor(() => {
+    await waitForUi(() => {
       expect(button.getAttribute("aria-busy")).toBe("false");
       expect(button.getAttribute("aria-disabled")).toBe("false");
       expect(button).toHaveProperty("loading", false);
@@ -297,7 +296,7 @@ it("retries readiness refusals and heats only after both groups are confirmed", 
 
   summary.click();
   otherSummary.click();
-  await vi.waitFor(() => expectBlocked(bothReasons));
+  await waitForUi(() => expectBlocked(bothReasons));
   await pressTwice(button);
   expect(confirmBrewery.mock.calls).toEqual([[execute(brewery.name, 1)]]);
   expect(icon(group)).toBeNull();
@@ -316,7 +315,7 @@ it("retries readiness refusals and heats only after both groups are confirmed", 
     [execute(brewery.name, 1)],
   ]);
   confirm.resolve({ outcome: "applied", state: preparing });
-  await vi.waitFor(() => {
+  await waitForUi(() => {
     expect(group.expanded).toBe(false);
     expect(description()).toBe(instrumentReason);
     expect(error()).toBeNull();
@@ -345,7 +344,7 @@ it("retries readiness refusals and heats only after both groups are confirmed", 
   await pressTwice(button);
   expect(cancelBrewery.mock.calls).toEqual([[deleteBrewery], [deleteBrewery]]);
   cancel.resolve({ outcome: "applied", state: reopened });
-  await vi.waitFor(() => {
+  await waitForUi(() => {
     expect(button.textContent?.trim()).toBe("Confirm readiness");
     expect(description()).toBe(bothReasons);
     expect(error()).toBeNull();
@@ -358,7 +357,7 @@ it("retries readiness refusals and heats only after both groups are confirmed", 
 
   button.click();
   otherSummary.focus();
-  await vi.waitFor(() => {
+  await waitForUi(() => {
     expect(group.expanded).toBe(false);
     expect(description()).toBe(instrumentReason);
   });
@@ -372,7 +371,7 @@ it("retries readiness refusals and heats only after both groups are confirmed", 
   expect(icon(other)).toBeNull();
   expectBlocked(instrumentReason);
   confirmInstruments.resolve({ outcome: "applied", state: prepared });
-  await vi.waitFor(() => {
+  await waitForUi(() => {
     expect(count()).toBe("Ready: 2 of 2");
     expect(description()).toBeNull();
     expect(heat.disabled).toBe(false);
@@ -383,7 +382,7 @@ it("retries readiness refusals and heats only after both groups are confirmed", 
   expect(
     fixture.callWS.mock.calls.filter(([request]) => request.action === transition.name),
   ).toEqual([[execute(transition.name, 5)]]);
-  await vi.waitFor(() => expect(fixture.root.textContent).toContain("Initial grain charge"));
+  await waitForUi(() => expect(fixture.root.textContent).toContain("Initial grain charge"));
   expect(
     [...fixture.root.querySelectorAll("dt")].find(
       (item) => item.textContent === "Initial grain charge",
@@ -410,7 +409,7 @@ it("retries readiness refusals and heats only after both groups are confirmed", 
     },
   ]);
   result.resolve({ outcome: "applied", state: mashing });
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(fixture.root.querySelector(".stage h3")?.textContent).toBe("Mashing"),
   );
   expect(fixture.button("Start mash")).toBeUndefined();
@@ -459,7 +458,7 @@ it("shows the same recipe conditions in preparation and on the active brew", asy
     fixture.root
       .querySelector(".operations ha-expansion-panel")
       ?.shadowRoot?.querySelector("button");
-  await vi.waitFor(() => expect(summary()).toBeTruthy());
+  await waitForUi(() => expect(summary()).toBeTruthy());
   summary()!.click();
   const expected = [
     ["boil", boil, ["10 min before boil step 2 ends", "To end 30 sec", "Timing incomplete"]],
@@ -483,7 +482,7 @@ it("shows the same recipe conditions in preparation and on the active brew", asy
       [...fixture.root.querySelectorAll<HaCheckbox>("ha-checkbox.operation")].filter((button) =>
         additions.some(({ name }) => button.getAttribute("aria-label")?.includes(name)),
       );
-    await vi.waitFor(() =>
+    await waitForUi(() =>
       expect(
         rows().map((button) => normalized(button.querySelector("small")?.textContent)),
       ).toEqual(labels),
@@ -517,7 +516,7 @@ it("shows the same recipe conditions in preparation and on the active brew", asy
           ],
         }),
       );
-      await vi.waitFor(() => expect(rows().map((row) => row.checked)).toEqual([true, true]));
+      await waitForUi(() => expect(rows().map((row) => row.checked)).toEqual([true, true]));
       expect(normalized(rows()[0].textContent)).toContain("347 g");
       expect(normalized(rows()[1].textContent)).toContain("1.235 kg");
     }
@@ -599,7 +598,7 @@ it("retains all preparation blocker descriptions while collapsed groups show rea
   expect(fixture.root.querySelector(".readiness-count")?.textContent).toContain("Ready: 0 of 2");
   const button = fixture.root.querySelector<HaButton>(".transition ha-button")!;
   expect(button.disabled).toBe(true);
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(button.shadowRoot!.querySelector("button")?.getAttribute("aria-description")).toBe(
       "Brewery not prepared. Instruments not prepared. manual_check",
     ),
@@ -657,9 +656,9 @@ it("retains the fermenter blocker on refusal and clears it only when the server 
     expect(description()).toBe("Fermenter not prepared");
     expect(fixture.root.querySelector(".transition [data-code]")).toBeNull();
   };
-  await vi.waitFor(blocked);
+  await waitForUi(blocked);
   await fixture.click("Fermenter ready");
-  await vi.waitFor(() => expect(fixture.root.querySelector('[role="alert"]')).toBeTruthy());
+  await waitForUi(() => expect(fixture.root.querySelector('[role="alert"]')).toBeTruthy());
   blocked();
   await fixture.click("Fermenter ready");
   blocked();
@@ -691,7 +690,7 @@ it("retains the fermenter blocker on refusal and clears it only when the server 
       ],
     },
   });
-  await vi.waitFor(() => {
+  await waitForUi(() => {
     expect(button.disabled).toBe(false);
     expect(description()).toBeNull();
   });

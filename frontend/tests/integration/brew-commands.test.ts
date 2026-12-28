@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { waitForUi } from "../wait-for-ui";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { createApp, nextTick } from "vue";
 import Card from "../../app/brewery-card.vue";
@@ -67,13 +68,13 @@ it("keeps the active brew menu usable without a cancellation command", async () 
     ],
   ]);
   reply.resolve({ outcome: "applied", state: { ...snapshot, revision: 2 } });
-  await vi.waitFor(() => expect(fixture.root.querySelector("form")).toBeNull());
+  await waitForUi(() => expect(fixture.root.querySelector("form")).toBeNull());
   await fixture.click("Open log");
-  await vi.waitFor(() => expect(fixture.root.querySelector("h2")?.textContent).toBe("Brew log"));
+  await waitForUi(() => expect(fixture.root.querySelector("h2")?.textContent).toBe("Brew log"));
   await fixture.click("Brew");
-  await vi.waitFor(() => expect(values()).toEqual(["note", "report", "journal"]));
+  await waitForUi(() => expect(values()).toEqual(["note", "report", "journal"]));
   fixture.push({ ...snapshot, stage: "pre_boil", revision: 3, sparge: null });
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(fixture.root.querySelector(".stage h3")?.textContent).toBe("Pre-boil"),
   );
   expect(values()).toEqual(["note", "report", "journal"]);
@@ -84,12 +85,12 @@ it("keeps the active brew menu usable without a cancellation command", async () 
     language: "en",
     user: { is_admin: false },
   };
-  await vi.waitFor(() => expect(values()).toEqual(["note", "report", "journal"]));
+  await waitForUi(() => expect(values()).toEqual(["note", "report", "journal"]));
   fixture.socket.connected = false;
   fixture.socket.dispatchEvent(new Event("disconnected"));
-  await vi.waitFor(() => expect(values()).toEqual(["note", "journal"]));
+  await waitForUi(() => expect(values()).toEqual(["note", "journal"]));
   await fixture.click("Open log");
-  await vi.waitFor(() => expect(fixture.root.querySelector("h2")?.textContent).toBe("Brew log"));
+  await waitForUi(() => expect(fixture.root.querySelector("h2")?.textContent).toBe("Brew log"));
 });
 
 it("shows the same saved brew to English and Russian readers", async () => {
@@ -119,7 +120,7 @@ it("shows the same saved brew to English and Russian readers", async () => {
   await english.open();
   await russian.open();
 
-  await vi.waitFor(() => {
+  await waitForUi(() => {
     expect(english.root.textContent).toContain("Total grain mass: 1.5 kg");
     expect(russian.root.textContent).toContain("Общая масса зерна: 1,5 кг");
   });
@@ -176,7 +177,7 @@ it("keeps historical stage, operation and timing labels visible after locale fal
   );
   await historical.open();
 
-  await vi.waitFor(() => {
+  await waitForUi(() => {
     expect(historical.root.textContent).toContain("historical_stage");
     expect(historical.root.textContent).toContain("historical_operation");
     expect(historical.root.textContent).toContain("10 мин before stage end");
@@ -329,7 +330,7 @@ it("shows distinct equal-name portion choices and scoped offers on the compact b
     expect.stringMatching(/A · #2.*Yeast has been pitched/),
   ]);
   await fixture.click("Top up with water");
-  await vi.waitFor(() => expect(fixture.root.querySelector("form ha-selector")).toBeTruthy());
+  await waitForUi(() => expect(fixture.root.querySelector("form ha-selector")).toBeTruthy());
   const native = fixture.root.querySelector("form ha-selector") as HTMLElement & { name: string };
   expect(native.name).toBe("portion_id");
 });
@@ -392,7 +393,7 @@ it("records a planned sparge portion with one tap and confirms skipped operation
   await fixture.open();
   expect(fixture.root.textContent).toContain("80 °C");
   await fixture.click("Add 2 L");
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(fixture.root.querySelector('[role="progressbar"]')?.getAttribute("aria-valuenow")).toBe(
       "1.947",
     ),
@@ -409,12 +410,12 @@ it("records a planned sparge portion with one tap and confirms skipped operation
     action: "add_sparge_water",
   });
   await fixture.click("Finish lautering and sparging");
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(dialog()?.shadowRoot?.querySelector("li")?.textContent).toBe("Add sparge water"),
   );
   expect(haptics).toEqual(["light", "warning"]);
   dialogButton(dialog(), "Finish stage")!.click();
-  await vi.waitFor(() => expect(dialog()).toBeNull());
+  await waitForUi(() => expect(dialog()).toBeNull());
   expect(fixture.callWS).toHaveBeenLastCalledWith({
     type: "brewery/brews/execute",
     batch_id: "batch-1",
@@ -422,7 +423,7 @@ it("records a planned sparge portion with one tap and confirms skipped operation
     action: "finish_lautering",
     confirm_skips: true,
   });
-  await vi.waitFor(() => expect(fixture.root.querySelector("h3")?.textContent).toBe("Pre-boil"));
+  await waitForUi(() => expect(fixture.root.querySelector("h3")?.textContent).toBe("Pre-boil"));
 
   expect(haptics).toEqual(["light", "warning", "success"]);
 
@@ -432,12 +433,12 @@ it("records a planned sparge portion with one tap and confirms skipped operation
   fixture.socket.connected = true;
   fixture.push(later);
   fixture.socket.dispatchEvent(new Event("ready"));
-  await vi.waitFor(() => expect(fixture.subscribers).toHaveLength(2));
+  await waitForUi(() => expect(fixture.subscribers).toHaveLength(2));
   expect(fixture.root.querySelector("h3")?.textContent).toBe("Pre-boil");
   fixture.card.remove();
   expect(fixture.unsubscribe).toHaveBeenCalledTimes(2);
   document.body.append(fixture.card);
-  await vi.waitFor(() => expect(fixture.root.querySelector("h3")?.textContent).toBe("Pre-boil"));
+  await waitForUi(() => expect(fixture.root.querySelector("h3")?.textContent).toBe("Pre-boil"));
 });
 
 it("isolates a late subscription to batch A after opening batch B", async () => {
@@ -469,15 +470,15 @@ it("isolates a late subscription to batch A after opening batch B", async () => 
   });
   app.mount(root);
   onTestFinished(() => app.unmount());
-  await vi.waitFor(() => expect(events.has("batch-1")).toBe(true));
+  await waitForUi(() => expect(events.has("batch-1")).toBe(true));
   navigation.push({ name: "brew", batchId: "batch-2" });
-  await vi.waitFor(() => expect(events.has("batch-2")).toBe(true));
+  await waitForUi(() => expect(events.has("batch-2")).toBe(true));
   ackB.resolve(closeB);
   events.get("batch-2")!(brewSnapshot({ batch_id: "batch-2", stage: "pre_boil" }));
-  await vi.waitFor(() => expect(root.querySelector("h3")?.textContent).toBe("Pre-boil"));
+  await waitForUi(() => expect(root.querySelector("h3")?.textContent).toBe("Pre-boil"));
   events.get("batch-1")!(brewSnapshot({ revision: 99 }));
   ackA.resolve(closeA);
-  await vi.waitFor(() => expect(closeA).toHaveBeenCalledOnce());
+  await waitForUi(() => expect(closeA).toHaveBeenCalledOnce());
   expect(root.querySelector("h3")?.textContent).toBe("Pre-boil");
   expect(subscribeMessage.mock.calls.map(([, request]) => request)).toEqual([
     { type: "brewery/brews/subscribe", batch_id: "batch-1" },
@@ -490,7 +491,7 @@ it("isolates a late subscription to batch A after opening batch B", async () => 
     ),
   ).toBe(true);
   navigation.replace({ name: "catalog" });
-  await vi.waitFor(() => expect(closeB).toHaveBeenCalledOnce());
+  await waitForUi(() => expect(closeB).toHaveBeenCalledOnce());
 });
 
 it("sends a double tap once and retains N+2 when the N+1 ACK arrives late", async () => {
@@ -509,7 +510,7 @@ it("sends a double tap once and retains N+2 when the N+1 ACK arrives late", asyn
   ];
   const fixture = brewFixture(brewSnapshot({ commands }), () => ack.promise);
   await fixture.open();
-  await vi.waitFor(() => expect(fixture.button("Add 2 L")).toBeDefined());
+  await waitForUi(() => expect(fixture.button("Add 2 L")).toBeDefined());
   const button = fixture.button("Add 2 L")!;
   button.click();
   button.click();
@@ -532,12 +533,12 @@ it("sends a double tap once and retains N+2 when the N+1 ACK arrives late", asyn
   expect(neighbor).toBeTruthy();
   expect(neighbor?.querySelector("ha-spinner")).toBeNull();
   fixture.push(brewSnapshot({ revision: 3, stage: "pre_boil", sparge: null }));
-  await vi.waitFor(() => expect(fixture.root.querySelector("h3")?.textContent).toBe("Pre-boil"));
+  await waitForUi(() => expect(fixture.root.querySelector("h3")?.textContent).toBe("Pre-boil"));
   ack.resolve({
     outcome: "applied",
     state: brewSnapshot({ revision: 2, commands: spargeCommands }),
   });
-  await vi.waitFor(() => expect(fixture.button("Open log")).toHaveProperty("disabled", false));
+  await waitForUi(() => expect(fixture.button("Open log")).toHaveProperty("disabled", false));
   expect(fixture.root.querySelector("h3")?.textContent).toBe("Pre-boil");
   expect(writes()).toHaveLength(1);
   fixture.card.remove();
@@ -562,11 +563,11 @@ it("keeps skip confirmation tied to its revision when a concurrent event arrives
     state: initial,
     skipped_actions: ["add_sparge_water"],
   });
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(dialogButton(dialog(), "Finish stage")).toHaveProperty("disabled", false),
   );
   fixture.push(brewSnapshot({ revision: 2, stage: "pre_boil", sparge: null }));
-  await vi.waitFor(() => expect(dialog()).toBeNull());
+  await waitForUi(() => expect(dialog()).toBeNull());
   expect(fixture.root.querySelector('[role="alert"]')).toBeTruthy();
   expect(
     fixture.callWS.mock.calls.filter(([request]) => request.type === "brewery/brews/execute"),
@@ -630,27 +631,27 @@ it.each(["saved", "unsaved"] as const)(
     await fixture.click("Open brew");
     const brewPosition = history.state;
     await fixture.click("Finish brew day");
-    await vi.waitFor(() => expect(dialog()).not.toBeNull());
+    await waitForUi(() => expect(dialog()).not.toBeNull());
     dialogButton(dialog(), "Finish stage")!.click();
-    await vi.waitFor(() => expect(fixture.subscribers.length).toBeGreaterThanOrEqual(2));
+    await waitForUi(() => expect(fixture.subscribers.length).toBeGreaterThanOrEqual(2));
     expect(results).toBe(1);
     expect(haptics).toEqual(["warning"]);
     if (outcome === "unsaved") {
-      await vi.waitFor(() => expect(dialog()).not.toBeNull());
+      await waitForUi(() => expect(dialog()).not.toBeNull());
       expect(dialog()?.shadowRoot?.querySelector('[role="status"]')?.textContent).toContain(
         "did not confirm",
       );
       dialogButton(dialog(), "Finish stage")!.click();
     }
-    await vi.waitFor(() =>
+    await waitForUi(() =>
       expect(fixture.root.querySelector(".report header")?.textContent).toContain("Completed"),
     );
     expect(results).toBe(outcome === "saved" ? 1 : 2);
     expect(haptics).toEqual(outcome === "saved" ? ["warning"] : ["warning", "success"]);
     expect(history.state).toEqual(brewPosition);
     history.back();
-    await vi.waitFor(() => expect(history.state).toEqual(planPosition));
-    await vi.waitFor(() => expect(fixture.root.querySelector(".report")).toBeNull());
+    await waitForUi(() => expect(history.state).toEqual(planPosition));
+    await waitForUi(() => expect(fixture.root.querySelector(".report")).toBeNull());
     expect(fixture.root.querySelector(".stage")).toBeNull();
   },
 );
@@ -681,11 +682,11 @@ it("gives HA dialog Back, Escape and Cancel priority over brew navigation", asyn
     () => dialogButton(dialog(), "Cancel")!.click(),
   ]) {
     await fixture.click("Finish lautering and sparging");
-    await vi.waitFor(() => expect(dialog()).not.toBeNull());
+    await waitForUi(() => expect(dialog()).not.toBeNull());
     expect(history.state).toEqual({ dialog: "brewery-transition-dialog" });
     dismiss();
-    await vi.waitFor(() => expect(history.state).toEqual(brewPosition));
-    await vi.waitFor(() => expect(dialog()).toBeNull());
+    await waitForUi(() => expect(history.state).toEqual(brewPosition));
+    await waitForUi(() => expect(dialog()).toBeNull());
     expect(fixture.root.querySelector(".stage h3")?.textContent).toBe("Lautering and sparging");
   }
   expect(
@@ -694,7 +695,7 @@ it("gives HA dialog Back, Escape and Cancel priority over brew navigation", asyn
       .map(([request]) => request.confirm_skips),
   ).toEqual([undefined, undefined, undefined]);
   history.back();
-  await vi.waitFor(() => expect(fixture.button("Open brew")).toBeDefined());
+  await waitForUi(() => expect(fixture.button("Open brew")).toBeDefined());
 });
 
 it("confirms the top HA dialog once when closing it replaces the history state", async ({
@@ -732,16 +733,16 @@ it("confirms the top HA dialog once when closing it replaces the history state",
     state: initial,
     skipped_actions: ["record_transfer"],
   });
-  await vi.waitFor(() => expect(dialog()).not.toBeNull());
+  await waitForUi(() => expect(dialog()).not.toBeNull());
   dialogButton(dialog(), "Finish stage")!.click();
   const confirms = () => fixture.callWS.mock.calls.filter(([request]) => request.confirm_skips);
-  await vi.waitFor(() => expect(confirms()).toHaveLength(1));
+  await waitForUi(() => expect(confirms()).toHaveLength(1));
   expect(history.state).toEqual({ dialog: "ha-other-dialog" });
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(fixture.root.querySelector(".report header")?.textContent).toContain("Completed"),
   );
   history.back();
-  await vi.waitFor(() => expect(history.state).toEqual(brewPosition));
+  await waitForUi(() => expect(history.state).toEqual(brewPosition));
   expect(confirms()).toHaveLength(1);
 });
 
@@ -824,7 +825,7 @@ it("keeps a once-only operation in place through a late acknowledgement, rejecti
   await observer.open();
   await fixture.open();
   const operationButton = () => fixture.button(operation.name)!;
-  await vi.waitFor(() => expect(operationButton()).toHaveProperty("checked", false));
+  await waitForUi(() => expect(operationButton()).toHaveProperty("checked", false));
   const button = operationButton();
   expect(fixture.button("begin")).toHaveProperty("disabled", true);
   expect(
@@ -835,7 +836,7 @@ it("keeps a once-only operation in place through a late acknowledgement, rejecti
   const concurrent = { ...marked, revision: 3 };
   fixture.push(concurrent);
   observer.push(concurrent);
-  await vi.waitFor(() => expect(button).toHaveProperty("checked", true));
+  await waitForUi(() => expect(button).toHaveProperty("checked", true));
   expect(operationButton()).toBe(button);
   expect(observer.button(operation.name)).toHaveProperty("checked", true);
   expect(button.getAttribute("aria-busy")).toBe("true");
@@ -844,15 +845,15 @@ it("keeps a once-only operation in place through a late acknowledgement, rejecti
   expect(haptics).toEqual([]);
 
   acknowledgement.resolve({ outcome: "applied", state: marked });
-  await vi.waitFor(() => expect(haptics).toEqual(["light"]));
+  await waitForUi(() => expect(haptics).toEqual(["light"]));
   fixture.push(concurrent);
   observer.push(concurrent);
   await fixture.click(operation.name);
-  await vi.waitFor(() => expect(haptics).toEqual(["light", "failure"]));
+  await waitForUi(() => expect(haptics).toEqual(["light", "failure"]));
   expect(button).toHaveProperty("checked", true);
   expect(fixture.root.querySelector('[role="alert"]')).toBeTruthy();
   await fixture.click(operation.name);
-  await vi.waitFor(() => expect(button).toHaveProperty("checked", false));
+  await waitForUi(() => expect(button).toHaveProperty("checked", false));
   expect(operationButton()).toBe(button);
   expect(fixture.callWS).toHaveBeenLastCalledWith({
     type: "brewery/brews/delete_entry",
@@ -864,7 +865,7 @@ it("keeps a once-only operation in place through a late acknowledgement, rejecti
 
   fixture.push({ ...marked, revision: 5 });
   await fixture.click("begin");
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(fixture.root.querySelector(".stage h3")?.textContent).toBe("holding"),
   );
   expect(fixture.callWS).toHaveBeenLastCalledWith({
@@ -891,11 +892,11 @@ it.each(["mark", "remove"] as const)(
     fixture.card.addEventListener("haptic", haptic);
     await fixture.open();
     const row = () => fixture.button(operation.name);
-    await vi.waitFor(() => expect(row()).toHaveProperty("checked", change === "remove"));
+    await waitForUi(() => expect(row()).toHaveProperty("checked", change === "remove"));
     const original = row();
     await fixture.click(operation.name);
-    await vi.waitFor(() => expect(fixture.subscribers).toHaveLength(2));
-    await vi.waitFor(() => expect(row()).toHaveProperty("checked", change === "mark"));
+    await waitForUi(() => expect(fixture.subscribers).toHaveLength(2));
+    await waitForUi(() => expect(row()).toHaveProperty("checked", change === "mark"));
     expect(row()).toBe(original);
     expect(fixture.root.querySelector('[role="alert"]')?.textContent).toContain("did not confirm");
     expect(
@@ -972,7 +973,7 @@ it("shows and records the server top-up proposal, with manual entry below one st
     state: { ...snapshot, revision: 2 },
   }));
   await fixture.open();
-  await vi.waitFor(() => expect(fixture.root.textContent).toContain("2.3 L at 20 °C"));
+  await waitForUi(() => expect(fixture.root.textContent).toContain("2.3 L at 20 °C"));
   expect(fixture.root.querySelector(".kettle")?.textContent).toContain("20 L");
   expect(fixture.root.querySelector(".kettle")?.textContent?.match(/20 °C/g)).toHaveLength(1);
   const changed = structuredClone(snapshot);
@@ -984,7 +985,7 @@ it("shows and records the server top-up proposal, with manual entry below one st
     temperature: { value: 68, unit: "F" },
   };
   fixture.push(changed);
-  await vi.waitFor(() => expect(fixture.root.textContent).toContain("2.3 L at 68 °F"));
+  await waitForUi(() => expect(fixture.root.textContent).toContain("2.3 L at 68 °F"));
   delete action.parameters.recommended_top_up_volume;
   action.parameters.kettle = {
     volume_l: 22,
@@ -994,7 +995,7 @@ it("shows and records the server top-up proposal, with manual entry below one st
     target_sg: 1.05,
   };
   fixture.push({ ...changed, revision: 3 });
-  await vi.waitFor(() => {
+  await waitForUi(() => {
     expect(fixture.root.querySelector("s")?.textContent).toContain("1.060 SG");
     expect(fixture.root.textContent).toContain("≈ 22");
     expect(fixture.root.textContent).not.toContain("Recommended top-up:");
@@ -1007,13 +1008,13 @@ it("shows and records the server top-up proposal, with manual entry below one st
     target_sg: 1.05,
   };
   fixture.push({ ...changed, revision: 4 });
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(fixture.root.textContent).toContain("No dilution needed to adjust gravity"),
   );
   action.parameters.top_up_below_step = { volume: { value: 0.04, unit: "l" }, temperature };
   action.form!.data = { temperature: 20 };
   fixture.push({ ...changed, revision: 5 });
-  await vi.waitFor(() => expect(fixture.root.textContent).toContain("< 0.1 L"));
+  await waitForUi(() => expect(fixture.root.textContent).toContain("< 0.1 L"));
   await fixture.click("Top up with water");
   expect(fixture.input("volume").value).toBe("");
   await fixture.click("Confirm");
@@ -1041,7 +1042,7 @@ it("advances only the current working stage and keeps the terminal time fixed", 
   const fixture = brewFixture(brewSnapshot({ stage: "cooling" }), () => undefined);
   await fixture.open();
   await fixture.click("Open log");
-  await vi.waitFor(() => expect(fixture.root.querySelector("h2")?.textContent).toBe("Brew log"));
+  await waitForUi(() => expect(fixture.root.querySelector("h2")?.textContent).toBe("Brew log"));
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "performance"] });
   onTestFinished(() => {
     vi.useRealTimers();
@@ -1131,7 +1132,7 @@ it.each(["catalog", "current"] as const)(
           },
         }),
       );
-    await vi.waitFor(() => expect(menu()).toBeTruthy());
+    await waitForUi(() => expect(menu()).toBeTruthy());
     const position = history.state;
     expect(root.querySelectorAll("ha-dropdown")).toHaveLength(1);
     expect(root.querySelector(".transitions ha-button")).toHaveProperty("disabled", true);
@@ -1141,7 +1142,7 @@ it.each(["catalog", "current"] as const)(
     const open = async () => {
       trigger().click();
       select();
-      await vi.waitFor(() => expect(dialogButton(dialog(), "Cancel brew")).toBeTruthy());
+      await waitForUi(() => expect(dialogButton(dialog(), "Cancel brew")).toBeTruthy());
     };
 
     for (const dismiss of [
@@ -1157,28 +1158,28 @@ it.each(["catalog", "current"] as const)(
       focus.mockClear();
       await open();
       dismiss();
-      await vi.waitFor(() => expect(dialog()).toBeNull());
-      await vi.waitFor(() => expect(history.state).toEqual(position));
-      await vi.waitFor(() => expect(focus).toHaveBeenCalledOnce());
+      await waitForUi(() => expect(dialog()).toBeNull());
+      await waitForUi(() => expect(history.state).toEqual(position));
+      await waitForUi(() => expect(focus).toHaveBeenCalledOnce());
       expect(writes()).toHaveLength(0);
     }
 
     await open();
     const revised = { ...initial, revision: 2, commands: [cancel] };
     push(revised);
-    await vi.waitFor(() => expect(dialog()).toBeNull());
-    await vi.waitFor(() => expect(history.state).toEqual(position));
+    await waitForUi(() => expect(dialog()).toBeNull());
+    await waitForUi(() => expect(history.state).toEqual(position));
     expect(writes()).toHaveLength(0);
     expect(root.querySelectorAll(".transitions ha-button")).toHaveLength(0);
     // Keep an ordinary transition alongside the retry to verify addressability.
     push({ ...initial, revision: 3 });
-    await vi.waitFor(() => expect(root.querySelector(".transitions ha-button")).toBeTruthy());
+    await waitForUi(() => expect(root.querySelector(".transitions ha-button")).toBeTruthy());
 
     focus.mockClear();
     await open();
     expect(writes()).toHaveLength(0);
     dialogButton(dialog(), "Cancel brew")!.click();
-    await vi.waitFor(() => expect(trigger().getAttribute("aria-busy")).toBe("true"));
+    await waitForUi(() => expect(trigger().getAttribute("aria-busy")).toBe("true"));
     expect(trigger()).toBe(stableTrigger);
     expect(trigger()).toHaveProperty("disabled", true);
     expect([...root.querySelectorAll("ha-spinner")]).toEqual([
@@ -1197,7 +1198,7 @@ it.each(["catalog", "current"] as const)(
       ],
     ]);
     first.reject({ code: "brew_action_unavailable", translation_domain: "brewery" });
-    await vi.waitFor(() => expect(focus).toHaveBeenCalledOnce());
+    await waitForUi(() => expect(focus).toHaveBeenCalledOnce());
     expect(trigger()).toHaveProperty("disabled", false);
     expect(trigger().getAttribute("aria-busy")).toBe("false");
     expect(trigger().querySelector("ha-spinner")).toBeNull();
@@ -1206,15 +1207,15 @@ it.each(["catalog", "current"] as const)(
     await open();
     expect(writes()).toHaveLength(1);
     dialogButton(dialog(), "Cancel brew")!.click();
-    await vi.waitFor(() => expect(trigger().getAttribute("aria-busy")).toBe("true"));
+    await waitForUi(() => expect(trigger().getAttribute("aria-busy")).toBe("true"));
     expect(writes()).toHaveLength(2);
     push({ ...initial, revision: 4 });
     late.resolve({ outcome: "revision_conflict", state: { ...revised, commands: [] } });
-    await vi.waitFor(() => expect(trigger()).toHaveProperty("disabled", false));
+    await waitForUi(() => expect(trigger()).toHaveProperty("disabled", false));
     expect(root.querySelector(".transitions ha-button")).toBeTruthy();
     await open();
     dialogButton(dialog(), "Cancel")!.click();
-    await vi.waitFor(() => expect(history.state).toEqual(position));
+    await waitForUi(() => expect(history.state).toEqual(position));
     expect(writes()).toHaveLength(2);
   },
 );
@@ -1241,41 +1242,39 @@ it.each(["reject", "reply", "leave"] as const)(
       fixture.callWS.mock.calls.filter(([r]) => r.type === "brewery/brews/execute");
     const confirm = async () => {
       selectMenuItem(fixture.root.querySelector<HTMLElement>('ha-dropdown-item[value="cancel"]')!);
-      await vi.waitFor(() => expect(dialogButton(dialog(), "Cancel brew")).toBeTruthy());
+      await waitForUi(() => expect(dialogButton(dialog(), "Cancel brew")).toBeTruthy());
       dialogButton(dialog(), "Cancel brew")!.click();
-      await vi.waitFor(() => expect(trigger.getAttribute("aria-busy")).toBe("true"));
+      await waitForUi(() => expect(trigger.getAttribute("aria-busy")).toBe("true"));
     };
     await confirm();
     fixture.socket.connected = false;
     fixture.socket.dispatchEvent(new Event("disconnected"));
-    await vi.waitFor(() => expect(fixture.button("Open report")).toBeUndefined());
+    await waitForUi(() => expect(fixture.button("Open report")).toBeUndefined());
     if (outcome === "reply") first.resolve({ outcome: "revision_conflict", state: initial });
     else first.reject(new Error("Connection lost"));
-    await vi.waitFor(() => expect(trigger.getAttribute("aria-busy")).toBe("false"));
+    await waitForUi(() => expect(trigger.getAttribute("aria-busy")).toBe("false"));
     expect(focus).not.toHaveBeenCalled();
     if (outcome === "leave") {
       await fixture.click("Open log");
-      await vi.waitFor(() => expect(trigger.isConnected).toBe(false));
+      await waitForUi(() => expect(trigger.isConnected).toBe(false));
     }
     fixture.push({ ...initial, revision: 3 }, false);
     fixture.socket.connected = true;
     fixture.socket.dispatchEvent(new Event("ready"));
     expect(writes()).toHaveLength(1);
     if (outcome === "leave") {
-      await vi.waitFor(() =>
-        expect(fixture.root.querySelector("h2")?.textContent).toBe("Brew log"),
-      );
+      await waitForUi(() => expect(fixture.root.querySelector("h2")?.textContent).toBe("Brew log"));
       expect(focus).not.toHaveBeenCalled();
       return;
     }
-    await vi.waitFor(() => expect(focus).toHaveBeenCalledOnce());
+    await waitForUi(() => expect(focus).toHaveBeenCalledOnce());
     await confirm();
     expect(writes().map(([r]) => r.expected_revision)).toEqual([1, 3]);
     retry.resolve({
       outcome: "applied",
       state: { ...initial, revision: 4, stage: "cancelled", commands: [] },
     });
-    await vi.waitFor(() =>
+    await waitForUi(() =>
       expect(fixture.root.querySelector(".stage h3")?.textContent).toBe("Cancelled"),
     );
     expect(writes()).toHaveLength(2);
@@ -1309,7 +1308,7 @@ it.each([
       language === "en" ? "12" : "24",
     );
     await fixture.open();
-    await vi.waitFor(() => expect(fixture.button(gravity)).toHaveProperty("disabled", true));
+    await waitForUi(() => expect(fixture.button(gravity)).toHaveProperty("disabled", true));
     expect(fixture.button(volume)).toHaveProperty("disabled", false);
     const due = "2026-10-24T21:02:43Z";
     const offsets = [
@@ -1346,7 +1345,7 @@ it.each([
       [...fixture.root.querySelectorAll("time")].filter(
         (time) => time.getAttribute("datetime") === due,
       );
-    await vi.waitFor(() => expect(deadlines()).toHaveLength(2));
+    await waitForUi(() => expect(deadlines()).toHaveLength(2));
     for (const time of deadlines()) {
       expect(time.textContent?.trim().replace(/\s+/g, " ")).toBe(clock);
       expect(time.parentElement?.textContent?.replace(/\s+/g, " ")).toContain(relative + " · ");
@@ -1405,7 +1404,7 @@ it("opens the pinned chilling description from standalone Current brew without a
   const card = fixture.mount();
   const reference = () =>
     card.shadowRoot!.querySelector<HTMLElement>("ha-icon-button[aria-controls]");
-  await vi.waitFor(() => expect(reference()).not.toBeNull());
+  await waitForUi(() => expect(reference()).not.toBeNull());
   const calls = fixture.callWS.mock.calls.length;
   reference()!.click();
   await nextTick();
@@ -1432,7 +1431,7 @@ it("counts only expanded short texts for the shared Finish reading button", asyn
   const fixture = currentFixture([snapshot], [currentBatch(snapshot.batch_id)]);
   const card = fixture.mount();
   const root = card.shadowRoot!;
-  const trigger = await vi.waitFor(() => {
+  const trigger = await waitForUi(() => {
     const button = root.querySelector<HTMLElement>("ha-icon-button[aria-controls]");
     expect(button).not.toBeNull();
     return button!;

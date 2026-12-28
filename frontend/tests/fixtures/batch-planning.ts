@@ -1,3 +1,4 @@
+import { waitForUi } from "../wait-for-ui";
 import { expect, vi } from "vitest";
 import { nextTick } from "vue";
 import type { HomeAssistant } from "../../websocket/home-assistant";
@@ -50,13 +51,13 @@ export const mashPhDefaults = {
 export const noGrainPreview = { options: [], grain: { has_grain: false } };
 
 export async function openPlanFromCatalog(root: ShadowRoot) {
-  await vi.waitFor(() => expect(root.querySelector(".recipes ha-list-item-button")).toBeTruthy());
+  await waitForUi(() => expect(root.querySelector(".recipes ha-list-item-button")).toBeTruthy());
   root.querySelector<HTMLElement>(".recipes ha-list-item-button")!.click();
   const plan = () =>
     [...root.querySelectorAll("ha-button")].find((item) =>
       item.textContent?.includes("Plan a batch"),
     );
-  await vi.waitFor(() => expect(plan()).toBeTruthy());
+  await waitForUi(() => expect(plan()).toBeTruthy());
   plan()!.click();
 }
 
@@ -308,11 +309,11 @@ export function planningReviewFixture(
     async open(edit = true, editLabel = "Add water preparation") {
       if (!batchId) return openPlanFromCatalog(root);
       const row = () => root.querySelector<HTMLElement>(".batches ha-list-item-button");
-      await vi.waitFor(() => expect(row()).toBeTruthy());
+      await waitForUi(() => expect(row()).toBeTruthy());
       row()!.click();
       const technology = () => root.querySelector<HTMLElement>("#batch-tab-technology");
-      await vi.waitFor(() => expect(technology()).toBeTruthy());
-      if (edit) await vi.waitFor(() => expect(button(editLabel)).toBeTruthy());
+      await waitForUi(() => expect(technology()).toBeTruthy());
+      if (edit) await waitForUi(() => expect(button(editLabel)).toBeTruthy());
       technology()!.click();
       await nextTick();
       if (edit) button(editLabel)!.click();

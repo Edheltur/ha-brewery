@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { waitForUi } from "../wait-for-ui";
 import { expect, it, vi } from "vitest";
 import { nextTick } from "vue";
 import meadWaterProfiles from "../../../custom_components/brewery/data/mead_water_profiles.json";
@@ -167,8 +168,8 @@ async function mountWaterProfileEditor(
     options.connection,
   );
   const root = card.shadowRoot!;
-  await vi.waitFor(() => root.querySelector<HTMLElement>(".recipes ha-list-item-button")!.click());
-  const editor = await vi.waitFor(() => {
+  await waitForUi(() => root.querySelector<HTMLElement>(".recipes ha-list-item-button")!.click());
+  const editor = await waitForUi(() => {
     const section = root.querySelector<HTMLElement>(".recipe-water");
     expect(section).toBeTruthy();
     return section!;
@@ -187,7 +188,7 @@ async function mountWaterProfileEditor(
     expect(toggle().getAttribute("aria-expanded")).toBe(String(expanded));
   };
   const tab = async (label: string) => {
-    const button = await vi.waitFor(() => {
+    const button = await waitForUi(() => {
       const match = [...editor.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(
         (tab) => tab.textContent?.trim() === label,
       );
@@ -244,7 +245,7 @@ it("keeps extract water unset until the reverse-osmosis profile is explicitly sa
   await choose(0);
   expect(requests("set_water_targets")).toHaveLength(0);
   await save();
-  await vi.waitFor(() => expect(overview()?.textContent).toContain("Reverse osmosis"));
+  await waitForUi(() => expect(overview()?.textContent).toContain("Reverse osmosis"));
   expect(requests("set_water_targets")).toEqual([
     [
       expect.objectContaining({
@@ -254,7 +255,7 @@ it("keeps extract water unset until the reverse-osmosis profile is explicitly sa
     ],
   ]);
   card.hass = { language: "ru", callWS, user: { is_admin: true } };
-  await vi.waitFor(() => expect(overview()?.textContent).toContain("Осмос"));
+  await waitForUi(() => expect(overview()?.textContent).toContain("Осмос"));
 });
 
 it.each(["saved", "newly selected"])(
@@ -292,7 +293,7 @@ it.each(["saved", "newly selected"])(
     expect(input(2).value).toBe("0");
     expect(input(4).value).toBe("40.5");
     expect(editor.querySelector(".author-preview")).toBeNull();
-    await vi.waitFor(() => expect(requests("/diagnose_water_targets")).toHaveLength(1));
+    await waitForUi(() => expect(requests("/diagnose_water_targets")).toHaveLength(1));
 
     if (start === "newly selected") {
       const sulfate = input(4);
@@ -300,7 +301,7 @@ it.each(["saved", "newly selected"])(
       sulfate.value = "120,5";
       sulfate.setSelectionRange(3, 3);
       sulfate.dispatchEvent(new Event("input"));
-      await vi.waitFor(() =>
+      await waitForUi(() =>
         expect(editor.querySelector(".diagnosis")?.textContent).toContain("Outside tolerance"),
       );
       expect(editor.querySelector(".author-preview")).toBeTruthy();
@@ -314,14 +315,14 @@ it.each(["saved", "newly selected"])(
     expect(requests("/set_water_targets")).toHaveLength(0);
     await save();
     const values = { sodium: 0, sulfate: start === "saved" ? 40.5 : 120.5 };
-    await vi.waitFor(() => expect(requests("/set_water_targets")).toHaveLength(1));
+    await waitForUi(() => expect(requests("/set_water_targets")).toHaveLength(1));
     expect(requests("/set_water_targets")[0][0]).toEqual({
       type: "brewery/recipes/set_water_targets",
       recipe_id: recipe.recipe.id,
       expected_revision: recipe.revision,
       values,
     });
-    await vi.waitFor(() => expect(editor.querySelector("form")).toBeNull());
+    await waitForUi(() => expect(editor.querySelector("form")).toBeNull());
     await expand(true);
     expect(input(2).value).toBe("0");
     expect(input(4).value).toBe(String(values.sulfate));
@@ -411,7 +412,7 @@ it("retains raw water input during tab visits and replaces it on explicit profil
     expect(editor.querySelector(".save-reason")?.textContent).toContain("Check the concentrations");
     await save();
     editor.querySelector<HTMLElement>(".save-reason ha-button")!.click();
-    await vi.waitFor(() =>
+    await waitForUi(() =>
       expect((input(4).getRootNode() as ShadowRoot).activeElement).toBe(input(4)),
     );
     expect(input(4).value).toBe(",");
@@ -431,7 +432,7 @@ it("retains raw water input during tab visits and replaces it on explicit profil
   input(4).dispatchEvent(new Event("input"));
   await tab("Science");
   await save();
-  await vi.waitFor(() => expect(requests("/set_water_targets")).toHaveLength(1));
+  await waitForUi(() => expect(requests("/set_water_targets")).toHaveLength(1));
   expect(requests("/set_water_targets")[0][0].values).toEqual({
     calcium: 51,
     magnesium: 5,
@@ -450,7 +451,7 @@ it("saves only the ions of the explicitly selected replacement water profile", a
   await tab("Science");
   await choose(0);
   await save();
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(requests("/set_water_targets")[0]?.[0]).toEqual({
       type: "brewery/recipes/set_water_targets",
       recipe_id: recipe.recipe.id,
@@ -500,7 +501,7 @@ it("retains a collapsed invalid water draft until explicit cancellation", async 
   expect(author.value).toBe(1);
   editor.querySelector<HTMLElement>(".actions ha-button[appearance=plain]")!.click();
   await nextTick();
-  await vi.waitFor(() => expect((editor.getRootNode() as ShadowRoot).activeElement).toBe(toggle()));
+  await waitForUi(() => expect((editor.getRootNode() as ShadowRoot).activeElement).toBe(toggle()));
   await expand(true);
   expect(input(4)).toBeUndefined();
   await tab("Свой");
@@ -523,14 +524,14 @@ it("retains a rejected water draft and waits for a fresh read after explicit ret
   await save();
   expect(write).toHaveBeenCalledTimes(1);
   reply.reject({ code: "invalid_water_targets" });
-  await vi.waitFor(() => expect(editor.querySelector("[role=alert]")).toBeTruthy());
+  await waitForUi(() => expect(editor.querySelector("[role=alert]")).toBeTruthy());
   expect(saveButton().disabled).toBe(false);
   expect(write).toHaveBeenCalledTimes(1);
   await save();
   expect(saveButton().disabled).toBe(true);
   expect(overview()).toBeNull();
   readBack.resolve();
-  await vi.waitFor(() => expect(overview()?.textContent).toContain("Pilsen"));
+  await waitForUi(() => expect(overview()?.textContent).toContain("Pilsen"));
   const attempts = requests("/set_water_targets");
   expect(attempts).toHaveLength(2);
   expect(attempts[1]).toEqual(attempts[0]);
@@ -559,9 +560,9 @@ it("keeps an unknown water result locked after a reconnect read overtakes the co
   connection.dispatchEvent(new Event("disconnected"));
   connection.connected = true;
   connection.dispatchEvent(new Event("ready"));
-  await vi.waitFor(() => expect(requests("/get")).toHaveLength(2));
+  await waitForUi(() => expect(requests("/get")).toHaveLength(2));
   acknowledgement.reject({ code: "unknown_error" });
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(editor.querySelector("[role=alert]")?.textContent).toContain(
       "The save was not confirmed",
     ),
@@ -572,7 +573,7 @@ it("keeps an unknown water result locked after a reconnect read overtakes the co
   expect(requests("/set_water_targets")).toHaveLength(1);
   commitLater();
   editor.querySelector<HTMLElement>(":scope > ha-button")!.click();
-  await vi.waitFor(() => expect(overview()?.textContent).toContain("Pilsen"));
+  await waitForUi(() => expect(overview()?.textContent).toContain("Pilsen"));
   expect(requests("/get")).toHaveLength(4);
   expect(requests("/set_water_targets")).toHaveLength(1);
 });
@@ -586,7 +587,7 @@ it("keeps the original water draft on conflict after a lost reply and opens the 
   await tab("History");
   await choose(0);
   await save();
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(editor.querySelector("[role=alert]")?.textContent).toContain(
       "The save was not confirmed",
     ),
@@ -594,13 +595,13 @@ it("keeps the original water draft on conflict after a lost reply and opens the 
   expect(saveButton().disabled).toBe(true);
   replaceWater();
   editor.querySelector<HTMLElement>(":scope > ha-button")!.click();
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(editor.querySelector("[role=alert]")?.textContent).toContain("The recipe changed"),
   );
   expect(editor.querySelector(".profile-summary")?.textContent).toContain("Pilsen");
   expect(saveButton().disabled).toBe(true);
   editor.querySelector<HTMLElement>(".actions ha-button[appearance=plain]")!.click();
-  await vi.waitFor(() => expect(overview()?.textContent).toContain("99"));
+  await waitForUi(() => expect(overview()?.textContent).toContain("99"));
   await expand(true);
   expect(input(0).value).toBe("99");
   expect(requests("/set_water_targets")).toHaveLength(1);
@@ -623,7 +624,7 @@ it("blocks another save when reconnect finds a newer water revision before the r
   connection.dispatchEvent(new Event("disconnected"));
   connection.connected = true;
   connection.dispatchEvent(new Event("ready"));
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(editor.querySelector("[role=alert]")?.textContent).toContain("The recipe changed"),
   );
   expect(saveButton().disabled).toBe(true);
@@ -656,8 +657,8 @@ it("allows Back while retaining an unanswered water write across reopening the r
   } finally {
     vi.useRealTimers();
   }
-  await vi.waitFor(() => root.querySelector<HTMLElement>(".recipes ha-list-item-button")!.click());
-  await vi.waitFor(() =>
+  await waitForUi(() => root.querySelector<HTMLElement>(".recipes ha-list-item-button")!.click());
+  await waitForUi(() =>
     expect(root.querySelector(".recipe-water [role=alert]")?.textContent).toContain(
       "The save was not confirmed",
     ),
@@ -667,7 +668,7 @@ it("allows Back while retaining an unanswered water write across reopening the r
   expect(section.querySelector("ha-icon-button")).toBeNull();
   replaceWater();
   section.querySelector<HTMLElement>(":scope > ha-button")!.click();
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(section.querySelector(".profile-overview")?.textContent).toContain("99"),
   );
   card.hass = { callWS, language: "en", user: { is_admin: true } };
@@ -675,7 +676,7 @@ it("allows Back while retaining an unanswered water write across reopening the r
   const edit = section.querySelector<HTMLElementTagNameMap["ha-button"]>("ha-icon-button")!;
   expect(edit.disabled).toBe(false);
   edit.click();
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(section.querySelector<HTMLInputElement>('input[type="text"]')?.value).toBe("99"),
   );
   const reads = requests("/get").length;
@@ -802,7 +803,7 @@ it("keeps the water draft and its revision on a conflict, through loss of admin 
   await tab("History");
   await choose(0);
   await save();
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(editor.querySelector("[role=alert]")?.textContent).toContain("The recipe changed"),
   );
   expect(editor.querySelector(".profile-summary")?.textContent).toContain("Pilsen");
@@ -823,7 +824,7 @@ it("keeps the reopened water editor diagnosis when the closed editor responds la
   await tab("Custom");
   input(4).value = "149";
   input(4).dispatchEvent(new Event("input"));
-  await vi.waitFor(() => expect(requests("/diagnose_water_targets")).toHaveLength(1));
+  await waitForUi(() => expect(requests("/diagnose_water_targets")).toHaveLength(1));
 
   await expand(false);
   expect(editor.querySelector("[hidden][inert] form")).toBeTruthy();
@@ -832,7 +833,7 @@ it("keeps the reopened water editor diagnosis when the closed editor responds la
   input(4).value = "120,5";
   input(4).dispatchEvent(new Event("input"));
   const status = () => editor.querySelector('.diagnosis [role="status"]')?.textContent;
-  await vi.waitFor(() => expect(status()).toContain("Outside tolerance"));
+  await waitForUi(() => expect(status()).toContain("Outside tolerance"));
   expect(requests("/diagnose_water_targets").map(([message]) => message)).toEqual([
     {
       type: "brewery/recipes/diagnose_water_targets",
@@ -894,7 +895,7 @@ it.each([true, "M1A", "M1B", "M1C"] as const)(
     await choose(0);
     expect(requests("set_water_targets")).toHaveLength(0);
     await save();
-    await vi.waitFor(() => expect(overview()?.textContent).toContain("Minimal mineralization"));
+    await waitForUi(() => expect(overview()?.textContent).toContain("Minimal mineralization"));
     expect(requests("set_water_targets")).toEqual([
       [
         expect.objectContaining({

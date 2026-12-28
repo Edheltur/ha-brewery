@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { waitForUi } from "../wait-for-ui";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { nextTick } from "vue";
 import type { HomeAssistant } from "../../websocket/home-assistant";
@@ -39,17 +40,17 @@ it("requires an explicit recipe choice before starting with a stale hop plan", a
   plan.state.canStart = true;
   plan.state.hopPlanOutdated = true;
   await plan.open(false);
-  await vi.waitFor(() => expect(plan.button("Start brew")).toBeTruthy());
+  await waitForUi(() => expect(plan.button("Start brew")).toBeTruthy());
   plan.button("Start brew")!.click();
   const fallback = () => plan.input(".use-recipe-hops");
-  await vi.waitFor(() => expect(fallback()).toBeTruthy());
+  await waitForUi(() => expect(fallback()).toBeTruthy());
   expect(plan.confirm()).toHaveProperty("disabled", true);
   expect(plan.requests("brewery/batches/start")).toHaveLength(0);
 
   fallback().click();
-  await vi.waitFor(() => expect(plan.confirm()).toHaveProperty("disabled", false));
+  await waitForUi(() => expect(plan.confirm()).toHaveProperty("disabled", false));
   plan.confirm().click();
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(plan.requests("brewery/batches/start")).toEqual([
       {
         type: "brewery/batches/start",
@@ -484,11 +485,11 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
     );
   const grams = () => hops()?.querySelector<HTMLInputElement>(".dose .decimal input");
   async function openTechnology(editable = true) {
-    await vi.waitFor(() => expect(batchRow()).toBeTruthy());
+    await waitForUi(() => expect(batchRow()).toBeTruthy());
     batchRow()!.click();
-    await vi.waitFor(() => expect(hops()).toBeTruthy());
+    await waitForUi(() => expect(hops()).toBeTruthy());
     root.querySelector<HTMLElement>("#batch-tab-technology")!.click();
-    if (editable) await vi.waitFor(() => expect(button("Edit hop plan")).toBeTruthy());
+    if (editable) await waitForUi(() => expect(button("Edit hop plan")).toBeTruthy());
     else {
       await nextTick();
       expect(button("Edit hop plan")).toBeUndefined();
@@ -496,7 +497,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
   }
   await openTechnology();
   button("Edit hop plan")!.click();
-  await vi.waitFor(() => expect(grams()).toBeTruthy());
+  await waitForUi(() => expect(grams()).toBeTruthy());
   if (stateChurn) {
     for (const [index, name] of [original.name, ekg.name].entries()) {
       hops()!.querySelectorAll<HTMLElement>(".dose .package ha-button")[index]!.click();
@@ -504,11 +505,11 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
         [...root.querySelectorAll<HTMLElement>(".passport-choice")].find((node) =>
           node.textContent?.includes(name),
         );
-      await vi.waitFor(() => expect(choice()).toBeTruthy());
+      await waitForUi(() => expect(choice()).toBeTruthy());
       choice()!.click();
       await nextTick();
     }
-    await vi.waitFor(() => expect(releasePreview).toBeDefined());
+    await waitForUi(() => expect(releasePreview).toBeDefined());
     const previews = () =>
       callWS.mock.calls.flatMap(([request]) =>
         request.type.endsWith("/preview_hop_calculation") ? [request.additions?.[0]?.grams] : [],
@@ -751,14 +752,14 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
     return;
   }
   if (exact) {
-    await vi.waitFor(() => expect(hops()?.textContent).toContain("21.3 IBU"));
+    await waitForUi(() => expect(hops()?.textContent).toContain("21.3 IBU"));
     expect(button("Apply doses")).toBeUndefined();
     expect(callWS.mock.calls.filter(([r]) => r.type.includes("search_hop"))).toHaveLength(0);
     button("Find hop doses")!.click();
-    await vi.waitFor(() => expect(releaseSearch).toBeDefined());
+    await waitForUi(() => expect(releaseSearch).toBeDefined());
     expect(button("Find hop doses")).toHaveProperty("disabled", true);
     releaseSearch!();
-    await vi.waitFor(() => expect(hops()?.textContent).toContain("48 g"));
+    await waitForUi(() => expect(hops()?.textContent).toContain("48 g"));
     const applyButtons = [...hops()!.querySelectorAll<HTMLElement>(".forecasts ha-button")];
     expect(applyButtons).toHaveLength(cap && !improves ? 0 : 1);
     expect(hops()?.textContent).toContain(
@@ -788,7 +789,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
     expect(grams()?.value).toBe(neutral ? String(appliedGrams) : cap && !improves ? "20" : "30");
   }
   if (manualFallback) {
-    await vi.waitFor(() => expect(hops()?.textContent).toContain("extract volume contribution"));
+    await waitForUi(() => expect(hops()?.textContent).toContain("extract volume contribution"));
     for (const reason of [
       "Original gravity is missing",
       "Planned pre-boil volume is missing",
@@ -798,10 +799,10 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
   }
   const rangeCalls = () => callWS.mock.calls.filter(([r]) => r.type.includes("range_hop"));
   if (delayedRead) {
-    await vi.waitFor(() => expect(button("Calculate IBU range")).toHaveProperty("disabled", false));
+    await waitForUi(() => expect(button("Calculate IBU range")).toHaveProperty("disabled", false));
     expect(rangeCalls()).toHaveLength(0);
     button("Calculate IBU range")!.click();
-    await vi.waitFor(() => expect(releaseRange).toBeDefined());
+    await waitForUi(() => expect(releaseRange).toBeDefined());
     expect(button("Calculate IBU range")).toHaveProperty("disabled", true);
     expect(hops()?.textContent).toContain("Calculating scenario range");
   }
@@ -814,38 +815,38 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
     button("Choose package")!.click();
     const passportChoice = () =>
       root.querySelector<HTMLElement>("ha-list-item-button.passport-choice");
-    await vi.waitFor(() => expect(passportChoice()).toBeTruthy());
+    await waitForUi(() => expect(passportChoice()).toBeTruthy());
     passportChoice()!.click();
     await nextTick();
   }
   if (withPreview) {
     button("Refresh aging estimate")!.click();
-    await vi.waitFor(() => expect(hops()?.textContent).toContain("Aging estimated on 07/13/2026"));
+    await waitForUi(() => expect(hops()?.textContent).toContain("Aging estimated on 07/13/2026"));
   }
   if (delayedRead) {
     releaseRange!();
-    await vi.waitFor(() => expect(button("Calculate IBU range")).toHaveProperty("disabled", false));
+    await waitForUi(() => expect(button("Calculate IBU range")).toHaveProperty("disabled", false));
     expect(hops()?.textContent).not.toContain("Raw material scenarios");
     expect(rangeCalls()).toHaveLength(1);
   }
   if (exact) {
-    await vi.waitFor(() => expect(hops()?.textContent).toContain("22.8 IBU"));
+    await waitForUi(() => expect(hops()?.textContent).toContain("22.8 IBU"));
     expect(callWS.mock.calls.filter(([r]) => r.type.includes("search_hop"))).toHaveLength(1);
     expect(callWS.mock.calls.filter(([r]) => r.type.includes("save_hop"))).toHaveLength(0);
   }
   if (delayedRead) {
     releaseRange = undefined;
     button("Calculate IBU range")!.click();
-    await vi.waitFor(() => expect(releaseRange).toBeDefined());
+    await waitForUi(() => expect(releaseRange).toBeDefined());
     releaseRange!();
-    await vi.waitFor(() => expect(hops()?.textContent).toContain("22.8 IBU · 1/27"));
+    await waitForUi(() => expect(hops()?.textContent).toContain("22.8 IBU · 1/27"));
   }
   button("Save")!.click();
   if (liveSelection || lostAck || firstPin) {
-    await vi.waitFor(() => expect(button("Check the plan")).toBeTruthy());
+    await waitForUi(() => expect(button("Check the plan")).toBeTruthy());
     button("Check the plan")!.click();
     if (delayedRead) {
-      await vi.waitFor(() => expect(releaseRead).toBeDefined());
+      await waitForUi(() => expect(releaseRead).toBeDefined());
       expect(grams()).toHaveProperty("disabled", true);
       expect(grams()?.value).toBe("31,5");
       expect(button("Save")).toHaveProperty("disabled", true);
@@ -859,15 +860,15 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
       await nextTick();
       expect(grams()).toHaveProperty("disabled", true);
       releaseRead!();
-      await vi.waitFor(() => expect(button("Check the plan")).toHaveProperty("disabled", false));
+      await waitForUi(() => expect(button("Check the plan")).toHaveProperty("disabled", false));
       expect(grams()).toHaveProperty("disabled", true);
       button("Check the plan")!.click();
     }
   }
   if (liveSelection) {
-    await vi.waitFor(() => expect(button("Keep draft with current batch")).toBeTruthy());
+    await waitForUi(() => expect(button("Keep draft with current batch")).toBeTruthy());
     button("Keep draft with current batch")!.click();
-    await vi.waitFor(() => expect(button("Confirm pinned passport")).toBeTruthy());
+    await waitForUi(() => expect(button("Confirm pinned passport")).toBeTruthy());
     expect(hops()?.textContent).toContain("Label AA 9 %");
     expect(hops()?.textContent).toContain("Label AA 12 %");
     if (changedPin) {
@@ -900,20 +901,20 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
     expect(hops()?.textContent).not.toContain(id);
     expect(grams()?.value).toBe("31,5");
     button("Save")!.click();
-    await vi.waitFor(() => expect(grams()).toBeFalsy());
+    await waitForUi(() => expect(grams()).toBeFalsy());
   } else if (
     scenario === "other plan" ||
     scenario === "different pinned aging after lost ACK" ||
     (firstPin && !withPreview)
   ) {
-    await vi.waitFor(() => expect(hops()?.textContent).toContain("Planning data changed"));
+    await waitForUi(() => expect(hops()?.textContent).toContain("Planning data changed"));
     expect(grams()?.value).toBe("31,5");
   } else {
     if (scenario === "lost read") {
-      await vi.waitFor(() => expect(button("Check the plan")).toBeTruthy());
+      await waitForUi(() => expect(button("Check the plan")).toBeTruthy());
       button("Check the plan")!.click();
     }
-    await vi.waitFor(() => expect(grams()).toBeFalsy());
+    await waitForUi(() => expect(grams()).toBeFalsy());
   }
   const calls = callWS.mock.calls
     .map(([request]) => request.type)
@@ -1000,22 +1001,22 @@ it.each(["active", "completed", "cancelled"] as const)(
         (button) => button.textContent?.trim() === "Reschedule",
       );
     const row = () => root.querySelector<HTMLElement>(".batches ha-list-item-button");
-    await vi.waitFor(() => expect(row()).toBeTruthy());
+    await waitForUi(() => expect(row()).toBeTruthy());
     row()!.click();
-    await vi.waitFor(() => expect(dateSummary()?.dateTime).toBe(planned_at));
+    await waitForUi(() => expect(dateSummary()?.dateTime).toBe(planned_at));
     expect(action()).toBeUndefined();
 
     card.hass = { ...client, user: { is_admin: true } };
-    await vi.waitFor(() => expect(action()).toBeTruthy());
+    await waitForUi(() => expect(action()).toBeTruthy());
     selectMenuItem(action()!);
-    await vi.waitFor(() => expect(root.querySelector("form")).toBeTruthy());
+    await waitForUi(() => expect(root.querySelector("form")).toBeTruthy());
     const staleForm = root.querySelector("form")!;
 
     started = true;
     connection.dispatchEvent(new Event("disconnected"));
     connection.dispatchEvent(new Event("ready"));
 
-    await vi.waitFor(() => {
+    await waitForUi(() => {
       expect(root.querySelector<HTMLTimeElement>(".historical-date time")?.dateTime).toBe(
         planned_at,
       );
@@ -1109,12 +1110,12 @@ it.each(["start", "user unavailable", "late rejection", "late success"] as const
       expect(root.querySelector<HTMLTimeElement>(".batch-calendar time")?.dateTime).toBe(date);
     };
 
-    await vi.waitFor(() => expect(row()).toBeTruthy());
+    await waitForUi(() => expect(row()).toBeTruthy());
     row()!.click();
-    await vi.waitFor(() => expect(button("Reschedule")?.disabled).toBe(false));
+    await waitForUi(() => expect(button("Reschedule")?.disabled).toBe(false));
     selectMenuItem(button("Reschedule")!);
     const input = () => root.querySelector<HTMLInputElement>('input[id$="-planned_at"]');
-    await vi.waitFor(() => expect(input()).toBeTruthy());
+    await waitForUi(() => expect(input()).toBeTruthy());
     input()!.value = changed.slice(0, 16);
     input()!.dispatchEvent(new Event("input"));
     await nextTick();
@@ -1133,7 +1134,7 @@ it.each(["start", "user unavailable", "late rejection", "late success"] as const
           ];
     if (scenario !== "user unavailable") {
       submit();
-      await vi.waitFor(() => {
+      await waitForUi(() => {
         expect(moves()).toEqual(expectedRequests);
         expect(form.querySelector(".confirm")).toHaveProperty("disabled", true);
       });
@@ -1144,7 +1145,7 @@ it.each(["start", "user unavailable", "late rejection", "late success"] as const
       started = true;
       revision = 2;
       pending.reject({ code: "planning_conflict" });
-      await vi.waitFor(() => {
+      await waitForUi(() => {
         expect(reads()).toHaveLength(2);
         expectSummary(original);
       });
@@ -1157,7 +1158,7 @@ it.each(["start", "user unavailable", "late rejection", "late success"] as const
         revision = 2;
       }
       setAdmin(false);
-      await vi.waitFor(() => expectSummary(original));
+      await waitForUi(() => expectSummary(original));
       expect(button("Reschedule")).toBeUndefined();
       submit();
       await nextTick();
@@ -1165,17 +1166,17 @@ it.each(["start", "user unavailable", "late rejection", "late success"] as const
 
       if (scenario === "late success") {
         pending.resolve({ revision, batch: { id: batch_id, brew: { planned_at } } });
-        await vi.waitFor(() => expectSummary(changed));
+        await waitForUi(() => expectSummary(changed));
         expect(reads()).toHaveLength(2);
       } else if (scenario === "late rejection") {
         const alert = () => root.querySelector('ha-alert[role="alert"][alert-type="error"]');
         expect(alert()).toBeNull();
         pending.reject({ code: "unauthorized" });
-        await vi.waitFor(() => expect(alert()).toBeTruthy());
+        await waitForUi(() => expect(alert()).toBeTruthy());
         expectSummary(original);
       }
       setAdmin(true);
-      await vi.waitFor(() => expect(button("Reschedule")?.disabled).toBe(false));
+      await waitForUi(() => expect(button("Reschedule")?.disabled).toBe(false));
       expectSummary(planned_at);
       expect(reads()).toHaveLength(scenario === "late success" ? 2 : 1);
     }
@@ -1268,9 +1269,9 @@ it.each(["same host", "late ACK", "lost ACK"])(
         .filter((r) => r.type === "brewery/batches/set_mash_ph_target");
     const focusout = (from: HTMLElement, to: HTMLElement) =>
       from.dispatchEvent(new FocusEvent("focusout", { relatedTarget: to, bubbles: true }));
-    await vi.waitFor(() => expect(root.querySelector(".batches ha-list-item-button")).toBeTruthy());
+    await waitForUi(() => expect(root.querySelector(".batches ha-list-item-button")).toBeTruthy());
     root.querySelector<HTMLElement>(".batches ha-list-item-button")!.click();
-    await vi.waitFor(() => expect(input("lower")).toBeTruthy());
+    await waitForUi(() => expect(input("lower")).toBeTruthy());
     const tab = (name: string) => root.getElementById(`batch-tab-${name}`)!;
     const action = (name: string) => waterEditor(root).action(name);
     tab("technology").click();
@@ -1283,7 +1284,7 @@ it.each(["same host", "late ACK", "lost ACK"])(
     enter("upper", "5.7");
     focusout(input("upper"), tab("overview"));
     tab("overview").click();
-    await vi.waitFor(() => expect(writes()).toHaveLength(1));
+    await waitForUi(() => expect(writes()).toHaveLength(1));
     expect(writes()[0]).toMatchObject({
       expected_revision: 1,
       mash_ph_target: { lower: 5.25, upper: 5.7 },
@@ -1314,7 +1315,7 @@ it.each(["same host", "late ACK", "lost ACK"])(
       card = mount();
       previous.remove();
       root = card.shadowRoot!;
-      await vi.waitFor(() => expect(root.querySelector(".card")).toBe(surface));
+      await waitForUi(() => expect(root.querySelector(".card")).toBe(surface));
       expect(previous.shadowRoot!.querySelector(".card")).toBeNull();
       expect(root.querySelector(".initial")).toBeNull();
       expect(action("Start brew").disabled).toBe(true);
@@ -1322,11 +1323,11 @@ it.each(["same host", "late ACK", "lost ACK"])(
     }
     if (mode === "lost ACK") {
       firstWrite.reject({ code: 3, message: "Connection lost" });
-      await vi.waitFor(() => expect(action("Check the plan")).toBeTruthy());
+      await waitForUi(() => expect(action("Check the plan")).toBeTruthy());
       expect(action("Start brew").disabled).toBe(true);
       action("Check the plan").click();
     } else firstWrite.resolve();
-    await vi.waitFor(() => expect(action("Start brew").disabled).toBe(false));
+    await waitForUi(() => expect(action("Start brew").disabled).toBe(false));
     expect(writes()).toHaveLength(1);
     expect(coolingWrites()).toHaveLength(0);
     const saved =
@@ -1348,14 +1349,14 @@ it.each(["same host", "late ACK", "lost ACK"])(
     expect(pointer.defaultPrevented).toBe(true);
     focusout(input("lower"), restore);
     restore.click();
-    await vi.waitFor(() => expect(writes()).toHaveLength(2));
+    await waitForUi(() => expect(writes()).toHaveLength(2));
     expect(writes()[1]).toMatchObject({
       expected_revision: 2,
       mash_ph_target: { lower: 5.2, upper: 5.6 },
     });
     focusout(input("lower"), tab("overview"));
     tab("overview").click();
-    await vi.waitFor(() => expect(action("Start brew").disabled).toBe(false));
+    await waitForUi(() => expect(action("Start brew").disabled).toBe(false));
     expect(writes()).toHaveLength(2);
 
     tab("technology").click();
@@ -1384,7 +1385,7 @@ it.each(["same host", "late ACK", "lost ACK"])(
     expect(writes()).toHaveLength(2);
     tab("technology").click();
     action("Cancel").click();
-    await vi.waitFor(() => expect(action("Start brew").disabled).toBe(false));
+    await waitForUi(() => expect(action("Start brew").disabled).toBe(false));
     expect(writes()).toHaveLength(2);
   },
 );
@@ -1694,7 +1695,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
       ),
     ].find((element) => (element.getAttribute("label") ?? element.textContent?.trim()) === label);
   const click = async (label: string) => {
-    await vi.waitFor(() => {
+    await waitForUi(() => {
       expect(button(label), label).toBeDefined();
       expect(button(label)).not.toMatchObject({ disabled: true });
     });
@@ -1770,13 +1771,13 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   };
   const calculateAndAccept = async (action: string, rejected = false) => {
     await click(action);
-    await vi.waitFor(() => checkMineralization(rejected ? "2.5" : "refreshed"));
+    await waitForUi(() => checkMineralization(rejected ? "2.5" : "refreshed"));
     if (rejected) {
       enter("sparge_water_reserve_volume", "3,5");
       await nextTick();
       expect(root.querySelector(".water-warning")).toBeNull();
       expect((button("Save water preparation") as HTMLButtonElement).disabled).toBe(true);
-      await vi.waitFor(() => checkMineralization("3.5"));
+      await waitForUi(() => checkMineralization("3.5"));
     }
     const requests = (type: string) =>
       callWS.mock.calls.filter(([request]) => request.type === type);
@@ -1785,7 +1786,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     const previewsBeforeSave = requests("brewery/batches/preview_draft_water_plan").length;
     await click("Save water preparation");
     if (rejected) {
-      await vi.waitFor(() => {
+      await waitForUi(() => {
         expect(root.textContent).toContain("The water plan is out of date.");
         expect(requests("brewery/batches/get")).toHaveLength(readsBeforeSave + 1);
       });
@@ -1799,7 +1800,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
       expect(input("sparge_water_reserve_volume").value).toBe("3,5");
       expect(button("Save water preparation")).toHaveProperty("disabled", true);
       expect(requests("brewery/batches/preview_draft_water_plan")).toHaveLength(previewsBeforeSave);
-      await vi.waitFor(() => checkMineralization("refreshed"));
+      await waitForUi(() => checkMineralization("refreshed"));
       expect(root.querySelector(".ions")?.closest("ha-expansion-panel")).toHaveProperty(
         "expanded",
         false,
@@ -1813,7 +1814,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
         writes.slice(writesBeforeSave).map(([request]) => request.mineralization?.confirmation),
       ).toEqual([quotes[3.5].confirmation, freshQuote.confirmation]);
     }
-    await vi.waitFor(() => expect(root.textContent).toContain("Water plan accepted"));
+    await waitForUi(() => expect(root.textContent).toContain("Water plan accepted"));
     checkMineralization("refreshed");
     expect(
       root.querySelector("#batch-panel-technology table")?.closest("ha-expansion-panel"),
@@ -1822,7 +1823,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   };
 
   await openPlanFromCatalog(root);
-  await vi.waitFor(() => expect(input("sparge_water_volume")?.value).toBe(""));
+  await waitForUi(() => expect(input("sparge_water_volume")?.value).toBe(""));
   checkDateField();
   expect(input("mash_water_volume")).toBeNull();
   expect(input("sparge_water_reserve_volume")).toBeNull();
@@ -1853,7 +1854,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     use_prechiller: false,
   });
 
-  await vi.waitFor(() => expect(root.querySelector("time")).toBeTruthy());
+  await waitForUi(() => expect(root.querySelector("time")).toBeTruthy());
   expect(root.getElementById("batch-tab-technology")?.getAttribute("aria-selected")).toBe("true");
   const time = root.querySelector("time")!;
   expect(time.dateTime).toBe("2026-12-09T12:00:42Z");
@@ -1923,13 +1924,13 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   };
   const moves = () =>
     callWS.mock.calls.map(([request]) => request).filter(({ type }) => type === move.type);
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(root.querySelector("form .confirm")).toHaveProperty("disabled", false),
   );
   expect(moves()).toEqual([move]);
   expect(input("planned_at").value).toBe("2026-12-10T12:15");
   await confirm();
-  await vi.waitFor(() => expect(root.querySelector("time")?.dateTime).toBe(move.planned_at));
+  await waitForUi(() => expect(root.querySelector("time")?.dateTime).toBe(move.planned_at));
   expect(moves()).toEqual([move, { ...move, expected_revision: 3 }]);
   await calculateAndAccept("Edit water preparation", true);
   expect(callWS).toHaveBeenCalledWith({
@@ -1962,7 +1963,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     expected_revision: 5,
     changes: { chiller_type: "none" },
   };
-  await vi.waitFor(() => expect(root.textContent).toContain("Save outcome is unknown"));
+  await waitForUi(() => expect(root.textContent).toContain("Save outcome is unknown"));
   expect(prechiller()).toBeUndefined();
   const coolingStatus = button("Check the plan")!.closest('[role="alert"]');
   expect(coolingStatus?.querySelectorAll("ha-button")).toHaveLength(1);
@@ -1978,26 +1979,26 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   expect(coolingWrites()).toEqual([noChiller]);
   retryRead.resolve();
   coolingReadGate = undefined;
-  await vi.waitFor(() => expect(button("Check the plan")).toBeUndefined());
+  await waitForUi(() => expect(button("Check the plan")).toBeUndefined());
   expect(coolingWrites()).toEqual([noChiller]);
   expect(chiller()?.value).toBe("none");
   expect(root.textContent).toContain("Water plan accepted");
 
   changeSelector(chiller()!, "immersion");
-  await vi.waitFor(() => expect(coolingWrites()).toHaveLength(2));
+  await waitForUi(() => expect(coolingWrites()).toHaveLength(2));
   expect(coolingWrites()[1]).toMatchObject({
     expected_revision: 6,
     changes: { chiller_type: "immersion" },
   });
-  await vi.waitFor(() => expect(prechiller()?.value).toBe(false));
+  await waitForUi(() => expect(prechiller()?.value).toBe(false));
 
   externalCoolingChange = true;
   changeSelector(chiller()!, "counterflow");
-  await vi.waitFor(() => expect(button("Check the plan")).toBeDefined());
+  await waitForUi(() => expect(button("Check the plan")).toBeDefined());
   await click("Check the plan");
-  await vi.waitFor(() => expect(button("Retry")).toBeDefined());
+  await waitForUi(() => expect(button("Retry")).toBeDefined());
   await click("Check the plan");
-  await vi.waitFor(() => expect(button("Check the plan")).toBeUndefined());
+  await waitForUi(() => expect(button("Check the plan")).toBeUndefined());
   expect(coolingWrites()).toHaveLength(3);
   expect(chiller()?.value).toBe("counterflow");
   await click("Cancel");
@@ -2006,7 +2007,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   await click("Edit water preparation");
   enter("sparge_water_reserve_volume", "4");
   changeSelector(prechiller()!, true);
-  await vi.waitFor(() => expect(root.textContent).toContain("Freeze ice for the pre-chiller"));
+  await waitForUi(() => expect(root.textContent).toContain("Freeze ice for the pre-chiller"));
   expect(coolingWrites()[3]).toMatchObject({
     expected_revision: 8,
     changes: { use_prechiller: true },
@@ -2061,7 +2062,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     );
     await nextTick();
   };
-  await vi.waitFor(expectInstrumentLabels);
+  await waitForUi(expectInstrumentLabels);
   expect(groupPanels().map(({ expanded }) => expanded)).toEqual([false, false, false]);
   expect(counts()).toEqual(["0 of 2", "0 of 1", "0 of 1"]);
   await toggleGroup(0);
@@ -2099,7 +2100,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   expect(root.querySelector("form .confirm")).toHaveProperty("disabled", true);
   socket.connected = true;
   socket.dispatchEvent(new Event("ready"));
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(root.querySelector("form .confirm")).toHaveProperty("disabled", false),
   );
   expect(callWS.mock.calls.filter(([r]) => r.type === "brewery/batches/get")).toHaveLength(
@@ -2119,7 +2120,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   });
   let mountedStartCard = mountStartCatalog();
   root = mountedStartCard.shadowRoot!;
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(root.querySelector("form .confirm")).toHaveProperty("disabled", false),
   );
   expect(callWS.mock.calls.filter(([r]) => r.type === "brewery/batches/get")).toHaveLength(
@@ -2143,7 +2144,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     socket.dispatchEvent(new Event("disconnected"));
     socket.connected = true;
     socket.dispatchEvent(new Event("ready"));
-    await vi.waitFor(() => expect(button("Retry")).toBeUndefined());
+    await waitForUi(() => expect(button("Retry")).toBeUndefined());
     const requests = callWS.mock.calls.slice(before).map(([request]) => request.type);
     expect(requests.filter((type) => type === "brewery/batches/get")).toHaveLength(1);
     expect(
@@ -2174,7 +2175,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     });
     mountedStartCard = mountStartCatalog(isAdmin);
     root = mountedStartCard.shadowRoot!;
-    await vi.waitFor(() => expect(root.querySelector("#batch-tab-overview")).toBeTruthy());
+    await waitForUi(() => expect(root.querySelector("#batch-tab-overview")).toBeTruthy());
     expect(startReads()).toBe(before + 1);
     expect(groupPanels()).toHaveLength(0);
   };
@@ -2197,7 +2198,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   expect(callWS).toHaveBeenCalledWith(
     expect.objectContaining({ type: "brewery/batches/start", instruments: [] }),
   );
-  await vi.waitFor(() => expect(root.textContent).toContain("The batch or recipe changed."));
+  await waitForUi(() => expect(root.textContent).toContain("The batch or recipe changed."));
   const confirmStart = root.querySelector("form .confirm");
   expect(confirmStart).toHaveProperty("disabled", true);
   expect(
@@ -2219,14 +2220,14 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
 
   root = mountCatalog(callWS as HomeAssistant["callWS"], true).shadowRoot!;
   const batchRow = () => root.querySelector<HTMLElement>(".batches ha-list-item-button");
-  await vi.waitFor(() => expect(batchRow()).toBeTruthy());
+  await waitForUi(() => expect(batchRow()).toBeTruthy());
   batchRow()!.click();
-  await vi.waitFor(expectStaleStart);
+  await waitForUi(expectStaleStart);
   await calculateAndAccept("Edit water preparation");
   expect(root.querySelector(".start-reasons")).toBeNull();
   expect(button("Start brew")).toHaveProperty("disabled", false);
   await click("Start brew");
-  await vi.waitFor(expectInstrumentLabels);
+  await waitForUi(expectInstrumentLabels);
   await choose("hydrometer", ["hydrometer_sg_20c"]);
   await choose("refractometer", ["refractometer_brix_atc_32"]);
   await choose("hydrometer", ["hydrometer_sg_20c", "stevenson_reeves_s1500"]);
@@ -2250,7 +2251,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
       "new_profile",
     ],
   };
-  await vi.waitFor(() => expect(button("Retry")).toBeDefined());
+  await waitForUi(() => expect(button("Retry")).toBeDefined());
   expect(starts()).toHaveLength(2);
   expect(starts().at(-1)).toEqual(expectedStart);
   expect(button("Start brew")).toHaveProperty("disabled", true);
@@ -2258,10 +2259,10 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   expect(starts()).toHaveLength(2);
 
   await click("Retry");
-  await vi.waitFor(() => expect(button("Start brew")).toHaveProperty("disabled", false));
+  await waitForUi(() => expect(button("Start brew")).toHaveProperty("disabled", false));
   expect(starts()).toHaveLength(2);
   await confirm();
-  await vi.waitFor(() => expect(root.textContent).toContain("Open log"));
+  await waitForUi(() => expect(root.textContent).toContain("Open log"));
   expect(root.querySelector("h3")?.textContent).toBe("Preparation");
   expect(starts()).toHaveLength(3);
   expect(starts().at(-1)).toEqual({
@@ -2347,10 +2348,10 @@ it.each([
       }
     });
     const root = mountCatalog(callWS as HomeAssistant["callWS"], true).shadowRoot!;
-    await vi.waitFor(() => expect(root.querySelector(".batches ha-list-item-button")).toBeTruthy());
+    await waitForUi(() => expect(root.querySelector(".batches ha-list-item-button")).toBeTruthy());
     root.querySelector<HTMLElement>(".batches ha-list-item-button")!.click();
     const { action } = waterEditor(root);
-    await vi.waitFor(() => expect(action("Start brew")?.disabled).toBe(reasons.length > 0));
+    await waitForUi(() => expect(action("Start brew")?.disabled).toBe(reasons.length > 0));
     expect(
       root
         .querySelector(
@@ -2467,9 +2468,9 @@ it("waits for the latest grain preview across tabs and serializes grain writes",
   const choices = () => [...root.querySelectorAll<HaCheckbox>("fieldset ha-checkbox")];
   const writes = () =>
     callWS.mock.calls.map(([r]) => r).filter((r) => r.type === "brewery/batches/patch_grain");
-  await vi.waitFor(() => expect(root.querySelector(".batches ha-list-item-button")).toBeTruthy());
+  await waitForUi(() => expect(root.querySelector(".batches ha-list-item-button")).toBeTruthy());
   root.querySelector<HTMLElement>(".batches ha-list-item-button")!.click();
-  await vi.waitFor(() => expect(choices()).toHaveLength(2));
+  await waitForUi(() => expect(choices()).toHaveLength(2));
   tab("technology").click();
   expect(writes()).toHaveLength(0);
   const mass = () => root.querySelector(".grain-summary dd")!;
@@ -2485,10 +2486,10 @@ it("waits for the latest grain preview across tabs and serializes grain writes",
   expect(writes()).toHaveLength(0);
   action("Cancel").click();
   await nextTick();
-  await vi.waitFor(() => expect(choices()).toHaveLength(2));
+  await waitForUi(() => expect(choices()).toHaveLength(2));
   choices()[0].click();
   choices()[1].click();
-  await vi.waitFor(() => expect(previews).toHaveLength(2));
+  await waitForUi(() => expect(previews).toHaveLength(2));
   expect(mass().classList.contains("outdated")).toBe(true);
   expect(mass().closest("section")?.textContent).not.toContain("Cancel");
   tab("overview").click();
@@ -2527,22 +2528,22 @@ it("waits for the latest grain preview across tabs and serializes grain writes",
     new FocusEvent("focusout", { bubbles: true, relatedTarget: tab("overview") }),
   );
   tab("overview").click();
-  await vi.waitFor(() => expect(previews).toHaveLength(3));
+  await waitForUi(() => expect(previews).toHaveLength(3));
   previews[2].resolve();
   await nextTick();
   expect(writes()).toHaveLength(1);
   firstWrite.resolve();
-  await vi.waitFor(() => expect(writes()).toHaveLength(2));
+  await waitForUi(() => expect(writes()).toHaveLength(2));
   expect(writes()[1]).toMatchObject({
     expected_recipe_revision: 1,
     expected_revision: 2,
     changes: { grain_conditioning: 0 },
   });
-  await vi.waitFor(() => expect(action("Start brew").disabled).toBe(false));
+  await waitForUi(() => expect(action("Start brew").disabled).toBe(false));
   action("Start brew").click();
-  await vi.waitFor(() => expect(root.querySelector("form .confirm")).toBeTruthy());
+  await waitForUi(() => expect(root.querySelector("form .confirm")).toBeTruthy());
   root.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
-  await vi.waitFor(() => expect(started).toBe(true));
+  await waitForUi(() => expect(started).toBe(true));
   expect(writes()).toHaveLength(2);
   expect(indices).toEqual([]);
   expect(percentage).toBe(0);
@@ -2605,14 +2606,14 @@ it("shows the effective hop forecast from the same overview revision", async () 
     [...root.querySelectorAll("#batch-panel-overview > p")]
       .find((item) => item.textContent?.includes("Saved day-42 forecast"))
       ?.textContent?.trim();
-  await vi.waitFor(() => expect(row()).toBeTruthy());
+  await waitForUi(() => expect(row()).toBeTruthy());
   row()!.click();
-  await vi.waitFor(() => expect(forecast()).toBe("Saved day-42 forecast · 21.3 IBU"));
+  await waitForUi(() => expect(forecast()).toBe("Saved day-42 forecast · 21.3 IBU"));
   for (const [index, reply] of replies.entries()) {
     if (index === 0) continue;
     connection.dispatchEvent(new Event("disconnected"));
     connection.dispatchEvent(new Event("ready"));
-    await vi.waitFor(() => {
+    await waitForUi(() => {
       expect(revision).toBe(index + 1);
       expect(forecast()).toBe(
         reply.effective_hop_ibu === undefined
@@ -2676,9 +2677,9 @@ it("shows only the current saved plan's resolved style through recipe reimports"
   const root = card.shadowRoot!;
   const row = () => root.querySelector<HTMLElement>(".batches ha-list-item-button");
   const heading = () => root.querySelector(".batch-style, .recipe-style");
-  await vi.waitFor(() => expect(row()).toBeTruthy());
+  await waitForUi(() => expect(row()).toBeTruthy());
   row()!.click();
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(heading()?.textContent).toMatch(/Блонд-эль \(Blonde Ale\).*BJCP 18A/s),
   );
   const refresh = () => {
@@ -2686,12 +2687,12 @@ it("shows only the current saved plan's resolved style through recipe reimports"
     connection.dispatchEvent(new Event("ready"));
   };
   refresh();
-  await vi.waitFor(() => {
+  await waitForUi(() => {
     expect(read).toHaveBeenCalledTimes(2);
     expect(heading()).toBeNull();
   });
   refresh();
-  await vi.waitFor(() => {
+  await waitForUi(() => {
     expect(heading()?.textContent).toMatch(/Блонд-эль \(Original recipe name\).*BJCP 18A/s);
     expect(heading()?.textContent).not.toContain("Blonde Ale");
   });
@@ -2709,7 +2710,7 @@ it("shows a scaled nonmetric ingredient beside the exact original in the compari
   const plan = planningReviewFixture("precision-tsp", "precision-tsp");
   await plan.open();
   plan.scaling(true);
-  await vi.waitFor(() => expect(plan.previews).toHaveLength(1));
+  await waitForUi(() => expect(plan.previews).toHaveLength(1));
   const recipe = (value: number) => ({
     ...stout.recipe,
     beerjson: {
@@ -2736,7 +2737,7 @@ it("shows a scaled nonmetric ingredient beside the exact original in the compari
     );
     return [...(row?.querySelectorAll("td") ?? [])].map((cell) => cell.textContent?.trim());
   };
-  await vi.waitFor(() => expect(amounts("Vanilla")).toEqual(["1 US tsp", "1.3 US tsp"]));
+  await waitForUi(() => expect(amounts("Vanilla")).toEqual(["1 US tsp", "1.3 US tsp"]));
   expect(amounts("Other")).toEqual(["1.234567 US tsp", "1.6 US tsp"]);
   expect(plan.writes()).toHaveLength(0);
 });
@@ -2750,7 +2751,7 @@ it("explains an unavailable scale from the latest batch read and omits it from t
   const unavailable = () => plan.root().querySelector(".scale-unavailable");
   const why = () => unavailable()?.querySelector("small")?.textContent?.trim();
   const notice = () => plan.root().querySelector(".water-dirty");
-  await vi.waitFor(() => {
+  await waitForUi(() => {
     expect(why()).toBe("Could not determine the original mash water volume");
     expect(unavailable()?.querySelector("ha-selector")).toMatchObject({
       value: false,
@@ -2767,21 +2768,21 @@ it("explains an unavailable scale from the latest batch read and omits it from t
     plan.state.basis = { mash, sparge };
     plan.state.revision++;
     plan.reconnect();
-    await vi.waitFor(() => expect(why()).toBe(message));
+    await waitForUi(() => expect(why()).toBe(message));
     expect(notice()).toBeNull();
   };
   await updateBasis(23, null, "Could not determine the original sparge water volume");
   await updateBasis(null, null, "Could not determine the original water volumes for scaling");
   plan.state.readFails = true;
   plan.reconnect();
-  await vi.waitFor(() => expect(plan.button("Retry")).toBeTruthy());
+  await waitForUi(() => expect(plan.button("Retry")).toBeTruthy());
   expect(why()).toBeUndefined();
   expect(plan.confirm().disabled).toBe(true);
   plan.state.readFails = false;
   plan.state.revision++;
   plan.state.basis = { mash: 0, sparge: 0 };
   plan.button("Retry")!.click();
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(why()).toBe("The original mash and sparge water volumes are both zero"),
   );
 
@@ -2790,16 +2791,16 @@ it("explains an unavailable scale from the latest batch read and omits it from t
   plan.state.basis = { mash: 23, sparge: 0 };
   plan.state.revision++;
   plan.reconnect();
-  await vi.waitFor(() => expect(unavailable()).toBeNull());
+  await waitForUi(() => expect(unavailable()).toBeNull());
   expect(plan.root().querySelector("ha-selector")).toHaveProperty("name", "scale_recipe");
   plan.state.scaleAvailable = false;
   await updateBasis(null, null, "Could not determine the original water volumes for scaling");
   plan.enter('input[id$="-mash_water_volume"]', "23.25");
-  await vi.waitFor(() => expect(notice()).not.toBeNull());
+  await waitForUi(() => expect(notice()).not.toBeNull());
   expect(plan.previews).toHaveLength(0);
   expect(plan.writes()).toHaveLength(0);
   plan.confirm().click();
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(plan.writes()).toEqual([
       {
         type: "brewery/batches/set_water_volumes",
@@ -2826,7 +2827,7 @@ it.each(["planning_conflict", "water_plan_outdated"])(
     await plan.open();
     const why = () => plan.root().querySelector(".scale-unavailable small")?.textContent?.trim();
     const reserve = 'input[id$="-sparge_water_reserve_volume"]';
-    await vi.waitFor(() =>
+    await waitForUi(() =>
       expect(why()).toBe("Could not determine the original water volumes for scaling"),
     );
     const reads = () => plan.requests("brewery/batches/get");
@@ -2836,18 +2837,18 @@ it.each(["planning_conflict", "water_plan_outdated"])(
     plan.confirm().click();
     plan.state.readGate = get.promise;
     save.reject({ code });
-    await vi.waitFor(() => expect(reads()).toHaveLength(count + 1));
+    await waitForUi(() => expect(reads()).toHaveLength(count + 1));
     expect(why()).toBeUndefined();
     expect(plan.confirm().disabled).toBe(true);
     expect(plan.input(reserve).value).toBe("4.125");
     get.reject(new Error("Read failed"));
-    await vi.waitFor(() => expect(plan.button("Retry")).toBeTruthy());
+    await waitForUi(() => expect(plan.button("Retry")).toBeTruthy());
     expect(why()).toBeUndefined();
     plan.state.readGate = undefined;
     plan.state.batchRevision++;
     plan.state.basis = { mash: 0, sparge: 0 };
     plan.button("Retry")!.click();
-    await vi.waitFor(() =>
+    await waitForUi(() =>
       expect(why()).toBe("The original mash and sparge water volumes are both zero"),
     );
     expect(plan.input(reserve).value).toBe("4.125");
@@ -2880,7 +2881,7 @@ it.each(["patch_cooling", "set_water_volumes"])(
     const writes = () => plan.requests(`brewery/batches/${command}`);
     await plan.open(false);
     tab("overview").click();
-    await vi.waitFor(() => expect(plan.button("Start brew")).toHaveProperty("disabled", false));
+    await waitForUi(() => expect(plan.button("Start brew")).toHaveProperty("disabled", false));
     tab("technology").click();
     await nextTick();
     if (command === "patch_cooling") {
@@ -2891,15 +2892,15 @@ it.each(["patch_cooling", "set_water_volumes"])(
     } else {
       plan.button("Add water preparation")!.click();
       const field = 'input[id$="-mash_water_volume"]';
-      await vi.waitFor(() => expect(plan.input(field)).toBeTruthy());
+      await waitForUi(() => expect(plan.input(field)).toBeTruthy());
       plan.enter(field, "24");
-      await vi.waitFor(() => expect(plan.confirm().disabled).toBe(false));
+      await waitForUi(() => expect(plan.confirm().disabled).toBe(false));
       plan.confirm().click();
     }
-    await vi.waitFor(() => expect(writes()).toHaveLength(1));
+    await waitForUi(() => expect(writes()).toHaveLength(1));
     expect(plan.button("Start brew")).toHaveProperty("disabled", true);
     expect(plan.button("Cancel")).toBeUndefined();
-    const retry = await vi.waitFor(() => {
+    const retry = await waitForUi(() => {
       const retry = plan.button("Retry");
       expect(retry).toBeTruthy();
       return retry!;
@@ -2912,7 +2913,7 @@ it.each(["patch_cooling", "set_water_volumes"])(
     await nextTick();
     expect(plan.button("Start brew")).toHaveProperty("disabled", true);
     read.resolve();
-    await vi.waitFor(() => expect(plan.button("Open brew")).toBeTruthy());
+    await waitForUi(() => expect(plan.button("Open brew")).toBeTruthy());
     expect(plan.button("Start brew")).toBeUndefined();
     expect(plan.requests("brewery/batches/start")).toHaveLength(0);
     expect(writes()).toHaveLength(1);

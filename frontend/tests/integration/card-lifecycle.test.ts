@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { waitForUi } from "../wait-for-ui";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { nextTick } from "vue";
 import { sessionKey } from "../../app/navigation/navigation-session";
@@ -64,28 +65,28 @@ it.each(["success", "missing", "manual retry"] as const)(
     document.body.append(card);
     const root = card.shadowRoot!;
     const row = () => root.querySelector<HTMLElement>(".batches ha-list-item-button");
-    await vi.waitFor(() => expect(row()).toBeTruthy());
+    await waitForUi(() => expect(row()).toBeTruthy());
     row()!.click();
-    await vi.waitFor(() => expect(getA).toHaveBeenCalledOnce());
+    await waitForUi(() => expect(getA).toHaveBeenCalledOnce());
     if (scenario === "manual retry") {
       const retry = () =>
         [...root.querySelectorAll<HTMLButtonElement>("button, ha-button")].find(
           (button) => button.textContent?.trim() === "Retry",
         );
-      await vi.waitFor(() => expect(retry()).toBeTruthy());
+      await waitForUi(() => expect(retry()).toBeTruthy());
       retry()!.click();
-      await vi.waitFor(() => expect(getA).toHaveBeenCalledTimes(2));
+      await waitForUi(() => expect(getA).toHaveBeenCalledTimes(2));
     }
     card.hass = client(getB);
     await nextTick();
     if (scenario === "success") old.resolve({ ...batch, recipe_name: "Stale plan" });
     else old.reject({ code: "batch_not_found" });
-    await vi.waitFor(() => expect(getB).toHaveBeenCalledOnce());
+    await waitForUi(() => expect(getB).toHaveBeenCalledOnce());
     expect(root.textContent).not.toContain("Stale plan");
     expect(row()).toBeTruthy();
     if (scenario !== "missing") {
       fresh.resolve(batch);
-      await vi.waitFor(() => {
+      await waitForUi(() => {
         expect(root.querySelector("h2")?.textContent).toBe("Fresh plan");
         expect(root.querySelector(".batch-calendar time")?.getAttribute("datetime")).toBe(
           planned_at,
@@ -93,7 +94,7 @@ it.each(["success", "missing", "manual retry"] as const)(
       });
     } else {
       fresh.reject({ code: "batch_not_found" });
-      await vi.waitFor(() => expect(row()).toBeTruthy());
+      await waitForUi(() => expect(row()).toBeTruthy());
     }
     expect(getB).toHaveBeenCalledOnce();
   },
@@ -120,9 +121,9 @@ it("opts into history only for true and releases it on disable", async ({ onTest
   const card = mountCatalog(callWS as HomeAssistant["callWS"]);
   const root = card.shadowRoot!;
   const open = async () => {
-    await vi.waitFor(() => expect(root.querySelector(".recipes ha-list-item-button")).toBeTruthy());
+    await waitForUi(() => expect(root.querySelector(".recipes ha-list-item-button")).toBeTruthy());
     root.querySelector<HTMLElement>(".recipes ha-list-item-button")!.click();
-    await vi.waitFor(() => expect(root.querySelector("h2")?.textContent).toBe("Dry stout"));
+    await waitForUi(() => expect(root.querySelector("h2")?.textContent).toBe("Dry stout"));
   };
 
   await open();
@@ -172,9 +173,9 @@ it("hands browser History to the new host with one Back and one active listener"
   }
   const first = mount();
   const row = () => first.shadowRoot!.querySelector<HTMLElement>(".recipe-row");
-  await vi.waitFor(() => expect(row()).toBeTruthy());
+  await waitForUi(() => expect(row()).toBeTruthy());
   row()!.click();
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(first.shadowRoot!.querySelector("h2")?.textContent).toBe("Dry stout"),
   );
   const oldMount = first.shadowRoot!.firstElementChild;
@@ -182,7 +183,7 @@ it("hands browser History to the new host with one Back and one active listener"
   const second = mount();
   first.remove();
   const root = second.shadowRoot!;
-  await vi.waitFor(() => expect(root.firstElementChild).toBe(oldMount));
+  await waitForUi(() => expect(root.firstElementChild).toBe(oldMount));
   expect(first.shadowRoot!.childElementCount).toBe(0);
   expect(history.state).toEqual(entry);
   const popListeners = (mock: typeof added) =>
@@ -190,7 +191,7 @@ it("hands browser History to the new host with one Back and one active listener"
   expect(popListeners(added)).toHaveLength(2);
   expect(popListeners(removed)).toEqual([popListeners(added)[0]]);
   waterEditor(root).action("Catalog").click();
-  await vi.waitFor(() => expect(root.querySelector(".recipe-row")).toBeTruthy());
+  await waitForUi(() => expect(root.querySelector(".recipe-row")).toBeTruthy());
   expect(back).toHaveBeenCalledOnce();
   expect(previous).toHaveLength(1);
   second.remove();
@@ -226,24 +227,24 @@ it.each(["key", "collision", "preview", "unkeyed masonry", "type", "rights"] as 
     }
     const first = create(false);
     const root = first.shadowRoot!;
-    const row = await vi.waitFor(() => {
+    const row = await waitForUi(() => {
       const row = root.querySelector<HTMLElement>(".recipe-row");
       expect(row).toBeTruthy();
       return row!;
     });
     row.click();
-    await vi.waitFor(() => expect(root.querySelector("h2")?.textContent).toBe("Dry stout"));
+    await waitForUi(() => expect(root.querySelector("h2")?.textContent).toBe("Dry stout"));
     const mount = root.firstElementChild;
     const saved = sessionKey(`isolated-${change}`, location.pathname, "brewery-card", "test");
     const previous = sessionStorage.getItem(saved);
 
     if (change !== "collision") first.remove();
     const second = create(true);
-    await vi.waitFor(() => expect(second.shadowRoot!.querySelector(".card")).toBeTruthy());
+    await waitForUi(() => expect(second.shadowRoot!.querySelector(".card")).toBeTruthy());
     expect(second.shadowRoot!.firstElementChild).not.toBe(mount);
     if (change === "collision") {
       expect(first.shadowRoot!.firstElementChild).toBe(mount);
-      await vi.waitFor(() => expect(second.shadowRoot!.querySelector(".recipe-row")).toBeTruthy());
+      await waitForUi(() => expect(second.shadowRoot!.querySelector(".recipe-row")).toBeTruthy());
       expect(sessionStorage.getItem(saved)).toBe(previous);
     }
     if (!first.isConnected) first.hass = { language: "en", callWS };
@@ -259,7 +260,7 @@ it.each(["timeout", "delayed timeout", "cancelled timeout"])(
     const card = mountCatalog(call as HomeAssistant["callWS"]);
     // Only the catalog recipe rows are needed for the lifecycle assertion.
     const root = card.shadowRoot!;
-    await vi.waitFor(() => expect(root.querySelector(".recipe-row")).toBeTruthy());
+    await waitForUi(() => expect(root.querySelector(".recipe-row")).toBeTruthy());
     const original = root.querySelector(".recipe-row");
     const now = Date.now();
     const timeout = vi.spyOn(window, "setTimeout");
@@ -277,7 +278,7 @@ it.each(["timeout", "delayed timeout", "cancelled timeout"])(
       expect(root.querySelector("section")).toBeNull();
     }
     document.body.append(card);
-    await vi.waitFor(() => expect(root.querySelector(".recipe-row")).toBeTruthy());
+    await waitForUi(() => expect(root.querySelector(".recipe-row")).toBeTruthy());
     if (scenario === "cancelled timeout") {
       expect(root.querySelector(".recipe-row")).toBe(original);
       clock.mockReturnValue(now + 300_000);
@@ -316,9 +317,9 @@ it.each(["user", "rights", "view", "config", "another owner"])(
     const card = create();
     const root = card.shadowRoot!;
     const row = () => root.querySelector<HTMLElement>(".recipe-row");
-    await vi.waitFor(() => expect(row()).toBeTruthy());
+    await waitForUi(() => expect(row()).toBeTruthy());
     row()!.click();
-    await vi.waitFor(() => expect(root.querySelector("h2")?.textContent).toBe("Dry stout"));
+    await waitForUi(() => expect(root.querySelector("h2")?.textContent).toBe("Dry stout"));
     const original = root.querySelector(".card");
     card.remove();
 
@@ -334,16 +335,16 @@ it.each(["user", "rights", "view", "config", "another owner"])(
       card.setConfig({ navigation_history: false, navigation_session_key: "different-card" });
     } else {
       competing = create();
-      await vi.waitFor(() =>
+      await waitForUi(() =>
         expect(competing!.shadowRoot!.querySelector("h2")?.textContent).toBe("Dry stout"),
       );
     }
 
     document.body.append(card);
-    await vi.waitFor(() => expect(root.querySelector(".card")).not.toBe(original));
+    await waitForUi(() => expect(root.querySelector(".card")).not.toBe(original));
     if (change === "another owner") {
       expect(competing!.shadowRoot!.querySelector("h2")?.textContent).toBe("Dry stout");
-      await vi.waitFor(() => expect(row()).toBeTruthy());
+      await waitForUi(() => expect(row()).toBeTruthy());
     }
   },
 );

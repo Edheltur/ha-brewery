@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { waitForUi } from "../wait-for-ui";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { nextTick } from "vue";
 import { sessionKey } from "../../app/navigation/navigation-session";
@@ -91,10 +92,10 @@ async function openPreparation(
   };
   card.hass = client;
   const root = card.shadowRoot!;
-  await vi.waitFor(() => expect(root.querySelector(".batches ha-list-item-button")).toBeTruthy());
+  await waitForUi(() => expect(root.querySelector(".batches ha-list-item-button")).toBeTruthy());
   root.querySelector<HTMLElement>(".batches ha-list-item-button")!.click();
   const findPanel = () =>
-    vi.waitFor(() => {
+    waitForUi(() => {
       const found = [...root.querySelectorAll<ExpansionPanel>("ha-expansion-panel")].find(
         (panel) => panel.header === "Preparation tasks",
       );
@@ -118,7 +119,7 @@ async function openPreparation(
       revision++;
       connection.dispatchEvent(new Event("disconnected"));
       connection.dispatchEvent(new Event("ready"));
-      await vi.waitFor(() =>
+      await waitForUi(() =>
         expect(
           callWS.mock.calls.filter(([{ type }]) => type === "brewery/batches/get"),
         ).toHaveLength(reads + 1),
@@ -176,7 +177,7 @@ it.each([
     expect(calls.mock.calls).toEqual([[{ ...request, selected: [ice, water] }]]);
     if (scenario === "partial") {
       write.resolve({ added: [ice], failed: [water], uncertain: [] });
-      await vi.waitFor(() => expect(panel.textContent).toContain("Retry (1)"));
+      await waitForUi(() => expect(panel.textContent).toContain("Retry (1)"));
     }
     const mount = root.firstElementChild;
     card.remove();
@@ -190,7 +191,7 @@ it.each([
     if (scenario === "another configuration") card.setConfig({ navigation_history: false });
     document.body.append(card);
     if (mode !== "keyed" || isolated) {
-      await vi.waitFor(() =>
+      await waitForUi(() =>
         expect(root.querySelector(".batches ha-list-item-button")).toBeTruthy(),
       );
       root.querySelector<HTMLElement>(".batches ha-list-item-button")!.click();
@@ -230,9 +231,9 @@ it.each([
     }
     expect(calls).toHaveBeenCalledOnce();
     const send = () => restored.querySelector<HTMLButtonElement>("ha-button:not(.ha-destination)");
-    await vi.waitFor(() => expect(send()?.disabled).toBe(false));
+    await waitForUi(() => expect(send()?.disabled).toBe(false));
     send()!.click();
-    await vi.waitFor(() =>
+    await waitForUi(() =>
       expect(restored.querySelectorAll("li")[1].textContent).toContain("Added"),
     );
     expect(calls.mock.calls[1]).toEqual([
@@ -292,7 +293,7 @@ it.each(["unkeyed", "fallback"] as const)(
     document.body.append(next);
     const root = next.shadowRoot!;
     if (mode === "unkeyed") {
-      const row = await vi.waitFor(() => {
+      const row = await waitForUi(() => {
         const row = root.querySelector<HTMLElement>(".batches ha-list-item-button");
         expect(row).toBeTruthy();
         return row!;
@@ -301,11 +302,11 @@ it.each(["unkeyed", "fallback"] as const)(
       expect(storage).not.toHaveBeenCalled();
       row.click();
     } else {
-      await vi.waitFor(() => expect(root.firstElementChild).toBe(mount));
+      await waitForUi(() => expect(root.firstElementChild).toBe(mount));
     }
 
     const choices = () => root.querySelectorAll(".tasks ha-checkbox");
-    await vi.waitFor(() => expect(choices()).toHaveLength(2));
+    await waitForUi(() => expect(choices()).toHaveLength(2));
     write.resolve({ added: [ice], failed: [], uncertain: [] });
     await nextTick();
     expect(choices()).toHaveLength(2);
@@ -349,7 +350,7 @@ it("sends selected preparation from a saved plan and retries only failed rows", 
   waterBox.click();
   await nextTick();
   button().click();
-  await vi.waitFor(() => expect(button().textContent).toContain("Retry (1)"));
+  await waitForUi(() => expect(button().textContent).toContain("Retry (1)"));
   expect(calls.mock.calls).toEqual([[{ ...request, selected: [ice, water] }]]);
   expect(iceBox.isConnected).toBe(false);
   expect(waterBox.checked).toBe(true);
@@ -364,7 +365,7 @@ it("sends selected preparation from a saved plan and retries only failed rows", 
   expect(calls).toHaveBeenCalledOnce();
 
   button().click();
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(panel.querySelector('[role="status"].visually-hidden')?.textContent).toContain(
       "2 items added",
     ),
@@ -390,28 +391,28 @@ it("adds new preparation tasks without repeating stable confirmations and isolat
   const send = () => panel.querySelector("ha-button")!;
   const rows = () => [...panel.querySelectorAll("li")];
   send().click();
-  await vi.waitFor(() => expect(send()).toBeNull());
+  await waitForUi(() => expect(send()).toBeNull());
   await refresh();
   expect(calls).toHaveBeenCalledOnce();
   await refresh({ prechiller: true });
-  await vi.waitFor(() => expect(send()?.disabled).toBe(false));
+  await waitForUi(() => expect(send()?.disabled).toBe(false));
   expect(rows()[1].querySelector("ha-checkbox")).toBeNull();
   send().click();
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(calls.mock.calls[1]).toEqual([{ ...request, expected_revision: 6, selected: [ice] }]),
   );
   await refresh({ dueDate: "2026-12-04", volume: 31 });
   late.resolve({ added: [ice], failed: [], uncertain: [] });
-  await vi.waitFor(() => expect(send()?.disabled).toBe(false));
+  await waitForUi(() => expect(send()?.disabled).toBe(false));
   expect(rows().map((row) => row.querySelector<HaCheckbox>("ha-checkbox")?.checked)).toEqual([
     true,
     true,
   ]);
   send().click();
-  await vi.waitFor(() => expect(panel.textContent).toContain("Some items"));
+  await waitForUi(() => expect(panel.textContent).toContain("Some items"));
   await refresh({ volume: 32 });
   expect(rows()[0].querySelector("ha-checkbox")).toBeNull();
-  await vi.waitFor(() =>
+  await waitForUi(() =>
     expect(rows()[1].querySelector<HaCheckbox>("ha-checkbox")).toMatchObject({
       checked: true,
       disabled: false,
@@ -440,7 +441,7 @@ it.each([true, false])(
       });
     const { panel, request, ice, water } = await openPreparation(calls);
     panel.querySelector("ha-button")!.click();
-    await vi.waitFor(() => {
+    await waitForUi(() => {
       expect(panel.textContent).toContain("Outcome unconfirmed");
       expect(panel.textContent).toContain("Check the preparation list");
     });
@@ -456,7 +457,7 @@ it.each([true, false])(
     } else {
       expect(retry?.textContent).toContain("Retry (1)");
       retry!.click();
-      await vi.waitFor(() => expect(waterRow.textContent).toContain("Added"));
+      await waitForUi(() => expect(waterRow.textContent).toContain("Added"));
       expect(calls.mock.calls[1]).toEqual([{ ...request, selected: [water] }]);
       expect(iceRow.textContent).toContain("Outcome unconfirmed");
     }
@@ -470,7 +471,7 @@ it("keeps water unconfirmed after a lost response and sends only new ice after r
     .mockResolvedValueOnce({ added: ["freeze_prechiller_ice"], failed: [], uncertain: [] });
   const { panel, refresh, request, ice, water } = await openPreparation(calls, true);
   panel.querySelector("ha-button")!.click();
-  await vi.waitFor(() => {
+  await waitForUi(() => {
     expect(panel.querySelector('[role="alert"]')?.textContent).toContain(
       "Check the preparation list",
     );
@@ -481,7 +482,7 @@ it("keeps water unconfirmed after a lost response and sends only new ice after r
   expect(calls.mock.calls).toEqual([[{ ...request, selected: [water] }]]);
 
   await refresh({ prechiller: true });
-  await vi.waitFor(() => expect(panel.querySelector("ha-button")?.disabled).toBe(false));
+  await waitForUi(() => expect(panel.querySelector("ha-button")?.disabled).toBe(false));
   const [iceRow, unchangedWater] = panel.querySelectorAll("li");
   expect(unchangedWater).toBe(waterRow);
   expect(unchangedWater.textContent).toContain("Outcome unconfirmed");
@@ -494,7 +495,7 @@ it("keeps water unconfirmed after a lost response and sends only new ice after r
   expect(calls).toHaveBeenCalledTimes(1);
 
   panel.querySelector("ha-button")!.click();
-  await vi.waitFor(() => expect(iceRow.textContent).toContain("Added"));
+  await waitForUi(() => expect(iceRow.textContent).toContain("Added"));
   expect(calls.mock.calls[1]).toEqual([{ ...request, expected_revision: 5, selected: [ice] }]);
   expect(waterRow.textContent).toContain("Outcome unconfirmed");
   expectDestination(panel, "/todo");
@@ -511,7 +512,7 @@ it("keeps a returning preparation proposal reserved after its response is lost",
   expect(panel.querySelector<HaCheckbox>("ha-checkbox")?.checked).toBe(true);
   await refresh({ volume: 26.125 });
   write.reject(new Error("Connection lost"));
-  await vi.waitFor(() => expect(panel.textContent).toContain("Outcome unconfirmed"));
+  await waitForUi(() => expect(panel.textContent).toContain("Outcome unconfirmed"));
   expect(panel.querySelector("ha-checkbox")).toBeNull();
   expect(panel.textContent).not.toContain("Retry (");
   expectDestination(panel, "/todo");
@@ -543,7 +544,7 @@ it.each(["added", "failed"] as const)(
     });
 
     const [iceRow, waterRow] = panel.querySelectorAll("li");
-    await vi.waitFor(() =>
+    await waitForUi(() =>
       expect(waterRow.textContent).toContain(
         outcome === "added" ? "Added" : "Could not add this item",
       ),
@@ -569,7 +570,7 @@ it.each(["added", "failed"] as const)(
     await nextTick();
     retry?.click();
     expect(calls.mock.calls[1]).toEqual([{ ...request, expected_revision: 6, selected: [water] }]);
-    await vi.waitFor(() => expect(waterRow.textContent).toContain("Added"));
+    await waitForUi(() => expect(waterRow.textContent).toContain("Added"));
     expect(iceRow.querySelector<HaCheckbox>("ha-checkbox")?.checked).toBe(true);
   },
 );
@@ -582,7 +583,7 @@ it("applies a late result while only a neighboring preparation proposal changes"
   await refresh({ dueDate: "2026-12-04" });
   write.resolve({ entity_id: "todo.brewery", added: [ice, water], failed: [], uncertain: [] });
   const [iceRow, waterRow] = panel.querySelectorAll("li");
-  await vi.waitFor(() => expect(waterRow.textContent).toContain("Added"));
+  await waitForUi(() => expect(waterRow.textContent).toContain("Added"));
   expect(iceRow.querySelector("time")?.dateTime).toBe("2026-12-04");
   expect(iceRow.querySelector<HaCheckbox>("ha-checkbox")?.checked).toBe(true);
   expect(iceRow.textContent).not.toContain("Added");
@@ -598,14 +599,14 @@ it("requires a fresh plan after a preparation revision conflict before retrying"
   const { panel, refresh, request, water } = await openPreparation(calls, true);
   const add = panel.querySelector("ha-button")!;
   add.click();
-  await vi.waitFor(() => expect(add.disabled).toBe(true));
+  await waitForUi(() => expect(add.disabled).toBe(true));
   expect(panel.textContent).not.toContain("Outcome unconfirmed");
   add.click();
   expect(calls).toHaveBeenCalledOnce();
 
   await refresh({ volume: 31 });
-  await vi.waitFor(() => expect(add.disabled).toBe(false));
+  await waitForUi(() => expect(add.disabled).toBe(false));
   add.click();
   expect(calls.mock.calls[1]).toEqual([{ ...request, expected_revision: 5, selected: [water] }]);
-  await vi.waitFor(() => expect(panel.textContent).toContain("Added"));
+  await waitForUi(() => expect(panel.textContent).toContain("Added"));
 });

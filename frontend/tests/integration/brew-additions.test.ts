@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
-import { expect, it, vi } from "vitest";
+import { waitForUi } from "../wait-for-ui";
+import { expect, it } from "vitest";
 import { nextTick } from "vue";
 import type { BrewState } from "../../websocket/models.jsonschema";
 import {
@@ -60,7 +61,7 @@ it.each([
     const fixture = brewFixture(snapshot, () => undefined, language);
     await fixture.open();
     const content = () => fixture.root.textContent ?? "";
-    await vi.waitFor(() => {
+    await waitForUi(() => {
       for (const text of [
         "Mash cocoa",
         "Boil cocoa",
@@ -81,7 +82,7 @@ it.each([
       stage_program: undefined,
       commands: [],
     });
-    await vi.waitFor(() => expect(content()).not.toContain("Steep cocoa"));
+    await waitForUi(() => expect(content()).not.toContain("Steep cocoa"));
     expect(content()).toContain("Mash cocoa");
     fixture.push({
       ...snapshot,
@@ -90,7 +91,7 @@ it.each([
       stage_program: undefined,
       commands: [],
     });
-    await vi.waitFor(() => expect(content()).toContain(steepTime));
+    await waitForUi(() => expect(content()).toContain(steepTime));
     expect(content()).toContain(duration);
     expect(content()).toContain(cooling);
     expect(content()).not.toContain("Mash cocoa");
@@ -164,13 +165,13 @@ it("confirms identical boil additions independently from the active brew and rem
     [0, 1],
     [1, 2],
   ] as const) {
-    await vi.waitFor(() => expect(buttons()).toHaveLength(2));
+    await waitForUi(() => expect(buttons()).toHaveLength(2));
     const button = buttons()[index]!;
     expect(fixture.root.textContent?.replace(/\s/g, " ")).toContain("17.3 g");
     expect(button.getAttribute("aria-label")).toMatch(new RegExp(`^${index + 1}\\.`));
     button.click();
     button.click();
-    await vi.waitFor(() => expect(button).toHaveProperty("checked", true));
+    await waitForUi(() => expect(button).toHaveProperty("checked", true));
     expect(fixture.callWS).toHaveBeenLastCalledWith({
       type: "brewery/brews/execute",
       batch_id: "batch-1",
@@ -180,10 +181,10 @@ it("confirms identical boil additions independently from the active brew and rem
     });
   }
   buttons()[0]!.click();
-  await vi.waitFor(() => expect(fixture.root.querySelector('[role="alert"]')).toBeTruthy());
+  await waitForUi(() => expect(fixture.root.querySelector('[role="alert"]')).toBeTruthy());
   expect(buttons().map((button) => button.checked)).toEqual([true, true]);
   buttons()[0]!.click();
-  await vi.waitFor(() => expect(buttons().map((button) => button.checked)).toEqual([false, true]));
+  await waitForUi(() => expect(buttons().map((button) => button.checked)).toEqual([false, true]));
   expect(fixture.callWS).toHaveBeenLastCalledWith({
     type: "brewery/brews/delete_entry",
     batch_id: "batch-1",
@@ -277,9 +278,9 @@ it.each([
     await fixture.open();
     await fixture.click("Open log");
     const pencil = () => fixture.root.querySelector<HTMLElement>(".entry-content ha-icon-button");
-    await vi.waitFor(() => expect(pencil()).toBeTruthy());
+    await waitForUi(() => expect(pencil()).toBeTruthy());
     pencil()!.click();
-    await vi.waitFor(() => expect(fixture.input("amount")?.value).toBe(shown));
+    await waitForUi(() => expect(fixture.input("amount")?.value).toBe(shown));
     if (edit !== undefined) fixture.enter("amount", String(edit));
     else fixture.enter("occurred_at", "2026-10-25T04:00:01");
     await fixture.click("Save entry");
@@ -317,9 +318,9 @@ it.each([
     await fixture.open();
     await fixture.click("Open log");
     const pencil = () => fixture.root.querySelector<HTMLElement>(".entry-content ha-icon-button");
-    await vi.waitFor(() => expect(pencil()).toBeTruthy());
+    await waitForUi(() => expect(pencil()).toBeTruthy());
     pencil()!.click();
-    await vi.waitFor(() => expect(fixture.input("amount")?.value).toBe("2"));
+    await waitForUi(() => expect(fixture.input("amount")?.value).toBe("2"));
     expect(fixture.input("amount")?.parentElement?.querySelector("span")?.textContent).toBe(label);
     const submit = () => fixture.root.querySelector("form")!.requestSubmit();
     const writes = () =>
@@ -338,7 +339,7 @@ it.each([
     submit();
     expect(writes()).toEqual([command]);
     conflict.resolve({ outcome: "revision_conflict", state: updated });
-    await vi.waitFor(() =>
+    await waitForUi(() =>
       expect(fixture.root.querySelector("ha-alert")?.textContent).toContain("The brew changed"),
     );
     expect(fixture.input("amount").value).toBe(String(amount).replace(".", ","));
@@ -346,11 +347,11 @@ it.each([
     expect(writes()).toEqual([command]);
     await fixture.click("Cancel");
     pencil()!.click();
-    await vi.waitFor(() => expect(fixture.input("amount")?.value).toBe("2"));
+    await waitForUi(() => expect(fixture.input("amount")?.value).toBe("2"));
     fixture.enter("amount", String(amount).replace(".", ","));
     await fixture.click("Save entry");
     expect(writes()).toEqual([command, { ...command, expected_revision: 2 }]);
-    await vi.waitFor(() => expect(fixture.root.querySelector("form")).toBeNull());
+    await waitForUi(() => expect(fixture.root.querySelector("form")).toBeNull());
     expect(pencil()!.parentElement!.textContent).toContain(`${amount} ${label}`);
   },
 );
@@ -396,7 +397,7 @@ it("keeps seconds in the reference table and active boil rows with regional form
   fixture.push(
     brewSnapshot({ stage: "boil", revision: snapshot.revision + 1, additions: [addition] }),
   );
-  await vi.waitFor(() => {
+  await waitForUi(() => {
     const row = fixture.root.querySelector(".additions ha-checkbox.operation");
     expect(normalize(row?.getAttribute("aria-label"))).toContain(
       "12,5 g · From start: 15 min 1 sec · To end: 59 min 59 sec",
@@ -561,14 +562,14 @@ it.each([{ choices: ["US-05"] }, { choices: ["US-05", "S-04"] }])(
     await fixture.open();
     expect(yeastButton("Not pitched")).toBeNull();
     await fixture.click("Add transfer");
-    await vi.waitFor(() => expect(fixture.input("temperature")?.value).toBe("18"));
+    await waitForUi(() => expect(fixture.input("temperature")?.value).toBe("18"));
     expect(fixture.input("volume")?.value).toBe("");
     fixture.input("temperature")!.value = "";
     fixture.input("temperature")!.dispatchEvent(new Event("input", { bubbles: true }));
     fixture.root.querySelector("form")!.requestSubmit();
     const writes = () =>
       fixture.callWS.mock.calls.map(([request]) => request).filter(({ action }) => action);
-    await vi.waitFor(() => expect(yeastButton("Not pitched")).toBeTruthy());
+    await waitForUi(() => expect(yeastButton("Not pitched")).toBeTruthy());
     expect(fixture.button("Finish brew day")).toHaveProperty("disabled", true);
     expect(
       fixture.root.querySelector('.transition [data-code="record_transfer_yeast"]')?.textContent,
@@ -584,7 +585,7 @@ it.each([{ choices: ["US-05"] }, { choices: ["US-05", "S-04"] }])(
 
     yeastButton("Not pitched")!.click();
     if (choices.length > 1) {
-      await vi.waitFor(() => expect(fixture.root.querySelector("ha-selector")).toBeTruthy());
+      await waitForUi(() => expect(fixture.root.querySelector("ha-selector")).toBeTruthy());
       expect(fixture.root.querySelector('h4[tabindex="-1"]')?.textContent).toContain("Transfer 2");
       const selector = fixture.root.querySelector<HTMLElement & { value?: string }>("ha-selector")!;
       expect(selector.value ?? "").toBe("");
@@ -594,7 +595,7 @@ it.each([{ choices: ["US-05"] }, { choices: ["US-05", "S-04"] }])(
       );
       fixture.root.querySelector("form")!.requestSubmit();
     }
-    await vi.waitFor(() =>
+    await waitForUi(() =>
       expect(yeastButton("Not pitched")?.getAttribute("aria-busy")).toBe("true"),
     );
     expect(yeastButton("US-05", 1)?.getAttribute("aria-busy")).toBe("false");
@@ -602,19 +603,19 @@ it.each([{ choices: ["US-05"] }, { choices: ["US-05", "S-04"] }])(
     yeastButton("US-05", 1)!.click();
     expect(writes()).toHaveLength(2);
     delayed.resolve({ outcome: "applied", state: results[1]! });
-    await vi.waitFor(() => expect(yeastButton(strain)).toHaveProperty("checked", true));
+    await waitForUi(() => expect(yeastButton(strain)).toHaveProperty("checked", true));
     expect(writes()[1]).toMatchObject({
       action: "record_transfer_yeast",
       expected_revision: 2,
       values: { entry_id: "transfer-2", yeast_index: String(yeastIndex) },
     });
     yeastButton(strain)!.click();
-    await vi.waitFor(() => expect(haptics).toEqual(["failure"]));
-    await vi.waitFor(() => expect(yeastButton(strain)?.getAttribute("aria-busy")).toBe("false"));
+    await waitForUi(() => expect(haptics).toEqual(["failure"]));
+    await waitForUi(() => expect(yeastButton(strain)?.getAttribute("aria-busy")).toBe("false"));
     expect(yeastButton(strain)).toHaveProperty("checked", true);
     expect(haptics).not.toContain("selection");
     yeastButton(strain)!.click();
-    await vi.waitFor(() => expect(yeastButton("Not pitched")).toHaveProperty("checked", false));
+    await waitForUi(() => expect(yeastButton("Not pitched")).toHaveProperty("checked", false));
     expect(writes()[3]).toMatchObject({
       action: "record_transfer_yeast",
       expected_revision: 3,
@@ -684,7 +685,7 @@ it.each([
     });
     const fixture = brewFixture(snapshot, () => undefined, language);
     await fixture.open();
-    await vi.waitFor(() => {
+    await waitForUi(() => {
       const messages = Array.from(fixture.root.querySelectorAll(".message"), (row) =>
         (row.textContent ?? "").replaceAll("\u00a0", " "),
       );

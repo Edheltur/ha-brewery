@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { waitForUi } from "../wait-for-ui";
 import type { ApexOptions } from "apexcharts";
 import { afterEach, beforeAll, expect, it, onTestFinished, vi } from "vitest";
 import { createApp, h, nextTick, shallowRef } from "vue";
@@ -210,7 +211,7 @@ const baseline = process.env.BREW_REACTIVITY_BASELINE === "1";
 it("keeps background HA updates and clock ticks local through the brew, journal and report", async () => {
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "performance"] });
   const view = mountBrew();
-  await vi.waitFor(() => expect(view.root.querySelector("figure")).toBeTruthy());
+  await waitForUi(() => expect(view.root.querySelector("figure")).toBeTruthy());
   await settle();
   expect(chart.render).toHaveBeenCalled();
 
@@ -350,7 +351,7 @@ it("keeps background HA updates and clock ticks local through the brew, journal 
             ({ data, name }) => name && data.length,
           )?.name,
       );
-  await vi.waitFor(() => expect(rendered()).toHaveLength(5));
+  await waitForUi(() => expect(rendered()).toHaveLength(5));
   expect(rendered()).toEqual(
     expect.arrayContaining([
       "pH",
@@ -384,7 +385,7 @@ it("keeps background HA updates and clock ticks local through the brew, journal 
   expect(view.root.querySelector(".report header time")?.textContent).toContain("AM");
   view.latest.value = { ...view.latest.value, language: "ru" };
   await settle();
-  await vi.waitFor(() => expect(view.root.querySelector("h2")?.textContent).toBe("Отчёт о варке"));
+  await waitForUi(() => expect(view.root.querySelector("h2")?.textContent).toBe("Отчёт о варке"));
   expect(view.callWS.mock.calls).toHaveLength(requestCount);
 });
 
@@ -393,7 +394,7 @@ it.skipIf(baseline)(
   async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "performance"] });
     const view = mountBrew();
-    await vi.waitFor(() => expect(view.root.querySelector("figure")).toBeTruthy());
+    await waitForUi(() => expect(view.root.querySelector("figure")).toBeTruthy());
     await view.click("Open log");
     const panel = view.root.querySelector("ha-expansion-panel")!;
     view.root.querySelector<HTMLElement>(".entry-content ha-icon-button")!.click();
@@ -480,7 +481,7 @@ it.skipIf(baseline).each([
   async function edit() {
     if (historical) view.root.querySelector<HTMLElement>(".entry-content ha-icon-button")!.click();
     else await view.click("Measure sample");
-    await vi.waitFor(() => expect(findInput()).toBeTruthy());
+    await waitForUi(() => expect(findInput()).toBeTruthy());
     const input = findInput();
     input.focus();
     input.value = raw;
@@ -489,10 +490,10 @@ it.skipIf(baseline).each([
   }
 
   if (historical) {
-    await vi.waitFor(() => expect(view.root.querySelector("figure")).toBeTruthy());
+    await waitForUi(() => expect(view.root.querySelector("figure")).toBeTruthy());
     await view.click("Open log");
   } else {
-    await vi.waitFor(() => expect(view.root.querySelector(".stage")).toBeTruthy());
+    await waitForUi(() => expect(view.root.querySelector(".stage")).toBeTruthy());
   }
   const input = await edit();
   await settle();
@@ -510,7 +511,7 @@ it.skipIf(baseline).each([
   view.publish(fresh);
   view.connection.connected = true;
   view.connection.dispatchEvent(new Event("ready"));
-  await vi.waitFor(() => expect(view.subscribers).toHaveLength(subscriptionsBefore + 1));
+  await waitForUi(() => expect(view.subscribers).toHaveLength(subscriptionsBefore + 1));
   oldSubscription({ ...initial, revision: fresh.revision + 10 });
   await settle();
   expect(findInput()).toBe(input);
@@ -565,7 +566,7 @@ it.skipIf(baseline).each(["transfer", "completed"])(
     const initial = coolingState();
     initial.journal[0]!.duration_seconds = 10;
     const view = mountBrew(initial);
-    await vi.waitFor(() => expect(view.root.querySelector(".stage")).toBeTruthy());
+    await waitForUi(() => expect(view.root.querySelector(".stage")).toBeTruthy());
     await view.click("Open log");
     const panel = view.root.querySelector("ha-expansion-panel")!;
     expect(panel.secondary).toBe("10 sec");
@@ -599,7 +600,7 @@ it.skipIf(baseline).each(["transfer", "completed"])(
       expect(next.secondary).toBe("10:01");
       view.latest.value = { ...view.latest.value, language: "ru" };
       await settle();
-      await vi.waitFor(() => expect(panel.secondary).toBe("10 с"));
+      await waitForUi(() => expect(panel.secondary).toBe("10 с"));
       expect(next.secondary).toBe("10:01");
     } else {
       expect(next.secondary).toBe("0 sec");
@@ -678,7 +679,7 @@ it("keeps complete and partial samples in order and matches the journal densitie
   const view = mountBrew(initial);
   const samples = () => [...view.root.querySelectorAll(".measurements > li")];
   const clean = (node: Element | null | undefined) => node?.textContent?.replaceAll(" ", " ");
-  await vi.waitFor(() => expect(samples()).toHaveLength(5));
+  await waitForUi(() => expect(samples()).toHaveLength(5));
   const rows = samples();
   expect(rows.map((row) => row.querySelector("time")?.dateTime)).toEqual(
     [first, second, third, zero, trace].map((entry) => entry.occurred_at),
@@ -703,7 +704,7 @@ it("keeps complete and partial samples in order and matches the journal densitie
 
 it("keeps the saved pH status outside the sample form while the draft changes", async () => {
   const view = mountBrew(mashState());
-  await vi.waitFor(() => expect(view.root.textContent).toContain("Within range"));
+  await waitForUi(() => expect(view.root.textContent).toContain("Within range"));
   await view.click("Measure sample");
   const input = view.root.querySelector<HTMLInputElement>('form input[id$="-ph"]')!;
   input.focus();
@@ -768,7 +769,7 @@ it.each(["correct_entry", "execute"] as const)(
     if (command.kind !== "action") throw new Error("Missing sample action");
     command.form = { schema: row.form.schema.slice(0, 2), rows: row.form.rows, data: {} };
     const view = mountBrew(initial);
-    await vi.waitFor(() => expect(view.root.querySelector(".stage")).toBeTruthy());
+    await waitForUi(() => expect(view.root.querySelector(".stage")).toBeTruthy());
     let opener: HTMLElement | undefined;
     if (history) {
       await view.click("Open log");
@@ -802,7 +803,7 @@ it.each(["correct_entry", "execute"] as const)(
       },
     });
     await view.click(history ? "Save entry" : "Confirm");
-    await vi.waitFor(() => expect(temperature.getAttribute("aria-invalid")).toBe("true"));
+    await waitForUi(() => expect(temperature.getAttribute("aria-invalid")).toBe("true"));
     expect(view.root.querySelector("form [role=alert]")?.textContent).toContain(
       "sample temperature",
     );
@@ -823,7 +824,7 @@ it.each(["correct_entry", "execute"] as const)(
     expect(save.disabled).toBe(true);
     view.connection.connected = true;
     view.connection.dispatchEvent(new Event("ready"));
-    await vi.waitFor(() => expect(save.disabled).toBe(false));
+    await waitForUi(() => expect(save.disabled).toBe(false));
     expect(find("hydrometer_temperature")).toBe(temperature);
     expect(find("hydrometer")).toBe(source);
     expect(document.activeElement).toBe(source);
