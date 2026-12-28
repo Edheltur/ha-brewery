@@ -57,7 +57,8 @@ def validate_sample(
 
 
 def reference_density(
-    sample: Sample, profiles: Mapping[str, InstrumentProfile]
+    sample: Sample,
+    profiles: Mapping[str, InstrumentProfile],
 ) -> NormalizedDensity | DensityUnavailable | None:
     """Use a suitable hydrometer, with fallback to optics from this sample."""
     result = None

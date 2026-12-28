@@ -212,6 +212,9 @@ async function loadRecipe(client?: HomeAssistant, verifying?: () => boolean) {
       :normalized-ingredients="displayed.normalized_ingredients"
       :hass="hass"
       :bjcp-style="displayed.bjcp_style"
+      :original-style-name="
+        displayed.bjcp_style?.family === 'mead' ? displayed.recipe.beerjson.style?.name : undefined
+      "
       :style-ranges="displayed.style_ranges"
       diagnostics-own-style-warnings
       :language="language"

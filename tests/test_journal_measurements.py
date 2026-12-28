@@ -709,7 +709,10 @@ class JournalMeasurementsTest(JournalTestCase):
             )
             state = project(journal, current, _FIRST, ZoneInfo("UTC"))
             sample = state["journal"][-1]["entries"][-1]
-            self.assertNotIn("density", sample)
+            # This existing snapshot already pinned WCF 1.04.
+            self.assertAlmostEqual(
+                sample["density"]["sg"], 1.0586376870494147, places=10
+            )
             self.assertEqual(sample["entry"]["refractometer"]["value"]["value"], 15)
             brew = current.payload["brew"]
             report = calculate_brew_report(current.payload, brew, _FIRST)

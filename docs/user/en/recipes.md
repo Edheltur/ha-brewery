@@ -11,6 +11,8 @@
 
 After a replacement, check planned batches, scaling and water. An explicitly selected local water target is retained. Brews already started keep their snapshots. An administrator can delete a recipe once no planned batch refers to it.
 
+For a matched BJCP Mead 2026 style, the recipe, batch plan and report use the catalog name in English or Russian. A different author name remains visible. Style diagnostics use the published ranges for the matched style.
+
 ## Read the ingredient list
 
 **After v1.2.0.** In **Ingredients**, **Per unit** shows grain bill percentages and other additions per liter of the original wort volume in the fermenter. Packs, dimensionless quantities and the author's reference water agents retain their original quantities. An incomplete grain bill or unsuitable volume also leaves affected amounts unchanged. Check diagnostics for the reason.

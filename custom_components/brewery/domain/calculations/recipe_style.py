@@ -11,6 +11,18 @@ if TYPE_CHECKING:
     from ...models.generated.bjcp import BjcpCatalog, ColorInterval, Style  # noqa: TID252
     from ...models.generated.recipe import RecipeType  # noqa: TID252
 
+type BjcpFamily = Literal["beer", "mead"]
+
+
+def bjcp_family(recipe_type: str, style_type: str) -> BjcpFamily | None:
+    """Identify compatible BeerJSON recipe and style families."""
+    if recipe_type == "mead":
+        return "mead" if style_type == "mead" else None
+    if recipe_type in {"all grain", "extract", "partial mash"} and style_type == "beer":
+        return "beer"
+    return None
+
+
 type Metric = Literal[
     "original_gravity", "final_gravity", "ibu", "color", "alcohol_by_volume"
 ]
@@ -42,7 +54,7 @@ def resolve_bjcp_style(
     catalog: BjcpCatalog,
     style: StyleIdentity,
     *,
-    family: Literal["beer", "mead"] = "beer",
+    family: BjcpFamily = "beer",
 ) -> tuple[Style | None, str | None]:
     """Resolve the specific style and the independently usable water-profile code."""
     if catalog.get("family", "beer") != family:

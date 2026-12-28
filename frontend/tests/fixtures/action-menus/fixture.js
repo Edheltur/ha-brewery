@@ -48,6 +48,13 @@ const timeZone = exportDates && batchStatus === "planned" ? "Pacific/Honolulu" :
 const startedAt = exportDates ? "2026-10-26T22:30:00Z" : date;
 const endedAt = exportDates ? "2026-10-28T01:00:00Z" : date;
 const extractPlanning = params.has("extractPlanning");
+const meadPlanning = params.has("meadPlanning");
+const missingJuice = meadPlanning && params.has("missingJuice");
+const meadJuice = {
+  name: "Apple juice",
+  type: "juice",
+  amount: { value: missingJuice ? 0 : 18, unit: "l" },
+};
 let extractProcess;
 let extractRevision = 5;
 const primingVisual = params.has("primingVisual");
@@ -1084,6 +1091,24 @@ const callWS = async (msg) => {
           }
         : { model: "priming-v1", reason: "missing_inputs" };
     case "brewery/batches/confirm_process":
+      if (meadPlanning) {
+        if (
+          missingJuice ||
+          msg.expected_recipe_revision !== 1 ||
+          msg.expected_revision !== extractRevision
+        ) {
+          throw { code: "planning_conflict" };
+        }
+        extractProcess = {
+          mode: msg.mode,
+          recipe_id: recipe.id,
+          recipe_revision: 1,
+          duration_seconds: msg.duration_seconds,
+          temperature_c: msg.temperature_c,
+          liquid_base_confirmed: msg.liquid_base_confirmed,
+        };
+        return { batch: { id: msg.batch_id }, revision: ++extractRevision };
+      }
       if (!extractPlanning || msg.expected_recipe_revision !== 1) throw Error(msg.type);
       if (extractRevision === 6) extractRevision++;
       if (msg.expected_revision !== extractRevision) throw { code: "planning_conflict" };
@@ -1128,6 +1153,16 @@ const callWS = async (msg) => {
         batch: {
           id: hopReport ? msg.batch_id : "batch-1",
           ...(extractProcess && { clarifications: { process: extractProcess } }),
+          ...(meadPlanning && {
+            water_plan: Object.fromEntries(
+              ["mash_water_volume", "sparge_water_volume", "sparge_water_reserve_volume"].map(
+                (field) => [
+                  field,
+                  { volume: { value: 0, unit: "l" }, temperature: { value: 20, unit: "C" } },
+                ],
+              ),
+            ),
+          }),
           ...(savedRangePlan && { hop_plan: savedRangePlan }),
           ...(notesMode && params.has("scale") && { recipe_scale: Number(params.get("scale")) }),
           ...(hopRefinementReport && {
@@ -1160,18 +1195,29 @@ const callWS = async (msg) => {
                       : [],
                 },
         },
-        revision: extractPlanning ? extractRevision : savedRangePlan ? 6 : 5,
-        ...(extractPlanning && {
+        revision: extractPlanning || meadPlanning ? extractRevision : savedRangePlan ? 6 : 5,
+        ...((extractPlanning || meadPlanning) && {
           effective_recipe: {
             ...recipe,
-            beerjson: { ...recipe.beerjson, type: "extract", boil: undefined },
+            beerjson: {
+              ...recipe.beerjson,
+              type: meadPlanning ? "mead" : "extract",
+              ...(meadPlanning && {
+                ingredients: { ...recipe.beerjson.ingredients, fermentable_additions: [meadJuice] },
+              }),
+              boil: undefined,
+            },
           },
           recipe_revision: 1,
           water_scaling_mode: "total",
           water_plan_status: "manual",
+          ...(meadPlanning &&
+            !extractProcess?.liquid_base_confirmed && {
+              juice_base_status: missingJuice ? "missing" : "confirmation_required",
+            }),
           process_selection: extractProcess
             ? { mode: extractProcess.mode, status: "ready" }
-            : { mode: "mix", status: "confirmation_required" },
+            : { mode: "mix", status: meadPlanning ? "ready" : "confirmation_required" },
         }),
         ...(hopRange && {
           effective_recipe: recipe,

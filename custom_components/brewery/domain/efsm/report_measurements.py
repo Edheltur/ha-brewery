@@ -260,11 +260,7 @@ def boil_checkpoint(
             if volume_fact is None:
                 volume_fact = TemperedVolume(entry["value"]), volume_order
         elif not density_seen:
-            candidate = observed_density(
-                entry,
-                profiles,
-                hydrometer_only=brew["recipe"]["beerjson"]["type"] == "mead",
-            )
+            candidate = observed_density(entry, profiles)
             if candidate is not None:
                 density_seen = True
                 density_order = (time, index)
@@ -312,24 +308,13 @@ def observed_density(
     | OperationCompleted
     | Sample,
     profiles: Mapping[str, InstrumentProfile],
-    *,
-    hydrometer_only: bool = False,
 ) -> NormalizedDensity | DensityUnavailable | None:
     """Distinguish a density attempt with no usable result from an unrelated fact."""
     if entry["type"] == "sample":
-        if not hydrometer_only:
-            return reference_density(entry, profiles)
-        reading = entry.get("hydrometer")
-        if reading is not None:
-            return normalize_density(
-                reading["value"],
-                reading["temperature"],
-                profiles[reading["instrument"]],
-            )
+        return reference_density(entry, profiles)
     if entry["type"] == "measurement" and entry["metric"] == "density":
         profile = profiles[entry["instrument"]]
-        if not hydrometer_only or profile["principle"] == "hydrometer":
-            return normalize_density(entry["value"], entry["temperature"], profile)
+        return normalize_density(entry["value"], entry["temperature"], profile)
     return None
 
 
@@ -353,11 +338,7 @@ def transfer_observation(
         entry = ordered[index]
         if entry["stage"] != "transfer" or entry.get("checkpoint") != "end":
             continue
-        result = observed_density(
-            entry,
-            profiles,
-            hydrometer_only=brew["recipe"]["beerjson"]["type"] == "mead",
-        )
+        result = observed_density(entry, profiles)
         if result is None:
             continue
         if not isinstance(result, NormalizedDensity) or not transfer_indices:

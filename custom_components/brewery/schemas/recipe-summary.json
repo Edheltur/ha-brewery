@@ -32,6 +32,9 @@
         "name": {
           "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/style.json#/$defs/StyleBase/properties/name"
         },
+        "bjcp_family": {
+          "enum": ["beer", "mead", null]
+        },
         "style_guide": {
           "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/style.json#/$defs/StyleBase/properties/style_guide"
         },

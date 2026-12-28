@@ -2252,7 +2252,7 @@ class BatchPlanningTest(unittest.TestCase):
         batch = self.planning.create(recipe.payload["id"], _PLANNED_AT, **_VOLUMES)
         self.assertEqual(
             select_process(self.loader, recipe.payload, recipe.revision).selection,
-            {"status": "unavailable", "mode": "boil"},
+            {"status": "ready", "mode": "boil"},
         )
         for mode, parameters in (
             ("mix", {}),

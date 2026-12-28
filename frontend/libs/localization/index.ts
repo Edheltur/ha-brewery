@@ -15,6 +15,7 @@ type Loader = () => Promise<Catalog>;
 type Translate<Key extends string> = (key: Key, values?: MessageValues) => string | undefined;
 
 export interface LocalizationState<Messages> {
+  readonly locale?: string;
   readonly status: "initial" | "switching" | "ready";
   readonly t: Translate<FixedMessageKeys<Messages>>;
   readonly translateDynamic: Translate<string>;
@@ -109,6 +110,7 @@ export function createLocalization<Messages>(
     };
     state.set({
       status: "ready",
+      locale: locales.find((_, index) => catalogs[index] !== undefined),
       t: translate,
       translateDynamic: translate,
       translateOptional: (key, values) => translate(key, values, true),

@@ -36,6 +36,6 @@ This guide describes the branch or tag you are viewing. Match the version instal
 
 ## Scope and limitations
 
-Brew day supports all-grain beer with `infusion`, `temperature` and `sparge` steps. After v1.2.0, it also supports extract beer with mixing, heat treatment or boiling. A successful import alone does not establish that the brew can run. Mead and partial mash workflows remain unavailable.
+Brew day supports all-grain beer with `infusion`, `temperature` and `sparge` steps. After v1.2.0, it also supports extract beer and mead with mixing, heat treatment or boiling. A successful import alone does not establish that the brew can run. Partial mash remains unavailable.
 
 Brewery has no built-in recipe editor, equipment profiles or automatic water balance. Planned OG, FG, ABV and color come from the recipe. Batch IBU estimates are covered separately. Brewery does not control equipment, fermentation or packaging. See [detailed limitations](../../ha-brewery.md#18-поддерживаемые-возможности-и-ограничения) (Russian).

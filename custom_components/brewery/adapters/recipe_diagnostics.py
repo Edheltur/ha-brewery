@@ -3,6 +3,7 @@
 from math import isfinite
 from typing import TYPE_CHECKING, Literal
 
+from custom_components.brewery.documents.process_registry import supports_start
 from custom_components.brewery.domain.calculations.brew_context import (
     grain_preparation_issues,
 )
@@ -14,6 +15,7 @@ from custom_components.brewery.domain.calculations.recipe_scaling import (
     scaling_basis,
 )
 from custom_components.brewery.domain.calculations.recipe_style import (
+    BjcpFamily,
     recipe_style_ranges,
 )
 from custom_components.brewery.domain.calculations.water_volumes import (
@@ -55,6 +57,7 @@ if TYPE_CHECKING:
     from custom_components.brewery.models.generated.websocket import (
         DiagnosticPosition,
         DiagnosticRange,
+        RecipeBjcpStyle,
         RecipeDiagnostic,
     )
 
@@ -431,7 +434,11 @@ def recipe_diagnostics(
             {"code": "grain_total", "severity": "info", "positions": positions}
         )
     recipe_type = beer.get("type")
-    if recipe_type is not None and recipe_type != "all grain":
+    if (
+        recipe_type is not None
+        and recipe_type != "all grain"
+        and not supports_start(recipe_type)
+    ):
         result.append(
             {"code": "recipe_type", "severity": "warning", "recipe_type": recipe_type}
         )
@@ -439,6 +446,22 @@ def recipe_diagnostics(
         result,
         key=lambda group: {"error": 0, "warning": 1, "info": 2}[group["severity"]],
     )
+
+
+def project_bjcp_style(
+    style: Style, edition: int, family: BjcpFamily
+) -> RecipeBjcpStyle:
+    """Expose the shared style identity and its factual names."""
+    result: RecipeBjcpStyle = {
+        "edition": edition,
+        "code": style["code"],
+        "name": style["name"],
+    }
+    if family == "mead":
+        result["family"] = family
+        if "name_ru" in style:
+            result["name_ru"] = style["name_ru"]
+    return result
 
 
 def style_diagnostics(beer: RecipeType, match: Style | None) -> list[RecipeDiagnostic]:

@@ -16,7 +16,7 @@ const loaders = Object.fromEntries(
 
 export type BreweryLocalization = LocalizationState<Localization>;
 
-type BjcpStyle = { edition: number; code: string; name: string };
+type BjcpStyle = { edition: number; code: string; name: string; name_ru?: string };
 
 export function bjcpStyleWithOriginal(
   i18n: BreweryLocalization,
@@ -29,7 +29,11 @@ export function bjcpStyleWithOriginal(
     : i18n.t("recipe.messages.bjcp_style_with_original", { translation, original });
 }
 
-export function translateBjcpStyle(i18n: BreweryLocalization, { edition, code, name }: BjcpStyle) {
+export function translateBjcpStyle(
+  i18n: BreweryLocalization,
+  { edition, code, name, name_ru }: BjcpStyle,
+) {
+  if (name_ru && i18n.locale?.split("-")[0] === "ru") return name_ru;
   const nameKey = name
     .normalize("NFKD")
     .replace(/\p{Mark}/gu, "")

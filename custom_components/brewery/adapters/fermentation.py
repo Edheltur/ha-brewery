@@ -65,7 +65,14 @@ def _anchor_observation(
             before_pitch_index=before_pitch_index,
         )
         if readings is not None and isinstance(readings.density, NormalizedDensity):
-            return readings.density, None
+            # Keep the existing scoped beer payload and include mead optics
+            # only from the same observation selected by the portion rules.
+            sample = (
+                readings.density_sample
+                if brew["recipe"]["beerjson"]["type"] == "mead"
+                else None
+            )
+            return readings.density, sample
         return None
     if "portion" in anchor or is_non_grain(brew):
         return None
@@ -107,11 +114,7 @@ def _anchor_observation(
         }:
             candidate = None
         elif entry.get("checkpoint") == "end":
-            reading = observed_density(
-                entry,
-                profiles,
-                hydrometer_only=brew["recipe"]["beerjson"]["type"] == "mead",
-            )
+            reading = observed_density(entry, profiles)
             if reading is not None:
                 candidate = (
                     (reading, entry if entry["type"] == "sample" else None)
@@ -138,11 +141,7 @@ def _proposals(brew: StartedBrew, anchor: FermentationAnchor) -> dict[str, objec
                     Decimal("0.0001"), rounding=ROUND_HALF_UP
                 )
             )
-        if (
-            brew["recipe"]["beerjson"]["type"] != "mead"
-            and sample
-            and (optics := sample.get("refractometer"))
-        ):
+        if sample and (optics := sample.get("refractometer")):
             reading = optics["value"]["value"]
             profile = density_profiles(brew["instruments"])[optics["instrument"]]
             if 0 <= reading <= 40 and (wcf := profile.get("wcf")) is not None:

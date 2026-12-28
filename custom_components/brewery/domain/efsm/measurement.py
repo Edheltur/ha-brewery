@@ -159,7 +159,10 @@ class MeasurementHandler:
                 ):
                     return False
             return isinstance(
-                reference_density(latest[2], density_profiles(brew["instruments"])),
+                reference_density(
+                    latest[2],
+                    density_profiles(brew["instruments"]),
+                ),
                 NormalizedDensity,
             )
         if parameters["metric"] == "volume" and parameters.get("checkpoint") == "end":

@@ -44,6 +44,7 @@ if TYPE_CHECKING:
     from custom_components.brewery.models.generated.batch import Batch
     from custom_components.brewery.models.generated.brew import (
         Measurement1,
+        Sample,
         StartedBrew,
     )
     from custom_components.brewery.models.generated.process import Action
@@ -58,6 +59,7 @@ class KettleReadings:
     density: NormalizedDensity | DensityUnavailable | None
     density_stale: bool
     target_sg: float | None
+    density_sample: Sample | None = None
 
     def correction_basis(self) -> str | tuple[float, float, float]:
         """Resolve the normalized volume, source SG and target SG."""
@@ -220,13 +222,13 @@ def portion_readings(
     ):
         return "missing_dilution_inputs", None
     profiles = density_profiles(brew["instruments"])
-    is_mead = brew["recipe"]["beerjson"]["type"] == "mead"
     confirmed = False
     can_confirm = True
     fresh = True
     volume = None
     volume_seen = False
     density = None
+    sample = None
     for moment, index, entry in reversed(ordered):
         if (
             moment > observed_at
@@ -278,7 +280,10 @@ def portion_readings(
                 except ValueError:
                     volume = None
             if density is None:
-                density = observed_density(entry, profiles, hydrometer_only=is_mead)
+                density = observed_density(entry, profiles)
+                sample = (
+                    entry if density is not None and entry["type"] == "sample" else None
+                )
         if confirmed and (not fresh or (volume is not None and density is not None)):
             break
     if not confirmed:
@@ -287,7 +292,7 @@ def portion_readings(
     target_sg = (
         gravity_sg(target["value"], target["unit"]) if target is not None else None
     )
-    readings = KettleReadings(volume, False, density, False, target_sg)
+    readings = KettleReadings(volume, False, density, False, target_sg, sample)
     return _portion_status(readings), readings
 
 

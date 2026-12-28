@@ -29,10 +29,11 @@ from ..domain.calculations.brew_context import (
 from ..domain.calculations.kettle_volume import planned_post_boil_l
 from ..domain.calculations.preparation import preparation_tasks, suggests_ice
 from ..domain.calculations.recipe_scaling import RecipeScalingError
-from ..domain.calculations.recipe_style import resolve_bjcp_style
+from ..domain.calculations.recipe_style import bjcp_family, resolve_bjcp_style
 from ..domain.calculations.water_volumes import (
     WaterVolumeDefaults,
     extract_main_water_required,
+    has_juice_base,
     liters,
     uses_total_water,
     water_volume_defaults,
@@ -49,6 +50,7 @@ from ..domain.tempered_volumes import (
 from .hop_calculation import HopConfirmationStaleError
 from .instruments import instrument_field
 from .recipe_diagnostics import (
+    project_bjcp_style,
     recipe_diagnostics,
     style_diagnostics,
 )
@@ -61,6 +63,7 @@ if TYPE_CHECKING:
     )
     from ..documents.schema_loader import DocumentLoader
     from ..domain.calculations.mineralization import Mineralization
+    from ..domain.calculations.recipe_style import BjcpFamily
     from ..domain.storage.sqlite import DocumentStore, StoredDocument
     from ..models.generated.batch import Batch, Clarifications, MashPhTarget
     from ..models.generated.beer_glassware import BeerGlass
@@ -288,6 +291,17 @@ def _project_process_and_diagnostics(
         )
         if extract_main_water_required(original, main_l):
             result["extract_main_water_required"] = True
+        if original["beerjson"]["type"] == "mead" and main_l == 0:
+            confirmation = result["batch"].get("clarifications", {}).get("process")
+            if not has_juice_base(original):
+                result["juice_base_status"] = "missing"
+            elif not (
+                confirmation
+                and confirmation.get("liquid_base_confirmed")
+                and confirmation["recipe_revision"] == recipe_revision
+                and confirmation["recipe_id"] == original["id"]
+            ):
+                result["juice_base_status"] = "confirmation_required"
     if selected.selection["status"] == "ready":
         result["start_form"] = {
             "schema": [
@@ -325,13 +339,45 @@ def _project_process_and_diagnostics(
     )
 
 
+def _project_style(
+    result: BatchPlanningResult,
+    recipe: Recipe | None,
+    bjcp_catalog: Callable[[BjcpFamily], BjcpCatalog],
+    glassware: Callable[[], dict[str, BeerGlass]],
+    *,
+    historical: bool,
+) -> Style | None:
+    if recipe is None:
+        return None
+    beerjson = recipe["beerjson"]
+    style = beerjson.get("style")
+    if style is None or not (family := bjcp_family(beerjson["type"], style["type"])):
+        return None
+    catalog = bjcp_catalog(family)
+    match, _ = resolve_bjcp_style(catalog, style, family=family)
+    if match is None:
+        return None
+    # For Mead, a distinct author name can only resolve through an explicit
+    # unique code in the compatible edition. Beer reports still require the pinned name.
+    if (
+        historical
+        and family == "beer"
+        and style["name"].strip().casefold() != match["name"].casefold()
+    ):
+        return None
+    result["bjcp_style"] = project_bjcp_style(match, catalog["edition"], family)
+    if family == "beer":
+        result["glass"] = glassware()[f"{match['code']}:{match['name']}"]
+    return match
+
+
 def _get(
     store: DocumentStore,
     loader: DocumentLoader,
     planning: BatchPlanning,
     batch_id: str,
     time_zone: str,
-    bjcp_catalog: Callable[[], BjcpCatalog],
+    bjcp_catalog: Callable[[BjcpFamily], BjcpCatalog],
     glassware: Callable[[], dict[str, BeerGlass]],
 ) -> BatchPlanningResult:
     with store.read_transaction():
@@ -346,23 +392,10 @@ def _get(
                 raise RecipeNotFoundError(brew["recipe_id"])
 
     result: BatchPlanningResult = {"batch": batch, "revision": document.revision}
-    match = None
     style_recipe = recipe.payload if recipe is not None else brew.get("recipe")
-    if style_recipe is not None and (style := style_recipe["beerjson"].get("style")):
-        catalog = bjcp_catalog()
-        match, _ = resolve_bjcp_style(catalog, style)
-        # The recipe resolver can confirm a unique code alone. A historical
-        # report also requires the pinned name to identify the style.
-        if match is not None and (
-            recipe is not None
-            or match["name"].casefold() == style["name"].strip().casefold()
-        ):
-            result["glass"] = glassware()[f"{match['code']}:{match['name']}"]
-            result["bjcp_style"] = {
-                "edition": catalog["edition"],
-                "code": match["code"],
-                "name": match["name"],
-            }
+    match = _project_style(
+        result, style_recipe, bjcp_catalog, glassware, historical=recipe is None
+    )
     if recipe is None and (snapshot := brew.get("recipe")) is not None:
         historical_match = match if "bjcp_style" in result else None
         result["diagnostics"] = style_diagnostics(
@@ -781,7 +814,7 @@ def run_planning_command(
     loader: DocumentLoader,
     msg: dict[str, Any],
     time_zone: str,
-    bjcp_catalog: Callable[[], BjcpCatalog],
+    bjcp_catalog: Callable[[BjcpFamily], BjcpCatalog],
     glassware: Callable[[], dict[str, BeerGlass]],
     recipe_heading: Callable[[str, int, Recipe], RecipeListEntry],
     confirmation: HopConfirmation | None = None,

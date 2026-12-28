@@ -3209,6 +3209,7 @@
           ]
         },
         "extract_main_water_required": {"const": true},
+        "juice_base_status": {"enum": ["missing", "confirmation_required"]},
         "suggest_ice": {"type": "boolean"},
         "preparation_tasks": {"type": "array", "items": {"$ref": "#/$defs/PreparationTask"}},
         "start_form": { "$ref": "forms.json#/$defs/FormDefinition" },

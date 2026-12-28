@@ -25,7 +25,7 @@ _CONFIGURATIONS: dict[ProcessMode, Path] = {
     "heat": _DIRECTORY / "heat.json",
     "mix": _DIRECTORY / "mix.json",
 }
-_START_TYPES = frozenset({"all grain", "extract"})
+_START_TYPES = frozenset({"all grain", "extract", "mead"})
 _NON_GRAIN: frozenset[ProcessMode] = frozenset({"boil", "heat", "mix"})
 
 
@@ -40,6 +40,11 @@ class SelectedProcess:
 
 class ProcessSelectionError(ValueError):
     """The recipe and clarification do not identify an enabled process."""
+
+
+def supports_start(recipe_type: object) -> bool:
+    """Whether this recipe family has a complete product workflow."""
+    return isinstance(recipe_type, str) and recipe_type in _START_TYPES
 
 
 def load_process_configuration(
@@ -119,7 +124,7 @@ def select_process(
                 )
             ):
                 return SelectedProcess({"status": "parameters_required", "mode": mode})
-    if recipe_type not in _START_TYPES:
+    if not supports_start(recipe_type):
         return SelectedProcess(
             {"status": "unavailable", "mode": mode},
             preview=load_process_configuration(

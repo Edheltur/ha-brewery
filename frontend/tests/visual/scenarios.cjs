@@ -188,6 +188,7 @@ async function recipe(page, url, language, dark) {
 
 module.exports = {
   "extract-planning": require("./extract-planning.cjs"),
+  "mead-planning": require("./mead-planning.cjs"),
   "priming-editor": require("./priming-editor.cjs"),
   "spunding-editor": require("./spunding-editor.cjs"),
   "spunding-gravity": require("./spunding-gravity.cjs"),

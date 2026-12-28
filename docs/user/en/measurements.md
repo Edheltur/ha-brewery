@@ -15,7 +15,7 @@ Enter raw readings from the instrument’s scale. Do not substitute planned valu
 | RHB-32 ATC or KegLand Saber KL25072 | Let the drop and prism reach thermal equilibrium within the 10–30 °C ATC range. Enter only °Bx. Ignore both SG scales on the Saber. |
 | pH meter | Cool a sample to 20–25 °C and wait for a stable reading. ATC compensates for electrode response, but the sample's pH itself varies with temperature. |
 
-For unfermented wort, Brewery converts usable gravity readings to SG 20/20. It applies an approximate wort correction factor (WCF) of 1.04 to optical readings. Do not divide the reading again. Hydrometers use no WCF. A valid raw reading outside the correction range may be saved without a calculated SG. See [measurement rules](../../metrology.md) (Russian).
+For unfermented wort, Brewery converts usable gravity readings to SG 20/20. The recommended optical wort correction factor (WCF) for beer is 1.04. New mead batches use WCF = 1 as a working approximation for unfermented must. The log keeps the original °Bx. A suitable hydrometer takes precedence when both readings are present. Do not divide the reading again. Hydrometers use no WCF. A valid raw reading outside the correction range may be saved without a calculated SG. See [measurement rules](../../metrology.md) (Russian).
 
 <a name="checkpoints"></a>
 
@@ -33,8 +33,6 @@ If the latest checkpoint reading is unusable, verify the value and time in the l
 ## Gravity correction
 
 Brewery uses a dissolved-extract mass balance to suggest a water dose. Both current SG and target OG must be within 1.010–1.150 at 20 °C. Water doses round to 0.1 L. A dose below 0.05 L appears as “< 0.1 L” and leaves the entry blank. A difference of at most 0.001 SG is flagged as close to target. The suggested dose and estimated final volume depend on the readings and the composition of the wort. Mix and measure again after an actual addition.
-
-For mead, use a usable hydrometer reading at 20 °C. Brewery keeps the raw optical reading. The beer WCF does not provide an automatic correction for mead.
 
 If SG is below target, open **Raise gravity**, select the portion and enter the soluble extract percentage of the ingredient as supplied. Use a known value for that ingredient. The calculator estimates a dose in grams and the final volume at 20 °C. Check vessel capacity and stock, record the ingredient name and actual mass in **Add ingredient for gravity correction**, then mix and take both measurements again. The percentage is cleared when you switch portions, update the measurements, or reopen the calculator.
 
