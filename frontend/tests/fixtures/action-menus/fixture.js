@@ -1274,6 +1274,25 @@ const callWS = async (msg) => {
       if (params.has("refreshHopBasis") && changedDose && !expanded) {
         await new Promise((resolve) => (window.fixture.finishBasisPreview = resolve));
       }
+      if (params.has("unavailableHopResult")) {
+        const missing = { status: "missing_input" };
+        return {
+          batch_id: msg.batch_id,
+          batch_revision: 5,
+          recipe_revision: 1,
+          model: "smph-1",
+          draft: {
+            basis: rangeBasis,
+            additions: msg.additions,
+            packages: structuredClone(rangePackages),
+            author_ibu: { value: { value: 28, unit: "IBU" } },
+          },
+          target: missing,
+          current: missing,
+          original: missing,
+          missing_inputs: ["original_gravity", "boil", "pre_boil_volume", "chiller"],
+        };
+      }
       const result = { status: "available", ibu_42: 22.8 };
       return {
         batch_id: msg.batch_id,

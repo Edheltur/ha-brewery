@@ -283,6 +283,10 @@ watch(
 );
 const calculationError = ref<"expired" | "failed">();
 const searchResult = ref(false);
+const resultHeading = useTemplateRef<HTMLElement>("resultHeading");
+const basisPanel = useTemplateRef<HTMLElement>("basisPanel");
+const comparisonActions = useTemplateRef<HTMLElement>("comparisonActions");
+const previewScheduled = ref(false);
 const saveButton = useTemplateRef<HTMLElement>("saveButton");
 const calculationPending = ref<"preview" | "search" | "range">();
 const refreshAging = ref(false);
@@ -348,9 +352,7 @@ watch(
   { flush: "sync" },
 );
 
-watch(blocked, (isBlocked) => {
-  if (!isBlocked) schedulePreview();
-});
+watch(blocked, schedulePreview);
 onScopeDispose(() => {
   disposed = true;
   generation++;
@@ -360,9 +362,20 @@ onScopeDispose(() => {
 
 function schedulePreview() {
   clearTimeout(previewTimer);
-  if (disposed || !calculationKey.value || presentedKey === calculationKey.value || attempted.value)
+  previewScheduled.value = false;
+  if (
+    disposed ||
+    blocked.value ||
+    !calculationKey.value ||
+    presentedKey === calculationKey.value ||
+    attempted.value
+  )
     return;
-  previewTimer = setTimeout(() => void calculate(false), 180);
+  previewScheduled.value = true;
+  previewTimer = setTimeout(() => {
+    previewScheduled.value = false;
+    void calculate(false);
+  }, 180);
 }
 
 async function calculate(search: boolean, range = false) {
@@ -423,7 +436,13 @@ async function calculate(search: boolean, range = false) {
       props.session.reloadRequired.value = true;
       status.value = "uncertain";
     } else {
-      calculationError.value = code === "hop_calculation_stale" ? "expired" : "failed";
+      if (code === "hop_calculation_stale") {
+        clearTimeout(expiry);
+        calculation.value = undefined;
+        calculationError.value = "expired";
+      } else {
+        calculationError.value = "failed";
+      }
     }
   } finally {
     calculationPending.value = undefined;
@@ -431,6 +450,29 @@ async function calculate(search: boolean, range = false) {
   }
 }
 
+const previewUpdating = computed(
+  () =>
+    calculationPending.value === "preview" || (!calculationPending.value && previewScheduled.value),
+);
+const basisVisible = computed(() => Boolean(calculation.value || previewUpdating.value));
+watch([calculation, basisVisible], () => {
+  const root = resultHeading.value?.getRootNode() as Document | ShadowRoot | undefined;
+  const active = root?.activeElement;
+  if (!active) return;
+  if (!basisVisible.value && basisPanel.value?.contains(active)) {
+    resultHeading.value?.focus({ preventScroll: true });
+  } else if (comparisonActions.value?.contains(active)) {
+    void nextTick(() => {
+      if (!active.isConnected) resultHeading.value?.focus({ preventScroll: true });
+    });
+  }
+});
+const agingDirection = computed(() => {
+  const direction = calculation.value?.direction;
+  return direction === "increase" || direction === "decrease" ? direction : "unknown";
+});
+
+const authorIbu = computed(() => (calculation.value?.draft ?? aging.value)?.author_ibu?.value);
 const conditions = computed(() => calculation.value?.draft.basis?.conditions);
 const usesPelletAssumption = computed(() => {
   const result = calculation.value;
@@ -458,22 +500,107 @@ function applyColumn(kind: "label" | "aged") {
   }
 }
 
+function proposed(column: Column) {
+  return (
+    column.status === "confirmed" ||
+    (column.status === "unreachable" && column.improved_at_limit === true)
+  );
+}
+
 function applicable(kind: "label" | "aged", column: Column) {
   return (
     (kind !== "aged" || calculation.value?.direction !== "neutral") &&
-    (column.status === "confirmed" ||
-      (column.status === "unreachable" && column.improved_at_limit === true)) &&
+    proposed(column) &&
     column.grams.length === rows.value?.length &&
     rows.value.every((row, index) => row.dose.unsupported_amount || column.grams[index] != null)
   );
 }
 
+const comparisonKinds = ["label", "aged"] as const;
+const doseKinds = ["recipe_dose", ...comparisonKinds, "current_dose"] as const;
+const sharedForecastReasons = computed(() => {
+  const result = calculation.value;
+  if (!result) return [];
+  const forecasts = [
+    result.target,
+    result.current,
+    result.original,
+    result.label?.scenario_forecast,
+    result.label?.forecast,
+    result.aged?.forecast,
+  ];
+  const reasons = forecasts.flatMap((forecast) =>
+    forecast && forecast.ibu_42 === undefined && forecast.status !== "available"
+      ? [forecast.status]
+      : [],
+  );
+  return [...new Set(reasons.filter((reason, index) => reasons.indexOf(reason) !== index))];
+});
+const missingDetails = computed(
+  () => calculation.value?.missing_inputs?.map((reason) => t(`hop_plan.missing_${reason}`)) ?? [],
+);
+const agingDetails = computed(() => {
+  const result = calculation.value;
+  if (result?.current.status !== "missing_input" || missingDetails.value.length) return [];
+  return [
+    ...new Set(
+      rows.value?.flatMap((row) => {
+        if (!parseDecimal(row.grams) || !row.dose.package_id || estimate(row)?.aging) return [];
+        return [unavailableAging(row)];
+      }),
+    ),
+  ];
+});
+const hasCorrectionGroup = computed(() =>
+  rows.value?.some(
+    (row) =>
+      row.source.correctable &&
+      !row.dose.unsupported_amount &&
+      row.dose.in_correction_group &&
+      row.source.original.amount?.value !== undefined &&
+      row.source.original.amount.value > 0,
+  ),
+);
+
+function showColumnStatus(column: Column) {
+  return (
+    !sharedForecastReasons.value.some((reason) => reason === column.status) &&
+    !(
+      column.status === "missing_input" &&
+      (missingDetails.value.length || agingDetails.value.length)
+    )
+  );
+}
+
 function forecastText(forecast?: Calculation["current"]) {
-  return forecast?.ibu_42 === undefined
-    ? t(
-        `hop_plan.${forecast?.status === "available" ? "missing_input" : (forecast?.status ?? "missing_input")}`,
-      )
-    : ibuText(forecast.ibu_42);
+  if (forecast?.ibu_42 !== undefined) return ibuText(forecast.ibu_42);
+  if (
+    !forecast ||
+    sharedForecastReasons.value.some((reason) => reason === forecast.status) ||
+    (forecast.status === "missing_input" && missingDetails.value.length)
+  )
+    return "—";
+  return t(`hop_plan.${forecast.status === "available" ? "missing_input" : forecast.status}`);
+}
+
+function doseText(row: Row, index: number, kind: (typeof doseKinds)[number]) {
+  if (kind === "recipe_dose") {
+    const amount = row.source.original.amount;
+    return row.dose.unsupported_amount
+      ? quantity(amount)
+      : (quantities.value.quantity(amount, "ingredientDose") ?? "—");
+  }
+  if (row.dose.unsupported_amount) return quantity(row.dose.unsupported_amount);
+  const column = kind === "label" || kind === "aged" ? calculation.value?.[kind] : undefined;
+  const grams =
+    kind === "current_dose"
+      ? parseDecimal(row.grams)
+      : column && proposed(column)
+        ? column.grams[index]
+        : undefined;
+  return grams == null
+    ? "—"
+    : quantities.value.quantity({ unit: "g", value: grams }, "ingredientDose");
 }
 
 function ibuText(ibu: number) {
@@ -495,8 +622,13 @@ function rangeText(range: ScenarioRange, labelOnly = false) {
     coverage: coverage ?? "0/?",
   });
   const [covered, total] = coverage?.split("/") ?? [];
-  if (reason) return `${label} · ${t(`hop_plan.${reason}`)}`;
-  return covered !== total ? `${label} · ${t("hop_plan.range_partial")}` : label;
+  return [
+    label,
+    covered !== total && t("hop_plan.range_partial"),
+    reason && t(`hop_plan.${reason}`),
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 function reconcile(snapshot: Batch, before: typeof attempted.value) {
@@ -936,117 +1068,158 @@ function unavailableAging(row: Row) {
             @click="submit(true)"
             >{{ t("hop_plan.refresh") }}</ha-button
           >
-          <ha-button
-            ref="saveButton"
-            type="button"
-            :disabled.prop="
-              blocked ||
-              Boolean(calculationPending && calculation?.confirmation_id) ||
-              Boolean(conflictedPackage) ||
-              assignmentChanged ||
-              !additions ||
-              Boolean(basisChanged)
-            "
-            @click="submit(false)"
-            >{{ t("ui.actions.save") }}</ha-button
-          >
-          <ha-button
-            type="button"
-            appearance="plain"
-            :disabled.prop="pending || Boolean(attempted)"
-            @click="close()"
-            >{{ t("ui.actions.cancel") }}</ha-button
-          >
         </div>
-        <div v-if="calculation || basisPresented" class="calculation">
+        <div class="calculation">
+          <h4 ref="resultHeading" tabindex="-1">{{ t("hop_plan.day_42") }}</h4>
+          <p v-if="previewUpdating" role="status">
+            {{ t(basisPresented ? "hop_plan.preview_updating" : "hop_plan.preview_initial") }}
+          </p>
+          <p v-else-if="!calculation && !calculationRequest && !blocked" role="status">
+            {{ t("hop_plan.preview_invalid") }}
+          </p>
+          <div v-if="calculation" class="bitterness">
+            <div>
+              <span>{{ t("hop_plan.target") }}</span>
+              <strong>{{ forecastText(calculation.target) }}</strong>
+            </div>
+            <div>
+              <span>{{ t("hop_plan.current_comparison") }}</span>
+              <strong>{{ forecastText(calculation.current) }}</strong>
+            </div>
+            <small v-if="calculation.scenario_ranges?.current" class="current-range">
+              {{ rangeText(calculation.scenario_ranges.current) }}
+            </small>
+          </div>
+          <p v-if="authorIbu?.value !== undefined">
+            {{ t("hop_plan.author") }} · {{ quantity(authorIbu) }}
+          </p>
           <template v-if="calculation">
-            <h4>{{ t("hop_plan.day_42") }}</h4>
-            <p>{{ t("hop_plan.target") }} · {{ forecastText(calculation.target) }}</p>
-            <p v-if="calculation.draft.author_ibu?.value">
-              {{ t("hop_plan.author") }} · {{ quantity(calculation.draft.author_ibu.value) }}
+            <p v-for="reason in missingDetails" :key="reason">{{ reason }}</p>
+            <p v-for="reason in agingDetails" :key="reason">{{ reason }}</p>
+            <p
+              v-for="reason in sharedForecastReasons.filter(
+                (reason) =>
+                  reason !== 'missing_input' || (!missingDetails.length && !agingDetails.length),
+              )"
+              :key="reason"
+            >
+              {{ t(`hop_plan.${reason}`) }}
             </p>
+
             <div class="forecasts">
+              <h5>{{ t("hop_plan.compare_forecasts") }}</h5>
               <section>
-                <strong>{{ t("hop_plan.original_comparison") }}</strong>
-                <ul class="summary">
-                  <li v-for="row in rows" :key="row.dose.recipe_addition_index">
-                    {{ row.source.original.name }} · {{ quantity(row.source.original.amount) }}
-                  </li>
-                </ul>
-                <p>{{ forecastText(calculation.original) }}</p>
+                <p class="forecast-line">
+                  <span>{{ t("hop_plan.original_comparison") }}</span>
+                  <strong>{{ forecastText(calculation.original) }}</strong>
+                </p>
                 <p v-if="calculation.scenario_ranges?.original">
                   {{ rangeText(calculation.scenario_ranges.original) }}
                 </p>
               </section>
-              <section v-for="kind in ['label', 'aged'] as const" :key="kind">
-                <strong>{{ t(`hop_plan.${kind}`) }}</strong>
-                <template v-if="calculation[kind]">
-                  <p>{{ t(`hop_plan.${calculation[kind].status}`) }}</p>
-                  <p v-if="calculation[kind].improved_at_limit">
-                    {{ t("hop_plan.capped_improvement") }}
-                  </p>
-                  <p v-if="kind === 'label'">
-                    {{ t("hop_plan.conditional") }} ·
-                    {{ forecastText(calculation[kind].scenario_forecast) }}
-                  </p>
-                  <p v-if="kind === 'label' && calculation.scenario_ranges?.label">
-                    {{ rangeText(calculation.scenario_ranges.label, true) }}
-                  </p>
-                  <ul class="summary">
-                    <li v-for="(grams, index) in calculation[kind].grams" :key="index">
-                      {{ rows[index]?.dose.variety }} ·
-                      {{
-                        grams == null
-                          ? "—"
-                          : quantities.quantity({ unit: "g", value: grams }, "ingredientDose")
-                      }}
-                    </li>
-                  </ul>
-                  <p>
-                    {{ t("hop_plan.real_forecast") }} ·
-                    {{ forecastText(calculation[kind].forecast) }}
-                  </p>
-                  <p v-if="kind === 'aged' && calculation.scenario_ranges?.aged">
-                    {{ rangeText(calculation.scenario_ranges.aged) }}
-                  </p>
-                  <ha-button
-                    v-if="applicable(kind, calculation[kind])"
-                    type="button"
-                    appearance="outlined"
-                    :disabled.prop="blocked"
-                    @click="applyColumn(kind)"
-                    >{{ t("hop_plan.apply") }}</ha-button
-                  >
-                </template>
-                <p v-else>
-                  {{ t(searchResult ? "hop_plan.column_unavailable" : "hop_plan.search_required") }}
+              <div v-if="!calculation.label && !calculation.aged && !searchResult">
+                <p v-if="calculationPending !== 'search' && !calculationError">
+                  {{ t("hop_plan.search_required") }}
                 </p>
-              </section>
-              <section>
-                <strong>{{ t("hop_plan.current_comparison") }}</strong>
-                <ul class="summary">
-                  <li v-for="row in rows" :key="row.dose.recipe_addition_index">
-                    {{ row.dose.variety }} · {{ row.grams || "—" }}
-                    {{ quantityUnitLabel(i18n, "g") }}
-                  </li>
-                </ul>
-                <p>{{ forecastText(calculation.current) }}</p>
-                <p v-if="calculation.scenario_ranges?.current">
-                  {{ rangeText(calculation.scenario_ranges.current) }}
-                </p>
-              </section>
+              </div>
+              <p
+                v-else-if="
+                  searchResult &&
+                  !calculation.label &&
+                  !calculation.aged &&
+                  !hasCorrectionGroup &&
+                  calculation.target.status === 'available'
+                "
+              >
+                {{ t("hop_plan.no_correction_group") }}
+              </p>
+              <template v-else>
+                <section v-for="kind in comparisonKinds" :key="kind">
+                  <p class="forecast-line">
+                    <strong>{{ t(`hop_plan.${kind}`) }}</strong>
+                    <strong v-if="kind === 'aged' && calculation.aged">
+                      {{ forecastText(calculation.aged.forecast) }}
+                    </strong>
+                  </p>
+                  <p v-if="kind === 'aged' && calculation.direction === 'neutral'">
+                    {{ t("hop_plan.neutral") }}
+                  </p>
+                  <template v-else-if="calculation[kind]">
+                    <p v-if="showColumnStatus(calculation[kind])">
+                      {{ t(`hop_plan.${calculation[kind].status}`) }}
+                    </p>
+                    <p v-if="calculation[kind].improved_at_limit">
+                      {{ t("hop_plan.capped_improvement") }}
+                    </p>
+                    <p v-if="kind === 'aged'">
+                      {{ t(`hop_plan.aging_${agingDirection}`) }}
+                    </p>
+                  </template>
+                  <p v-else>{{ t("hop_plan.column_unavailable") }}</p>
+                  <p v-if="kind === 'label' && calculation.label" class="forecast-line">
+                    <span>{{ t("hop_plan.conditional") }}</span>
+                    <strong>{{ forecastText(calculation.label.scenario_forecast) }}</strong>
+                  </p>
+                  <p v-if="calculation.scenario_ranges?.[kind]">
+                    {{ rangeText(calculation.scenario_ranges[kind], kind === "label") }}
+                  </p>
+                  <p v-if="kind === 'label' && calculation.label" class="forecast-line">
+                    <span>{{ t("hop_plan.real_forecast") }}</span>
+                    <strong>{{ forecastText(calculation.label.forecast) }}</strong>
+                  </p>
+                </section>
+              </template>
+              <small v-if="calculation.scenario_ranges">{{
+                t("hop_plan.range_explanation")
+              }}</small>
             </div>
-            <p v-if="calculation.scenario_ranges">{{ t("hop_plan.range_explanation") }}</p>
-            <p v-if="calculation.direction === 'neutral'">{{ t("hop_plan.neutral") }}</p>
           </template>
-          <ha-expansion-panel :header="t('hop_plan.basis')">
+          <h5>{{ t("hop_plan.compare_doses") }}</h5>
+          <table class="dose-comparison" role="table" :aria-label="t('hop_plan.compare_doses')">
+            <thead role="rowgroup">
+              <tr role="row">
+                <th scope="col" role="columnheader">{{ t("hop_plan.addition") }}</th>
+                <th v-for="kind in doseKinds" :key="kind" scope="col" role="columnheader">
+                  {{ t(`hop_plan.${kind}`) }}
+                </th>
+              </tr>
+            </thead>
+            <tbody role="rowgroup">
+              <tr v-for="(row, index) in rows" :key="row.dose.recipe_addition_index" role="row">
+                <th scope="row" role="rowheader">
+                  <span>{{ row.source.original.name }}</span>
+                  <span v-if="row.dose.variety !== row.source.original.name">
+                    → {{ row.dose.variety }}</span
+                  >
+                  <small>{{ timing(row.source.original) }}</small>
+                </th>
+                <td v-for="kind in doseKinds" :key="kind" :class="kind" role="cell">
+                  <span class="dose-label" aria-hidden="true">{{ t(`hop_plan.${kind}`) }}</span>
+                  <span>{{ doseText(row, index, kind) }}</span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+          <div ref="comparisonActions" class="actions comparison-actions">
+            <template v-for="kind in comparisonKinds" :key="kind">
+              <ha-button
+                v-if="calculation?.[kind] && applicable(kind, calculation[kind])"
+                type="button"
+                appearance="outlined"
+                :disabled.prop="blocked"
+                @click="applyColumn(kind)"
+                >{{ t(`hop_plan.apply_${kind}`) }}</ha-button
+              >
+            </template>
+          </div>
+          <ha-expansion-panel
+            v-if="basisPresented"
+            v-show="basisVisible"
+            ref="basisPanel"
+            :header="t('hop_plan.basis')"
+          >
             <template v-if="calculation">
               <p>{{ calculation.model }} · {{ t("hop_plan.beer_age_assumption") }}</p>
-              <ul v-if="calculation.missing_inputs?.length" class="summary">
-                <li v-for="reason in calculation.missing_inputs" :key="reason">
-                  {{ t(`hop_plan.missing_${reason}`) }}
-                </li>
-              </ul>
               <p v-if="calculation.post_boil_l !== undefined">
                 {{ t("hop_plan.kettle_volume") }} ·
                 {{
@@ -1101,6 +1274,29 @@ function unavailableAging(row: Row) {
               </p>
             </template>
           </ha-expansion-panel>
+        </div>
+        <div class="actions">
+          <ha-button
+            ref="saveButton"
+            type="button"
+            :disabled.prop="
+              blocked ||
+              Boolean(calculationPending && calculation?.confirmation_id) ||
+              Boolean(conflictedPackage) ||
+              assignmentChanged ||
+              !additions ||
+              Boolean(basisChanged)
+            "
+            @click="submit(false)"
+            >{{ t("ui.actions.save") }}</ha-button
+          >
+          <ha-button
+            type="button"
+            appearance="plain"
+            :disabled.prop="pending || Boolean(attempted)"
+            @click="close()"
+            >{{ t("ui.actions.cancel") }}</ha-button
+          >
         </div>
       </div>
       <HopPassportPicker
@@ -1159,7 +1355,6 @@ section {
 .editor-heading ha-icon-button {
   flex-shrink: 0;
 }
-.forecasts,
 .rows,
 .package,
 .dose {
@@ -1196,11 +1391,102 @@ ha-checkbox.correction::part(label) {
   white-space: normal;
 }
 @container (min-width: 34rem) {
-  .forecasts {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
   .dose {
     grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+.calculation {
+  display: grid;
+  gap: var(--ha-space-2, 8px);
+}
+.calculation :is(h4, h5, p) {
+  margin: 0;
+}
+.calculation h5 {
+  font-size: inherit;
+}
+.bitterness,
+.forecast-line {
+  display: grid;
+  gap: var(--ha-space-2, 8px);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.bitterness :is(strong, small) {
+  display: block;
+}
+.current-range {
+  grid-column: 1 / -1;
+}
+.bitterness strong {
+  font-size: var(--ha-font-size-l, 16px);
+}
+.forecasts {
+  display: grid;
+  gap: var(--ha-space-2, 8px);
+  padding-block: var(--ha-space-2, 8px);
+  border-block: 1px solid var(--divider-color);
+}
+.forecasts section {
+  container-type: normal;
+}
+.forecast-line > :last-child:not(:first-child) {
+  text-align: end;
+}
+.dose-comparison {
+  inline-size: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+.dose-comparison :is(th, td) {
+  padding: var(--ha-space-1, 4px);
+  text-align: start;
+  vertical-align: top;
+}
+.dose-comparison tbody tr {
+  border-block-start: 1px solid var(--divider-color);
+}
+.dose-comparison small {
+  display: block;
+}
+.dose-comparison small,
+.dose-label {
+  color: var(--secondary-text-color);
+  font-weight: normal;
+}
+.dose-comparison .current_dose {
+  font-weight: bold;
+}
+.dose-label,
+.comparison-actions:empty {
+  display: none;
+}
+@container (width < 34rem) {
+  .dose-comparison,
+  .dose-comparison tbody {
+    display: block;
+  }
+  .dose-comparison thead {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .dose-comparison tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .dose-comparison th {
+    grid-column: 1 / -1;
+  }
+  .dose-comparison td {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    column-gap: var(--ha-space-1, 4px);
+  }
+  .dose-label {
+    display: inline;
   }
 }
 </style>

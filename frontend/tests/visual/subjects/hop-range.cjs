@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 
-async function open(page, url, language, dark) {
+async function open(page, url, language, dark, unavailable = false) {
   const params = new URLSearchParams({
     batch: "planned",
     hopRange: "",
@@ -9,6 +9,7 @@ async function open(page, url, language, dark) {
     lang: language,
   });
   if (dark) params.set("dark", "");
+  if (unavailable) params.set("unavailableHopResult", "");
   params.set("refreshHopBasis", "");
   const unknown = (await page.evaluate(() => innerWidth)) < 400;
   if (unknown) params.set("unknownRangeF", "");
@@ -19,6 +20,45 @@ async function open(page, url, language, dark) {
   const ru = language === "ru";
   const edit = card.getByRole("button", { name: ru ? "Изменить план охмеления" : "Edit hop plan" });
   await edit.click();
+  if (unavailable) {
+    const result = card.locator(".calculation");
+    const check = async () => {
+      await result
+        .getByText(ru ? /Авторская оценка.*28 IBU/ : /Author's estimate.*28 IBU/)
+        .waitFor();
+      for (const reason of ru
+        ? [
+            /Начальная плотность отсутствует/,
+            /Нет параметров кипячения/,
+            /Нет планового объёма/,
+            /Не задан способ охлаждения/,
+          ]
+        : [
+            /Original gravity is missing/,
+            /Boil settings are missing/,
+            /Planned pre-boil volume is missing/,
+            /No cooling method/,
+          ]) {
+        assert.equal(await result.getByText(reason).count(), 1);
+      }
+      assert.equal(await result.locator(".bitterness").getByText("—", { exact: true }).count(), 2);
+      assert.equal(await result.getByRole("button", { name: /Apply|Применить/ }).count(), 0);
+      assert.ok(
+        await result
+          .locator(".dose-comparison")
+          .evaluate((node) => node.scrollWidth <= node.clientWidth),
+      );
+      assert.equal(
+        await card
+          .getByRole("button", { name: ru ? "Сохранить" : "Save", exact: true })
+          .evaluate((node) => node.disabled),
+        false,
+      );
+    };
+    await check();
+    await result.locator("h4").scrollIntoViewIfNeeded();
+    return { card, check };
+  }
   const range = card.getByRole("button", {
     name: ru ? "Рассчитать диапазон IBU" : "Calculate IBU range",
   });
@@ -113,10 +153,10 @@ async function open(page, url, language, dark) {
   const lines = await labelColumn.locator("p").allTextContents();
   assert.ok(
     lines.findIndex((line) => line.includes("36")) <
-      lines.findIndex((line) => line.includes("F=1")),
+      lines.findIndex((line) => line.includes("9/9")),
   );
   assert.ok(
-    lines.findIndex((line) => line.includes("F=1")) <
+    lines.findIndex((line) => line.includes("9/9")) <
       lines.findIndex((line) =>
         line.includes(ru ? "Прогноз на выбранном сырье" : "Forecast with selected hops"),
       ),
@@ -251,11 +291,31 @@ async function open(page, url, language, dark) {
     assert.equal(await expandedCalls(), 1);
   }
 
-  return { card, check: () => result.waitFor(), save };
+  async function check() {
+    await result.waitFor();
+    for (const locator of [fore, card.locator(".dose-comparison"), card.locator(".bitterness")]) {
+      assert.ok(await locator.evaluate((node) => node.scrollWidth <= node.clientWidth));
+    }
+    assert.equal(await card.locator(".dose-comparison tbody tr").count(), 2);
+    await card
+      .getByRole("button", {
+        name: ru ? "Применить по этикетке" : "Apply label doses",
+      })
+      .waitFor();
+  }
+
+  return { card, check, save };
 }
 
 module.exports = {
   open,
+  unavailable: {
+    open: (page, url, language, dark) => open(page, url, language, dark, true),
+    targets: {
+      calculation: { selector: ".calculation", properties: ["width", "font-size"] },
+      doses: { selector: ".dose-comparison", properties: ["width", "font-size"] },
+    },
+  },
   targets: {
     calculation: { selector: ".calculation", properties: ["width", "font-size"] },
     forecasts: { selector: ".forecasts", properties: ["width", "grid-template-columns"] },
