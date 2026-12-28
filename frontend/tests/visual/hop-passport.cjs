@@ -91,17 +91,17 @@ async function check(page, url, width, language, dark, fontSize) {
     );
   }
   await heading.press("Space");
+  await heading.and(card.locator('[aria-expanded="false"]')).waitFor();
   await origin.waitFor({ state: "hidden" });
   assert.equal((await panelState()).focused, true);
   await heading.press("Enter");
+  await heading.and(card.locator('[aria-expanded="true"]')).waitFor();
   await origin.waitFor();
   const reopened = await panelState();
   assert.equal(reopened.focused, true);
   assert.ok(Math.abs(shown.top - reopened.top) <= 1);
   assert.equal(await origin.inputValue(), "Yakima Valley");
   assert.deepEqual(await updates(), before);
-  await heading.press("Space");
-  await origin.waitFor({ state: "hidden" });
   if (width === 320) {
     await checkPartialMonths(page, card, editor, ru);
     return;
@@ -159,7 +159,6 @@ async function checkPartialMonths(page, card, editor, ru) {
   const openDetails = () => editor.locator("ha-expansion-panel [part=summary]").click();
   // Chromium builds may focus different segments first. Clear or enter
   // whichever segment has focus, then finish the month with a known value.
-  await openDetails();
   for (const [index, completed] of [
     [0, "2024-11"],
     [1, "2024-12"],
@@ -177,6 +176,7 @@ async function checkPartialMonths(page, card, editor, ru) {
   await openDetails();
   await month.nth(2).waitFor({ state: "hidden" });
   await openDetails();
+  await month.nth(2).waitFor();
   assert.equal(await month.nth(2).inputValue(), "2024-11");
   assert.deepEqual(await writes(), beforeCollapse);
 
