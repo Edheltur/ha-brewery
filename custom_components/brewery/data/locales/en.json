@@ -1925,8 +1925,11 @@
     "missing_extract_contribution": "The extract volume contribution between checkpoints is unknown, so evaporation cannot be inferred from the volume difference."
   },
   "hop_passport": {
+    "unknown_repacking_basis": "The repacking date is unknown. The estimate uses industrial storage conditions up to purchase.",
     "storage_start": "Start of storage",
     "unknown_aa": "Label AA unknown",
+    "observation_refreshing": "The observation date changed. Updating the estimate…",
+    "observation_manual_save": "The new estimate could not be loaded. You can save the passport without the estimate.",
     "observation_refreshed": "The observation date moved to today. Review the refreshed estimate before saving.",
     "earlier_years": "Earlier years",
     "remove_card": "Remove variety card",

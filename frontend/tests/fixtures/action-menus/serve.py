@@ -145,15 +145,16 @@ def main():
         (root / "modules.js").write_text(
             'import {load} from "./runtime.js";\n'
             f"const chunks = {json.dumps(chunks)};\n"
-            'const cold = new URLSearchParams(location.search).has("coldCarbonation");\n'
+            "const params = new URLSearchParams(location.search);\n"
+            'const cold = params.has("coldCarbonation") || params.has("coldPassport");\n'
             'for (const chunk of await Promise.all(chunks.map(name => import("./ha/" + name +\n'
             '  (cold && name.startsWith("85840.") ? "?factories" : ""))))) {\n'
             "  for (const [id, factory] of Object.entries(chunk.__webpack_modules__ ?? {})) load.m[id] ??= factory;\n"
             "}\n"
             f"for (const id of {json.dumps(_COMPONENTS)}) load(id);\n"
-            "const params = new URLSearchParams(location.search);\n"
             f"const loadEditors = () => {{ for (const id of {json.dumps(extra_components)}) load(id); }};\n"
             'if (params.has("coldDestination")) window.registerMeasurementControls = loadEditors;\n'
+            'else if (params.has("coldPassport")) load(7108);\n'
             'else if (!params.has("primingVisual")) loadEditors();\n'
         )
         with ThreadingHTTPServer(

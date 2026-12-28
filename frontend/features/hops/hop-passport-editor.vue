@@ -44,12 +44,15 @@ const emit = defineEmits<{
   close: [];
 }>();
 const nameInput = useTemplateRef<HTMLElement>("nameInput");
+const editorHost = useTemplateRef<HTMLElement>("editorHost");
 const searchButton = useTemplateRef<HTMLElement>("searchButton");
 onMounted(() => nameInput.value?.focus({ preventScroll: true }));
 const { state: selectorState } = useHaComponents(
-  () => ["selector"],
+  () => ["selector", "textInputs"],
   () => props.hass,
+  () => editorHost.value,
 );
+const nativeNotesFocused = ref(false);
 const locale = useI18n(() => props.hass.language);
 const format = computed(() =>
   decimalFormatter(props.hass.language, props.hass.locale?.number_format),
@@ -63,8 +66,13 @@ const facts = reactive<HopFacts>(
 const aa = ref(facts.declared_aa_pct === undefined ? "" : format.value(facts.declared_aa_pct));
 const year = ref(facts.harvest_year?.value.toString() ?? "");
 const earliestYear = ref<number>();
+const currentYear = computed(() =>
+  Number(
+    (existing ? passportDateToday(props.hass.config?.time_zone) : facts.observed_on).slice(0, 4),
+  ),
+);
 const harvestYears = computed(() => {
-  const current = Number(passportDateToday(props.hass.config?.time_zone).slice(0, 4));
+  const current = currentYear.value;
   const first = earliestYear.value ?? Math.max(1, current - 15);
   const known = Number(year.value);
   const years = Array.from({ length: current - first + 1 }, (_, index) => current - index);
@@ -75,7 +83,7 @@ const harvestYears = computed(() => {
   ];
 });
 function showEarlierYears() {
-  const current = Number(passportDateToday(props.hass.config?.time_zone).slice(0, 4));
+  const current = currentYear.value;
   earliestYear.value = Math.max(1, (earliestYear.value ?? current - 15) - 25);
 }
 const place = ref(facts.growing_origin?.place ?? "");
@@ -240,6 +248,14 @@ type Preview = Commands["brewery/hop_packages/preview"]["result"];
 const preview = ref<Preview>();
 const previewFailed = ref(false);
 const observationRefreshed = ref(false);
+const refreshingObservation = computed(
+  () =>
+    observationRefreshed.value &&
+    Boolean(checkedFacts.value) &&
+    !preview.value &&
+    !previewFailed.value,
+);
+const refreshIndicator = useDelayedPending(() => refreshingObservation.value);
 const issue = computed(() => hopAgingReason(preview.value?.unavailable_reason));
 watch(
   [checkedFacts, selection, () => props.disabled],
@@ -337,7 +353,7 @@ function save() {
 </script>
 
 <template>
-  <div class="passport-editor">
+  <div ref="editorHost" class="passport-editor">
     <h3>{{ t(passport ? "hop_passport.edit" : "hop_passport.new") }}</h3>
     <label>
       <ha-input
@@ -570,6 +586,7 @@ function save() {
     </p>
     <ha-expansion-panel v-if="preview?.aging" :header="t('hop_passport.basis')">
       <div class="storage">
+        <p v-if="!facts.retail_repacked">{{ t("hop_passport.unknown_repacking_basis") }}</p>
         <p>{{ t("hop_passport.month_basis") }}</p>
         <p>{{ t("hop_passport.storage_start") }} · {{ displayDay(preview.aging.start) }}</p>
         <p v-if="preview.aging.retail">
@@ -598,7 +615,7 @@ function save() {
       </div>
     </ha-expansion-panel>
     <ha-selector
-      v-if="selectorState === 'ready'"
+      v-if="selectorState === 'ready' && !nativeNotesFocused"
       :hass.prop="hass"
       :selector.prop="{ text: { multiline: true } }"
       :label.prop="t('hop_passport.notes')"
@@ -610,20 +627,35 @@ function save() {
         facts.notes = typeof $event.detail?.value === 'string' ? $event.detail.value : ''
       "
     />
-    <label v-else>
-      {{ t("hop_passport.notes") }}
+    <label v-else class="native-notes">
+      <span>{{ t("hop_passport.notes") }}</span>
       <!-- ha-native-allow textarea | Keeps passport notes editable while the HA multiline selector is unavailable -->
-      <textarea v-model="facts.notes" :disabled="disabled" />
+      <textarea
+        v-model="facts.notes"
+        :disabled="disabled"
+        @focus="nativeNotesFocused = true"
+        @blur="nativeNotesFocused = false"
+      />
     </label>
 
-    <p v-if="observationRefreshed" role="status">{{ t("hop_passport.observation_refreshed") }}</p>
+    <p v-if="observationRefreshed" role="status">
+      {{
+        t(
+          refreshingObservation
+            ? "hop_passport.observation_refreshing"
+            : previewFailed
+              ? "hop_passport.observation_manual_save"
+              : "hop_passport.observation_refreshed",
+        )
+      }}
+    </p>
     <p v-if="invalid && !checkedFacts" role="alert">{{ t("hop_passport.invalid") }}</p>
     <div class="actions">
       <ha-button
         type="button"
         variant="brand"
-        :loading.prop="saving ?? false"
-        :disabled.prop="disabled"
+        :loading.prop="Boolean(saving || refreshIndicator)"
+        :disabled.prop="disabled || refreshingObservation"
         @click="save"
         >{{ t("ui.actions.save") }}</ha-button
       >
@@ -667,6 +699,20 @@ ha-input {
   min-inline-size: 0;
   inline-size: 100%;
 }
+.native-notes {
+  padding-inline: var(--ha-space-2, 8px);
+  background: var(--secondary-background-color);
+  border-block-end: 1px solid var(--divider-color);
+  border-start-start-radius: var(--ha-border-radius-sm, 4px);
+  border-start-end-radius: var(--ha-border-radius-sm, 4px);
+}
+.native-notes:focus-within {
+  border-block-end-color: var(--primary-color);
+}
+.native-notes span {
+  color: var(--secondary-text-color);
+  font-size: var(--ha-font-size-s, 12px);
+}
 textarea {
   box-sizing: border-box;
   inline-size: 100%;
@@ -674,7 +720,8 @@ textarea {
   min-block-size: 44px;
   font: inherit;
   color: var(--primary-text-color);
-  background: var(--card-background-color);
+  background: transparent;
+  border: 0;
 }
 .selected-card {
   display: flex;
