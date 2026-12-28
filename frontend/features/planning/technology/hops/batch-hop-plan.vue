@@ -534,7 +534,9 @@ const alternativesUnavailable = computed(() => {
   );
 });
 const doseKinds = computed(() =>
-  alternativesUnavailable.value ? (["recipe_dose", "current_dose"] as const) : allDoseKinds,
+  !calculation.value || alternativesUnavailable.value
+    ? (["recipe_dose", "current_dose"] as const)
+    : allDoseKinds,
 );
 const sharedForecastReasons = computed(() => {
   const result = calculation.value;
@@ -1115,7 +1117,13 @@ function unavailableAging(row: Row) {
               {{ t(`hop_plan.${reason}`) }}
             </p>
 
-            <p v-if="alternativesUnavailable">{{ t("hop_plan.alternatives_unavailable") }}</p>
+            <p
+              v-if="alternativesUnavailable && calculationPending !== 'search' && !calculationError"
+            >
+              {{
+                t(searchResult ? "hop_plan.alternatives_unavailable" : "hop_plan.search_required")
+              }}
+            </p>
             <div v-if="!alternativesUnavailable || calculation.scenario_ranges" class="forecasts">
               <h5>{{ t("hop_plan.compare_forecasts") }}</h5>
               <section>
@@ -1127,7 +1135,14 @@ function unavailableAging(row: Row) {
                   {{ rangeText(calculation.scenario_ranges.original) }}
                 </p>
               </section>
-              <div v-if="!calculation.label && !calculation.aged && !searchResult">
+              <div
+                v-if="
+                  !alternativesUnavailable &&
+                  !calculation.label &&
+                  !calculation.aged &&
+                  !searchResult
+                "
+              >
                 <p v-if="calculationPending !== 'search' && !calculationError">
                   {{ t("hop_plan.search_required") }}
                 </p>
@@ -1143,7 +1158,7 @@ function unavailableAging(row: Row) {
               >
                 {{ t("hop_plan.no_correction_group") }}
               </p>
-              <template v-else>
+              <template v-else-if="!alternativesUnavailable">
                 <section v-for="kind in comparisonKinds" :key="kind">
                   <p class="forecast-line">
                     <strong>{{ t(`hop_plan.${kind}`) }}</strong>

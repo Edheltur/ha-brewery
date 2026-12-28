@@ -173,7 +173,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
   const evaluated = { ...pinned, evaluated_on: "2026-07-13" };
   const laterDay = scenario === "unpreviewed first pin on a later day after lost ACK";
   const dose = {
-    ...(lostAck || stateChurn || mixed || changedPin ? { package_id: id } : {}),
+    ...(lostAck || stateChurn || mixed || unsupported || changedPin ? { package_id: id } : {}),
     variety: original.name,
     recipe_addition_index: 0,
     grams: unsupported ? 0 : 20,
@@ -181,7 +181,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
   };
   const ekgDose = {
     ...dose,
-    package_id: ekgId,
+    package_id: unsupported ? undefined : ekgId,
     variety: ekg.name,
     recipe_addition_index: 1,
     ...(unsupported ? { grams: undefined, unsupported_amount: ekg.amount } : { grams: 15 }),
@@ -253,7 +253,9 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
                   ? 33.3
                   : stateChurn && request.additions?.[0]?.grams === 24
                     ? 44.4
-                    : 22.8,
+                    : mixed
+                      ? 22.4
+                      : 22.8,
             },
             draft: {
               basis,
@@ -285,7 +287,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
             evaporation_l: stateChurn ? 3.456789 : 3.5,
           };
           if (unsupported) {
-            const unavailable = { status: "unsupported_addition" };
+            const unavailable = { status: "missing_input" };
             return {
               ...result,
               confirmation_id: undefined,
@@ -296,7 +298,11 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
           }
           if (mixed && request.additions?.every(({ grams }) => grams === 0))
             result.current.ibu_42 = 0;
-          if (manualFallback)
+          if (manualFallback) {
+            if (request.type === "brewery/batches/search_hop_calculation") {
+              await new Promise<void>((resolve) => (releaseSearch = resolve));
+              if (failSearch) throw new Error("Search transport failed");
+            }
             return {
               ...result,
               confirmation_id: undefined,
@@ -310,6 +316,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
                 "extract_contribution",
               ],
             };
+          }
           if (request.type === "brewery/batches/preview_hop_calculation") {
             if (holdPreview) {
               holdPreview = false;
@@ -557,8 +564,24 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
               ...stout.recipe,
               beerjson: {
                 ...stout.recipe.beerjson,
+                ...(unsupported && {
+                  type: "all grain",
+                  batch_size: { unit: "l", value: 25 },
+                  original_gravity: { unit: "sg", value: 1.055 },
+                  boil: {
+                    boil_time: { unit: "min", value: 60 },
+                    pre_boil_size: { unit: "l", value: 29 },
+                  },
+                }),
                 ingredients: {
                   ...stout.recipe.beerjson.ingredients,
+                  ...(unsupported && {
+                    fermentable_additions:
+                      stout.recipe.beerjson.ingredients.fermentable_additions.map((grain) => ({
+                        ...grain,
+                        type: "grain",
+                      })),
+                  }),
                   hop_additions: stateChurn || mixed || unsupported ? [original, ekg] : [original],
                 },
               },
@@ -614,7 +637,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
       [...row.querySelectorAll("td > span:last-child")].map((cell) => cell.textContent?.trim()),
     );
   if (unsupported) {
-    await waitForUi(() => expect(hops()?.textContent).toContain("Addition is outside the model"));
+    await waitForUi(() => expect(hops()?.textContent).toContain("Missing inputs"));
     expect(doseCells()).toEqual([
       ["20 g", "0 g"],
       ["2 mL", "2 mL"],
@@ -627,6 +650,10 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
     return;
   }
   if (mixed) {
+    const bitternessPairs = () =>
+      [...hops()!.querySelectorAll(".bitterness > div")].map((pair) =>
+        [...pair.children].map((part) => part.textContent?.trim()),
+      );
     for (const [action, expected] of [
       ["Apply label doses", "30.4"],
       ["Apply aged doses", "35"],
@@ -661,7 +688,10 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
       expect(aged.textContent).toContain("Calculation budget exhausted");
       expect(aged.textContent).toContain("Aging calls for a higher dose");
       expect(recipe.textContent).toContain("0/27");
-      expect(hops()?.querySelector(".bitterness strong:last-child")?.textContent).toBe("26.4 IBU");
+      expect(bitternessPairs()).toEqual([
+        ["SMPH target", "26.4 IBU"],
+        ["Current forecast", "22.4 IBU"],
+      ]);
       expect(hops()?.querySelector(".current-range")?.textContent?.trim()).toBe(
         "Raw material scenarios: 22.8 IBU · 1/27 · Partial coverage · Calculation budget exhausted",
       );
@@ -672,10 +702,18 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
       if (expected === "30.4") {
         const before = callWS.mock.calls.length;
         const table = hops()?.querySelector(".dose-comparison");
-        card.hass = { ...context, locale: { number_format: "decimal_comma" } };
-        await nextTick();
+        vi.useFakeTimers();
+        try {
+          card.hass = { ...context, locale: { number_format: "decimal_comma" } };
+          await vi.advanceTimersByTimeAsync(250);
+        } finally {
+          vi.useRealTimers();
+        }
         expect(hops()?.querySelector(".dose-comparison")).toBe(table);
-        expect(hops()?.querySelector(".bitterness")?.textContent).toContain("26,4 IBU");
+        expect(bitternessPairs()).toEqual([
+          ["SMPH target", "26,4 IBU"],
+          ["Current forecast", "22,4 IBU"],
+        ]);
         expect(hops()?.querySelector(".current-range")?.textContent).toContain("22,8 IBU · 1/27");
         expect(label.textContent).toContain("25,9 IBU – 26,7 IBU");
         expect(aged.textContent).toContain("24,1 IBU – 25,1 IBU");
@@ -1091,9 +1129,39 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
   if (manualFallback) {
     await waitForUi(() => expect(hops()?.textContent).toContain("extract volume contribution"));
     expect(hops()?.querySelector(".bitterness")?.textContent).not.toContain("0 IBU");
-    expect(hops()?.querySelector(".calculation")?.textContent).toContain(
-      "Alternatives unavailable",
-    );
+    const calculations = () =>
+      callWS.mock.calls.flatMap(([request]) =>
+        request.type.endsWith("_hop_calculation") ? [request.type.split("/").at(-1)] : [],
+      );
+    const calculation = hops()!.querySelector(".calculation")!;
+    expect(calculation.textContent).toContain("Dose search has not been run.");
+    expect(calculation.textContent).not.toContain("Alternatives unavailable");
+    expect(calculations()).toEqual(["preview_hop_calculation"]);
+    for (const fail of [true, false]) {
+      failSearch = fail;
+      releaseSearch = undefined;
+      button("Find hop doses")!.click();
+      await waitForUi(() => expect(releaseSearch).toBeDefined());
+      expect(hops()?.textContent).toContain("Finding hop doses");
+      expect(calculation.textContent).not.toContain("Dose search has not been run");
+      expect(calculation.textContent).not.toContain("Alternatives unavailable");
+      releaseSearch!();
+      await waitForUi(() => expect(button("Find hop doses")).toHaveProperty("disabled", false));
+      if (fail) {
+        expect(hops()?.textContent).toContain("Calculation unavailable");
+        expect(calculation.textContent).not.toContain("Alternatives unavailable");
+      } else {
+        expect(calculation.textContent).toContain("Alternatives unavailable");
+      }
+      expect(button("Apply label doses")).toBeUndefined();
+      expect(button("Apply aged doses")).toBeUndefined();
+      expect(doseCells()).toEqual([["20 g", "20 g"]]);
+    }
+    expect(calculations()).toEqual([
+      "preview_hop_calculation",
+      "search_hop_calculation",
+      "search_hop_calculation",
+    ]);
     for (const reason of [
       "Original gravity is missing",
       "Planned pre-boil volume is missing",

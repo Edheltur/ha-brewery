@@ -256,14 +256,22 @@ const initialRangePlan = assignedRange
 let savedRangePlan;
 let rangeComparison;
 let rangeConfirmation;
+if (params.has("hopRange")) {
+  Object.assign(recipe.beerjson, {
+    type: "all grain",
+    batch_size: { unit: "l", value: 25 },
+    original_gravity: { unit: "sg", value: 1.055 },
+    boil: { boil_time: { unit: "min", value: 60 }, pre_boil_size: { unit: "l", value: 29 } },
+  });
+  if (missingHopInputs) {
+    delete recipe.beerjson.original_gravity;
+    delete recipe.beerjson.boil;
+  }
+}
 if (hopRange)
   recipe.beerjson.ingredients.hop_additions = assignedRange
     ? rangeRows.map(({ original }) => original)
     : [rangeHop];
-if (missingHopInputs) {
-  delete recipe.beerjson.original_gravity;
-  delete recipe.beerjson.boil;
-}
 const notesMode = params.get("recipeNotes");
 if (notesMode) {
   recipe.beerjson = await fetch("./recipe-notes.json").then((response) => response.json());
@@ -1301,11 +1309,21 @@ const callWS = async (msg) => {
         await new Promise((resolve) => (window.fixture.finishBasisPreview = resolve));
       }
       const missing = { status: "missing_input" };
+      const { original_gravity, boil, batch_size } = recipe.beerjson;
+      const missingInputs = [
+        !original_gravity && "original_gravity",
+        !boil && "boil",
+        !boil?.pre_boil_size && "pre_boil_volume",
+        !rangeBasis.conditions.chiller_type && "chiller",
+      ].filter(Boolean);
+      const hasMissingInputs = params.has("hopRange") && missingInputs.length > 0;
+      if (params.has("hopRange") && !batch_size?.value)
+        throw Error("Hop calculation needs the batch volume");
       const target = { status: "available", ibu_42: 36.1 };
       const current =
-        unknownRangeF || missingHopInputs ? missing : { status: "available", ibu_42: 22.8 };
+        unknownRangeF || hasMissingInputs ? missing : { status: "available", ibu_42: 22.8 };
       const original =
-        unknownRangeF || missingHopInputs ? missing : { status: "available", ibu_42: 20.5 };
+        unknownRangeF || hasMissingInputs ? missing : { status: "available", ibu_42: 20.5 };
       const result = {
         batch_id: msg.batch_id,
         batch_revision: savedRangePlan ? 6 : 5,
@@ -1317,14 +1335,12 @@ const callWS = async (msg) => {
           packages: structuredClone(rangePackages),
           ...(missingHopInputs && { author_ibu: { value: { value: 28, unit: "IBU" } } }),
         },
-        target: missingHopInputs ? missing : target,
+        target: hasMissingInputs ? missing : target,
         current,
         original,
-        ...(missingHopInputs && {
-          missing_inputs: ["original_gravity", "boil", "pre_boil_volume", "chiller"],
-        }),
+        ...(hasMissingInputs && { missing_inputs: missingInputs }),
       };
-      if (search && !missingHopInputs && !changedDose) {
+      if (search && !hasMissingInputs && !changedDose) {
         const label = {
           grams: assignedRange ? [35, 15] : [35],
           status: "confirmed",

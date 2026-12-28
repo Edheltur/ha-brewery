@@ -73,7 +73,30 @@ async function open(page, url, language, dark, mode) {
     };
     await check();
     await result.locator("h4").scrollIntoViewIfNeeded();
-    return { card, check };
+    return {
+      card,
+      check: async () => {
+        await check();
+        const calls = () =>
+          page.evaluate(() =>
+            window.calls
+              .filter(({ type }) => type.endsWith("_hop_calculation"))
+              .map(({ type }) => type.split("/").at(-1)),
+          );
+        await result
+          .getByText(ru ? "Подбор навесок ещё не запускался." : "Dose search has not been run.")
+          .waitFor();
+        assert.deepEqual(await calls(), ["preview_hop_calculation"]);
+        await card
+          .getByRole("button", { name: ru ? "Подобрать навески" : "Find hop doses" })
+          .click();
+        await result
+          .getByText(ru ? "Альтернативные навески недоступны" : "Alternatives unavailable")
+          .waitFor();
+        await check();
+        assert.deepEqual(await calls(), ["preview_hop_calculation", "search_hop_calculation"]);
+      },
+    };
   }
   const range = card.getByRole("button", {
     name: ru ? "Рассчитать диапазон IBU" : "Calculate IBU range",
@@ -395,6 +418,49 @@ async function open(page, url, language, dark, mode) {
     );
     assert.equal(await countPreviews(), previews + 1);
     assert.equal(await expandedCalls(), 1);
+    if (page.viewportSize().width === 384 && !ru) {
+      // Reset the TTL with an explicit request after installing the browser clock.
+      await page.clock.install();
+      await search.click();
+      await search.and(card.locator(":not([disabled])")).waitFor();
+      const panel = await basis.elementHandle();
+      const summary = await heading.elementHandle();
+      await heading.focus();
+      assert.equal(
+        await summary.evaluate((node) => node.getRootNode().activeElement === node),
+        true,
+      );
+      const heavyCalls = () =>
+        page.evaluate(
+          () =>
+            window.calls.filter(({ type }) => /(?:search|range)_hop_calculation$/.test(type))
+              .length,
+        );
+      const before = await heavyCalls();
+      await page.clock.fastForward(15_000);
+      await basis.waitFor({ state: "hidden" });
+      assert.equal(await basis.locator("p").count(), 0);
+      assert.equal(
+        await card
+          .locator(".calculation h4")
+          .evaluate((node) => node.getRootNode().activeElement === node),
+        true,
+      );
+      assert.equal(await heavyCalls(), before);
+      assert.equal(await countPreviews(), previews + 1);
+      await search.click();
+      await basis.getByText(/^smph-refresh/).waitFor();
+      assert.equal(await panel.evaluate((node) => node.isConnected), true);
+      assert.equal(
+        await summary.evaluate(
+          (node) => node.isConnected && node.getAttribute("aria-expanded") === "true",
+        ),
+        true,
+      );
+      assert.equal(await heavyCalls(), before + 1);
+      await panel.dispose();
+      await summary.dispose();
+    }
   }
 
   async function check() {
