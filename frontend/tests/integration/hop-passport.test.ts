@@ -367,6 +367,37 @@ it.each([
   },
 );
 
+it("formats aging estimates with HA numbers while preserving declared AA", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const row = passport("first");
+  const declared = 13.64488861;
+  row.package.facts.declared_aa_pct = declared;
+  const ui = await mount((message) =>
+    message.type === list
+      ? [row]
+      : {
+          evaluated_on: row.package.facts.observed_on,
+          aging: {
+            period_days: [0, 0, 0],
+            factor: 0.9803940892907503,
+            remaining_aa: declared / 100,
+          },
+        },
+  );
+  ui.client.value = { ...ui.client.value, locale: { number_format: "decimal_comma" } };
+  await flush();
+  await ui.edit();
+  await vi.advanceTimersByTimeAsync(350);
+  await flush();
+  const status = ui.host.querySelector(".passport-editor p[role=status]");
+  expect(status?.textContent).toContain("F 0,9804");
+  expect(status?.textContent).toContain("13,6 %");
+  expect(ui.host.textContent).toContain("Label AA 13,64488861 %");
+  expect(
+    ui.request.mock.calls.some(([request]) => JSON.stringify(request).includes(String(declared))),
+  ).toBe(true);
+});
+
 it.each(["day", "month"] as const)(
   "shows a zero retail period with a recorded %s date",
   async (precision) => {

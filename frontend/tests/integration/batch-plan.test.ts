@@ -261,8 +261,8 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
                       : initialPins,
               additions: request.additions,
             },
-            post_boil_l: 28,
-            evaporation_l: 3.5,
+            post_boil_l: stateChurn ? 28.123456789 : 28,
+            evaporation_l: stateChurn ? 3.456789 : 3.5,
           };
           if (manualFallback)
             return {
@@ -300,14 +300,14 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
           const label = {
             status: cap ? "unreachable" : "confirmed",
             improved_at_limit: improves,
-            grams: stateChurn ? [30, 15] : [neutral ? 20 : 30],
+            grams: stateChurn ? [30, 15] : [neutral ? 20.04321 : 30],
             forecast: result.current,
             scenario_forecast: result.target,
           };
           return {
             ...result,
             label,
-            limit_grams: 48,
+            limit_grams: stateChurn ? 60.1234567 : 48,
             ...(neutral && { direction: "neutral" }),
             aged: neutral
               ? { ...label, grams: [scenario.includes("lower") ? 19.9 : 20.1] }
@@ -318,7 +318,9 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
           expect(withPreview).toBe(true);
           return { packages: { [id]: evaluated } };
         case "brewery/batches/save_hop_plan": {
-          expect(request).toMatchObject({ additions: [{ grams: 31.5 }] });
+          expect(request).toMatchObject({
+            additions: [{ grams: manualFallback ? 31.543219 : 31.5 }],
+          });
           if (firstPin) {
             expect(request).toMatchObject({
               refresh_aging: withPreview,
@@ -541,6 +543,8 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
       expect(button("Find hop doses")).toHaveProperty("disabled", false);
       expect(button("Calculate IBU range")).toHaveProperty("disabled", false);
       expect(hops()?.textContent).toContain("F 0.9773");
+      expect(hops()?.textContent).toContain("28.12 L");
+      expect(hops()?.textContent).toContain("3.46 L");
       expect(hops()?.textContent).toContain("F 0.9804");
       expect(hops()?.textContent).toContain("11/2026");
       expect(hops()?.textContent).toContain("11/07/2026");
@@ -569,7 +573,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
       await nextTick();
 
       for (const [action, release, evidence, nextDose] of [
-        ["Find hop doses", () => releaseSearch, "48 g", 21],
+        ["Find hop doses", () => releaseSearch, "60.1 g", 21],
         ["Calculate IBU range", () => releaseRange, "22.8 IBU · 1/27", 22],
       ] as const) {
         const before = previews();
@@ -770,7 +774,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
     }
     applyButtons[0]?.click();
     await nextTick();
-    expect(grams()?.value).toBe(neutral || (cap && !improves) ? "20" : "30");
+    expect(grams()?.value).toBe(neutral ? "20.04321" : cap && !improves ? "20" : "30");
   }
   if (manualFallback) {
     await vi.waitFor(() => expect(hops()?.textContent).toContain("extract volume contribution"));
@@ -790,7 +794,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
     expect(button("Calculate IBU range")).toHaveProperty("disabled", true);
     expect(hops()?.textContent).toContain("Calculating scenario range");
   }
-  grams()!.value = "31,5";
+  grams()!.value = manualFallback ? "31,543219" : "31,5";
   grams()!.dispatchEvent(new Event("input", { bubbles: true }));
   await nextTick();
   if (liveSelection || firstPin) {

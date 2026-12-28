@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, useTemplateRef, watch } from "vue";
 import {
+  createQuantityFormatter,
   createRegionalNumberFormatter,
   formatCompactNumber,
   massInGrams,
@@ -23,6 +24,17 @@ const props = defineProps<{
 const emit = defineEmits<{ calculate: [] }>();
 const { i18n, formatting, language, numberFormat } = useRecipeScreenUi();
 const { value } = useReportFormat();
+const quantities = computed(() =>
+  createQuantityFormatter(i18n.value, language.value, numberFormat.value),
+);
+function hopMass(grams: number | null) {
+  return (
+    quantities.value.quantity(
+      grams === null ? null : { value: grams, unit: "g" },
+      "ingredientDose",
+    ) ?? "—"
+  );
+}
 const ibuFormatter = computed(() =>
   createRegionalNumberFormatter(language.value, numberFormat.value, { maximumFractionDigits: 1 }),
 );
@@ -205,11 +217,11 @@ function calculate() {
             <small v-if="row.timing">{{ row.timing }}</small>
           </th>
           <td>
-            {{ value(row.planned, "g")
+            {{ hopMass(row.planned)
             }}<small v-if="row.planAA !== undefined">{{ value(row.planAA, "%") }} AA</small>
           </td>
           <td>
-            {{ value(row.actual, "g")
+            {{ hopMass(row.actual)
             }}<small v-if="row.factAA !== undefined">{{ value(row.factAA, "%") }} AA</small>
           </td>
         </tr>
@@ -286,14 +298,18 @@ function calculate() {
         <strong>{{ row.name ?? `#${row.index + 1}` }}</strong>
         <dl>
           <dt>{{ t("recipe_dose") }}</dt>
-          <dd>{{ value(row.original, "g") }}</dd>
+          <dd>{{ hopMass(row.original) }}</dd>
           <template v-if="row.pin">
             <dt>{{ t("package_date") }}</dt>
             <dd>{{ row.pin.evaluated_on }}</dd>
             <dt>{{ t("aging_version") }}</dt>
             <dd>{{ row.pin.aging_version }}</dd>
             <dt>F</dt>
-            <dd>{{ value(row.pin.aging?.factor ?? null, "1") }}</dd>
+            <dd>
+              {{
+                row.pin.aging ? quantities.number(row.pin.aging.factor, "1", "hopAgingFactor") : "—"
+              }}
+            </dd>
           </template>
           <template v-if="row.portion">
             <dt>{{ t("package_date_fact") }}</dt>

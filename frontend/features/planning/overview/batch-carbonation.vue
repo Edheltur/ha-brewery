@@ -7,6 +7,7 @@ import DecimalInput from "../../../shared/forms/decimal-input.vue";
 import { confirmDeletion, restoreDeletionFocus } from "../../../shared/ha/ha-confirm-deletion";
 import { useHaComponents, type HaSelectorConfig } from "../../../shared/ha/ha-components";
 import { useRecipeScreenUi } from "../../../shared/components/recipe-screen-ui";
+import { createQuantityFormatter } from "../../../shared/formatting/quantity-format";
 import { formatDateTime, zonedWallTime } from "../../../shared/formatting/date-time-format";
 import { callBreweryWS, wsErrorCode } from "../../../websocket/home-assistant";
 import type { Commands } from "../../../websocket/models.jsonschema";
@@ -47,7 +48,10 @@ type Fields = {
 };
 
 const props = defineProps<{ batchId: string; visible: boolean; sessions?: Session[] }>();
-const { hass, i18n } = useRecipeScreenUi();
+const { hass, i18n, language, numberFormat } = useRecipeScreenUi();
+const quantities = computed(() =>
+  createQuantityFormatter(i18n.value, language.value, numberFormat.value),
+);
 const t = (key: string) => i18n.value.translateDynamic(`carbonation.${key}`);
 const fieldLabel = (key: string) => t(key)?.replace(/, (?:bar|бар|°C|vols|L|л|g|г)$/i, "");
 const form = ref<
@@ -466,7 +470,7 @@ function saveForced(estimate: boolean) {
 function forcedGrams(value?: number) {
   if (value === undefined) return t("unknown");
   return i18n.value.translateDynamic("carbonation.priming_grams", {
-    mass: formatNumber(Math.abs(value) < 0.5 ? 0 : value, 0),
+    mass: formatNumber(value, "g"),
   });
 }
 const primingControls = computed(() => {
@@ -601,7 +605,9 @@ function primingMass(result?: PrimingResult) {
   const mass = result?.mass_g;
   if (mass === undefined) return t("unknown");
   if (mass > 0 && mass < 1) return t("priming_below_step");
-  return i18n.value.translateDynamic("carbonation.priming_grams", { mass: formatNumber(mass, 0) });
+  return i18n.value.translateDynamic("carbonation.priming_grams", {
+    mass: formatNumber(mass, "g"),
+  });
 }
 function changeMethod() {
   if (!fields.value) return;
@@ -647,11 +653,8 @@ watch(previewRequest, (request, _, onCleanup) => {
   });
 });
 
-function formatNumber(value: number, precision = 2, minimumFractionDigits = 0) {
-  return Intl.NumberFormat(hass.value?.language ?? "en", {
-    maximumFractionDigits: precision,
-    minimumFractionDigits,
-  }).format(value);
+function formatNumber(value: number, unit: "l" | "vols" | "C" | "bar" | "sg" | "hr" | "g") {
+  return quantities.value.number(value, unit, "carbonation");
 }
 function formatTime(value?: string) {
   return value && hass.value ? formatDateTime(value, hass.value) : t("unknown");
@@ -660,7 +663,7 @@ function identity(row: Session) {
   const values = [
     t(row.method === "spunding" ? "spunding_method" : row.method),
     row.destination,
-    row.volume_l === undefined ? undefined : `${formatNumber(row.volume_l)} L`,
+    row.volume_l === undefined ? undefined : `${formatNumber(row.volume_l, "l")} L`,
     formatTime(row.started_at),
   ];
   return [...values.filter(Boolean), `#${row.id}`].join(" · ");
@@ -1328,7 +1331,7 @@ function submitHaForm(event: Event) {
 
 function duration(start?: string, end = now()) {
   return start
-    ? `${formatNumber(Math.max(0, (Date.parse(end) - Date.parse(start)) / 3_600_000), 1)} ${t("hours")}`
+    ? `${formatNumber(Math.max(0, (Date.parse(end) - Date.parse(start)) / 3_600_000), "hr")} ${t("hours")}`
     : t("unknown");
 }
 </script>
@@ -1366,11 +1369,11 @@ function duration(start?: string, end = now()) {
               · {{ duration(row.started_at, row.ended_at) }}</template
             >
             <template v-if="row.target_vols !== undefined">
-              · {{ t("target") }} · {{ formatNumber(row.target_vols, 1) }}</template
+              · {{ t("target") }} · {{ formatNumber(row.target_vols, "vols") }}</template
             >
             <template v-if="snapshot?.final_estimates_vols?.[row.id] !== undefined">
               · {{ t("estimate") }} ·
-              {{ formatNumber(snapshot.final_estimates_vols[row.id]!, 1) }}</template
+              {{ formatNumber(snapshot.final_estimates_vols[row.id]!, "vols") }}</template
             >
           </span>
           <ha-icon slot="end" icon="mdi:chevron-right" aria-hidden="true" />
@@ -1405,10 +1408,10 @@ function duration(start?: string, end = now()) {
         {{ t("duration") }} · {{ duration(session.started_at, session.ended_at) }}
       </p>
       <p v-if="session.target_vols !== undefined">
-        {{ t("target") }} · {{ formatNumber(session.target_vols, 1) }}
+        {{ t("target") }} · {{ formatNumber(session.target_vols, "vols") }}
       </p>
       <p v-if="live && !form && displayedTemperature !== undefined">
-        {{ t("temperature") }} · {{ formatNumber(displayedTemperature, 1) }}
+        {{ t("temperature") }} · {{ formatNumber(displayedTemperature, "C") }}
         <template v-if="temperatureSample">
           · {{ temperatureSample.entityId }} · {{ formatTime(temperatureSample.at) }}
           <template v-if="temperatureSample.cached"
@@ -1426,17 +1429,17 @@ function duration(start?: string, end = now()) {
         }}
         <template v-if="live">
           <template v-if="linkedGravity.sg !== undefined">
-            · SG {{ formatNumber(linkedGravity.sg, 4) }} · {{ linkedGravity.entity }}
+            · SG {{ formatNumber(linkedGravity.sg, "sg") }} · {{ linkedGravity.entity }}
           </template>
           · {{ t(linkedGravity.status) }}
         </template>
       </p>
       <p v-if="spunding && lastGravity?.sg_20_20 !== undefined">
-        {{ t("gravity_manual") }} · {{ formatNumber(lastGravity.sg_20_20, 4) }} ·
+        {{ t("gravity_manual") }} · {{ formatNumber(lastGravity.sg_20_20, "sg") }} ·
         {{ formatTime(lastGravity.at) }}
       </p>
       <p v-if="lastPressure?.pressure_bar !== undefined">
-        {{ t("last_pressure") }} · {{ formatNumber(lastPressure.pressure_bar) }} bar ·
+        {{ t("last_pressure") }} · {{ formatNumber(lastPressure.pressure_bar, "bar") }} bar ·
         {{ formatTime(lastPressure.at) }}
         <template v-if="lastPressureSource">· {{ lastPressureSource }}</template>
       </p>
@@ -1452,7 +1455,7 @@ function duration(start?: string, end = now()) {
         </p>
         <p v-if="session.forced_co2?.calculation.residual_vols !== undefined">
           {{ t("forced_residual_vols") }} ·
-          {{ formatNumber(session.forced_co2.calculation.residual_vols, 3) }}
+          {{ formatNumber(session.forced_co2.calculation.residual_vols, "vols") }}
         </p>
         <p v-if="session.forced_co2?.calculation.limited_estimate">
           {{ t("forced_limited") }}
@@ -1483,7 +1486,7 @@ function duration(start?: string, end = now()) {
             session.priming.actual_mass_g === undefined
               ? t("unknown")
               : i18n.translateDynamic("carbonation.priming_grams", {
-                  mass: formatNumber(session.priming.actual_mass_g, 6),
+                  mass: quantities.number(session.priming.actual_mass_g, "g", "primingDetails"),
                 })
           }}
         </p>
@@ -1496,20 +1499,24 @@ function duration(start?: string, end = now()) {
             {{
               session.priming.calculation?.residual_vols === undefined
                 ? t("unknown")
-                : formatNumber(session.priming.calculation.residual_vols, 6) + " vols"
+                : formatNumber(session.priming.calculation.residual_vols, "vols") + " vols"
             }}
           </p>
           <p>{{ t(session.priming.source) }} · {{ formatTime(session.priming.source_at) }}</p>
           <p v-if="session.priming.temperature_c !== undefined">
-            {{ formatNumber(session.priming.temperature_c) }} °C
+            {{ formatNumber(session.priming.temperature_c, "C") }} °C
           </p>
           <p v-if="session.priming.pressure_bar !== undefined">
-            {{ formatNumber(session.priming.pressure_bar) }} bar
+            {{ formatNumber(session.priming.pressure_bar, "bar") }} bar
           </p>
           <p>
             {{ session.priming.calculation?.model
             }}<template v-if="session.priming.calculation?.factor !== undefined">
-              · {{ formatNumber(session.priming.calculation.factor, 6) }} g/(L·vol)</template
+              ·
+              {{
+                quantities.number(session.priming.calculation.factor, "g/(L·vol)", "primingDetails")
+              }}
+              g/(L·vol)</template
             >
           </p>
           <p v-if="session.priming.calculation?.limited_estimate">{{ t("priming_limited") }}</p>
@@ -1522,11 +1529,12 @@ function duration(start?: string, end = now()) {
       </template>
       <template v-else-if="session.final_measurements">
         <p v-if="session.final_measurements.pressure_bar !== undefined">
-          {{ t("final_pressure") }} · {{ formatNumber(session.final_measurements.pressure_bar) }}
+          {{ t("final_pressure") }} ·
+          {{ formatNumber(session.final_measurements.pressure_bar, "bar") }}
         </p>
         <p v-if="session.final_measurements.temperature_c !== undefined">
           {{ t("final_temperature") }} ·
-          {{ formatNumber(session.final_measurements.temperature_c) }}
+          {{ formatNumber(session.final_measurements.temperature_c, "C") }}
         </p>
         <p>
           {{ t("estimate") }} ·
@@ -1540,7 +1548,7 @@ function duration(start?: string, end = now()) {
                       ? "outside_model"
                       : "unknown",
                 )
-              : formatNumber(finalCalculation.equilibrium_estimate_vols, 1)
+              : formatNumber(finalCalculation.equilibrium_estimate_vols, "vols")
           }}
         </p>
         <p v-if="session.final_measurements.note">{{ session.final_measurements.note }}</p>
@@ -1600,7 +1608,7 @@ function duration(start?: string, end = now()) {
     </p>
     <p v-if="pressureCalculation?.recommended_pressure_bar !== undefined">
       {{ t("recommendation") }} ·
-      {{ formatNumber(pressureCalculation.recommended_pressure_bar) }} bar
+      {{ formatNumber(pressureCalculation.recommended_pressure_bar, "bar") }} bar
     </p>
     <p
       v-else-if="
@@ -1626,7 +1634,12 @@ function duration(start?: string, end = now()) {
       "
     >
       {{ t("deviation") }} ·
-      {{ formatNumber(lastPressure.pressure_bar - measuredCalculation.recommended_pressure_bar) }}
+      {{
+        formatNumber(
+          lastPressure.pressure_bar - measuredCalculation.recommended_pressure_bar,
+          "bar",
+        )
+      }}
       bar
     </p>
     <div v-if="form === 'forced_mass'" class="fields">
@@ -1676,7 +1689,7 @@ function duration(start?: string, end = now()) {
         <p>{{ t("forced_required") }} · {{ forcedGrams(forcedAccepted.calculation.required_g) }}</p>
         <p v-if="forcedAccepted.calculation.residual_vols !== undefined">
           {{ t("forced_residual_vols") }} ·
-          {{ formatNumber(forcedAccepted.calculation.residual_vols, 3) }}
+          {{ formatNumber(forcedAccepted.calculation.residual_vols, "vols") }}
         </p>
         <p v-if="forcedAccepted.calculation.limited_estimate">{{ t("forced_limited") }}</p>
         <p v-if="forcedAccepted.calculation.liquid_delta_g !== undefined">
@@ -1804,7 +1817,7 @@ function duration(start?: string, end = now()) {
             >
               {{
                 i18n.translateDynamic("carbonation.priming_transfer_hint", {
-                  volume: formatNumber(snapshot.transferred_volume_l),
+                  volume: formatNumber(snapshot.transferred_volume_l, "l"),
                 })
               }}
             </p>
@@ -1882,14 +1895,13 @@ function duration(start?: string, end = now()) {
               {{
                 primingPreview?.residual_vols === undefined
                   ? t("unknown")
-                  : formatNumber(primingPreview.residual_vols, 6, equilibriumResidual ? 6 : 0) +
-                    " vols"
+                  : formatNumber(primingPreview.residual_vols, "vols") + " vols"
               }}
             </p>
             <p role="status">
               {{ t("priming_dose") }} · {{ primingMass(primingPreview) }}
               <template v-if="previewRequest?.volume_l !== undefined">
-                · {{ formatNumber(previewRequest.volume_l) }} L</template
+                · {{ formatNumber(previewRequest.volume_l, "l") }} L</template
               >
             </p>
             <p v-if="primingPreviewFailed">{{ t("invalid") }}</p>
@@ -2145,20 +2157,22 @@ function duration(start?: string, end = now()) {
               >)
             </template>
             <template v-if="item.sg_20_20 !== undefined">
-              · {{ formatNumber(item.sg_20_20, 4) }}
+              · {{ formatNumber(item.sg_20_20, "sg") }}
             </template>
             <template v-if="item.temperature_at"> · {{ formatTime(item.temperature_at) }}</template>
             <template v-if="item.pressure_bar !== undefined">
-              · {{ formatNumber(item.pressure_bar) }} bar</template
+              · {{ formatNumber(item.pressure_bar, "bar") }} bar</template
             >
             <template v-if="item.temperature_c !== undefined">
-              · {{ formatNumber(item.temperature_c) }} °C</template
+              · {{ formatNumber(item.temperature_c, "C") }} °C</template
             >
             <template v-if="item.pressure_before_bar !== undefined">
-              · {{ t("pressure_before") }} {{ formatNumber(item.pressure_before_bar) }}</template
+              · {{ t("pressure_before") }}
+              {{ formatNumber(item.pressure_before_bar, "bar") }}</template
             >
             <template v-if="item.pressure_after_bar !== undefined">
-              · {{ t("pressure_after") }} {{ formatNumber(item.pressure_after_bar) }}</template
+              · {{ t("pressure_after") }}
+              {{ formatNumber(item.pressure_after_bar, "bar") }}</template
             >
             <div class="actions">
               <ha-button @click="enterFact(item.kind, item)" :disabled.prop="blocked">{{

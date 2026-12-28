@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { createQuantityFormatter } from "../../shared/formatting/quantity-format";
 import {
   computed,
   onMounted,
@@ -232,8 +233,8 @@ const retailZero = computed(
       facts.purchased?.precision === "day" &&
       facts.retail_repacked.value === facts.purchased.value),
 );
-const estimateFormat = computed(
-  () => new Intl.NumberFormat(props.hass.language, { maximumFractionDigits: 2 }),
+const quantities = computed(() =>
+  createQuantityFormatter(locale.value, props.hass.language, props.hass.locale?.number_format),
 );
 function setTemperature(key: "home_storage" | "retail_storage", value: string) {
   if (key === "home_storage") {
@@ -412,10 +413,10 @@ function save() {
     </p>
     <p v-else-if="preview?.aging" role="status">
       {{ t("hop_passport.aging_estimate") }} · {{ preview.evaluated_on }} · F
-      {{ estimateFormat.format(preview.aging.factor) }}
+      {{ quantities.number(preview.aging.factor, "1", "hopAgingFactor") }}
       <template v-if="preview.aging.remaining_aa !== null">
         · {{ t("hop_passport.remaining_aa") }}
-        {{ estimateFormat.format(preview.aging.remaining_aa * 100) }} %
+        {{ quantities.number(preview.aging.remaining_aa * 100, "%", "hopRemainingAlpha") }} %
       </template>
     </p>
     <template v-if="preview?.aging">

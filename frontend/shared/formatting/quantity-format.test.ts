@@ -190,3 +190,34 @@ it("separates canonical summary steps, water preparation, and exact readings", a
   expect(format.number(-0.002, "l", "calculatedWater")).toBe(">\u00a0-0,01");
   expect(format.number(0.002, "l", "calculatedWater")).toBe("<\u00a00,01");
 });
+
+it.each([
+  ["en", "decimal_comma", ","],
+  ["ru", "comma_decimal", "."],
+] as const)(
+  "formats hopping and carbonation summaries in %s with HA %s",
+  async (language, regional, separator) => {
+    const format = createQuantityFormatter(await localization(language), language, regional);
+    const number = (text: string) => text.replace(".", separator);
+    expect(format.number(0.9773345336599928, "1", "hopAgingFactor")).toBe(number("0.9773"));
+    expect(format.number(0.9803940892907503, "1", "hopAgingFactor")).toBe(number("0.9804"));
+    expect(format.number(1, "1", "hopAgingFactor")).toBe("1");
+    expect(format.number(0, "1", "hopAgingFactor")).toBe("0");
+    expect(format.number(0.000001, "1", "hopAgingFactor")).toBe(number("< 0.0001"));
+    expect(format.quantity(undefined, "hopAgingFactor")).toBeUndefined();
+    expect(format.number(13.64488661, "%", "hopRemainingAlpha")).toBe(number("13.6"));
+    expect(format.number(28.123456789, "l", "hopCalculation")).toBe(number("28.12"));
+    expect(format.number(3.456789, "l", "hopCalculation")).toBe(number("3.46"));
+    expect(format.number(60.1234567, "g", "hopCalculation")).toBe(number("60.1"));
+    expect(format.number(1.234567, "vols", "carbonation")).toBe(number("1.2"));
+    expect(format.number(0.002, "vols", "carbonation")).toBe(number("< 0.1"));
+    expect(format.number(4.433123, "g/(L·vol)", "primingDetails")).toBe(number("4.433"));
+    expect(format.number(123.456789, "g", "primingDetails")).toBe(number("123.5"));
+    expect(format.number(0.123456, "bar", "carbonation")).toBe(number("0.12"));
+    expect(format.number(12.345678, "C", "carbonation")).toBe(number("12.3"));
+    expect(format.number(1.021, "sg", "carbonation")).toBe(number("1.0210"));
+    expect(format.number(-12.35, "C", "carbonation")).toBe(number("-12.4"));
+    expect(format.number(0.49, "g", "carbonation")).toBe("< 1");
+    expect(format.number(-0.49, "g", "carbonation")).toBe("> -1");
+  },
+);

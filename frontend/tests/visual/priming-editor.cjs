@@ -41,7 +41,7 @@ module.exports = {
     await editor.getByLabel(language === "ru" ? "Цель" : "Target", { exact: true }).fill("2.4");
     await editor.getByLabel(messages.priming_source_at, { exact: true }).fill("2026-01-01T10:00");
     await editor.getByLabel(messages.priming_effective_temperature, { exact: true }).fill("20");
-    await editor.getByText(language === "ru" ? /0,842211 vols/ : /0\.842211 vols/).waitFor();
+    await editor.getByText(language === "ru" ? /0,8 vols/ : /0\.8 vols/).waitFor();
     await editor.getByText(language === "ru" ? /104 г/ : /104 g/).waitFor();
     async function check() {
       assert.equal(await editor.locator("ha-selector").count(), 4);

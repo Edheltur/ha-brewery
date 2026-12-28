@@ -1462,7 +1462,7 @@ it("reports pinned label AA and the original target independently of hop contrib
     occurred_at: brewObserved,
     ingredient_kind: "hop",
     recipe_addition_index: 0,
-    amount: { value: 31.5, unit: "g" },
+    amount: { value: 0.031549, unit: "kg" },
   } as const;
   const projection = {
     accepted: { baseline_ibu: 25.3, model_version: "smph-1", input_basis: "a".repeat(64) },
@@ -1481,14 +1481,14 @@ it("reports pinned label AA and the original target independently of hop contrib
     passport: { facts: { declared_aa_pct: 9.1 } },
     evaluated_on: "2026-10-25",
     aging_version: "test",
-    unavailable_reason: "missing_start",
+    aging: { factor: 0.9773345336599928 },
   };
   const planned = (grams: number) => [
     { index: 0, name: "Northern Brewer", amount: { value: grams, unit: "g" as const } },
     { index: 1, name: "Saaz", amount: { value: 2, unit: "g" as const } },
   ];
   let report = brewReport(state.revision, {
-    planned_hops: planned(31.5),
+    planned_hops: planned(31.549),
     additions: [addition],
     conclusion_issues: [],
     factual_ibu: projection,
@@ -1548,6 +1548,7 @@ it("reports pinned label AA and the original target independently of hop contrib
       element.textContent?.trim(),
       element.nextElementSibling?.textContent?.trim(),
     ]);
+  expect(values()).toContainEqual(["F", "0.9773"]);
   expect(values()).toContainEqual(["Original SMPH target", expect.stringContaining("25.4")]);
   expect(values()).toContainEqual(["Start plan · day 42", expect.stringMatching(/26\.1.*smph-1/)]);
   expect(values().some(([, value]) => value?.startsWith("24 "))).toBe(true);

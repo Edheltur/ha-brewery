@@ -35,6 +35,36 @@ async function behavior(browser, { url, manifest }, inputs, names = []) {
         "kettle-volumes",
       ]) {
     console.log(manifest.sha, name);
+    if (["carbonation-precision", "forced-co2", "priming-editor"].includes(name)) {
+      const charts = name === "carbonation-precision";
+      const scenario = charts ? require("./spunding-gravity.cjs") : scenarios[name];
+      for (const width of [320, 360, 768]) {
+        for (const language of ["en", "ru"]) {
+          await withPage(
+            { viewport: { width: width + 24, height: 900 } },
+            async (page) => {
+              const { card, check } = await scenario.open(
+                page,
+                url,
+                language,
+                language === "ru",
+                charts,
+              );
+              const actual = await card.evaluate((node) => {
+                document.documentElement.style.fontSize = node.style.fontSize = "20px";
+                node.style.setProperty("--ha-font-size-m", "20px");
+                return node.getBoundingClientRect().width;
+              });
+              assert.equal(actual, width);
+              if (!charts) await check();
+            },
+            language,
+          );
+          console.log(name, width, language, "20px passed");
+        }
+      }
+      continue;
+    }
     if (name === "hop-passport") {
       const scenario = require("./hop-passport.cjs");
       for (const width of [320, 360, 768]) {
@@ -174,8 +204,8 @@ async function behavior(browser, { url, manifest }, inputs, names = []) {
       const scenario = scenarios[name];
       for (const [width, language, dark, fontSize] of [
         [320, "ru", true, 28],
-        [360, "en", false, 14],
-        [768, "ru", false, 14],
+        [360, "en", false, 20],
+        [768, "ru", false, 20],
       ]) {
         await withPage(
           { viewport: { width: width + 24, height: 1100 } },
