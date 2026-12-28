@@ -9,7 +9,7 @@
 1. Open the **Edit hop plan** pencil next to the **Hopping** heading. For an addition, select **Choose package**. Pick a saved package, select **New passport** to record a new one or continue without a package. Select the row to assign the package, or use its pencil button to edit it. Administrators can delete the package from the editor.
 2. Copy the name, hop form and alpha acid content (AA) from the label. Leave unknown AA unknown instead of copying a variety average. For aging estimates, check the harvest year, packing and purchase dates, and storage conditions at the retailer and at home. If you reschedule the brew, check the assessment date and use **Refresh aging estimate** if needed.
 3. Check the grams for each addition. Select **Allow dose adjustment** for eligible rows the search may adjust. Select **Find hop doses**. Compare recipe and current doses, **By label** and **With aging** options, the target and the day-42 forecast.
-4. If the recommendation suits you, select **Apply doses** to copy the amounts into the editor. Check the forecast again and select **Save**. If the package record or plan has changed, reload it and review your selection before confirming.
+4. Select **Apply label doses** or **Apply aged doses** when that option is available. The action copies the entire set of doses into the draft. Check the forecast again and select **Save**. If the package record or plan has changed, reload it and review your selection before confirming.
 
 Enter the month and year of purchase, industrial packaging and retail repacking when known. If the retail pack gives only a manufacture date, enter its month and year as the repacking date. The estimate uses a representative day for each month and assumes barrier packaging at the shop (SF=0.5). When the repacking date is unknown, the estimate uses industrial storage conditions up to purchase. Open **Calculation basis** to see those days and assumptions. A new passport uses the Home Assistant date at submission. Editing keeps the original observation date. Confirm the country suggested by the variety card or enter the growing location yourself.
 
@@ -19,7 +19,9 @@ The passport, plan, and report show the aging factor F with up to four decimal p
 
 ## Interpret IBU estimates
 
-Brewery estimates whole-batch bitterness with the SMPH model. Distinguish the author's estimate from the target calculated from the original recipe. Results depend on hop properties, volume, gravity, boil and cooling. Without an aging estimate, a label-based forecast may be conditional. An unreachable target differs from an exhausted calculation budget. In the latter case the search was inconclusive.
+Brewery estimates whole-batch bitterness with the SMPH model. The top of the result shows the SMPH target from the original recipe (F=1) and the day-42 forecast for the current doses. The author's estimate appears separately. Results depend on hop properties, volume, gravity, boil and cooling. Without an aging estimate, a label-based forecast may be conditional. An unreachable target differs from an exhausted calculation budget. In the latter case the search was inconclusive.
+
+The forecast comparison pairs the conditional label forecast (F=1) with its range. The next line shows the forecast for those doses with the selected hops. The dose comparison groups quantities by addition and timing. When the search falls back to a reserve set, its doses identify the basis of the forecast and range. Reasons for unavailable estimates appear next to the results.
 
 **Calculate IBU range** explores additional raw material scenarios. Check the coverage. The bounds describe the scenarios evaluated. They give no measure of forecast accuracy or guarantee of a laboratory result.
 

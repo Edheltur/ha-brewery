@@ -8,6 +8,8 @@ module.exports = {
   "spunding-editor": require("./spunding-editor.cjs"),
   "spunding-gravity": require("./spunding-gravity.cjs"),
   "hop-range": require("./hop-range.cjs"),
+  "hop-unavailable": require("./hop-range.cjs").unavailable,
+  "hop-unknown-f": require("./hop-range.cjs").unknown,
   "non-grain-transfer": require("./non-grain-report.cjs")("transfer"),
   "non-grain-transfer-missing": require("./non-grain-report.cjs")("transfer-missing"),
   "non-grain-heat": require("./non-grain-report.cjs")("heat"),

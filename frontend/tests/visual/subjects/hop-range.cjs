@@ -1,6 +1,8 @@
 const assert = require("node:assert/strict");
 
-async function open(page, url, language, dark) {
+async function open(page, url, language, dark, mode) {
+  const unavailable = mode === "unavailable";
+  const unknown = mode === "unknown";
   const params = new URLSearchParams({
     batch: "planned",
     hopRange: "",
@@ -9,8 +11,8 @@ async function open(page, url, language, dark) {
     lang: language,
   });
   if (dark) params.set("dark", "");
+  if (unavailable) params.set("unavailableHopResult", "");
   params.set("refreshHopBasis", "");
-  const unknown = (await page.evaluate(() => innerWidth)) < 400;
   if (unknown) params.set("unknownRangeF", "");
   await page.goto(new URL("?" + params, url).href);
   const card = page.locator("brewery-card");
@@ -19,12 +21,176 @@ async function open(page, url, language, dark) {
   const ru = language === "ru";
   const edit = card.getByRole("button", { name: ru ? "Изменить план охмеления" : "Edit hop plan" });
   await edit.click();
+  if (unavailable) {
+    const result = card.locator(".calculation");
+    const check = async () => {
+      await result
+        .getByText(ru ? /Авторская оценка.*28 IBU/ : /Author's estimate.*28 IBU/)
+        .waitFor();
+      for (const reason of ru
+        ? [
+            /Начальная плотность отсутствует/,
+            /Нет параметров кипячения/,
+            /Нет планового объёма/,
+            /Не задан способ охлаждения/,
+          ]
+        : [
+            /Original gravity is missing/,
+            /Boil settings are missing/,
+            /Planned pre-boil volume is missing/,
+            /No cooling method/,
+          ]) {
+        assert.equal(await result.getByText(reason).count(), 1);
+      }
+      assert.equal(await result.locator(".bitterness").getByText("—", { exact: true }).count(), 2);
+      assert.equal(await result.getByRole("button", { name: /Apply|Применить/ }).count(), 0);
+      assert.deepEqual(
+        await card
+          .locator(".dose-comparison tbody tr")
+          .evaluateAll((rows) =>
+            rows.map((row) =>
+              [...row.cells].slice(1).map((cell) => cell.lastElementChild.textContent.trim()),
+            ),
+          ),
+        [
+          ["20 " + (ru ? "г" : "g"), "20 " + (ru ? "г" : "g")],
+          ["15 " + (ru ? "г" : "g"), "15 " + (ru ? "г" : "g")],
+        ],
+      );
+      const draft = await page.evaluate(() => window.fixture.hopCalculation.draft);
+      assert.equal("chiller_type" in draft.basis.conditions, false);
+      assert.ok(
+        await result
+          .locator(".dose-comparison")
+          .evaluate((node) => node.scrollWidth <= node.clientWidth),
+      );
+      assert.equal(
+        await card
+          .getByRole("button", { name: ru ? "Сохранить" : "Save", exact: true })
+          .evaluate((node) => node.disabled),
+        false,
+      );
+    };
+    await check();
+    await result.locator("h4").scrollIntoViewIfNeeded();
+    return {
+      card,
+      check: async () => {
+        await check();
+        const calls = () =>
+          page.evaluate(() =>
+            window.calls
+              .filter(({ type }) => type.endsWith("_hop_calculation"))
+              .map(({ type }) => type.split("/").at(-1)),
+          );
+        await result
+          .getByText(ru ? "Подбор навесок ещё не запускался." : "Dose search has not been run.")
+          .waitFor();
+        assert.deepEqual(await calls(), ["preview_hop_calculation"]);
+        await card
+          .getByRole("button", { name: ru ? "Подобрать навески" : "Find hop doses" })
+          .click();
+        await result
+          .getByText(ru ? "Альтернативные навески недоступны" : "Alternatives unavailable")
+          .waitFor();
+        await check();
+        assert.deepEqual(await calls(), ["preview_hop_calculation", "search_hop_calculation"]);
+      },
+    };
+  }
   const range = card.getByRole("button", {
     name: ru ? "Рассчитать диапазон IBU" : "Calculate IBU range",
   });
   const search = card.getByRole("button", {
     name: ru ? "Подобрать навески" : "Find hop doses",
   });
+  const apply = card.getByRole("button", {
+    name: ru ? "Применить по этикетке" : "Apply label doses",
+  });
+  const basis = card.locator(".calculation ha-expansion-panel");
+  await basis.getByText(/^smph-1/).waitFor({ state: "attached" });
+  await search.click();
+  const searchResult = await page.waitForFunction(
+    () => window.fixture.hopCalculation?.comparison_id === "search-comparison",
+  );
+  await searchResult.dispose();
+  if (unknown) {
+    await apply.waitFor();
+    await range.click();
+    await page.waitForFunction(() => Boolean(window.fixture.finishRange));
+    await page.evaluate(() => window.fixture.finishRange());
+    const conditional = card.getByText(
+      ru ? /Условный диапазон:.*9\/9/ : /Conditional range:.*9\/9/,
+    );
+    await conditional.waitFor();
+    const before = await page.evaluate(() => ({
+      calculation: window.fixture.hopCalculation,
+      searchAndRange: window.calls.filter(({ type }) =>
+        /(?:search|range)_hop_calculation$/.test(type),
+      ),
+    }));
+    assert.deepEqual(
+      before.searchAndRange.map(({ type, comparison_id }) => [
+        type.split("/").at(-1),
+        comparison_id,
+      ]),
+      [
+        ["search_hop_calculation", undefined],
+        ["range_hop_calculation", "search-comparison"],
+      ],
+    );
+    const result = before.calculation;
+    const first = result.draft.additions[0];
+    assert.equal(first.grams, 31.5);
+    assert.equal("aging" in result.draft.packages[first.package_id], false);
+    assert.equal("confirmation_id" in result, false);
+    assert.equal(result.target.ibu_42, 36.1);
+    assert.equal(result.label.scenario_forecast.ibu_42, 36.1);
+    for (const forecast of [result.original, result.current, result.label.forecast]) {
+      assert.deepEqual(forecast, { status: "missing_input" });
+    }
+    const display = card.locator(".calculation");
+    const fmt = ru ? "36,1 IBU" : "36.1 IBU";
+    assert.deepEqual(await display.locator(".bitterness strong").allTextContents(), [fmt, "—"]);
+    assert.equal(
+      await conditional.locator("..").locator(".forecast-line strong").last().innerText(),
+      "—",
+    );
+    await display
+      .getByText(
+        ru ? "Нужен год урожая или дата упаковки." : "Harvest year or a packing date is needed.",
+        { exact: true },
+      )
+      .filter({ visible: true })
+      .waitFor();
+    assert.equal(await display.getByText(/0\/\?/).count(), 3);
+    await display.locator("h4").scrollIntoViewIfNeeded();
+    return {
+      card,
+      check: async () => {
+        assert.ok(
+          await display
+            .locator(".dose-comparison")
+            .evaluate((node) => node.scrollWidth <= node.clientWidth),
+        );
+        await apply.click();
+        await page.waitForFunction(
+          () => window.fixture.hopCalculation.draft.additions[0].grams === 35,
+        );
+        await card.getByRole("button", { name: ru ? "Сохранить" : "Save", exact: true }).click();
+        await edit.waitFor();
+        const writes = await page.evaluate(() =>
+          window.calls.filter(({ type }) => type.endsWith("/save_hop_plan")),
+        );
+        assert.equal(writes.length, 1);
+        assert.equal("confirmation_id" in writes[0], false);
+        assert.deepEqual(
+          writes[0].additions.map(({ grams }) => grams),
+          [35, 15],
+        );
+      },
+    };
+  }
   const result = card
     .getByText(ru ? /По сценариям сырья:.*3\/27/ : /Raw material scenarios:.*3\/27/)
     .filter({ visible: true });
@@ -33,13 +199,11 @@ async function open(page, url, language, dark) {
       () => window.calls.filter((call) => call.type.endsWith("/range_hop_calculation")).length,
     );
   const fore = card.locator(".forecasts");
-  const basis = card.locator(".calculation ha-expansion-panel");
   const heading = basis.locator("[part=summary]");
   const countPreviews = () =>
     page.evaluate(
       () => window.calls.filter(({ type }) => type.endsWith("/preview_hop_calculation")).length,
     );
-  await basis.getByText(/^smph-1/).waitFor({ state: "attached" });
   const initialPreviews = await countPreviews();
   assert.equal(initialPreviews, 1);
   assert.equal(await expandedCalls(), 0);
@@ -113,15 +277,15 @@ async function open(page, url, language, dark) {
   const lines = await labelColumn.locator("p").allTextContents();
   assert.ok(
     lines.findIndex((line) => line.includes("36")) <
-      lines.findIndex((line) => line.includes("F=1")),
+      lines.findIndex((line) => line.includes("9/9")),
   );
   assert.ok(
-    lines.findIndex((line) => line.includes("F=1")) <
+    lines.findIndex((line) => line.includes("9/9")) <
       lines.findIndex((line) =>
         line.includes(ru ? "Прогноз на выбранном сырье" : "Forecast with selected hops"),
       ),
   );
-  assert.match(lines.at(-1), unknown ? (ru ? /данн/i : /input/i) : /22[.,]8/);
+  assert.match(lines.at(-1), /25[.,]4/);
   assert.equal(await expandedCalls(), 1);
   assert.ok(await fore.evaluate((node) => node.scrollWidth <= node.clientWidth));
   await stableChurn(false, true);
@@ -227,7 +391,12 @@ async function open(page, url, language, dark) {
     await heading.and(card.locator('[aria-expanded="true"]')).waitFor();
     await basis.getByText(/^smph-1/).waitFor();
     const previews = await countPreviews();
-    await card.locator(".editor .dose ha-checkbox").getByRole("checkbox").press("Space");
+    await card
+      .locator(".editor .dose")
+      .nth(0)
+      .locator("ha-checkbox")
+      .getByRole("checkbox")
+      .press("Space");
     await heading.focus();
     await page.waitForFunction(() => Boolean(window.fixture.finishBasisPreview));
     await basis.getByText(/^smph-1/).waitFor({ state: "detached" });
@@ -249,13 +418,139 @@ async function open(page, url, language, dark) {
     );
     assert.equal(await countPreviews(), previews + 1);
     assert.equal(await expandedCalls(), 1);
+    if (page.viewportSize().width === 384 && !ru) {
+      // Reset the TTL with an explicit request after installing the browser clock.
+      await page.clock.install();
+      await search.click();
+      await search.and(card.locator(":not([disabled])")).waitFor();
+      const panel = await basis.elementHandle();
+      const summary = await heading.elementHandle();
+      await heading.focus();
+      assert.equal(
+        await summary.evaluate((node) => node.getRootNode().activeElement === node),
+        true,
+      );
+      const heavyCalls = () =>
+        page.evaluate(
+          () =>
+            window.calls.filter(({ type }) => /(?:search|range)_hop_calculation$/.test(type))
+              .length,
+        );
+      const before = await heavyCalls();
+      await page.clock.fastForward(15_000);
+      await basis.waitFor({ state: "hidden" });
+      assert.equal(await basis.locator("p").count(), 0);
+      assert.equal(
+        await card
+          .locator(".calculation h4")
+          .evaluate((node) => node.getRootNode().activeElement === node),
+        true,
+      );
+      assert.equal(await heavyCalls(), before);
+      assert.equal(await countPreviews(), previews + 1);
+      await search.click();
+      await basis.getByText(/^smph-refresh/).waitFor();
+      assert.equal(await panel.evaluate((node) => node.isConnected), true);
+      assert.equal(
+        await summary.evaluate(
+          (node) => node.isConnected && node.getAttribute("aria-expanded") === "true",
+        ),
+        true,
+      );
+      assert.equal(await heavyCalls(), before + 1);
+      await panel.dispose();
+      await summary.dispose();
+    }
   }
 
-  return { card, check: () => result.waitFor(), save };
+  async function check() {
+    await result.waitFor();
+    for (const locator of [fore, card.locator(".dose-comparison"), card.locator(".bitterness")]) {
+      assert.ok(await locator.evaluate((node) => node.scrollWidth <= node.clientWidth));
+    }
+    const rows = card.locator(".dose-comparison tbody tr");
+    assert.equal(await rows.count(), 2);
+    const unit = ru ? "г" : "g";
+    const cells = await rows.evaluateAll((elements) =>
+      elements.map((row) =>
+        [...row.cells].slice(1).map((cell) => cell.lastElementChild.firstChild.textContent.trim()),
+      ),
+    );
+    assert.deepEqual(cells, [
+      [`20 ${unit}`, `35 ${unit}`, `35 ${unit}`, `${ru ? "31,5" : "31.5"} ${unit}`],
+      Array(4).fill(`15 ${unit}`),
+    ]);
+    await rows
+      .nth(1)
+      .getByText(ru ? "Вне группы коррекции" : "Outside the adjustment group")
+      .waitFor();
+    assert.match(await rows.nth(0).locator("th").innerText(), /60/);
+    assert.match(await rows.nth(1).locator("th").innerText(), /10/);
+    await apply.waitFor();
+
+    const viewport = page.viewportSize();
+    if (viewport.width !== 384 || ru) return;
+    const table = await rows.nth(0).elementHandle();
+    const disclosure = await heading.elementHandle();
+    const readResizeState = () =>
+      page.evaluate(
+        ([row, head]) => {
+          let scroll = head.getRootNode().host;
+          while (scroll && getComputedStyle(scroll).overflowY !== "auto") {
+            scroll = scroll.parentElement ?? scroll.getRootNode().host;
+          }
+          return {
+            connected: row.isConnected && head.isConnected,
+            focus: head.getRootNode().activeElement === head,
+            expanded: head.getAttribute("aria-expanded"),
+            display: getComputedStyle(row).display,
+            scroll: scroll.scrollTop,
+          };
+        },
+        [table, disclosure],
+      );
+    await disclosure.evaluate((node) => {
+      let scroll = node.getRootNode().host;
+      while (getComputedStyle(scroll).overflowY !== "auto") {
+        scroll = scroll.parentElement ?? scroll.getRootNode().host;
+      }
+      scroll.scrollTop = 100;
+      node.focus({ preventScroll: true });
+    });
+    const before = await readResizeState();
+    assert.deepEqual(before, {
+      connected: true,
+      focus: true,
+      expanded: "true",
+      display: "grid",
+      scroll: 100,
+    });
+    await page.setViewportSize({ ...viewport, width: 792 });
+    await page.waitForFunction((node) => getComputedStyle(node).display === "table-row", table);
+    assert.deepEqual(await readResizeState(), { ...before, display: "table-row" });
+    await page.setViewportSize(viewport);
+    await page.waitForFunction((node) => getComputedStyle(node).display === "grid", table);
+    assert.deepEqual(await readResizeState(), before);
+    await table.dispose();
+    await disclosure.dispose();
+  }
+
+  return { card, check, save };
 }
 
 module.exports = {
   open,
+  unavailable: {
+    open: (page, url, language, dark) => open(page, url, language, dark, "unavailable"),
+    targets: {
+      calculation: { selector: ".calculation", properties: ["width", "font-size"] },
+      doses: { selector: ".dose-comparison", properties: ["width", "font-size"] },
+    },
+  },
+  unknown: {
+    open: (page, url, language, dark) => open(page, url, language, dark, "unknown"),
+    targets: { calculation: { selector: ".calculation", properties: ["width", "font-size"] } },
+  },
   targets: {
     calculation: { selector: ".calculation", properties: ["width", "font-size"] },
     forecasts: { selector: ".forecasts", properties: ["width", "grid-template-columns"] },
