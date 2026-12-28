@@ -73,7 +73,10 @@ function lintNativeControls(inputs) {
   const errors = [];
   for (const [path, source] of inputs) {
     if (!path.endsWith(".vue")) continue;
-    const { descriptor } = parse(source, { filename: path });
+    const { descriptor } = parse(source, {
+      filename: path,
+      templateParseOptions: { comments: true },
+    });
     function report(node, message) {
       const { line, column } = node.loc.start;
       errors.push(`${path}:${line}:${column} ha-native-controls: ${message}`);

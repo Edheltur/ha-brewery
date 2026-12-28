@@ -48,5 +48,5 @@ production-коде найден в пробе поддержки ARIA в Decima
 доказанным контрактом доступности или удержания фокуса.
 
 Направленные тесты запускаются командой
-`node --test frontend/libs/ha-css/native-controls.test.cjs` или в составе
+`node --test frontend/libs/ha-css/native-controls-check.cjs` или в составе
 `just test-frontend`.
