@@ -70,12 +70,28 @@ label {
   min-inline-size: 0;
   gap: var(--ha-space-1, 4px);
 }
+label:has(select) {
+  padding-inline: var(--ha-space-2, 8px);
+  background: var(--secondary-background-color);
+  border-block-end: 1px solid var(--divider-color);
+  border-start-start-radius: var(--ha-border-radius-sm, 4px);
+  border-start-end-radius: var(--ha-border-radius-sm, 4px);
+}
+label:has(select):focus-within {
+  border-block-end-color: var(--primary-color);
+}
+label > span {
+  padding-block-start: var(--ha-space-1, 4px);
+  color: var(--secondary-text-color);
+  font-size: var(--ha-font-size-s, 12px);
+}
 select {
   inline-size: 100%;
-  min-block-size: 44px;
+  min-block-size: 32px;
+  border: 0;
   font: inherit;
   color: var(--primary-text-color);
-  background: var(--card-background-color);
+  background: transparent;
 }
 ha-selector {
   min-inline-size: 0;

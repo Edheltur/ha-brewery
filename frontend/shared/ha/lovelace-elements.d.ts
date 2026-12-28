@@ -61,7 +61,7 @@ declare module "vue" {
     }>;
     "ha-input": Element<{
       type: "text";
-      appearance: "outlined";
+      appearance: "outlined" | "material";
       label?: string;
       value: string;
       hint?: string;

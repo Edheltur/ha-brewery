@@ -6,12 +6,12 @@
 
 ## From package to plan
 
-1. Open **Hopping → Edit hop plan**. For an addition, select **Choose package**. Pick a saved package, select **New passport** to record a new one or continue without a package. Select the row to assign the package, or use its pencil button to edit it. Administrators can delete the package from the editor.
+1. Open the **Edit hop plan** pencil next to the **Hopping** heading. For an addition, select **Choose package**. Pick a saved package, select **New passport** to record a new one or continue without a package. Select the row to assign the package, or use its pencil button to edit it. Administrators can delete the package from the editor.
 2. Copy the name, hop form and alpha acid content (AA) from the label. Leave unknown AA unknown instead of copying a variety average. For aging estimates, check the harvest year, packing and purchase dates, and storage conditions at the retailer and at home. If you reschedule the brew, check the assessment date and use **Refresh aging estimate** if needed.
-3. Check the grams for each addition. Select **Correction group** for eligible rows the search may adjust. Select **Find hop doses**. Compare recipe and current doses, **By label** and **With aging** options, the target and the day-42 forecast.
+3. Check the grams for each addition. Select **Allow dose adjustment** for eligible rows the search may adjust. Select **Find hop doses**. Compare recipe and current doses, **By label** and **With aging** options, the target and the day-42 forecast.
 4. If the recommendation suits you, select **Apply doses** to copy the amounts into the editor. Check the forecast again and select **Save**. If the package record or plan has changed, reload it and review your selection before confirming.
 
-Enter the month and year for purchase, industrial packaging and retail repacking when known. The estimate uses a representative day for each month. New or changed dates are recorded as reported. An unchanged saved date keeps its original day and source. If the retail pack gives only a manufacture date, you can enter its month and year as the repacking date. The estimate uses saved retail packaging when available and assumes vacuum otherwise.
+Enter the month and year of purchase, industrial packaging and retail repacking when known. If the retail pack gives only a manufacture date, enter its month and year as the repacking date. The estimate uses a representative day for each month and assumes barrier packaging at the shop (SF=0.5). When the repacking date is unknown, the estimate uses industrial storage conditions up to purchase. Open **Calculation basis** to see those days and assumptions. A new passport uses the Home Assistant date at submission. Editing keeps the original observation date. Confirm the country suggested by the variety card or enter the growing location yourself.
 
 The hop editor keeps the current forecast during unrelated Home Assistant updates. Aging factors (F) show up to four decimal places using the Home Assistant number format. Purchase and evaluation dates follow the display language and preserve the recorded month or day.
 

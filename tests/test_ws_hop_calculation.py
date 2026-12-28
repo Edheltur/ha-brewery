@@ -45,7 +45,6 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
         hop_minutes=60,
         known_aging=True,
         extra_hop=False,
-        purchase_month=False,
     ):
         scale = 2 if scaled else 1
         self.original["batch_size"] = {"unit": "l", "value": 25 / scale}
@@ -121,16 +120,16 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
                 "declared_aa_pct": 5,
                 "observed_on": "2026-07-13",
                 "purchased": {
-                    "value": "2026-07" if purchase_month else "2026-07-13",
-                    "precision": "month" if purchase_month else "day",
-                    "source": "label",
+                    "value": "2026-07",
+                    "precision": "month",
+                    "source": "reported",
                 },
                 **(
                     {
                         "industrial_packed": {
-                            "value": "2026-01-01",
-                            "precision": "day",
-                            "source": "label",
+                            "value": "2026-01",
+                            "precision": "month",
+                            "source": "reported",
                         }
                     }
                     if known_aging
@@ -942,7 +941,7 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
         self.assertTrue(original_replies.empty())
 
     async def test_preview_and_search_are_read_only_and_save_never_searches(self):
-        request, _ = await self._draft(scaled=True, purchase_month=True)
+        request, _ = await self._draft(scaled=True)
         self.client = self._connect(admin=False)
         storage = self.hass.data[websocket.STORAGE]
 

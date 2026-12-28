@@ -11,7 +11,6 @@ from custom_components.brewery.domain.calculations.hop_aging import (
     Hemisphere,
     PackageDates,
     Packaging,
-    RetailDate,
     StorageConditions,
     StoragePeriod,
     StorageTimeline,
@@ -65,7 +64,7 @@ class TestHopAging(TestCase):
         ):
             with self.subTest(hemisphere=hemisphere, month=month, day=day):
                 facts = replace(
-                    _FACTS, hemisphere=hemisphere, retail=RetailDate(2026, month, day)
+                    _FACTS, hemisphere=hemisphere, retail=date(2026, month, day)
                 )
                 result = self.timeline(facts)
                 self.assertEqual(result.start, expected)
@@ -78,29 +77,13 @@ class TestHopAging(TestCase):
             purchase=date(2026, 10, 10),
             harvest_year=2026,
             hemisphere=Hemisphere.NORTH,
-            retail=RetailDate(2026, 9, from_manufacture_label=True),
+            retail=date(2026, 9, 30),
         )
         result = self.timeline(facts)
         self.assertEqual(result.retail, date(2026, 9, 30))
         self.assertEqual(result.start, result.retail)
         self.assertEqual(result.start_source, "limited_calendar")
         self.assertEqual(result.durations(), (0, 10, 67))
-        self.assertIsNone(result.facts.retail.day)
-        self.assertTrue(result.facts.retail.from_manufacture_label)
-
-    def test_month_uses_latest_compatible_day(self):
-        for purchase, observed, expected in (
-            (date(2026, 1, 20), date(2026, 2, 1), date(2026, 1, 20)),
-            (date(2026, 2, 1), date(2026, 2, 1), date(2026, 1, 31)),
-            (date(2026, 2, 1), date(2026, 1, 19), date(2026, 1, 19)),
-        ):
-            with self.subTest(purchase=purchase, observed=observed):
-                result = self.timeline(
-                    PackageDates(
-                        observed, purchase=purchase, retail=RetailDate(2026, 1)
-                    )
-                )
-                self.assertEqual(result.retail, expected)
 
     def test_missing_and_contradictory_facts(self):
         for facts, issue in (
@@ -110,15 +93,13 @@ class TestHopAging(TestCase):
             ),
             (_FACTS, DateIssue.MISSING_START),
             (replace(_FACTS, harvest_year=2027), DateIssue.BEFORE_HARVEST_YEAR),
-            (replace(_FACTS, retail=RetailDate(2027, 1)), DateIssue.RETAIL_AFTER_LIMIT),
+            (replace(_FACTS, retail=date(2027, 1, 1)), DateIssue.RETAIL_AFTER_LIMIT),
             (
-                replace(_FACTS, retail=RetailDate(2026, 12, 17)),
+                replace(_FACTS, retail=date(2026, 12, 17)),
                 DateIssue.RETAIL_AFTER_LIMIT,
             ),
             (
-                replace(
-                    _FACTS, industrial=date(2026, 11, 1), retail=RetailDate(2026, 9)
-                ),
+                replace(_FACTS, industrial=date(2026, 11, 1), retail=date(2026, 9, 30)),
                 DateIssue.INDUSTRIAL_AFTER_LIMIT,
             ),
             (
@@ -150,27 +131,20 @@ class TestHopAging(TestCase):
         self.assertLess(result.factor, 1)
 
     def test_retail_temperature_and_barrier(self):
-        facts = replace(
-            _FACTS, industrial=date(2026, 12, 6), retail=RetailDate(2026, 12, 6)
-        )
+        facts = replace(_FACTS, industrial=date(2026, 12, 6), retail=date(2026, 12, 6))
         unknown = self.estimate(facts)
         explicit = self.estimate(facts, conditions=StorageConditions(retail_c=4))
-        air = self.estimate(
-            facts,
-            conditions=StorageConditions(retail_c=4, retail_packaging=Packaging.AIR),
-        )
         self.assertEqual(
             tuple(exposure.retail_c for exposure in unknown.exposures), (4, 12, 20)
         )
         self.assertEqual(explicit.exposures, unknown.exposures[:1])
         self.assertIsNone(unknown.conditions.retail_c)
         self.assertEqual(explicit.conditions.retail_c, 4)
-        self.assertEqual(air.exposures[0].days, explicit.exposures[0].days * 2)
         for exposure, temp in zip(unknown.exposures, (4, 12, 20), strict=True):
             self.assertAlmostEqual(exposure.days, 10 * 2 ** ((temp - 20) / 15) * 0.5)
 
     def test_catalog_point_range_and_missing_axes_are_independent(self):
-        facts = replace(_FACTS, industrial=_PURCHASE, retail=RetailDate(2026, 12, 16))
+        facts = replace(_FACTS, industrial=_PURCHASE, retail=date(2026, 12, 16))
         point = CatalogRange(0, 0, "chosen card", "v1")
         band = CatalogRange(0.125, 0.25, "chosen card", "v1")
         result = self.estimate(facts, aa0=0, catalog_ba=band, catalog_loss=point)

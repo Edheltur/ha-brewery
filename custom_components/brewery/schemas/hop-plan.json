@@ -316,6 +316,8 @@
       "required": [
         "start",
         "retail",
+        "purchase",
+        "reported_intervals",
         "start_source",
         "calendar_hemisphere",
         "period_days",

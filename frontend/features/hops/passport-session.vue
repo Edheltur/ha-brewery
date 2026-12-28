@@ -5,6 +5,7 @@ import { useI18n } from "../../shared/localization/localization";
 import { restoreDeletionFocus } from "../../shared/ha/ha-confirm-deletion";
 import { useHaComponents } from "../../shared/ha/ha-components";
 import { decimalFormatter } from "../../shared/forms/form-values";
+import { useDelayedPending } from "../../shared/components/use-delayed-pending";
 import { pencilIcon } from "../../shared/components/pencil-icon";
 import HopPassportEditor from "./hop-passport-editor.vue";
 import {
@@ -46,11 +47,8 @@ function displayDate(fact: HopFacts["retail_repacked"]) {
     timeZone: "UTC",
     year: "numeric",
     month: "2-digit",
-    ...(fact.precision === "day" ? { day: "2-digit" } : {}),
   });
-  return formatter.format(
-    new Date(`${fact.value}${fact.precision === "month" ? "-01" : ""}T00:00:00Z`),
-  );
+  return formatter.format(new Date(`${fact.value}-01T00:00:00Z`));
 }
 
 const rows = computed(() => {
@@ -99,6 +97,7 @@ type Change =
   | { kind: "delete"; previous: HopPassport };
 const attempt = shallowRef<Change>();
 const pending = ref(false);
+const showWriteIndicator = useDelayedPending(() => pending.value);
 const blocked = computed(() => pending.value || loading.value || Boolean(attempt.value));
 
 let timer: ReturnType<typeof setTimeout> | undefined;
@@ -367,7 +366,9 @@ function save(facts: HopFacts, selection: HopSelection) {
     <p v-if="components.state.value === 'loading'" role="status">
       {{ locale.t("ui.states.loading") }}
     </p>
-    <p v-if="pending || loading" role="status">{{ locale.t("ui.states.loading") }}</p>
+    <p v-else-if="loading && !passports.length" role="status">
+      {{ locale.t("ui.states.loading") }}
+    </p>
     <p v-if="failure" role="alert">{{ locale.t(`hop_passport.${failure}`) }}</p>
     <p v-if="loadFailed" role="alert">{{ locale.t("hop_passport.refused") }}</p>
     <ha-button
@@ -386,6 +387,7 @@ function save(facts: HopFacts, selection: HopSelection) {
         :hass="hass"
         :passport="editor.passport"
         :cancel-disabled="Boolean(attempt)"
+        :saving="showWriteIndicator"
         :disabled="
           !canWrite ||
           !connected ||

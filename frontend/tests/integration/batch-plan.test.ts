@@ -147,7 +147,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
       facts: {
         ...passport.facts,
         name: ekg.name,
-        purchased: { precision: "day", value: "2026-11-07" },
+        purchased: { precision: "month", value: "2026-11" },
       },
     },
     evaluated_on: "2026-12-02",
@@ -483,20 +483,22 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
       (element) =>
         element.textContent?.trim() === text && !element.closest('[style*="display: none"]'),
     );
+  const editHopPlan = () =>
+    hops()?.querySelector<HTMLElement>('ha-icon-button[label="Edit hop plan"]') ?? undefined;
   const grams = () => hops()?.querySelector<HTMLInputElement>(".dose .decimal input");
   async function openTechnology(editable = true) {
     await waitForUi(() => expect(batchRow()).toBeTruthy());
     batchRow()!.click();
     await waitForUi(() => expect(hops()).toBeTruthy());
     root.querySelector<HTMLElement>("#batch-tab-technology")!.click();
-    if (editable) await waitForUi(() => expect(button("Edit hop plan")).toBeTruthy());
+    if (editable) await waitForUi(() => expect(editHopPlan()).toBeTruthy());
     else {
       await nextTick();
-      expect(button("Edit hop plan")).toBeUndefined();
+      expect(editHopPlan()).toBeUndefined();
     }
   }
   await openTechnology();
-  button("Edit hop plan")!.click();
+  editHopPlan()!.click();
   await waitForUi(() => expect(grams()).toBeTruthy());
   if (stateChurn) {
     for (const [index, name] of [original.name, ekg.name].entries()) {
@@ -552,7 +554,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
       expect(hops()?.textContent).toContain("3.46 L");
       expect(hops()?.textContent).toContain("F 0.9804");
       expect(hops()?.textContent).toContain("11/2026");
-      expect(hops()?.textContent).toContain("11/07/2026");
+      expect(hops()?.textContent).toContain("11/2026");
       expect(hops()?.textContent).toContain("12/02/2026");
       expect(hops()?.textContent).not.toContain(id);
       expect(hops()?.textContent).not.toContain(ekgId);
@@ -572,7 +574,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
       await nextTick();
       const russian = root.querySelector(".editor .rows");
       expect(russian?.textContent).toContain("F 0,9804");
-      expect(russian?.textContent).toContain("07.11.2026");
+      expect(russian?.textContent).toContain("11.2026");
       expect(russian?.textContent).toContain("02.12.2026");
       card.hass = context;
       await nextTick();
@@ -741,7 +743,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
           await openTechnology();
         }
         if (exit === "other user") await openTechnology();
-        button("Edit hop plan")!.click();
+        editHopPlan()!.click();
         await advance();
         expect(previewRequests().slice(count)).toEqual([expectedPreview(20, 2, 3)]);
       }
