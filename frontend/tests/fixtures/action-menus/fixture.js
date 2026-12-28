@@ -154,6 +154,11 @@ const startHopPlan = {
   packages: {},
 };
 let startedHopBatch;
+if (startHop !== null) {
+  recipe.beerjson.ingredients.hop_additions = [
+    { ...rangeHop, name: "Magnum", amount: { value: 24, unit: "g" } },
+  ];
+}
 let savedRangePlan;
 if (hopRange) recipe.beerjson.ingredients.hop_additions = [rangeHop];
 const notesMode = params.get("recipeNotes");
@@ -286,6 +291,27 @@ function additionProjection(stage) {
   }
   switch (stage) {
     case "boil":
+      if (startedHopBatch) {
+        const batch = startedHopBatch.batch;
+        return batch.brew.recipe.beerjson.ingredients.hop_additions.map((hop, index) => {
+          const dose =
+            batch.hop_plan_at_start === "plan"
+              ? batch.hop_plan.additions.find(
+                  ({ recipe_addition_index }) => recipe_addition_index === index,
+                )
+              : undefined;
+          return row(
+            "hop",
+            index,
+            index + 1,
+            hop.name,
+            dose?.grams ?? hop.amount.value,
+            "g",
+            0,
+            3600,
+          );
+        });
+      }
       return [
         row("hop", 2, 1, "Northern Brewer · " + longIngredient, 22.5, "g", 900, 3600),
         row("hop", 0, 2, "Cascade", 15, "g", 2700, 1800),
@@ -905,14 +931,6 @@ function waterBatch() {
 }
 
 function readBrewState(batchId) {
-  if (startedHopBatch) {
-    window.fixture.hopStartReadback = {
-      batchId,
-      revision: startedHopBatch.revision,
-      source: startedHopBatch.batch.hop_plan_at_start,
-      grams: startedHopBatch.batch.hop_plan.additions[0].grams,
-    };
-  }
   return hopReport ? { ...state, batch_id: batchId } : state;
 }
 const calls = [];
@@ -1426,13 +1444,15 @@ const callWS = async (msg) => {
         window.fixture.updateGravityReading = () =>
           window.fixture.setActionDetails("boil", "newerGravity");
         return new Promise((resolve) => {
-          window.fixture.releaseGravity = () =>
+          window.fixture.releaseGravity = () => {
+            delete window.fixture.releaseGravity;
             resolve({
               outcome: "calculated",
               dose_g: 2619.637274241,
               final_volume_l: 21.807394869491,
               close_to_target: false,
             });
+          };
         });
       }
       if (msg.expected_revision !== state.revision || msg.extract_percent !== 82)
@@ -1691,12 +1711,17 @@ const callWS = async (msg) => {
               id: msg.batch_id,
               brew: { recipe, planned_at: date, started_at: date, journal: [] },
               hop_plan: structuredClone(startHopPlan),
-              hop_plan_at_start: startHop === "current" ? "plan" : "recipe",
+              hop_plan_at_start: msg.use_recipe_hops === true ? "recipe" : "plan",
             },
             revision: 6,
             recipe_revision: 1,
           };
-          state = { ...state, revision: 6 };
+          state = {
+            ...snapshot("boil"),
+            batch_id: msg.batch_id,
+            revision: 6,
+            additions: additionProjection("boil"),
+          };
           resolve(structuredClone(startedHopBatch));
         };
       });
@@ -1900,6 +1925,7 @@ const callWS = async (msg) => {
       throw Error(msg.type);
   }
 };
+if (startHop !== null) window.fixture.request = callWS;
 const el = document.createElement("brewery-card");
 el.setConfig({});
 if (!params.has("ordinaryCard")) el.layout = "panel";

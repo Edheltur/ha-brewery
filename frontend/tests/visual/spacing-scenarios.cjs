@@ -924,15 +924,42 @@ module.exports = {
         instruments: [],
       };
       assert.deepEqual(await requests(), [{ ...command, use_recipe_hops: true }]);
+      async function verifyStarted(screen, source, grams) {
+        await screen.locator(".brew-controls").waitFor();
+        const addition = screen
+          .locator(".brew-controls .additions .addition-name")
+          .filter({ hasText: /^1\. Magnum$/ });
+        await addition.waitFor();
+        const amount = new RegExp(
+          `\\b${String(grams).replace(".", "[.,]")}\\s*(?:g|г)(?:\\s|$)`,
+          "u",
+        );
+        assert.match(await screen.locator(".brew-controls .additions").innerText(), amount);
+        const { batch, state } = await screen.evaluate(async () => {
+          const batch_id = "batch-1";
+          const batch = await window.fixture.request({ type: "brewery/batches/get", batch_id });
+          const state = await window.fixture.request({ type: "brewery/brews/get", batch_id });
+          return { batch, state };
+        });
+        assert.deepEqual(
+          [batch.batch.id, batch.revision, batch.batch.hop_plan_at_start],
+          ["batch-1", 6, source],
+        );
+        assert.deepEqual(batch.batch.brew.recipe.beerjson.ingredients.hop_additions[0].amount, {
+          value: 24,
+          unit: "g",
+        });
+        assert.deepEqual(batch.batch.hop_plan.additions, [
+          { recipe_addition_index: 0, variety: "Magnum", grams: 31.5 },
+        ]);
+        assert.deepEqual([state.batch_id, state.revision], ["batch-1", 6]);
+        assert.deepEqual(
+          state.additions.map(({ kind, index, name, amount }) => ({ kind, index, name, amount })),
+          [{ kind: "hop", index: 0, name: "Magnum", amount: { value: grams, unit: "g" } }],
+        );
+      }
       await page.evaluate(() => window.fixture.releaseHopStart());
-      await card.locator(".brew-controls").waitFor();
-      await page.waitForFunction(() => Boolean(window.fixture.hopStartReadback));
-      assert.deepEqual(await page.evaluate(() => window.fixture.hopStartReadback), {
-        batchId: "batch-1",
-        revision: 6,
-        source: "recipe",
-        grams: 31.5,
-      });
+      await verifyStarted(card, "recipe", 24);
       assert.deepEqual(await requests(), [{ ...command, use_recipe_hops: true }]);
 
       const current = await page.context().browser().newPage({ viewport: page.viewportSize() });
@@ -951,14 +978,7 @@ module.exports = {
         await currentConfirm.press("Enter");
         await current.waitForFunction(() => Boolean(window.fixture.releaseHopStart));
         await current.evaluate(() => window.fixture.releaseHopStart());
-        await currentCard.locator(".brew-controls").waitFor();
-        await current.waitForFunction(() => Boolean(window.fixture.hopStartReadback));
-        assert.deepEqual(await current.evaluate(() => window.fixture.hopStartReadback), {
-          batchId: "batch-1",
-          revision: 6,
-          source: "plan",
-          grams: 31.5,
-        });
+        await verifyStarted(currentCard, "plan", 31.5);
         assert.deepEqual(
           await current.evaluate(() =>
             window.calls.filter(({ type }) => type === "brewery/batches/start"),
@@ -1000,11 +1020,27 @@ module.exports = {
       await status.locator("p").waitFor();
       await extract.fill("");
       assert.equal(await preview.evaluate((button) => button.disabled), true);
-      await portion("b");
-      await extract.fill(ru ? "82,5" : "82.5");
-      await preview.click();
-      await page.waitForFunction(() => Boolean(window.fixture.releaseGravity));
-      assert.equal(await preview.evaluate((button) => button.disabled), true);
+      async function holdPreview() {
+        await portion("b");
+        await extract.fill(ru ? "82,5" : "82.5");
+        await preview.click();
+        await page.waitForFunction(() => Boolean(window.fixture.releaseGravity));
+        assert.equal(await preview.evaluate((button) => button.disabled), true);
+      }
+      async function releaseObsoletePreview() {
+        await page.evaluate(async () => {
+          window.fixture.releaseGravity();
+          await new Promise(requestAnimationFrame);
+        });
+        assert.equal(await extract.inputValue(), "");
+        assert.equal(await status.locator("p").count(), 0);
+      }
+
+      await holdPreview();
+      await portion("a");
+      await releaseObsoletePreview();
+
+      await holdPreview();
       await page.evaluate(() => window.fixture.updateGravityReading());
       await page.waitForFunction(() => {
         const input = document
@@ -1012,12 +1048,7 @@ module.exports = {
           .shadowRoot.querySelector(".gravity-raise ha-input");
         return input?.value === "";
       });
-      await page.evaluate(async () => {
-        window.fixture.releaseGravity();
-        await new Promise(requestAnimationFrame);
-      });
-      assert.equal(await extract.inputValue(), "");
-      assert.equal(await status.locator("p").count(), 0);
+      await releaseObsoletePreview();
       await portion("a");
       await extract.fill("75");
       await preview.click();
@@ -1025,19 +1056,19 @@ module.exports = {
       const previews = await page.evaluate(() =>
         window.calls.filter((call) => call.type === "brewery/brews/preview_gravity_raise"),
       );
-      const revision = previews[0].expected_revision;
-      assert.deepEqual(
-        previews.map(({ portion_id, extract_percent, expected_revision }) => [
-          portion_id,
-          extract_percent,
-          expected_revision,
-        ]),
-        [
-          ["a", 0, revision],
-          ["b", 82.5, revision],
-          ["a", 75, revision + 1],
-        ],
-      );
+      const request = (portion_id, expected_revision, extract_percent) => ({
+        type: "brewery/brews/preview_gravity_raise",
+        batch_id: "batch-1",
+        expected_revision,
+        portion_id,
+        extract_percent,
+      });
+      assert.deepEqual(previews, [
+        request("a", 6, 0),
+        request("b", 6, 82.5),
+        request("b", 6, 82.5),
+        request("a", 7, 75),
+      ]);
       assert.equal(
         await page.evaluate(() =>
           window.calls.some(({ type }) => type === "brewery/brews/execute"),
