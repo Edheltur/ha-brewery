@@ -830,12 +830,12 @@ class SpundingTest(WebSocketTestCase):
         self.original["carbonation"] = 2.4
         started = await self._start_brew_for_ws()
         valve = await self.add_valve(name="Recovery", initial_setpoint=1)
-        setpoint, _ = self.entities(valve)
+        setpoint, reading = self.entities(valve)
         batch_id = started["batch"]["id"]
         began = dt_util.utcnow() - timedelta(minutes=10)
         session = {
-            "id": "forced",
-            "method": "forced",
+            "id": "spunding",
+            "method": "spunding",
             "target_vols": 2.1,
             "started_at": began.isoformat(),
             "spunding_assignments": [
@@ -892,6 +892,47 @@ class SpundingTest(WebSocketTestCase):
             ["card-action"],
         )
 
+        native = await self._command(
+            "pressure",
+            namespace="carbonation",
+            **{
+                **request,
+                "kind": "reading",
+                "fact_id": "native-reading",
+                "pressure_bar": 1.1,
+                "expected_revision": readback["result"]["revision"],
+            },
+        )
+        self.assertTrue(native["success"], native)
+        self.assertEqual(float(self.hass.states.get(reading).state), 1.1)
+        self.assertEqual(float(self.hass.states.get(setpoint).state), 1.5)
+        projection = (
+            await self._command("get", namespace="carbonation", batch_id=batch_id)
+        )["result"]
+        candidate = projection["batch"]["carbonations"][0]
+        candidate["facts"].append(
+            {
+                "id": "manual-reading",
+                "kind": "pressure_reading",
+                "at": dt_util.utcnow().isoformat(),
+                "pressure_bar": 0.9,
+            }
+        )
+        manual = await self._command(
+            "save",
+            namespace="carbonation",
+            batch_id=batch_id,
+            session_id=session["id"],
+            session=candidate,
+            expected_revision=projection["revision"],
+        )
+        self.assertTrue(manual["success"], manual)
+        self.assertEqual(float(self.hass.states.get(reading).state), 1.1)
+        self.assertEqual(
+            [fact["kind"] for fact in candidate["facts"]],
+            ["spunding_setting", "pressure_reading", "pressure_reading"],
+        )
+
         restore_path = Path(self.hass.config.path(".storage", "core.restore_state"))
         await RestoreStateData.async_save_persistent_states(self.hass)
         before_crash = await self.hass.async_add_executor_job(restore_path.read_bytes)
@@ -934,7 +975,7 @@ class SpundingTest(WebSocketTestCase):
         adjusted["facts"][-1]["pressure_bar"] = 4
         await change(adjusted, committed.revision)
         committed = await read()
-        self.assertEqual(len(committed.payload["carbonations"][0]["facts"]), 2)
+        self.assertEqual(len(committed.payload["carbonations"][0]["facts"]), 4)
         native_cache_values = []
         get_native_cache = SpundingSetpoint.async_get_last_number_data
 

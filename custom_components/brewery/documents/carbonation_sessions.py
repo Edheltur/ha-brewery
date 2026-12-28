@@ -298,33 +298,7 @@ class CarbonationSessions:
                     and "ended_at" not in candidate
                 ):
                     raise ValueError("A completed session must remain completed")
-                anchor_id = candidate.get("fermentation_anchor_id")
-                if previous is not None and anchor_id != previous.get(
-                    "fermentation_anchor_id"
-                ):
-                    raise ValueError(
-                        "The session fermentation source cannot be reassigned"
-                    )
-                if anchor_id is not None:
-                    if candidate["method"] != "spunding":
-                        raise ValueError(
-                            "A fermentation source requires a spunding session"
-                        )
-                    brew = batch["brew"]
-                    if previous is None and (
-                        "recipe" not in brew
-                        or not any(
-                            anchor["id"] == anchor_id
-                            and (
-                                "fermentation_entry_id" in anchor
-                                or "fermentation_device_id" in anchor
-                            )
-                            and _instant(anchor["occurred_at"])
-                            <= _instant(candidate["started_at"])
-                            for anchor in fermentation_anchors(brew)
-                        )
-                    ):
-                        raise ValueError("Expected a linked fermentation of this batch")
+                self._validate_fermentation_anchor(batch, previous, candidate)
                 self._validate_times(candidate)
                 if candidate["method"] == "priming":
                     self._prepare_priming(previous, candidate)
@@ -340,6 +314,44 @@ class CarbonationSessions:
                 else:
                     sessions[sessions.index(previous)] = candidate
             return self._replace(batch, expected_revision)
+
+    @staticmethod
+    def _validate_fermentation_anchor(
+        batch: Batch, previous: CarbonationSession | None, candidate: CarbonationSession
+    ) -> None:
+        anchor_id = candidate.get("fermentation_anchor_id")
+        if previous is not None and anchor_id != previous.get("fermentation_anchor_id"):
+            raise ValueError("The session fermentation source cannot be reassigned")
+        if anchor_id is not None:
+            if candidate["method"] != "spunding":
+                raise ValueError("A fermentation source requires a spunding session")
+            brew = batch["brew"]
+            anchor = (
+                next(
+                    (
+                        row
+                        for row in fermentation_anchors(brew)
+                        if row["id"] == anchor_id
+                    ),
+                    None,
+                )
+                if "recipe" in brew
+                else None
+            )
+            if previous is None and (
+                anchor is None
+                or not (
+                    anchor.get("fermentation_entry_id")
+                    or anchor.get("fermentation_device_id")
+                )
+            ):
+                raise ValueError("Expected a linked fermentation of this batch")
+            if anchor is not None and _instant(anchor["occurred_at"]) > _instant(
+                candidate["started_at"]
+            ):
+                raise ValueError(
+                    "The session cannot start before its fermentation anchor"
+                )
 
     @staticmethod
     def _prepare_priming(

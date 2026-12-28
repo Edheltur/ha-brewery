@@ -76,7 +76,11 @@ function mount(records: Row[] = [row], journal: object[] = []) {
         ? { recommended_pressure_bar: 1.874149 }
         : request.temperature_c === 12
           ? { recommended_pressure_bar: 1.234381 }
-          : {};
+          : request.temperature_c === 30
+            ? { recommendation_reason: "outside_model" }
+            : request.temperature_c === 0
+              ? { recommendation_reason: "negative_pressure" }
+              : {};
     if (request.type === "brewery/carbonation/priming_preview") return preview(request);
     if (
       request.type !== "brewery/carbonation/save" &&
@@ -610,9 +614,16 @@ it("calculates spunding pressure independently and keeps cooling and manual SG i
   await vi.waitFor(() => expect(ui.root.textContent).toContain("1.23 bar"));
   expect(ui.rows.get("A")).toHaveLength(1);
   expect(ui.rows.get("A")![0]?.facts?.at(-1)).toMatchObject({ temperature_c: 12 });
+  ui.loseNext();
   await ui.click(/^Finish session$/);
   await ui.click(/^Save$/);
+  await ui.click(/^Read saved session$/);
+  await vi.waitFor(() => expect(ui.root.querySelector("form")).toBeNull());
   expect(ui.rows.get("A")![0]?.ended_at).toBeTruthy();
+  await ui.click(/^All sessions$/);
+  await ui.click(/^Start a session$/);
+  await ui.click(/^Save$/);
+  expect(ui.rows.get("A")!.map(({ method }) => method)).toEqual(["spunding", "forced"]);
 });
 
 it("selects only the designated fermentation and never treats cached SG as a new physical sample", async () => {
@@ -667,7 +678,7 @@ it("selects only the designated fermentation and never treats cached SG as a new
   states("1.019", "2026-12-28T10:00:00Z");
   await nextTick();
   expect(ui.root.textContent).toContain("Physical sample freshness unknown");
-  expect(ui.root.textContent).not.toContain("1.019");
+  expect(ui.root.textContent).toContain("1.019");
   states("unavailable", "2026-12-28T10:01:00Z");
   await nextTick();
   expect(ui.root.textContent).toContain("Current SG unavailable");
@@ -675,4 +686,61 @@ it("selects only the designated fermentation and never treats cached SG as a new
   await nextTick();
   expect(ui.root.textContent).toContain("Fermentation ended");
   expect(ui.button(/^Record manual SG 20\/20$/)).toBeTruthy();
+});
+
+it("uses the current assignment interval for temperature and clears obsolete pressure", async () => {
+  const ui = mount([
+    {
+      ...row,
+      method: "spunding",
+      target_vols: 2.4,
+      temperature_assignments: [{ id: "beer", source_id: "sensor.beer", started_at: started }],
+      facts: [{ id: "manual", kind: "temperature_reading", at: started, temperature_c: 12 }],
+    },
+  ]);
+  const publish = (temperature: string, last_updated: string) => {
+    ui.client.value = {
+      ...ui.client.value,
+      states: {
+        "sensor.beer": {
+          state: temperature,
+          last_updated,
+          attributes: { unit_of_measurement: "°C" },
+        },
+      },
+    } as HomeAssistant;
+  };
+  publish("20", "2026-12-26T06:59:59Z");
+  await ui.click(/Spunding/);
+  await vi.waitFor(() => expect(ui.root.textContent).toContain("1.23 bar"));
+  expect(ui.callWS).toHaveBeenCalledWith(
+    expect.objectContaining({
+      type: "brewery/carbonation/calculate",
+      temperature_c: 12,
+      target_vols: 2.4,
+    }),
+  );
+  publish("20", started);
+  await vi.waitFor(() => expect(ui.root.textContent).toContain("1.87 bar"));
+  expect(ui.root.textContent).toContain("sensor.beer");
+  const late = Promise.withResolvers<unknown>();
+  ui.callWS.mockImplementationOnce(() => late.promise);
+  publish("12", started);
+  await nextTick();
+  publish("30", started);
+  await vi.waitFor(() => expect(ui.root.textContent).toContain("outside the Haffmans model range"));
+  expect(ui.root.textContent).not.toContain("1.87 bar");
+  late.resolve({ recommended_pressure_bar: 1.234381 });
+  await nextTick();
+  expect(ui.root.textContent).not.toContain("1.23 bar");
+  publish("0", started);
+  await vi.waitFor(() => expect(ui.root.textContent).toContain("non-negative gauge pressure"));
+  expect(ui.root.textContent).not.toContain("1.87 bar");
+  await ui.click(/^Change equipment$/);
+  await selectPriming(ui, "beer-temperature-sensor", "sensor.other_beer");
+  await ui.click(/^Save$/);
+  await vi.waitFor(() => expect(ui.root.textContent).toContain("1.23 bar"));
+  expect(ui.rows.get("A")![0]?.temperature_assignments?.at(-1)?.source_id).toBe(
+    "sensor.other_beer",
+  );
 });

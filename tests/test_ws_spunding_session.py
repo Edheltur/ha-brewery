@@ -100,6 +100,42 @@ class SpundingSessionTest(WebSocketTestCase):
             (await save(unrelated, revision))["error"]["code"], "invalid_carbonation"
         )
         spunding["fermentation_anchor_id"] = transfer["id"]
+        empty = {**spunding, "facts": []}
+        created = await save(empty, revision)
+        self.assertTrue(created["success"], created)
+        empty_snapshot = created["result"]
+        revision = empty_snapshot["revision"]
+        for invalid in (
+            {**empty, "started_at": (before - timedelta(minutes=2)).isoformat()},
+            {**empty, "fermentation_anchor_id": "different"},
+            {**empty, "facts": [{**spunding["facts"][1], "sg_20_20": 2}]},
+            *(
+                {
+                    **empty,
+                    "facts": [{"id": kind, "at": started, "kind": kind, **values}],
+                }
+                for kind, values in (
+                    ("regulator_setting", {"pressure_bar": 1}),
+                    ("co2_added", {"pressure_after_bar": 1}),
+                )
+            ),
+        ):
+            rejected = await save(invalid, revision)
+            self.assertEqual(rejected["error"]["code"], "invalid_carbonation")
+            self.assertEqual((await command("get"))["result"], empty_snapshot)
+        wrong_method = {
+            "id": "invalid-forced",
+            "method": "forced",
+            "started_at": started,
+            "facts": [spunding["facts"][1]],
+        }
+        self.assertEqual(
+            (await save(wrong_method, revision))["error"]["code"], "invalid_carbonation"
+        )
+        self.assertEqual((await command("get"))["result"], empty_snapshot)
+        edited = await save({**empty, "started_at": transfer["occurred_at"]}, revision)
+        self.assertTrue(edited["success"], edited)
+        revision = edited["result"]["revision"]
         saved = await save(spunding, revision)
         self.assertTrue(saved["success"], saved)
         self.assertEqual(

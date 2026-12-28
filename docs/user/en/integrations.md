@@ -66,7 +66,7 @@ For a current reading, the form shows the assigned sensor’s latest available t
 
 In the completed batch overview, open **Carbonation** and start a **Spunding** session. Enter the carbonation target and beer temperature or explicitly select its sensor. The equilibrium gauge pressure is available without a valve or fermentation integration. It is a model estimate for the stated temperature. Observe the vessel's working pressure and use independent overpressure protection.
 
-For gravity context, select the linked fermentation of this portion explicitly. The current ha-fermentation SG feed cannot establish when the Pill physically took a sample, even if HA has reported a fresh timestamp. Record a manual SG 20/20 and its measurement time when a suitable reading is unavailable. Use an already normalized value. The editor performs no optical correction and gives no SG or FG threshold for closing the valve.
+For gravity context, select the linked fermentation of this portion explicitly. The current ha-fermentation SG feed cannot establish when the Pill physically took a sample, even if HA has reported a fresh timestamp. The card shows the linked SG with its source and a freshness warning. The value is read-only. Record a manual SG 20/20 and its measurement time when a suitable reading is unavailable. Use an already normalized value. The editor performs no optical correction and gives no SG or FG threshold for closing the valve.
 
 Keep the same session through cooling and record beer temperature, measured pressure and valve setting as separate facts. Finish the session manually with optional final measurements and a note. If you then top up with bottled CO₂, start a separate **Forced carbonation** session.
 

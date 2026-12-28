@@ -83,19 +83,19 @@ const linkLabel = (link: (typeof links.value)[number]) => {
   const sameName = links.value.filter((option) => linkName(option) === name);
   return sameName.length > 1 ? `${name} · ${sameName.indexOf(link) + 1}` : name;
 };
-const linkedGravityStatus = computed(() => {
+const linkedGravity = computed(() => {
   const link = selectedFermentation.value;
-  if (!link) return "linked_gravity_missing";
+  if (!link) return { status: "linked_gravity_missing" };
   const data = fermentationData.value;
   const status = fermentationStatus(data, link, Date.now() / 1000).status;
-  if (status === "ended") return "linked_gravity_ended";
+  if (status === "ended") return { status: "linked_gravity_ended" };
   const entity = resolveFermentation(data, link)?.roles.sg;
   const state = entity ? data.states?.[entity]?.state : undefined;
   const sg = state?.trim() ? Number(state) : NaN;
   // ha-fermentation reports cached source state without physical sample provenance.
   return status === "active" && sg >= 0.8 && sg <= 1.5
-    ? "linked_gravity_freshness_unknown"
-    : "linked_gravity_missing";
+    ? { status: "linked_gravity_freshness_unknown", sg, entity }
+    : { status: "linked_gravity_missing" };
 });
 const primers = ["sucrose", "dextrose_anhydrous", "dextrose_monohydrate", "other"] as const;
 const residualSources = [
@@ -968,34 +968,41 @@ function submitFact() {
     error.value = "invalid";
   }
 }
-const sensorTemperature = computed(() => {
-  const id =
-    fields.value && (form.value === "new" || form.value === "equipment")
-      ? fields.value.sensor
-      : live.value
-        ? currentSensor.value?.source_id
-        : undefined;
-  const state = id ? hass.value?.states?.[id] : undefined;
-  return state?.state.trim()
+const temperatureSample = computed(() => {
+  const assignment = live.value ? currentSensor.value : undefined;
+  const choosing = form.value === "new" || form.value === "equipment";
+  const entityId = choosing ? fields.value?.sensor : assignment?.source_id;
+  if (!entityId) return undefined;
+  let start = assignment?.started_at;
+  try {
+    if (form.value === "new" && fields.value) start = iso(fields.value.started);
+    if (form.value === "equipment" && entityId !== assignment?.source_id) return undefined;
+  } catch {
+    return undefined;
+  }
+  const state = hass.value?.states?.[entityId];
+  const at = state?.last_updated;
+  if (!start || !at || !(Date.parse(at) >= Date.parse(start) && Date.parse(at) <= Date.now()))
+    return undefined;
+  const value = state.state.trim()
     ? degreesC(Number(state.state), state.attributes?.unit_of_measurement)
     : undefined;
+  return value === undefined ? undefined : { at, entityId, value };
 });
+const sensorTemperature = computed(() => temperatureSample.value?.value);
 const suggestedTemperature = computed(() => {
   const draft = fact.value;
   const assignment = currentSensor.value;
-  if (!draft?.current || !draft.suggestTemperature || !assignment || !live.value) return undefined;
-  const at = hass.value?.states?.[assignment.source_id]?.last_updated;
-  const value = sensorTemperature.value;
-  if (!at || value === undefined || !(Date.parse(at) >= Date.parse(assignment.started_at)))
-    return undefined;
-  return { at, value, assignmentId: assignment.id, entityId: assignment.source_id };
+  const sample = temperatureSample.value;
+  if (!draft?.current || !draft.suggestTemperature || !assignment || !sample) return undefined;
+  return { ...sample, assignmentId: assignment.id };
 });
 const missingStatistics = computed(() => {
   const id = fields.value?.sensor;
   return Boolean(id && hass.value?.states?.[id]?.attributes?.state_class !== "measurement");
 });
 const manualTemperatureReading = computed(() =>
-  latest.value.find((row) => row.kind === "temperature_reading"),
+  latest.value.find((row) => row.kind === "temperature_reading" && !row.temperature_assignment_id),
 );
 const manualTemperature = computed(() => manualTemperatureReading.value?.temperature_c);
 const displayedTemperature = computed(() => sensorTemperature.value ?? manualTemperature.value);
@@ -1005,7 +1012,9 @@ const recommendationInputs = computed(() => {
   let target: number | undefined;
   try {
     temperature = fields.value
-      ? (numeric(fields.value.temperature) ?? sensorTemperature.value)
+      ? (numeric(fields.value.temperature) ??
+        sensorTemperature.value ??
+        (newForm.value ? undefined : manualTemperature.value))
       : (sensorTemperature.value ?? manualTemperature.value);
     target = fields.value ? numeric(fields.value.target) : session.value?.target_vols;
   } catch {
@@ -1150,8 +1159,8 @@ function duration(start?: string, end = now()) {
       </p>
       <p v-if="live && !form && displayedTemperature !== undefined">
         {{ t("temperature") }} · {{ formatNumber(displayedTemperature, 1) }}
-        <template v-if="sensorTemperature !== undefined && currentSensor">
-          · {{ currentSensor.source_id }}
+        <template v-if="temperatureSample">
+          · {{ temperatureSample.entityId }} · {{ formatTime(temperatureSample.at) }}
         </template>
         <template v-else-if="manualTemperatureReading">
           · {{ formatTime(manualTemperatureReading.at) }}
@@ -1162,7 +1171,12 @@ function duration(start?: string, end = now()) {
         {{
           selectedFermentation ? linkLabel(selectedFermentation) : session.fermentation_anchor_id
         }}
-        <template v-if="live"> · {{ t(linkedGravityStatus) }}</template>
+        <template v-if="live">
+          <template v-if="linkedGravity.sg !== undefined">
+            · SG {{ formatNumber(linkedGravity.sg, 4) }} · {{ linkedGravity.entity }}
+          </template>
+          · {{ t(linkedGravity.status) }}
+        </template>
       </p>
       <p v-if="spunding && lastGravity?.sg_20_20 !== undefined">
         {{ t("gravity_manual") }} · {{ formatNumber(lastGravity.sg_20_20, 4) }} ·
