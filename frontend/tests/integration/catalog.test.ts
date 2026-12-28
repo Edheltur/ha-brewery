@@ -16,6 +16,64 @@ import { brewSnapshot, brewReport } from "../fixtures/brew-snapshots";
 installBreweryCardFixture();
 
 it.each([
+  ["ru", "M1A", "Dry Mead", "Сухая медовуха", "Мёд с пасеки", "Сухая медовуха (Мёд с пасеки)"],
+  ["en", "M1A", "Dry Mead", "Сухая медовуха", "Мёд с пасеки", "Dry Mead (Мёд с пасеки)"],
+  ["ru", "M2A", "Cyser", "Яблочная медовуха", "Orchard batch", "Яблочная медовуха (Orchard batch)"],
+  ["en", "M2A", "Cyser", "Яблочная медовуха", "Orchard batch", "Cyser (Orchard batch)"],
+])(
+  "shows the canonical and author names on the %s recipe details for %s",
+  async (language, code, name, name_ru, author, expected) => {
+    const result = {
+      ...stout,
+      recipe: {
+        id: "mead",
+        beerjson: {
+          ...stout.recipe.beerjson,
+          type: "mead",
+          name: "Mead batch",
+          style: {
+            type: "mead",
+            style_guide: "BJCP Mead 2026",
+            category: code === "M1A" ? "Traditional Mead" : "Fruit Mead",
+            category_number: Number(code[1]),
+            style_letter: "A",
+            name: author,
+          },
+        },
+      },
+      bjcp_style: { family: "mead", edition: 2026, code, name, name_ru },
+    };
+    const callWS = vi.fn(async ({ type, recipe_id }: { type: string; recipe_id?: string }) => {
+      switch (type) {
+        case "brewery/recipes/list":
+          return [recipeEntry(result)];
+        case "brewery/batches/list":
+          return [];
+        case "brewery/recipes/get":
+          if (recipe_id === result.recipe.id) return result;
+      }
+      throw new Error(type);
+    });
+    const card = createBreweryCard();
+    card.layout = undefined;
+    card.preview = false;
+    card.hass = { language, callWS: callWS as HomeAssistant["callWS"], user: { is_admin: false } };
+    document.body.append(card);
+    const root = card.shadowRoot!;
+    const row = await vi.waitFor(() => {
+      const row = root.querySelector<HTMLElement>(".recipe-row");
+      expect(row).toBeTruthy();
+      return row!;
+    });
+    row.click();
+    await vi.waitFor(() =>
+      expect(root.querySelector(".recipe-style > span")?.textContent?.trim()).toBe(expected),
+    );
+    expect(callWS).toHaveBeenCalledWith({ type: "brewery/recipes/get", recipe_id: "mead" });
+  },
+);
+
+it.each([
   ["manual water preparation", undefined],
   ["accepted preparation without salts", {}],
 ])("distinguishes %s in a started batch", async (_scenario, saltAdditions) => {
