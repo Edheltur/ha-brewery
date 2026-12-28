@@ -499,6 +499,13 @@ it("preserves reported month dates and home packaging when editing", async () =>
     declared_aa_pct: 0,
     purchased: { precision: "month", value: "2027-01", source: "reported" },
   });
+  await ui.edit();
+  ui.host.querySelector<HTMLElement>("ha-icon-button[label='Clear date · Purchase']")!.click();
+  await flush();
+  const homePackaging = [...ui.host.querySelectorAll("label")].find((label) =>
+    label.textContent?.startsWith("Home packaging"),
+  );
+  expect(homePackaging?.querySelector("select")?.value).toBe("air");
 });
 
 it("records the selected variety and only confirmed growing locations", async () => {

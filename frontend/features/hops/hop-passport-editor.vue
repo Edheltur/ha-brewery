@@ -516,9 +516,14 @@ function save() {
         "
       />
     </div>
-    <div v-if="showRetailTemperature || showHomeTemperature" class="storage">
-      <span>{{ t("hop_passport.storage_temperature") }}</span>
-      <div class="storage-fields">
+    <div
+      v-if="showRetailTemperature || showHomeTemperature || facts.home_storage?.packaging"
+      class="storage"
+    >
+      <span v-if="showRetailTemperature || showHomeTemperature">
+        {{ t("hop_passport.storage_temperature") }}
+      </span>
+      <div v-if="showRetailTemperature || showHomeTemperature" class="storage-fields">
         <PassportSelect
           v-if="showRetailTemperature"
           :hass="hass"
