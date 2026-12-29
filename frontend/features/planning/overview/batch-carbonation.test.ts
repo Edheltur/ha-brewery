@@ -352,7 +352,7 @@ it("waits for HA controls, reports registration failure and recovers on late def
     registerControls();
     await vi.advanceTimersByTimeAsync(0);
     expect(ui.root.querySelector('[role="alert"]')).toBeNull();
-    expect(ui.button(/#original/)?.localName).toBe("ha-list-item-button");
+    expect(ui.button(/ · A · /)?.localName).toBe("ha-list-item-button");
     expect(ui.writes()).toHaveLength(0);
   } finally {
     vi.useRealTimers();
@@ -361,7 +361,7 @@ it("waits for HA controls, reports registration failure and recovers on late def
 
 it("does not rebase a full stale draft over another client's volume and assignments", async () => {
   const ui = mount();
-  await ui.click(/#original/);
+  await ui.click(/ · A · /);
   await ui.click(/^Correct session$/);
   ui.input(/^Target/, "2.5");
   const temp = [{ id: "sensor assignment", source_id: "sensor.beer", started_at: started }];
@@ -398,7 +398,7 @@ it.each(["create", "edit", "native", "delete"] as const)(
     if (operation === "create") {
       await ui.click(/^New session$/);
     } else {
-      await ui.click(/#original/);
+      await ui.click(/ · A · /);
       if (operation === "edit") {
         await ui.click(/^Correct session$/);
         ui.input(/^Target/, "2.5");
@@ -464,7 +464,7 @@ it.each(["forced", "spunding"] as const)(
   "blocks %s controls while saving and discards a late result after navigation",
   async (method) => {
     const ui = mount([{ ...row, method }]);
-    await ui.click(/#original/);
+    await ui.click(/ · A · /);
     await ui.click(/^Correct session$/);
     const late = Promise.withResolvers<never>();
     ui.loseNext(() => late.promise);
@@ -508,7 +508,7 @@ it.each([true, false])(
       };
     };
     setSensor("5");
-    await ui.click(/#original/);
+    await ui.click(/ · A · /);
     await ui.click(/^Pressure reading$/);
     expect(ui.field(/^Beer temperature/).value).toBe("5");
     expect(ui.root.querySelector("form")?.textContent).toContain("sensor.beer");
@@ -549,7 +549,7 @@ it("clears the current temperature suggestion on backdated entry and keeps a man
       },
     },
   };
-  await ui.click(/#original/);
+  await ui.click(/ · A · /);
   await ui.click(/^Pressure reading$/);
   const current = ui.root.querySelector<HTMLElement & { checked: boolean }>("form ha-checkbox")!;
   current.checked = false;
@@ -589,7 +589,7 @@ it("blocks invalid interval drafts in HA time and preserves an unchanged overlap
     },
   ]);
   ui.client.value = { ...ui.client.value, config: { time_zone: "Europe/Berlin" } };
-  await ui.click(/#original/);
+  await ui.click(/ · A · /);
   await ui.click(/^Correct session$/);
   const fields = [...ui.root.querySelectorAll("legend")]
     .filter((legend) => ["Valve", "sensor.beer"].includes(legend.textContent?.trim() ?? ""))
@@ -650,7 +650,7 @@ it("rejects a stale forced preview and recovers the accepted estimate after a lo
   const old = Promise.withResolvers<unknown>();
   const current = Promise.withResolvers<unknown>();
   ui.preview.mockReturnValueOnce(old.promise).mockReturnValueOnce(current.promise);
-  await ui.click(/#original/);
+  await ui.click(/ · A · /);
   await ui.click(/^CO₂ mass balance$/);
   for (const [label, value] of [
     [/^Initial beer temperature/, "20"],
@@ -737,7 +737,7 @@ it.each([
       forced_co2: { inputs: coldInputs, calculation },
     };
     const ui = mount([entry], [], undefined, remaining);
-    await ui.click(/#original/);
+    await ui.click(/ · A · /);
     await vi.waitFor(() => expect(ui.button(/^CO₂ mass balance$/)).toBeTruthy());
     const summary = ui.root.textContent!;
     expect(summary).toMatch(/· 100 g/);
@@ -778,7 +778,7 @@ it.each([
       },
     };
     const ui = mount([entry], [], undefined, 100.45);
-    await ui.click(/#original/);
+    await ui.click(/ · A · /);
     await ui.click(/^CO₂ mass balance$/);
     ui.root
       .querySelector("ha-select[data-field=cylinder]")!
@@ -848,7 +848,7 @@ it("renders a saved priming basis and preserves its full calculation when editin
   };
   const ui = mount([entry]);
   ui.client.value = { ...ui.client.value, locale: { number_format: "decimal_comma" } };
-  await ui.click(/#original/);
+  await ui.click(/ · A · /);
   await vi.waitFor(() => expect(ui.root.textContent).toContain("123,5 g"));
   for (const text of [
     "< 0,1 vols",
@@ -885,7 +885,7 @@ it("shows regional pressure, temperature and gravity in the completed spunding s
   };
   const ui = mount([entry]);
   ui.client.value = { ...ui.client.value, locale: { number_format: "decimal_comma" } };
-  await ui.click(/#original/);
+  await ui.click(/ · A · /);
   const scope = ui.root.querySelector("fieldset.carbonation")!;
   const history = () =>
     [...scope.querySelectorAll("ha-expansion-panel li")].map((item) => item.textContent);
@@ -1035,7 +1035,7 @@ it("keeps legacy priming read-only even with an attached calculation payload", a
       },
     },
   ]);
-  await ui.click(/#legacy/);
+  await ui.click(/^Priming$/);
   expect(ui.button(/^Record added mass$/)).toBeUndefined();
   expect(ui.button(/^Finish$/)).toBeUndefined();
   await ui.click(/^Delete session$/);
@@ -1084,16 +1084,28 @@ it("keeps otherwise identical portions addressable in the list, header and mass 
     { ...portion, id: "portion-a" },
     { ...portion, id: "portion-b" },
   ]);
+  await vi.waitFor(() => expect(ui.button(/#portion-b/)).toBeTruthy());
+  const label = ui.button(/#portion-b/)?.querySelector('[slot="headline"]')?.textContent;
+  ui.rows.get("A")!.reverse();
   await ui.click(/#portion-b/);
+  expect(ui.root.querySelector("h4")?.textContent).toBe(label);
   await ui.click(/^Record added mass$/);
   expect(ui.root.querySelector("h4")?.textContent).toContain("#portion-b");
-  expect(ui.root.querySelector("form")?.textContent).toContain("#portion-b");
+  expect(ui.root.querySelector("form")?.textContent).not.toContain("#portion-b");
   ui.input(/^Added$/, "60");
   await ui.click(/^Save$/);
   expect(ui.writes()[0]?.session_id).toBe("portion-b");
   await ui.click(/^All sessions$/);
   expect(ui.button(/#portion-a/)).toBeTruthy();
   expect(ui.button(/#portion-b/)).toBeTruthy();
+  await ui.click(/#portion-a/);
+  await ui.click(/^Delete session$/);
+  expect(document.querySelector("brewery-delete-dialog")?.shadowRoot?.textContent).toContain(
+    "#portion-a",
+  );
+  await ui.click(/^Confirm session deletion$/);
+  expect(ui.writes().at(-1)?.session_id).toBe("portion-a");
+  expect(ui.button(/#portion-b/)).toBeUndefined();
 });
 
 it("calculates spunding pressure independently and keeps cooling and manual SG in the session", async () => {
@@ -1315,6 +1327,7 @@ it("uses the current assignment interval for temperature and clears obsolete pre
   );
   const assignedAt = ui.rows.get("A")![0]!.temperature_assignments!.at(-1)!.started_at;
   expect(Date.parse(assignedAt)).toBeGreaterThan(Date.parse(started));
+  expect(ui.root.textContent).toContain("Waiting for the first reading");
   publish("20", assignedAt, "sensor.other_beer");
   await vi.waitFor(() => expect(ui.root.textContent).toContain("1.87 bar"));
   const currentTemperature = [...ui.root.querySelectorAll("p")].find((line) =>
@@ -1357,7 +1370,7 @@ it.each(["forced", "spunding"] as const)(
               state: value,
               last_updated: updated,
               last_reported: reported,
-              attributes: { unit_of_measurement: "°C" },
+              attributes: { unit_of_measurement: "°C", friendly_name: "Keg probe" },
             },
           },
         } as HomeAssistant;
@@ -1371,7 +1384,7 @@ it.each(["forced", "spunding"] as const)(
           line.textContent?.trim().startsWith("Beer temperature ·"),
         )?.textContent;
       publish("sensor.a", "20", date("14:20"));
-      await ui.click(/#original/);
+      await ui.click(/ · A · /);
       await ui.click(/^Temperature reading$/);
       ui.input(/^Beer temperature/, "4");
       await ui.click(/^Save$/);
@@ -1388,6 +1401,10 @@ it.each(["forced", "spunding"] as const)(
         temperature_assignment_id: "A",
         temperature_at: date("14:20"),
       });
+      const pressureEntry = ui.root.querySelector("li");
+      expect(pressureEntry?.textContent).toMatch(/20 °C · Keg probe +· Updated in HA at 2:20 PM/);
+      expect(pressureEntry?.textContent).not.toContain("sensor.a");
+      expect(pressureEntry?.querySelector("time")?.dateTime).toMatch(/09:30:00/);
       const assertCurrent = async () => {
         await vi.waitFor(() =>
           expect(ui.root.textContent).toContain("Equilibrium gauge pressure · 0.35 bar"),
@@ -1401,7 +1418,7 @@ it.each(["forced", "spunding"] as const)(
       };
       await assertCurrent();
       await ui.click(/^All sessions$/);
-      await ui.click(/#original/);
+      await ui.click(/ · A · /);
       await assertCurrent();
 
       publish("sensor.b", "4", date("14:20"));
@@ -1417,7 +1434,7 @@ it.each(["forced", "spunding"] as const)(
       await nextTick();
       expect(temperatureLine()).toContain("Manual reading");
       publish("sensor.b", "4", date("14:31"));
-      await vi.waitFor(() => expect(temperatureLine()).toContain("sensor.b"));
+      await vi.waitFor(() => expect(temperatureLine()).toContain("Keg probe (sensor.b)"));
       expect(temperatureLine()).toContain(formatDateTime(date("14:31"), ui.client.value));
       expect(count("calculate")).toBe(before);
 
@@ -1437,7 +1454,7 @@ it.each(["forced", "spunding"] as const)(
       await assertClosed();
       await ui.click(/^All sessions$/);
       expect(ui.root.textContent).toContain("Estimate assuming equilibrium · 2.2 vols");
-      await ui.click(/#original/);
+      await ui.click(/ · A · /);
       await assertClosed();
       expect(count("calculate")).toBe(before);
     } finally {
@@ -1462,7 +1479,7 @@ it("recomputes the manual temperature after correcting time and deleting a fact"
       ],
     },
   ]);
-  await ui.click(/#original/);
+  await ui.click(/ · A · /);
   const summary = () =>
     [...ui.root.querySelectorAll("p")]
       .find((line) => line.textContent?.trim().startsWith("Beer temperature ·"))
@@ -1484,7 +1501,7 @@ it.each([{ temperature_c: 4 }, { temperature_c: 40, pressure_bar: 0.6 }])(
   "distinguishes a partial final pair from a complete pair outside the model: %j",
   async (final_measurements) => {
     const ui = mount([{ ...row, ended_at: "2026-12-26T10:00:00Z", final_measurements }]);
-    await ui.click(/#original/);
+    await ui.click(/ · A · /);
     const expected =
       "pressure_bar" in final_measurements
         ? /outside the Haffmans model range/i
@@ -1572,12 +1589,12 @@ it.each(["before opening", "during the opening read", "with a changed assignment
         await gate.promise;
         return response;
       });
-      await ui.click(/#original/);
+      await ui.click(/ · A · /);
       expect(readCount()).toBe(2);
       publish(1, 11);
       gate.resolve();
     } else {
-      await ui.click(/#original/);
+      await ui.click(/ · A · /);
     }
     const newest = timing === "during the opening read" ? "1" : "0.9";
     const deviation = timing === "during the opening read" ? "0.65" : "0.55";
@@ -1650,7 +1667,7 @@ it("uses one read and one scalar calculation for matching inputs and discards a 
       .length;
   await nextTick();
   ui.client.value = { ...ui.client.value, states: structuredClone(ui.client.value.states) };
-  await ui.click(/#original/);
+  await ui.click(/ · A · /);
   expect(count("get")).toBe(1);
   expect(count("calculate")).toBe(1);
   ui.client.value = { ...ui.client.value, states: structuredClone(ui.client.value.states) };
@@ -1875,7 +1892,7 @@ it.each([undefined, "valve-assignment"])(
       ...ui.client.value,
       locale: { time_format: "24", number_format: "decimal_comma" },
     };
-    await ui.click(/#original/);
+    await ui.click(/ · A · /);
     const event = (index: number) =>
       ui.root.querySelectorAll("li")[index]!.textContent!.replace(/\s+/g, " ").trim();
     await vi.waitFor(() => expect(ui.root.textContent).toContain("16 min"));
@@ -1923,7 +1940,7 @@ it.each([
       ...ui.client.value,
       locale: { time_format: "24", number_format: "language" },
     };
-    await ui.click(/#original/);
+    await ui.click(/ · A · /);
     const times = [...ui.root.querySelectorAll("li time")].map((node) => node.textContent);
     expect(times.map((time) => time?.replace(/, (?=\d{2}:)/, " "))).toEqual([
       label.replace(/, (?=\d{2}:)/, " "),

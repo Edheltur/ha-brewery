@@ -49,7 +49,14 @@ module.exports = {
       root.getByRole("button", { name: await label(key), exact: true });
     const click = async (key, root = editor) => (await action(key, root)).click();
     const writes = () => page.evaluate(() => fixture.carbonationWrites);
-    const row = (id) => editor.getByRole("button", { name: new RegExp(`#${id}\\b`) });
+    const row = (id) =>
+      editor.getByRole("button", {
+        name: {
+          "session-a": /North cellar|Corrected Cornelius A/,
+          "second-a": /Second portion/,
+          "session-b": /Portion B/,
+        }[id],
+      });
     const valve = editor.locator('ha-select[data-field="valve"]');
     const valveTrigger = valve.locator("ha-picker-field").getByRole("button");
     const choices = valve.locator("ha-dropdown-item");
@@ -291,7 +298,7 @@ module.exports = {
     await card.locator(".navigation ha-button").first().click();
     await catalogBatch("b");
     await releaseAck(2);
-    await editor.getByRole("heading", { name: /#session-b/ }).waitFor();
+    await editor.getByRole("heading", { name: /Portion B/ }).waitFor();
     assert.equal(await editor.getByText("A pending correction", { exact: false }).count(), 0);
 
     await page.evaluate(() => fixture.holdCarbonationSave());
@@ -306,9 +313,7 @@ module.exports = {
     await page.evaluate(() => fixture.switchCarbonationUser("second-user"));
     await catalogBatch("b");
     await releaseAck(3);
-    await editor
-      .getByRole("heading", { name: /Portion B under second user.*#session-b/ })
-      .waitFor();
+    await editor.getByRole("heading", { name: /Portion B under second user/ }).waitFor();
     assert.equal(await form.count(), 0);
 
     await card.locator(".navigation ha-button").first().click();
@@ -332,9 +337,7 @@ module.exports = {
     assert.equal(stale.expected_revision, 7);
     await click("retry", card);
     await click("discard_draft", card);
-    await editor
-      .getByRole("heading", { name: /Portion B as saved on server.*#session-b/ })
-      .waitFor();
+    await editor.getByRole("heading", { name: /Portion B as saved on server/ }).waitFor();
     assert.equal((await writes()).length, 13);
     await click("equipment");
 
@@ -344,7 +347,7 @@ module.exports = {
       assert.equal(await editor.locator("ha-list-item-button").count(), 2);
       const headline = editor
         .locator("ha-list-item-button")
-        .filter({ hasText: "#session-b" })
+        .filter({ hasText: "Portion B as saved on server" })
         .locator('[slot="headline"]');
       assert.ok(
         await headline.evaluate((node) => {

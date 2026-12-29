@@ -249,10 +249,7 @@ const lastPressureSource = computed(() => {
   const assignment = session.value?.spunding_assignments?.find(
     (row) => row.id === lastPressure.value?.spunding_assignment_id,
   );
-  return assignment
-    ? (snapshot.value?.devices.find((device) => device.id === assignment.source_id)?.name ??
-        assignment.source_id)
-    : undefined;
+  return assignment && sourceLabel(assignment.source_id);
 });
 const valveDevice = computed(() =>
   snapshot.value?.devices.find((device) => device.id === currentValve.value?.source_id),
@@ -365,7 +362,7 @@ const valveOptions = computed(() => [
   { value: noSelection, label: t("none") ?? "" },
   ...(snapshot.value?.devices ?? []).map((device) => ({
     value: device.id,
-    label: device.name,
+    label: sourceLabel(device.id),
     secondary: device.occupied_by,
     disabled:
       form.value !== "historical" &&
@@ -711,16 +708,76 @@ function formatNumber(value: number, unit: "l" | "vols" | "C" | "bar" | "sg" | "
 function formatTime(value?: string) {
   return value && hass.value ? formatDateTime(value, hass.value) : t("unknown");
 }
-function identity(row: Session) {
+function visibleIdentity(row: Session) {
   const values = [
     t(row.method === "spunding" ? "spunding_method" : row.method),
     row.destination,
     row.volume_l === undefined
       ? undefined
       : `${formatNumber(row.volume_l, "l")} ${volumeUnit.value ?? ""}`,
-    formatTime(row.started_at),
+    row.started_at && formatTime(row.started_at),
   ];
-  return [...values.filter(Boolean), `#${row.id}`].join(" · ");
+  return values.filter(Boolean).join(" · ");
+}
+
+function identity(row: Session) {
+  const label = visibleIdentity(row);
+  const peers = sessions.value.filter(
+    (peer) => peer.id !== row.id && visibleIdentity(peer) === label,
+  );
+  if (!peers.length) return label;
+  let length = 4;
+  while (
+    length < row.id.length &&
+    peers.some((peer) => peer.id.startsWith(row.id.slice(0, length)))
+  ) {
+    length++;
+  }
+  return `${label} · #${row.id.slice(0, length)}`;
+}
+
+const sourceNames = computed(() => {
+  const names = new Map<string, string>();
+  for (const device of snapshot.value?.devices ?? []) names.set(device.id, device.name);
+  for (const assignment of session.value?.temperature_assignments ?? []) {
+    const id = assignment.source_id;
+    names.set(id, hass.value?.states?.[id]?.attributes?.friendly_name?.trim() || id);
+  }
+  return names;
+});
+
+function sourceLabel(id: string) {
+  const name = sourceNames.value.get(id) ?? id;
+  return name !== id &&
+    [...sourceNames.value].some(([other, label]) => other !== id && label === name)
+    ? `${name} (${id})`
+    : name;
+}
+
+function haUpdated(at: string, compact = false) {
+  const calendar = createCalendarDateFormatter(timeZone.value);
+  const sameDay =
+    compact &&
+    journalDay.value &&
+    calendar.format(new Date(at)) === calendar.format(new Date(journalDay.value));
+  return `${t("ha_updated")} ${sameDay ? journalTime(at) : formatTime(at)}`;
+}
+
+const editedTemperatureOrigin = computed(() => {
+  const item = latest.value.find((row) => row.id === fact.value?.id);
+  if (!item || fact.value?.temperatureEdited || item.temperature_c === undefined) return undefined;
+  const assignment = factAssignments(item).find((row) => row.id === item.temperature_assignment_id);
+  return assignment && { label: sourceLabel(assignment.source_id), at: item.temperature_at };
+});
+
+function sensorStatus() {
+  const sensor = currentSensor.value;
+  const state = sensor && hass.value?.states?.[sensor.source_id];
+  if (!sensor || !state || ["unavailable", "unknown"].includes(state.state))
+    return t("sensor_unavailable");
+  return Date.parse(state.last_updated ?? "") < Date.parse(sensor.started_at)
+    ? t("sensor_waiting")
+    : t("sensor_unavailable");
 }
 
 function factAssignments(item: Fact) {
@@ -1641,12 +1698,28 @@ const showForcedPreview = useDelayedPending(
       <p v-if="session.target_vols !== undefined">
         {{ fieldLabel("target") }} · {{ formatNumber(session.target_vols, "vols") }} vols
       </p>
+      <p v-if="live && currentValve && !form">
+        {{ t("spunding") }} · {{ sourceLabel(currentValve.source_id) }}
+      </p>
+      <p v-if="live && currentSensor && !currentTemperature?.entityId && !form">
+        {{ t("temperature_sensor") }} · {{ sourceLabel(currentSensor.source_id) }}
+        <template v-if="!temperatureSample"> · {{ sensorStatus() }}</template>
+      </p>
       <p v-if="live && !form">
         {{ fieldLabel("temperature") }} ·
         <template v-if="currentTemperature">
           {{ formatNumber(currentTemperature.value, "C") }} °C ·
-          {{ currentTemperature.entityId ?? t("manual_temperature_source") }} ·
-          {{ formatTime(currentTemperature.at) }}
+          {{
+            currentTemperature.entityId
+              ? sourceLabel(currentTemperature.entityId)
+              : t("manual_temperature_source")
+          }}
+          ·
+          {{
+            currentTemperature.entityId
+              ? haUpdated(currentTemperature.at)
+              : formatTime(currentTemperature.at)
+          }}
           <template v-if="currentTemperature.cached">
             · {{ t("linked_gravity_freshness_unknown") }}
           </template>
@@ -1665,7 +1738,7 @@ const showForcedPreview = useDelayedPending(
           · {{ t(linkedGravity.status) }}
         </template>
       </p>
-      <p v-if="spunding && lastGravity?.sg_20_20 !== undefined">
+      <p v-if="live && spunding && lastGravity?.sg_20_20 !== undefined">
         {{ t("gravity_manual") }} · {{ formatNumber(lastGravity.sg_20_20, "sg") }} ·
         {{ formatTime(lastGravity.at) }}
       </p>
@@ -2180,7 +2253,6 @@ const showForcedPreview = useDelayedPending(
             </p>
           </template>
           <template v-if="form === 'priming_mass'">
-            <p v-if="session">{{ identity(session) }}</p>
             <DecimalInput
               :value="primingDraft.actualMass"
               :label="t('priming_added')"
@@ -2197,10 +2269,7 @@ const showForcedPreview = useDelayedPending(
               :disabled="blocked"
             >
               <legend>
-                {{
-                  snapshot?.devices.find((device) => device.id === assignment.source_id)?.name ??
-                  assignment.source_id
-                }}
+                {{ sourceLabel(assignment.source_id) }}
               </legend>
               <label
                 v-for="field in (assignment.ended_at
@@ -2382,7 +2451,8 @@ const showForcedPreview = useDelayedPending(
           @input="editFactTemperature"
         />
         <p v-if="suggestedTemperature">
-          {{ suggestedTemperature.entityId }} · {{ formatTime(suggestedTemperature.at) }}
+          {{ sourceLabel(suggestedTemperature.entityId) }} ·
+          {{ haUpdated(suggestedTemperature.at) }}
           <template v-if="suggestedTemperature.cached">
             · {{ t("linked_gravity_freshness_unknown") }}
           </template>
@@ -2390,8 +2460,19 @@ const showForcedPreview = useDelayedPending(
             {{ t("manual_temperature") }}
           </ha-button>
         </p>
+        <p v-else-if="editedTemperatureOrigin">
+          {{ editedTemperatureOrigin.label }}
+          <template v-if="editedTemperatureOrigin.at">
+            · {{ haUpdated(editedTemperatureOrigin.at) }}</template
+          >
+        </p>
         <p v-else-if="fact.current && fact.suggestTemperature && currentSensor">
-          {{ t("sensor_temperature_unavailable") }}
+          {{ sourceLabel(currentSensor.source_id) }} ·
+          {{
+            sensorStatus() === t("sensor_waiting")
+              ? t("sensor_waiting")
+              : t("sensor_temperature_unavailable")
+          }}
         </p>
         <div class="actions">
           <ha-button variant="brand" :disabled.prop="blocked" @click="submitHaForm($event)">{{
@@ -2409,6 +2490,7 @@ const showForcedPreview = useDelayedPending(
       <CarbonationTraces
         v-if="visible && snapshot"
         :session="session"
+        :source-label="sourceLabel"
         :fermentation-id="selectedFermentation?.fermentation_batch_id"
         :fermentations="fermentationData.batches"
         :recheck-fermentation="recheckFermentation"
@@ -2421,21 +2503,9 @@ const showForcedPreview = useDelayedPending(
           <li v-for="item in latest" :key="item.id">
             <time :datetime="item.at">{{ journalTime(item.at) }}</time> ·
             {{ t(item.kind === "co2_added" ? "co2_fact" : item.kind) }}
-            <template v-for="assignment in factAssignments(item)" :key="assignment.id">
-              ·
-              {{
-                snapshot?.devices.find((device) => device.id === assignment.source_id)?.name ??
-                assignment.source_id
-              }}
-              ({{ formatTime(assignment.started_at)
-              }}<template v-if="assignment.ended_at">
-                – {{ formatTime(assignment.ended_at) }}</template
-              >)
-            </template>
             <template v-if="item.sg_20_20 !== undefined">
               · {{ formatNumber(item.sg_20_20, "sg") }}
             </template>
-            <template v-if="item.temperature_at"> · {{ formatTime(item.temperature_at) }}</template>
             <template v-if="item.pressure_bar !== undefined">
               · {{ formatNumber(item.pressure_bar, "bar") }} {{ pressureUnit }}</template
             >
@@ -2455,6 +2525,18 @@ const showForcedPreview = useDelayedPending(
             <template v-else-if="item.pressure_after_bar !== undefined">
               · {{ t("after") }} {{ formatNumber(item.pressure_after_bar, "bar") }}
               {{ pressureUnit }}
+            </template>
+            <template v-for="assignment in factAssignments(item)" :key="assignment.id">
+              · {{ sourceLabel(assignment.source_id) }}
+              <template
+                v-if="
+                  assignment.id === item.temperature_assignment_id &&
+                  item.temperature_at &&
+                  Date.parse(item.temperature_at) !== Date.parse(item.at)
+                "
+              >
+                · {{ haUpdated(item.temperature_at, true) }}
+              </template>
             </template>
             <div class="actions">
               <ha-button @click="enterFact(item.kind, item)" :disabled.prop="blocked">{{
@@ -2488,10 +2570,7 @@ const showForcedPreview = useDelayedPending(
             ]"
             :key="item.id"
           >
-            {{
-              snapshot?.devices.find((device) => device.id === item.source_id)?.name ??
-              item.source_id
-            }}
+            {{ sourceLabel(item.source_id) }}
             · {{ formatTime(item.started_at) }}
             <template v-if="item.ended_at">– {{ formatTime(item.ended_at) }}</template>
           </li>
