@@ -17,7 +17,11 @@ import BreweryForm from "../../../shared/forms/brewery-form.vue";
 import type { FormDefinition, FormValues } from "../../../shared/forms/models.jsonschema";
 import { parseDecimal } from "../../../shared/forms/form-values";
 import DecimalInput from "../../../shared/forms/decimal-input.vue";
-import { confirmDeletion, restoreDeletionFocus } from "../../../shared/ha/ha-confirm-deletion";
+import {
+  actionFocusAvailable,
+  confirmDeletion,
+  restoreDeletionFocus,
+} from "../../../shared/ha/ha-confirm-deletion";
 import { useHaComponents, type HaSelectorConfig } from "../../../shared/ha/ha-components";
 import { useRecipeScreenUi } from "../../../shared/components/recipe-screen-ui";
 import {
@@ -1023,7 +1027,18 @@ watch(
   ([id, mode], [previousId, previousMode]) => {
     if (!props.visible) return;
     if (!id && !mode && (previousId || previousMode)) {
-      listActions.value?.$el.querySelector(listTrigger)?.focus();
+      const trigger = listActions.value?.$el.querySelector(listTrigger) as HTMLElement | undefined;
+      const attempt = entrySequence;
+      if (trigger)
+        void restoreDeletionFocus(
+          trigger,
+          () =>
+            props.visible &&
+            attempt === entrySequence &&
+            !selected.value &&
+            !form.value &&
+            actionFocusAvailable(trigger),
+        );
     } else if (
       (!previousId && id) ||
       (!previousMode && (mode === "new" || mode === "historical"))
