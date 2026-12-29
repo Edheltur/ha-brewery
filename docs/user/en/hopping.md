@@ -21,7 +21,7 @@ An assigned package shows its label AA, remaining AA when available, and purchas
 
 Enter the month and year of purchase, industrial packaging and retail repacking when known. If the retail pack gives only a manufacture date, enter its month and year as the repacking date. The estimate uses a representative day for each month and assumes barrier packaging at the shop (SF=0.5). When the repacking date is unknown, the estimate uses industrial storage conditions up to purchase. Open **Calculation basis** to see those days and assumptions. A new passport uses the Home Assistant date at submission. Editing keeps the original observation date. Confirm the country suggested by the variety card or enter the growing location yourself.
 
-The hop editor keeps the current forecast during unrelated Home Assistant updates. Aging factors (F) show up to four decimal places using the Home Assistant number format. Purchase and evaluation dates follow the display language and preserve the recorded month or day.
+The editor keeps the forecast, comparison and range while the session and calculation inputs remain current, including during pauses and unrelated Home Assistant updates. If a result is no longer current, recalculate or save a manual plan. Aging factors (F) show up to four decimal places using the Home Assistant number format. Purchase and evaluation dates follow the display language and preserve the recorded month or day.
 
 The passport, plan, and report show the aging factor F with up to four decimal places. The passport shows remaining AA in 0.1 percentage-point steps. The comparison rounds doses to 0.1 g and calculated volumes to 0.01 L. Applying a suggestion or saving a manual dose uses the full numeric value.
 
@@ -39,4 +39,4 @@ The forecast comparison pairs the conditional label forecast (F=1) with its rang
 
 After lautering, while heating the wort or early in the boil, enter the volume, gravity and pH measured before the boil, if available. With a starting forecast and usable readings, select **Refine hop doses** before the first hop addition and before its scheduled time passes. The target is now the forecast from the plan accepted at brew start.
 
-Check grams and IBU. Choose **Apply** or **Keep current doses**. Measurements alone leave the doses unchanged. Until the same cutoff, use **Restore start-plan doses** to undo an accepted adjustment. You can skip refinement. After brewing, compare the plan with the [estimate based on the log](reports.md#ibu).
+Check grams and IBU. You can apply the proposal after a pause while the readings are current and the first addition is still ahead. Choose **Apply** or **Keep current doses**. Measurements alone leave the doses unchanged. Until the same cutoff, use **Restore start-plan doses** to undo an accepted adjustment. You can skip refinement. After brewing, compare the plan with the [estimate based on the log](reports.md#ibu).

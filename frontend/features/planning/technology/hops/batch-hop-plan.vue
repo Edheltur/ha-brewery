@@ -482,7 +482,7 @@ watch(
   },
   { flush: "sync" },
 );
-const calculationError = ref<"expired" | "failed">();
+const calculationError = ref<"stale" | "failed" | "timeout">();
 const searchResult = ref(false);
 const resultHeading = useTemplateRef<HTMLElement>("resultHeading");
 const basisPanel = useTemplateRef<HTMLElement>("basisPanel");
@@ -524,7 +524,6 @@ const calculationKey = computed(() => {
   return JSON.stringify([calculationRequest.value, hass.value?.user?.id]);
 });
 let presentedKey: string | undefined;
-let expiry: ReturnType<typeof setTimeout> | undefined;
 let previewTimer: ReturnType<typeof setTimeout> | undefined;
 let generation = 0;
 let writeGeneration = 0;
@@ -537,7 +536,6 @@ watch(
     calculation.value = undefined;
     searchResult.value = false;
     calculationError.value = undefined;
-    clearTimeout(expiry);
     schedulePreview();
   },
   { flush: "sync" },
@@ -553,7 +551,6 @@ onScopeDispose(() => {
   disposed = true;
   generation++;
   clearTimeout(previewTimer);
-  clearTimeout(expiry);
 });
 
 function schedulePreview() {
@@ -617,28 +614,21 @@ async function calculate(search: boolean, range = false) {
       response.recipe_revision !== request.expected_recipe_revision
     )
       return;
-    clearTimeout(expiry);
     calculationError.value = undefined;
     calculation.value = response;
     if (!range) searchResult.value = search;
     aging.value = response.draft;
-    expiry = setTimeout(() => {
-      if (!current() || calculation.value !== response) return;
-      calculation.value = undefined;
-      calculationError.value = "expired";
-    }, 15_000);
   } catch (error) {
     if (!current() || writeAtRequest !== writeGeneration) return;
     const code = wsErrorCode(error);
     if (code === "planning_conflict") {
       requireReadback();
     } else {
-      if (code === "hop_calculation_stale") {
-        clearTimeout(expiry);
+      if (code === "hop_calculation_stale" || code === "hop_confirmation_stale") {
         calculation.value = undefined;
-        calculationError.value = "expired";
+        calculationError.value = "stale";
       } else {
-        calculationError.value = "failed";
+        calculationError.value = code === "hop_calculation_timeout" ? "timeout" : "failed";
       }
     }
   } finally {
@@ -1100,7 +1090,7 @@ function submit(preview: boolean) {
       if (!attempted.value?.acknowledged && code === "hop_confirmation_stale") {
         attempted.value = undefined;
         calculation.value = undefined;
-        calculationError.value = "expired";
+        calculationError.value = "stale";
         status.value = undefined;
       } else if (
         !attempted.value?.acknowledged &&
@@ -1576,7 +1566,9 @@ const showCalculation = useDelayedPending(() => calculationPending.value);
               >{{ t("hop_plan.range_action") }}</ha-button
             >
           </div>
-          <p v-if="calculationError" role="status">{{ t(`hop_plan.${calculationError}`) }}</p>
+          <p v-if="calculationError" role="status">
+            {{ t(`hop_plan.${calculationError === "stale" ? "expired" : calculationError}`) }}
+          </p>
           <p v-if="previewUpdating" role="status">
             {{ basisPresented ? t("hop_plan.reference") : "—" }}
           </p>

@@ -41,6 +41,14 @@ from custom_components.brewery.serialization.strict_json import loads
 
 
 class HopCalculationWebSocketTest(WebSocketTestCase):
+    async def _elapse_result_pause(self):
+        loop = asyncio.get_running_loop()
+        clock = loop.time
+        with patch.object(loop, "time", side_effect=lambda: clock() + 60):
+            # Let callbacks due during the minute run before using the result.
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+
     async def _draft(
         self,
         *,
@@ -632,10 +640,12 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
         ):
             proposal = await command("calculate_hop_refinement", revision)
             self.assertTrue(proposal["success"], proposal)
+            await self._elapse_result_pause()
             applied = await command(
                 "apply_hop_refinement", revision, proposal_id="explicit-result"
             )
             self.assertEqual(applied["result"]["outcome"], "applied")
+            self.assertNotIn(websocket._HOP_PROPOSAL, self.client.subscriptions)
             started = await self._execute_brew(
                 batch_id,
                 "start_boil",
@@ -806,7 +816,7 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
         with patch.object(
             websocket.hop_refinement, "calculate_refinement", self._refinement_proposal
         ):
-            for changed in ("user", "token", "zone", "superseded", "expired"):
+            for changed in ("user", "token", "zone", "superseded", "disconnect"):
                 with self.subTest(changed=changed):
                     await calculate()
                     proposal = client.subscriptions[websocket._HOP_PROPOSAL]
@@ -847,7 +857,7 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
                                     proposal
                                 )
                             else:
-                                proposal.expires = 0
+                                proposal()
                         finally:
                             release.set()
                         response = await pending
@@ -892,6 +902,10 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
     async def test_prestart_and_poststart_share_worker_after_timeout(self):
         prestart, _ = await self._draft()
         storage, batch_id, revision = await self._started_refinement()
+        preview = await self._batch_command("preview_hop_calculation", **prestart)
+        self.assertTrue(preview["success"], preview)
+        key = websocket._HOP_CONFIRMATION_SESSION
+        ticket = self.client.subscriptions[key]
         loop = asyncio.get_running_loop()
         timeout_at = asyncio.timeout_at
 
@@ -923,6 +937,7 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
                 deadlines = []
 
                 def capture(when, deadlines=deadlines):
+                    self.assertAlmostEqual(when - loop.time(), 15, delta=0.25)
                     deadline = timeout_at(when)
                     deadlines.append(deadline)
                     return deadline
@@ -954,8 +969,9 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
                         live = self.hass.data[websocket._HOP_SEARCH]
                         deadlines[0].reschedule(loop.time() - 1)
                         self.assertEqual(
-                            (await pending)["error"]["code"], "hop_calculation_stale"
+                            (await pending)["error"]["code"], "hop_calculation_timeout"
                         )
+                        self.assertIs(self.client.subscriptions[key], ticket)
                         self.assertFalse(live.done())
                         self.assertEqual(
                             (await second())["error"]["code"], "hop_calculation_busy"
@@ -966,6 +982,14 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
                     await live
                 self.assertNotIn(websocket._HOP_SEARCH, self.hass.data)
                 self.assertNotIn(websocket._HOP_PROPOSAL, self.client.subscriptions)
+                self.assertIs(self.client.subscriptions[key], ticket)
+                self.assertTrue(ticket.is_current())
+        saved = await self._batch_command(
+            "save_hop_plan",
+            **prestart,
+            confirmation_id=preview["result"]["confirmation_id"],
+        )
+        self.assertTrue(saved["success"], saved)
         current = await storage.async_run(lambda store: store.read("batch", batch_id))
         self.assertEqual(current.revision, revision)
 
@@ -1081,6 +1105,32 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
         self.assertEqual(search["result"]["label"]["status"], "budget")
         for key in ("target", "original", "current"):
             self.assertEqual(search["result"][key], preview["result"][key])
+        with patch(
+            "custom_components.brewery.adapters.hop_calculation._SEARCH_EVALUATIONS", 12
+        ):
+            comparable = await self._batch_command("search_hop_calculation", **request)
+        self.assertTrue(comparable["success"], comparable)
+        comparison_id = comparable["result"]["comparison_id"]
+        subscriptions = self.client.subscriptions
+        key = websocket._HOP_CONFIRMATION_SESSION
+        previous = subscriptions[key]
+        keys = set(subscriptions)
+        await self._elapse_result_pause()
+        with patch(
+            "custom_components.brewery.adapters.hop_calculation._SEARCH_EVALUATIONS", 4
+        ):
+            expanded = await self._batch_command(
+                "range_hop_calculation", **request, comparison_id=comparison_id
+            )
+        self.assertTrue(expanded["success"], expanded)
+        self.assertIn("label", expanded["result"]["scenario_ranges"])
+        self.assertEqual(set(subscriptions), keys)
+        self.assertIsNot(subscriptions[key], previous)
+        self.assertFalse(previous.is_current())
+        stale = await self._batch_command(
+            "range_hop_calculation", **request, comparison_id=comparison_id
+        )
+        self.assertEqual(stale["error"]["code"], "hop_confirmation_stale")
         self.assertEqual(await read(), before)
         with patch.object(websocket, "calculate_hop_draft", side_effect=AssertionError):
             save = await self._batch_command("save_hop_plan", **request)
@@ -1101,6 +1151,16 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
         self.assertTrue(preview["success"], preview)
         self.assertNotIn("scenario_ranges", preview["result"])
         with patch(
+            "custom_components.brewery.adapters.hop_calculation._KINETIC_WORK", 0
+        ):
+            refused = await self._batch_command("range_hop_calculation", **request)
+        replaced = await self._batch_command(
+            "save_hop_plan",
+            **request,
+            confirmation_id=preview["result"]["confirmation_id"],
+        )
+        self.assertEqual(replaced["error"]["code"], "hop_confirmation_stale")
+        with patch(
             "custom_components.brewery.adapters.hop_calculation._SEARCH_EVALUATIONS", 4
         ):
             expanded = await self._batch_command("range_hop_calculation", **request)
@@ -1120,15 +1180,13 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
         self.assertEqual(
             scenarios["original"]["bounds"]["lower_ibu"], result["original"]["ibu_42"]
         )
-        with patch(
-            "custom_components.brewery.adapters.hop_calculation._KINETIC_WORK", 0
-        ):
-            refused = await self._batch_command("range_hop_calculation", **request)
         self.assertTrue(refused["success"], refused)
         self.assertEqual(
             refused["result"]["scenario_ranges"]["current"],
             {"coverage": f"0/{total}", "reason": "budget"},
         )
+
+        await self._elapse_result_pause()
 
         confirmation = {"confirmation_id": result["confirmation_id"]}
         changed = {**request, "additions": [{**request["additions"][0], "grams": 32}]}
@@ -1340,14 +1398,7 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
                 "save_hop_plan", **changed, **confirmation
             )
             self.assertEqual(mismatched["error"]["code"], "hop_confirmation_stale")
-            with patch(
-                "custom_components.brewery.adapters.hop_calculation.monotonic",
-                return_value=float("inf"),
-            ):
-                expired = await self._batch_command(
-                    "save_hop_plan", **request, **confirmation
-                )
-            self.assertEqual(expired["error"]["code"], "hop_confirmation_stale")
+            await self._elapse_result_pause()
             saved = await self._batch_command(
                 "save_hop_plan", **request, **confirmation
             )
@@ -1444,6 +1495,10 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
                     )
                 elif change == "disconnect":
                     client.async_handle_close()
+                    self.assertNotIn(
+                        websocket._HOP_CONFIRMATION_SESSION, client.subscriptions
+                    )
+                    self.assertFalse(ticket.is_current())
                     # Keep a test observer for the handler's attempted reply after close.
                     client._send_message = self.replies.put_nowait
                 elif change == "replacement":
@@ -1785,11 +1840,11 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
     async def test_expired_request_never_launches_or_retries(self):
         request, _ = await self._draft()
         with (
-            patch.object(websocket, "_HOP_CALCULATION_TTL", 0),
+            patch.object(websocket, "_HOP_CALCULATION_TIMEOUT", 0),
             patch.object(websocket, "calculate_hop_draft") as calculate,
         ):
             expired = await self._batch_command("search_hop_calculation", **request)
-            self.assertEqual(expired["error"]["code"], "hop_calculation_stale")
+            self.assertEqual(expired["error"]["code"], "hop_calculation_timeout")
             calculate.assert_not_called()
         current = await self._batch_command("get", batch_id=request["batch_id"])
         self.assertEqual(current["result"]["revision"], request["expected_revision"])
@@ -1886,7 +1941,7 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
                 self.assertFalse(deadlines[0].expired())
                 deadlines[0].reschedule(loop.time() - 1)
                 response = await asyncio.wait_for(pending, 5)
-                self.assertEqual(response["error"]["code"], "hop_calculation_stale")
+                self.assertEqual(response["error"]["code"], "hop_calculation_timeout")
                 self.assertFalse(access.ready.is_set())
                 self.assertNotIn(
                     websocket._HOP_CALCULATION_SESSION, self.client.subscriptions
