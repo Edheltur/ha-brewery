@@ -243,6 +243,33 @@ it("reconciles an apply with lost acknowledgement from live revision and proposa
   await waitForUi(() => expect(fixture.root.querySelector(".refinement")).toBeNull());
 });
 
+it("ignores an explicit readback that completes after a user change", async () => {
+  const heldRead = Promise.withResolvers<BrewState>();
+  const fixture = brewFixture(heating, (request) => {
+    if (request.type === calculate) return proposal;
+    if (request.type === apply) throw new Error("Connection lost");
+    throw new Error(String(request.type));
+  });
+  fixture.card.setConfig({});
+  await fixture.open();
+  const previousReads = fixture.readBrew.mock.calls.length;
+  fixture.readBrew.mockImplementationOnce(() => heldRead.promise);
+  await fixture.click("Refine hop doses");
+  await fixture.click("Apply");
+  await fixture.click("Check saved doses");
+  expect(fixture.readBrew).toHaveBeenCalledTimes(previousReads + 1);
+
+  fixture.card.hass = { ...fixture.client, user: { ...fixture.client.user!, id: "another-user" } };
+  await waitForUi(() => expect(fixture.button("Check saved doses")).toBeUndefined());
+  await fixture.open();
+  heldRead.resolve(corrected);
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  expect(fixture.button("Stop waiting")).toBeUndefined();
+  expect(fixture.button("Restore start-plan doses")).toBeUndefined();
+  expect(fixture.button("Refine hop doses")).toHaveProperty("disabled", false);
+  expect(fixture.callWS.mock.calls.filter(([request]) => request.type === apply)).toHaveLength(1);
+});
+
 it.each(["apply", "reset"] as const)(
   "allows a deliberate new %s after transport failure and a same-revision read",
   async (kind) => {
