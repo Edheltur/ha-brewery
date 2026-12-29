@@ -303,7 +303,7 @@ watch(
     () => Boolean(hass.value),
   ],
   ([, method, assignments, end], _previous, cleanup) => {
-    temperatures.value = [];
+    if (temperatures.value.length) temperatures.value = [];
     if (method === "priming" || !hass.value || !assignments?.length) return;
     let current = true;
     cleanup(() => {

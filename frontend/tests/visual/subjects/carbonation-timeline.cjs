@@ -85,6 +85,12 @@ module.exports = async function timeline(page, url, width, language) {
     );
     await card.locator(".batches ha-list-item-button").first().click();
     const editor = card.locator("fieldset.carbonation");
+    // The catalog fixture has no session summary. Opening and cancelling the
+    // editor loads the authoritative session list through the normal entry point.
+    for (const key of ["new", "cancel"]) {
+      const label = await page.evaluate((key) => fixture.message("carbonation." + key), key);
+      await editor.getByRole("button", { name: label, exact: true }).click();
+    }
     await editor.locator("ha-list-item-button").first().click();
     const pressure = editor.locator('[role="img"]').nth(0);
     const temperature = editor.locator('[role="img"]').nth(1);
