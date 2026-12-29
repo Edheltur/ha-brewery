@@ -358,7 +358,7 @@ it("sends selected preparation from a saved plan and retries only failed rows", 
   expectDestination(panel, "/todo?entity_id=todo.brewery");
   root.getElementById("batch-tab-ingredients")!.click();
   await nextTick();
-  root.getElementById("batch-tab-overview")!.click();
+  root.getElementById("batch-tab-technology")!.click();
   await nextTick();
   expect(panel.isConnected).toBe(true);
   expect(button().textContent).toContain("Retry (1)");

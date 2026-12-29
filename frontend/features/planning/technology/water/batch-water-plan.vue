@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useTemplateRef } from "vue";
 import { useDelayedPending } from "../../../../shared/components/use-delayed-pending";
 import BreweryForm from "../../../../shared/forms/brewery-form.vue";
 import ContextMessage from "../../../../shared/components/context-message.vue";
@@ -116,6 +117,12 @@ const {
 const showMineralizationRetry = useDelayedPending(() =>
   Boolean(mineralizationFailure.value && mineralizationPending.value),
 );
+const heading = useTemplateRef<HTMLElement>("heading");
+function focusRecoveryOwner() {
+  heading.value?.focus();
+  return Boolean(heading.value);
+}
+defineExpose({ focusRecoveryOwner });
 </script>
 
 <template>
@@ -126,7 +133,7 @@ const showMineralizationRetry = useDelayedPending(() =>
       :animate="animationIntent === 'volumes'"
     >
       <div v-if="id" class="editor-heading">
-        <h3>{{ i18n.t("ui.planning.water_preparation") }}</h3>
+        <h3 ref="heading" tabindex="-1">{{ i18n.t("ui.planning.water_preparation") }}</h3>
         <ha-icon-button
           v-if="batch?.edit_form && !planningVolumes && hass?.user"
           ref="waterEditTrigger"

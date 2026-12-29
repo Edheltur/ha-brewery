@@ -137,7 +137,16 @@ watch(
   },
   { flush: "sync" },
 );
-watch([() => current.value.key, screen], () => restoreScroll(), { flush: "post" });
+let overviewReturnKey: number | undefined;
+watch(
+  [() => current.value.key, screen],
+  () => {
+    const overviewReturn = overviewReturnKey === current.value.key;
+    overviewReturnKey = undefined;
+    restoreScroll(false, overviewReturn);
+  },
+  { flush: "post" },
+);
 const active = useTemplateRef<{ pending: boolean; state?: BrewState }>("active");
 onScopeDispose(
   onSet(navigation.state, ({ newValue, abort }) => {
@@ -466,8 +475,12 @@ function openBrew(batchId: string, recipeName?: string) {
 function openReportBatch() {
   const { screen, entries, cursor } = navigation.state.get();
   if (screen.name !== "report" || !screen.recipeId) return;
-  const previous = entries[cursor - 1]?.screen;
-  if (previous?.name === "planning" && previous.batchId === screen.batchId) return props.back();
+  const previous = entries[cursor - 1];
+  if (previous?.screen.name === "planning" && previous.screen.batchId === screen.batchId) {
+    overviewReturnKey = previous.key;
+    navigation.replace(previous.screen, previous.key, { tab: "overview", scroll: 0 });
+    return props.back();
+  }
   void openObject({ name: "planning", recipeId: screen.recipeId, batchId: screen.batchId });
 }
 

@@ -25,12 +25,14 @@ async function open(
       typeof enlarged === "number" ? enlarged + "px" : "20px",
     );
   await card.locator(".batches ha-list-item-button").first().click();
-  await card
-    .getByRole("button", {
-      name: await page.evaluate(() => fixture.message("brew.report.title")),
-      exact: true,
-    })
-    .click();
+  const reportButton = card.getByRole("button", {
+    name: await page.evaluate(() => fixture.message("brew.report.title")),
+    exact: true,
+  });
+  const brewingReport = card.locator("#batch-panel-technology .batch-actions > ha-button");
+  await card.locator(".batch-actions > ha-button").first().waitFor({ state: "attached" });
+  if (await brewingReport.count()) await card.locator("#batch-tab-technology").click();
+  await reportButton.click();
   const section = card.locator(".report-hops");
   const button = section.locator("ha-button").getByRole("button");
   const details = section.locator("ha-expansion-panel #summary");

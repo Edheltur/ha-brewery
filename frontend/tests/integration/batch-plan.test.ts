@@ -1052,6 +1052,10 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
       (element) =>
         element.textContent?.trim() === text && !element.closest('[style*="display: none"]'),
     );
+  const recovery = () =>
+    [...root.querySelectorAll<HTMLElement>("ha-button")].find(
+      (element) => element.textContent?.trim() === "Finish the technology settings",
+    );
   const editHopPlan = () =>
     hops()?.querySelector<HTMLElement>('ha-icon-button[label="Edit hop plan"]') ?? undefined;
   const grams = () => hops()?.querySelector<HTMLInputElement>(".dose .decimal input");
@@ -2257,6 +2261,13 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
   if (firstPin && !withPreview && !previewFirstPin) {
     expect(hops()?.querySelector(".editor")?.textContent).not.toContain("Aging estimated on");
   }
+  if (delayedRead) {
+    root.getElementById("batch-tab-overview")!.click();
+    await waitForUi(() => expect(recovery()).toBeTruthy());
+    recovery()!.click();
+    await waitForUi(() => expect(root.activeElement).toBe(hops()?.querySelector("h3")));
+    expect(grams()?.value).toBe("31,5");
+  }
   button("Save")!.click();
   if ((liveSelection || lostAck || firstPin) && !partialAckMismatch) {
     await waitForUi(() => expect(button("Check save")).toBeTruthy());
@@ -2289,6 +2300,15 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
       expect(grams()).toBeFalsy();
       expect(callWS.mock.calls.filter(([r]) => r.type.includes("save_hop"))).toHaveLength(1);
       staleUserRead = false;
+    }
+    if (delayedRead) {
+      root.getElementById("batch-tab-ingredients")!.click();
+      await waitForUi(() => expect(recovery()).toBeTruthy());
+      const requests = callWS.mock.calls.length;
+      recovery()!.click();
+      await waitForUi(() => expect(root.activeElement).toBe(button("Check save")));
+      expect(grams()?.value).toBe("31,5");
+      expect(callWS.mock.calls).toHaveLength(requests);
     }
     button("Check save")!.click();
     if (delayedRead) {
@@ -2445,6 +2465,11 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
         ]
       : []),
   ]);
+  if (delayedRead) {
+    expect(recovery()).toBeUndefined();
+    root.querySelector<HTMLElement>(".navigation > ha-button")!.click();
+    await waitForUi(() => expect(batchRow()).toBeTruthy());
+  }
 }
 
 it.each(["active", "completed", "cancelled"] as const)(
@@ -3207,18 +3232,18 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   };
   const card = mountStartCatalog();
   let root = card.shadowRoot!;
-  const button = (label: string) =>
+  const button = (label: string, scope: ParentNode = root) =>
     [
-      ...root.querySelectorAll<HTMLElement>(
+      ...scope.querySelectorAll<HTMLElement>(
         "button, ha-button, ha-icon-button, ha-dropdown-item, ha-tab-group-tab",
       ),
     ].find((element) => (element.getAttribute("label") ?? element.textContent?.trim()) === label);
-  const click = async (label: string) => {
+  const click = async (label: string, scope: ParentNode = root) => {
     await waitForUi(() => {
-      expect(button(label), label).toBeDefined();
-      expect(button(label)).not.toMatchObject({ disabled: true });
+      expect(button(label, scope), label).toBeDefined();
+      expect(button(label, scope)).not.toMatchObject({ disabled: true });
     });
-    const action = button(label)!;
+    const action = button(label, scope)!;
     const panel = action.closest<HTMLElement>('[role="tabpanel"]');
     if (panel) root.getElementById(panel.getAttribute("aria-labelledby")!)!.click();
     await nextTick();
@@ -3232,8 +3257,11 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     element.value = value;
     element.dispatchEvent(new Event("input"));
   };
+  const startForm = () => root.querySelector("fieldset.instruments")?.closest("form");
   const confirm = async () => {
-    root.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    (startForm() ?? root.querySelector("form"))!.dispatchEvent(
+      new Event("submit", { cancelable: true }),
+    );
     await nextTick();
   };
   const checkDateField = () => {
@@ -3402,14 +3430,17 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   enter("mash_water_volume", "18.5");
   enter("sparge_water_reserve_volume", "2,5");
   await nextTick();
-  const savedEditor = root.querySelector("form");
+  const savedEditor = input("mash_water_volume").closest("form");
   const callsBeforeTabs = callWS.mock.calls.length;
   root.getElementById("batch-tab-overview")!.click();
   await nextTick();
   expect(root.getElementById("batch-panel-technology")!.style.display).toBe("none");
-  root.getElementById("batch-tab-technology")!.click();
+  await click("Finish the technology settings");
   await nextTick();
-  expect(root.querySelector("form")).toBe(savedEditor);
+  expect(root.activeElement).toBe(
+    savedEditor?.closest("section")?.querySelector(".editor-heading h3"),
+  );
+  expect(input("mash_water_volume").closest("form")).toBe(savedEditor);
   expect(input("sparge_water_reserve_volume").value).toBe("2,5");
   expect(callWS.mock.calls).toHaveLength(callsBeforeTabs);
   await click("Cancel mineralization editing");
@@ -3471,7 +3502,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     callWS.mock.calls
       .map(([request]) => request)
       .filter(({ type }) => type === "brewery/batches/patch_cooling");
-  await click("Technology");
+  await click("Brewing");
   expect(chiller()?.value).toBe("unspecified");
   expect(prechiller()?.value).toBe(false);
   rejectCoolingRefresh = true;
@@ -3536,6 +3567,8 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   expect(root.textContent).toContain("Water plan accepted");
   checkMineralization("refreshed");
 
+  root.getElementById("batch-tab-technology")!.click();
+  await nextTick();
   await click("Start brew");
   expect(root.textContent).toContain("Choose instruments for the entire brew");
   type InstrumentList = HTMLElement & {
@@ -3616,11 +3649,11 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   socket.connected = false;
   socket.dispatchEvent(new Event("disconnected"));
   await nextTick();
-  expect(root.querySelector("form .confirm")).toHaveProperty("disabled", true);
+  expect(startForm()?.querySelector(".confirm")).toHaveProperty("disabled", true);
   socket.connected = true;
   socket.dispatchEvent(new Event("ready"));
   await waitForUi(() =>
-    expect(root.querySelector("form .confirm")).toHaveProperty("disabled", false),
+    expect(startForm()?.querySelector(".confirm")).toHaveProperty("disabled", false),
   );
   expect(callWS.mock.calls.filter(([r]) => r.type === "brewery/batches/get")).toHaveLength(
     readsBeforeReconnect + 1,
@@ -3640,11 +3673,13 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   let mountedStartCard = mountStartCatalog();
   root = mountedStartCard.shadowRoot!;
   await waitForUi(() =>
-    expect(root.querySelector("form .confirm")).toHaveProperty("disabled", false),
+    expect(startForm()?.querySelector(".confirm")).toHaveProperty("disabled", false),
   );
   expect(callWS.mock.calls.filter(([r]) => r.type === "brewery/batches/get")).toHaveLength(
     readsBeforeReplacement + 1,
   );
+  expect(root.getElementById("batch-tab-technology")?.getAttribute("aria-selected")).toBe("true");
+  expect(root.querySelector("#batch-panel-technology form .confirm")).toBeTruthy();
   expect(groupPanels()[0]).toBe(groupBeforeReconnect);
   expect(groupPanels().map(({ expanded }) => expanded)).toEqual([false, true, true]);
   expect(counts()).toEqual(["1 of 2", "0 of 1", "1 of 1"]);
@@ -3707,7 +3742,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   await click("Start brew");
   assertCleanSelection();
   await choose("ph_meter", ["ph818"]);
-  await click("Cancel");
+  await click("Cancel", startForm()!);
   expect(
     callWS.mock.calls.filter(([request]) => request.type === "brewery/batches/start"),
   ).toHaveLength(0);
@@ -3718,18 +3753,18 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     expect.objectContaining({ type: "brewery/batches/start", instruments: [] }),
   );
   await waitForUi(() => expect(root.textContent).toContain("The batch or recipe changed."));
-  const confirmStart = root.querySelector("form .confirm");
+  const confirmStart = startForm()?.querySelector(".confirm");
   expect(confirmStart).toHaveProperty("disabled", true);
   expect(
-    root.querySelector('form [data-code="ui.planning.status.outdated"]')?.textContent,
+    startForm()?.querySelector('[data-code="ui.planning.status.outdated"]')?.textContent,
   ).toContain("The water plan is out of date.");
-  await click("Cancel");
+  await click("Cancel", startForm()!);
   const expectStaleStart = () => {
     const reasons = root.querySelector(".start-reasons");
     expect(
       reasons?.querySelector('[data-code="ui.planning.status.outdated"]')?.textContent,
     ).toContain("The water plan is out of date.");
-    expect(reasons?.nextElementSibling).toBe(button("Start brew"));
+    expect(reasons?.nextElementSibling).toBe(button("Start brew")?.closest(".batch-actions"));
     expect(button("Start brew")).toHaveProperty("disabled", true);
     expect(button("Edit water preparation")).toBeDefined();
     expect(button("Add water preparation")).toBeUndefined();
@@ -3874,7 +3909,7 @@ it.each([
     expect(
       root
         .querySelector(
-          '#batch-panel-overview [data-code="batch.messages.milling_selection_outdated"]',
+          '#batch-panel-technology [data-code="batch.messages.milling_selection_outdated"]',
         )
         ?.textContent?.includes("Milling selection was reset after the recipe changed") ?? false,
     ).toBe(grain);

@@ -2026,13 +2026,13 @@
       "process_confirmation_required": "Перед стартом подтвердите режим приготовления.",
       "tabs": {
         "overview": "Обзор",
-        "technology": "Технология",
+        "technology": "Варка",
         "ingredients": "Состав"
       },
       "batch_states": {
         "planned": "Запланирована",
         "active": "Идёт варка",
-        "completed": "Завершена",
+        "completed": "Варка завершена",
         "cancelled": "Отменена"
       },
       "recipe_targets": "Показатели по рецепту",

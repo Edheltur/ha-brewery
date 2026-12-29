@@ -15,12 +15,14 @@ module.exports = (route) => ({
     await page.goto(new URL("?" + params, url).href);
     const card = page.locator("brewery-card");
     await card.locator(".batches ha-list-item-button").first().click();
-    await card
-      .getByRole("button", {
-        name: await page.evaluate(() => fixture.message("brew.report.title")),
-        exact: true,
-      })
-      .click();
+    const reportButton = card.getByRole("button", {
+      name: await page.evaluate(() => fixture.message("brew.report.title")),
+      exact: true,
+    });
+    const brewingReport = card.locator("#batch-panel-technology .batch-actions > ha-button");
+    await card.locator(".batch-actions > ha-button").first().waitFor({ state: "attached" });
+    if (await brewingReport.count()) await card.locator("#batch-tab-technology").click();
+    await reportButton.click();
     const report = card.locator(".report");
     const limitations = report.locator(".report-limitations ha-expansion-panel #summary");
     await limitations.click();

@@ -13,7 +13,7 @@ export function useCardScroll(
   inView: () => boolean,
 ) {
   let stop = () => {};
-  function restore(retained = false) {
+  function restore(retained = false, overviewReturn = false) {
     stop();
     const view = host?.ownerDocument.defaultView;
     const scroller = panel ? host?.ownerDocument.scrollingElement : host;
@@ -117,6 +117,14 @@ export function useCardScroll(
       cancelRestore();
       listeners.abort();
     };
+    if (panel && overviewReturn) {
+      // Chromium can restore its own document position after popstate.
+      frame = view.requestAnimationFrame(() => {
+        if (!active()) return;
+        scroller.scrollTo({ top: 0, behavior: "instant" });
+        record();
+      });
+    }
     if (waiting) {
       scrollEvents.addEventListener("wheel", cancelByUser, { passive: true });
       scrollEvents.addEventListener("touchmove", cancelByUser, { passive: true });

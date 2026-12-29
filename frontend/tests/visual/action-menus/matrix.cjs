@@ -388,9 +388,10 @@ const order = {
   brew: ["note", "report", "journal", "hr", "cancel"],
   recipe: ["reimport", "export", "hr", "delete"],
   planned: ["export", "reschedule", "hr", "delete"],
-  active: ["export", "journal"],
-  completed: ["export", "create", "journal", "hr", "delete"],
-  cancelled: ["export", "report", "journal", "hr", "delete"],
+  active: ["export"],
+  completed: ["export", "create", "hr", "delete"],
+  cancelled: ["export", "hr", "delete"],
+  brewing: ["journal"],
 };
 
 async function menuOrder(menu, expected) {
@@ -438,7 +439,7 @@ async function originalFocus(page, trigger) {
 }
 
 async function checkMenu(page, menu, mode, language, dark, width) {
-  await triggerGeometry(menu, mode === "cancelled" ? 0 : 1);
+  await triggerGeometry(menu, ["recipe", "brew", "brewing"].includes(mode) ? 1 : 0);
   const trigger = menu.locator(triggerSelector);
   const original = await trigger.elementHandle();
   const items = menu.locator("ha-dropdown-item");
@@ -536,11 +537,16 @@ async function openSurface(page, mode, options = {}) {
   await card
     .locator(mode === "recipe" ? ".recipes .recipe-row" : ".batches ha-list-item-button")
     .click();
-  if (mode === "brew")
+  if (mode === "brew") {
+    await card.locator("#batch-tab-technology").click();
     await card
       .getByText(options.lang === "ru" ? "Открыть варку" : "Open brew", { exact: true })
       .click();
-  return { card, menu: card.locator("ha-dropdown").last() };
+  }
+  const menu = ["brew", "recipe"].includes(mode)
+    ? card.locator("ha-dropdown").last()
+    : card.locator("#batch-panel-overview .batch-actions ha-dropdown");
+  return { card, menu };
 }
 
 async function activeItem(menu, value) {
@@ -574,8 +580,8 @@ async function directed(page) {
   for (const [mode, options, expected, primaries] of [
     ["recipe", { viewer: "" }, ["export"], 0],
     ["planned", { viewer: "" }, ["export"], 0],
-    ["completed", { viewer: "" }, ["export", "journal"], 1],
-    ["cancelled", { viewer: "" }, ["export", "report", "journal"], 0],
+    ["completed", { viewer: "" }, ["export"], 0],
+    ["cancelled", { viewer: "" }, ["export"], 0],
     ["brew", { viewer: "" }, ["report", "journal"], 0],
     ["brew", { noCancel: "" }, ["note", "report", "journal"], 1],
   ]) {
@@ -701,7 +707,7 @@ async function directed(page) {
       large: "",
       preparedFermentation: "",
     });
-    await triggerGeometry(menu, mode === "completed" ? 1 : 0);
+    await triggerGeometry(menu, 0);
     const original = await menu.locator(triggerSelector).elementHandle();
     await openMenu(page, menu, "Enter");
     await menuOrder(menu, order[mode]);
@@ -1031,6 +1037,7 @@ async function checkBlockerTransitions(page, dark) {
   const message = (key) => page.evaluate((key) => window.fixture.message(key), key);
   const admin = (allowed) => page.evaluate((allowed) => fixture.setAdmin(allowed), allowed);
   const { card: catalog } = await openSurface(page, "planned", options);
+  await catalog.locator("#batch-tab-technology").click();
   await catalog.getByRole("button", { name: "Start brew", exact: true }).click();
   const confirm = catalog.locator("form ha-button.confirm");
   const startRows = catalog.locator("form .message.warning");
@@ -1290,9 +1297,12 @@ async function main() {
               else if (mode !== "recipe") params.set("batch", mode);
               await page.goto(`${url}?${params}`);
               const card = page.locator("brewery-card");
-              const menu = card.locator("ha-dropdown").last();
+              const menu = params.has("batch")
+                ? card.locator("#batch-panel-overview .batch-actions ha-dropdown")
+                : card.locator("ha-dropdown").last();
               if (mode === "brew") {
                 await card.locator(".batches ha-list-item-button").click();
+                await card.locator("#batch-tab-technology").click();
                 await card
                   .getByText(lang === "en" ? "Open brew" : "Открыть варку", { exact: true })
                   .click();
@@ -1381,6 +1391,12 @@ async function main() {
               }
               if (params.has("batch")) await card.locator(".batches ha-list-item-button").click();
               await checkMenu(page, menu, mode, lang, dark, width);
+              if (["active", "completed", "cancelled"].includes(mode)) {
+                await card.locator("#batch-tab-technology").click();
+                const brewMenu = card.locator("#batch-panel-technology .batch-actions ha-dropdown");
+                await checkMenu(page, brewMenu, "brewing", lang, dark, width);
+              }
+
               assert.ok(
                 await card.evaluate((element) => element.scrollWidth <= element.clientWidth + 1),
               );

@@ -3,7 +3,16 @@ import RecipeHeading from "../recipe/recipe-heading.vue";
 import "../../shared/ha/ha-tabs.css";
 import { warningDescription } from "../brew/brew-display";
 import type { CardDeletion, RecipeCreation } from "../catalog/write-operations";
-import { computed, nextTick, onScopeDispose, ref, shallowRef, useTemplateRef, watch } from "vue";
+import {
+  computed,
+  nextTick,
+  onMounted,
+  onScopeDispose,
+  ref,
+  shallowRef,
+  useTemplateRef,
+  watch,
+} from "vue";
 import { useBatchSession, type InitialRead } from "./session/use-batch-session";
 import { useBatchCreation } from "./creation/use-batch-creation";
 import { useGrainEditor } from "./technology/grain/use-grain-editor";
@@ -13,6 +22,9 @@ import { useTechnologyWrites } from "./technology/use-technology-writes";
 import { useWaterPlanning } from "./technology/water/use-water-planning";
 import { isTerminalStage } from "./overview/batch-calendar";
 import { useBatchOverview, type ExportLease } from "./overview/use-batch-overview";
+import BatchActionRow from "./batch-action-row.vue";
+import MoreActions from "../../shared/components/more-actions.vue";
+import { vDescribe } from "../../shared/ha/ha-button-description";
 import BatchOverviewActions from "./overview/batch-overview-actions.vue";
 import BatchOverview from "./overview/batch-overview.vue";
 import BatchCarbonation from "./overview/batch-carbonation.vue";
@@ -301,16 +313,32 @@ const {
     ),
   leaveAfterMissing: () => leaveAfterMissing(),
 });
+const waterPlan = useTemplateRef<InstanceType<typeof BatchWaterPlan>>("waterPlan");
 const hopEditor = useTemplateRef<InstanceType<typeof BatchHopPlan>>("hopEditor");
 const hopRecoverySlot = useTemplateRef<HTMLElement>("hopRecoverySlot");
 function focusBatchTab() {
   tablist.value?.querySelector<HTMLElement>(`[panel="${tab.value}"]`)?.focus();
 }
 
+function recoverTechnology() {
+  if (tab.value === "technology") return;
+  selectTab("technology");
+  void nextTick(() => {
+    if (tab.value !== "technology") return;
+    if (hopEditor.value?.focusRecoveryOwner()) return;
+    if (waterDirty.value && waterPlan.value?.focusRecoveryOwner()) return;
+    if (grainHeading.value) grainHeading.value.focus();
+    else focusBatchTab();
+  });
+}
+
 function leavePlanning() {
   if (tab.value === "technology" && hopEditor.value?.back()) return;
-  if (technologyBlocked()) selectTab("technology");
-  else emit("back");
+  if (technologyBlocked() || (tab.value !== "technology" && waterDirty.value)) {
+    recoverTechnology();
+    return;
+  }
+  emit("back");
 }
 
 function technologyBlocked() {
@@ -360,8 +388,6 @@ const {
     if (dateForm.value) entry.value = "date";
   },
   catalog: (uncertain) => emit("catalog", uncertain),
-  openJournal: (id) => emit("openJournal", id),
-  openReport: (id) => emit("openCompletedReport", id, recipeName.value),
 });
 const busy = computed(
   () =>
@@ -375,7 +401,7 @@ defineExpose({ pending: computed(() => pending.value || technologyBlocked()) });
 onScopeDispose(() => {
   if (attached()) clearStart();
 });
-const localTab = ref<BatchTab>(id && draft ? "technology" : "overview");
+const localTab = ref<BatchTab>(id && (draft || resumeStart) ? "technology" : "overview");
 const tab = computed({
   get: () => props.tab ?? localTab.value,
   set(value: BatchTab) {
@@ -392,6 +418,15 @@ function selectTab(name: string) {
   tab.value = item;
 }
 
+function restoreStartTab() {
+  if (entry.value === "start" && props.tab !== "technology") tab.value = "technology";
+}
+onMounted(restoreStartTab);
+watch(attached, (active) => {
+  if (active) restoreStartTab();
+});
+
+const startTrigger = useTemplateRef<HTMLElement>("startTrigger");
 const batchHeading = useTemplateRef<HTMLElement>("batchHeading");
 function focusBatchHeading() {
   const heading = batchHeading.value;
@@ -611,6 +646,9 @@ async function cancelForm() {
   if (closeWater) {
     await nextTick();
     waterEditTrigger.value?.focus({ preventScroll: true });
+  } else if (group === "start") {
+    await nextTick();
+    startTrigger.value?.focus({ preventScroll: true });
   }
 }
 
@@ -850,12 +888,6 @@ watch(technologyEditable, (editable) => {
         :hass="hass"
         :time-zone="batchTimeZone"
       />
-      <ContextMessage
-        v-if="batchState === 'planned' && batch.suggest_ice"
-        severity="info"
-        icon="mdi:snowflake"
-        >{{ i18n.t("ui.planning.prepare_ice") }}</ContextMessage
-      >
       <ha-tab-group
         ref="tablist"
         class="batch-tabs"
@@ -875,6 +907,17 @@ watch(technologyEditable, (editable) => {
           {{ i18n.t(`ui.planning.tabs.${item}`) }}
         </ha-tab-group-tab>
       </ha-tab-group>
+      <ha-button
+        v-if="
+          batchState === 'planned' && tab !== 'technology' && (technologyBlocked() || waterDirty)
+        "
+        type="button"
+        appearance="plain"
+        class="brewery-button-wrap brewery-button-wrap-roomy"
+        @click="recoverTechnology"
+      >
+        {{ i18n.t("ui.planning.technology_unconfirmed") }}
+      </ha-button>
     </template>
     <RecipeHeading
       v-if="creationPlan"
@@ -923,75 +966,6 @@ watch(technologyEditable, (editable) => {
           @confirm="submit"
           @cancel="cancelForm"
         />
-        <BatchPreparation
-          v-if="mountedPreparationPlan"
-          v-show="preparationPlan && !entry && hass?.user"
-          ref="preparation"
-          :batch-id="batch.batch.id"
-          :session="preparationSession"
-          :revision="mountedPreparationPlan.revision"
-          :recipe-revision="mountedPreparationPlan.recipeRevision"
-          :suggestions="mountedPreparationPlan.suggestions"
-          :disabled="
-            technologyBlocked() ||
-            running ||
-            shopping ||
-            exportPending ||
-            deletePending ||
-            confirming ||
-            reloadRequired ||
-            Boolean(entry)
-          "
-          @sending="preparationPending = $event"
-          @stale="reloadPreparation"
-        />
-        <template v-if="entry === 'start' && startDraft && batch.start_form && hass?.user">
-          <ContextMessage
-            v-if="grainOutdated"
-            severity="warning"
-            code="batch.messages.milling_selection_outdated"
-          >
-            {{ i18n.t("batch.messages.milling_selection_outdated") }}
-          </ContextMessage>
-          <StartBrewForm
-            :definition="batch.start_form"
-            :draft="startDraft"
-            @draft="startDraft = $event"
-            :hass="hass"
-            :i18n="i18n"
-            :pending="pending"
-            :confirm-disabled="
-              reloadRequired ||
-              !canStart ||
-              (batch.hop_plan_outdated === true && !startDraft.useRecipeHops)
-            "
-            :confirm-description="startDescription"
-            @confirm="start"
-            @cancel="cancelForm"
-          >
-            <ha-checkbox
-              v-if="batch.hop_plan_outdated"
-              class="use-recipe-hops"
-              :aria-label="i18n.t('ui.planning.use_recipe_hops')"
-              :checked.prop="startDraft.useRecipeHops === true"
-              :disabled.prop="pending || reloadRequired"
-              @change="chooseRecipeHops"
-            >
-              {{ i18n.t("ui.planning.use_recipe_hops") }}
-            </ha-checkbox>
-            <ContextMessage
-              v-for="reason in startReasons"
-              :key="reason"
-              :code="reason"
-              severity="warning"
-              inline
-              quiet
-              :description="warningDescription(i18n, i18n.t(reason) ?? '')"
-            >
-              {{ i18n.t(reason) }}
-            </ContextMessage>
-          </StartBrewForm>
-        </template>
         <BatchCarbonation
           v-if="batchState === 'completed'"
           :batch-id="batch.batch.id"
@@ -1000,7 +974,6 @@ watch(technologyEditable, (editable) => {
         />
         <BatchOverviewActions
           :batch="batch"
-          :batch-state="batchState"
           :entry="entry"
           :exporter-ref="setExporter"
           :export-start="exportStart"
@@ -1013,24 +986,13 @@ watch(technologyEditable, (editable) => {
             confirming ||
             reloadRequired
           "
-          :pending="pending"
-          :reload-required="reloadRequired"
           :running="running"
           :export-pending="exportPending"
           :menu-disabled="menuDisabled"
-          :grain-outdated="grainOutdated"
-          :technology-blocked="technologyBlocked() || waterDirty"
-          :start-reasons="startReasons"
-          :start-description="startDescription"
-          :can-start="canStart"
           :can-reschedule="Boolean(dateForm)"
           :can-delete="canDelete"
           :dialog-ready="dialog === 'ready'"
           :select-more-action="selectMoreAction"
-          @start="openStart"
-          @technology="selectTab('technology')"
-          @report="emit('openCompletedReport', batch.batch.id, recipeName)"
-          @brew="emit('openBrew', batch.batch.id, recipeName)"
           @scale-outdated="refreshAfterExport"
         />
       </BatchOverview>
@@ -1138,6 +1100,7 @@ watch(technologyEditable, (editable) => {
           </ha-button>
         </section>
         <BatchWaterPlan
+          ref="waterPlan"
           :batch="batch"
           :id="id"
           :editor="waterEditor"
@@ -1173,6 +1136,165 @@ watch(technologyEditable, (editable) => {
             :recovery-target="tab !== 'technology' ? hopRecoverySlot : undefined"
             @focus-recovery-return="focusBatchTab"
           />
+        </template>
+        <template #actions>
+          <ContextMessage
+            v-if="batchState === 'planned' && batch.suggest_ice"
+            severity="info"
+            icon="mdi:snowflake"
+            >{{ i18n.t("ui.planning.prepare_ice") }}</ContextMessage
+          >
+          <BatchPreparation
+            v-if="mountedPreparationPlan"
+            v-show="preparationPlan && !entry && hass?.user"
+            ref="preparation"
+            :batch-id="batch.batch.id"
+            :session="preparationSession"
+            :revision="mountedPreparationPlan.revision"
+            :recipe-revision="mountedPreparationPlan.recipeRevision"
+            :suggestions="mountedPreparationPlan.suggestions"
+            :disabled="
+              technologyBlocked() ||
+              running ||
+              shopping ||
+              exportPending ||
+              deletePending ||
+              confirming ||
+              reloadRequired ||
+              Boolean(entry)
+            "
+            @sending="preparationPending = $event"
+            @stale="reloadPreparation"
+          />
+          <template v-if="entry === 'start' && startDraft && batch.start_form && hass?.user">
+            <ContextMessage
+              v-if="grainOutdated"
+              severity="warning"
+              code="batch.messages.milling_selection_outdated"
+            >
+              {{ i18n.t("batch.messages.milling_selection_outdated") }}
+            </ContextMessage>
+            <StartBrewForm
+              :definition="batch.start_form"
+              :draft="startDraft"
+              @draft="startDraft = $event"
+              :hass="hass"
+              :i18n="i18n"
+              :pending="pending"
+              :confirm-disabled="
+                reloadRequired ||
+                !canStart ||
+                (batch.hop_plan_outdated === true && !startDraft.useRecipeHops)
+              "
+              :confirm-description="startDescription"
+              @confirm="start"
+              @cancel="cancelForm"
+            >
+              <ha-checkbox
+                v-if="batch.hop_plan_outdated"
+                class="use-recipe-hops"
+                :aria-label="i18n.t('ui.planning.use_recipe_hops')"
+                :checked.prop="startDraft.useRecipeHops === true"
+                :disabled.prop="pending || reloadRequired"
+                @change="chooseRecipeHops"
+              >
+                {{ i18n.t("ui.planning.use_recipe_hops") }}
+              </ha-checkbox>
+              <ContextMessage
+                v-for="reason in startReasons"
+                :key="reason"
+                :code="reason"
+                severity="warning"
+                inline
+                quiet
+                :description="warningDescription(i18n, i18n.t(reason) ?? '')"
+              >
+                {{ i18n.t(reason) }}
+              </ContextMessage>
+            </StartBrewForm>
+          </template>
+          <template v-if="!entry || entry === 'volumes'">
+            <ContextMessage
+              v-if="grainOutdated && batchState === 'planned'"
+              severity="warning"
+              code="batch.messages.milling_selection_outdated"
+            >
+              {{ i18n.t("batch.messages.milling_selection_outdated") }}
+            </ContextMessage>
+            <div
+              v-if="
+                batchState === 'planned' && batch.start_form && hass?.user && startReasons.length
+              "
+              class="start-reasons"
+            >
+              <ContextMessage
+                v-for="reason in startReasons"
+                :key="reason"
+                :code="reason"
+                severity="warning"
+                inline
+                quiet
+                :description="warningDescription(i18n, i18n.t(reason) ?? '')"
+              >
+                {{ i18n.t(reason) }}
+              </ContextMessage>
+            </div>
+            <BatchActionRow>
+              <template
+                v-if="batchState !== 'planned' || (batch.start_form && hass?.user)"
+                #primary
+              >
+                <ha-button
+                  v-if="isTerminalStage(batchState)"
+                  class="brewery-button-wrap brewery-button-wrap-roomy"
+                  appearance="filled"
+                  variant="brand"
+                  :disabled="batchState === 'cancelled' ? menuDisabled : pending || reloadRequired"
+                  :loading.prop="opening?.name === 'report'"
+                  @click="emit('openCompletedReport', batch.batch.id, recipeName)"
+                >
+                  {{ i18n.t("brew.report.title") }}
+                </ha-button>
+                <ha-button
+                  v-else-if="batchState === 'active'"
+                  class="brewery-button-wrap brewery-button-wrap-roomy"
+                  appearance="filled"
+                  variant="brand"
+                  :disabled="pending || reloadRequired"
+                  :loading.prop="opening?.name === 'brew'"
+                  @click="emit('openBrew', batch.batch.id, recipeName)"
+                >
+                  {{ i18n.t("brew.actions.open") }}
+                </ha-button>
+                <ha-button
+                  v-else
+                  ref="startTrigger"
+                  class="brewery-button-wrap brewery-button-wrap-roomy"
+                  type="button"
+                  appearance="filled"
+                  variant="brand"
+                  :disabled.prop="pending || reloadRequired || !canStart"
+                  v-describe="startDescription"
+                  @click="openStart"
+                >
+                  {{ i18n.t("ui.planning.start") }}
+                </ha-button>
+              </template>
+              <template v-if="!entry && batchState !== 'planned'" #more>
+                <MoreActions
+                  :disabled="menuDisabled"
+                  :opening="opening?.name === 'journal'"
+                  @select="
+                    !menuDisabled && tab === 'technology' && emit('openJournal', batch.batch.id)
+                  "
+                >
+                  <ha-dropdown-item value="journal" :disabled="menuDisabled">
+                    {{ i18n.t("brew.actions.open_journal") }}
+                  </ha-dropdown-item>
+                </MoreActions>
+              </template>
+            </BatchActionRow>
+          </template>
         </template>
       </BatchTechnology>
       <BatchIngredients
@@ -1230,6 +1352,15 @@ watch(technologyEditable, (editable) => {
 
 .batch-tabs {
   margin-block: var(--ha-space-3, 12px);
+}
+
+.batch-tabs ha-tab-group-tab {
+  flex: 1 0 auto;
+}
+
+.batch-tabs ha-tab-group-tab::part(base) {
+  white-space: nowrap;
+  overflow-wrap: normal;
 }
 
 .batch-style {

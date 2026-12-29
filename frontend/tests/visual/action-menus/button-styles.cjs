@@ -331,6 +331,7 @@ async function brewActions(page, origin, profile) {
   const card = page.locator("brewery-card");
   await openSurface(page, `${origin}?${params}`, card, profile);
   await card.locator(".batches ha-list-item-button").click();
+  await card.locator("#batch-tab-technology").click();
   const active = await capture("batch-active", card.locator(".batch-actions > ha-button"));
   await card.locator(".batch-actions > ha-button").click();
   await card.locator(".transition > ha-button").waitFor();
@@ -404,6 +405,7 @@ async function plannedActions(page, origin, profile) {
   const card = page.locator("brewery-card");
   await openSurface(page, `${origin}?${params}`, card, profile);
   await card.locator(".batches ha-list-item-button").click();
+  await card.locator("#batch-tab-technology").click();
   const start = await capture("start", card.locator(".batch-actions > ha-button"));
   const tasks = card.locator("ha-expansion-panel").filter({ has: page.locator("ul.tasks") });
   await openPanel(tasks);
@@ -435,6 +437,7 @@ async function completedActions(page, origin, profile) {
   const card = page.locator("brewery-card");
   await openSurface(page, `${origin}?${params}`, card, profile);
   await card.locator(".batches ha-list-item-button").click();
+  await card.locator("#batch-tab-technology").click();
   const report = card.locator(".batch-actions > ha-button");
   const geometry = await capture("completed-report", report);
   await report.getByRole("button").click();
@@ -456,6 +459,7 @@ async function mineralActions(page, origin, profile, mode) {
   const card = page.locator("brewery-card");
   await openSurface(page, `${origin}?${params}`, card, profile);
   await card.locator(".batches ha-list-item-button").click();
+  await card.locator("#batch-tab-technology").click();
   await card.locator("#batch-tab-technology").click();
   const edit = await page.evaluate(() => fixture.message("ui.planning.edit_volumes"));
   await card.getByRole("button", { name: edit, exact: true }).click();

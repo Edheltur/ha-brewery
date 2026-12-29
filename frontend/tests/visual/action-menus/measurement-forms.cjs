@@ -8,6 +8,7 @@ async function scenario(page, width) {
   await page.goto(`${url}?brew&measurements`);
   const card = page.locator("brewery-card");
   await card.locator(".batches ha-list-item-button").click();
+  await card.locator("#batch-tab-technology").click();
   await card.getByText("Open brew", { exact: true }).click();
 
   const command = (name) => card.locator(".commands").getByRole("button", { name, exact: true });

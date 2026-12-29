@@ -86,6 +86,7 @@ const { hass } = useRecipeScreenUi();
       :disabled="pending"
       @retry="emit('retry')"
     />
+    <slot name="actions" />
   </div>
 </template>
 

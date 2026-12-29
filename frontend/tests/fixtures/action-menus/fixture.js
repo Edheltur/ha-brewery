@@ -2356,7 +2356,9 @@ const client = {
   connection,
   language,
   user: {
-    ...((waterPlanning || carbonationActions) && { id: "fixture-user" }),
+    ...((waterPlanning || carbonationActions || params.has("batchNavigation")) && {
+      id: "fixture-user",
+    }),
     is_admin: !hopReport && !params.has("viewer"),
   },
   config: { time_zone: timeZone },

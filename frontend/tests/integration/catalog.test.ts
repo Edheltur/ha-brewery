@@ -227,12 +227,18 @@ it("keeps a cancelled batch on its own snapshot and exposes history only in the 
   await waitForUi(() => expect(root.querySelector("h2")?.textContent).toBe("Pinned stout"));
   expect(root.querySelector(".calendar-status")?.textContent).toBe("Cancelled");
   expect(root.querySelector(".batch-calendar time")?.getAttribute("datetime")).toBe(endedAt);
-  expect(root.querySelector(".batch-actions > ha-button")).toBeNull();
+  const overview = root.getElementById("batch-panel-overview")!;
+  const brewingPanel = root.getElementById("batch-panel-technology")!;
+  expect(overview.querySelector(".batch-actions > ha-button")).toBeNull();
   expect(
-    [...root.querySelectorAll(".batch-actions ha-dropdown-item")].map((item) =>
+    [...overview.querySelectorAll(".batch-actions ha-dropdown-item")].map((item) =>
       item.getAttribute("value"),
     ),
-  ).toEqual(["export", "report", "journal"]);
+  ).toEqual(["export"]);
+  expect(brewingPanel.style.display).toBe("none");
+  expect(brewingPanel.querySelector(".batch-actions ha-dropdown-item")?.getAttribute("value")).toBe(
+    "journal",
+  );
   const calls = callWS.mock.calls.length;
   const ingredients = root.getElementById("batch-tab-ingredients")!;
   ingredients.focus();
@@ -295,19 +301,18 @@ it("keeps a cancelled batch on its own snapshot and exposes history only in the 
     "brewery/batches/get",
   ]);
 
-  root.getElementById("batch-tab-overview")!.click();
+  root.getElementById("batch-tab-technology")!.click();
   await nextTick();
-  selectMenuItem(root.querySelector<HTMLElement>('ha-dropdown-item[value="report"]')!);
-  const spinner = () => root.querySelector(".batch-actions ha-icon-button ha-spinner");
-  expect(spinner()).toBeNull();
-  await waitForUi(() => expect(spinner()).toBeTruthy());
+  const report = brewingPanel.querySelector<HTMLElement>(".batch-actions > ha-button")!;
+  expect(report.textContent?.trim()).toBe("Brew report");
+  report.click();
+  await waitForUi(() => expect(report).toHaveProperty("loading", true));
   delayedReport.reject(new Error("Report unavailable"));
   await waitForUi(() => expect(root.querySelector("ha-alert ha-button")).toBeTruthy());
-  expect(spinner()).toBeNull();
+  expect(report).toHaveProperty("loading", false);
   root.querySelector<HTMLElement>("ha-alert ha-button")!.click();
   await waitForUi(() => {
     expect(reportReads).toBe(2);
-    expect(spinner()).toBeNull();
     expect(root.querySelector(".report .batch-calendar time")?.textContent).toContain("20:17");
     expect(root.querySelector(".report .batch-calendar time")?.getAttribute("datetime")).toBe(
       endedAt,
@@ -320,8 +325,17 @@ it("keeps a cancelled batch on its own snapshot and exposes history only in the 
     [...root.querySelectorAll<HTMLElement>("ha-button")].find((button) =>
       button.querySelector('ha-icon[icon="mdi:arrow-left"]'),
     )!;
+  const expectBrewingTab = () =>
+    expect(root.getElementById("batch-tab-technology")?.getAttribute("aria-selected")).toBe("true");
   back().click();
-  await waitForUi(() => expect(root.querySelector("#batch-tab-overview")).toBeTruthy());
+  await waitForUi(expectBrewingTab);
+  const journal = root.querySelector<HTMLElement>(
+    '#batch-panel-technology ha-dropdown-item[value="journal"]',
+  )!;
+  selectMenuItem(journal);
+  await waitForUi(() => expect(root.querySelector(".timeline")).toBeTruthy());
+  back().click();
+  await waitForUi(expectBrewingTab);
   back().click();
   await waitForUi(() => {
     expect(row()?.querySelector("time")?.textContent).toContain("20:17");

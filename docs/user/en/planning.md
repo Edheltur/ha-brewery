@@ -2,13 +2,17 @@
 
 # Batch planning
 
-Open the recipe, select **Plan a batch**, enter the planned start and supply any missing water volumes. Select **Create batch**. The initial scale factor is ×1. Valid suggestions from the recipe, including zero, may be hidden during creation. Check them under **Technology** in the saved batch.
+The batch opens on **Overview**, where you can open a recipe created from the batch. The Overview menu shows available actions for BeerJSON export, recipe creation, rescheduling and deletion. **Ingredients** contains the batch composition. Use **Brewing** for preparation tasks, readiness checks and starting or reopening the brew.
+
+![Batch navigation with Brewing selected](images/batch-tabs.png)
+
+Open the recipe, select **Plan a batch**, enter the planned start and supply any missing water volumes. Select **Create batch**. The initial scale factor is ×1. Valid suggestions from the recipe, including zero, may be hidden during creation. Check them under **Brewing** in the saved batch.
 
 <a name="extract"></a>
 
 ## Plan an extract batch
 
-**After v1.2.0.** Open **Technology → Wort preparation** in the saved batch. A positive boil duration in the recipe selects boiling. Otherwise choose mixing, heat treatment or boiling and confirm the mode. Enter a whole number of seconds for heat treatment or boiling and a target temperature for heat treatment. **Cancel** restores the saved selection and values. Review and confirm the mode again if the recipe changes.
+**After v1.2.0.** Open **Brewing → Wort preparation** in the saved batch. A positive boil duration in the recipe selects boiling. Otherwise choose mixing, heat treatment or boiling and confirm the mode. Enter a whole number of seconds for heat treatment or boiling and a target temperature for heat treatment. **Cancel** restores the saved selection and values. Review and confirm the mode again if the recipe changes.
 
 Plan main and dilution water separately. Every extract mode requires a positive main water volume at start. Dilution water and reserve can be zero. A saved zero main volume keeps the batch planned even when dilution or reserve is positive. A reserve is independent and only actual top-ups consume it. Water-based scaling requires a known positive original total of main and dilution water. A recipe with unknown original water can still be planned manually.
 
@@ -16,7 +20,7 @@ Plan main and dilution water separately. Every extract mode requires a positive 
 
 ## Plan a mead batch
 
-Choose mixing, heat treatment or boiling in **Technology → Wort preparation**, using the same mode controls as for extract. Softening honey for mixing is part of preparation. If the recipe has no boil duration, select the route explicitly.
+Choose mixing, heat treatment or boiling in **Brewing → Wort preparation**, using the same mode controls as for extract. Softening honey for mixing is part of preparation. If the recipe has no boil duration, select the route explicitly.
 
 For a cyser or pyment using juice as the liquid base, the recipe needs a positive juice volume. Set main water to 0 L and select **Confirm juice as the liquid base**. Dilution and reserve are separate. A 0/0/0 plan needs no mineralization. With 0/0/2 and a water target, calculate mineralization for the 2 L reserve. Juice stays out of the water total. Water scaling requires a known positive original water volume.
 
@@ -27,7 +31,7 @@ Use the functional mead water profiles when offered for the recipe’s BJCP Mead
 ## Prepare grain and water
 
 1. Check the water target in the recipe. For reverse-osmosis water, choose a profile or enter concentrations in mg/L. After changing the target, recheck all planned batches using that recipe.
-2. In the batch, open **Technology → Water preparation**. Check mash water, sparge water and reserve in liters at 20 °C. If you plan to skip sparging, enter 0 L of sparge water. A blank field does not mean zero.
+2. In the batch, open **Brewing → Water preparation**. Check mash water, sparge water and reserve in liters at 20 °C. If you plan to skip sparging, enter 0 L of sparge water. A blank field does not mean zero.
 3. To adjust ingredient amounts, enable **Scale recipe**. Change one volume whose original value was positive. For example, increasing mash water from 20 to 25 L gives a scale factor of ×1.25. Review the other volume and the recipe comparison. The reserve stays independent. Switching scaling off restores the original doses and leaves water volumes independent. Use **Restore original water volumes** to reset both.
 4. With a target set, select **Set up mineralization**. Select the salt forms you have. Check the automatically calculated doses for mash and sparge water, including the reserve, and any deviations from target. Match each salt form to its label. Avoid adding the author's reference doses twice. Concentrations are estimates. Recalculating an accepted plan with the same result leaves it unchanged. If the proposed doses differ, the editor shows the accepted and proposed amounts before you save.
 5. Select **Save water preparation** to accept the current calculation. Check deviations even if you can start the brew. Changing volumes or targets may require a new calculation. Without a target you can start without mineralization.
@@ -36,7 +40,7 @@ Use the functional mead water profiles when offered for the recipe’s BJCP Mead
 
 ## Before you start
 
-- In **Technology**, select grain for milling, the moistening percentage, chiller and pre-chiller. Check the target pH range for a cooled sample. Set up [hopping](hopping.md) if needed.
+- In **Brewing**, select grain for milling, the moistening percentage, chiller and pre-chiller. Check the target pH range for a cooled sample. Set up [hopping](hopping.md) if needed.
 - Under **Ingredients → Shopping list**, review the scaled quantities. Adjust the quantity to buy or exclude an item. The list includes grain, flakes, lactose, other extract sources, hops, yeast and additions such as vanilla. It excludes water and water treatment salts and acids. You can [send shopping items](integrations.md#lists) before accepting mineralization.
 - **After v1.2.0.** Diagnostics on **Overview** refer to the saved plan. Saving manual water volumes clears the input reminder. Scaling still needs both original volumes with at least one positive. If prompted, select **Recalculate scale** and confirm the plan to refresh diagnostics. Fermentation and packaging notes are also available here.
 

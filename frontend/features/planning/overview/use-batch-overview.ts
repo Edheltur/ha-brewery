@@ -31,8 +31,6 @@ export function useBatchOverview({
   tab,
   editDate,
   catalog,
-  openJournal,
-  openReport,
 }: {
   session: ReturnType<typeof useBatchSession>;
   id?: string;
@@ -43,8 +41,6 @@ export function useBatchOverview({
   tab: () => BatchTab;
   editDate: () => void;
   catalog: (uncertain?: boolean) => void;
-  openJournal: (id: string) => void;
-  openReport: (id: string) => void;
 }) {
   const { hass, i18n } = useRecipeScreenUi();
   const { batch, running, reloadRequired, read, run, failure } = session;
@@ -179,7 +175,6 @@ export function useBatchOverview({
     trigger: HTMLElement,
     download: InstanceType<typeof RecipeExportActions>["download"],
     openCreation: () => void,
-    openRecipe: () => void,
   ) {
     if (!id || menuDisabled.value || tab() !== "overview") return;
     switch (action) {
@@ -189,20 +184,11 @@ export function useBatchOverview({
       case "create":
         openCreation();
         break;
-      case "recipe":
-        openRecipe();
-        break;
       case "reschedule":
         editDate();
         break;
       case "delete":
         askDelete(trigger);
-        break;
-      case "journal":
-        if (batchState.value !== "planned") openJournal(id);
-        break;
-      case "report":
-        if (batchState.value === "cancelled") openReport(id);
         break;
     }
   }

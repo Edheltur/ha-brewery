@@ -1,6 +1,20 @@
 const assert = require("node:assert/strict");
 
 module.exports = async function runSubject(name, scenarios, url, withPage) {
+  if (name === "batch-navigation") {
+    const scenario = require("./batch-navigation.cjs");
+    for (const width of [320, 360]) {
+      for (const language of ["en", "ru"]) {
+        await withPage(
+          { viewport: { width: width + 24, height: 900 } },
+          (page) => scenario(page, url, width, language),
+          language,
+        );
+      }
+    }
+    return true;
+  }
+
   if (name === "carbonation-timeline") {
     const timeline = require("./carbonation-timeline.cjs");
     for (const width of [320, 360]) {

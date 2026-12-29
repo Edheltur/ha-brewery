@@ -108,6 +108,7 @@ const summary = computed(() => {
 });
 const saved = computed(() => props.batch.batch.hop_plan);
 const editTrigger = useTemplateRef<HTMLElement>("editTrigger");
+const recoveryNotice = useTemplateRef<HTMLElement>("recoveryNotice");
 const recoveryButton = useTemplateRef<HTMLElement>("recoveryButton");
 let restoreRecoveryFocus = false;
 const reviewButton = useTemplateRef<HTMLElement>("reviewButton");
@@ -173,7 +174,17 @@ function back() {
   else return false;
   return true;
 }
-defineExpose({ back, editing, unresolved, acceptBatchRead });
+function focusRecoveryOwner() {
+  const recovery = unresolved.value
+    ? canRecheck.value
+      ? recoveryButton.value
+      : recoveryNotice.value
+    : undefined;
+  const target = recovery ?? (editing.value ? editHeading.value : undefined);
+  target?.focus();
+  return Boolean(target);
+}
+defineExpose({ back, editing, unresolved, acceptBatchRead, focusRecoveryOwner });
 
 function closePicker() {
   const target = picker.value?.returnTo;
@@ -1168,6 +1179,8 @@ const showCalculation = useDelayedPending(() => calculationPending.value);
           (attempted && (busyOperation !== 'save' || !editing)) ||
           (readConflict && session.reloadRequired.value)
         "
+        ref="recoveryNotice"
+        tabindex="-1"
         role="alert"
         class="actions recovery"
         :aria-busy="busyOperation === 'recheck'"

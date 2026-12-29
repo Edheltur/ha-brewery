@@ -2,7 +2,7 @@
 
 # Log, report and export
 
-The report opens when you finish brewing. To return later, select the completed batch under **Batches** and choose **Overview → Brew report**. From the report you can return to the overview and then to the list.
+The report opens when you finish brewing. To return later, select the completed batch under **Batches** and choose **Brewing → Brew report**. Back returns to the previous tab and scroll position. **Batch details** opens **Overview**.
 
 ## Correct recorded events
 
