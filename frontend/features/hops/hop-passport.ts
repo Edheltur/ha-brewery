@@ -18,7 +18,25 @@ export function passportDisplayKey(facts: HopFacts) {
   ]);
 }
 
-export type PassportNumbers = ReadonlyMap<string, { key: string; number: number }>;
+export type PassportNumbers = ReadonlyMap<string, { name: string; number: number }>;
+
+export function passportNameNumbers(passports: readonly HopPassport["package"][]): PassportNumbers {
+  const groups = new Map<string, Set<string>>();
+  for (const {
+    id,
+    facts: { name },
+  } of passports) {
+    const group = groups.get(name) ?? new Set<string>();
+    group.add(id);
+    groups.set(name, group);
+  }
+  const numbers = new Map<string, { name: string; number: number }>();
+  for (const [name, group] of groups) {
+    if (group.size < 2) continue;
+    [...group].sort().forEach((id, index) => numbers.set(id, { name, number: index + 1 }));
+  }
+  return numbers;
+}
 
 const agingReasons = {
   brew_before_purchase: "purchase_after_observation",

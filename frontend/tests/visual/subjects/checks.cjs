@@ -62,23 +62,24 @@ module.exports = async function runSubject(name, scenarios, url, withPage) {
   }
   if (name === "hop-editor-qa") {
     const { editorQa: scenario, noPackages } = require("./hop-range.cjs");
-    for (const [width, language, dark] of [
-      [320, "ru", true],
-      [360, "en", false],
-      [768, "ru", false],
+    for (const [width, language, dark, fontSize] of [
+      [320, "ru", true, 28],
+      [320, "en", false, 20],
+      [360, "en", false, 20],
+      [768, "ru", false, 20],
     ]) {
       for (const subject of [scenario, noPackages]) {
         await withPage(
           { viewport: { width: width + 24, height: 900 } },
           async (page) => {
-            const { card, check } = await subject.open(page, url, language, dark, 20);
+            const { card, check } = await subject.open(page, url, language, dark, fontSize);
             assert.equal(await card.evaluate((node) => node.getBoundingClientRect().width), width);
             await check();
           },
           language,
         );
       }
-      console.log(name, width, language, "20px passed");
+      console.log(name, width, language, fontSize, "passed");
     }
     return true;
   }

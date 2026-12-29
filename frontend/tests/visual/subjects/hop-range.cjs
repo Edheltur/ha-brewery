@@ -372,11 +372,15 @@ async function open(page, url, language, dark, mode) {
             .locator(".calculation ha-expansion-panel > section")
             .filter({ hasText: expected.name })
         : row.locator(".package > small").nth(1);
-      assert.equal(
-        await row.locator(redesigned ? ".original strong" : ".package-name").innerText(),
-        expected.name,
-      );
-      assert.ok((await assigned.innerText()).includes(expected.displayPurchase));
+      assert.equal(await row.locator(".package-name").innerText(), expected.name);
+      assert.equal((await assigned.innerText()).includes(expected.displayPurchase), !redesigned);
+      if (redesigned) {
+        await evaluated
+          .locator("li")
+          .filter({ hasText: expected.displayDay })
+          .waitFor({ state: "attached" });
+        assert.ok((await evaluated.textContent()).includes(expected.displayPurchase));
+      }
       assert.ok((await evaluated.textContent()).includes(expected.displayDay));
       assert.ok((await evaluated.textContent()).includes(`F ${expected.displayFactor}`));
       if (redesigned) {
@@ -741,10 +745,6 @@ const editorQa = {
       }, `${fontSize}px`);
     }
     const rows = card.locator(".editor .dose");
-    assert.deepEqual(await rows.locator(".original strong").allTextContents(), [
-      "Magnum",
-      "East Kent Golding",
-    ]);
     await card
       .locator(".calculation")
       .getByText(/28 IBU/)
@@ -767,6 +767,16 @@ const editorQa = {
     });
     assert.equal(await save.evaluate((node) => node.disabled), false);
     const check = async () => {
+      assert.equal(await rows.locator(".original strong").count(), 0);
+      assert.deepEqual(await rows.locator(".package-name").allTextContents(), [
+        "East Kent Golding",
+      ]);
+      assert.equal(
+        await rows
+          .getByText(language === "ru" ? "Без упаковки" : "No package", { exact: true })
+          .count(),
+        0,
+      );
       const first = rows.first();
       const last = rows.last();
       const ru = language === "ru";
@@ -796,7 +806,16 @@ const editorQa = {
         ),
       );
       await save.and(card.locator("button:enabled")).waitFor();
-      if (page.viewportSize().width !== 384 || ru) return;
+      if (page.viewportSize().width !== 384 || ru) {
+        const cancel = card.getByRole("button", { name: ru ? "Отмена" : "Cancel", exact: true });
+        await cancel.click();
+        await card.locator(".hop-summary").waitFor();
+        await card
+          .getByRole("button", { name: ru ? "Изменить план охмеления" : "Edit hop plan" })
+          .and(card.locator(":focus-within"))
+          .waitFor();
+        return;
+      }
       await page.evaluate(() => (window.fixture.hopReadConflict = true));
       await dose.fill("20,125");
       const checkBatch = card.getByRole("button", { name: "Check batch state", exact: true });

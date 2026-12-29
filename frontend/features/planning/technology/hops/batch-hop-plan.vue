@@ -1,32 +1,27 @@
 <script setup lang="ts">
 import { useDelayedPending } from "../../../../shared/components/use-delayed-pending";
-import { computed, nextTick, onScopeDispose, ref, shallowRef, useTemplateRef, watch } from "vue";
+import { computed, nextTick, ref, shallowRef, useTemplateRef, watch } from "vue";
 import type { HopWriteRef } from "./hop-write-receipt";
-import HopRangeResult from "../../hop-range-result.vue";
+import BatchHopSummary from "./batch-hop-summary.vue";
+import { useHopPlanFormat } from "./use-hop-plan-format";
+import { useHopDraft, type Row } from "./use-hop-draft";
+import { useHopWrite } from "./use-hop-write";
+import { useHopCalculation } from "./use-hop-calculation";
 import HopPassportPicker from "../../../hops/hop-passport-picker.vue";
 import {
   hopAgingReason,
-  passportDisplayKey,
+  passportNameNumbers,
   type PassportNumbers,
-  readPassportDeadline,
   samePassportValue,
   type HopPassport,
 } from "../../../hops/hop-passport";
 import { useRecipeScreenUi } from "../../../../shared/components/recipe-screen-ui";
-import {
-  createQuantityFormatter,
-  massInGrams,
-  quantityUnitLabel,
-} from "../../../../shared/formatting/quantity-format";
+import { massInGrams, quantityUnitLabel } from "../../../../shared/formatting/quantity-format";
 import { restoreDeletionFocus } from "../../../../shared/ha/ha-confirm-deletion";
 import { pencilIcon } from "../../../../shared/components/pencil-icon";
 import DecimalInput from "../../../../shared/forms/decimal-input.vue";
-import { decimalFormatter, parseDecimal } from "../../../../shared/forms/form-values";
-import {
-  callBreweryWS,
-  wsErrorCode,
-  type HomeAssistant,
-} from "../../../../websocket/home-assistant";
+import { parseDecimal } from "../../../../shared/forms/form-values";
+import type { HomeAssistant } from "../../../../websocket/home-assistant";
 import type { Commands } from "../../../../websocket/models.jsonschema";
 import type { useBatchSession } from "../../session/use-batch-session";
 
@@ -35,17 +30,8 @@ type Calculation = Commands["brewery/batches/preview_hop_calculation"]["result"]
 type ScenarioRange = NonNullable<Calculation["scenario_ranges"]>["current"];
 type Column = NonNullable<Calculation["label"]>;
 type Plan = Calculation["draft"];
-type Dose = Plan["additions"][number];
 type PackageSnapshot = Plan["packages"][string];
 type EditorRow = NonNullable<Batch["hop_editor_rows"]>[number];
-type Row = {
-  source: EditorRow;
-  dose: Dose;
-  grams: string;
-  passport?: HopPassport["package"];
-  passportRevision?: number;
-  pinned?: PackageSnapshot;
-};
 const props = defineProps<{
   batch: Batch;
   session: ReturnType<typeof useBatchSession>;
@@ -55,84 +41,65 @@ const props = defineProps<{
   recoveryTarget?: HTMLElement | null;
 }>();
 const emit = defineEmits<{ focusRecoveryReturn: [] }>();
-const { hass, i18n, language, numberFormat, onlineContext } = useRecipeScreenUi();
-const t: typeof i18n.value.t = (key, values) => i18n.value.t(key, values);
-const format = computed(() =>
-  decimalFormatter(hass.value?.language ?? "en", hass.value?.locale?.number_format),
-);
-const quantities = computed(() =>
-  createQuantityFormatter(i18n.value, language.value, numberFormat.value),
-);
-function agingFactor(value: number) {
-  return quantities.value.number(value, "1", "hopAgingFactor");
-}
+const { hass, i18n, onlineContext } = useRecipeScreenUi();
+const {
+  t,
+  format,
+  quantities,
+  summaryDose,
+  passportBasis,
+  snapshotBasisLines,
+  snapshotBasis,
+  ibuText,
+  timing,
+  quantity,
+} = useHopPlanFormat();
 
-function civilDate(value?: string, precision: "month" | "day" = "day") {
-  if (!value) return "";
-  return new Intl.DateTimeFormat(hass.value?.language ?? "en", {
-    timeZone: "UTC",
-    year: "numeric",
-    month: "2-digit",
-    ...(precision === "day" ? { day: "2-digit" } : {}),
-  }).format(new Date(`${value}${precision === "month" ? "-01" : ""}T00:00:00Z`));
-}
-
-const rows = ref<Row[]>();
-const editorGroups = computed(() => {
-  const groups: {
-    use: NonNullable<Hop["timing"]>["use"];
-    step?: number;
-    entries: { row: Row; index: number }[];
-  }[] = [];
-  for (const [index, row] of (rows.value ?? []).entries()) {
-    const { use, step } = row.source.original.timing ?? {};
-    const previous = groups.at(-1);
-    if (previous && previous.use === use && previous.step === step) {
-      previous.entries.push({ row, index });
-    } else {
-      groups.push({ use, step, entries: [{ row, index }] });
-    }
-  }
-  return groups;
-});
-const editing = computed(() => Boolean(rows.value));
+const {
+  rows,
+  base,
+  editorGroups,
+  editing,
+  additions,
+  loadDraft,
+  closeDraft,
+  reviewAgainst,
+  markPassportConflict,
+  applyGrams,
+  conflictedPackage,
+  assignmentChanged,
+  currentPin,
+  pinnedAssignmentChanged,
+  assignPackage,
+  confirmPin: confirmDraftPin,
+  packageRevisions,
+} = useHopDraft();
 const picker = shallowRef<{ index: number; returnTo: HTMLElement }>();
 const passportPicker = useTemplateRef<InstanceType<typeof HopPassportPicker>>("passportPicker");
-const conflictedPackage = ref<string>();
 const editButton = shallowRef<HTMLElement>();
 const editHeading = useTemplateRef<HTMLElement>("editHeading");
-const canRecheck = computed(
-  () =>
-    Boolean(hass.value?.user) &&
-    onlineContext.value &&
-    !props.pending &&
-    !props.session.running.value &&
-    !(attempted.value?.inFlight && !attempted.value.acknowledged) &&
-    hass.value?.connection?.connected !== false,
-);
 const restoreEditFocus = ref(false);
-const base = shallowRef<Batch>();
-const status = ref<"busy" | "uncertain" | "rejected" | "conflict">();
-const readConflict = ref(false);
-const recheckFailed = ref(false);
-const recoveryOutcome = ref<"editor_save_verified" | "editor_save_conflict">();
-const busyOperation = ref<"save" | "recheck">();
+const {
+  attempted,
+  writable,
+  draftLocked,
+  blocked,
+  status,
+  unresolved,
+  readConflict,
+  busyOperation,
+  canRecheck,
+  recheckFailed,
+  recoveryOutcome,
+  requireReadback,
+  acceptBatchRead: settleBatchRead,
+  recheck: recheckWrite,
+  submit: submitWrite,
+  clearStatus,
+  startDraft,
+  preserveReceiptOnUserChange,
+} = useHopWrite(props, editing, close, markPassportConflict);
 const showOperation = useDelayedPending(() => busyOperation.value);
-const attempted = props.hopWrite.receipt;
-const writable = computed(() => props.editable && Boolean(hass.value?.user));
-const draftLocked = computed(
-  () => !writable.value || status.value === "busy" || Boolean(attempted.value),
-);
-const blocked = computed(
-  () =>
-    !writable.value ||
-    readConflict.value ||
-    props.pending ||
-    props.session.reloadRequired.value ||
-    !onlineContext.value ||
-    status.value === "busy" ||
-    Boolean(attempted.value),
-);
 const summary = computed(() => {
   const recipe =
     props.batch.effective_recipe ??
@@ -140,155 +107,6 @@ const summary = computed(() => {
   return recipe?.beerjson.ingredients.hop_additions ?? [];
 });
 const saved = computed(() => props.batch.batch.hop_plan);
-const reviewedPackages = computed(() => base.value?.batch.hop_plan?.packages);
-const assignmentChanged = computed(() => rows.value?.some(pinnedAssignmentChanged) ?? false);
-const historical = computed(() => "recipe" in props.batch.batch.brew);
-const referenceOnly = computed(
-  () =>
-    props.batch.hop_plan_outdated ||
-    (historical.value && props.batch.batch.hop_plan_at_start !== "plan"),
-);
-const activePlan = computed(() => (referenceOnly.value ? undefined : saved.value));
-const correction = computed(() =>
-  historical.value && activePlan.value ? props.batch.batch.hop_correction : undefined,
-);
-const summaryForecast = computed(() => props.batch.effective_hop_ibu);
-const summaryTarget = computed(() =>
-  correction.value ? activePlan.value?.forecast?.baseline_ibu : activePlan.value?.target_ibu,
-);
-const summaryBasis = computed(() => correction.value?.forecast ?? activePlan.value?.forecast);
-const knownIssues = computed(() => {
-  const reason = activePlan.value?.unavailable_reason;
-  return reason && reason !== "manual_plan"
-    ? i18n.value.translateOptional(`hop_plan.${reason}`)
-    : undefined;
-});
-const activeSnapshots = computed(() =>
-  summaryGroups.value.flatMap(({ rows }) =>
-    rows.flatMap(({ index, hop, snapshot }) => (snapshot ? [{ index, hop, snapshot }] : [])),
-  ),
-);
-
-const referenceRows = computed(() => {
-  const plan = referenceOnly.value ? saved.value : undefined;
-  return (plan?.additions ?? []).map((dose) => ({
-    dose,
-    timing: timing(plan?.basis?.additions?.[dose.recipe_addition_index] ?? {}),
-    snapshot: dose.package_id ? plan?.packages[dose.package_id] : undefined,
-  }));
-});
-
-type Hop = (typeof summary.value)[number];
-type SummaryRow = { index: number; hop: Hop; original?: Hop; snapshot?: PackageSnapshot };
-type SummaryGroup = {
-  index: number;
-  use: NonNullable<Hop["timing"]>["use"];
-  step: number | undefined;
-  rows: SummaryRow[];
-  total: number | undefined;
-};
-const summaryGroups = computed(() => {
-  const brew = props.batch.batch.brew;
-  const originals = "recipe" in brew ? brew.recipe.beerjson.ingredients.hop_additions : undefined;
-  const packages = new Map(
-    activePlan.value?.additions.map(({ recipe_addition_index, package_id }) => [
-      recipe_addition_index,
-      package_id,
-    ]),
-  );
-  const groups: SummaryGroup[] = [];
-  for (const [index, hop] of summary.value.entries()) {
-    const { use, step } = hop.timing ?? {};
-    const previous = groups.at(-1);
-    const group =
-      previous && previous.use === use && previous.step === step
-        ? previous
-        : { index, use, step, rows: [], total: 0 };
-    if (group !== previous) groups.push(group);
-    const grams = hop.amount && massInGrams(hop.amount);
-    group.total =
-      group.total === undefined || grams === undefined ? undefined : group.total + grams;
-    const id = packages.get(index);
-    group.rows.push({
-      index,
-      hop,
-      original: originals?.[index] ?? props.batch.hop_editor_rows?.[index]?.original,
-      snapshot: id ? activePlan.value?.packages[id] : undefined,
-    });
-  }
-  return groups;
-});
-
-function summaryDose(amount: Hop["amount"]): string {
-  if (!amount) return "—";
-  const grams = massInGrams(amount);
-  return grams === undefined
-    ? quantity(amount)
-    : (quantities.value.quantity({ unit: "g", value: grams }, "ingredientDose") ?? "—");
-}
-
-function changedDose(hop: Hop, original: Hop) {
-  const grams = hop.amount && massInGrams(hop.amount);
-  const originalGrams = original.amount && massInGrams(original.amount);
-  if (grams !== undefined && originalGrams !== undefined) return grams !== originalGrams;
-  return !samePassportValue(hop.amount, original.amount);
-}
-
-function snapshotAA(snapshot: PackageSnapshot) {
-  const label = snapshot.passport.facts.declared_aa_pct;
-  if (label === undefined) return t("hop_passport.unknown_aa");
-  const remaining = snapshot.aging?.remaining_aa;
-  const aa = (value: number) => quantities.value.number(value, "%", "hopRemainingAlpha");
-  return `AA ${aa(label)}${remaining == null ? "" : ` → ${aa(remaining * 100)}`}%`;
-}
-
-function snapshotIssue(snapshot: PackageSnapshot) {
-  if (snapshot.aging) return;
-  const reason = hopAgingReason(snapshot.unavailable_reason);
-  return t(reason ? `hop_passport.${reason}` : "hop_passport.aging_unavailable");
-}
-
-function snapshotBasisLines(snapshot: PackageSnapshot) {
-  const { aging, passport } = snapshot;
-  const assessed = t("hop_plan.estimated_on", { date: civilDate(snapshot.evaluated_on) });
-  if (!aging) return [assessed, snapshotIssue(snapshot)].filter(Boolean);
-  const { retail_storage: retail, home_storage: home } = passport.facts;
-  const temperature = (value: number) => `${format.value(value)} °C`;
-  return [
-    assessed,
-    `F ${agingFactor(aging.factor)}`,
-    aging.purchase && `${t("hop_passport.month_basis")} (${civilDate(aging.purchase)})`,
-    aging.retail === null && t("hop_passport.unknown_repacking_basis"),
-    aging.retail &&
-      `${t("hop_passport.retail_temp")} ${[
-        retail?.temperature_c === undefined
-          ? t("hop_passport.retail_default")
-          : temperature(retail.temperature_c),
-        t("hop_passport.retail_vacuum_assumption"),
-      ].join(" · ")}`,
-    aging.purchase &&
-      `${t("hop_passport.home_temp")} ${[
-        home?.temperature_c === undefined
-          ? t("hop_passport.home_default")
-          : temperature(home.temperature_c),
-        home?.packaging ? t(`hop_passport.${home.packaging}`) : t("hop_passport.packaging_default"),
-      ].join(" · ")}`,
-  ].filter(Boolean);
-}
-
-function snapshotBasis(snapshot: PackageSnapshot) {
-  return snapshotBasisLines(snapshot).join(" · ");
-}
-
-function acceptedRange(range: ScenarioRange | undefined) {
-  if (!range) return;
-  const { bounds, coverage, reason } = range;
-  return {
-    ...(bounds && { lower_ibu: bounds.lower_ibu, upper_ibu: bounds.upper_ibu }),
-    coverage,
-    ...(reason !== undefined && { reason }),
-  };
-}
 const editTrigger = useTemplateRef<HTMLElement>("editTrigger");
 const recoveryButton = useTemplateRef<HTMLElement>("recoveryButton");
 let restoreRecoveryFocus = false;
@@ -312,7 +130,7 @@ watch(
     close(false);
     packageNumbers.value = new Map();
     // Keep an unknown submitted write gated by a read in the new context.
-    if (attempted.value) props.session.reloadRequired.value = true;
+    preserveReceiptOnUserChange();
   },
   { flush: "sync" },
 );
@@ -323,38 +141,19 @@ watch(
   },
   { flush: "sync" },
 );
-function requireReadback() {
-  recheckFailed.value = false;
-  readConflict.value = true;
-  props.session.reloadRequired.value = true;
-  status.value = "conflict";
-}
 function open(event: Event) {
   if (blocked.value || !props.batch.hop_editor_rows?.length) return;
-  recoveryOutcome.value = undefined;
+  startDraft();
   restoreEditFocus.value = false;
   editButton.value = event.currentTarget as HTMLElement;
-  base.value = props.batch;
-  rows.value = props.batch.hop_editor_rows.map((source) => ({
-    source,
-    dose: { ...source.dose },
-    grams: source.dose.grams === undefined ? "" : format.value(source.dose.grams),
-    passport: source.dose.package_id
-      ? reviewedPackages.value?.[source.dose.package_id]?.passport
-      : undefined,
-    pinned: source.dose.package_id ? reviewedPackages.value?.[source.dose.package_id] : undefined,
-  }));
+  loadDraft(props.batch, format.value);
   void nextTick(() => editHeading.value?.focus({ preventScroll: true }));
 }
 function close(focus = true) {
-  rows.value = undefined;
+  closeDraft();
   basisPresented.value = false;
-  conflictedPackage.value = undefined;
   picker.value = undefined;
-  calculationError.value = undefined;
-  calculationStale.value = false;
-  base.value = undefined;
-  if (!attempted.value) status.value = undefined;
+  clearStatus();
   restoreEditFocus.value = focus;
 }
 watch(
@@ -374,7 +173,6 @@ function back() {
   else return false;
   return true;
 }
-const unresolved = computed(() => Boolean(attempted.value || readConflict.value));
 defineExpose({ back, editing, unresolved, acceptBatchRead });
 
 function closePicker() {
@@ -382,117 +180,20 @@ function closePicker() {
   picker.value = undefined;
   if (target) void nextTick(() => restoreDeletionFocus(target, () => !picker.value));
 }
-function currentPin(row: Row) {
-  const id = row.dose.package_id;
-  return id ? reviewedPackages.value?.[id] : undefined;
-}
-
-function pinnedAssignmentChanged(row: Row) {
-  return !samePassportValue(row.pinned, currentPin(row));
-}
-
-function assignPassport(
-  packageId: string,
-  passport: HopPassport["package"],
-  pinned?: PackageSnapshot,
-  revision?: number,
-) {
-  for (const assigned of rows.value ?? []) {
-    if (assigned.dose.package_id !== packageId) continue;
-    assigned.passport = passport;
-    assigned.pinned = pinned;
-    assigned.passportRevision = revision;
-    assigned.dose.variety = passport.facts.name;
-  }
-  if (conflictedPackage.value === packageId) conflictedPackage.value = undefined;
-}
-
-function confirmPin(row: Row) {
-  const pinned = currentPin(row);
-  if (blocked.value || basisChanged.value || !pinned || !pinnedAssignmentChanged(row)) return;
-  assignPassport(pinned.passport.id, pinned.passport, pinned);
-}
-
 function selectPackage(passport: HopPassport | null) {
-  const active = picker.value;
-  const row = active && rows.value?.[active.index];
-  if (!row || blocked.value) return;
-  const previousId = row.dose.package_id;
-  if (passport) {
-    const packageId = passport.package.id;
-    const pinned = reviewedPackages.value?.[packageId];
-    if (
-      pinned &&
-      rows.value?.some(
-        (assigned) => assigned.dose.package_id === packageId && pinnedAssignmentChanged(assigned),
-      )
-    ) {
-      closePicker();
-      return;
-    }
-    const revision = pinned ? undefined : passport.revision;
-    if (
-      conflictedPackage.value !== packageId &&
-      previousId === packageId &&
-      row.passportRevision === revision &&
-      samePassportValue(row.passport, pinned?.passport ?? passport.package)
-    ) {
-      closePicker();
-      return;
-    }
-    row.dose.package_id = packageId;
-    assignPassport(packageId, pinned?.passport ?? passport.package, pinned, revision);
-  } else {
-    delete row.dose.package_id;
-    row.passport = undefined;
-    row.pinned = undefined;
-    row.passportRevision = undefined;
-    row.dose.variety = row.source.original.name;
-  }
-  if (
-    conflictedPackage.value === previousId &&
-    !rows.value?.some((assigned) => assigned.dose.package_id === previousId)
-  )
-    conflictedPackage.value = undefined;
+  if (!picker.value || blocked.value) return;
+  assignPackage(picker.value.index, passport);
   closePicker();
 }
 
-const additions = computed(() => {
-  if (!rows.value) return undefined;
-  const doses: Dose[] = [];
-  for (const row of rows.value) {
-    const variety = row.dose.variety.trim();
-    if (!variety) return undefined;
-    if (row.dose.unsupported_amount) {
-      doses.push({ ...row.dose, variety });
-    } else {
-      const grams = parseDecimal(row.grams);
-      if (grams === undefined || grams < 0) return undefined;
-      doses.push({ ...row.dose, variety, grams });
-    }
-  }
-  return doses;
-});
+function confirmPin(row: Row) {
+  if (!blocked.value && !basisChanged.value) confirmDraftPin(row);
+}
 
-const calculation = shallowRef<Calculation>();
-const basisPresented = ref(false);
-// Keep the panel's own disclosure and keyboard focus while its facts are replaced.
-watch(
-  calculation,
-  (result) => {
-    if (result) basisPresented.value = true;
-  },
-  { flush: "sync" },
-);
-const calculationError = ref<"failed" | "timeout">();
-const calculationStale = ref(false);
-const searchResult = ref(false);
 const resultHeading = useTemplateRef<HTMLElement>("resultHeading");
 const basisPanel = useTemplateRef<HTMLElement>("basisPanel");
 const comparisonActions = useTemplateRef<HTMLElement>("comparisonActions");
-const previewScheduled = ref(false);
 const saveButton = useTemplateRef<HTMLElement>("saveButton");
-const calculationPending = ref<"preview" | "search" | "range">();
 const calculationRequest = computed(() => {
   const snapshot = base.value;
   if (
@@ -512,32 +213,27 @@ const calculationRequest = computed(() => {
     expected_revision: snapshot.revision,
     expected_recipe_revision: snapshot.recipe_revision,
     additions: additions.value,
-    package_revisions: Object.fromEntries(
-      (rows.value ?? []).flatMap(({ passport, passportRevision }) =>
-        passport && passportRevision !== undefined ? [[passport.id, passportRevision]] : [],
-      ),
-    ),
+    package_revisions: packageRevisions.value,
   };
 });
-const calculationKey = computed(() => {
-  if (!calculationRequest.value) return undefined;
-  return JSON.stringify([calculationRequest.value, hass.value?.user?.id]);
-});
-const requestedKey = ref<string>();
-let previewTimer: ReturnType<typeof setTimeout> | undefined;
-let generation = 0;
-let writeGeneration = 0;
-let disposed = false;
+const {
+  calculation,
+  calculationError,
+  calculationStale,
+  searchResult,
+  previewScheduled,
+  calculationPending,
+  calculate,
+  saveWaitingForPreview,
+  beginWrite,
+  rejectConfirmation,
+} = useHopCalculation(props.session, base, calculationRequest, blocked, attempted, requireReadback);
+const basisPresented = ref(false);
+// Keep the panel's own disclosure and keyboard focus while its facts are replaced.
 watch(
-  [calculationKey, () => hass.value?.connection, () => base.value],
-  () => {
-    generation++;
-    requestedKey.value = undefined;
-    calculation.value = undefined;
-    searchResult.value = false;
-    calculationError.value = undefined;
-    calculationStale.value = false;
-    schedulePreview();
+  calculation,
+  (result) => {
+    if (result) basisPresented.value = true;
   },
   { flush: "sync" },
 );
@@ -547,127 +243,27 @@ watch(
   { flush: "sync" },
 );
 
-watch(blocked, schedulePreview);
-onScopeDispose(() => {
-  disposed = true;
-  generation++;
-  clearTimeout(previewTimer);
-});
-
-function schedulePreview() {
-  clearTimeout(previewTimer);
-  previewScheduled.value = false;
-  if (
-    disposed ||
-    blocked.value ||
-    !calculationKey.value ||
-    requestedKey.value === calculationKey.value ||
-    attempted.value
-  )
-    return;
-  previewScheduled.value = true;
-  previewTimer = setTimeout(() => {
-    previewScheduled.value = false;
-    void calculate(false);
-  }, 180);
-}
-
-function invalidateCalculation() {
-  calculation.value = undefined;
-  searchResult.value = false;
-  calculationError.value = undefined;
-  calculationStale.value = true;
-}
-
-async function calculate(search: boolean, range = false) {
-  const client = hass.value;
-  const request = calculationRequest.value;
-  const key = calculationKey.value;
-  if (!client || !request || !key || calculationPending.value || attempted.value || blocked.value)
-    return;
-  if (!search && !range && requestedKey.value === key) return;
-  requestedKey.value = key;
-  const editorGeneration = generation;
-  const writeAtRequest = writeGeneration;
-  const epoch = props.session.connectionEpoch;
-  const current = () =>
-    !disposed &&
-    !props.session.disposed &&
-    epoch === props.session.connectionEpoch &&
-    editorGeneration === generation &&
-    key === calculationKey.value;
-  calculationPending.value = range ? "range" : search ? "search" : "preview";
-  const previous = calculation.value;
-  try {
-    const response = await readPassportDeadline(
-      range
-        ? callBreweryWS(client, {
-            type: "brewery/batches/range_hop_calculation",
-            ...request,
-            ...(previous?.comparison_id && { comparison_id: previous.comparison_id }),
-          })
-        : callBreweryWS(client, {
-            type: search
-              ? "brewery/batches/search_hop_calculation"
-              : "brewery/batches/preview_hop_calculation",
-            ...request,
-          }),
-    );
-    if (
-      !current() ||
-      writeAtRequest !== writeGeneration ||
-      !response ||
-      response.batch_id !== request.batch_id ||
-      response.batch_revision !== request.expected_revision ||
-      response.recipe_revision !== request.expected_recipe_revision
-    )
-      return;
-    calculationError.value = undefined;
-    calculationStale.value = false;
-    calculation.value = response;
-    if (!range) searchResult.value = search;
-  } catch (error) {
-    if (!current() || writeAtRequest !== writeGeneration) return;
-    const code = wsErrorCode(error);
-    if (code === "planning_conflict") {
-      requireReadback();
-    } else {
-      if (code === "hop_calculation_stale" || code === "hop_confirmation_stale") {
-        invalidateCalculation();
-      } else {
-        calculationError.value = code === "hop_calculation_timeout" ? "timeout" : "failed";
-      }
-    }
-  } finally {
-    calculationPending.value = undefined;
-    schedulePreview();
-  }
-}
-
 const previewUpdating = computed(
   () =>
     calculationPending.value === "preview" || (!calculationPending.value && previewScheduled.value),
 );
-const estimatedRows = computed(() =>
-  (rows.value ?? []).flatMap((row) => {
-    const snapshot = estimate(row);
-    return snapshot ? [{ row, snapshot }] : [];
-  }),
+const assignedRows = computed(() =>
+  (rows.value ?? []).flatMap((row) =>
+    row.passport ? [{ row, passport: row.passport, snapshot: estimate(row) }] : [],
+  ),
 );
 const evaluationDates = computed(
-  () => new Set(estimatedRows.value.map(({ snapshot }) => snapshot.evaluated_on)),
+  () =>
+    new Set(
+      assignedRows.value.flatMap(({ snapshot }) => (snapshot ? [snapshot.evaluated_on] : [])),
+    ),
 );
-const commonEvaluationDate = computed(() => {
-  const assigned = rows.value?.filter((row) => row.dose.package_id).length;
-  return estimatedRows.value.length === assigned && evaluationDates.value.size === 1
-    ? estimatedRows.value[0]?.snapshot.evaluated_on
-    : undefined;
-});
 const basisVisible = computed(() =>
   Boolean(
     calculation.value ||
     (basisPresented.value && previewUpdating.value) ||
-    estimatedRows.value.length,
+    assignedRows.value.length ||
+    rows.value?.some((row) => row.source.correctable),
   ),
 );
 watch([calculation, basisVisible], () => {
@@ -709,10 +305,7 @@ function applyColumn(kind: "label" | "aged") {
   const column = calculation.value?.[kind];
   if (!draft || !column || blocked.value || !applicable(kind, column)) return;
   saveButton.value?.focus({ preventScroll: true });
-  for (const [index, row] of draft.entries()) {
-    const grams = column.grams[index];
-    if (grams != null && !row.dose.unsupported_amount) row.grams = format.value(grams);
-  }
+  applyGrams(column.grams, format.value);
 }
 
 function proposed(column: Column) {
@@ -898,10 +491,6 @@ function doseText(row: Row, index: number, kind: (typeof allDoseKinds)[number]) 
     : quantities.value.quantity({ unit: "g", value: grams }, "ingredientDose");
 }
 
-function ibuText(ibu: number) {
-  return `${format.value(Math.round(ibu * 10) / 10)} IBU`;
-}
-
 function rangeText(range: ScenarioRange, labelOnly = false) {
   const { bounds, coverage, reason } = range;
   const lower = bounds && ibuText(bounds.lower_ibu);
@@ -926,67 +515,14 @@ function rangeText(range: ScenarioRange, labelOnly = false) {
     .join(" · ");
 }
 
-function reconcile(snapshot: Batch, before: NonNullable<typeof attempted.value>) {
-  const plan = snapshot.batch.hop_plan;
-  const ack = before?.acknowledged;
-  const confirmed =
-    snapshot.revision > before.revision &&
-    (!ack || samePassportValue(plan, ack.plan)) &&
-    samePassportValue(plan?.additions, before.additions) &&
-    (before.calculation
-      ? plan?.forecast?.baseline_ibu === before.calculation.current.ibu_42 &&
-        plan?.forecast?.model_version === before.calculation.model &&
-        samePassportValue(
-          plan?.forecast?.range,
-          acceptedRange(before.calculation.scenario_ranges?.current),
-        ) &&
-        plan?.target_ibu === before.calculation.target.ibu_42
-      : !plan?.forecast) &&
-    (before.basis === undefined || samePassportValue(plan?.basis, before.basis)) &&
-    (before.packages === undefined
-      ? Boolean(ack) || before.additions.every((addition) => !addition.package_id)
-      : samePassportValue(plan?.packages, before.packages));
-  attempted.value = undefined;
-  status.value = undefined;
-  if (confirmed) close();
-  else if (base.value) status.value = "conflict";
-  return confirmed;
-}
-
-function acceptBatchRead(snapshot: Batch, client: HomeAssistant): boolean {
+function acceptBatchRead(snapshot: Batch, client: HomeAssistant) {
   if (!unresolved.value) return true;
-  const before = attempted.value;
-  const active = hass.value;
-  if (
-    !active?.user ||
-    !client.user ||
-    active.user.id !== client.user.id ||
-    active.user.is_admin !== client.user.is_admin ||
-    active.connection !== client.connection ||
-    active.connection?.connected === false ||
-    (before?.inFlight && !before.acknowledged) ||
-    snapshot.batch.id !== props.batch.batch.id ||
-    snapshot.revision <
-      Math.max(before?.acknowledged?.revision ?? before?.revision ?? 0, props.batch.revision)
-  ) {
-    props.session.reloadRequired.value = true;
-    return false;
-  }
   const button = recoveryButton.value;
   const root = button?.getRootNode() as Document | ShadowRoot | undefined;
   const restoreFocus =
     root?.activeElement === button || (restoreRecoveryFocus && !root?.activeElement);
+  if (!settleBatchRead(snapshot, client)) return false;
   restoreRecoveryFocus = false;
-  recheckFailed.value = false;
-  readConflict.value = false;
-  if (before) {
-    const confirmed = reconcile(snapshot, before);
-    if (!editing.value && busyOperation.value !== "save") {
-      recoveryOutcome.value = confirmed ? "editor_save_verified" : "editor_save_conflict";
-    }
-  } else {
-    status.value = editing.value ? "conflict" : undefined;
-  }
   if (restoreFocus) {
     void nextTick(() => {
       if (props.recoveryTarget) {
@@ -1002,41 +538,16 @@ function acceptBatchRead(snapshot: Batch, client: HomeAssistant): boolean {
   return true;
 }
 
-let recheckToken: symbol | undefined;
 function recheck() {
   if (!canRecheck.value || !unresolved.value) return;
   restoreRecoveryFocus ||= recoveryButton.value?.matches(":focus-within") ?? false;
-  void props.session.run(async (client) => {
-    const epoch = props.session.connectionEpoch;
-    const user = client.user;
-    const token = (recheckToken = Symbol());
-    const current = () =>
-      !props.session.disposed &&
-      epoch === props.session.connectionEpoch &&
-      user?.id === hass.value?.user?.id &&
-      Boolean(hass.value?.user);
-    busyOperation.value = "recheck";
-    status.value = "busy";
-    try {
-      await props.session.read(client, true, readPassportDeadline);
-      if (current() && unresolved.value) recheckFailed.value = true;
-    } catch (error) {
-      if (!current()) return;
-      if (wsErrorCode(error) === "batch_not_found") throw error;
-      recheckFailed.value = true;
-    } finally {
-      if (token === recheckToken) {
-        busyOperation.value = undefined;
-        if (status.value === "busy") status.value = attempted.value ? "uncertain" : "conflict";
-      }
-    }
-  }, true);
+  recheckWrite();
 }
 
 function reviewChanges() {
   if (blocked.value || !canReview.value) return;
-  base.value = props.batch;
-  status.value = undefined;
+  reviewAgainst(props.batch);
+  clearStatus();
 }
 const canReview = computed(
   () =>
@@ -1048,129 +559,14 @@ const canReview = computed(
     ),
 );
 
-const refused = new Set([
-  "unauthorized",
-  "invalid_format",
-  "planning_unavailable",
-  "invalid_planning",
-  "invalid_planning_field",
-  "recipe_not_found",
-]);
-
-// A previous request can still occupy the calculation slot after the draft changes.
-const saveWaitingForPreview = computed(
-  () =>
-    (rows.value?.some((row) => row.dose.package_id) &&
-      (requestedKey.value !== calculationKey.value || Boolean(calculationPending.value))) ||
-    Boolean(calculationPending.value && calculation.value?.confirmation_id),
-);
-
 function submit() {
-  const request = calculationRequest.value;
-  const result = calculation.value;
-  const confirmationId = result?.confirmation_id;
-  if (blocked.value || !request || saveWaitingForPreview.value) return;
-  void props.session.run(async (client) => {
-    const epoch = props.session.connectionEpoch;
-    const user = client.user?.id;
-    const current = () =>
-      !props.session.disposed &&
-      onlineContext.value &&
-      epoch === props.session.connectionEpoch &&
-      hass.value?.user?.id === user;
-    busyOperation.value = "save";
-    status.value = "busy";
-    writeGeneration++;
-    const receipt = (attempted.value = {
-      inFlight: true,
-      additions: request.additions,
-      batchId: request.batch_id,
-      calculation: confirmationId && result?.current.status === "available" ? result : undefined,
-      revision: request.expected_revision,
-      basis: result?.draft.basis,
-      packages: result?.draft.packages,
-    });
-    try {
-      const ack = await readPassportDeadline(
-        callBreweryWS(client, {
-          type: "brewery/batches/save_hop_plan",
-          ...request,
-          ...(confirmationId && { confirmation_id: confirmationId }),
-        }),
-      );
-      if (attempted.value !== receipt) return;
-      attempted.value = {
-        ...receipt,
-        acknowledged: { revision: ack.revision, plan: ack.batch.hop_plan },
-      };
-      if (!current() || !writable.value) return;
-      await props.session.read(client, true, readPassportDeadline);
-    } catch (error) {
-      if (!current()) return;
-      const code = wsErrorCode(error);
-      const conflict = error as { translation_placeholders?: { package_id?: unknown } };
-      const packageId = conflict?.translation_placeholders?.package_id;
-      if (!attempted.value?.acknowledged && code === "hop_confirmation_stale") {
-        attempted.value = undefined;
-        invalidateCalculation();
-        status.value = undefined;
-        if (confirmationId && result?.current.status !== "available") {
-          // A new aging snapshot needs a fresh preview and a separate Save.
-          requestedKey.value = undefined;
-          schedulePreview();
-        }
-      } else if (
-        !attempted.value?.acknowledged &&
-        code === "hop_plan_passport_conflict" &&
-        typeof packageId === "string"
-      ) {
-        attempted.value = undefined;
-        status.value = undefined;
-        conflictedPackage.value = packageId;
-      } else if (!attempted.value?.acknowledged && typeof code === "string" && refused.has(code)) {
-        attempted.value = undefined;
-        status.value = "rejected";
-      }
-    } finally {
-      busyOperation.value = undefined;
-      if (status.value === "busy") status.value = attempted.value ? "uncertain" : undefined;
-      const pendingReceipt = attempted.value;
-      if (pendingReceipt?.additions === receipt.additions) {
-        attempted.value = { ...pendingReceipt, inFlight: false };
-        props.session.reloadRequired.value = true;
-      }
-    }
-  });
-}
-
-function timing(original: { timing?: EditorRow["original"]["timing"] }, grouped = false) {
-  const { use, time, duration, step, continuous, specific_gravity, pH } = original.timing ?? {};
-  const timeKey =
-    continuous || specific_gravity || pH || !use
-      ? "time"
-      : use === "add_to_boil"
-        ? grouped
-          ? "hop_summary_before_end"
-          : "before_step_end"
-        : grouped
-          ? "hop_summary_after_start"
-          : "after_step_start";
-  return [
-    !grouped && use && t(`recipe.composition.${use}`),
-    !grouped && step !== undefined && t("recipe.composition.step", { value: step }),
-    time && t(`recipe.composition.${timeKey}`, { value: quantity(time) }),
-    duration && t("recipe.composition.duration", { value: quantity(duration) }),
-    specific_gravity &&
-      t("recipe.composition.specific_gravity", { value: quantity(specific_gravity) }),
-    pH && t("recipe.composition.pH", { value: quantity(pH) }),
-    continuous && t("recipe.composition.continuous"),
-  ]
-    .filter(Boolean)
-    .join(" · ");
-}
-function quantity(value?: { unit?: string; value?: number }) {
-  if (value?.value === undefined || !value.unit) return "";
-  return `${format.value(value.value)} ${quantityUnitLabel(i18n.value, value.unit)}`;
+  submitWrite(
+    calculationRequest.value,
+    calculation.value,
+    saveWaitingForPreview.value,
+    beginWrite,
+    rejectConfirmation,
+  );
 }
 
 function labelAA(passport?: HopPassport["package"]) {
@@ -1189,48 +585,22 @@ function unavailableAging(row: Row) {
   const reason = hopAgingReason(estimate(row)?.unavailable_reason);
   return t(reason ? `hop_passport.${reason}` : "hop_passport.aging_unavailable");
 }
-function rawMaterialDetails(passport: HopPassport["package"]) {
-  const { growing_origin, harvest_year, retail_repacked } = passport.facts;
-  return [
-    growing_origin?.place,
-    harvest_year?.value !== undefined && String(harvest_year.value),
-    retail_repacked &&
-      `${t("hop_passport.retail")} ${civilDate(retail_repacked.value, retail_repacked.precision)}`,
-  ]
-    .filter(Boolean)
-    .join(" · ");
-}
 const packageNumbers = shallowRef<PassportNumbers>(new Map());
-const pinnedGroups = computed(() => {
-  const groups = new Map<string, string[]>();
-  for (const { passport } of Object.values(reviewedPackages.value ?? {})) {
-    const key = passportDisplayKey(passport.facts);
-    const group = groups.get(key) ?? [];
-    group.push(passport.id);
-    groups.set(key, group);
-  }
-  for (const group of groups.values()) group.sort();
-  return groups;
-});
+const pinnedPackageNumbers = computed(() =>
+  passportNameNumbers(
+    Object.values(base.value?.batch.hop_plan?.packages ?? {}).map(({ passport }) => passport),
+  ),
+);
 function packageLabel(passport: HopPassport["package"]) {
-  const key = passportDisplayKey(passport.facts);
   const entry = packageNumbers.value.get(passport.id);
-  if (entry?.key === key) return `№${entry.number}`;
-  const group = pinnedGroups.value.get(key);
-  if (!group || group.length < 2) return;
-  const index = group.indexOf(passport.id);
-  if (index >= 0) return t("hop_plan.editor_local_package", { number: index + 1 });
+  if (entry?.name === passport.facts.name) return `№${entry.number}`;
+  const pinned = pinnedPackageNumbers.value.get(passport.id);
+  if (pinned?.name === passport.facts.name)
+    return t("hop_plan.editor_local_package", { number: pinned.number });
 }
 function pinFacts(snapshot: PackageSnapshot) {
   const { passport } = snapshot;
-  const { purchased } = passport.facts;
-  return [
-    passport.facts.name,
-    labelAA(passport),
-    rawMaterialDetails(passport),
-    purchased && `${t("hop_passport.purchase")} ${civilDate(purchased.value, purchased.precision)}`,
-    snapshotBasis(snapshot),
-  ]
+  return [passport.facts.name, labelAA(passport), snapshotBasis(snapshot)]
     .filter(Boolean)
     .join(" · ");
 }
@@ -1276,115 +646,7 @@ const showCalculation = useDelayedPending(() => calculationPending.value);
         @click="open"
       />
     </div>
-    <div v-show="!editing" class="hop-summary">
-      <div v-if="summaryForecast !== undefined" class="summary-bitterness">
-        <div>
-          <div>{{ t("hop_plan.summary_forecast") }}</div>
-          <strong>{{ ibuText(summaryForecast) }}</strong>
-        </div>
-        <div v-if="summaryTarget !== undefined">
-          <div>{{ t(correction ? "hop_plan.refinement_target" : "hop_plan.summary_target") }}</div>
-          <strong>{{ ibuText(summaryTarget) }}</strong>
-          <small v-if="correction">{{ t("hop_plan.start_forecast") }}</small>
-        </div>
-      </div>
-      <p v-else>{{ t(activePlan ? "hop_plan.summary_manual" : "hop_plan.summary_recipe") }}</p>
-      <p v-if="knownIssues">{{ knownIssues }}</p>
-      <p v-if="referenceOnly && saved">
-        {{ t(batch.hop_plan_outdated ? "hop_plan.summary_outdated" : "hop_plan.reference") }}
-      </p>
-      <HopRangeResult
-        v-if="summaryForecast !== undefined && batch.effective_hop_range"
-        :range="batch.effective_hop_range"
-        :markers="{ forecast: summaryForecast, target: summaryTarget }"
-      />
-
-      <div v-for="group in summaryGroups" :key="group.index" class="summary-group">
-        <h4 class="summary-line">
-          <span>
-            {{ group.use ? t(`recipe.composition.${group.use}`) : t("hop_plan.unknown_stage") }}
-            <template v-if="group.step !== undefined">
-              · {{ t("recipe.composition.step", { value: group.step }) }}
-            </template>
-          </span>
-          <span v-if="group.total !== undefined">
-            {{ summaryDose({ unit: "g", value: group.total }) }}
-          </span>
-        </h4>
-        <div v-for="row in group.rows" :key="row.index" class="summary-line">
-          <div>
-            <strong>{{ row.hop.name }}</strong>
-            <small>{{ timing(row.hop, true) || t("hop_plan.unknown_timing") }}</small>
-            <small v-if="row.snapshot">{{ snapshotAA(row.snapshot) }}</small>
-            <small v-if="row.snapshot && snapshotIssue(row.snapshot)">
-              {{ snapshotIssue(row.snapshot) }}
-            </small>
-          </div>
-          <div>
-            <strong>{{ summaryDose(row.hop.amount) }}</strong>
-            <small
-              v-if="
-                row.original &&
-                (changedDose(row.hop, row.original) || row.hop.name !== row.original.name)
-              "
-            >
-              {{
-                t("hop_plan.summary_recipe_dose", {
-                  dose:
-                    row.hop.name === row.original.name
-                      ? summaryDose(row.original.amount)
-                      : `${row.original.name} · ${summaryDose(row.original.amount)}`,
-                })
-              }}
-            </small>
-          </div>
-        </div>
-      </div>
-
-      <ha-expansion-panel
-        v-if="summaryBasis || activeSnapshots.length || (referenceOnly && saved)"
-        :header="t('hop_plan.basis')"
-      >
-        <p v-if="summaryBasis">
-          {{ summaryBasis.model_version }} · {{ t("hop_plan.beer_age_assumption") }}
-        </p>
-        <p v-if="batch.effective_hop_range">{{ t("hop_plan.saved_range_basis") }}</p>
-        <p v-for="{ index, hop, snapshot } in activeSnapshots" :key="index">
-          <strong>{{ hop.name }}</strong>
-          <template v-if="timing(hop)"> · {{ timing(hop) }}</template>
-          · {{ snapshotBasis(snapshot) }}
-        </p>
-        <template v-if="referenceOnly && saved">
-          <h4>{{ t("hop_plan.reference_details") }}</h4>
-          <p v-if="saved.forecast">
-            {{ t("hop_plan.saved_forecast") }} · {{ ibuText(saved.forecast.baseline_ibu) }} ·
-            {{ saved.forecast.model_version }}
-          </p>
-          <HopRangeResult v-if="saved.forecast?.range" :range="saved.forecast.range" />
-          <p v-if="saved.forecast?.range">{{ t("hop_plan.saved_range_basis") }}</p>
-          <p
-            v-for="{ dose, timing: pinnedTiming, snapshot } in referenceRows"
-            :key="dose.recipe_addition_index"
-            class="reference-addition"
-          >
-            <strong>{{ dose.variety }}</strong>
-            <template v-if="pinnedTiming"> · {{ pinnedTiming }}</template>
-            <template v-if="dose.unsupported_amount">
-              · {{ quantity(dose.unsupported_amount) }}</template
-            >
-            <template v-else-if="dose.grams !== undefined">
-              · {{ summaryDose({ unit: "g", value: dose.grams }) }}
-            </template>
-            <template v-if="snapshot">
-              <template v-if="snapshot.passport.facts.name !== dose.variety">
-                · {{ snapshot.passport.facts.name }}
-              </template>
-              · {{ snapshotAA(snapshot) }} · {{ snapshotBasis(snapshot) }}
-            </template>
-          </p>
-        </template>
-      </ha-expansion-panel>
-    </div>
+    <BatchHopSummary v-show="!editing" :batch="batch" />
 
     <div v-if="rows" class="editor">
       <div v-show="!picker" class="rows">
@@ -1402,19 +664,21 @@ const showCalculation = useDelayedPending(() => calculationPending.value);
               class="dose"
             >
               <header class="original">
-                <strong>{{ row.source.original.name }}</strong>
                 <small>
                   {{ timing(row.source.original, true) || t("hop_plan.unknown_timing") }} ·
                   {{
                     t("hop_plan.summary_recipe_dose", {
-                      dose: summaryDose(row.source.original.amount),
+                      dose:
+                        row.dose.variety === row.source.original.name
+                          ? summaryDose(row.source.original.amount)
+                          : `${row.source.original.name} · ${summaryDose(row.source.original.amount)}`,
                     })
                   }}
                 </small>
               </header>
               <div class="dose-fields">
                 <div v-if="row.passport" class="package">
-                  <strong v-if="row.dose.variety !== row.source.original.name" class="package-name">
+                  <strong class="package-name">
                     {{ row.dose.variety }}
                   </strong>
                   <small>
@@ -1422,19 +686,7 @@ const showCalculation = useDelayedPending(() => calculationPending.value);
                     <template v-if="packageLabel(row.passport)">
                       · {{ packageLabel(row.passport) }}
                     </template>
-                    <template v-if="row.passport.facts.purchased">
-                      · {{ t("hop_passport.purchase") }}
-                      {{
-                        civilDate(
-                          row.passport.facts.purchased.value,
-                          row.passport.facts.purchased.precision,
-                        )
-                      }}
-                    </template>
                   </small>
-                  <small v-if="rawMaterialDetails(row.passport)">{{
-                    rawMaterialDetails(row.passport)
-                  }}</small>
                   <small v-if="!estimate(row)">{{ t("hop_plan.editor_not_evaluated") }}</small>
                   <small v-else-if="!estimate(row)?.aging">{{ unavailableAging(row) }}</small>
                 </div>
@@ -1472,7 +724,6 @@ const showCalculation = useDelayedPending(() => calculationPending.value);
               </div>
               <div class="actions dose-actions">
                 <div class="actions assignment">
-                  <small v-if="!row.passport">{{ t("hop_plan.editor_no_package") }}</small>
                   <ha-button
                     type="button"
                     appearance="plain"
@@ -1537,15 +788,6 @@ const showCalculation = useDelayedPending(() => calculationPending.value);
               </div>
             </div>
           </div>
-          <div v-if="rows.some((row) => row.passport)" class="actions">
-            <small v-if="evaluationDates.size > 1">{{ t("hop_plan.editor_dates_differ") }}</small>
-            <small v-else-if="commonEvaluationDate">
-              {{ t("hop_plan.estimated_on", { date: civilDate(commonEvaluationDate) }) }}
-            </small>
-          </div>
-          <small v-if="rows.some((row) => row.source.correctable)">
-            {{ t("hop_plan.correction_hint") }}
-          </small>
           <div class="actions">
             <ha-button
               type="button"
@@ -1789,28 +1031,31 @@ const showCalculation = useDelayedPending(() => calculationPending.value);
             </template>
           </div>
           <ha-expansion-panel
-            v-if="basisPresented || estimatedRows.length"
+            v-if="basisVisible || basisPresented"
             v-show="basisVisible"
             ref="basisPanel"
             :header="t('hop_plan.basis')"
           >
+            <p v-if="rows.some((row) => row.source.correctable)">
+              {{ t("hop_plan.correction_hint") }}
+            </p>
+            <p v-if="evaluationDates.size > 1">{{ t("hop_plan.editor_dates_differ") }}</p>
             <section
-              v-for="{ row, snapshot } in estimatedRows"
+              v-for="{ row, passport, snapshot } in assignedRows"
               :key="row.dose.recipe_addition_index"
               class="addition-basis"
             >
               <h5>
                 {{ row.dose.variety
-                }}<template v-if="packageLabel(snapshot.passport)">
-                  · {{ packageLabel(snapshot.passport) }}</template
-                >
+                }}<template v-if="packageLabel(passport)"> · {{ packageLabel(passport) }}</template>
                 · {{ timing(row.source.original) }}
               </h5>
-              <ul>
+              <ul v-if="snapshot">
                 <li v-for="(line, index) in editorSnapshotBasis(snapshot)" :key="index">
                   {{ line }}
                 </li>
               </ul>
+              <p v-else-if="passportBasis(passport)">{{ passportBasis(passport) }}</p>
             </section>
             <template v-if="calculation">
               <p>
@@ -1991,34 +1236,6 @@ section {
   grid-template-columns: minmax(0, 1fr);
   gap: var(--ha-space-2, 8px);
   min-inline-size: 0;
-}
-.hop-summary,
-.summary-group {
-  display: grid;
-  gap: var(--ha-space-2, 8px);
-}
-.hop-summary > p,
-.summary-line {
-  margin: 0;
-}
-.summary-line,
-.summary-bitterness {
-  display: grid;
-  gap: var(--ha-space-2, 8px);
-  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
-}
-.summary-line > :last-child:not(:first-child) {
-  text-align: end;
-}
-.hop-summary small {
-  display: block;
-}
-.summary-bitterness strong {
-  display: block;
-  font-size: var(--ha-font-size-xl, 20px);
-}
-.summary-group h4 {
-  font-size: inherit;
 }
 .dose {
   padding-block: var(--ha-space-2, 8px);
