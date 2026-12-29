@@ -13,6 +13,7 @@ async function open(
   if (enlarged) params.set("precisionSummary", "");
   if (dark) params.set("dark", "");
   if (calendar) params.set("hopCalendar", "");
+  if (calendar === "regional") params.set("regionalHopClock", "");
   if (refinement) params.set("hopRefinementReport", "");
   await page.goto(new URL("?" + params, url).href);
   const card = page.locator("brewery-card");
@@ -69,7 +70,7 @@ async function open(
       assert.ok(await section.evaluate((node) => node.scrollWidth <= node.clientWidth + 1));
     }
     await forecasts.first().waitFor();
-    return { card, check };
+    return { card, section, check };
   }
   await button.waitFor();
   async function check() {

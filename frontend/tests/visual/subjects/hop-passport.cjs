@@ -56,10 +56,21 @@ async function check(page, url, width, language, dark, fontSize) {
   if (cold) {
     const fallback = editor.getByRole("textbox", { name: "Примечание", exact: true });
     try {
-      await fallback.fill("Ввод до регистрации");
+      await fallback.pressSequentially("Ввод до регистрации");
+      await fallback.press("Enter");
+      await fallback.pressSequentially("Вторая строка");
       assert.equal(await fallback.evaluate((node) => node.localName), "textarea");
       assert.equal(await page.evaluate(() => Boolean(customElements.get("ha-textarea"))), false);
       assert.ok(await fallback.evaluate((node) => node.getRootNode().activeElement === node));
+      await page.evaluate(() => fixture.setPassportLanguage("en"));
+      const englishFallback = editor.getByRole("textbox", { name: "Notes", exact: true });
+      await englishFallback.waitFor();
+      assert.equal(await englishFallback.inputValue(), "Ввод до регистрации\nВторая строка");
+      assert.ok(
+        await englishFallback.evaluate((node) => node.getRootNode().activeElement === node),
+      );
+      await page.evaluate(() => fixture.setPassportLanguage("ru"));
+      await fallback.waitFor();
       await page.waitForFunction(() =>
         [
           ...document
@@ -69,7 +80,7 @@ async function check(page, url, width, language, dark, fontSize) {
       );
       // Hold the real module past loader cleanup, then recover with the draft focused.
       await card.locator("ha-selector[inert]").first().waitFor({ state: "detached" });
-      assert.equal(await fallback.inputValue(), "Ввод до регистрации");
+      assert.equal(await fallback.inputValue(), "Ввод до регистрации\nВторая строка");
       assert.ok(
         await fallback.evaluate((node) => {
           const style = getComputedStyle(node.closest("label"));
@@ -85,7 +96,7 @@ async function check(page, url, width, language, dark, fontSize) {
     await fallback.press("Tab");
     const material = editor.locator("ha-textarea").getByRole("textbox");
     await material.waitFor();
-    assert.equal(await material.inputValue(), "Ввод до регистрации");
+    assert.equal(await material.inputValue(), "Ввод до регистрации\nВторая строка");
     await material.fill("");
   }
   const geometry = await editor.evaluate((element) => [element.scrollWidth, element.clientWidth]);
@@ -302,6 +313,13 @@ async function checkNewPassport(page, card) {
   await editor.getByRole("button", { name: searchLabel, exact: true }).click();
   const candidates = editor.locator(".candidates ha-list-item-button");
   await candidates.nth(1).waitFor();
+  await candidates.nth(1).click();
+  const mixed = editor.locator(".selected-card");
+  assert.match(await mixed.innerText(), /Великобритания.*Territoire expérimental/u);
+  assert.ok(await mixed.evaluate((node) => node.scrollWidth <= node.clientWidth + 1));
+  assert.equal(await editor.getByRole("button", { name: /Указать место выращивания/ }).count(), 0);
+  await mixed.locator("ha-icon-button").click();
+  await candidates.first().waitFor();
   assert.match(await candidates.first().innerText(), /Великобритания/);
   assert.doesNotMatch(await editor.innerText(), /east-kent-golding/);
   await candidates.first().click();
@@ -336,7 +354,7 @@ async function checkNewPassport(page, card) {
   await editor.getByRole("button", { name: "Более ранние годы" }).click();
   await choose("Год урожая", "2005");
   const notes = editor.locator("ha-textarea").getByRole("textbox");
-  await notes.fill("Ароматная партия");
+  await notes.fill("Ароматная партия\nВторая строка");
   await editor.getByRole("button", { name: "Сохранить", exact: true }).click();
   await editor.waitFor({ state: "hidden" });
   const create = await page.evaluate(() =>
@@ -357,7 +375,7 @@ async function checkNewPassport(page, card) {
       harvest_year: { value: 2005, source: "reported" },
       retail_storage: { temperature_c: 4 },
       home_storage: { temperature_c: -18, packaging: "air" },
-      notes: "Ароматная партия",
+      notes: "Ароматная партия\nВторая строка",
     },
     selection: { slug: "east-kent-golding", source: "listehoublon", version: "fixture" },
   });
@@ -414,4 +432,55 @@ async function checkNewPassport(page, card) {
   );
 }
 
-module.exports = { check };
+async function manage(page, url, language, dark) {
+  const params = new URLSearchParams({ hopPassport: "", managePassports: "", lang: language });
+  if (dark) params.set("dark", "");
+  await page.goto(new URL("?" + params, url).href);
+  const card = page.locator("brewery-hop-packages-card");
+  await card.evaluate((node) => {
+    document.documentElement.style.fontSize = node.style.fontSize = "20px";
+    node.style.setProperty("--ha-font-size-m", "20px");
+  });
+  const first = card.locator(".passport-choice").first();
+  const editor = card.locator(".passport-editor");
+  const save = editor.getByRole("button", {
+    name: language === "ru" ? "Сохранить" : "Save",
+    exact: true,
+  });
+  const notes = editor.locator("ha-textarea").getByRole("textbox");
+  const packaging = editor.locator("ha-select").filter({
+    has: page.getByText(language === "ru" ? "Упаковка дома" : "Home packaging", { exact: true }),
+  });
+  const aa = editor.locator(".decimal").getByRole("textbox");
+  await first.click();
+  await packaging.locator("ha-picker-field").getByRole("button").click();
+  await packaging
+    .locator("ha-dropdown-item")
+    .getByText(language === "ru" ? "Не указано" : "Unspecified", { exact: true })
+    .click();
+  await aa.fill("0");
+  await notes.fill("First line\nSecond line");
+  await save.click();
+  await first.waitFor();
+  await first.click();
+  assert.equal(await notes.inputValue(), "First line\nSecond line");
+  assert.equal(await aa.inputValue(), "0");
+  assert.equal(await packaging.evaluate((node) => node.value), "__brewery_unspecified__");
+  await notes.fill("");
+  await aa.fill("");
+  await save.click();
+  await first.waitFor();
+  const writes = await page.evaluate(() =>
+    window.calls.filter(({ type }) => type === "brewery/hop_packages/update"),
+  );
+  assert.equal(writes.length, 2);
+  assert.equal(writes[0].facts.declared_aa_pct, 0);
+  assert.equal(writes[0].facts.home_storage?.packaging, undefined);
+  assert.equal(writes[1].facts.declared_aa_pct, undefined);
+  assert.equal(writes[1].facts.notes, undefined);
+  await first.click();
+  assert.equal(await notes.inputValue(), "");
+  assert.equal(await aa.inputValue(), "");
+}
+
+module.exports = { check, manage };

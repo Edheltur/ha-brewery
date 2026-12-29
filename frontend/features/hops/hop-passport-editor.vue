@@ -48,8 +48,8 @@ const nameInput = useTemplateRef<HTMLElement>("nameInput");
 const editorHost = useTemplateRef<HTMLElement>("editorHost");
 const searchButton = useTemplateRef<HTMLElement>("searchButton");
 onMounted(() => nameInput.value?.focus({ preventScroll: true }));
-const { state: selectorState } = useHaComponents(
-  () => ["selector", "textInputs"],
+const { state: textInputsState } = useHaComponents(
+  () => ["textInputs"],
   () => props.hass,
   () => editorHost.value,
 );
@@ -159,35 +159,44 @@ function select(card: HopCandidate | null) {
 const card = computed(() =>
   selection.value === undefined ? existing?.catalog?.card : chosen.value,
 );
-const catalogCountries: Readonly<Record<string, { en: string; ru: string }>> = {
-  "Afrique du Sud": { en: "South Africa", ru: "ЮАР" },
-  Allemagne: { en: "Germany", ru: "Германия" },
-  Argentine: { en: "Argentina", ru: "Аргентина" },
-  Australie: { en: "Australia", ru: "Австралия" },
-  Belgique: { en: "Belgium", ru: "Бельгия" },
-  Canada: { en: "Canada", ru: "Канада" },
-  Danemark: { en: "Denmark", ru: "Дания" },
-  France: { en: "France", ru: "Франция" },
-  Japon: { en: "Japan", ru: "Япония" },
-  "Nouvelle-Zélande": { en: "New Zealand", ru: "Новая Зеландия" },
-  Pologne: { en: "Poland", ru: "Польша" },
-  "Royaume-Uni": { en: "United Kingdom", ru: "Великобритания" },
-  Russie: { en: "Russia", ru: "Россия" },
-  "République tchèque": { en: "Czechia", ru: "Чехия" },
-  Serbie: { en: "Serbia", ru: "Сербия" },
-  Slovénie: { en: "Slovenia", ru: "Словения" },
-  Suisse: { en: "Switzerland", ru: "Швейцария" },
-  "États-Unis": { en: "United States", ru: "США" },
+const catalogCountries: Readonly<Record<string, string>> = {
+  "Afrique du Sud": "ZA",
+  Allemagne: "DE",
+  Argentine: "AR",
+  Australie: "AU",
+  Belgique: "BE",
+  Canada: "CA",
+  Danemark: "DK",
+  France: "FR",
+  Japon: "JP",
+  "Nouvelle-Zélande": "NZ",
+  Pologne: "PL",
+  "Royaume-Uni": "GB",
+  Russie: "RU",
+  "République tchèque": "CZ",
+  Serbie: "RS",
+  Slovénie: "SI",
+  Suisse: "CH",
+  "États-Unis": "US",
 };
+const regionNames = computed(
+  () =>
+    new Intl.DisplayNames(props.hass.language.replaceAll("_", "-"), {
+      type: "region",
+      fallback: "none",
+    }),
+);
+function localizedCountry(value: string) {
+  return Object.hasOwn(catalogCountries, value)
+    ? regionNames.value.of(catalogCountries[value])
+    : undefined;
+}
 function countryName(value: string) {
-  const language = locale.value.locale?.split("-")[0] === "ru" ? "ru" : "en";
-  return Object.hasOwn(catalogCountries, value) ? catalogCountries[value][language] : value;
+  return localizedCountry(value) ?? value;
 }
 const proposedPlace = computed(() => {
   const countries = card.value?.countries;
-  return countries?.length === 1 && Object.hasOwn(catalogCountries, countries[0])
-    ? countryName(countries[0])
-    : undefined;
+  return countries?.length === 1 ? localizedCountry(countries[0]) : undefined;
 });
 function catalogAlpha(value: HopCandidate["aa_pct"] | undefined) {
   if (value?.kind === "point") return `${format.value(value.value)} %`;
@@ -615,22 +624,16 @@ function save() {
         </p>
       </div>
     </ha-expansion-panel>
-    <ha-selector
-      v-if="selectorState === 'ready' && !nativeNotesFocused"
-      :hass.prop="hass"
-      :selector.prop="{ text: { multiline: true } }"
+    <ha-textarea
+      v-if="textInputsState === 'ready' && !nativeNotesFocused"
       :label.prop="t('hop_passport.notes')"
-      name="notes"
-      :required.prop="false"
       :value.prop="facts.notes ?? ''"
       :disabled.prop="disabled"
-      @value-changed="
-        facts.notes = typeof $event.detail?.value === 'string' ? $event.detail.value : ''
-      "
+      @input="facts.notes = ($event.currentTarget as HTMLTextAreaElement).value"
     />
     <label v-else class="native-notes">
       <span>{{ t("hop_passport.notes") }}</span>
-      <!-- ha-native-allow textarea | Keeps passport notes editable while the HA multiline selector is unavailable -->
+      <!-- ha-native-allow textarea | Keeps passport notes editable while the HA textarea is unavailable -->
       <textarea
         v-model="facts.notes"
         :disabled="disabled"

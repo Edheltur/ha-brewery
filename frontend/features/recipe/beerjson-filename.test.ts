@@ -14,6 +14,14 @@ it("keeps the calendar date in the HA zone across midnight", () => {
   );
 });
 
+it("names an evening UTC export by its next calendar day in Yekaterinburg", () => {
+  const zone = "Asia/Yekaterinburg";
+  expect(beerJsonFilename("Кармелита", "2026-12-29T19:07:45Z", zone)).toBe(
+    "Кармелита — 2026-12-30.json",
+  );
+  expect(beerJsonFilename("Кармелита", "2026-12-29T19:07:45", zone)).toBe("Кармелита.json");
+});
+
 it("limits UTF-8 bytes without cutting a code point or the suffix", () => {
   const name = "Тёмный / стаут: " + "Я🍺 ".repeat(100);
   const filename = beerJsonFilename(name, "2026-10-25T22:30:00Z", "Europe/Riga");

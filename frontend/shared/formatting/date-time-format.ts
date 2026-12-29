@@ -9,6 +9,17 @@ export function createCalendarDateFormatter(timeZone: string) {
   });
 }
 
+export function resolveHourCycle(timeFormat: NonNullable<HomeAssistant["locale"]>["time_format"]) {
+  if (timeFormat === "system") {
+    return new Intl.DateTimeFormat(undefined, { hour: "numeric" }).resolvedOptions().hour12
+      ? "h12"
+      : "h23";
+  }
+  if (timeFormat === "12") return "h12";
+  if (timeFormat === "24") return "h23";
+  return undefined;
+}
+
 export function formatDateTime(
   timestamp: string,
   hass: Pick<HomeAssistant, "language" | "config"> & {
@@ -26,15 +37,7 @@ export function formatDateTime(
   const day = (date: Date) => Date.parse(calendar.format(date) + "T00:00:00Z");
   const nearby = Math.abs(day(instant) - day(now)) < 14 * 86_400_000;
 
-  const timeFormat = hass.locale?.time_format;
-  const hour12 =
-    timeFormat === "system"
-      ? new Intl.DateTimeFormat(undefined, { hour: "numeric" }).resolvedOptions().hour12
-      : timeFormat === "12"
-        ? true
-        : timeFormat === "24"
-          ? false
-          : undefined;
+  const hourCycle = resolveHourCycle(hass.locale?.time_format);
 
   return new Intl.DateTimeFormat(hass.language, {
     timeZone,
@@ -42,9 +45,9 @@ export function formatDateTime(
     year: style === "compact" || (style === "default" && !nearby) ? "numeric" : undefined,
     month: style === "time" ? undefined : style === "compact" ? "short" : "long",
     day: style === "time" ? undefined : "numeric",
-    hour: hour12 === false ? "2-digit" : "numeric",
+    hour: hourCycle === "h23" ? "2-digit" : "numeric",
     minute: "2-digit",
-    hourCycle: hour12 === undefined ? undefined : hour12 ? "h12" : "h23",
+    hourCycle,
   }).format(instant);
 }
 

@@ -112,6 +112,33 @@ module.exports = async function runSubject(name, scenarios, url, withPage) {
         "ru",
       );
       console.log(name, 320, "ru", "28px passed");
+      await withPage(
+        { viewport: { width: 384, height: 900 }, locale: "en-US", timezoneId: "UTC" },
+        async (page) => {
+          const { section } = await scenario.open(page, url, "ru", true, 20, "regional");
+          assert.deepEqual(
+            await page.evaluate(() => {
+              const { locale, timeZone } = Intl.DateTimeFormat().resolvedOptions();
+              return [locale, timeZone];
+            }),
+            ["en-US", "UTC"],
+          );
+          for (const [mode, time] of [
+            ["system", "12:07 AM"],
+            ["24", "00:07"],
+            ["12", "12:07 AM"],
+            ["language", "00:07"],
+          ]) {
+            await page.evaluate((format) => fixture.setHopClock(format), mode);
+            await section
+              .locator('time[datetime="2026-12-29T19:07:45Z"]')
+              .filter({ hasText: new RegExp(`^30 дек.*${time}$`, "u") })
+              .waitFor();
+          }
+        },
+        "ru",
+      );
+      console.log(name, "regional HA clock passed");
     }
     return true;
   }
@@ -143,6 +170,8 @@ module.exports = async function runSubject(name, scenarios, url, withPage) {
     for (const width of [320, 360, 768]) {
       for (const [language, dark, fontSize] of [
         ["en", false, 20],
+        ["en", true, 20],
+        ["ru", false, 20],
         ["ru", true, 20],
       ]) {
         await withPage(
@@ -150,8 +179,19 @@ module.exports = async function runSubject(name, scenarios, url, withPage) {
           (page) => scenario.check(page, url, width, language, dark, fontSize),
           language,
         );
-        console.log(name, width, language, fontSize, "passed");
+        console.log(name, width, language, dark ? "dark" : "light", fontSize, "passed");
       }
+    }
+    for (const [width, language, dark] of [
+      [320, "ru", true],
+      [360, "en", false],
+    ]) {
+      await withPage(
+        { viewport: { width: width + 24, height: 900 } },
+        (page) => scenario.manage(page, url, language, dark),
+        language,
+      );
+      console.log(name, "management", width, language, "20px passed");
     }
     return true;
   }

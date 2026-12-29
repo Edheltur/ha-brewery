@@ -1,3 +1,5 @@
+import { createCalendarDateFormatter } from "../../shared/formatting/date-time-format";
+
 const maxFilenameBytes = 200;
 const encoder = new TextEncoder();
 const unsafeCharacters = /[\\<>:"/|?*\p{Cc}]/gu;
@@ -9,12 +11,7 @@ function calendarDate(start: string | undefined, timeZone: string): string | und
   const instant = Date.parse(start);
   if (!Number.isFinite(instant)) return undefined;
 
-  const date = new Intl.DateTimeFormat("sv-SE", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(instant);
+  const date = createCalendarDateFormatter(timeZone).format(instant);
   return /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : undefined;
 }
 

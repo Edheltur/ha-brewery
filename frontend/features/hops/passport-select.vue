@@ -1,5 +1,5 @@
 <script setup lang="ts" generic="Value extends string">
-import { computed, shallowRef } from "vue";
+import { computed, shallowRef, useTemplateRef } from "vue";
 import type { HomeAssistant } from "../../websocket/home-assistant";
 import { useHaComponents } from "../../shared/ha/ha-components";
 
@@ -12,9 +12,11 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ change: [value: Value] }>();
 const native = shallowRef(false);
+const host = useTemplateRef<HTMLElement>("host");
 const { state } = useHaComponents(
-  () => ["selector"],
+  () => ["picker"],
   () => props.hass,
+  () => host.value,
 );
 
 // HA uses an empty value to mean no selection and does not render its label.
@@ -35,18 +37,15 @@ function change(value: unknown) {
 </script>
 
 <template>
-  <label>
+  <label ref="host">
     <span v-if="state !== 'ready' || native">{{ label }}</span>
-    <ha-selector
+    <ha-select
       v-if="state === 'ready' && !native"
-      :hass.prop="hass"
-      :selector.prop="{ select: { options: displayOptions, mode: 'dropdown' } }"
+      :options.prop="displayOptions"
       :value.prop="displayValue"
       :disabled.prop="disabled ?? false"
       :label.prop="label"
-      :name.prop="label"
-      :required.prop="!optional"
-      @value-changed="change($event.detail?.value)"
+      @selected="change($event.detail?.value)"
     />
     <!-- ha-native-allow select | Keeps the passport picker usable before HA registration and mounted until blur -->
     <select
@@ -93,7 +92,7 @@ select {
   color: var(--primary-text-color);
   background: transparent;
 }
-ha-selector {
+ha-select {
   min-inline-size: 0;
 }
 </style>

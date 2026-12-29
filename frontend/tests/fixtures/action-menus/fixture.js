@@ -55,7 +55,12 @@ const brew = params.has("brew");
 const batchStatus = params.get("batch") ?? "active";
 const date = "2026-10-25T02:00:00Z";
 const exportDates = params.has("exportDates");
-const timeZone = exportDates && batchStatus === "planned" ? "Pacific/Honolulu" : "Europe/Riga";
+const regionalClock = params.has("regionalHopClock");
+const timeZone = regionalClock
+  ? "Asia/Yekaterinburg"
+  : exportDates && batchStatus === "planned"
+    ? "Pacific/Honolulu"
+    : "Europe/Riga";
 const startedAt = exportDates ? "2026-10-26T22:30:00Z" : date;
 const endedAt = exportDates ? "2026-10-28T01:00:00Z" : date;
 const extractPlanning = params.has("extractPlanning");
@@ -153,7 +158,12 @@ const qaPassport = {
 };
 const passportCandidates = [
   ["east-kent-golding", "East Kent Golding", ["Royaume-Uni"], 5.5],
-  ["golding-two", "East Kent Golding", ["Royaume-Uni", "France"], 5.8],
+  [
+    "golding-two",
+    "East Kent Golding",
+    ["Royaume-Uni", "Territoire expérimental des producteurs de houblon du nord"],
+    5.8,
+  ],
 ].map(([slug, name, countries, aa]) => ({
   key: { slug, source: "listehoublon", version: "fixture" },
   name,
@@ -597,7 +607,7 @@ const reportHopAdditions = [
   },
 ];
 let reportHopCalculated = params.has("hopCalendar");
-let reportObservedAt = date;
+let reportObservedAt = regionalClock ? "2026-12-29T19:07:45Z" : date;
 let holdCalendarRead = false;
 let reportFermenters = [
   { id: "first", name: "Cornelius A", today_ibu: 28.1, in_30_days_ibu: 24.7 },
@@ -2354,7 +2364,9 @@ const callWS = async (msg) => {
   }
 };
 if (startHop !== null) window.fixture.request = callWS;
-const el = document.createElement("brewery-card");
+const el = document.createElement(
+  params.has("managePassports") ? "brewery-hop-packages-card" : "brewery-card",
+);
 el.setConfig({});
 if (assignedRange) el.layout = "masonry";
 else if (!params.has("ordinaryCard")) el.layout = "panel";
@@ -2390,6 +2402,20 @@ const client = {
   themes: { darkMode: params.has("dark") },
 };
 el.hass = client;
+if (params.has("coldPassport")) {
+  window.fixture.setPassportLanguage = (language) => {
+    el.hass = { ...client, language };
+  };
+}
+if (regionalClock) {
+  window.fixture.setHopClock = (time_format) => {
+    el.hass = {
+      ...client,
+      config: { time_zone: "UTC" },
+      locale: { number_format: "language", time_format },
+    };
+  };
+}
 if (hopRange) {
   window.fixture.updateHopHass = (state) => {
     el.hass = { ...client, states: { "sensor.unrelated": { state: String(state) } } };
