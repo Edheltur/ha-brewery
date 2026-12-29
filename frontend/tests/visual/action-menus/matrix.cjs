@@ -184,7 +184,7 @@ async function explainedAction(
     assert.equal(await reason.getAttribute("data-code"), blockingCode);
     assert.equal((await reason.textContent()).trim(), expected);
     assert.equal(await button.locator(".command-details ha-icon").count(), 0);
-    const metrics = await reason.evaluate((node) => {
+    const metrics = await reason.evaluate(async (node) => {
       const host = node.closest("ha-button");
       const base = host.shadowRoot.querySelector('button[part~="base"]');
       const label = host.shadowRoot.querySelector('[part="label"]').getBoundingClientRect();
@@ -196,11 +196,19 @@ async function explainedAction(
       // Follow the rendered slot/shadow ancestry to the first painted background.
       let surface = node;
       let background = getComputedStyle(surface).backgroundColor;
-      while (background === "rgba(0, 0, 0, 0)") {
+      while (surface.localName !== "ha-card" && background === "rgba(0, 0, 0, 0)") {
         surface = surface.assignedSlot ?? surface.parentElement ?? surface.getRootNode().host;
         if (!surface) throw new Error("Missing painted background for the blocking reason");
         background = getComputedStyle(surface).backgroundColor;
       }
+      // Registration and the override can both start HA's card background transition.
+      await Promise.all(
+        surface
+          .getAnimations()
+          .filter((animation) => animation.transitionProperty === "background-color")
+          .map((animation) => animation.finished),
+      );
+      background = getComputedStyle(surface).backgroundColor;
       const pixel = document.createElement("canvas").getContext("2d");
       function luminance(css) {
         pixel.fillStyle = css;
