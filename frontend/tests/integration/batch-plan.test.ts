@@ -69,6 +69,7 @@ const hopPlanScenarios = [
   "same plan",
   "HA state churn",
   "independent label and limited aged columns",
+  "equal confirmed neutral doses",
   "zero and unsupported measures",
   "exact forecast after lost ACK",
   "same unavailable range after lost ACK",
@@ -103,8 +104,10 @@ for (const scenario of hopPlanScenarios) {
 
 async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
   const mixed = scenario === "independent label and limited aged columns";
+  const neutralEqual = scenario === "equal confirmed neutral doses";
   const unsupported = scenario === "zero and unsupported measures";
   let agedOutcome: "limit" | "unconfirmed" | "decrease" | "label-only" = "limit";
+  let distinctLabelRange = false;
   let rangeError: string | undefined;
   let failSearch = false;
   const readConflict = scenario === "read conflict";
@@ -124,6 +127,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
     scenario === "exact forecast after lost ACK" ||
     scenario.includes("unavailable range") ||
     neutral ||
+    neutralEqual ||
     cap ||
     stateChurn ||
     mixed ||
@@ -202,7 +206,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
     id,
     facts: {
       name: original.name,
-      declared_aa_pct: 9,
+      declared_aa_pct: neutralEqual ? original.alpha_acid.value : 9,
       ...(previewFirstPin && {
         observed_on: "2026-07-12",
         form: { kind: "pellet", source: "reported" },
@@ -227,7 +231,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
   const pinned = {
     passport,
     evaluated_on: withPreview ? "2026-07-11" : "2026-12-01",
-    aging: { factor: 0.9773345336599928 },
+    aging: { factor: neutralEqual ? 1 : 0.9773345336599928 },
   };
   const ekgPin = {
     passport: {
@@ -273,7 +277,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
   const refreshedEkg = { ...ekgPin, evaluated_on: "2026-07-21", aging: { factor: 0.96 } };
   const laterDay = scenario === "unpreviewed first pin on a later day after lost ACK";
   const dose = {
-    ...(lostAck || stateChurn || mixed || unsupported || changedPin || withPreview
+    ...(lostAck || neutralEqual || stateChurn || mixed || unsupported || changedPin || withPreview
       ? { package_id: id }
       : {}),
     variety: original.name,
@@ -320,7 +324,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
     ? { additions: [dose, ekgDose], packages: { [id]: pinned, [ekgId]: ekgPin } }
     : collisions
       ? { additions: coldDoses, packages: coldPackages }
-      : lostAck || stateChurn || changedPin
+      : lostAck || neutralEqual || stateChurn || changedPin
         ? { additions: stateChurn ? [dose, ekgDose] : [dose], packages: initialPins }
         : undefined;
   let revision = unknownCoverage ? 2 : 1;
@@ -352,6 +356,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
       additions?: (typeof dose | typeof ekgDose)[];
       refresh_aging?: boolean;
       confirmation_id?: string;
+      comparison_id?: string;
     }) => {
       switch (request.type) {
         case "brewery/recipes/list":
@@ -484,11 +489,55 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
             };
           }
           if (request.type === "brewery/batches/preview_hop_calculation") {
+            if (neutralEqual) {
+              const forecast = { status: "available", ibu_42: 22.4 };
+              return { ...result, target: forecast, original: forecast, current: forecast };
+            }
             if (holdPreview) {
               holdPreview = false;
               await new Promise<void>((resolve) => (releasePreview = resolve));
             }
             return structuredClone(result);
+          }
+          if (neutralEqual) {
+            const forecast = { status: "available", ibu_42: 22.4 };
+            const column = {
+              status: "confirmed",
+              grams: [20],
+              forecast,
+              scenario_forecast: forecast,
+            };
+            const response = {
+              ...result,
+              target: forecast,
+              original: forecast,
+              current: forecast,
+              comparison_id: "neutral",
+              direction: "neutral",
+              label: column,
+              aged: column,
+            };
+            if (request.type === "brewery/batches/search_hop_calculation") {
+              await new Promise<void>((resolve) => (releaseSearch = resolve));
+              return response;
+            }
+            expect(request.comparison_id).toBe("neutral");
+            await new Promise<void>((resolve) => (releaseRange = resolve));
+            const range = {
+              bounds: { lower_ibu: 21.3, upper_ibu: 23.9, coverage: "9/9" },
+              coverage: "9/9",
+            };
+            return {
+              ...response,
+              scenario_ranges: {
+                current: range,
+                original: range,
+                label: distinctLabelRange
+                  ? { ...range, bounds: { ...range.bounds, upper_ibu: 23.89 } }
+                  : range,
+                aged: range,
+              },
+            };
           }
           const comparison = {
             label: {
@@ -511,35 +560,37 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
             return {
               ...result,
               confirmation_id: `range:${request.additions?.[0]?.grams}`,
-              ...(mixed && {
-                comparison_id: "mixed",
-                ...comparison,
-                direction: "increase",
-                ...(agedOutcome === "unconfirmed" && {
-                  direction: undefined,
-                  aged: {
-                    ...comparison.label,
-                    status: "unconfirmed",
-                    factor: null,
-                    scenario_forecast: { status: "available", ibu_42: 23.8 },
-                  },
+              ...(mixed &&
+                request.comparison_id && {
+                  comparison_id: "mixed",
+                  ...comparison,
+                  direction: "increase",
+                  ...(agedOutcome === "unconfirmed" && {
+                    direction: undefined,
+                    aged: {
+                      ...comparison.label,
+                      status: "unconfirmed",
+                      factor: null,
+                      scenario_forecast: { status: "available", ibu_42: 23.8 },
+                    },
+                  }),
                 }),
-              }),
               scenario_ranges: {
-                ...(mixed && {
-                  label: {
-                    bounds: { lower_ibu: 25.9, upper_ibu: 26.7, coverage: "9/9" },
-                    coverage: "9/9",
-                  },
-                  aged: {
-                    bounds:
-                      agedOutcome === "unconfirmed"
-                        ? { lower_ibu: 23.5, upper_ibu: 24.2, coverage: "3/27" }
-                        : { lower_ibu: 24.1, upper_ibu: 25.1, coverage: "3/27" },
-                    coverage: "3/27",
-                    reason: "budget",
-                  },
-                }),
+                ...(mixed &&
+                  request.comparison_id && {
+                    label: {
+                      bounds: { lower_ibu: 25.9, upper_ibu: 26.7, coverage: "9/9" },
+                      coverage: "9/9",
+                    },
+                    aged: {
+                      bounds:
+                        agedOutcome === "unconfirmed"
+                          ? { lower_ibu: 23.5, upper_ibu: 24.2, coverage: "3/27" }
+                          : { lower_ibu: 24.1, upper_ibu: 25.1, coverage: "3/27" },
+                      coverage: "3/27",
+                      reason: "budget",
+                    },
+                  }),
                 current: unavailableRange
                   ? expectedRange
                   : { bounds, coverage: bounds.coverage, reason: "budget" },
@@ -832,7 +883,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
               beerjson: {
                 ...stout.recipe.beerjson,
                 ...(previewFirstPin && { batch_size: firstPinBatchSize }),
-                ...(unsupported && {
+                ...((unsupported || neutralEqual) && {
                   type: "all grain",
                   batch_size: { unit: "l", value: 25 },
                   original_gravity: { unit: "sg", value: 1.055 },
@@ -843,7 +894,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
                 }),
                 ingredients: {
                   ...stout.recipe.beerjson.ingredients,
-                  ...(unsupported && {
+                  ...((unsupported || neutralEqual) && {
                     fermentable_additions:
                       stout.recipe.beerjson.ingredients.fermentable_additions.map((grain) => ({
                         ...grain,
@@ -1169,6 +1220,53 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
     expect(callWS.mock.calls).toHaveLength(calls);
     return;
   }
+  if (neutralEqual) {
+    await waitForUi(() =>
+      expect(hops()?.querySelector(".bitterness")?.textContent).toContain("22.4 IBU"),
+    );
+    button("Find hop doses")!.click();
+    await waitForUi(() => expect(releaseSearch).toBeDefined());
+    releaseSearch!();
+    await waitForUi(() => expect(button("Find hop doses")).toHaveProperty("disabled", false));
+    const checkEqualResult = () => {
+      expect(hops()?.textContent).toContain("Search confirmed the current doses.");
+      expect(hops()?.textContent).not.toContain("Alternatives unavailable");
+      expect(hops()?.querySelector(".forecasts")).toBeNull();
+      expect(doseCells()).toEqual([]);
+      expect(button("Apply label doses")).toBeUndefined();
+    };
+    checkEqualResult();
+    for (const distinct of [false, true]) {
+      distinctLabelRange = distinct;
+      releaseRange = undefined;
+      button("Calculate IBU range")!.click();
+      await waitForUi(() => expect(releaseRange).toBeDefined());
+      releaseRange!();
+      await waitForUi(() =>
+        expect(button("Calculate IBU range")).toHaveProperty("disabled", false),
+      );
+      expect(hops()?.querySelector(".current-range")?.textContent).toContain("21.3 IBU – 23.9 IBU");
+      if (distinct) {
+        expect(doseCells()).toEqual([["20 g", "20 g", "20 g"]]);
+        const label = hops()?.querySelector(".forecasts section");
+        expect(label?.textContent).toContain("Conditional range: 21.3 IBU – 23.9 IBU · 9/9");
+        expect(hops()?.querySelectorAll(".forecasts section")).toHaveLength(1);
+      } else {
+        checkEqualResult();
+      }
+    }
+    expect(
+      callWS.mock.calls.flatMap(([{ type, comparison_id }]) =>
+        type.endsWith("_hop_calculation") ? [[type.split("/").at(-1), comparison_id]] : [],
+      ),
+    ).toEqual([
+      ["preview_hop_calculation", undefined],
+      ["search_hop_calculation", undefined],
+      ["range_hop_calculation", "neutral"],
+      ["range_hop_calculation", "neutral"],
+    ]);
+    return;
+  }
   if (mixed) {
     const bitternessPairs = () =>
       [...hops()!.querySelectorAll(".bitterness > div")].map((pair) =>
@@ -1413,8 +1511,34 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
       card.hass = context;
       await vi.advanceTimersByTimeAsync(0);
 
+      const beforeRecovery = callWS.mock.calls.length;
       rangeError = "hop_calculation_timeout";
       await requestRange(undefined);
+      expect(hops()?.textContent).toContain("The estimate is no longer current");
+      expect(hops()?.textContent).toContain("Calculation timed out. Run it again.");
+      rangeError = undefined;
+      await requestRange(undefined);
+      expect(hops()?.textContent).not.toContain("The estimate is no longer current");
+      expect(hops()?.textContent).not.toContain("Calculation timed out");
+      expect(hops()?.textContent).not.toContain("Alternatives unavailable");
+      expect(hops()?.querySelector(".current-range")?.textContent).toContain("1/27");
+      expect(button("Apply label doses")).toBeUndefined();
+      await vi.advanceTimersByTimeAsync(60_000);
+
+      releaseSearch = undefined;
+      button("Find hop doses")!.click();
+      await vi.advanceTimersByTimeAsync(0);
+      releaseSearch!();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(button("Apply aged doses")).toBeDefined();
+      expect(callWS.mock.calls.slice(beforeRecovery).map(([{ type }]) => type)).toEqual([
+        "brewery/batches/range_hop_calculation",
+        "brewery/batches/range_hop_calculation",
+        "brewery/batches/search_hop_calculation",
+      ]);
+
+      rangeError = "hop_confirmation_stale";
+      await requestRange("mixed");
       button("Save")!.click();
       await vi.advanceTimersByTimeAsync(0);
       const writes = callWS.mock.calls.filter(([r]) => r.type === "brewery/batches/save_hop_plan");

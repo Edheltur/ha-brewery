@@ -1925,6 +1925,7 @@
     "range_label_result": "Conditional range: {value} · {coverage} · F=1, retail exposure held fixed",
     "range_partial": "Partial coverage",
     "outside_group": "Outside the adjustment group",
+    "doses_already_match": "Search confirmed the current doses.",
     "alternatives_unavailable": "Alternatives unavailable",
     "search_status": "Search: {status}",
     "fallback_dose": "Reserve",

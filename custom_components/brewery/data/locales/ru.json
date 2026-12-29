@@ -1925,6 +1925,7 @@
     "range_label_result": "Условный диапазон: {value} · {coverage} · F=1, без вариации розничной экспозиции",
     "range_partial": "Неполный охват",
     "outside_group": "Вне группы коррекции",
+    "doses_already_match": "Подбор подтвердил текущие навески.",
     "alternatives_unavailable": "Альтернативные навески недоступны",
     "search_status": "Подбор: {status}",
     "fallback_dose": "Резерв",

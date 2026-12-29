@@ -356,6 +356,7 @@ function close(focus = true) {
   refreshAging.value = false;
   refreshError.value = false;
   calculationError.value = undefined;
+  calculationStale.value = false;
   base.value = undefined;
   if (!attempted.value) status.value = undefined;
   restoreEditFocus.value = focus;
@@ -484,7 +485,8 @@ watch(
   },
   { flush: "sync" },
 );
-const calculationError = ref<"stale" | "failed" | "timeout">();
+const calculationError = ref<"failed" | "timeout">();
+const calculationStale = ref(false);
 const searchResult = ref(false);
 const resultHeading = useTemplateRef<HTMLElement>("resultHeading");
 const basisPanel = useTemplateRef<HTMLElement>("basisPanel");
@@ -538,6 +540,7 @@ watch(
     calculation.value = undefined;
     searchResult.value = false;
     calculationError.value = undefined;
+    calculationStale.value = false;
     schedulePreview();
   },
   { flush: "sync" },
@@ -571,6 +574,13 @@ function schedulePreview() {
     previewScheduled.value = false;
     void calculate(false);
   }, 180);
+}
+
+function invalidateCalculation() {
+  calculation.value = undefined;
+  searchResult.value = false;
+  calculationError.value = undefined;
+  calculationStale.value = true;
 }
 
 async function calculate(search: boolean, range = false) {
@@ -617,6 +627,7 @@ async function calculate(search: boolean, range = false) {
     )
       return;
     calculationError.value = undefined;
+    calculationStale.value = false;
     calculation.value = response;
     if (!range) searchResult.value = search;
     aging.value = response.draft;
@@ -627,8 +638,7 @@ async function calculate(search: boolean, range = false) {
       requireReadback();
     } else {
       if (code === "hop_calculation_stale" || code === "hop_confirmation_stale") {
-        calculation.value = undefined;
-        calculationError.value = "stale";
+        invalidateCalculation();
       } else {
         calculationError.value = code === "hop_calculation_timeout" ? "timeout" : "failed";
       }
@@ -738,6 +748,12 @@ const dosesChanged = computed(() =>
     );
   }),
 );
+function comparisonRange(kind: "original" | (typeof comparisonKinds)[number]) {
+  const ranges = calculation.value?.scenario_ranges;
+  const range = ranges?.[kind];
+  return range?.bounds && !samePassportValue(range, ranges?.current) ? range : undefined;
+}
+
 const alternatives = computed(() =>
   comparisonKinds.filter((kind) => {
     const result = calculation.value;
@@ -759,7 +775,7 @@ const alternatives = computed(() =>
       (kind === "label" &&
         column.scenario_forecast.ibu_42 !== undefined &&
         column.scenario_forecast.ibu_42 !== column.forecast.ibu_42) ||
-      Boolean(result.scenario_ranges?.[kind]?.bounds)
+      Boolean(comparisonRange(kind))
     );
   }),
 );
@@ -787,12 +803,10 @@ const suppressedSearchStatuses = computed(() => {
     ),
   ];
 });
-const originalRange = computed(() => {
-  const ranges = calculation.value?.scenario_ranges;
-  return ranges?.original?.bounds && !samePassportValue(ranges.original, ranges.current)
-    ? ranges.original
-    : undefined;
-});
+const originalRange = computed(() => comparisonRange("original"));
+const searchConfirmed = computed(() =>
+  comparisonKinds.some((kind) => calculation.value?.[kind]?.status === "confirmed"),
+);
 const rangeDetails = computed(() => {
   const ranges = calculation.value?.scenario_ranges;
   if (!ranges) return [];
@@ -1156,8 +1170,7 @@ function submit(preview: boolean) {
       const packageId = conflict?.translation_placeholders?.package_id;
       if (!attempted.value?.acknowledged && code === "hop_confirmation_stale") {
         attempted.value = undefined;
-        calculation.value = undefined;
-        calculationError.value = "stale";
+        invalidateCalculation();
         status.value = undefined;
       } else if (
         !attempted.value?.acknowledged &&
@@ -1631,9 +1644,8 @@ const showCalculation = useDelayedPending(() => calculationPending.value);
               >{{ t("hop_plan.range_action") }}</ha-button
             >
           </div>
-          <p v-if="calculationError" role="status">
-            {{ t(`hop_plan.${calculationError === "stale" ? "expired" : calculationError}`) }}
-          </p>
+          <p v-if="calculationStale" role="status">{{ t("hop_plan.expired") }}</p>
+          <p v-if="calculationError" role="status">{{ t(`hop_plan.${calculationError}`) }}</p>
           <p v-if="previewUpdating" role="status">
             {{ basisPresented ? t("hop_plan.reference") : "—" }}
           </p>
@@ -1685,11 +1697,13 @@ const showCalculation = useDelayedPending(() => calculationPending.value);
             >
               {{
                 t(
-                  !hasCorrectionGroup &&
-                    calculation.target.status === "available" &&
-                    calculation.current.status === "available"
-                    ? "hop_plan.no_correction_group"
-                    : "hop_plan.alternatives_unavailable",
+                  searchConfirmed
+                    ? "hop_plan.doses_already_match"
+                    : !hasCorrectionGroup &&
+                        calculation.target.status === "available" &&
+                        calculation.current.status === "available"
+                      ? "hop_plan.no_correction_group"
+                      : "hop_plan.alternatives_unavailable",
                 )
               }}
             </p>
