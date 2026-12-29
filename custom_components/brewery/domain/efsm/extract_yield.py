@@ -10,6 +10,8 @@ from ..quantities import Mass, is_mass
 from ..tempered_volumes import WATER_DENSITY_AT_20_C
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from ...models.generated.vendor.beerjson.fermentable import (
         FermentableAdditionType,
         YieldType,
@@ -69,3 +71,22 @@ def wort_sg(volume_l: float, extract_kg: float) -> float | None:
         else:
             high = middle
     return (low + high) / 2
+
+
+def extract_after_changes(
+    volume: float,
+    extract: float,
+    events: Sequence[tuple[float | None, float | None, bool]],
+) -> float | None:
+    """Apply changes to homogeneous wort at known volume."""
+    for delta, mass, withdrawn in events:
+        if delta is None or mass is None:
+            return None
+        remaining = volume + delta
+        if not isfinite(remaining) or remaining <= 0:
+            return None
+        if withdrawn:
+            extract *= remaining / volume
+        extract += mass
+        volume = remaining
+    return extract

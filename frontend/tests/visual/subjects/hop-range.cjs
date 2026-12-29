@@ -803,7 +803,7 @@ const editorQa = {
           elements.every((row) => row.scrollWidth <= row.clientWidth),
         ),
       );
-      await save.click({ trial: true });
+      await save.and(card.locator("button:enabled")).waitFor();
       if (page.viewportSize().width !== 384 || ru) {
         const cancel = card.getByRole("button", { name: ru ? "Отмена" : "Cancel", exact: true });
         await cancel.click();

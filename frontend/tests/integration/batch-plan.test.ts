@@ -514,6 +514,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
             },
             post_boil_l: stateChurn ? 28.123456789 : 28,
             evaporation_l: stateChurn ? 3.456789 : 3.5,
+            ...(exact && { dry_sugar_basis: true }),
           };
           if (unsupported) {
             const unavailable = { status: "missing_input" };
@@ -1891,6 +1892,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
     );
     expect(hops()?.textContent).toContain("42 days after yeast pitch");
     expect(hops()?.textContent).toContain("2.082 L/min");
+    expect(hops()?.textContent).toContain("Dry sugar volume is estimated at 0.63 L per kg");
     expect(hops()?.textContent).toContain("assumes pellets");
     if (neutral) {
       const row = hops()?.querySelector(".dose-comparison tbody tr");

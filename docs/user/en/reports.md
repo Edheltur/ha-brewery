@@ -20,6 +20,8 @@ If you deliberately skip a remaining planned water charge, confirm the final com
 
 **After v1.2.0.** Compare the [planned forecast](hopping.md) with the estimate based on recorded additions and measurements at the same beer age (42 days). Both values are modeled. Check the calculation basis and any warnings about a partial estimate. The model excludes first wort hopping, whirlpool additions and dry hopping.
 
+Dry sugar additions use confirmed masses and timing from the log. The estimate can be unavailable if a dose or its volume contribution is unknown.
+
 If a completed brew has enough saved inputs but no estimate yet, select **Calculate IBU** when available. For a temporary failure, use **Retry IBU calculation**. Editing a package record leaves the brew's original snapshot intact.
 
 <a name="export"></a>

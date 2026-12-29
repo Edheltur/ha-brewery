@@ -1354,6 +1354,7 @@ const showCalculation = useDelayedPending(() => calculationPending.value);
               >
                 {{ t("hop_plan.one_pass_cooling") }}
               </p>
+              <p v-if="calculation.dry_sugar_basis">{{ t("hop_plan.dry_sugar_basis") }}</p>
               <p v-if="usesPelletAssumption">{{ t("hop_plan.pellet_assumption") }}</p>
               <p v-if="calculation.limit_grams != null">
                 {{ t("hop_plan.dose_limit") }} ·

@@ -46,7 +46,11 @@ def refine_pre_boil_hops(
         )
     )
     volume = context.post_boil_volume.value
-    sg = context.post_boil_density.value
+    sg = (
+        context.smph_malt_sg
+        if context.smph_malt_sg is not None
+        else context.post_boil_density.value
+    )
     ph = context.post_boil_ph.value
     minutes = context.boil_minutes
     loss = context.evaporation_l
@@ -61,15 +65,22 @@ def refine_pre_boil_hops(
         missing = ForecastUnavailable.MISSING_INPUT
         return Refinement(Dose(current_grams, missing), reason=missing)
 
+    if context.smph_extract_unavailable:
+        missing = ForecastUnavailable.MISSING_INPUT
+        return Refinement(Dose(current_grams, missing), reason=missing)
+
     cells = WorkBudget(kinetic_budget)
     try:
-        cells.spend(len(accepted))
+        cells.spend(len(accepted) + len(context.smph_boil_additions))
         profile = build_hot_profile(
             boil_minutes=minutes,
             post_boil_l=volume,
             evaporation_l_hour=loss * 60 / minutes if minutes > 0 else -1,
             boiling_c=context.boiling_c if context.boiling_c is not None else 100.0,
             method=CoolingMethod(context.chiller),
+            boil_additions=context.smph_boil_additions,
+            cooling_start_addition_l=context.smph_cooling_addition_l,
+            dilute_malt=bool(context.smph_terminal_volumes),
             event_minutes=tuple(
                 row.minute for row in accepted if row.minute is not None
             ),
@@ -91,7 +102,12 @@ def refine_pre_boil_hops(
     )
     return refine_hop_doses(
         PlanningForecast(
-            profile, kinetics, sg, refine_cells_per_minute=(128, 512), post_boil_ph=ph
+            profile,
+            kinetics,
+            sg,
+            refine_cells_per_minute=(128, 512),
+            post_boil_ph=ph,
+            volume_changes_l=context.smph_terminal_volumes,
         ),
         accepted,
         selected,

@@ -122,7 +122,7 @@ def exact_temperatures(inputs: HotProfileInputs) -> tuple[ExactTemperature, ...]
     boil, initial, volume = (
         P(inputs.boil_minutes),
         P(inputs.boiling_c),
-        P(inputs.post_boil_l),
+        P(inputs.post_boil_l) + P(inputs.cooling_start_addition_l),
     )
     laws = []
     if boil.high:

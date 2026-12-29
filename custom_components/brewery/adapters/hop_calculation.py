@@ -44,7 +44,7 @@ from ..domain.efsm.addition_timing import (
     duration_seconds,
     is_cooling_addition,
 )
-from ..domain.efsm.brew_report import extract_phase
+from ..domain.efsm.smph_sugar import hot_malt_gravity, planned_sugar
 from ..domain.quantities import Mass, Volume, is_mass
 
 if TYPE_CHECKING:
@@ -270,6 +270,7 @@ def _calculate_ranges(
             fixed,
             packages,
             og=context.og,
+            volume_changes_l=context.volume_changes_l,
             budget=budget,
             as_labeled=as_labeled,
             prepaid_base=base,
@@ -372,21 +373,15 @@ def calculate_hop_draft(
     chiller = plan["basis"]["conditions"].get("chiller_type")
     og = gravity_sg(gravity["value"], gravity["unit"]) if gravity is not None else None
     pre = boil.get("pre_boil_size") if boil is not None else None
-    # Two volume checkpoints alone cannot distinguish evaporation from an
-    # unquantified extract contribution during that interval.
-    extract_contribution = any(
-        item["type"] != "grain"
-        and item["amount"]["value"] != 0
-        and extract_phase(item.get("timing", {}))
-        not in {"mashing", "cooling", "outside"}
-        for item in recipe["ingredients"]["fermentable_additions"]
-    )
+    minutes = duration_seconds(boil["boil_time"]) / 60 if boil is not None else 0
+    sugar = planned_sugar(recipe, minutes)
+    extract_contribution = sugar is None
     if (
         og is None
         or boil is None
         or pre is None
         or chiller in (None, "none")
-        or extract_contribution
+        or sugar is None
     ):
         missing: tuple[tuple[HopCalculationMissingInput, bool], ...] = (
             ("original_gravity", og is None),
@@ -397,12 +392,20 @@ def calculate_hop_draft(
         )
         result["missing_inputs"] = [reason for reason, absent in missing if absent]
         return _unavailable_calculation(result, effective, range_requested)
-    minutes = duration_seconds(boil["boil_time"]) / 60
+    if sugar.cooling.liters and chiller in ("plate", "counterflow"):
+        result["missing_inputs"] = ["cooling_sugar_distribution"]
+        return _unavailable_calculation(result, effective, range_requested)
     volume = planned_post_boil_l(
         recipe["batch_size"],
         plan["basis"]["conditions"].get("expected_kettle_residual_volume"),
     )
-    evaporation = Volume(pre).magnitude_in("l") - volume
+    volume -= sugar.cooling.liters
+    evaporation = Volume(pre).magnitude_in("l") + sugar.added_during_boil_l - volume
+    malt_sg = hot_malt_gravity(volume, og, sugar)
+    if malt_sg is None:
+        result["missing_inputs"] = ["extract_contribution"]
+        return _unavailable_calculation(result, effective, range_requested)
+    terminal = sugar.terminal_volumes
     rows = tuple(
         _recipe_portion(recipe, row, minutes)
         for row in recipe["ingredients"].get("hop_additions", [])
@@ -424,13 +427,16 @@ def calculate_hop_draft(
     budget = WorkBudget(_KINETIC_WORK)
     try:
         # Count input boundaries before building the profile or its integrations.
-        budget.spend(len(rows))
+        budget.spend(len(rows) + len(sugar.boil_additions))
         profile = build_hot_profile(
             boil_minutes=minutes,
             post_boil_l=volume,
             evaporation_l_hour=evaporation * 60 / minutes if minutes > 0 else -1,
             method=CoolingMethod(chiller),
             event_minutes=tuple(row.minute for row in rows if row.minute is not None),
+            boil_additions=sugar.boil_additions,
+            cooling_start_addition_l=sugar.cooling.liters,
+            dilute_malt=bool(terminal),
         )
         kinetics = prepare_hot_kinetics(profile, budget=budget)
     except BudgetExhausted:
@@ -443,8 +449,14 @@ def calculate_hop_draft(
         return _unavailable_calculation(result, effective, range_requested)
     result["post_boil_l"] = volume
     result["evaporation_l"] = evaporation
+    if terminal or sugar.boil_additions or sugar.boil_extract_kg:
+        result["dry_sugar_basis"] = True
     context = PlanningForecast(
-        profile, kinetics, og, refine_cells_per_minute=(128, 512)
+        profile,
+        kinetics,
+        malt_sg,
+        volume_changes_l=terminal,
+        refine_cells_per_minute=(128, 512),
     )
     if range_requested:
         _calculate_ranges(result, context, rows, packages, grams, comparison)
