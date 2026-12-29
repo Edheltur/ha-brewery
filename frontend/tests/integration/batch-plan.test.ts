@@ -2254,7 +2254,13 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
     ...(scenario === "lost read" ? Array(2).fill("brewery/batches/get") : []),
     ...(delayedRead ? ["brewery/batches/get"] : []),
     ...(unknownCoverage ? Array(3).fill("brewery/batches/get") : []),
-    ...(liveSelection ? ["brewery/batches/save_hop_plan", "brewery/batches/get"] : []),
+    ...(liveSelection
+      ? [
+          "brewery/batches/preview_hop_calculation",
+          "brewery/batches/save_hop_plan",
+          "brewery/batches/get",
+        ]
+      : []),
   ]);
 }
 
