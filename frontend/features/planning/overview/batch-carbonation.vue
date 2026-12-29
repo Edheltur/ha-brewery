@@ -162,7 +162,7 @@ const linkedGravity = computed(() => {
   const state = entity ? data.states?.[entity]?.state : undefined;
   const sg = state?.trim() ? Number(state) : NaN;
   // ha-fermentation reports cached source state without physical sample provenance.
-  return status === "active" && sg >= 0.8 && sg <= 1.5
+  return status === "active" && entity && sg >= 0.8 && sg <= 1.5
     ? { status: "linked_gravity_freshness_unknown", sg, entity }
     : { status: "linked_gravity_missing" };
 });
@@ -739,8 +739,9 @@ function identity(row: Session) {
 const sourceNames = computed(() => {
   const names = new Map<string, string>();
   for (const device of snapshot.value?.devices ?? []) names.set(device.id, device.name);
-  for (const assignment of session.value?.temperature_assignments ?? []) {
-    const id = assignment.source_id;
+  const sensors = (session.value?.temperature_assignments ?? []).map(({ source_id }) => source_id);
+  if (live.value && linkedGravity.value.entity) sensors.push(linkedGravity.value.entity);
+  for (const id of sensors) {
     names.set(id, hass.value?.states?.[id]?.attributes?.friendly_name?.trim() || id);
   }
   return names;
@@ -771,13 +772,32 @@ function haUpdated(at: string, compact = false) {
 }
 
 const editedFact = computed(() => latest.value.find((row) => row.id === fact.value?.id));
-const factValve = computed(() =>
-  fact.value?.useNative
-    ? currentValve.value
-    : session.value?.spunding_assignments?.find(
-        (row) => row.id === editedFact.value?.spunding_assignment_id,
-      ),
-);
+function factValveAssignment(row: Session, kind: FactKind, at: string, previous?: Fact) {
+  if (previous) {
+    return row.spunding_assignments?.find(({ id }) => id === previous.spunding_assignment_id);
+  }
+  if (kind !== "pressure_reading" && kind !== "spunding_setting") return undefined;
+  const time = Date.parse(at);
+  return row.spunding_assignments?.find(
+    (assignment) =>
+      Date.parse(assignment.started_at) <= time &&
+      (!assignment.ended_at || time < Date.parse(assignment.ended_at)),
+  );
+}
+
+const factValve = computed(() => {
+  const draft = fact.value;
+  const row = session.value;
+  if (!draft || !row) return undefined;
+  if (draft.useNative) return currentValve.value;
+  const previous = editedFact.value;
+  try {
+    const at = previous?.at ?? (draft.current ? now() : iso(draft.at));
+    return factValveAssignment(row, draft.kind, at, previous);
+  } catch {
+    return undefined;
+  }
+});
 const editedTemperatureOrigin = computed(() => {
   const item = editedFact.value;
   if (!item || fact.value?.temperatureEdited || item.temperature_c === undefined) return undefined;
@@ -1374,11 +1394,6 @@ function submitFact() {
     }
     const at = draft.current ? now() : iso(draft.at, previous?.at);
     const sample = suggestedTemperature.value;
-    const valveAtTime = row.spunding_assignments?.find(
-      (assignment) =>
-        Date.parse(assignment.started_at) <= Date.parse(at) &&
-        (!assignment.ended_at || Date.parse(at) < Date.parse(assignment.ended_at)),
-    );
     const record: Fact = {
       ...previous,
       id: draft.id,
@@ -1388,9 +1403,7 @@ function submitFact() {
       sg_20_20: numeric(draft.gravity),
       spunding_assignment_id: previous
         ? previous.spunding_assignment_id
-        : draft.kind === "pressure_reading" || draft.kind === "spunding_setting"
-          ? valveAtTime?.id
-          : undefined,
+        : factValveAssignment(row, draft.kind, at)?.id,
       pressure_before_bar: numeric(draft.before),
       pressure_after_bar: numeric(draft.after),
       temperature_c: ["pressure_reading", "temperature_reading", "co2_added"].includes(draft.kind)
@@ -1747,8 +1760,9 @@ const showForcedPreview = useDelayedPending(
           selectedFermentation ? linkLabel(selectedFermentation) : session.fermentation_anchor_id
         }}
         <template v-if="live">
-          <template v-if="linkedGravity.sg !== undefined">
-            · SG {{ formatNumber(linkedGravity.sg, "sg") }} · {{ linkedGravity.entity }}
+          <template v-if="linkedGravity.sg !== undefined && linkedGravity.entity">
+            · SG {{ formatNumber(linkedGravity.sg, "sg") }} ·
+            {{ sourceLabel(linkedGravity.entity) }}
           </template>
           · {{ t(linkedGravity.status) }}
         </template>
