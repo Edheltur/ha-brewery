@@ -46,6 +46,7 @@ const fractionDigits = {
   conditioningWater: { ml: 0 },
   ingredientDose: { mg: -2, g: 1, kg: 4, unit: 0, each: 0 },
   hopAgingFactor: { "1": 4 },
+  hopForecast: { IBUs: 1 },
   hopRemainingAlpha: { "%": 1 },
   hopCalculation: { l: 2, g: 1 },
   carbonation: { l: 2, vols: 1, C: 1, bar: 2, sg: 4, hr: 1, g: 0 },
@@ -272,7 +273,7 @@ export function createQuantityFormatter(
       rounded,
       step,
       sign,
-      ion ? "" : context === "measurement" ? " " : " ",
+      ion || context === "hopForecast" ? "" : context === "measurement" ? " " : " ",
     );
   }
 
@@ -283,6 +284,16 @@ export function createQuantityFormatter(
 
   return {
     number,
+    hopForecast(value: number | null | undefined, includeUnit = true) {
+      if (value == null) return "—";
+      const text = number(value, "IBUs", "hopForecast");
+      return includeUnit ? withUnit(text, "IBUs") : text;
+    },
+    hopForecastRange(lower: number, upper: number) {
+      const first = number(lower, "IBUs", "hopForecast");
+      const last = number(upper, "IBUs", "hopForecast");
+      return withUnit(first === last ? first : `${first} – ${last}`, "IBUs");
+    },
     waterPlanIon(value: number, kind: "concentration" | "deviation") {
       const context = kind === "deviation" ? "waterPlanDeviation" : "waterPlanConcentration";
       const sign = value < 0 ? "−" : value > 0 && kind === "deviation" ? "+" : "";

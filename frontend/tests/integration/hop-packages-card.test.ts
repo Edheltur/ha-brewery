@@ -8,10 +8,17 @@ import { waitForUi } from "../wait-for-ui";
 
 installBreweryCardFixture();
 
+import { dialogButton, manageDeleteDialog } from "../fixtures/brewery-card-dialogs";
+
 const list = "brewery/hop_packages/list";
 const create = "brewery/hop_packages/create";
 const update = "brewery/hop_packages/update";
 const remove = "brewery/hop_packages/delete";
+
+async function confirmRemove(dialog: ReturnType<typeof manageDeleteDialog>) {
+  await waitForUi(() => expect(dialogButton(dialog(), "Delete")).toBeDefined());
+  dialogButton(dialog(), "Delete")!.click();
+}
 
 class Connection extends EventTarget {
   connected = true;
@@ -131,6 +138,7 @@ it("registers an independent card and refreshes another instance without remount
 });
 
 it.each([create, update, remove])("guards cold recovery after %s", async (command) => {
+  const dialog = manageDeleteDialog(onTestFinished);
   const reply = Promise.withResolvers<HopPassport>();
   const before = passport("server-id", "Northern Brewer");
   const row = { ...passport("server-id", "Cascade"), revision: 2 };
@@ -156,7 +164,7 @@ it.each([create, update, remove])("guards cold recovery after %s", async (comman
   else first.root.querySelector<HTMLElement>(".passport-choice")!.click();
   if (command === remove) {
     await first.click("Delete");
-    await first.click("Delete");
+    await confirmRemove(dialog);
   } else {
     await first.name("Cascade");
     await first.click("Save");
@@ -315,6 +323,7 @@ it("reuses the live editor and reconciles a sent update once after reconnect", a
 });
 
 it("keeps revisions from each instance and refreshes the other after update and delete", async () => {
+  const dialog = manageDeleteDialog(onTestFinished);
   let rows = [passport("id", "Northern Brewer")];
   const respond = (message: Record<string, unknown>) => {
     if (message.type === list) return rows;
@@ -355,7 +364,7 @@ it("keeps revisions from each instance and refreshes the other after update and 
 
   first.root.querySelector<HTMLElement>(".passport-choice")!.click();
   await first.click("Delete");
-  await first.click("Delete");
+  await confirmRemove(dialog);
   await waitForUi(() => expect(first.root.querySelector(".passport-choice")).toBeNull());
   expect(first.request).toHaveBeenLastCalledWith({
     type: remove,
@@ -398,6 +407,7 @@ it("requires explicit verification even if a create is absent from the fresh lis
 });
 
 it("invalidates held delete across a downgrade and isolates a different user", async () => {
+  const dialog = manageDeleteDialog(onTestFinished);
   const row = passport("old", "Saaz");
   const reply = Promise.withResolvers<null>();
   const read = Promise.withResolvers<HopPassport[]>();
@@ -414,13 +424,13 @@ it("invalidates held delete across a downgrade and isolates a different user", a
   await waitForUi(() => expect(ui.root.textContent).toContain("Saaz"));
   ui.root.querySelector<HTMLElement>(".passport-choice")!.click();
   await ui.click("Delete");
-  await ui.click("Delete");
+  await confirmRemove(dialog);
   const admin = ui.hass;
   ui.card.hass = { ...admin, user: { id: "brewer", is_admin: false } };
   await waitForUi(() =>
     expect(ui.request.mock.calls.map(([message]) => message.type)).toEqual([list, remove, list]),
   );
-  expect(ui.button("Delete")?.disabled).toBe(true);
+  expect(ui.button("Delete")).toBeUndefined();
   const next = vi.fn(async () => [passport("other", "Cascade")]);
   ui.card.hass = {
     ...admin,

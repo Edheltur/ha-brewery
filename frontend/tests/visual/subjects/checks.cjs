@@ -194,6 +194,23 @@ module.exports = async function runSubject(name, scenarios, url, withPage) {
   }
   if (name === "hop-passport") {
     const scenario = require("./hop-passport.cjs");
+    for (const width of [320, 360]) {
+      for (const language of ["en", "ru"]) {
+        for (const manage of [false, true]) {
+          await withPage(
+            {
+              viewport: {
+                width: width + 24,
+                height: width === 320 && language === "en" ? 640 : 900,
+              },
+            },
+            (page) => scenario.deletion(page, url, width, language, manage),
+            language,
+          );
+          console.log(name, "deletion", width, language, manage ? "manage" : "picker", "passed");
+        }
+      }
+    }
     for (const width of [320, 360, 768]) {
       for (const [language, dark, fontSize] of [
         ["en", false, 20],
@@ -334,7 +351,14 @@ module.exports = async function runSubject(name, scenarios, url, withPage) {
           await withPage(
             { viewport: { width: width + 24, height: 900 } },
             async (page) => {
-              const state = await scenarios[name].open(page, url, language, dark, true);
+              const state = await scenarios[name].open(
+                page,
+                url,
+                language,
+                dark,
+                true,
+                width === 360 && !dark,
+              );
               const size = await state.card.evaluate((node) => [
                 node.getBoundingClientRect().width,
                 getComputedStyle(node).fontSize,

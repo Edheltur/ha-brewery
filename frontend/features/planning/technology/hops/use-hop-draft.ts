@@ -1,3 +1,4 @@
+import { groupHopNeighbors } from "./hop-neighbors";
 import { computed, ref, shallowRef } from "vue";
 import { samePassportValue, type HopPassport } from "../../../hops/hop-passport";
 import { parseDecimal } from "../../../../shared/forms/form-values";
@@ -30,23 +31,11 @@ export function useHopDraft() {
       ),
     ),
   );
-  const editorGroups = computed(() => {
-    const groups: {
-      use: NonNullable<EditorRow["original"]["timing"]>["use"];
-      step?: number;
-      entries: { row: Row; index: number }[];
-    }[] = [];
-    for (const [index, row] of (rows.value ?? []).entries()) {
-      const { use, step } = row.source.original.timing ?? {};
-      const previous = groups.at(-1);
-      if (previous && previous.use === use && previous.step === step) {
-        previous.entries.push({ row, index });
-      } else {
-        groups.push({ use, step, entries: [{ row, index }] });
-      }
-    }
-    return groups;
-  });
+  const editorGroups = computed(() =>
+    groupHopNeighbors(rows.value ?? [], (row) => row.source.original.timing ?? {}).map(
+      ({ stage: { use, step }, entries }) => ({ use, step, entries }),
+    ),
+  );
   const editing = computed(() => Boolean(rows.value));
   const additions = computed(() => {
     if (!rows.value) return undefined;

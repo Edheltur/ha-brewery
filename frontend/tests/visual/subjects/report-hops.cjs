@@ -96,6 +96,13 @@ async function behavior(page, state) {
   const { button, details, section, check } = state;
   await check();
   await details.click();
+  const author = await page.evaluate(() => fixture.message("brew.report.hops.author"));
+  assert.equal(
+    await section
+      .getByText(author, { exact: true })
+      .evaluate((node) => node.nextElementSibling.textContent.trim()),
+    "25 IBU",
+  );
   if (state.enlarged) {
     const ru = state.language === "ru";
     const portion = section.locator(".portion").first();

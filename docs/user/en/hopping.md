@@ -29,7 +29,11 @@ The editor keeps the forecast, comparison and range while the session and calcul
 
 The passport, plan, and report show the aging factor F with up to four decimal places. The passport shows remaining AA in 0.1 percentage-point steps. The comparison rounds doses to 0.1 g and calculated volumes to 0.01 L. Applying a suggestion or saving a manual dose uses the full numeric value.
 
+The summary and calculation basis use the same label for each pinned package. When variety, timing and displayed AA coincide, look for details such as purchase month or a package number. The delete dialog names the saved package. Cancel, Escape or Back returns to your draft.
+
 ## Interpret IBU estimates
+
+Forecasts and their ranges use a 0.1 IBU step. The recipe author’s target uses whole IBU. Positive values under 0.05 IBU display as <0.1, and an unavailable estimate displays as a dash.
 
 The **Bitterness** section shows the **Calculated target** from the original recipe (F=1), the **Current forecast** for the selected hops and doses, and the author's estimate. SMPH estimates bitterness 42 days after yeast pitch. Open **Calculation basis** for the model's storage assumptions and the assessment date and aging factor for each addition.
 

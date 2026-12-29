@@ -1,13 +1,7 @@
 <script setup lang="ts">
 import { useDelayedPending } from "../../shared/components/use-delayed-pending";
 import { computed, useTemplateRef, watch } from "vue";
-import {
-  createQuantityFormatter,
-  createRegionalNumberFormatter,
-  formatCompactNumber,
-  massInGrams,
-  quantityUnitLabel,
-} from "../../shared/formatting/quantity-format";
+import { createQuantityFormatter, massInGrams } from "../../shared/formatting/quantity-format";
 import { resolveHourCycle } from "../../shared/formatting/date-time-format";
 import { journalDisplay } from "../brew/brew-display";
 import { useRecipeScreenUi } from "../../shared/components/recipe-screen-ui";
@@ -37,12 +31,15 @@ function hopMass(grams: number | null) {
     ) ?? "—"
   );
 }
-const ibuFormatter = computed(() =>
-  createRegionalNumberFormatter(language.value, numberFormat.value, { maximumFractionDigits: 1 }),
+const authorIbu = computed(
+  () =>
+    quantities.value.quantity(
+      (plan.value?.author_ibu ?? recipe.value?.ibu_estimate)?.value,
+      "recipeTarget",
+    ) ?? "—",
 );
 function ibu(estimate?: number) {
-  if (estimate === undefined) return "—";
-  return `${formatCompactNumber(estimate, ibuFormatter.value, 0.1)} ${quantityUnitLabel(i18n.value, "IBUs")}`;
+  return quantities.value.hopForecast(estimate);
 }
 const t = (key: string) => i18n.value.translateDynamic(`brew.report.hops.${key}`);
 const label = (code: string) => t(code) ?? t("unavailable");
@@ -234,7 +231,7 @@ const actionLabel = computed<"first" | "retry">((previous) => props.action ?? pr
       <dl>
         <dt>{{ t("author") }}</dt>
         <dd>
-          {{ ibu((plan?.author_ibu ?? recipe?.ibu_estimate)?.value?.value) }}
+          {{ authorIbu }}
         </dd>
         <template v-if="plan?.target_ibu !== undefined">
           <dt>{{ t("original_target") }}</dt>
@@ -259,10 +256,7 @@ const actionLabel = computed<"first" | "retry">((previous) => props.action ?? pr
           <template
             v-if="accepted.range.lower_ibu !== undefined && accepted.range.upper_ibu !== undefined"
           >
-            {{ ibu(accepted.range.lower_ibu) }}
-            <template v-if="accepted.range.lower_ibu !== accepted.range.upper_ibu">
-              – {{ ibu(accepted.range.upper_ibu) }}
-            </template>
+            {{ quantities.hopForecastRange(accepted.range.lower_ibu, accepted.range.upper_ibu) }}
           </template>
           <template v-else>{{ i18n.t("hop_plan.range_unavailable") }}</template>
           · {{ accepted.range.coverage }}

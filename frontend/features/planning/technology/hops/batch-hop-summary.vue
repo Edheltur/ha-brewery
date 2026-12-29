@@ -2,6 +2,8 @@
 import { computed } from "vue";
 import HopRangeResult from "../../hop-range-result.vue";
 import { useRecipeScreenUi } from "../../../../shared/components/recipe-screen-ui";
+import { distinguishHopAlpha } from "../../../../shared/formatting/hop-alpha-format";
+import { groupHopNeighbors } from "./hop-neighbors";
 import { massInGrams } from "../../../../shared/formatting/quantity-format";
 import { hopAgingReason, samePassportValue } from "../../../hops/hop-passport";
 import type { Commands } from "../../../../websocket/models.jsonschema";
@@ -12,7 +14,8 @@ type PackageSnapshot =
   Commands["brewery/batches/preview_hop_calculation"]["result"]["draft"]["packages"][string];
 const props = defineProps<{ batch: Batch }>();
 const { i18n } = useRecipeScreenUi();
-const { t, quantities, summaryDose, snapshotBasis, ibuText, timing, quantity } = useHopPlanFormat();
+const { t, quantities, summaryDose, snapshotBasis, passportBasis, ibuText, timing, quantity } =
+  useHopPlanFormat();
 const summary = computed(() => {
   const recipe =
     props.batch.effective_recipe ??
@@ -41,61 +44,96 @@ const knownIssues = computed(() => {
     ? i18n.value.translateOptional(`hop_plan.${reason}`)
     : undefined;
 });
-const activeSnapshots = computed(() =>
-  summaryGroups.value.flatMap(({ rows }) =>
-    rows.flatMap(({ index, hop, snapshot }) => (snapshot ? [{ index, hop, snapshot }] : [])),
-  ),
+const activeAdditions = computed(
+  () => new Map(activePlan.value?.additions.map((dose) => [dose.recipe_addition_index, dose])),
 );
 
 const referenceRows = computed(() => {
-  const plan = referenceOnly.value ? saved.value : undefined;
-  return (plan?.additions ?? []).map((dose) => ({
+  const pinned = referenceOnly.value ? saved.value : undefined;
+  return (pinned?.additions ?? []).map((dose) => ({
     dose,
-    timing: timing(plan?.basis?.additions?.[dose.recipe_addition_index] ?? {}),
-    snapshot: dose.package_id ? plan?.packages[dose.package_id] : undefined,
+    timing: timing(pinned?.basis?.additions?.[dose.recipe_addition_index] ?? {}),
+    selection: selection(dose.variety, dose.package_id),
   }));
 });
 
-type Hop = (typeof summary.value)[number];
-type SummaryRow = { index: number; hop: Hop; original?: Hop; snapshot?: PackageSnapshot };
-type SummaryGroup = {
-  index: number;
-  use: NonNullable<Hop["timing"]>["use"];
-  step: number | undefined;
-  rows: SummaryRow[];
-  total: number | undefined;
-};
+function selection(name: string, id?: string) {
+  const snapshot = id ? saved.value?.packages[id] : undefined;
+  return id && snapshot ? { name, id, snapshot } : undefined;
+}
+
 const summaryGroups = computed(() => {
   const brew = props.batch.batch.brew;
   const originals = "recipe" in brew ? brew.recipe.beerjson.ingredients.hop_additions : undefined;
-  const packages = new Map(
-    activePlan.value?.additions.map(({ recipe_addition_index, package_id }) => [
-      recipe_addition_index,
-      package_id,
-    ]),
+  return groupHopNeighbors(summary.value, (hop) => hop.timing ?? {}).map(
+    ({ stage: { use, step }, entries }) => {
+      const total = entries.reduce<number | undefined>((sum, { row }) => {
+        const grams = row.amount && massInGrams(row.amount);
+        return sum === undefined || grams === undefined ? undefined : sum + grams;
+      }, 0);
+      return {
+        index: entries[0]!.index,
+        use,
+        step,
+        total,
+        rows: entries.map(({ row: hop, index }) => ({
+          index,
+          hop,
+          original: originals?.[index] ?? props.batch.hop_editor_rows?.[index]?.original,
+          selection: selection(hop.name, activeAdditions.value.get(index)?.package_id),
+        })),
+      };
+    },
   );
-  const groups: SummaryGroup[] = [];
-  for (const [index, hop] of summary.value.entries()) {
-    const { use, step } = hop.timing ?? {};
-    const previous = groups.at(-1);
-    const group =
-      previous && previous.use === use && previous.step === step
-        ? previous
-        : { index, use, step, rows: [], total: 0 };
-    if (group !== previous) groups.push(group);
-    const grams = hop.amount && massInGrams(hop.amount);
-    group.total =
-      group.total === undefined || grams === undefined ? undefined : group.total + grams;
-    const id = packages.get(index);
-    group.rows.push({
-      index,
-      hop,
-      original: originals?.[index] ?? props.batch.hop_editor_rows?.[index]?.original,
-      snapshot: id ? activePlan.value?.packages[id] : undefined,
-    });
-  }
-  return groups;
 });
+
+const activeSnapshots = computed(() =>
+  summaryGroups.value.flatMap(({ rows }) =>
+    rows.flatMap(({ index, hop, selection }) => (selection ? [{ index, hop, selection }] : [])),
+  ),
+);
+type Selection = NonNullable<ReturnType<typeof selection>>;
+const displayAlpha = computed(() =>
+  distinguishHopAlpha(
+    quantities.value,
+    [
+      ...activeSnapshots.value.map((row) => row.selection),
+      ...referenceRows.value.flatMap((row) => (row.selection ? [row.selection] : [])),
+    ].map(({ name, snapshot }) => [name, snapshot.passport.facts.declared_aa_pct]),
+  ),
+);
+
+const packageLabels = computed(() => {
+  const groups = new Map<string, Map<string, Selection>>();
+  function add(pack: Selection, at: string) {
+    const key = JSON.stringify([pack.name, at, snapshotAA(pack)]);
+    const group = groups.get(key) ?? new Map();
+    group.set(pack.id, pack);
+    groups.set(key, group);
+  }
+  for (const { hop, selection } of activeSnapshots.value) add(selection, timing(hop));
+  for (const row of referenceRows.value) {
+    if (row.selection) add(row.selection, row.timing);
+  }
+
+  const labels = new Map<string, string>();
+  const numbering = new Set<string>();
+  for (const group of groups.values()) {
+    if (group.size < 2) continue;
+    const descriptions = [...group.values()].map(
+      ({ id, snapshot }) => [id, passportBasis(snapshot.passport)] as const,
+    );
+    for (const [id, label] of descriptions) {
+      if (!label || descriptions.filter(([, other]) => other === label).length > 1)
+        numbering.add(id);
+      else labels.set(id, label);
+    }
+  }
+  [...numbering].sort().forEach((id, index) => labels.set(id, `№${index + 1}`));
+  return labels;
+});
+
+type Hop = (typeof summary.value)[number];
 
 function changedDose(hop: Hop, original: Hop) {
   const grams = hop.amount && massInGrams(hop.amount);
@@ -104,12 +142,26 @@ function changedDose(hop: Hop, original: Hop) {
   return !samePassportValue(hop.amount, original.amount);
 }
 
-function snapshotAA(snapshot: PackageSnapshot) {
+function snapshotAA({ name, snapshot }: Selection) {
   const label = snapshot.passport.facts.declared_aa_pct;
   if (label === undefined) return t("hop_passport.unknown_aa");
   const remaining = snapshot.aging?.remaining_aa;
-  const aa = (value: number) => quantities.value.number(value, "%", "hopRemainingAlpha");
-  return `AA ${aa(label)}${remaining == null ? "" : ` → ${aa(remaining * 100)}`}%`;
+  const aa = displayAlpha.value(name, label);
+  const residual =
+    remaining == null
+      ? ""
+      : ` → ${quantities.value.number(remaining * 100, "%", "hopRemainingAlpha")}`;
+  return `AA ${aa}${residual}%`;
+}
+
+function packageLabel(pack: Selection) {
+  return [snapshotAA(pack), packageLabels.value.get(pack.id)].filter(Boolean).join(" · ");
+}
+
+function packageBasis(pack: Selection) {
+  const { snapshot, id } = pack;
+  const repeated = packageLabels.value.get(id) === passportBasis(snapshot.passport);
+  return [packageLabel(pack), snapshotBasis(snapshot, !repeated)].filter(Boolean).join(" · ");
 }
 
 function snapshotIssue(snapshot: PackageSnapshot) {
@@ -159,9 +211,9 @@ function snapshotIssue(snapshot: PackageSnapshot) {
         <div>
           <strong>{{ row.hop.name }}</strong>
           <small>{{ timing(row.hop, true) || t("hop_plan.unknown_timing") }}</small>
-          <small v-if="row.snapshot">{{ snapshotAA(row.snapshot) }}</small>
-          <small v-if="row.snapshot && snapshotIssue(row.snapshot)">
-            {{ snapshotIssue(row.snapshot) }}
+          <small v-if="row.selection">{{ packageLabel(row.selection) }}</small>
+          <small v-if="row.selection && snapshotIssue(row.selection.snapshot)">
+            {{ snapshotIssue(row.selection.snapshot) }}
           </small>
         </div>
         <div>
@@ -193,10 +245,10 @@ function snapshotIssue(snapshot: PackageSnapshot) {
         {{ summaryBasis.model_version }} · {{ t("hop_plan.beer_age_assumption") }}
       </p>
       <p v-if="batch.effective_hop_range">{{ t("hop_plan.saved_range_basis") }}</p>
-      <p v-for="{ index, hop, snapshot } in activeSnapshots" :key="index">
+      <p v-for="{ index, hop, selection } in activeSnapshots" :key="index">
         <strong>{{ hop.name }}</strong>
         <template v-if="timing(hop)"> · {{ timing(hop) }}</template>
-        · {{ snapshotBasis(snapshot) }}
+        · {{ packageBasis(selection) }}
       </p>
       <template v-if="referenceOnly && saved">
         <h4>{{ t("hop_plan.reference_details") }}</h4>
@@ -207,7 +259,7 @@ function snapshotIssue(snapshot: PackageSnapshot) {
         <HopRangeResult v-if="saved.forecast?.range" :range="saved.forecast.range" />
         <p v-if="saved.forecast?.range">{{ t("hop_plan.saved_range_basis") }}</p>
         <p
-          v-for="{ dose, timing: pinnedTiming, snapshot } in referenceRows"
+          v-for="{ dose, timing: pinnedTiming, selection } in referenceRows"
           :key="dose.recipe_addition_index"
           class="reference-addition"
         >
@@ -219,11 +271,11 @@ function snapshotIssue(snapshot: PackageSnapshot) {
           <template v-else-if="dose.grams !== undefined">
             · {{ summaryDose({ unit: "g", value: dose.grams }) }}
           </template>
-          <template v-if="snapshot">
-            <template v-if="snapshot.passport.facts.name !== dose.variety">
-              · {{ snapshot.passport.facts.name }}
+          <template v-if="selection">
+            <template v-if="selection.snapshot.passport.facts.name !== dose.variety">
+              · {{ selection.snapshot.passport.facts.name }}
             </template>
-            · {{ snapshotAA(snapshot) }} · {{ snapshotBasis(snapshot) }}
+            · {{ packageBasis(selection) }}
           </template>
         </p>
       </template>
@@ -236,6 +288,9 @@ function snapshotIssue(snapshot: PackageSnapshot) {
 .summary-group {
   display: grid;
   gap: var(--ha-space-2, 8px);
+}
+.hop-summary {
+  overflow-wrap: anywhere;
 }
 .hop-summary > p,
 .summary-line {

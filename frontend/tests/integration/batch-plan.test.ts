@@ -1404,11 +1404,11 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
       await waitForUi(() =>
         expect(button("Calculate IBU range")).toHaveProperty("disabled", false),
       );
-      expect(hops()?.querySelector(".current-range")?.textContent).toContain("21.3 IBU – 23.9 IBU");
+      expect(hops()?.querySelector(".current-range")?.textContent).toContain("21.3 – 23.9 IBU");
       if (distinct) {
         expect(doseCells()).toEqual([["20 g", "20 g", "20 g"]]);
         const label = hops()?.querySelector(".forecasts section");
-        expect(label?.textContent).toContain("Conditional range: 21.3 IBU – 23.9 IBU · 9/9");
+        expect(label?.textContent).toContain("Conditional range: 21.3 – 23.9 IBU · 9/9");
         expect(hops()?.querySelectorAll(".forecasts section")).toHaveLength(1);
       } else {
         checkEqualResult();
@@ -1458,7 +1458,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
         expect(callWS.mock.calls.at(-1)?.[0]).toMatchObject({ comparison_id: "mixed" });
         releaseRange!();
         await vi.advanceTimersByTimeAsync(0);
-        expect(hops()?.textContent).toContain("24.1 IBU – 25.1 IBU");
+        expect(hops()?.textContent).toContain("24.1 – 25.1 IBU");
         const afterRange = callWS.mock.calls.length;
         await vi.advanceTimersByTimeAsync(60_000);
         expect(callWS.mock.calls).toHaveLength(afterRange);
@@ -1510,8 +1510,8 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
           ["Current forecast", "22,4 IBU"],
         ]);
         expect(hops()?.querySelector(".current-range")?.textContent).toContain("22,8 IBU · 1/27");
-        expect(label.textContent).toContain("25,9 IBU – 26,7 IBU");
-        expect(aged.textContent).toContain("24,1 IBU – 25,1 IBU");
+        expect(label.textContent).toContain("25,9 – 26,7 IBU");
+        expect(aged.textContent).toContain("24,1 – 25,1 IBU");
         expect(label.textContent).toContain("By label");
         expect(doseCells()).toEqual([
           ["20 g", "30,4 g", "35 g", "20 g"],
@@ -1593,7 +1593,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
     button("Calculate IBU range")!.click();
     await waitForUi(() => expect(releaseRange).toBeDefined());
     releaseRange!();
-    await waitForUi(() => expect(hops()?.textContent).toContain("23.5 IBU – 24.2 IBU"));
+    await waitForUi(() => expect(hops()?.textContent).toContain("23.5 – 24.2 IBU"));
     const fallback = hops()!.querySelectorAll(".forecasts section")[2];
     expect(fallback.textContent).toContain("Search: Search was inconclusive");
     expect(fallback.textContent).toContain("23.8 IBU");
@@ -4414,6 +4414,26 @@ it("keeps the Technology hop summary aligned with each saved batch revision", as
     aroma,
     extract,
   ]);
+  function collisionReply(differentPurchase: boolean, reference: boolean, closeAlpha = false) {
+    const first = pack(firstPack, 5.01, "2026-12-01", 0.8, 0.0441);
+    const second = pack(secondPack, closeAlpha ? 5.04 : 5.01, "2026-12-01", 0.8, 0.0444);
+    if (differentPurchase) second.passport.facts.purchased.value = "2026-10";
+    const hop = { ...magnum, name: "Golding", alpha_acid: labelAA(first) };
+    const hops = [hop, { ...hop, alpha_acid: labelAA(second) }, hop];
+    const pinned = {
+      ...plan,
+      forecast: { ...forecast, baseline_ibu: 24.94 },
+      basis: { ...basis, additions: hops },
+      packages: { [firstPack]: first, [secondPack]: second },
+      additions: [...additions, { ...additions[0], recipe_addition_index: 2 }],
+    };
+    return {
+      batch: { ...planned, hop_plan: pinned },
+      effective_recipe: recipe(hops),
+      hop_plan_outdated: reference,
+      effective_hop_ibu: reference ? undefined : 24.94,
+    };
+  }
   const replies = [
     ...acceptedReplies,
     {
@@ -4453,7 +4473,17 @@ it("keeps the Technology hop summary aligned with each saved batch revision", as
       effective_recipe: edgeRecipe,
       ...editorFields(edgeOriginal, edgePlan.additions),
     },
+    collisionReply(false, false, true),
+    collisionReply(true, false),
+    collisionReply(true, true),
+    collisionReply(false, false),
+    collisionReply(false, true),
+    collisionReply(false, false),
+    collisionReply(false, true),
   ];
+  const catalog = new Map(
+    Object.entries(packages).map(([id, snapshot]) => [id, snapshot.passport]),
+  );
   let revision = 0;
   let selectedBatch = id;
   const callWS = vi.fn(async ({ type, batch_id }: { type: string; batch_id?: string }) => {
@@ -4482,6 +4512,7 @@ it("keeps the Technology hop summary aligned with each saved batch revision", as
       ];
     if (type === "brewery/batches/preview_grain") return noGrainPreview;
     if (type === "brewery/recipes/list") return [];
+    if (type === "brewery/hop_packages/list") return [...catalog.values()];
     throw new Error(type);
   });
   const connection = Object.assign(new EventTarget(), {
@@ -4683,6 +4714,43 @@ it("keeps the Technology hop summary aligned with each saved batch revision", as
       /12\/01\/2026.*F 0.*11\/15\/2026[\s\S]*12\/02\/2026.*Harvest year/,
     );
   });
+  await refresh(13, () => {
+    expect(activeBitterness()).toEqual(["24,9 IBU", "28 IBU"]);
+    expect(
+      list(".summary-line > div:first-child > small").filter((text) => text?.startsWith("AA")),
+    ).toEqual(["AA 5,01 → 4,4%", "AA 5,04 → 4,4%", "AA 5,01 → 4,4%"]);
+  });
+  for (const [next, reference, labels] of [
+    [14, false, ["Purchase 11/2026", "Purchase 10/2026"]],
+    [15, true, ["Purchase 11/2026", "Purchase 10/2026"]],
+    [16, false, ["№2", "№1"]],
+    [17, true, ["№2", "№1"]],
+    [18, false, ["№2", "№1"]],
+    [19, true, ["№2", "№1"]],
+  ] as const) {
+    if (next === 18) {
+      // Changes from another catalog owner leave the saved batch snapshots untouched.
+      const first = catalog.get(firstPack)!;
+      catalog.set(firstPack, { ...first, facts: { ...first.facts, name: "Externally edited" } });
+      catalog.delete(secondPack);
+    }
+    await refresh(next, () => {
+      const expected = [labels[0], labels[1], labels[0]];
+      const basisLabels = list(reference ? ".reference-addition" : "ha-expansion-panel > p").filter(
+        (text) => text?.includes("AA "),
+      );
+      expect(basisLabels).toHaveLength(3);
+      basisLabels.forEach((text, index) =>
+        expect(text).toContain("AA 5 → 4,4% · " + expected[index]),
+      );
+      expect(basisLabels.join("")).not.toMatch(/e2f765c2|4ea490ce/);
+      if (!reference) {
+        expect(
+          list(".summary-line > div:first-child > small").filter((text) => text?.startsWith("AA")),
+        ).toEqual(expected.map((label) => "AA 5 → 4,4% · " + label));
+      }
+    });
+  }
 });
 
 it("shows only the current saved plan's resolved style through recipe reimports", async () => {

@@ -58,6 +58,7 @@ class ConfirmationDialog extends HTMLElement {
       const list = document.createElement("ul");
       for (const item of params.items) {
         const row = document.createElement("li");
+        row.style.overflowWrap = "anywhere";
         row.textContent = item;
         list.append(row);
       }

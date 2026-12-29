@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { createQuantityFormatter } from "../../shared/formatting/quantity-format";
 import { useDelayedPending } from "../../shared/components/use-delayed-pending";
 import { computed, nextTick, onScopeDispose, shallowRef, useTemplateRef, watch } from "vue";
 import { createRegionalNumberFormatter } from "../../shared/formatting/quantity-format";
@@ -151,6 +152,13 @@ watch(
 
 function reason(code: string | undefined) {
   return code && i18n.value.translateOptional(`brew.hop_refinement.reasons.${code}`);
+}
+
+const quantities = computed(() =>
+  createQuantityFormatter(i18n.value, language.value, numberFormat.value),
+);
+function ibu(value: number | null | undefined) {
+  return quantities.value.hopForecast(value, false);
 }
 
 function number(value: number | null | undefined, digits = 2) {
@@ -355,7 +363,7 @@ const rowDetails = computed<BrewActionDetail[]>(() => {
   }
   return target.value === undefined || result.value !== undefined
     ? []
-    : [{ text: `${i18n.value.t("brew.hop_refinement.target")} · ${number(target.value, 1)}` }];
+    : [{ text: `${i18n.value.t("brew.hop_refinement.target")} · ${ibu(target.value)}` }];
 });
 const visible = computed(() =>
   Boolean(context.value || uncertain.value || notice.value || abandoned.value),
@@ -391,9 +399,9 @@ const visible = computed(() =>
       <p v-if="context && state.hop_correction" role="status">
         {{ i18n.t("brew.hop_refinement.accepted") }} ·
         {{ i18n.t("brew.hop_refinement.saved_forecast") }} ·
-        {{ number(state.hop_correction.forecast.baseline_ibu, 1) }}
+        {{ ibu(state.hop_correction.forecast.baseline_ibu) }}
         <template v-if="context.reason && target !== undefined">
-          · {{ i18n.t("brew.hop_refinement.target") }} · {{ number(target, 1) }}
+          · {{ i18n.t("brew.hop_refinement.target") }} · {{ ibu(target) }}
         </template>
       </p>
     </div>
@@ -452,12 +460,12 @@ const visible = computed(() =>
     </component>
     <dl v-if="result" class="basis forecasts">
       <dt>{{ i18n.t("brew.hop_refinement.target") }}</dt>
-      <dd>{{ number(target, 1) }}</dd>
+      <dd>{{ ibu(target) }}</dd>
       <dt>{{ i18n.t("brew.hop_refinement.current_forecast") }}</dt>
-      <dd>{{ number(result.current.ibu_42, 1) }}</dd>
+      <dd>{{ ibu(result.current.ibu_42) }}</dd>
       <template v-if="result?.proposal_id">
         <dt>{{ i18n.t("brew.hop_refinement.proposed_forecast") }}</dt>
-        <dd>{{ number(result.proposed_ibu_42, 1) }}</dd>
+        <dd>{{ ibu(result.proposed_ibu_42) }}</dd>
       </template>
     </dl>
     <p v-if="abandoned" role="status">{{ i18n.t("brew.hop_refinement.abandoned") }}</p>

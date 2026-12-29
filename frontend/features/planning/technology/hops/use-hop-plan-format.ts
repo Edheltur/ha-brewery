@@ -57,9 +57,9 @@ export function useHopPlanFormat() {
       .join(" · ");
   }
 
-  function snapshotBasisLines(snapshot: PackageSnapshot) {
+  function snapshotBasisLines(snapshot: PackageSnapshot, includePassport = true) {
     const { aging, passport } = snapshot;
-    const material = passportBasis(passport);
+    const material = includePassport ? passportBasis(passport) : "";
     const assessed = t("hop_plan.estimated_on", { date: civilDate(snapshot.evaluated_on) });
     if (!aging) return [material, assessed, unavailableAging(snapshot)].filter(Boolean);
     const { retail_storage: retail, home_storage: home } = passport.facts;
@@ -89,12 +89,12 @@ export function useHopPlanFormat() {
     ].filter(Boolean);
   }
 
-  function snapshotBasis(snapshot: PackageSnapshot) {
-    return snapshotBasisLines(snapshot).join(" · ");
+  function snapshotBasis(snapshot: PackageSnapshot, includePassport = true) {
+    return snapshotBasisLines(snapshot, includePassport).join(" · ");
   }
 
-  function ibuText(ibu: number) {
-    return `${format.value(Math.round(ibu * 10) / 10)} IBU`;
+  function ibuText(ibu?: number) {
+    return quantities.value.hopForecast(ibu);
   }
 
   function timing(original: { timing?: EditorRow["original"]["timing"] }, grouped = false) {
