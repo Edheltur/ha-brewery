@@ -500,15 +500,13 @@ class HopConfirmation:
 
     def check(
         self, draft: HopPlanDraft
-    ) -> tuple[float, str, float | None, HopPlanRange | None]:
-        """Verify the exact validated inputs before committing the forecast."""
-        forecast = self.result["current"]
-        if (
-            not self.is_current()
-            or draft != self.draft
-            or forecast["status"] != "available"
-        ):
+    ) -> tuple[float, str, float | None, HopPlanRange | None] | None:
+        """Verify the exact draft, even if it has no forecast to commit."""
+        if not self.is_current() or draft != self.draft:
             raise HopConfirmationStaleError
+        forecast = self.result["current"]
+        if forecast["status"] != "available":
+            return None
         scenario_ranges = self.result.get("scenario_ranges")
         accepted_range: HopPlanRange | None = None
         if scenario_ranges is not None:

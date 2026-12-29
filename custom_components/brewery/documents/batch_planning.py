@@ -519,7 +519,6 @@ class BatchPlanning:
         *,
         expected_revision: int,
         expected_recipe_revision: int | None = None,
-        refresh_aging: bool = False,
         package_revisions: Mapping[str, int] | None = None,
         time_zone: tzinfo | None = None,
     ) -> HopPlanDraft:
@@ -531,9 +530,7 @@ class BatchPlanning:
                 "basis": hop_plan_basis(batch, recipe),
                 "packages": {},
                 "additions": list(additions),
-                "unavailable_reason": "aging_refreshed"
-                if refresh_aging
-                else "manual_plan",
+                "unavailable_reason": "manual_plan",
             }
             if "ibu_estimate" in recipe["beerjson"]:
                 plan["author_ibu"] = recipe["beerjson"]["ibu_estimate"]
@@ -561,7 +558,7 @@ class BatchPlanning:
                     ):
                         raise HopPlanPassportConflictError(package_id)
                     snapshot = pinned[package_id]
-                    if refresh_aging:
+                    if snapshot["evaluated_on"] != evaluated_on.isoformat():
                         snapshot = snapshot_package(snapshot["passport"], evaluated_on)
                 else:
                     package = self._hop_plan_passport(
@@ -604,34 +601,6 @@ class BatchPlanning:
             raise HopPlanPassportConflictError(package_id)
         return passport
 
-    def refresh_hop_plan_aging(
-        self, batch_id: str, *, expected_revision: int
-    ) -> HopPlanDraft:
-        """Refresh only pinned snapshots in a draft for explicit confirmation."""
-        with self._store.read_transaction():
-            batch, brew = self._planned(batch_id, expected_revision)
-            plan = batch.get("hop_plan")
-            if plan is None:
-                raise ValueError("No saved hop plan to refresh")
-            recipe = self._recipe(brew["recipe_id"])
-            if hop_plan_status(batch, recipe) is HopPlanStatus.REASSIGN:
-                raise HopPlanOutdatedError(batch_id)
-            evaluated_on = datetime.fromisoformat(brew["planned_at"]).date()
-            plan["basis"] = hop_plan_basis(batch, recipe)
-            for key, snapshot in plan["packages"].items():
-                plan["packages"][key] = snapshot_package(
-                    snapshot["passport"], evaluated_on
-                )
-            plan.pop("forecast", None)
-            plan.pop("target_ibu", None)
-            plan["unavailable_reason"] = "aging_refreshed"
-            if "ibu_estimate" in recipe["beerjson"]:
-                plan["author_ibu"] = recipe["beerjson"]["ibu_estimate"]
-            else:
-                plan.pop("author_ibu", None)
-            validated = self._loader.batch_payload(batch)["hop_plan"]
-            return HopPlanDraft(batch_id, expected_revision, validated)
-
     def _checked_hop_plan_batch(self, draft: HopPlanDraft) -> Batch:
         batch, brew = self._planned(draft.batch_id, draft.revision)
         recipe = self._current_recipe(brew["recipe_id"], draft.recipe_revision)
@@ -652,7 +621,7 @@ class BatchPlanning:
         draft: HopPlanDraft,
         *,
         confirm: Callable[
-            [HopPlanDraft], tuple[float, str, float | None, HopPlanRange | None]
+            [HopPlanDraft], tuple[float, str, float | None, HopPlanRange | None] | None
         ]
         | None = None,
     ) -> StoredDocument[Batch]:
@@ -662,15 +631,14 @@ class BatchPlanning:
             if (
                 "forecast" in draft.plan
                 or "target_ibu" in draft.plan
-                or draft.plan.get("unavailable_reason")
-                not in {"manual_plan", "aging_refreshed"}
+                or draft.plan.get("unavailable_reason") != "manual_plan"
             ):
                 raise ValueError(
                     "Only manual hop plans with an explicit reason can be accepted"
                 )
             plan = draft.plan.copy()
-            if confirm is not None:
-                ibu, model, target, scenario_range = confirm(draft)
+            if confirm is not None and (forecast := confirm(draft)) is not None:
+                ibu, model, target, scenario_range = forecast
                 plan.pop("unavailable_reason", None)
                 plan["forecast"] = {
                     "baseline_ibu": ibu,

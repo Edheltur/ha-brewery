@@ -855,19 +855,15 @@ def run_planning_command(
                     expected_revision=msg.get("expected_revision"),
                 )
             )
-        case "brewery/batches/save_hop_plan" | "brewery/batches/preview_hop_aging":
-            preview = msg["type"] == "brewery/batches/preview_hop_aging"
+        case "brewery/batches/save_hop_plan":
             draft = planning.draft_hop_plan(
                 msg["batch_id"],
                 loader.manual_hop_additions(msg["additions"]),
                 expected_revision=msg["expected_revision"],
                 expected_recipe_revision=msg["expected_recipe_revision"],
-                refresh_aging=preview or msg["refresh_aging"],
                 package_revisions=msg["package_revisions"],
                 time_zone=ZoneInfo(time_zone),
             )
-            if preview:
-                return draft.plan
             if confirmation is not None:
                 return _result(
                     planning.accept_hop_plan(draft, confirm=confirmation.check)

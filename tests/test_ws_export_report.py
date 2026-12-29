@@ -753,7 +753,6 @@ class ExportReportWebSocketTest(WebSocketTestCase):
                         "in_correction_group": True,
                     }
                 ],
-                refresh_aging=False,
             )
             self.assertEqual(forecast["current"], {"status": "outside_model"})
         else:

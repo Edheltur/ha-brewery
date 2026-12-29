@@ -91,6 +91,7 @@ const hopPlanScenarios = [
   "unpreviewed first pin on a later day after lost ACK",
   "unpreviewed first pin on the same day after lost ACK",
   "previewed first pin on the HA day after lost ACK",
+  "previewed first pin with a mismatching ACK and readback",
   "pinned aging after reschedule and lost ACK",
 ] as const;
 
@@ -145,7 +146,6 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
   let staleUserRead = false;
   let staleAck = false;
   let agingRequestCount = 0;
-  let releaseAging: (() => void) | undefined;
   const delayedRead = scenario === "exact forecast after lost ACK";
   const unavailableRange = scenario.includes("unavailable range");
   const bounds = { lower_ibu: 22.8, upper_ibu: 22.8, coverage: "1/27" };
@@ -160,7 +160,8 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
   let releasePreview: (() => void) | undefined;
   let holdPreview = stateChurn;
   let recipeRevision = 1;
-  const previewFirstPin = scenario === "previewed first pin on the HA day after lost ACK";
+  const previewFirstPin = scenario.startsWith("previewed first pin");
+  const partialAckMismatch = scenario === "previewed first pin with a mismatching ACK and readback";
   const withPreview = scenario === "pinned aging after reschedule and lost ACK";
   const firstPin = scenario.includes("first pin") || withPreview;
   const planned_at = firstPin ? "2026-07-12T21:30:00Z" : "2026-12-10T12:15:00Z";
@@ -287,7 +288,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
   };
   const ekgDose = {
     ...dose,
-    package_id: unsupported || collisions ? undefined : ekgId,
+    package_id: unsupported || collisions || previewFirstPin ? undefined : ekgId,
     variety: ekg.name,
     recipe_addition_index: 1,
     ...(unsupported ? { grams: undefined, unsupported_amount: ekg.amount } : { grams: 15 }),
@@ -314,14 +315,20 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
     },
   };
   const forecast = { baseline_ibu: 22.8, model_version: "smph-1", input_basis: "a".repeat(64) };
+  const previousForecast = { ...forecast, baseline_ibu: 21, range: expectedRange };
   let saved:
     | {
         additions: (typeof dose | typeof ekgDose)[];
         packages: object;
+        basis?: object;
         forecast?: typeof forecast & { range?: typeof expectedRange };
       }
     | undefined = withPreview
-    ? { additions: [dose, ekgDose], packages: { [id]: pinned, [ekgId]: ekgPin } }
+    ? {
+        additions: [dose, ekgDose],
+        packages: { [id]: pinned, [ekgId]: ekgPin },
+        forecast: previousForecast,
+      }
     : collisions
       ? { additions: coldDoses, packages: coldPackages }
       : lostAck || neutralEqual || stateChurn || changedPin
@@ -329,34 +336,41 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
         : undefined;
   let revision = unknownCoverage ? 2 : 1;
   let failRead = false;
-  const newPinRevision = previewFirstPin ? 7 : 1;
+  let newPinRevision = previewFirstPin ? 7 : 1;
+  let livePassport = passport;
+  let releasePreviousRevision: (() => void) | undefined;
+  let changedPartialDay = false;
+  const partialConfirmation = () => `partial:${firstPinPlan.packages[id]?.evaluated_on}`;
   const newPinRequest = {
     batch_id: batch.id,
     expected_revision: 1,
     expected_recipe_revision: 1,
     package_revisions: { [id]: newPinRevision },
-    additions: [{ ...dose, package_id: id, grams: 31.5 }],
+    additions: [
+      { ...dose, package_id: id, grams: 31.5 },
+      ...(previewFirstPin ? [{ ...ekgDose, package_id: id, variety: original.name }] : []),
+    ],
   };
   const firstPinBatchSize = { unit: "l", value: 25 };
-  const firstPinPlan = {
+  let firstPinPlan = {
     basis: {
       recipe_id: brew.recipe_id,
-      additions: [original],
+      additions: previewFirstPin || withPreview ? [original, ekg] : [original],
       scale: 1,
       conditions: { batch_size: firstPinBatchSize },
       version: "1",
     },
     additions: newPinRequest.additions,
     packages: { [id]: firstPinSnapshot },
-    unavailable_reason: "aging_refreshed",
+    unavailable_reason: "manual_plan",
   };
   const callWS = vi.fn(
     async (request: {
       type: string;
       additions?: (typeof dose | typeof ekgDose)[];
-      refresh_aging?: boolean;
       confirmation_id?: string;
       comparison_id?: string;
+      package_revisions?: Record<string, number>;
     }) => {
       switch (request.type) {
         case "brewery/recipes/list":
@@ -375,7 +389,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
           return [
             ...(collisions
               ? identicalPassports.map((pack) => ({ package: pack, revision: 1 }))
-              : [{ package: passport, revision: newPinRevision }]),
+              : [{ package: livePassport, revision: newPinRevision }]),
             ...(stateChurn ? [{ package: ekgPin.passport, revision: 1 }] : []),
           ];
         case "brewery/batches/preview_grain":
@@ -405,6 +419,50 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
               };
             }
             throw { code: "planning_conflict" };
+          }
+          if (previewFirstPin || withPreview || scenario.includes("pinned aging after lost ACK")) {
+            const firstAssignment = request.additions?.some((addition) => addition.package_id);
+            const draft = previewFirstPin
+              ? { ...firstPinPlan, packages: firstAssignment ? firstPinPlan.packages : {} }
+              : {
+                  ...firstPinPlan,
+                  packages: dateMoved
+                    ? { [id]: refreshedCascade, [ekgId]: refreshedEkg }
+                    : withPreview
+                      ? { [id]: pinned, [ekgId]: ekgPin }
+                      : { [id]: pinned },
+                };
+            const oldRange = withPreview && request.type.endsWith("/range_hop_calculation");
+            if (oldRange) await new Promise<void>((resolve) => (releaseRange = resolve));
+            else if (withPreview) agingRequestCount++;
+            if (previewFirstPin && request.package_revisions?.[id] === 8) {
+              await new Promise<void>((resolve) => (releasePreviousRevision = resolve));
+            }
+            const unavailable = { status: "missing_input" };
+            return {
+              batch_id: batch.id,
+              batch_revision: revision,
+              recipe_revision: recipeRevision,
+              model: "smph-1",
+              target: unavailable,
+              original: unavailable,
+              current: withPreview
+                ? {
+                    status: "available",
+                    ibu_42: oldRange
+                      ? 99
+                      : dateMoved
+                        ? forecast.baseline_ibu
+                        : previousForecast.baseline_ibu,
+                  }
+                : unavailable,
+              ...(withPreview && { confirmation_id: "planned-day-preview" }),
+              ...(previewFirstPin && firstAssignment && { confirmation_id: partialConfirmation() }),
+              draft: { ...draft, additions: request.additions },
+            };
+          }
+          if (firstPin && request.additions?.some((addition) => addition.package_id)) {
+            throw { code: laterDay ? "hop_calculation_timeout" : "unknown_error" };
           }
           if (!exact && !manualFallback) return;
           const result = {
@@ -656,28 +714,6 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
               : { ...label, status: "budget", improved_at_limit: false },
           };
         }
-        case "brewery/batches/preview_hop_aging":
-          if (previewFirstPin) {
-            expect(request).toEqual({
-              type: "brewery/batches/preview_hop_aging",
-              ...newPinRequest,
-            });
-            return structuredClone(firstPinPlan);
-          }
-          expect(withPreview).toBe(true);
-          expect(request).toMatchObject({
-            batch_id: batch.id,
-            expected_revision: 2,
-            expected_recipe_revision: 1,
-            package_revisions: {},
-            additions: [{ ...dose, grams: 31.5 }, ekgDose],
-          });
-          agingRequestCount++;
-          if (agingRequestCount <= 2) {
-            await new Promise<void>((resolve) => (releaseAging = resolve));
-            if (agingRequestCount === 1) throw new Error("Aging could not be calculated");
-          }
-          return { packages: { [id]: refreshedCascade, [ekgId]: refreshedEkg } };
         case "brewery/batches/save_hop_plan": {
           if (manualRace) {
             await finishWrite.promise;
@@ -691,22 +727,44 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
           expect(request).toMatchObject({
             additions: [
               { grams: neutral ? appliedGrams : manualFallback ? 31.543219 : 31.5 },
-              ...(withPreview ? [ekgDose] : []),
+              ...(withPreview || previewFirstPin ? [{ grams: 15 }] : []),
             ],
           });
           if (previewFirstPin) {
             expect(request).toEqual({
               type: "brewery/batches/save_hop_plan",
               ...newPinRequest,
-              refresh_aging: true,
+              confirmation_id: partialConfirmation(),
             });
+            if (!changedPartialDay) {
+              changedPartialDay = true;
+              const snapshot = firstPinPlan.packages[id]!;
+              firstPinPlan = {
+                ...firstPinPlan,
+                packages: {
+                  [id]: {
+                    ...snapshot,
+                    evaluated_on: "2026-07-12",
+                    aging: { ...snapshot.aging, factor: 0.81 },
+                  },
+                },
+              };
+              throw { code: "hop_confirmation_stale" };
+            }
             saved = structuredClone(firstPinPlan);
             revision++;
+            if (partialAckMismatch) {
+              const snapshot = firstPinPlan.packages[id]!;
+              saved.packages = {
+                [id]: { ...snapshot, aging: { ...snapshot.aging, factor: 0.7 } },
+              };
+              return { batch: { ...batch, hop_plan: saved }, revision };
+            }
             throw { code: "disconnected" };
           }
           if (firstPin) {
+            if (withPreview) expect(request.confirmation_id).toBe("planned-day-preview");
             expect(request).toMatchObject({
-              refresh_aging: withPreview,
               package_revisions: withPreview ? {} : { [id]: 1 },
               additions: [
                 { package_id: id, variety: original.name, grams: 31.5 },
@@ -714,6 +772,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
               ],
             });
             saved = {
+              ...(withPreview && { basis: firstPinPlan.basis, forecast }),
               additions: request.additions!,
               packages: {
                 ...(withPreview && { [ekgId]: refreshedEkg }),
@@ -769,6 +828,8 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
           const confirmed = {
             additions: request.additions!,
             packages: saved?.packages ?? {},
+            ...(manualFallback && { basis }),
+            ...(scenario.includes("pinned aging after lost ACK") && { basis: firstPinPlan.basis }),
             ...(exact && {
               basis,
               forecast: hasRange ? { ...forecast, range: expectedRange } : forecast,
@@ -868,7 +929,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
                   : (saved?.additions[0] ?? dose),
                 correctable: true,
               },
-              ...(stateChurn || mixed || unsupported || collisions || withPreview
+              ...(stateChurn || mixed || unsupported || collisions || withPreview || previewFirstPin
                 ? [
                     {
                       original: ekg,
@@ -902,7 +963,12 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
                       })),
                   }),
                   hop_additions:
-                    stateChurn || mixed || unsupported || collisions || withPreview
+                    stateChurn ||
+                    mixed ||
+                    unsupported ||
+                    collisions ||
+                    withPreview ||
+                    previewFirstPin
                       ? [original, ekg]
                       : [original],
                 },
@@ -981,7 +1047,6 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
       expected_recipe_revision: 1,
       package_revisions: {},
       additions: [dose],
-      refresh_aging: false,
     });
     oldPreview.resolve();
     await waitForUi(() => expect(oldPreviewSettled).toBe(true));
@@ -1078,7 +1143,6 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
           { ...dose, package_id: identicalPassports[2]!.id, grams: 20.125 },
           { ...ekgDose, package_id: identicalPassports[2]!.id, variety: original.name },
         ],
-        refresh_aging: false,
       },
     ]);
     return;
@@ -1649,6 +1713,9 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
         await changeDose(String(nextDose));
         await vi.advanceTimersByTimeAsync(200);
         expect(previews()).toEqual(before);
+        expect(button("Save")).toHaveProperty("disabled", true);
+        button("Save")!.click();
+        expect(callWS.mock.calls.filter(([r]) => r.type.includes("save_hop"))).toHaveLength(0);
         release()!();
         await vi.advanceTimersByTimeAsync(0);
         expect(hops()?.textContent).not.toContain(evidence);
@@ -1688,7 +1755,6 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
         expected_revision,
         expected_recipe_revision,
         additions: [{ ...dose, grams }, ekgDose],
-        refresh_aging: false,
         package_revisions: {},
       });
       const holdDose = async () => {
@@ -1937,91 +2003,127 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
   if (previewFirstPin) {
     expect(planned_at.slice(0, 10)).toBe("2026-07-12");
     expect(localPlannedAt.slice(0, 10)).toBe(firstPinSnapshot.evaluated_on);
-    button("Refresh aging estimate")!.click();
     await waitForUi(() => {
       expect(hops()?.textContent).toContain("Aging estimated on 07/13/2026");
       expect(hops()?.textContent).toContain("F 0.9951");
     });
+    const beforeReselect = callWS.mock.calls.filter(([r]) =>
+      r.type.includes("hop_calculation"),
+    ).length;
+    button("Replace package")!.click();
+    const samePackage = () =>
+      root.querySelector<HTMLElement>("ha-list-item-button.passport-choice");
+    await waitForUi(() => expect(samePackage()).toBeTruthy());
+    samePackage()!.click();
+    await nextTick();
+    expect(hops()?.textContent).toContain("F 0.9951");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await vi.advanceTimersByTimeAsync(200);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(callWS.mock.calls.filter(([r]) => r.type.includes("hop_calculation"))).toHaveLength(
+      beforeReselect,
+    );
+
+    button("Choose package")!.click();
+    await waitForUi(() => expect(samePackage()).toBeTruthy());
+    samePackage()!.click();
+    await waitForUi(() => expect(hops()?.querySelectorAll(".dose .decimal input")).toHaveLength(2));
+    await waitForUi(() => expect(button("Save")).toHaveProperty("disabled", false));
+
+    async function chooseNewRevision(revision: number, aa: number, factor: number) {
+      newPinRevision = revision;
+      newPinRequest.package_revisions[id] = revision;
+      livePassport = { ...passport, facts: { ...passport.facts, declared_aa_pct: aa } };
+      firstPinPlan = {
+        ...firstPinPlan,
+        packages: {
+          [id]: {
+            ...firstPinSnapshot,
+            passport: livePassport,
+            aging: { ...firstPinSnapshot.aging, factor },
+          },
+        },
+      };
+      button("Replace package")!.click();
+      await waitForUi(() => expect(samePackage()).toBeTruthy());
+      samePackage()!.click();
+      await nextTick();
+    }
+
+    await chooseNewRevision(8, 10, 0.9);
+    await waitForUi(() => expect(releasePreviousRevision).toBeDefined());
+    await chooseNewRevision(9, 11, 0.8);
+    expect([...hops()!.querySelectorAll(".dose")].map((row) => row.textContent)).toEqual([
+      expect.stringContaining("Label AA 11 %"),
+      expect.stringContaining("Label AA 11 %"),
+    ]);
+    releasePreviousRevision!();
+    await waitForUi(() => expect(hops()?.textContent).toContain("F 0.8"));
+    expect(hops()?.textContent).not.toContain("F 0.9");
+    button("Save")!.click();
+    await waitForUi(() => expect(hops()?.textContent).toContain("F 0.81"));
+    expect(hops()?.textContent).toContain("Aging estimated on 07/12/2026");
+    expect(callWS.mock.calls.filter(([r]) => r.type.endsWith("/save_hop_plan"))).toHaveLength(1);
+    expect(callWS.mock.calls.filter(([r]) => /search_hop|range_hop/.test(r.type))).toEqual([]);
   }
   if (withPreview) {
-    const refresh = () => button("Refresh aging estimate")!;
-    const checkPinned = () => {
-      const basis = hops()?.querySelector(".calculation ha-expansion-panel");
-      expect(hops()?.textContent).toContain("Different assessment dates");
-      expect(refresh().parentElement?.textContent).not.toContain("Aging estimated on");
-      expect(basis?.textContent).toMatch(/Cascade.*07\/11\/2026.*F 0\.9773/s);
-      expect(basis?.textContent).toMatch(/East Kent Golding.*07\/12\/2026.*F 0\.9804/s);
-    };
-    checkPinned();
+    await waitForUi(() => expect(hops()?.textContent).toContain("Different assessment dates"));
     button("Cancel")!.click();
     await waitForUi(() => expect(grams()).toBeFalsy());
     dateMoved = true;
     revision++;
+    const reads = () => callWS.mock.calls.filter(([r]) => r.type === "brewery/batches/get");
+    const beforeMove = reads().length;
     socket.dispatchEvent(new Event("ready"));
-    await waitForUi(() => expect(button("Check batch state")).toBeUndefined());
+    await waitForUi(() => expect(reads()).toHaveLength(beforeMove + 1));
     await waitForUi(() => expect(editHopPlan()).toHaveProperty("disabled", false));
-    editHopPlan()!.click();
-    await waitForUi(() => expect(grams()).toBeTruthy());
-    checkPinned();
-    expect(agingRequestCount).toBe(0);
-    grams()!.value = "31,5";
-    grams()!.dispatchEvent(new Event("input", { bubbles: true }));
-    await nextTick();
-    expect(hops()!.querySelectorAll(".dose ha-checkbox")).toHaveLength(1);
-    expect(hops()!.querySelectorAll(".dose .decimal input")).toHaveLength(2);
     const writes = () =>
       callWS.mock.calls.filter(([r]) => r.type === "brewery/batches/save_hop_plan");
-    refresh().click();
-    await waitForUi(() => {
-      expect(releaseAging).toBeDefined();
-      expect(refresh()).toHaveProperty("disabled", true);
-    });
-    expect(refresh().parentElement?.querySelector('[role="status"]')).toBeNull();
-    expect(grams()?.value).toBe("31,5");
-    releaseAging!();
-    await waitForUi(() => {
-      expect(hops()?.textContent).toContain("Could not update the aging estimate");
-      expect(refresh()).toHaveProperty("disabled", false);
-    });
-    const previousError = refresh().parentElement?.querySelector('[role="alert"]');
-    expect(previousError?.textContent).toContain("Could not update the aging estimate");
-    const trigger = refresh();
-    releaseAging = undefined;
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    try {
-      trigger.click();
-      trigger.click();
-      await vi.advanceTimersByTimeAsync(499);
-      expect(refresh()).toBe(trigger);
-      expect(trigger).toMatchObject({ disabled: true, loading: false });
-      expect(refresh().parentElement?.querySelector('[role="alert"]')).toBe(previousError);
-      expect(agingRequestCount).toBe(2);
-      await vi.advanceTimersByTimeAsync(1);
-      expect(trigger).toHaveProperty("loading", true);
-      expect(refresh().parentElement?.querySelector('[role="alert"]')).toBe(previousError);
-      expect(releaseAging).toBeDefined();
-      (releaseAging as (() => void) | undefined)?.();
-      await vi.advanceTimersByTimeAsync(0);
-      expect(trigger).toHaveProperty("loading", false);
-    } finally {
-      vi.useRealTimers();
-    }
-
+    const previewsBeforeMove = agingRequestCount;
+    editHopPlan()!.click();
     await waitForUi(() => expect(hops()?.textContent).toContain("Aging estimated on 07/21/2026"));
+    expect(agingRequestCount).toBe(previewsBeforeMove + 1);
+    expect(grams()?.value).toBe("20");
+    expect(hops()?.querySelector(".calculation")?.textContent).toContain("21 IBU");
+    expect(hops()?.querySelector(".calculation")?.textContent).toContain("22.8 IBU");
+    expect(hops()?.textContent).toContain("F 0.95");
+    expect(hops()?.textContent).toContain("F 0.96");
     button("Cancel")!.click();
     await waitForUi(() => expect(grams()).toBeFalsy());
     expect(writes()).toHaveLength(0);
+    expect(saved?.packages).toEqual({ [id]: pinned, [ekgId]: ekgPin });
+    expect(saved?.forecast).toEqual(previousForecast);
     editHopPlan()!.click();
     await waitForUi(() => expect(grams()?.value).toBe("20"));
-    expect(hops()?.textContent).not.toContain("Aging estimated on 07/21/2026");
-    checkPinned();
-    grams()!.value = "31,5";
-    grams()!.dispatchEvent(new Event("input", { bubbles: true }));
-    await nextTick();
-    refresh().click();
-    await waitForUi(() => expect(hops()?.textContent).toContain("Aging estimated on 07/21/2026"));
-    expect(agingRequestCount).toBe(3);
-    expect(callWS.mock.calls.filter(([r]) => /search_hop|range_hop/.test(r.type))).toEqual([]);
+    await waitForUi(() => expect(button("Save")).toHaveProperty("disabled", false));
+    const beforeHeldRange = agingRequestCount;
+    button("Calculate IBU range")!.click();
+    await waitForUi(() => expect(releaseRange).toBeDefined());
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      grams()!.value = "31,5";
+      grams()!.dispatchEvent(new Event("input", { bubbles: true }));
+      await vi.advanceTimersByTimeAsync(200);
+      expect(agingRequestCount).toBe(beforeHeldRange);
+      expect(button("Save")).toHaveProperty("disabled", true);
+      expect(hops()?.querySelector(".editor")?.textContent).not.toContain("F 0.95");
+      button("Save")!.click();
+      expect(writes()).toHaveLength(0);
+      releaseRange!();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(button("Save")).toHaveProperty("disabled", true);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(agingRequestCount).toBe(beforeHeldRange + 1);
+      expect(button("Save")).toHaveProperty("disabled", false);
+      expect(hops()?.textContent).not.toContain("99 IBU");
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(hops()?.textContent).toContain("Aging estimated on 07/21/2026");
+    expect(callWS.mock.calls.filter(([r]) => /search_hop|range_hop/.test(r.type))).toHaveLength(1);
   }
   if (delayedRead) {
     releaseRange!();
@@ -2052,8 +2154,12 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
       ),
     );
   }
+  await waitForUi(() => expect(button("Save")).toHaveProperty("disabled", false));
+  if (firstPin && !withPreview && !previewFirstPin) {
+    expect(hops()?.querySelector(".editor")?.textContent).not.toContain("Aging estimated on");
+  }
   button("Save")!.click();
-  if (liveSelection || lostAck || firstPin) {
+  if ((liveSelection || lostAck || firstPin) && !partialAckMismatch) {
     await waitForUi(() => expect(button("Check save")).toBeTruthy());
     if (unknownCoverage) {
       expect(button("Save")).toHaveProperty("disabled", true);
@@ -2139,7 +2245,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
     expect(grams()?.value).toBe("31,5");
     expect(button("Save")).toHaveProperty("disabled", true);
     button("Confirm pinned passport")!.click();
-    await nextTick();
+    await waitForUi(() => expect(button("Save")).toHaveProperty("disabled", false));
     expect(hops()?.textContent).not.toContain("Label AA 9 %");
     expect(hops()?.textContent).not.toContain(id);
     expect(grams()?.value).toBe("31,5");
@@ -2147,6 +2253,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
     await waitForUi(() => expect(grams()).toBeFalsy());
   } else if (
     scenario === "other plan" ||
+    partialAckMismatch ||
     scenario === "different pinned aging after lost ACK" ||
     scenario === "different unavailable range reason after lost ACK" ||
     scenario === "absent rather than accepted unavailable range after lost ACK" ||
@@ -2179,29 +2286,40 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
   }
   if (withPreview) {
     expect(saved).toEqual({
+      basis: firstPinPlan.basis,
+      forecast,
       additions: [{ ...dose, grams: 31.5 }, ekgDose],
       packages: { [id]: refreshedCascade, [ekgId]: refreshedEkg },
     });
     editHopPlan()!.click();
-    await waitForUi(() => expect(grams()?.value).toBe("31.5"));
+    await waitForUi(() => {
+      expect(grams()?.value).toBe("31.5");
+      expect(hops()?.querySelector(".calculation ha-expansion-panel")).toBeTruthy();
+    });
     const basis = hops()?.querySelector(".calculation ha-expansion-panel");
     expect(basis?.textContent).toMatch(/Cascade.*07\/21\/2026.*F 0\.95/s);
     expect(basis?.textContent).toMatch(/East Kent Golding.*07\/21\/2026.*F 0\.96/s);
     expect(hops()?.textContent).not.toContain("Different assessment dates");
     expect(hops()?.textContent).toContain("Aging estimated on 07/21/2026");
-    expect(agingRequestCount).toBe(3);
   }
-  if (previewFirstPin) {
+  if (partialAckMismatch) {
+    expect(saved?.packages).not.toEqual(firstPinPlan.packages);
+    expect(hops()?.textContent).not.toContain("Hop plan save confirmed");
+  } else if (previewFirstPin) {
     expect(saved).toEqual(firstPinPlan);
     expect(hops()?.textContent).toContain("Hop plan save confirmed");
     expect(editHopPlan()).toHaveProperty("disabled", false);
     expect(button("Check save")).toBeUndefined();
     expect(
-      callWS.mock.calls.filter(([r]) => r.type === "brewery/batches/preview_hop_aging"),
-    ).toHaveLength(1);
+      callWS.mock.calls.flatMap(([r]) =>
+        r.type === "brewery/batches/preview_hop_calculation" && r.package_revisions?.[id]
+          ? [r.package_revisions[id]]
+          : [],
+      ),
+    ).toEqual([7, 7, 8, 9, 9]);
     expect(
       callWS.mock.calls.filter(([r]) => r.type === "brewery/batches/save_hop_plan"),
-    ).toHaveLength(1);
+    ).toHaveLength(2);
     expect(callWS.mock.calls.filter(([r]) => r.type === "brewery/batches/get")).toHaveLength(2);
   }
   const calls = callWS.mock.calls
@@ -2209,11 +2327,21 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
     .filter((type) => type.includes("hop") || type === "brewery/batches/get");
   expect(calls.slice(calls.indexOf("brewery/batches/save_hop_plan"))).toEqual([
     "brewery/batches/save_hop_plan",
+    ...(previewFirstPin
+      ? ["brewery/batches/preview_hop_calculation", "brewery/batches/save_hop_plan"]
+      : []),
     "brewery/batches/get",
     ...(scenario === "lost read" ? Array(2).fill("brewery/batches/get") : []),
     ...(delayedRead ? ["brewery/batches/get"] : []),
     ...(unknownCoverage ? Array(3).fill("brewery/batches/get") : []),
-    ...(liveSelection ? ["brewery/batches/save_hop_plan", "brewery/batches/get"] : []),
+    ...(withPreview ? ["brewery/batches/preview_hop_calculation"] : []),
+    ...(liveSelection
+      ? [
+          "brewery/batches/preview_hop_calculation",
+          "brewery/batches/save_hop_plan",
+          "brewery/batches/get",
+        ]
+      : []),
   ]);
 }
 

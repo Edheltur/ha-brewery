@@ -170,8 +170,8 @@ class HopPlanTest(unittest.TestCase):
         with self.assertRaises(RevisionConflictError):
             self.planning.accept_hop_plan(draft)
         with self.assertRaises(BatchStartedError):
-            self.planning.refresh_hop_plan_aging(
-                self.batch_id, expected_revision=started.revision
+            self.planning.draft_hop_plan(
+                self.batch_id, self.additions, expected_revision=started.revision
             )
 
     def test_reimport_checks_inputs_without_rewriting_batches(self):
@@ -200,11 +200,6 @@ class HopPlanTest(unittest.TestCase):
         self.assertEqual(
             self.planning.read_hop_plan(self.batch_id), (saved, HopPlanStatus.REASSIGN)
         )
-        with self.assertRaises(HopPlanOutdatedError):
-            self.planning.refresh_hop_plan_aging(
-                self.batch_id, expected_revision=saved.revision
-            )
-
         hops[0]["timing"]["time"]["value"] = 60
         hops[0]["alpha_acid"]["value"] = 10
         hops.reverse()
@@ -286,8 +281,8 @@ class HopPlanTest(unittest.TestCase):
                 "Pinned snapshots must not resolve the live catalog"
             ),
         ):
-            draft = self.planning.refresh_hop_plan_aging(
-                self.batch_id, expected_revision=moved.revision
+            draft = self.planning.draft_hop_plan(
+                self.batch_id, self.additions, expected_revision=moved.revision
             )
         self.assertEqual(self.planning.read(self.batch_id), moved)
         self.assertEqual(draft.plan["additions"], self.additions)
@@ -584,8 +579,9 @@ class HopPlanTest(unittest.TestCase):
             "2026-12-30T10:00:00+05:00",
             expected_revision=accepted.revision,
         )
-        refreshed = self.planning.refresh_hop_plan_aging(
+        refreshed = self.planning.draft_hop_plan(
             self.batch_id,
+            self.additions,
             expected_revision=moved.revision,
         )
         self.assertEqual(refreshed.plan["additions"], self.additions)
