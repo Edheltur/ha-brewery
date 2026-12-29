@@ -1604,9 +1604,9 @@ class MeasurementWebSocketTest(WebSocketTestCase):
             delta=1e-9,
         )
 
-        for sg, reason in (
-            (1.05, "dilution_not_needed"),
-            (1.005, "density_correction_out_of_range"),
+        for sg, reason, expected_close in (
+            (1.05, "dilution_not_needed", {"close_to_target": True}),
+            (1.005, "density_correction_out_of_range", {}),
         ):
             offer = top_up(
                 await record(
@@ -1626,10 +1626,13 @@ class MeasurementWebSocketTest(WebSocketTestCase):
                     "density_stale": False,
                 },
             )
-            if sg == 1.05:
-                self.assertIs(parameters["close_to_target"], True)
-            else:
-                self.assertNotIn("close_to_target", parameters)
+            self.assertEqual(
+                {
+                    key: parameters[key]
+                    for key in parameters.keys() & {"close_to_target"}
+                },
+                expected_close,
+            )
             self.assertNotIn("recommended_top_up_volume", offer["parameters"])
             self.assertNotIn("can_raise_gravity", offer["parameters"])
 
