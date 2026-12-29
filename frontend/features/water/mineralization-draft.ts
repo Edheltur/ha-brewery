@@ -8,6 +8,20 @@ export type MineralizationDraft = {
 };
 
 export const saltForms = saltCatalog.salts.filter(({ ions }) => ions !== null);
+const saltGroups = Map.groupBy(saltForms, (salt) => salt.base_salt_name);
+
+export function sameSaltSelection(left: readonly string[], right: readonly string[]) {
+  const selected = new Set(left);
+  const baseline = new Set(right);
+  if (selected.size !== baseline.size || right.some((name) => !selected.has(name))) return false;
+
+  // Only the first selected form of each base salt is used by the calculation.
+  return [...saltGroups.values()].every((group) => {
+    const belongsToGroup = (name: string) => group.some((salt) => salt.name === name);
+    return left.find(belongsToGroup) === right.find(belongsToGroup);
+  });
+}
+
 const potassiumBicarbonate = "potassium_bicarbonate";
 
 export function availableSaltForms(hasPotassiumTarget: boolean) {
