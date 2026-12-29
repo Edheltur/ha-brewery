@@ -482,7 +482,7 @@ watch(
   },
   { flush: "sync" },
 );
-const calculationError = ref<"stale" | "failed">();
+const calculationError = ref<"stale" | "failed" | "timeout">();
 const searchResult = ref(false);
 const resultHeading = useTemplateRef<HTMLElement>("resultHeading");
 const basisPanel = useTemplateRef<HTMLElement>("basisPanel");
@@ -628,7 +628,7 @@ async function calculate(search: boolean, range = false) {
         calculation.value = undefined;
         calculationError.value = "stale";
       } else {
-        calculationError.value = "failed";
+        calculationError.value = code === "hop_calculation_timeout" ? "timeout" : "failed";
       }
     }
   } finally {
@@ -1567,7 +1567,7 @@ const showCalculation = useDelayedPending(() => calculationPending.value);
             >
           </div>
           <p v-if="calculationError" role="status">
-            {{ t(calculationError === "stale" ? "hop_plan.expired" : "hop_plan.failed") }}
+            {{ t(`hop_plan.${calculationError === "stale" ? "expired" : calculationError}`) }}
           </p>
           <p v-if="previewUpdating" role="status">
             {{ basisPresented ? t("hop_plan.reference") : "—" }}

@@ -847,6 +847,10 @@ class HopCalculationStaleError(ValueError):
     """The calculation can no longer be delivered to the originating session."""
 
 
+class HopCalculationTimeoutError(TimeoutError):
+    """The calculation exceeded its execution deadline."""
+
+
 @contextmanager
 def _hop_calculation_session(
     hass: HomeAssistant,
@@ -879,9 +883,10 @@ def _hop_calculation_session(
             or connection.refresh_token_id != refresh_token_id
             or not user.is_active
             or hass.config.time_zone != time_zone
-            or clock() >= due_at
         ):
             raise HopCalculationStaleError
+        if clock() >= due_at:
+            raise HopCalculationTimeoutError
 
     connection.subscriptions[_HOP_CALCULATION_SESSION] = disconnected
     deadline = asyncio.timeout_at(due_at)
@@ -890,7 +895,7 @@ def _hop_calculation_session(
     except TimeoutError as error:
         if not deadline.expired():
             raise
-        raise HopCalculationStaleError from error
+        raise HopCalculationTimeoutError from error
     finally:
         connection.subscriptions.pop(_HOP_CALCULATION_SESSION, None)
 
@@ -1084,6 +1089,11 @@ async def _async_planning(
     except HopCalculationBusyError:
         connection.send_error(
             msg["id"], "hop_calculation_busy", "Hop calculation is busy"
+        )
+        return
+    except HopCalculationTimeoutError:
+        connection.send_error(
+            msg["id"], "hop_calculation_timeout", "Hop calculation timed out"
         )
         return
     except HopCalculationStaleError:
@@ -1338,6 +1348,11 @@ async def _async_calculate_hop_refinement(
     except HopCalculationBusyError:
         connection.send_error(
             msg["id"], "hop_calculation_busy", "Hop calculation is busy"
+        )
+        return
+    except HopCalculationTimeoutError:
+        connection.send_error(
+            msg["id"], "hop_calculation_timeout", "Hop calculation timed out"
         )
         return
     except HopCalculationStaleError:

@@ -105,6 +105,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
   const mixed = scenario === "independent label and limited aged columns";
   const unsupported = scenario === "zero and unsupported measures";
   let agedOutcome: "limit" | "unconfirmed" | "decrease" = "limit";
+  let rangeError: string | undefined;
   let failSearch = false;
   const readConflict = scenario === "read conflict";
   const collisions = scenario === "colliding package assignments";
@@ -506,10 +507,12 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
           };
           if (request.type === "brewery/batches/range_hop_calculation") {
             await new Promise<void>((resolve) => (releaseRange = resolve));
+            if (rangeError) throw { code: rangeError };
             return {
               ...result,
               confirmation_id: `range:${request.additions?.[0]?.grams}`,
               ...(mixed && {
+                comparison_id: "mixed",
                 ...comparison,
                 direction: "increase",
                 ...(agedOutcome === "unconfirmed" && {
@@ -546,7 +549,6 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
           }
           await new Promise<void>((resolve) => (releaseSearch = resolve));
           if (mixed) {
-            if (failSearch) throw new Error("Search transport failed");
             if (!request.additions?.some(({ in_correction_group }) => in_correction_group))
               return result;
             if (agedOutcome === "unconfirmed") {
@@ -1262,6 +1264,26 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
           (input) => input.value,
         ),
       ).toEqual([expected, "15"]);
+      if (expected === "35") {
+        vi.useFakeTimers();
+        try {
+          const inputs = hops()!.querySelectorAll<HTMLInputElement>(".dose .decimal input");
+          for (const input of inputs) {
+            input.value = "0";
+            input.dispatchEvent(new Event("input", { bubbles: true }));
+          }
+          await vi.advanceTimersByTimeAsync(200);
+          expect(hops()?.querySelector(".bitterness strong:nth-of-type(1)")?.textContent).toBe(
+            "26.4 IBU",
+          );
+          expect(hops()?.querySelector(".bitterness > div:nth-child(2) strong")?.textContent).toBe(
+            "0 IBU",
+          );
+          expect(doseCells().map((row) => row.at(-1))).toEqual(["0 g", "0 g"]);
+        } finally {
+          vi.useRealTimers();
+        }
+      }
       button("Cancel")!.click();
       await nextTick();
       expect(
@@ -1325,33 +1347,59 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
       expect(button("Apply aged doses")).toBe(applyAged);
       expect(hops()?.textContent).toBe(resultText);
       expect(callWS.mock.calls).toHaveLength(beforeRetry);
-      failSearch = true;
-      button("Find hop doses")!.click();
-      releaseSearch!();
-      await vi.advanceTimersByTimeAsync(0);
-      expect(hops()?.textContent).toContain("Calculation unavailable");
-      expect(button("Apply aged doses")).toBe(applyAged);
-      failSearch = false;
-      button("Find hop doses")!.click();
-      releaseSearch!();
-      await vi.advanceTimersByTimeAsync(0);
-      expect(button("Apply aged doses")).toBeDefined();
-      expect(callWS.mock.calls.slice(beforeRetry).map(([request]) => request.type)).toEqual(
-        Array(2).fill("brewery/batches/search_hop_calculation"),
-      );
-      const inputs = hops()!.querySelectorAll<HTMLInputElement>(".dose .decimal input");
-      for (const input of inputs) {
-        input.value = "0";
-        input.dispatchEvent(new Event("input", { bubbles: true }));
+      async function requestRange(comparisonId: string | undefined) {
+        releaseRange = undefined;
+        button("Calculate IBU range")!.click();
+        await vi.advanceTimersByTimeAsync(0);
+        const request = callWS.mock.calls.at(-1)?.[0];
+        expect(request?.type).toBe("brewery/batches/range_hop_calculation");
+        if (comparisonId) expect(request).toMatchObject({ comparison_id: comparisonId });
+        else expect(request).not.toHaveProperty("comparison_id");
+        releaseRange!();
+        await vi.advanceTimersByTimeAsync(0);
       }
-      await vi.advanceTimersByTimeAsync(200);
-      expect(hops()?.querySelector(".bitterness strong:nth-of-type(1)")?.textContent).toBe(
-        "26.4 IBU",
+      await requestRange("mixed");
+      const priorForecast = hops()?.querySelector(".bitterness");
+      const priorRange = hops()?.querySelector(".current-range");
+      const rangeText = priorRange?.textContent;
+      const forecastText = priorForecast?.textContent;
+      expect(rangeText).toContain("1/27");
+      const beforeTimeout = callWS.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(callWS.mock.calls).toHaveLength(beforeTimeout);
+      rangeError = "hop_calculation_timeout";
+      await requestRange("mixed");
+      expect(hops()?.textContent).toContain("Calculation timed out. Run it again.");
+      expect(hops()?.querySelector(".bitterness")).toBe(priorForecast);
+      expect(priorForecast?.textContent).toBe(forecastText);
+      expect(hops()?.querySelector(".current-range")).toBe(priorRange);
+      expect(priorRange?.textContent).toBe(rangeText);
+      expect(root.activeElement).toBe(applyAged);
+      expect(callWS.mock.calls).toHaveLength(beforeTimeout + 1);
+      rangeError = undefined;
+      await requestRange("mixed");
+      rangeError = "hop_confirmation_stale";
+      await requestRange("mixed");
+      expect(hops()?.textContent).toContain("The estimate is no longer current");
+      expect(hops()?.querySelector(".bitterness")).toBeNull();
+      expect(button("Apply aged doses")).toBeUndefined();
+
+      card.hass = { ...context, language: "ru" };
+      await vi.dynamicImportSettled();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(root.querySelector(".calculation")?.textContent).toContain(
+        "Оценка больше не актуальна",
       );
-      expect(hops()?.querySelector(".bitterness > div:nth-child(2) strong")?.textContent).toBe(
-        "0 IBU",
-      );
-      expect(doseCells().map((row) => row.at(-1))).toEqual(["0 g", "0 g"]);
+      card.hass = context;
+      await vi.advanceTimersByTimeAsync(0);
+
+      rangeError = "hop_calculation_timeout";
+      await requestRange(undefined);
+      button("Save")!.click();
+      await vi.advanceTimersByTimeAsync(0);
+      const writes = callWS.mock.calls.filter(([r]) => r.type === "brewery/batches/save_hop_plan");
+      expect(writes).toHaveLength(1);
+      expect(writes[0][0]).not.toHaveProperty("confirmation_id");
     } finally {
       vi.useRealTimers();
     }

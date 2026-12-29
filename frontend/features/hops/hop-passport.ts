@@ -72,10 +72,15 @@ export function passportDateToday(timeZone?: string) {
 
 export const passportTimeoutMs = 15_000;
 
+export class PassportReadTimeout extends Error {}
+
 export function readPassportDeadline<T>(request: Promise<T>) {
   let timeout: ReturnType<typeof setTimeout>;
   const timed = new Promise<never>((_, reject) => {
-    timeout = setTimeout(() => reject(new Error("Passport read timed out")), passportTimeoutMs);
+    timeout = setTimeout(
+      () => reject(new PassportReadTimeout("Passport read timed out")),
+      passportTimeoutMs,
+    );
   });
   return Promise.race([request, timed]).finally(() => clearTimeout(timeout));
 }
