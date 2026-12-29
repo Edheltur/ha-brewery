@@ -1604,9 +1604,10 @@ class MeasurementWebSocketTest(WebSocketTestCase):
             delta=1e-9,
         )
 
+        missing_close = object()
         for sg, reason, expected_close in (
-            (1.05, "dilution_not_needed", {"close_to_target": True}),
-            (1.005, "density_correction_out_of_range", {}),
+            (1.05, "dilution_not_needed", True),
+            (1.005, "density_correction_out_of_range", missing_close),
         ):
             offer = top_up(
                 await record(
@@ -1626,12 +1627,8 @@ class MeasurementWebSocketTest(WebSocketTestCase):
                     "density_stale": False,
                 },
             )
-            self.assertEqual(
-                {
-                    key: parameters[key]
-                    for key in parameters.keys() & {"close_to_target"}
-                },
-                expected_close,
+            self.assertIs(
+                parameters.get("close_to_target", missing_close), expected_close
             )
             self.assertNotIn("recommended_top_up_volume", offer["parameters"])
             self.assertNotIn("can_raise_gravity", offer["parameters"])
