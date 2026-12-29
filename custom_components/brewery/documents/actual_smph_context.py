@@ -148,6 +148,7 @@ class _WortChange:
     changes_composition: bool
     terminal_supported: bool
     sugar: SugarDose | None = None
+    unknown_extract: bool = False
 
 
 def _changes(
@@ -176,6 +177,10 @@ def _changes(
             entry["type"] == "transfer" and entry["stage"] != "transfer"
         ):
             changes.append(_WortChange(position, None, True, False))
+        elif entry["type"] == "gravity_ingredient_added":
+            changes.append(
+                _WortChange(position, None, True, False, unknown_extract=True)
+            )
         elif (
             entry["type"] == "ingredient_added"
             and entry["ingredient_kind"] == "fermentable"
@@ -198,6 +203,7 @@ def _changes(
                     True,
                     sugar is not None,
                     sugar,
+                    unknown_extract=sugar is None,
                 )
             )
     return changes
@@ -772,7 +778,11 @@ def build_actual_smph_context(
         times,
         prepare_profile=prepare_profile,
     )
-    if unconfirmed_boil or unconfirmed_extract(brew, {"mashing", "cooling"}):
+    if (
+        unconfirmed_boil
+        or unconfirmed_extract(brew, {"mashing", "cooling"})
+        or any(change.unknown_extract for change in changes)
+    ):
         profile = None
         profile_issue = Issue.UNSUPPORTED_VOLUME_HISTORY
     if malt_sg is None and gravity.value is not None:

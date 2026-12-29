@@ -1967,7 +1967,7 @@
     "missing_boil": "Boil settings are missing.",
     "missing_pre_boil_volume": "Planned pre-boil volume is missing.",
     "missing_chiller": "No cooling method supported by the model is set.",
-    "missing_extract_contribution": "Check the fermentable type, mass, yield and timing. The model requires a supported dry sugar dose or a consistent extract balance.",
+    "missing_extract_contribution": "The extract volume contribution is unknown or inconsistent. Check the fermentable type, mass, yield and timing.",
     "missing_cooling_sugar_distribution": "The contribution of cooling sugar to the kettle and fermenter is unknown for one-pass chilling.",
     "dry_sugar_basis": "Dry sugar volume is estimated at 0.63 L per kg. The gravity correction and malt background use malt extract.",
     "current_dose": "Current",

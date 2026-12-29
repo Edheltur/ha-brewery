@@ -337,6 +337,15 @@ class ActualSmphContextTest(TestCase):
                 self.assertAlmostEqual(context.evaporation.value, evaporation)
                 self.assertAlmostEqual(context.gravity.value, 1.070)
                 self.assertAlmostEqual(context.malt_sg, 1.059818, places=6)
+                ingredients[-1]["yield"] = {}
+                unknown = build_actual_smph_context(
+                    brew, KettlePlan(chiller="immersion")
+                )
+                self.assertIsNone(unknown.profile)
+                self.assertEqual(
+                    unknown.profile_issue, Issue.UNSUPPORTED_VOLUME_HISTORY
+                )
+                ingredients[-1]["yield"] = {"fine_grind": quantity(80, "%")}
                 dose["amount"] = quantity(0, "g")
                 canceled = build_actual_smph_context(
                     brew, KettlePlan(chiller="immersion")
