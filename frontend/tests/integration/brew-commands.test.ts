@@ -1632,8 +1632,16 @@ it("previews gravity raise without writing and clears input across portion and r
   const oldRequest = previewsAndWrites().at(-1);
   expect(oldRequest).toMatchObject({ extract_percent: 81, portion_id: "a" });
 
-  fixture.disconnect();
-  await fixture.readyWithoutSnapshot();
+  const nextConnection = Object.assign(new EventTarget(), {
+    connected: true,
+    subscribeMessage: fixture.socket.subscribeMessage,
+  });
+  const subscriptionCount = fixture.subscribers.length;
+  fixture.card.hass = {
+    ...fixture.client,
+    connection: nextConnection as HomeAssistant["connection"],
+  };
+  await waitForUi(() => expect(fixture.subscribers).toHaveLength(subscriptionCount + 1));
   fixture.push({ ...snapshot, revision: snapshot.revision + 1 });
   await waitForUi(() => {
     expect(fixture.button("Raise gravity")).toHaveProperty("disabled", false);
