@@ -451,20 +451,6 @@
       "total_mass": "Total grain mass: {mass}",
       "conditioning_instruction": "For {grain} of grain at {percentage}, use {water} of water"
     },
-    "operation_states": {
-      "not_applicable": {
-        "title": "Not applicable"
-      },
-      "blocked": {
-        "title": "Blocked"
-      },
-      "available": {
-        "title": "Available"
-      },
-      "completed": {
-        "title": "Completed"
-      }
-    },
     "timing": {
       "at_stage_start": "At stage start",
       "at_stage_end": "At stage end",
@@ -481,10 +467,6 @@
       "title": "Finish this stage?",
       "warning": "Some actions are still incomplete",
       "confirm": "Finish stage"
-    },
-    "recipe_addition": {
-      "numbered": "{command} #{number} · {name}, {amount}",
-      "unnumbered": "{command} · {name}, {amount}"
     }
   },
   "salts": {
@@ -510,8 +492,7 @@
       "title": "Sodium chloride (table salt)"
     },
     "calcium_carbonate": {
-      "title": "Calcium carbonate (chalk)",
-      "description": "In untreated water, the ion contribution of chalk depends on dissolution and is treated as unknown."
+      "title": "Calcium carbonate (chalk)"
     }
   },
   "water_profiles": {
@@ -627,7 +608,6 @@
   "brew": {
     "gravity_raise": {
       "title": "Raise gravity",
-      "choose_portion": "Choose a portion",
       "extract_percent": "Soluble extract in the ingredient",
       "calculate": "Calculate addition",
       "estimate": "Estimated dose: {dose}. Estimated final volume at 20 °C: {volume}.",
@@ -1067,11 +1047,6 @@
       }
     },
     "title": "Brew day",
-    "states": {
-      "planned": {
-        "title": "Planned"
-      }
-    },
     "measurements": {
       "volume": {
         "title": "Volume"
@@ -1122,23 +1097,6 @@
       },
       "end": {
         "title": "End"
-      }
-    },
-    "ingredient_kinds": {
-      "fermentable": {
-        "title": "Extract source"
-      },
-      "hop": {
-        "title": "Hops"
-      },
-      "malt": {
-        "title": "Malt"
-      },
-      "miscellaneous": {
-        "title": "Miscellaneous"
-      },
-      "acid": {
-        "title": "Acid"
       }
     },
     "acids": {
@@ -1233,44 +1191,29 @@
         "text": "Text"
       },
       "actions": {
-        "add_entry": "Add entry",
         "edit_entry": "Edit entry",
         "save_entry": "Save entry",
-        "delete_entry": "Delete entry",
-        "choose_action": "Choose action"
+        "delete_entry": "Delete entry"
       },
       "title": "Brew log",
-      "empty": "No entries yet",
-      "delete_question": "Delete this journal entry? Brew results will be recalculated.",
-      "no_actions": "No actions are available at this time"
+      "delete_question": "Delete this journal entry? Brew results will be recalculated."
     },
     "fields": {
       "planned_at": "Planned start",
       "started_at": "Actual start",
       "stage": "Stage",
-      "stage_started_at": "Stage started at",
       "planned_duration": "Planned duration",
       "elapsed_duration": "Elapsed time",
-      "planned_time": "Planned time",
-      "actual_time": "Actual time",
-      "progress": "Progress",
       "sparge_water_volume": "Sparge water",
       "sparge_water_added": "Sparge water added",
       "sparge_water_remaining": "Remaining",
-      "next_portion": "Next portion",
-      "boil_start_volume": "Pre-boil volume",
-      "boil_end_volume": "Post-boil volume",
-      "recommended_top_up_volume": "Recommended water top-up",
-      "transfer_volume": "Transfer volume",
       "total_transfer_volume": "Total transferred volume",
       "residual_volume": "Kettle residual volume",
-      "cooling_duration": "Cooling duration",
       "cooling_rate": "Cooling rate"
     },
     "actions": {
       "open_report": "Open report",
       "open_journal": "Open log",
-      "start_brew": "Start brew",
       "open": "Open brew",
       "reload": "Reload",
       "add_sparge_water": "Add sparge water",
@@ -1353,11 +1296,7 @@
       "target_ions": "Target ion concentrations"
     },
     "actions": {
-      "import_recipe": "Import recipe",
-      "reimport_recipe": "Update from BeerJSON",
-      "select_recipe": "Select recipe",
-      "create_from_brew": "Create recipe from brew",
-      "print_recipe": "Print recipe"
+      "reimport_recipe": "Update from BeerJSON"
     },
     "author_water_treatment": {
       "title": "Author’s water treatment",
@@ -1449,8 +1388,6 @@
       "type_other": "Other recipe type"
     },
     "messages": {
-      "invalid_format": "Invalid BeerJSON at {path}",
-      "incomplete_recipe": "The recipe is incomplete",
       "bjcp_outside_range": "Outside style range",
       "bjcp_style_with_original": "{translation} ({original})"
     }
@@ -1665,59 +1602,10 @@
       }
     },
     "actions": {
-      "plan_brew": "Plan brew",
-      "reschedule_brew": "Reschedule brew",
-      "select_milling_grain": "Select grain for milling",
       "confirm_milling_selection": "Confirm milling selection"
     },
     "messages": {
-      "milling_selection_outdated": "Milling selection was reset after the recipe changed. Review the grain before brewing",
-      "water_plan_outdated": "The water plan is out of date.",
-      "water_plan_required": "A water plan is required."
-    },
-    "history": {
-      "title": "Batch history",
-      "sections": {
-        "brew": {
-          "title": "Brew"
-        },
-        "fermentation": {
-          "title": "Fermentation"
-        },
-        "packagings": {
-          "title": "Packaging"
-        },
-        "carbonations": {
-          "title": "Carbonation"
-        },
-        "conditioning": {
-          "title": "Conditioning"
-        },
-        "labelings": {
-          "title": "Labels"
-        },
-        "tastings": {
-          "title": "Tastings"
-        }
-      },
-      "fields": {
-        "planned_at": "Planned start",
-        "started_at": "Actual start",
-        "ended_at": "End time",
-        "occurred_at": "Time of event",
-        "tasted_at": "Tasting date",
-        "method": "Method",
-        "photos": "Photos",
-        "notes": "Notes"
-      },
-      "carbonation_methods": {
-        "priming": {
-          "title": "Priming"
-        },
-        "forced": {
-          "title": "Forced carbonation"
-        }
-      }
+      "milling_selection_outdated": "Milling selection was reset after the recipe changed. Review the grain before brewing"
     }
   },
   "water": {
@@ -1744,7 +1632,6 @@
       "balanced": "Balanced",
       "hoppy": "Hoppy"
     },
-    "title": "Water treatment",
     "ions": {
       "calcium": {
         "title": "Calcium"
@@ -1785,35 +1672,15 @@
         "title": "Sparge water"
       }
     },
-    "modes": {
-      "direct": {
-        "title": "Calculate ion concentrations"
-      },
-      "inverse": {
-        "title": "Calculate salt dosages"
-      }
-    },
     "fields": {
       "profile": "Water profile",
       "concentration_unit": "mg/l",
       "target": "Target",
-      "actual": "Actual",
-      "deviation": "Deviation",
-      "dosage": "Dosage",
-      "mass": "Mass",
-      "volume": "Volume",
-      "source_water": "Source water",
-      "mash_water_volume": "Mash water volume",
-      "sparge_water_volume": "Sparge water volume",
-      "sparge_water_reserve_volume": "Sparge water reserve"
+      "actual": "Actual"
     },
     "actions": {
       "use_profile": "Use composition",
-      "fix_concentrations": "Edit concentrations",
-      "calculate": "Calculate",
-      "calculate_dosages": "Calculate dosages",
-      "accept_salt_additions": "Accept salt dosages",
-      "clear_target": "Clear target"
+      "fix_concentrations": "Edit concentrations"
     },
     "messages": {
       "extract_no_target": "If the extract’s mineral content is unknown, start with reverse-osmosis water without added salts.",
@@ -1834,7 +1701,6 @@
   },
   "tasks": {
     "title": "Preparation tasks",
-    "list_title": "Brewery",
     "preparation": {
       "freeze_prechiller_ice": "Freeze ice for the pre-chiller · {recipe_name}",
       "collect_ro_water": "Collect reverse-osmosis water · {recipe_name}"
@@ -1843,23 +1709,15 @@
       "freeze_prechiller_ice": "Freeze ice for the pre-chiller",
       "collect_ro_water": "Collect reverse-osmosis water"
     },
-    "shopping": {
-      "malt": "Malt · {name}, {amount}",
-      "hop": "Hops · {name}, {amount}",
-      "yeast": "Yeast · {name}, {amount}"
-    },
     "actions": {
       "add_preparation": "Add tasks ({count})",
       "check_todo": "Check to-do lists",
       "open_preparation_list": "Open preparation list",
-      "add_shopping": "Add items to shopping list",
       "open_shopping_list": "Open shopping list",
       "retry_failed": "Retry ({count})"
     },
     "fields": {
-      "due_date": "Due date",
-      "required_amount": "Required quantity",
-      "purchase_amount": "Quantity to buy"
+      "due_date": "Due date"
     },
     "results": {
       "sending": "Adding preparation tasks…",
@@ -2328,17 +2186,14 @@
       "number_step": "Step {step} from {start}"
     },
     "card": {
-      "title": "Brewery",
       "current_brew_title": "Current brew",
       "no_active_brews": "No active brews",
-      "no_active_brews_description": "Plan and start a brew in the catalog",
-      "recipe_count": "{count, plural, =0 {No recipes} one {# recipe} other {# recipes}}"
+      "no_active_brews_description": "Plan and start a brew in the catalog"
     },
     "actions": {
       "save": "Save",
       "cancel": "Cancel",
       "confirm": "Confirm",
-      "close": "Close",
       "select": "Select",
       "retry": "Retry",
       "refresh": "Refresh"
@@ -2348,18 +2203,10 @@
       "loading": "Loading…",
       "no_data": "No data",
       "unknown": "Unknown",
-      "unavailable": "Unavailable",
-      "not_set": "Not set"
+      "unavailable": "Unavailable"
     },
     "fields": {
-      "name": "Name",
-      "amount": "Amount",
-      "unit": "Unit",
-      "date": "Date",
-      "time": "Time",
-      "duration": "Duration",
-      "temperature": "Temperature",
-      "notes": "Notes"
+      "amount": "Amount"
     },
     "shopping": {
       "fermentable_dry_extract": "Dry extract",
@@ -2435,9 +2282,7 @@
       "hops": "Hops",
       "cultures": "Cultures",
       "miscellaneous": "Other ingredients",
-      "water": "Water",
       "empty": "No ingredients listed",
-      "back": "Back to catalog",
       "packages": "packs",
       "pieces": "pcs"
     }

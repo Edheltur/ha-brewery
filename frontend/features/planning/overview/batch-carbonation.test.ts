@@ -1822,51 +1822,85 @@ it("shows only missing recommendation inputs and distinguishes pending, failure 
   expect(ui.writes()).toHaveLength(1);
 });
 
-it("dates a compact journal in HA time and corrects one reading independently", async () => {
-  const entry: Row = {
-    ...row,
-    started_at: "2026-12-26T09:15:00Z",
-    ended_at: "2026-12-26T09:31:00Z",
-    target_vols: 1.9,
-    final_measurements: { pressure_bar: 0.6, temperature_c: 4 },
-    facts: [
-      { id: "reading", kind: "pressure_reading", at: "2026-12-26T09:24:37Z", pressure_bar: 0.8 },
-      { id: "before", kind: "co2_added", at: "2026-12-26T09:25:00Z", pressure_before_bar: 0 },
-      { id: "after", kind: "co2_added", at: "2026-12-26T09:26:00Z", pressure_after_bar: 0.6 },
-      { id: "empty", kind: "co2_added", at: "2026-12-26T09:27:00Z" },
-      {
-        id: "both",
-        kind: "co2_added",
-        at: "2026-12-26T09:30:00Z",
-        pressure_before_bar: 0.8,
-        pressure_after_bar: 1.2,
-      },
-    ],
-  };
-  const ui = mount([entry]);
-  ui.client.value = {
-    ...ui.client.value,
-    locale: { time_format: "24", number_format: "decimal_comma" },
-  };
-  await ui.click(/#original/);
-  const event = (index: number) =>
-    ui.root.querySelectorAll("li")[index]!.textContent!.replace(/\s+/g, " ").trim();
-  await vi.waitFor(() => expect(ui.root.textContent).toContain("16 min"));
-  expect(ui.root.textContent).toContain("Target · 1,9 vols");
-  expect(ui.root.textContent).toContain("Final gauge pressure · 0,6 bar");
-  expect(event(0)).toMatch(/^14:30 · CO₂ added · 0,8 → 1,2 bar/);
-  expect(event(1)).toMatch(/^14:27 · CO₂ added Correct entry/);
-  expect(event(2)).toContain("after 0,6 bar");
-  expect(event(3)).toContain("before 0 bar");
-  await ui.click(/^Correct reading$/);
-  expect(ui.field(/^Time of action$/).value).toBe("2026-12-26T14:24:37");
-  ui.input(/^Gauge pressure$/, "0.9");
-  await ui.click(/^Save$/);
-  expect(ui.writes()[0]?.session).toEqual({
-    ...entry,
-    facts: [{ ...entry.facts![0], pressure_bar: 0.9 }, ...entry.facts!.slice(1)],
-  });
-});
+it.each([undefined, "valve-assignment"])(
+  "corrects a compact journal reading with assignment %s independently",
+  async (assignment) => {
+    const entry: Row = {
+      ...row,
+      started_at: "2026-12-26T09:15:00Z",
+      ended_at: "2026-12-26T09:31:00Z",
+      target_vols: 1.9,
+      final_measurements: { pressure_bar: 0.6, temperature_c: 4 },
+      spunding_assignments: [
+        {
+          id: "valve-assignment",
+          source_id: "valve",
+          started_at: "2026-12-26T09:15:00Z",
+          ended_at: "2026-12-26T09:31:00Z",
+        },
+      ],
+      temperature_assignments: [
+        {
+          id: "beer",
+          source_id: "sensor.beer",
+          started_at: "2026-12-26T09:15:00Z",
+          ended_at: "2026-12-26T09:31:00Z",
+        },
+      ],
+      facts: [
+        {
+          id: "reading",
+          kind: "pressure_reading",
+          at: "2026-12-26T09:24:37Z",
+          pressure_bar: 0.8,
+          ...(assignment ? { spunding_assignment_id: assignment } : {}),
+          temperature_c: 4,
+          temperature_assignment_id: "beer",
+          temperature_at: "2026-12-26T09:23:51Z",
+        },
+        { id: "before", kind: "co2_added", at: "2026-12-26T09:25:00Z", pressure_before_bar: 0 },
+        { id: "after", kind: "co2_added", at: "2026-12-26T09:26:00Z", pressure_after_bar: 0.6 },
+        { id: "empty", kind: "co2_added", at: "2026-12-26T09:27:00Z" },
+        {
+          id: "both",
+          kind: "co2_added",
+          at: "2026-12-26T09:30:00Z",
+          pressure_before_bar: 0.8,
+          pressure_after_bar: 1.2,
+        },
+      ],
+    };
+    const ui = mount([entry]);
+    ui.client.value = {
+      ...ui.client.value,
+      locale: { time_format: "24", number_format: "decimal_comma" },
+    };
+    await ui.click(/#original/);
+    const event = (index: number) =>
+      ui.root.querySelectorAll("li")[index]!.textContent!.replace(/\s+/g, " ").trim();
+    await vi.waitFor(() => expect(ui.root.textContent).toContain("16 min"));
+    expect(ui.root.textContent).toContain("Target · 1,9 vols");
+    expect(ui.root.textContent).toContain("Final gauge pressure · 0,6 bar");
+    expect(event(0)).toMatch(/^14:30 · CO₂ added · 0,8 → 1,2 bar/);
+    expect(event(1)).toMatch(/^14:27 · CO₂ added Correct entry/);
+    expect(event(2)).toContain("after 0,6 bar");
+    expect(event(3)).toContain("before 0 bar");
+    await ui.click(/^Correct reading$/);
+    expect(ui.field(/^Time of action$/).value).toBe("2026-12-26T14:24:37");
+    ui.input(/^Gauge pressure$/, "0.9");
+    ui.loseNext();
+    await ui.click(/^Save$/);
+    expect(ui.writes()[0]?.expected_revision).toBe(1);
+    expect(ui.writes()[0]?.session).toEqual({
+      ...entry,
+      facts: [{ ...entry.facts![0], pressure_bar: 0.9 }, ...entry.facts!.slice(1)],
+    });
+    await ui.click(/^Read saved session$/);
+    await vi.waitFor(() => expect(ui.root.querySelector("form")).toBeNull());
+    expect(ui.rows.get("A")![0]).toEqual(ui.writes()[0]?.session);
+    expect(ui.writes()).toHaveLength(1);
+  },
+);
 
 it.each([
   ["2026-12-31T19:00:20Z", "Jan 1, 2027, 00:00", "< 1 min"],

@@ -1314,11 +1314,11 @@ function submitFact() {
       kind: draft.kind,
       pressure_bar: pressure,
       sg_20_20: numeric(draft.gravity),
-      spunding_assignment_id:
-        previous?.spunding_assignment_id ??
-        (draft.kind === "pressure_reading" || draft.kind === "spunding_setting"
+      spunding_assignment_id: previous
+        ? previous.spunding_assignment_id
+        : draft.kind === "pressure_reading" || draft.kind === "spunding_setting"
           ? valveAtTime?.id
-          : undefined),
+          : undefined,
       pressure_before_bar: numeric(draft.before),
       pressure_after_bar: numeric(draft.after),
       temperature_c: ["pressure_reading", "temperature_reading", "co2_added"].includes(draft.kind)

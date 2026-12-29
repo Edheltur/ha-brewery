@@ -18,6 +18,19 @@ module.exports = {
         node.style.setProperty("--ha-font-size-m", `${size}px`);
       }, fontSize);
     }
+    await page.waitForFunction(() => document.querySelector("brewery-card")?.hass?.locale);
+    const setLocale = () =>
+      card.evaluate((node, language) => {
+        node.hass = {
+          ...node.hass,
+          locale: {
+            ...node.hass.locale,
+            number_format: language === "en" ? "decimal_comma" : "comma_decimal",
+            time_format: language === "en" ? "24" : "12",
+          },
+        };
+      }, language);
+    await setLocale();
     const editor = card.locator("fieldset.carbonation");
     const label = (key) => page.evaluate((key) => fixture.message(`carbonation.${key}`), key);
     const action = async (key, root = editor) =>
@@ -103,6 +116,33 @@ module.exports = {
         .click();
       await row(`session-${which}`).click();
     }
+    async function checkLabel(button) {
+      assert.ok(
+        await button.evaluate((control) => {
+          const internal = control.shadowRoot.querySelector("wa-button, button");
+          if (!internal) return false;
+          const nodes = [...control.childNodes];
+          const host = internal.getBoundingClientRect();
+          const lines = nodes
+            .flatMap((node) => {
+              const range = document.createRange();
+              range.selectNodeContents(node);
+              return [...range.getClientRects()];
+            })
+            .filter((line) => line.width > 0);
+          return (
+            lines.length > 0 &&
+            lines.every(
+              (line) =>
+                line.left >= host.left - 1 &&
+                line.right <= Math.min(host.right + 1, innerWidth) &&
+                line.top >= host.top - 1 &&
+                line.bottom <= host.bottom + 1,
+            )
+          );
+        }),
+      );
+    }
     await catalogBatch("a");
     await click("back");
     await row("second-a").click();
@@ -116,6 +156,7 @@ module.exports = {
       assert.ok(bounds && available && bounds.width >= 24 && bounds.height >= 24);
       assert.ok(bounds.x >= available.x - 1);
       assert.ok(bounds.x + bounds.width <= available.x + available.width + 1);
+      await checkLabel(submit);
     }
     await form.locator('[data-form-field="started"] input').fill("2026-10-23T12:15:23");
     await form.locator('[data-form-field="ended"] input').fill("2026-10-23T13:30:56");
@@ -329,6 +370,54 @@ module.exports = {
       assert.deepEqual(bounds, { disabled: true, complete: true });
       await page.keyboard.press("Escape");
       await busy.waitFor({ state: "hidden" });
+      await click("cancel", form);
+      await card.locator(".navigation ha-button").first().click();
+      await card.locator(".batches ha-list-item-button").filter({ hasText: "Dry stout" }).click();
+      await setLocale();
+      await checkLabel(await action("new"));
+      await click("new");
+      await checkLabel(await action("start", form));
+      await form.locator('[data-form-field="started"] input').fill("2026-10-23T12:15:23");
+      await click("start", form);
+      await form.waitFor({ state: "hidden" });
+      const created = (await writes()).at(-1);
+      assert.equal(created.batch_id, "batch-1");
+      assert.ok(created.session.started_at);
+      assert.equal(created.session.ended_at, undefined);
+      const pressureField = async (key) =>
+        form.getByRole("textbox", {
+          name: (await label(key)).replace(/, (bar|бар)$/, ""),
+          exact: true,
+        });
+      await click("co2_added");
+      await (await pressureField("pressure_before")).fill("0,8");
+      await (await pressureField("pressure_after")).fill("1,2");
+      await checkLabel(await action("co2_added", form));
+      await click("co2_added", form);
+      await form.waitFor({ state: "hidden" });
+      const gasWrite = (await writes()).at(-1);
+      const gas = gasWrite.session.facts.at(-1);
+      assert.equal(gas.pressure_before_bar, 0.8);
+      assert.equal(gas.pressure_after_bar, 1.2);
+      await click("history", historyPanel);
+      const line = historyPanel.locator("li").filter({ hasText: await label("co2_fact") });
+      const formatted = language === "en" ? "0,8 → 1,2 bar" : "0.8 → 1.2 бар";
+      await line.getByText(formatted, { exact: false }).waitFor();
+      assert.match(
+        await line.locator("time").innerText(),
+        language === "en" ? /^04:05$/ : /4:05.*AM/i,
+      );
+      await checkLabel(await action("edit_entry", line));
+      await click("edit_entry", line);
+      await (await pressureField("pressure_after")).fill("0");
+      await form.locator('input[type="datetime-local"]').fill("2026-10-24T05:30:24");
+      const correction = await save(gasWrite.expected_revision + 1);
+      assert.deepEqual(correction.facts.at(-1), {
+        ...gas,
+        at: correction.facts.at(-1).at,
+        pressure_after_bar: 0,
+      });
+      assert.equal(new Date(correction.facts.at(-1).at).toISOString(), "2026-10-24T02:30:24.000Z");
     }
     return { card, check };
   },

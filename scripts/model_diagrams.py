@@ -170,11 +170,9 @@ def process_diagram(process, locale):
             continue
         name = stage["name"]
         lines.append(f'    s_{name}["{labels["stages"][name]["title"]}"]')
-    lines.append(f"    planned([{locale['brew']['states']['planned']['title']}])")
-    lines.append(
-        f"    planned -->|{locale['brew']['actions']['start_brew']}| "
-        f"s_{process['initial_stage']}"
-    )
+    planning = locale["ui"]["planning"]
+    lines.append(f"    planned([{planning['batch_states']['planned']}])")
+    lines.append(f"    planned -->|{planning['start']}| s_{process['initial_stage']}")
     for stage in stages:
         local = stage.get("commands", [])
         if not any("to" in command for command in local):
