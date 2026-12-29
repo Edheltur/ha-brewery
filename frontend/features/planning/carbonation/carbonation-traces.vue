@@ -152,12 +152,13 @@ watch(
     };
     const refresh = async () => {
       timer = undefined;
-      if (!visible.value) return;
+      const owner = hass.value;
+      if (!visible.value || !owner) return;
       const window = gravityWindow(props.session, batch, Date.now());
       if (!window) return;
       busy = true;
       dirty = false;
-      const points = await recordedGravity(client, id, window, authorized, () => current);
+      const points = await recordedGravity(owner, id, window, authorized, () => current);
       busy = false;
       if (!current) return;
       if (!visible.value) {
@@ -264,7 +265,6 @@ watch(
       .filter((point): point is { x: number; y: number } => point.y !== null)
       .sort((a, b) => a.x - b.x);
     if (!sorted.length) return;
-    const client = hass.value;
     let active = true;
     cleanup(() => {
       active = false;
@@ -275,6 +275,8 @@ watch(
       (_point, index) => index % every === 0 || index === sorted.length - 1,
     );
     whenVisible(() => {
+      const client = hass.value;
+      if (!client) return;
       void callBreweryWS(client, {
         type: "brewery/carbonation/calculate",
         target_vols: target,
@@ -397,16 +399,17 @@ watch(
     () => hiddenTemperatureChanges.value,
   ],
   (_, _previous, cleanup) => {
-    const owner = hass.value;
     const { method, temperature_assignments: assignments, ended_at: end } = props.session;
     if (temperatures.value.length) temperatures.value = [];
-    temperaturePending.value = Boolean(method !== "priming" && owner && assignments?.length);
-    if (!owner || !assignments?.length || method === "priming" || !online.value) return;
+    temperaturePending.value = Boolean(method !== "priming" && hass.value && assignments?.length);
+    if (!hass.value || !assignments?.length || method === "priming" || !online.value) return;
     let current = true;
     cleanup(() => {
       current = false;
     });
     whenVisible(() => {
+      const owner = hass.value;
+      if (!owner) return;
       const now = Date.now();
       void Promise.all(
         assignments.map(async (assignment) => {

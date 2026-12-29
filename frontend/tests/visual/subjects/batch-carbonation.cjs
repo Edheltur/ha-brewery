@@ -188,7 +188,7 @@ module.exports = async function batchCarbonation(page, url, width, language) {
     });
     assert.equal(await tab.getAttribute("aria-selected"), "true");
     assert.ok(await panel.isVisible());
-    await tab.focus();
+    await tab.press("End");
     await visibleSelection(page, tab, width, true);
   } finally {
     await cdp.detach();

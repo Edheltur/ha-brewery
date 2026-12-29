@@ -854,6 +854,9 @@ it.each(["reconnect", "replacement"])(
     publish(8);
     hold = false;
     await settleChart();
+    const refreshedClient = vi.fn((request: Request) => callWS(request));
+    client.value = { ...client.value, callWS: refreshedClient as HomeAssistant["callWS"] };
+    await settleChart();
     expect(callWS.mock.calls).toHaveLength(5);
 
     visible.value = true;
@@ -876,6 +879,7 @@ it.each(["reconnect", "replacement"])(
     });
     expect(requests(history)).toHaveLength(3);
     expect(requests(stats)).toHaveLength(3);
+    expect(refreshedClient).toHaveBeenCalledTimes(3);
     expect(requests(calculate)).toHaveLength(2);
   },
 );

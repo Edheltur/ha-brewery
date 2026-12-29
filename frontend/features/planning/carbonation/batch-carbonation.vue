@@ -883,6 +883,7 @@ function stableJson(value: unknown): string {
 }
 
 let readSequence = 0;
+let entrySequence = 0;
 function valveAssignmentKey(row?: Session) {
   const assignment = activeValve(row);
   return assignment && JSON.stringify([assignment.id, assignment.source_id, assignment.started_at]);
@@ -908,7 +909,10 @@ function invalidateList(scopeChanged = false) {
   listRead = undefined;
   // Parent snapshots can invalidate background reads without replacing an explicit readback.
   if (scopeChanged || explicitRead.value === undefined) ++readSequence;
-  if (scopeChanged) explicitRead.value = undefined;
+  if (scopeChanged) {
+    ++entrySequence;
+    explicitRead.value = undefined;
+  }
 }
 let regularRead: { sequence: number; connection: unknown; promise: Promise<void> } | undefined;
 const explicitRead = shallowRef<number>();
@@ -1051,7 +1055,6 @@ watch(
 const heading = useTemplateRef<HTMLElement>("heading");
 const listActions = useTemplateRef<InstanceType<typeof BatchActionRow>>("listActions");
 let listTrigger = "ha-button";
-let entrySequence = 0;
 watch(
   () => props.visible,
   () => ++entrySequence,
