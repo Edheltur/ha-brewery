@@ -107,9 +107,12 @@ diagrams:
 test-backend-parallel: generate
     uv run --no-sync python -m scripts.parallel_tests
 
-_ci-backend: lint-backend typecheck-backend test-backend-parallel contracts
+[parallel]
+_ci-backend-tests: test-backend-parallel contracts
 
-_ci-frontend: lint-frontend typecheck-frontend (_frontend-tests "--maxWorkers=2") build-frontend
+_ci-backend: lint-backend typecheck-backend _ci-backend-tests
+
+_ci-frontend: lint-frontend typecheck-frontend (_frontend-tests "--maxWorkers=3") build-frontend
 
 [parallel]
 _ci-check: _ci-backend _ci-frontend

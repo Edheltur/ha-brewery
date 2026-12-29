@@ -47,7 +47,7 @@ def main():
     """Start large suites early and propagate worker failures to CI."""
     modules = discover()
     batches = sorted(modules.items(), key=lambda item: len(item[1]), reverse=True)
-    workers = min(4, os.process_cpu_count() or 1)
+    workers = min(3, os.process_cpu_count() or 1)
     print(
         f"Running {sum(map(len, modules.values()))} tests in {workers} workers",
         flush=True,
