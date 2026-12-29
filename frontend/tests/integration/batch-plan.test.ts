@@ -1052,6 +1052,10 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
       (element) =>
         element.textContent?.trim() === text && !element.closest('[style*="display: none"]'),
     );
+  const recovery = () =>
+    [...root.querySelectorAll<HTMLElement>("ha-button")].find(
+      (element) => element.textContent?.trim() === "Finish the technology settings",
+    );
   const editHopPlan = () =>
     hops()?.querySelector<HTMLElement>('ha-icon-button[label="Edit hop plan"]') ?? undefined;
   const grams = () => hops()?.querySelector<HTMLInputElement>(".dose .decimal input");
@@ -2257,6 +2261,13 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
   if (firstPin && !withPreview && !previewFirstPin) {
     expect(hops()?.querySelector(".editor")?.textContent).not.toContain("Aging estimated on");
   }
+  if (delayedRead) {
+    root.getElementById("batch-tab-overview")!.click();
+    await waitForUi(() => expect(recovery()).toBeTruthy());
+    recovery()!.click();
+    await waitForUi(() => expect(root.activeElement).toBe(hops()?.querySelector("h3")));
+    expect(grams()?.value).toBe("31,5");
+  }
   button("Save")!.click();
   if ((liveSelection || lostAck || firstPin) && !partialAckMismatch) {
     await waitForUi(() => expect(button("Check save")).toBeTruthy());
@@ -2289,6 +2300,15 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
       expect(grams()).toBeFalsy();
       expect(callWS.mock.calls.filter(([r]) => r.type.includes("save_hop"))).toHaveLength(1);
       staleUserRead = false;
+    }
+    if (delayedRead) {
+      root.getElementById("batch-tab-ingredients")!.click();
+      await waitForUi(() => expect(recovery()).toBeTruthy());
+      const requests = callWS.mock.calls.length;
+      recovery()!.click();
+      await waitForUi(() => expect(root.activeElement).toBe(button("Check save")));
+      expect(grams()?.value).toBe("31,5");
+      expect(callWS.mock.calls).toHaveLength(requests);
     }
     button("Check save")!.click();
     if (delayedRead) {
@@ -2445,6 +2465,11 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
         ]
       : []),
   ]);
+  if (delayedRead) {
+    expect(recovery()).toBeUndefined();
+    root.querySelector<HTMLElement>(".navigation > ha-button")!.click();
+    await waitForUi(() => expect(batchRow()).toBeTruthy());
+  }
 }
 
 it.each(["active", "completed", "cancelled"] as const)(
@@ -3405,14 +3430,15 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   enter("mash_water_volume", "18.5");
   enter("sparge_water_reserve_volume", "2,5");
   await nextTick();
-  const savedEditor = root.querySelector("form");
+  const savedEditor = input("mash_water_volume").closest("form");
   const callsBeforeTabs = callWS.mock.calls.length;
   root.getElementById("batch-tab-overview")!.click();
   await nextTick();
   expect(root.getElementById("batch-panel-technology")!.style.display).toBe("none");
-  root.getElementById("batch-tab-technology")!.click();
+  await click("Finish the technology settings");
   await nextTick();
-  expect(root.querySelector("form")).toBe(savedEditor);
+  expect(root.activeElement).toBe(savedEditor);
+  expect(input("mash_water_volume").closest("form")).toBe(savedEditor);
   expect(input("sparge_water_reserve_volume").value).toBe("2,5");
   expect(callWS.mock.calls).toHaveLength(callsBeforeTabs);
   await click("Cancel mineralization editing");

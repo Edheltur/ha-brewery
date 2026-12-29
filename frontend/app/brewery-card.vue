@@ -137,7 +137,16 @@ watch(
   },
   { flush: "sync" },
 );
-watch([() => current.value.key, screen], () => restoreScroll(), { flush: "post" });
+let overviewReturnKey: number | undefined;
+watch(
+  [() => current.value.key, screen],
+  () => {
+    const overviewReturn = overviewReturnKey === current.value.key;
+    overviewReturnKey = undefined;
+    restoreScroll(false, overviewReturn);
+  },
+  { flush: "post" },
+);
 const active = useTemplateRef<{ pending: boolean; state?: BrewState }>("active");
 onScopeDispose(
   onSet(navigation.state, ({ newValue, abort }) => {
@@ -468,6 +477,7 @@ function openReportBatch() {
   if (screen.name !== "report" || !screen.recipeId) return;
   const previous = entries[cursor - 1];
   if (previous?.screen.name === "planning" && previous.screen.batchId === screen.batchId) {
+    overviewReturnKey = previous.key;
     navigation.replace(previous.screen, previous.key, { tab: "overview", scroll: 0 });
     return props.back();
   }

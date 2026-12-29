@@ -319,13 +319,24 @@ function focusBatchTab() {
   tablist.value?.querySelector<HTMLElement>(`[panel="${tab.value}"]`)?.focus();
 }
 
+function recoverTechnology() {
+  if (tab.value === "technology") return;
+  selectTab("technology");
+  void nextTick(() => {
+    if (tab.value !== "technology") return;
+    if (hopEditor.value?.focusRecoveryOwner()) return;
+    const owner = waterDirty.value
+      ? (formView.value?.$el as HTMLElement | undefined)
+      : grainHeading.value;
+    if (owner instanceof HTMLElement && owner.isConnected) owner.focus();
+    else focusBatchTab();
+  });
+}
+
 function leavePlanning() {
   if (tab.value === "technology" && hopEditor.value?.back()) return;
-  if (technologyBlocked()) {
-    if (tab.value !== "technology") {
-      selectTab("technology");
-      void nextTick(focusBatchTab);
-    }
+  if (technologyBlocked() || (tab.value !== "technology" && waterDirty.value)) {
+    recoverTechnology();
     return;
   }
   emit("back");
@@ -408,8 +419,12 @@ function selectTab(name: string) {
   tab.value = item;
 }
 
-onMounted(() => {
-  if (entry.value === "start" && props.tab !== "technology") tab.value = "technology";
+function restoreStartTab() {
+  if (entry.value === "start" && tab.value !== "technology") tab.value = "technology";
+}
+onMounted(restoreStartTab);
+watch(attached, (active) => {
+  if (active) restoreStartTab();
 });
 
 const startTrigger = useTemplateRef<HTMLElement>("startTrigger");
@@ -893,6 +908,17 @@ watch(technologyEditable, (editable) => {
           {{ i18n.t(`ui.planning.tabs.${item}`) }}
         </ha-tab-group-tab>
       </ha-tab-group>
+      <ha-button
+        v-if="
+          batchState === 'planned' && tab !== 'technology' && (technologyBlocked() || waterDirty)
+        "
+        type="button"
+        appearance="plain"
+        class="brewery-button-wrap brewery-button-wrap-roomy"
+        @click="recoverTechnology"
+      >
+        {{ i18n.t("ui.planning.technology_unconfirmed") }}
+      </ha-button>
     </template>
     <RecipeHeading
       v-if="creationPlan"

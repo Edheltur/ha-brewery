@@ -259,6 +259,7 @@ const showMineralizationRetry = useDelayedPending(() =>
       <BreweryForm
         v-if="form && hass?.user"
         ref="formView"
+        tabindex="-1"
         :format-number="waterNumber"
         :aria-busy="scaleWaiting"
         :key="entry ?? 'create'"
