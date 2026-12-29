@@ -159,14 +159,15 @@ type Change =
 const attempt = shallowRef<Change>();
 const pending = ref(false);
 const showWriteIndicator = useDelayedPending(() => pending.value);
-const coldReview = ref(props.writeMarker?.interrupted() ?? false);
-const writeUnresolved = computed(() => Boolean(attempt.value) || coldReview.value);
+const writeReview = ref(props.writeMarker?.interrupted() ?? false);
+const writeUnresolved = computed(() => Boolean(attempt.value) || writeReview.value);
 const blocked = computed(() => loading.value || writeUnresolved.value || finishing.value);
 const refreshDisabled = computed(() => !connected.value || pending.value || loading.value);
-function acknowledgeColdWrite() {
-  if (!coldReview.value || !connected.value || !listCurrent.value || loading.value) return;
+function acknowledgeWriteReview() {
+  if (!writeReview.value || editor.value || !connected.value || !listCurrent.value || loading.value)
+    return;
   props.writeMarker?.mark(false);
-  coldReview.value = false;
+  writeReview.value = false;
 }
 const listBlocked = computed(() => blocked.value || !connected.value || !listCurrent.value);
 
@@ -270,6 +271,13 @@ function reconcile(change: Change, current: HopPassport[]) {
   // Create has no client-assigned ID. A matching new row is evidence for the
   // operator, never an identity we silently assign to this context.
   if (change.kind === "create") {
+    if (managing.value) {
+      // A list can overtake a create. Neither presence nor absence proves its outcome.
+      writeReview.value = true;
+      completeAttempt();
+      finishEditor();
+      return;
+    }
     const matching = current.some(
       (row) =>
         !change.knownIds.has(row.package.id) &&
@@ -312,8 +320,11 @@ function reconcile(change: Change, current: HopPassport[]) {
 }
 
 function settle() {
-  clearTimeout(timer);
   props.writeMarker?.mark(false);
+  completeAttempt();
+}
+function completeAttempt() {
+  clearTimeout(timer);
   attempt.value = undefined;
   pending.value = false;
   failure.value = undefined;
@@ -399,7 +410,7 @@ function back() {
 }
 
 function leaveEditor() {
-  if (writeUnresolved.value) return false;
+  if (attempt.value) return false;
   if (!confirmation.value) return true;
   closeConfirmation();
   return false;
@@ -421,7 +432,7 @@ function openEditor(event: Event, passport?: HopPassport) {
   if (managing.value) emit("editing");
 }
 function closeEditor() {
-  if (writeUnresolved.value || !editor.value) return;
+  if (attempt.value || !editor.value) return;
   editor.value = undefined;
   finishing.value = false;
   if (!listCurrent.value && failedRead.value === undefined) void load();
@@ -479,9 +490,11 @@ function save(facts: HopFacts, selection: HopSelection) {
       {{ locale.t(listReadErrors[failedRead.code]) }}
       {{ locale.t("hop_passport.list_diagnostic_code") }} <code>{{ failedRead.code }}</code>
     </ContextMessage>
-    <p v-if="coldReview" role="alert">{{ locale.t("ui.navigation.passport_interrupted_write") }}</p>
-    <div v-if="coldReview && listCurrent && connected && !loading" class="actions">
-      <ha-button appearance="outlined" @click="acknowledgeColdWrite">
+    <p v-if="writeReview" role="alert">
+      {{ locale.t("ui.navigation.passport_interrupted_write") }}
+    </p>
+    <div v-if="writeReview && !editor && listCurrent && connected && !loading" class="actions">
+      <ha-button appearance="outlined" @click="acknowledgeWriteReview">
         {{ locale.t("ui.navigation.verified") }}
       </ha-button>
     </div>

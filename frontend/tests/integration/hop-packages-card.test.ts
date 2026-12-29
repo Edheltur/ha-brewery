@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { expect, it, onTestFinished, vi } from "vitest";
 import { nextTick } from "vue";
+import type { HomeAssistant } from "../../websocket/home-assistant";
 import type { HopPassport } from "../../features/hops/hop-passport";
 import { createBreweryCard, installBreweryCardFixture } from "../fixtures/brewery-card";
 import { waitForUi } from "../wait-for-ui";
@@ -52,12 +53,13 @@ function mount(
   card.setConfig({ navigation_session_key: key });
   card.layout = panel ? "panel" : "sections";
   card.preview = preview;
-  card.hass = {
+  const hass: HomeAssistant = {
     language: "en",
     user: { id: user, is_admin: admin },
     connection,
     callWS: <T>(message: Record<string, unknown>) => request(message) as Promise<T>,
   };
+  card.hass = hass;
   document.body.append(card);
   const root = card.shadowRoot!;
   const button = (label: string) =>
@@ -80,7 +82,7 @@ function mount(
     await nextTick();
     return input;
   }
-  return { card, root, request, button, click, name };
+  return { card, hass, root, request, button, click, name };
 }
 
 it("registers an independent card and refreshes another instance without remounting", async () => {
@@ -136,10 +138,19 @@ it.each([create, update, remove])("guards cold recovery after %s", async (comman
   const current = command === remove ? [] : [row];
   const clock = vi.spyOn(Date, "now");
   onTestFinished(() => clock.mockRestore());
-  const first = mount((message) => (message.type === list ? initial : reply.promise), {
-    key: "shared",
-    admin: true,
-  });
+  const connection = new Connection();
+  let serverRows = initial;
+  const first = mount(
+    (message) => {
+      if (message.type === list) return serverRows;
+      if (message.type === create) {
+        row.package.facts = message.facts as HopPassport["package"]["facts"];
+        serverRows = [row];
+      }
+      return reply.promise;
+    },
+    { key: "shared", admin: true, connection },
+  );
   await waitForUi(() => expect(first.button("New passport")?.disabled).toBe(false));
   if (command === create) await first.click("New passport");
   else first.root.querySelector<HTMLElement>(".passport-choice")!.click();
@@ -155,6 +166,22 @@ it.each([create, update, remove])("guards cold recovery after %s", async (comman
   );
   const marker = Object.keys(sessionStorage).find((key) => key.includes(":passport-write:"))!;
   expect(sessionStorage.getItem(marker)).toBe("1");
+  if (command === create) {
+    const collision = mount(() => [], { key: "shared", admin: true });
+    await waitForUi(() => expect(collision.button("New passport")?.disabled).toBe(false));
+    expect(collision.button("I checked the result")).toBeUndefined();
+    expect(collision.request.mock.calls).toEqual([[{ type: list }]]);
+    collision.card.remove();
+    collision.card.hass = { ...collision.hass, user: { id: "disposed", is_admin: true } };
+
+    connection.setConnected(false);
+    connection.setConnected(true);
+    await waitForUi(() => expect(first.button("I checked the result")).toBeDefined());
+    expect(first.root.querySelector(".passport-editor")).toBeNull();
+    expect(first.button("New passport")?.disabled).toBe(true);
+    expect(first.request.mock.calls.map(([message]) => message.type)).toEqual([list, create, list]);
+    expect(sessionStorage.getItem(marker)).toBe("1");
+  }
   first.card.remove();
 
   const other = mount(() => [row], { key: "shared", user: "other" });
@@ -163,7 +190,7 @@ it.each([create, update, remove])("guards cold recovery after %s", async (comman
 
   clock.mockReturnValue(Date.now() + 300_001);
   const freshRead = Promise.withResolvers<HopPassport[]>();
-  const restored = mount(() => freshRead.promise, { key: "shared" });
+  const restored = mount(() => freshRead.promise, { key: "shared", admin: true });
   await waitForUi(() => expect(restored.button("New passport")?.disabled).toBe(true));
   expect(restored.button("I checked the result")).toBeUndefined();
   freshRead.resolve(current);
@@ -184,6 +211,8 @@ it("uses the Panel history for the editor and leaves preview read-only", async (
   onTestFinished,
 }) => {
   const original = history.state;
+  history.replaceState({ haRoot: true }, "");
+  history.pushState({ haPanel: true }, "");
   onTestFinished(() => history.replaceState(original, ""));
   const preview = mount(() => [passport("preview", "Saaz")], { panel: true, preview: true });
   await waitForUi(() => expect(preview.root.textContent).toContain("Saaz"));
@@ -202,6 +231,11 @@ it("uses the Panel history for the editor and leaves preview read-only", async (
   history.back();
   await waitForUi(() => expect(panel.root.querySelector(".passport-editor")).toBeNull());
   expect(panel.request.mock.calls).toEqual([[{ type: list }]]);
+  history.back();
+  await waitForUi(() => expect(history.state).toEqual({ haRoot: true }));
+  expect(panel.root.querySelector(".passport-editor")).toBeNull();
+  history.forward();
+  await waitForUi(() => expect(history.state?.haPanel).toBe(true));
 
   await panel.click("New passport");
   await panel.name("Saaz");
@@ -236,7 +270,7 @@ it("reuses the live editor and reconciles a sent update once after reconnect", a
       }
       return rows;
     },
-    { connection },
+    { connection, key: "transfer" },
   );
   await waitForUi(() => expect(ui.root.textContent).toContain("Northern Brewer"));
   ui.root.querySelector<HTMLElement>(".passport-choice")!.click();
@@ -261,18 +295,23 @@ it("reuses the live editor and reconciles a sent update once after reconnect", a
   connection.setConnected(false);
   connection.setConnected(true);
   expect(ui.request.mock.calls.map(([message]) => message.type)).toEqual([list, list, update]);
-  document.body.append(ui.card);
-  await waitForUi(() => expect(ui.root.querySelector(".passport-editor")).toBeNull());
-  expect(ui.root.textContent).toContain("Saaz");
-  expect(ui.request.mock.calls.map(([message]) => message.type)).toEqual([
-    list,
-    list,
-    update,
-    list,
-  ]);
+  const fresh = Promise.withResolvers<HopPassport[]>();
+  const replacement = mount(() => fresh.promise, { connection, key: "transfer" });
+  await waitForUi(() =>
+    expect(replacement.root.querySelector(".passport-editor > label ha-input")).toBe(input),
+  );
+  expect(input.value).toBe("Saaz");
+  expect(replacement.button("Save")?.disabled).toBe(true);
+  fresh.resolve(rows);
+  await waitForUi(() => expect(replacement.root.textContent).toContain("Saaz"));
+  expect(replacement.root.querySelector(".passport-editor")).toBeNull();
+  expect(ui.root.querySelector(".passport-card")).toBeNull();
+  expect(replacement.request.mock.calls).toEqual([[{ type: list }]]);
+  ui.card.hass = { ...ui.hass, user: { id: "old-host", is_admin: true } };
   reply.resolve(old);
   await nextTick();
-  expect(ui.root.textContent).toContain("Saaz");
+  expect(replacement.root.textContent).toContain("Saaz");
+  expect(replacement.request.mock.calls).toEqual([[{ type: list }]]);
 });
 
 it("keeps revisions from each instance and refreshes the other after update and delete", async () => {
@@ -333,4 +372,68 @@ it("keeps revisions from each instance and refreshes the other after update and 
     list,
     list,
   ]);
+});
+
+it("requires explicit verification even if a create is absent from the fresh list", async () => {
+  const connection = new Connection();
+  const reply = Promise.withResolvers<HopPassport>();
+  const ui = mount((message) => (message.type === list ? [] : reply.promise), {
+    connection,
+    key: "absent",
+  });
+  await ui.click("New passport");
+  await ui.name("Saaz");
+  await ui.click("Save");
+  connection.setConnected(false);
+  connection.setConnected(true);
+  await waitForUi(() => expect(ui.button("I checked the result")).toBeDefined());
+  expect(ui.button("New passport")?.disabled).toBe(true);
+  expect(ui.root.querySelector(".passport-editor")).toBeNull();
+  reply.resolve(passport("late", "Late ACK"));
+  await nextTick();
+  expect(ui.root.textContent).not.toContain("Late ACK");
+  await ui.click("I checked the result");
+  await waitForUi(() => expect(ui.button("New passport")?.disabled).toBe(false));
+  expect(ui.request.mock.calls.map(([message]) => message.type)).toEqual([list, create, list]);
+});
+
+it("invalidates held delete across a downgrade and isolates a different user", async () => {
+  const row = passport("old", "Saaz");
+  const reply = Promise.withResolvers<null>();
+  const read = Promise.withResolvers<HopPassport[]>();
+  let firstRead = true;
+  const ui = mount(
+    (message) => {
+      if (message.type === remove) return reply.promise;
+      if (!firstRead) return read.promise;
+      firstRead = false;
+      return [row];
+    },
+    { admin: true, key: "rights" },
+  );
+  await waitForUi(() => expect(ui.root.textContent).toContain("Saaz"));
+  ui.root.querySelector<HTMLElement>(".passport-choice")!.click();
+  await ui.click("Delete");
+  await ui.click("Delete");
+  const admin = ui.hass;
+  ui.card.hass = { ...admin, user: { id: "brewer", is_admin: false } };
+  await waitForUi(() =>
+    expect(ui.request.mock.calls.map(([message]) => message.type)).toEqual([list, remove, list]),
+  );
+  expect(ui.button("Delete")?.disabled).toBe(true);
+  const next = vi.fn(async () => [passport("other", "Cascade")]);
+  ui.card.hass = {
+    ...admin,
+    user: { id: "other", is_admin: false },
+    callWS: <T>() => next() as Promise<T>,
+  };
+  await waitForUi(() => expect(ui.root.textContent).toContain("Cascade"));
+  expect(ui.button("I checked the result")).toBeUndefined();
+  expect(ui.root.querySelector(".passport-editor")).toBeNull();
+  read.resolve([]);
+  reply.resolve(null);
+  await nextTick();
+  expect(ui.root.textContent).toContain("Cascade");
+  expect(next).toHaveBeenCalledOnce();
+  expect(ui.request.mock.calls.map(([message]) => message.type)).toEqual([list, remove, list]);
 });
