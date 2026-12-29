@@ -148,10 +148,41 @@ module.exports = async function timeline(page, url, width, language) {
     assert.equal(config["°C"].series[0].data[0].y, 20);
     assert.equal(config.bar.marks[0].x, started + Math.floor((duration * 15) / 16));
     await pressure.locator(".apexcharts-xaxis-annotation-label").waitFor();
+    await pressure.scrollIntoViewIfNeeded();
+    await page.evaluate(
+      () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+    );
     const final = pressure.locator(".apexcharts-series .apexcharts-marker").last();
-    await final.tap();
+    await final.evaluate((marker) => {
+      window.timelineTouch = [];
+      const plot = marker.closest(".apexcharts-canvas");
+      for (const type of ["touchstart", "touchend", "mousemove", "mouseup", "click"]) {
+        plot.addEventListener(
+          type,
+          (event) => {
+            window.timelineTouch.push([
+              type,
+              event.target.getAttribute("class"),
+              event.target === marker,
+            ]);
+          },
+          { capture: true, passive: true },
+        );
+      }
+    });
+    const point = await final.boundingBox();
+    assert.ok(point?.width && point?.height, "Final pressure has a visible marker");
+    await page.touchscreen.tap(point.x + point.width / 2 - 1, point.y + point.height / 2);
     const tip = pressure.locator(".apexcharts-tooltip.apexcharts-active");
-    await tip.waitFor();
+    try {
+      await tip.waitFor({ timeout: 5000 });
+    } catch (error) {
+      console.log("Final pressure tap", point, await page.evaluate(() => window.timelineTouch));
+      await pressure.screenshot({
+        path: path.join(dir, `${width}-${language}-${name}-tap-failure.png`),
+      });
+      throw error;
+    }
     assert.match(await tip.innerText(), /0[.,]6\b/);
     await pressure.screenshot({ path: path.join(dir, `${width}-${language}-${name}.png`) });
 

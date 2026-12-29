@@ -412,20 +412,21 @@ function renderTrace(
           });
           const ticks = [range.min, (range.min + range.max) / 2, range.max];
           const dates = new Set(ticks.map((tick) => date.format(tick)));
-          const time = new Intl.DateTimeFormat(lang, {
+          const timeOptions: Intl.DateTimeFormatOptions = {
             timeZone: zone,
             hourCycle: "h23",
             hour: "2-digit",
             minute: "2-digit",
             ...(duration < 120_000 && { second: "2-digit" }),
             ...(duration < 2_000 && { fractionalSecondDigits: 3 }),
-          });
+          };
+          const time = new Intl.DateTimeFormat(lang, timeOptions);
           const ambiguous =
             new Set(ticks.map((tick) => `${date.format(tick)} ${time.format(tick)}`)).size <
             ticks.length;
           const tickTime = ambiguous
             ? new Intl.DateTimeFormat(lang, {
-                ...time.resolvedOptions(),
+                ...timeOptions,
                 timeZoneName: "shortOffset",
               })
             : time;

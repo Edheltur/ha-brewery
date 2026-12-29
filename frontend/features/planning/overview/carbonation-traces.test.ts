@@ -687,9 +687,11 @@ it("takes a shared current-time snapshot on display redraws and late calculation
   });
   async function check(end: number) {
     await vi.waitFor(() => {
-      const axes = draw.mock.calls.slice(-3).map(([chart]) => chart.xaxis);
-      expect(axes).toHaveLength(3);
-      for (const axis of axes) expect(axis).toMatchObject({ min: started, max: end });
+      const charts = draw.mock.calls.slice(-3).map(([chart]) => chart);
+      expect(
+        charts.map(({ yaxis }) => (Array.isArray(yaxis) ? undefined : yaxis?.title?.text)),
+      ).toEqual(expect.arrayContaining(["bar", "°C", "SG"]));
+      for (const chart of charts) expect(chart.xaxis).toMatchObject({ min: started, max: end });
     });
   }
   await check(clock);
@@ -708,11 +710,13 @@ it("takes a shared current-time snapshot on display redraws and late calculation
   await check(clock);
   expect(callWS).toHaveBeenCalledTimes(1);
 
-  const ended = clock;
+  const ended = clock - 60_000;
   session.value = { ...session.value, ended_at: new Date(ended).toISOString() };
   await check(ended);
+  const calls = callWS.mock.calls.length;
   draw.mockClear();
   clock += halfHour;
   hass.value = { ...hass.value, themes: { darkMode: false } };
   await check(ended);
+  expect(callWS).toHaveBeenCalledTimes(calls);
 });
