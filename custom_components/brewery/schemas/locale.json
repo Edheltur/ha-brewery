@@ -1117,7 +1117,7 @@
         "telemetry_missing",
         "hours"
       ],
-      "maxProperties": 156
+      "maxProperties": 158
     },
     "batch": {
       "type": "object",
