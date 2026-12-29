@@ -204,7 +204,9 @@
   },
   "selector": {
     "spunding_pressure": {
-      "unit_of_measurement": "bar"
+      "unit_of_measurement": {
+        "bar": "bar"
+      }
     }
   }
 }
