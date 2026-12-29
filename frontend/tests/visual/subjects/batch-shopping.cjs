@@ -1,14 +1,14 @@
 const assert = require("node:assert/strict");
 
 async function pressPending(page, button, panel, ready) {
-  await page.evaluate(() => document.fonts.ready.then(() => undefined));
-  await page.waitForFunction(
-    (host) => {
-      const content = host.shadowRoot?.querySelector(".container");
-      return host.expanded && content?.style.height === "" && content.style.overflow === "initial";
-    },
-    await panel.elementHandle(),
-  );
+  await page.waitForFunction((host) => host.expanded, await panel.elementHandle());
+  await panel.evaluate(async (host) => {
+    await document.fonts.ready;
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    // HA animates the height in its shadow root, outside the panel's light DOM.
+    const content = host.shadowRoot.querySelector(".container");
+    await Promise.allSettled(content.getAnimations().map((animation) => animation.finished));
+  });
   await button.getByRole("button").focus();
   await page.clock.pauseAt(await page.evaluate(() => Date.now() + 10_000));
   await page.keyboard.press("Enter");
