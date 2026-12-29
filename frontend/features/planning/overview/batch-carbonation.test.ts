@@ -786,8 +786,8 @@ it.each([
     await nextTick();
     const shortage = "Last known mass is below the complete theoretical estimate.";
     const mismatch = "The estimate uses a different initial beer volume or carbonation target.";
-    expect(ui.root.textContent).toContain("Initial beer volume, L · 27");
-    expect(ui.root.textContent).toContain("Target beer volume, L · 26.9");
+    expect(ui.root.textContent).toContain("Initial beer volume · 27 L");
+    expect(ui.root.textContent).toContain("Target beer volume · 26.9 L");
     expect(ui.root.textContent!.includes(mismatch)).toBe(!matches);
     expect(ui.root.textContent!.includes(shortage)).toBe(matches);
     ui.input(/^Target carbonation$/, "2.3");
@@ -1180,7 +1180,7 @@ it("selects only the designated fermentation and never treats cached SG as a new
   ui.input(/^Started/, "2026-12-26T12:00");
   ui.input(/^Target$/, "2.4");
   ui.input(/^Beer temperature$/, "12");
-  await ui.click(/^Save$/);
+  await ui.click(/^Start$/);
   expect(ui.rows.get("A")![0]?.fermentation_anchor_id).toBe("a");
   await vi.waitFor(() =>
     expect(ui.root.textContent).toContain("Physical sample freshness unknown"),
@@ -1799,7 +1799,7 @@ it("shows only missing recommendation inputs and distinguishes pending, failure 
   );
   const summary = () => ui.root.textContent;
   await ui.click(/^New session$/);
-  expect(summary()).toContain("Enter the target and beer temperature.");
+  await vi.waitFor(() => expect(summary()).toContain("Enter the target and beer temperature."));
   ui.input(/^Target$/, "1.9");
   await nextTick();
   expect(summary()).toContain("Enter the beer temperature.");
@@ -1851,7 +1851,7 @@ it("dates a compact journal in HA time and corrects one reading independently", 
   await ui.click(/#original/);
   const event = (index: number) =>
     ui.root.querySelectorAll("li")[index]!.textContent!.replace(/\s+/g, " ").trim();
-  expect(ui.root.textContent).toContain("16 min");
+  await vi.waitFor(() => expect(ui.root.textContent).toContain("16 min"));
   expect(ui.root.textContent).toContain("Target · 1,9 vols");
   expect(ui.root.textContent).toContain("Final gauge pressure · 0,6 bar");
   expect(event(0)).toMatch(/^14:30 · CO₂ added · 0,8 → 1,2 bar/);
@@ -1895,6 +1895,6 @@ it.each([
       label.replace(/, (?=\d{2}:)/, " "),
       "Dec 31, 2026 23:59",
     ]);
-    expect(ui.root.textContent).toContain(duration);
+    await vi.waitFor(() => expect(ui.root.textContent).toContain(duration));
   },
 );

@@ -717,7 +717,7 @@ function identity(row: Session) {
     row.destination,
     row.volume_l === undefined
       ? undefined
-      : `${formatNumber(row.volume_l, "l")} ${volumeUnit.value}`,
+      : `${formatNumber(row.volume_l, "l")} ${volumeUnit.value ?? ""}`,
     formatTime(row.started_at),
   ];
   return [...values.filter(Boolean), `#${row.id}`].join(" · ");
@@ -1516,7 +1516,8 @@ function duration(start?: string, end = now()) {
   const elapsed = Math.max(0, relativeSeconds(start, end));
   const minutes = Math.floor(elapsed / 60);
   const number = createRegionalNumberFormatter(language.value, numberFormat.value, {});
-  const part = (value: number, unit: string) => `${number.format(value)} ${t(unit)}`;
+  const part = (value: number, unit: string) =>
+    [number.format(value), t(unit)].filter(Boolean).join(" ");
   if (!minutes) return `${elapsed ? "< " : ""}${part(elapsed ? 1 : 0, "minutes")}`;
   const parts = [
     [Math.floor(minutes / 1440), "days"],
