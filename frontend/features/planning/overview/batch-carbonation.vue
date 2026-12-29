@@ -1,7 +1,16 @@
 <script setup lang="ts">
 import { useDelayedPending } from "../../../shared/components/use-delayed-pending";
 import SectionPending from "../../../shared/components/section-pending.vue";
-import { computed, onScopeDispose, ref, shallowRef, useId, useTemplateRef, watch } from "vue";
+import {
+  computed,
+  onScopeDispose,
+  ref,
+  shallowRef,
+  useId,
+  useTemplateRef,
+  watch,
+  type Ref,
+} from "vue";
 import BreweryForm from "../../../shared/forms/brewery-form.vue";
 import type { FormDefinition, FormValues } from "../../../shared/forms/models.jsonschema";
 import { parseDecimal } from "../../../shared/forms/form-values";
@@ -211,9 +220,6 @@ const uncertain = ref(false);
 const reviewedConflict = ref(false);
 const draftRevision = ref<number>();
 let viewEpoch = 0;
-const pressureCalculation = shallowRef<Commands["brewery/carbonation/calculate"]["result"]>();
-const measuredCalculation = shallowRef<Commands["brewery/carbonation/calculate"]["result"]>();
-const finalCalculation = shallowRef<Commands["brewery/carbonation/calculate"]["result"]>();
 const live = computed(
   () => session.value?.started_at && !session.value.ended_at && session.value.method !== "priming",
 );
@@ -241,29 +247,44 @@ const lastPressureSource = computed(() => {
 const valveDevice = computed(() =>
   snapshot.value?.devices.find((device) => device.id === currentValve.value?.source_id),
 );
+const explicitVolume = ref(false);
 const volumeFromTransfer = computed(
   () =>
     (form.value === "new" || form.value === "historical") &&
-    fields.value?.volume === text(snapshot.value?.transferred_volume_l) &&
+    !explicitVolume.value &&
+    method.value !== "priming" &&
     snapshot.value?.transferred_volume_l !== undefined,
 );
+type HaStates = NonNullable<typeof hass.value>["states"];
+function valveState(device: Result["devices"][number] | undefined, states: HaStates) {
+  if (!device) return [];
+  const setpoint = states?.[device.setpoint_entity ?? ""];
+  const reading = states?.[device.reading_entity ?? ""];
+  return [
+    device.id,
+    setpoint?.state,
+    setpoint?.last_updated,
+    reading?.state,
+    reading?.last_updated,
+  ];
+}
+function activeValve(row?: Session) {
+  if (!row?.started_at || row.ended_at || row.method === "priming") return undefined;
+  return row.spunding_assignments?.find((assignment) => !assignment.ended_at);
+}
 watch(
-  () => {
-    const device = valveDevice.value;
-    const states = hass.value?.states;
-    return device && states
-      ? [states[device.setpoint_entity ?? ""], states[device.reading_entity ?? ""]]
-      : [];
-  },
+  () => valveState(live.value ? valveDevice.value : undefined, hass.value?.states),
   (next, previous) => {
     if (
       props.visible &&
       !pending.value &&
       !fact.value &&
       !form.value &&
+      next[0] !== undefined &&
+      next[0] === previous[0] &&
       next.some((state, index) => state !== previous[index])
     )
-      void read();
+      void read("refresh");
   },
 );
 const thermostat = {
@@ -352,20 +373,38 @@ function chooseValve(value: string | number | undefined) {
   )
     fields.value.valve = value === noSelection ? "" : value;
 }
-const forcedComparison = computed(
-  () =>
-    (forcedAccepted.value
-      ? forcedAccepted.value.calculation
-      : session.value?.forced_co2?.calculation
-    )?.required_g,
-);
+const forcedDraftChanged = ref(false);
+function matchesForcedBasis(inputs: ForcedInputs) {
+  return (
+    inputs.liquid_initial_l === session.value?.volume_l &&
+    inputs.target_vols === session.value?.target_vols
+  );
+}
+const forcedSnapshotMismatch = computed(() => {
+  const saved = session.value?.forced_co2;
+  return saved && !matchesForcedBasis(saved.inputs);
+});
+const forcedComparison = computed(() => {
+  const estimate =
+    forcedAccepted.value ?? (forcedDraftChanged.value ? undefined : session.value?.forced_co2);
+  return estimate && matchesForcedBasis(estimate.inputs)
+    ? estimate.calculation.required_g
+    : undefined;
+});
 const gasRemaining = computed(
   () => gasInventory.value.find((row) => row.entity_id === cylinder.value)?.mass_g,
 );
-watch([forcedDraft, forcedResidual, sameVolume], invalidateForcedPreview, {
-  deep: true,
-  flush: "sync",
-});
+watch(
+  [forcedDraft, forcedResidual, sameVolume],
+  () => {
+    forcedDraftChanged.value = true;
+    invalidateForcedPreview();
+  },
+  {
+    deep: true,
+    flush: "sync",
+  },
+);
 
 function invalidateForcedPreview() {
   ++forcedSequence;
@@ -447,6 +486,7 @@ function enterForced() {
   forcedResidual.value = inputs?.residual_source ?? "unknown";
   forcedActual.value = text(row.forced_actual_mass_g);
   cylinder.value = "";
+  forcedDraftChanged.value = false;
   invalidateForcedPreview();
   draftRevision.value = snapshot.value.revision;
   form.value = "forced_mass";
@@ -612,7 +652,7 @@ function primingMass(result?: PrimingResult) {
   });
 }
 function changeMethod() {
-  if (!fields.value) return;
+  if (!fields.value || explicitVolume.value) return;
   fields.value.volume =
     method.value === "priming" ? "" : text(snapshot.value?.transferred_volume_l);
 }
@@ -705,6 +745,24 @@ function stableJson(value: unknown): string {
 }
 
 let readSequence = 0;
+function valveAssignmentKey(row?: Session) {
+  const assignment = activeValve(row);
+  return assignment && JSON.stringify([assignment.id, assignment.source_id, assignment.started_at]);
+}
+function listedValves() {
+  return new Map(props.sessions?.map((row) => [row.id, valveAssignmentKey(row)]));
+}
+let listRead: { states: HaStates; valves: ReturnType<typeof listedValves> } | undefined;
+
+function listReadIsStale(id: string, receipt: NonNullable<typeof listRead>) {
+  if (receipt.valves.get(id) !== valveAssignmentKey(props.sessions?.find((row) => row.id === id)))
+    return true;
+  const assignment = activeValve(sessions.value.find((row) => row.id === id));
+  const device = snapshot.value?.devices.find((device) => device.id === assignment?.source_id);
+  const current = valveState(device, hass.value?.states);
+  return valveState(device, receipt.states).some((value, index) => value !== current[index]);
+}
+let regularRead: { sequence: number; connection: unknown; promise: Promise<void> } | undefined;
 const explicitRead = shallowRef<number>();
 const showReadRetry = useDelayedPending(() => explicitRead.value !== undefined);
 watch(
@@ -715,28 +773,49 @@ watch(
     () => hass.value?.user?.id,
   ],
   () => {
-    if (explicitRead.value === undefined) return;
+    listRead = undefined;
     ++readSequence;
     explicitRead.value = undefined;
   },
   { flush: "sync" },
 );
-async function read(clearDraft = false) {
+function read(mode: "regular" | "refresh" | "reconcile" = "regular") {
+  const clearDraft = mode === "reconcile";
+  const owner = hass.value;
   if (
-    !hass.value ||
+    !owner ||
     explicitRead.value !== undefined ||
     (clearDraft && (!props.visible || pending.value))
   )
     return;
+  if (
+    mode === "regular" &&
+    regularRead?.sequence === readSequence &&
+    regularRead.connection === owner.connection
+  )
+    return regularRead.promise;
   const sequence = ++readSequence;
   if (clearDraft) explicitRead.value = sequence;
+  const promise = readSnapshot(owner, sequence, clearDraft);
+  if (!clearDraft) regularRead = { sequence, connection: owner.connection, promise };
+  return promise;
+}
+
+async function readSnapshot(
+  owner: NonNullable<typeof hass.value>,
+  sequence: number,
+  clearDraft: boolean,
+) {
+  const receipt =
+    !selected.value && !clearDraft ? { states: owner.states, valves: listedValves() } : undefined;
   try {
-    const result = await callBreweryWS(hass.value, {
+    const result = await callBreweryWS(owner, {
       type: "brewery/carbonation/get",
       batch_id: props.batchId,
     });
     if (sequence !== readSequence) return;
     snapshot.value = result;
+    listRead = selected.value ? undefined : receipt;
     if (clearDraft) {
       const expected = unconfirmed;
       const saved = result.batch.carbonations?.find((row) => row.id === expected?.id);
@@ -757,10 +836,16 @@ async function read(clearDraft = false) {
     if (sequence === readSequence) error.value = "failed";
   } finally {
     if (explicitRead.value === sequence) explicitRead.value = undefined;
+    if (regularRead?.sequence === sequence) regularRead = undefined;
   }
 }
 watch(
-  () => [props.batchId, props.visible] as const,
+  [
+    () => props.batchId,
+    () => props.visible,
+    () => hass.value?.connection,
+    () => hass.value?.user?.id,
+  ],
   ([id, visible], previous) => {
     if (id !== previous?.[0]) {
       ++readSequence;
@@ -773,6 +858,7 @@ watch(
       factToDelete.value = undefined;
       reviewedConflict.value = false;
       snapshot.value = undefined;
+      listRead = undefined;
       selected.value = undefined;
       unconfirmed = undefined;
       uncertain.value = false;
@@ -794,8 +880,15 @@ watch(
 async function openSession(id: string) {
   if (pending.value || uncertain.value) return;
   const epoch = viewEpoch;
-  await read();
-  if (epoch === viewEpoch && sessions.value.some((row) => row.id === id)) selected.value = id;
+  if (!listRead) await read();
+  while (epoch === viewEpoch && props.visible && listRead && listReadIsStale(id, listRead)) {
+    listRead = undefined;
+    await read();
+  }
+  if (epoch === viewEpoch && props.visible && sessions.value.some((row) => row.id === id)) {
+    listRead = undefined;
+    selected.value = id;
+  }
 }
 async function createSession(mode: "new" | "historical") {
   if (pending.value || uncertain.value) return;
@@ -821,6 +914,7 @@ function enter(mode: NonNullable<typeof form.value>) {
   const brew = snapshot.value?.batch.brew;
   const recipeTarget = brew && "recipe" in brew ? brew.recipe.beerjson.carbonation : undefined;
   explicitTemperature.value = false;
+  explicitVolume.value = false;
   fields.value = {
     started: localDate(row?.started_at ?? now()),
     ended: localDate(row?.ended_at ?? now()),
@@ -969,6 +1063,7 @@ async function mutate(id: string, candidate?: Session, inputs?: ForcedInputs) {
     });
     if (epoch !== viewEpoch) return;
     snapshot.value = result;
+    listRead = undefined;
     unconfirmed = undefined;
     selected.value = candidate === undefined ? undefined : id;
     closeForm(true);
@@ -1044,7 +1139,7 @@ function submit(dates: FormValues) {
             target_vols: numeric(values.target),
             priming,
           };
-      if (ended && values.note) candidate.final_measurements = { note: values.note };
+      candidate.final_measurements = ended && values.note ? { note: values.note } : undefined;
       void mutate(id, candidate);
       return;
     }
@@ -1135,6 +1230,7 @@ async function nativePressure(draft: NonNullable<typeof fact.value>, row: Sessio
   const epoch = viewEpoch;
   const valve = currentValve.value;
   if (!owner || !valve || !snapshot.value || pending.value || uncertain.value) return;
+  ++readSequence;
   pending.value = true;
   error.value = undefined;
   unconfirmed = { id: row.id, factId: draft.id };
@@ -1232,31 +1328,33 @@ function submitFact() {
     error.value = "invalid";
   }
 }
-const temperatureSample = computed(() => {
-  const assignment = live.value ? currentSensor.value : undefined;
-  const choosing = form.value === "new" || form.value === "equipment";
-  const entityId = choosing ? fields.value?.sensor : assignment?.source_id;
-  if (!entityId) return undefined;
-  let start = assignment?.started_at;
-  try {
-    if (form.value === "new" && fields.value) start = iso(fields.value.started);
-    if (form.value === "equipment" && entityId !== assignment?.source_id) return undefined;
-  } catch {
-    return undefined;
-  }
+function readTemperature(entityId: string | undefined, start: string | undefined) {
+  if (!entityId || !start) return undefined;
   const state = hass.value?.states?.[entityId];
   const at = state?.last_updated;
-  if (!start || !at || !(Date.parse(at) >= Date.parse(start) && Date.parse(at) <= Date.now()))
+  if (!at || !(Date.parse(at) >= Date.parse(start) && Date.parse(at) <= Date.now()))
     return undefined;
-  const cached = fermentationData.value.batches.some(
-    (batch) => batch.roles.temperature === entityId,
-  );
   const value = state.state.trim()
     ? degreesC(Number(state.state), state.attributes?.unit_of_measurement)
     : undefined;
-  return value === undefined ? undefined : { at, entityId, value, cached };
+  if (value === undefined) return undefined;
+  const cached = fermentationData.value.batches.some(
+    (batch) => batch.roles.temperature === entityId,
+  );
+  return { at, entityId, value, cached };
+}
+const temperatureSample = computed(() => {
+  const assignment = live.value ? currentSensor.value : undefined;
+  return readTemperature(assignment?.source_id, assignment?.started_at);
 });
-const sensorTemperature = computed(() => temperatureSample.value?.value);
+const newTemperatureSample = computed(() => {
+  if (form.value !== "new" || !fields.value) return undefined;
+  try {
+    return readTemperature(fields.value.sensor, iso(fields.value.started));
+  } catch {
+    return undefined;
+  }
+});
 const suggestedTemperature = computed(() => {
   const draft = fact.value;
   const assignment = currentSensor.value;
@@ -1269,91 +1367,112 @@ const missingStatistics = computed(() => {
   return Boolean(id && hass.value?.states?.[id]?.attributes?.state_class !== "measurement");
 });
 const manualTemperatureReading = computed(() =>
-  latest.value.find((row) => row.kind === "temperature_reading" && !row.temperature_assignment_id),
+  latest.value.find(
+    (row) =>
+      row.temperature_c !== undefined &&
+      !row.temperature_assignment_id &&
+      (row.kind === "temperature_reading" ||
+        row.kind === "pressure_reading" ||
+        row.kind === "co2_added"),
+  ),
 );
-const manualTemperature = computed(() => manualTemperatureReading.value?.temperature_c);
-const displayedTemperature = computed(() => sensorTemperature.value ?? manualTemperature.value);
+const currentTemperature = computed(() => {
+  const sample = temperatureSample.value;
+  const manual = manualTemperatureReading.value;
+  if (sample && (!manual || Date.parse(sample.at) >= Date.parse(manual.at))) return sample;
+  return manual?.temperature_c === undefined
+    ? undefined
+    : { value: manual.temperature_c, at: manual.at, entityId: undefined, cached: false };
+});
+const recommendationVisible = computed(
+  () =>
+    props.visible &&
+    (newForm.value
+      ? method.value !== "priming" && form.value !== "historical"
+      : Boolean(live.value)),
+);
 const recommendationInputs = computed(() => {
-  if (form.value && method.value === "priming") return undefined;
-  let temperature: number | undefined;
-  let target: number | undefined;
+  if (!recommendationVisible.value) return undefined;
   try {
-    temperature = fields.value
-      ? (numeric(fields.value.temperature) ??
-        sensorTemperature.value ??
-        (newForm.value ? undefined : manualTemperature.value))
-      : (sensorTemperature.value ?? manualTemperature.value);
-    target = fields.value ? numeric(fields.value.target) : session.value?.target_vols;
+    const temperature = newForm.value
+      ? (numeric(fields.value?.temperature) ?? newTemperatureSample.value?.value)
+      : currentTemperature.value?.value;
+    const target = fields.value ? numeric(fields.value.target) : session.value?.target_vols;
+    return calculationKey(temperature, target);
   } catch {
     return undefined;
   }
-  return temperature !== undefined && target !== undefined
-    ? { temperature_c: temperature, target_vols: target }
-    : undefined;
 });
-watch(
-  recommendationInputs,
-  (inputs, _previous, cleanup) => {
-    pressureCalculation.value = undefined;
-    if (!inputs || !hass.value) return;
-    let current = true;
-    cleanup(() => {
-      current = false;
-    });
-    void callBreweryWS(hass.value, { type: "brewery/carbonation/calculate", ...inputs }).then(
-      (result) => {
-        if (current) pressureCalculation.value = result;
-      },
-      () => {},
-    );
-  },
-  { immediate: true },
+function calculationKey(temperature?: number, target?: number) {
+  return temperature === undefined || target === undefined
+    ? undefined
+    : JSON.stringify([temperature, target]);
+}
+const measuredInputs = computed(() =>
+  props.visible && live.value
+    ? calculationKey(lastPressure.value?.temperature_c, session.value?.target_vols)
+    : undefined,
+);
+type ScalarResult = Commands["brewery/carbonation/calculate"]["result"];
+const calculations = shallowRef(new Map<string, Ref<ScalarResult | undefined>>());
+const pressureCalculation = computed(
+  () => calculations.value.get(recommendationInputs.value ?? "")?.value,
+);
+const measuredCalculation = computed(
+  () => calculations.value.get(measuredInputs.value ?? "")?.value,
 );
 watch(
-  () => session.value?.final_measurements,
-  (values, _previous, cleanup) => {
-    finalCalculation.value = undefined;
-    if (!hass.value || values?.temperature_c === undefined || values.pressure_bar === undefined)
-      return;
-    let current = true;
-    cleanup(() => {
-      current = false;
-    });
-    void callBreweryWS(hass.value, {
-      type: "brewery/carbonation/calculate",
-      temperature_c: values.temperature_c,
-      pressure_bar: values.pressure_bar,
-    }).then(
-      (result) => {
-        if (current) finalCalculation.value = result;
-      },
-      () => {},
-    );
+  [
+    recommendationInputs,
+    measuredInputs,
+    () => hass.value?.connection,
+    () => hass.value?.user?.id,
+    () => props.batchId,
+    selected,
+  ],
+  ([recommendation, measured, ...scope], previous) => {
+    const sameOwner = scope.every((value, index) => value === previous[index + 2]);
+    const owner = hass.value;
+    const next = new Map<string, Ref<ScalarResult | undefined>>();
+    for (const key of [recommendation, measured]) {
+      if (!key || !owner || next.has(key)) continue;
+      const previous = sameOwner ? calculations.value.get(key) : undefined;
+      if (previous) {
+        next.set(key, previous);
+        continue;
+      }
+      const slot = shallowRef<ScalarResult>();
+      next.set(key, slot);
+      const [temperature_c, target_vols] = JSON.parse(key) as [number, number];
+      void callBreweryWS(owner, {
+        type: "brewery/carbonation/calculate",
+        temperature_c,
+        target_vols,
+      }).then(
+        (result) => {
+          if (calculations.value.get(key) === slot) slot.value = result;
+        },
+        () => {},
+      );
+    }
+    calculations.value = next;
   },
-  { immediate: true },
 );
-watch(
-  [lastPressure, () => session.value?.target_vols],
-  ([reading, target], _previous, cleanup) => {
-    measuredCalculation.value = undefined;
-    if (!hass.value || reading?.temperature_c === undefined || target === undefined) return;
-    let current = true;
-    cleanup(() => {
-      current = false;
-    });
-    void callBreweryWS(hass.value, {
-      type: "brewery/carbonation/calculate",
-      temperature_c: reading.temperature_c,
-      target_vols: target,
-    }).then(
-      (result) => {
-        if (current) measuredCalculation.value = result;
-      },
-      () => {},
-    );
-  },
-  { immediate: true },
-);
+function finalEstimate(row: Session) {
+  return snapshot.value?.final_estimates_vols?.[row.id];
+}
+function finalEstimateLabel(row: Session) {
+  const estimate = finalEstimate(row);
+  if (estimate !== undefined) return formatNumber(estimate, "vols");
+  return t(
+    row.final_measurements?.pressure_bar === undefined ||
+      row.final_measurements?.temperature_c === undefined
+      ? "estimate_missing"
+      : snapshot.value
+        ? "outside_model"
+        : "unknown",
+  );
+}
 function submitHaForm(event: Event) {
   (event.currentTarget as HTMLElement | null)?.closest("form")?.requestSubmit();
 }
@@ -1382,7 +1501,7 @@ const showForcedPreview = useDelayedPending(
       :disabled.prop="pending || explicitRead !== undefined"
       :aria-busy="explicitRead !== undefined"
       :loading.prop="showReadRetry"
-      @click="read(true)"
+      @click="read('reconcile')"
     >
       {{ t("retry") }}
     </ha-button>
@@ -1409,9 +1528,8 @@ const showForcedPreview = useDelayedPending(
             <template v-if="row.target_vols !== undefined">
               · {{ t("target") }} · {{ formatNumber(row.target_vols, "vols") }}</template
             >
-            <template v-if="snapshot?.final_estimates_vols?.[row.id] !== undefined">
-              · {{ t("estimate") }} ·
-              {{ formatNumber(snapshot.final_estimates_vols[row.id]!, "vols") }}</template
+            <template v-if="row.ended_at && row.method !== 'priming'">
+              · {{ t("estimate") }} · {{ finalEstimateLabel(row) }}</template
             >
           </span>
           <ha-icon slot="end" icon="mdi:chevron-right" aria-hidden="true" />
@@ -1448,17 +1566,17 @@ const showForcedPreview = useDelayedPending(
       <p v-if="session.target_vols !== undefined">
         {{ t("target") }} · {{ formatNumber(session.target_vols, "vols") }}
       </p>
-      <p v-if="live && !form && displayedTemperature !== undefined">
-        {{ t("temperature") }} · {{ formatNumber(displayedTemperature, "C") }}
-        <template v-if="temperatureSample">
-          · {{ temperatureSample.entityId }} · {{ formatTime(temperatureSample.at) }}
-          <template v-if="temperatureSample.cached"
-            >· {{ t("linked_gravity_freshness_unknown") }}</template
-          >
+      <p v-if="live && !form">
+        {{ t("temperature") }} ·
+        <template v-if="currentTemperature">
+          {{ formatNumber(currentTemperature.value, "C") }} ·
+          {{ currentTemperature.entityId ?? t("manual_temperature_source") }} ·
+          {{ formatTime(currentTemperature.at) }}
+          <template v-if="currentTemperature.cached">
+            · {{ t("linked_gravity_freshness_unknown") }}
+          </template>
         </template>
-        <template v-else-if="manualTemperatureReading">
-          · {{ formatTime(manualTemperatureReading.at) }}
-        </template>
+        <template v-else>{{ t("unknown") }}</template>
       </p>
       <p v-if="spunding && session.fermentation_anchor_id">
         {{ t("fermentation_source") }} ·
@@ -1476,7 +1594,7 @@ const showForcedPreview = useDelayedPending(
         {{ t("gravity_manual") }} · {{ formatNumber(lastGravity.sg_20_20, "sg") }} ·
         {{ formatTime(lastGravity.at) }}
       </p>
-      <p v-if="lastPressure?.pressure_bar !== undefined">
+      <p v-if="live && lastPressure?.pressure_bar !== undefined">
         {{ t("last_pressure") }} · {{ formatNumber(lastPressure.pressure_bar, "bar") }} bar ·
         {{ formatTime(lastPressure.at) }}
         <template v-if="lastPressureSource">· {{ lastPressureSource }}</template>
@@ -1487,6 +1605,33 @@ const showForcedPreview = useDelayedPending(
         <time :datetime="session.ended_at">{{ formatTime(session.ended_at) }}</time>
       </p>
       <template v-if="session.method === 'forced' && session.started_at">
+        <p v-if="forcedSnapshotMismatch">{{ t("forced_basis_mismatch") }}</p>
+        <template
+          v-if="
+            session.forced_co2 &&
+            (forcedSnapshotMismatch ||
+              session.forced_co2.inputs.liquid_initial_l !==
+                session.forced_co2.inputs.liquid_target_l)
+          "
+        >
+          <p>
+            {{ t("forced_liquid_initial_l") }} ·
+            {{ formatNumber(session.forced_co2.inputs.liquid_initial_l, "l") }} L
+          </p>
+          <p
+            v-if="
+              session.forced_co2.inputs.liquid_initial_l !==
+              session.forced_co2.inputs.liquid_target_l
+            "
+          >
+            {{ t("forced_liquid_target_l") }} ·
+            {{ formatNumber(session.forced_co2.inputs.liquid_target_l, "l") }} L
+          </p>
+          <p v-if="forcedSnapshotMismatch">
+            {{ t("forced_target_vols") }} ·
+            {{ formatNumber(session.forced_co2.inputs.target_vols, "vols") }}
+          </p>
+        </template>
         <p v-if="session.forced_co2">
           {{ t("forced_required") }} ·
           {{ forcedGrams(session.forced_co2.calculation.required_g) }}
@@ -1565,33 +1710,21 @@ const showForcedPreview = useDelayedPending(
         </p>
         <p v-if="session.final_measurements?.note">{{ session.final_measurements.note }}</p>
       </template>
-      <template v-else-if="session.final_measurements">
-        <p v-if="session.final_measurements.pressure_bar !== undefined">
+      <template v-else-if="session.ended_at && session.method !== 'priming'">
+        <p v-if="session.final_measurements?.pressure_bar !== undefined">
           {{ t("final_pressure") }} ·
           {{ formatNumber(session.final_measurements.pressure_bar, "bar") }}
         </p>
-        <p v-if="session.final_measurements.temperature_c !== undefined">
+        <p v-if="session.final_measurements?.temperature_c !== undefined">
           {{ t("final_temperature") }} ·
           {{ formatNumber(session.final_measurements.temperature_c, "C") }}
         </p>
         <p>
           {{ t("estimate") }} ·
-          {{
-            finalCalculation?.equilibrium_estimate_vols === undefined
-              ? t(
-                  session.final_measurements.pressure_bar === undefined ||
-                    session.final_measurements.temperature_c === undefined
-                    ? "estimate_missing"
-                    : finalCalculation
-                      ? "outside_model"
-                      : "unknown",
-                )
-              : formatNumber(finalCalculation.equilibrium_estimate_vols, "vols")
-          }}
+          {{ finalEstimateLabel(session) }}
         </p>
-        <p v-if="session.final_measurements.note">{{ session.final_measurements.note }}</p>
+        <p v-if="session.final_measurements?.note">{{ session.final_measurements.note }}</p>
       </template>
-      <p v-else-if="session.ended_at && session.started_at">{{ t("estimate_missing") }}</p>
       <div v-if="!form && !fact" class="actions">
         <ha-button
           v-if="session.method === 'forced' && session.started_at"
@@ -1641,22 +1774,19 @@ const showForcedPreview = useDelayedPending(
       </div>
     </template>
 
-    <p v-if="(form && method === 'spunding') || (!form && spunding)">
+    <p v-if="recommendationVisible && (form ? method === 'spunding' : spunding)">
       {{ t("spunding_equilibrium") }}
     </p>
-    <p v-if="pressureCalculation?.recommended_pressure_bar !== undefined">
+    <p v-if="recommendationVisible && pressureCalculation?.recommended_pressure_bar !== undefined">
       {{ t("recommendation") }} ·
       {{ formatNumber(pressureCalculation.recommended_pressure_bar, "bar") }} bar
     </p>
-    <p
-      v-else-if="
-        (form && method !== 'priming') || (session?.started_at && session.method !== 'priming')
-      "
-    >
+    <p v-else-if="recommendationVisible">
       {{ t(pressureCalculation?.recommendation_reason ?? "missing_inputs") }}
     </p>
     <p
       v-if="
+        recommendationVisible &&
         pressureCalculation?.recommended_pressure_bar !== undefined &&
         valveDevice?.maximum_bar !== undefined &&
         pressureCalculation.recommended_pressure_bar > valveDevice.maximum_bar
@@ -1667,6 +1797,7 @@ const showForcedPreview = useDelayedPending(
     </p>
     <p
       v-if="
+        live &&
         lastPressure?.pressure_bar !== undefined &&
         measuredCalculation?.recommended_pressure_bar !== undefined
       "
@@ -1725,6 +1856,7 @@ const showForcedPreview = useDelayedPending(
       </div>
       <p v-if="forcedPreviewState === 'failed'" role="status">{{ t("invalid") }}</p>
       <template v-if="forcedAccepted">
+        <p v-if="!matchesForcedBasis(forcedAccepted.inputs)">{{ t("forced_basis_mismatch") }}</p>
         <p>{{ t("forced_required") }} · {{ forcedGrams(forcedAccepted.calculation.required_g) }}</p>
         <p v-if="forcedAccepted.calculation.residual_vols !== undefined">
           {{ t("forced_residual_vols") }} ·
@@ -1847,7 +1979,10 @@ const showForcedPreview = useDelayedPending(
               :label="fieldLabel('volume')"
               unit="L"
               :disabled="blocked"
-              @input="fields.volume = $event"
+              @input="
+                fields.volume = $event;
+                explicitVolume = true;
+              "
             />
             <p
               v-if="newForm && method === 'priming' && snapshot?.transferred_volume_l !== undefined"
@@ -1961,13 +2096,6 @@ const showForcedPreview = useDelayedPending(
               @input="primingDraft.actualMass = $event"
             />
           </template>
-          <ha-textarea
-            v-if="method === 'priming' && (form === 'historical' || form === 'finish')"
-            :label.prop="t('note')"
-            :value.prop="fields.note"
-            :disabled.prop="blocked"
-            @input="fields.note = ($event.currentTarget as HTMLTextAreaElement).value"
-          />
           <template v-if="form === 'edit'">
             <p v-if="invalidAssignmentDate" role="alert">{{ t("invalid_assignment_time") }}</p>
             <fieldset
@@ -2024,7 +2152,14 @@ const showForcedPreview = useDelayedPending(
               :label.prop="t('temperature_sensor')"
               @value-changed="chooseTemperature($event.detail.value)"
             />
-            <p v-if="temperatureSample?.cached">{{ t("linked_gravity_freshness_unknown") }}</p>
+            <p
+              v-if="
+                newTemperatureSample?.cached ||
+                (fields.sensor === currentSensor?.source_id && temperatureSample?.cached)
+              "
+            >
+              {{ t("linked_gravity_freshness_unknown") }}
+            </p>
             <p v-if="missingStatistics" role="status">{{ t("no_statistics") }}</p>
           </template>
           <template
@@ -2048,6 +2183,12 @@ const showForcedPreview = useDelayedPending(
               :disabled="blocked"
               @input="fields.finalTemperature = $event"
             />
+          </template>
+          <template
+            v-if="
+              form === 'historical' || form === 'finish' || (form === 'edit' && session?.ended_at)
+            "
+          >
             <ha-textarea
               :label.prop="t('note')"
               :value.prop="fields.note"
