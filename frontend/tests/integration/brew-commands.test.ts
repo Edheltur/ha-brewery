@@ -1588,13 +1588,35 @@ it("previews gravity raise without writing and clears input across portion and r
     "620",
   );
 
+  select("a");
+  await nextTick();
   enter("80");
   await fixture.click("Raise gravity");
   await fixture.click("Raise gravity");
   expect(input().value).toBe("");
-  expect(
-    fixture.callWS.mock.calls.some(([request]) => request.type === "brewery/brews/execute"),
-  ).toBe(false);
+  fixture.disconnect();
+  await fixture.readyWithoutSnapshot();
+  fixture.push({ ...snapshot, revision: snapshot.revision + 1 });
+  await waitForUi(() => expect(fixture.button("Raise gravity")?.isConnected).toBe(true));
+  expect(fixture.root.querySelector(".gravity-raise form")).toBeNull();
+  const previewsAndWrites = () =>
+    fixture.callWS.mock.calls
+      .map(([request]) => request)
+      .filter(({ type }) =>
+        ["brewery/brews/preview_gravity_raise", "brewery/brews/execute"].includes(String(type)),
+      );
+  expect(previewsAndWrites().map(({ portion_id }) => portion_id)).toEqual(["a", "b"]);
+  await fixture.click("Raise gravity");
+  select("a");
+  await nextTick();
+  enter("82");
+  await fixture.click("Calculate addition");
+  expect(previewsAndWrites()).toHaveLength(3);
+  expect(previewsAndWrites().at(-1)).toMatchObject({
+    type: "brewery/brews/preview_gravity_raise",
+    expected_revision: snapshot.revision + 1,
+    portion_id: "a",
+  });
 });
 
 it("offers an empty manual ingredient form without a gravity recommendation", async () => {
