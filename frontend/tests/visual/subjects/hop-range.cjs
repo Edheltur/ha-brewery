@@ -745,14 +745,6 @@ const editorQa = {
       }, `${fontSize}px`);
     }
     const rows = card.locator(".editor .dose");
-    assert.equal(await rows.locator(".original strong").count(), 0);
-    assert.deepEqual(await rows.locator(".package-name").allTextContents(), ["East Kent Golding"]);
-    assert.equal(
-      await rows
-        .getByText(language === "ru" ? "Без упаковки" : "No package", { exact: true })
-        .count(),
-      0,
-    );
     await card
       .locator(".calculation")
       .getByText(/28 IBU/)
@@ -775,6 +767,16 @@ const editorQa = {
     });
     assert.equal(await save.evaluate((node) => node.disabled), false);
     const check = async () => {
+      assert.equal(await rows.locator(".original strong").count(), 0);
+      assert.deepEqual(await rows.locator(".package-name").allTextContents(), [
+        "East Kent Golding",
+      ]);
+      assert.equal(
+        await rows
+          .getByText(language === "ru" ? "Без упаковки" : "No package", { exact: true })
+          .count(),
+        0,
+      );
       const first = rows.first();
       const last = rows.last();
       const ru = language === "ru";
