@@ -524,7 +524,7 @@ async function open(page, url, language, dark, mode) {
       // Reset the TTL with an explicit request after installing the browser clock.
       await page.clock.install();
       await search.click();
-      await search.and(card.locator(":not([disabled])")).waitFor();
+      await card.locator(".calculation[aria-busy=false]").waitFor();
       const panel = await basis.elementHandle();
       const summary = await heading.elementHandle();
       await heading.focus();
@@ -539,13 +539,17 @@ async function open(page, url, language, dark, mode) {
               .length,
         );
       const before = await heavyCalls();
-      await page.clock.fastForward(15_000);
-      await basis.waitFor({ state: "hidden" });
-      assert.equal(await basis.locator("p").count(), 0);
+      const agingFacts = (await basis.locator("p").allTextContents()).slice(0, 2);
+      assert.match(agingFacts[0], /Magnum.*0\.9773/s);
+      assert.match(agingFacts[1], /East Kent Golding.*0\.9804/s);
+      await page.clock.pauseAt(await page.evaluate(() => Date.now() + 200));
+      await page.clock.runFor(15_001);
+      await page.clock.resume();
+      await basis.getByText(/^smph-refresh/).waitFor({ state: "detached" });
+      assert.deepEqual(await basis.locator("p").allTextContents(), agingFacts);
+      assert.equal(await heading.getAttribute("aria-expanded"), "true");
       assert.equal(
-        await card
-          .locator(".calculation h4")
-          .evaluate((node) => node.getRootNode().activeElement === node),
+        await summary.evaluate((node) => node.getRootNode().activeElement === node),
         true,
       );
       assert.equal(await heavyCalls(), before);
