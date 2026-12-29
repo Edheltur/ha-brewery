@@ -360,6 +360,14 @@ const timeRange = computed(() => {
   return { min: start - padding, max: end + padding };
 });
 
+let apexModule: Promise<typeof import("./carbonation-apex")> | undefined;
+function loadApex() {
+  return (apexModule ??= import("./carbonation-apex").catch((error: unknown) => {
+    apexModule = undefined;
+    throw error;
+  }));
+}
+
 function renderTrace(
   host: typeof pressureHost,
   series: () => Trace[],
@@ -379,7 +387,7 @@ function renderTrace(
         chart?.destroy();
         plot.remove();
       });
-      void import("./carbonation-apex")
+      void loadApex()
         .then(async ({ default: Apex }) => {
           if (!current) return;
           const quantities = createQuantityFormatter(i18n.value, lang, regionalFormat);

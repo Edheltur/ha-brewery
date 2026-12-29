@@ -7,6 +7,7 @@ import type { Commands } from "../../../websocket/models.jsonschema";
 import type { HomeAssistant } from "../../../websocket/home-assistant";
 import { useFermentationLookup } from "../../fermentation/fermentation-data";
 import CarbonationTraces from "./carbonation-traces.vue";
+import "./carbonation-apex";
 
 const { draw } = vi.hoisted(() => ({ draw: vi.fn<(options: ApexOptions) => void>() }));
 vi.mock("./carbonation-apex", () => ({
@@ -542,7 +543,12 @@ it("shares the session interval and plots edited finals independently of late hi
   const trace = (x: string, y: number) =>
     expect.objectContaining({ data: [{ x: Date.parse(x), y }] });
 
-  await vi.waitFor(() => expect(chart("°C")?.xaxis).toMatchObject(range(ended)));
+  await vi.waitFor(() => {
+    expect(
+      draw.mock.calls.map(([{ yaxis }]) => (Array.isArray(yaxis) ? undefined : yaxis?.title?.text)),
+    ).toEqual(expect.arrayContaining(["bar", "°C"]));
+  });
+  expect(chart("°C")?.xaxis).toMatchObject(range(ended));
   expect(chart("bar")).toMatchObject({
     chart: { zoom: { enabled: false }, selection: { enabled: false } },
     xaxis: { ...range(ended), type: "numeric", tickAmount: 2 },
