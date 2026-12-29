@@ -7,6 +7,7 @@ import type { Commands } from "../../../websocket/models.jsonschema";
 import type { HomeAssistant } from "../../../websocket/home-assistant";
 import { useFermentationLookup } from "../../fermentation/fermentation-data";
 import CarbonationTraces from "./carbonation-traces.vue";
+import "./carbonation-apex";
 
 const { draw } = vi.hoisted(() => ({ draw: vi.fn<(options: ApexOptions) => void>() }));
 vi.mock("./carbonation-apex", () => ({
@@ -489,3 +490,233 @@ it.each(["same", "denied", "shorter"] as const)(
     expect(ui.calls(lookup)).toHaveLength(change === "denied" ? 4 : change === "same" ? 5 : 7);
   },
 );
+
+it("shares the session interval and plots edited finals independently of late history", async () => {
+  draw.mockClear();
+  const started = "2026-12-26T14:15:00Z";
+  const reading = "2026-12-26T14:24:00Z";
+  const gas = "2026-12-26T14:30:00Z";
+  const ended = "2026-12-26T14:31:00Z";
+  const sensor = "sensor.beer_temperature";
+  const pending = Promise.withResolvers<unknown>();
+  const callWS = vi.fn(async ({ type }: { type: string }) =>
+    type === history ? pending.promise : {},
+  );
+  const hass = shallowRef<HomeAssistant>({
+    language: "en",
+    config: { time_zone: "UTC" },
+    callWS: callWS as HomeAssistant["callWS"],
+  });
+  const session = shallowRef<Session>({
+    id: "forced",
+    method: "forced",
+    started_at: started,
+    ended_at: ended,
+    final_measurements: { pressure_bar: 0.6, temperature_c: 4 },
+    temperature_assignments: [{ id: "thermometer", source_id: sensor, started_at: reading }],
+    facts: [
+      { id: "temp", kind: "temperature_reading", at: started, temperature_c: 20 },
+      { id: "gauge", kind: "pressure_reading", at: reading, pressure_bar: 0.8, temperature_c: 4 },
+      { id: "gas", kind: "co2_added", at: gas, pressure_before_bar: 0.7, pressure_after_bar: 0.9 },
+    ],
+  });
+  const root = document.body.appendChild(document.createElement("main"));
+  const app = createApp({
+    setup() {
+      provideRecipeScreenUi(() => hass.value);
+      return () => h(CarbonationTraces, { session: session.value, regulator: [] });
+    },
+  });
+  app.mount(root);
+  onTestFinished(() => {
+    app.unmount();
+    root.remove();
+  });
+  const chart = (unit: string) =>
+    draw.mock.calls
+      .map(([value]) => value)
+      .findLast((value) => {
+        const axis = value.yaxis;
+        return axis && !Array.isArray(axis) && axis.title?.text === unit;
+      });
+  const range = (end: string) => ({ min: Date.parse(started), max: Date.parse(end) });
+  const trace = (x: string, y: number) =>
+    expect.objectContaining({ data: [{ x: Date.parse(x), y }] });
+
+  await vi.waitFor(() => {
+    expect(
+      draw.mock.calls.map(([{ yaxis }]) => (Array.isArray(yaxis) ? undefined : yaxis?.title?.text)),
+    ).toEqual(expect.arrayContaining(["bar", "°C"]));
+  });
+  expect(chart("°C")?.xaxis).toMatchObject(range(ended));
+  expect(chart("bar")).toMatchObject({
+    chart: { zoom: { enabled: false }, selection: { enabled: false } },
+    xaxis: { ...range(ended), type: "numeric", tickAmount: 2 },
+    annotations: { xaxis: [expect.objectContaining({ x: Date.parse(gas) })] },
+    series: [trace(reading, 0.8), trace(ended, 0.6)],
+  });
+  expect(chart("bar")?.yaxis).toMatchObject({
+    min: expect.closeTo(0.55),
+    max: expect.closeTo(0.85),
+  });
+  expect(chart("°C")?.series).toEqual([
+    expect.objectContaining({
+      data: [
+        { x: Date.parse(started), y: 20 },
+        { x: Date.parse(reading), y: 4 },
+      ],
+    }),
+    trace(ended, 4),
+  ]);
+
+  pending.resolve({
+    [sensor]: [{ lu: Date.parse(gas) / 1000, s: "5", a: { unit_of_measurement: "°C" } }],
+  });
+  await vi.waitFor(() => expect(chart("°C")?.series).toHaveLength(3));
+  expect(chart("°C")?.xaxis).toMatchObject(range(ended));
+  expect(chart("°C")?.series).toContainEqual(trace(gas, 5));
+  expect(session.value.facts?.[2]).toMatchObject({
+    pressure_before_bar: 0.7,
+    pressure_after_bar: 0.9,
+  });
+
+  draw.mockClear();
+  hass.value = { ...hass.value, language: "ru", themes: { darkMode: true } };
+  await vi.waitFor(() => expect(chart("°C")?.theme).toMatchObject({ mode: "dark" }));
+  expect(callWS).toHaveBeenCalledTimes(2);
+
+  const corrected = "2026-12-29T14:32:00Z";
+  session.value = {
+    ...session.value,
+    ended_at: corrected,
+    final_measurements: { temperature_c: 5 },
+  };
+  await vi.waitFor(() => expect(chart("°C")?.xaxis).toMatchObject(range(corrected)));
+  expect(chart("bar")?.xaxis).toMatchObject(range(corrected));
+  expect(chart("bar")?.series).toEqual([trace(reading, 0.8)]);
+  expect(chart("°C")?.series).toContainEqual(trace(corrected, 5));
+  expect(chart("bar")?.yaxis).toMatchObject({
+    min: expect.closeTo(0.75),
+    max: expect.closeTo(0.85),
+  });
+
+  callWS.mockClear();
+  draw.mockClear();
+  session.value = { ...session.value, method: "priming", final_measurements: { note: "Bottled" } };
+  await settleChart();
+  expect(root.querySelector('[role="img"]')).toBeNull();
+  expect(draw).not.toHaveBeenCalled();
+  expect(callWS).not.toHaveBeenCalled();
+
+  session.value = {
+    id: "instant",
+    method: "forced",
+    started_at: ended,
+    ended_at: ended,
+    final_measurements: { pressure_bar: 0 },
+  };
+  await vi.waitFor(() =>
+    expect(chart("bar")).toMatchObject({
+      xaxis: { min: Date.parse(ended) - 60_000, max: Date.parse(ended) + 60_000 },
+      series: [trace(ended, 0)],
+    }),
+  );
+
+  const opened = Date.now();
+  session.value = {
+    id: "undated",
+    method: "spunding",
+    facts: [
+      { id: "first", kind: "temperature_reading", at: started, temperature_c: 20 },
+      { id: "sg", kind: "gravity_reading", at: reading, sg_20_20: 1.015 },
+    ],
+  };
+  await vi.waitFor(() => expect(chart("SG")?.xaxis).toMatchObject({ min: Date.parse(started) }));
+  const end = chart("SG")?.xaxis?.max ?? 0;
+  expect(end).toBeGreaterThanOrEqual(opened);
+  expect(end).toBeLessThanOrEqual(Date.now());
+  expect(chart("°C")?.xaxis).toMatchObject({ min: Date.parse(started), max: end });
+  expect(chart("SG")?.yaxis).toMatchObject({
+    min: expect.closeTo(1.014),
+    max: expect.closeTo(1.016),
+  });
+});
+
+it("takes a shared current-time snapshot on display redraws and late calculations", async () => {
+  draw.mockClear();
+  const started = Date.parse("2026-12-26T14:15:00Z");
+  const halfHour = 30 * 60_000;
+  let clock = started + halfHour;
+  const now = vi.spyOn(Date, "now").mockImplementation(() => clock);
+  onTestFinished(() => now.mockRestore());
+  const pending = Promise.withResolvers<unknown>();
+  const callWS = vi.fn(() => pending.promise);
+  const hass = shallowRef<HomeAssistant>({
+    language: "en",
+    config: { time_zone: "UTC" },
+    callWS: callWS as HomeAssistant["callWS"],
+  });
+  const session = shallowRef<Session>({
+    id: "active",
+    method: "spunding",
+    started_at: new Date(started).toISOString(),
+    target_vols: 2.4,
+    facts: [
+      {
+        id: "t",
+        kind: "temperature_reading",
+        at: new Date(started).toISOString(),
+        temperature_c: 20,
+      },
+      { id: "p", kind: "pressure_reading", at: new Date(started).toISOString(), pressure_bar: 0.8 },
+      { id: "sg", kind: "gravity_reading", at: new Date(started).toISOString(), sg_20_20: 1.02 },
+    ],
+  });
+  const regulator: never[] = [];
+  const root = document.body.appendChild(document.createElement("main"));
+  const app = createApp({
+    setup() {
+      provideRecipeScreenUi(() => hass.value);
+      return () => h(CarbonationTraces, { session: session.value, regulator });
+    },
+  });
+  app.mount(root);
+  onTestFinished(() => {
+    app.unmount();
+    root.remove();
+  });
+  async function check(end: number) {
+    await vi.waitFor(() => {
+      const charts = draw.mock.calls.slice(-3).map(([chart]) => chart);
+      expect(
+        charts.map(({ yaxis }) => (Array.isArray(yaxis) ? undefined : yaxis?.title?.text)),
+      ).toEqual(expect.arrayContaining(["bar", "°C", "SG"]));
+      for (const chart of charts) expect(chart.xaxis).toMatchObject({ min: started, max: end });
+    });
+  }
+  await check(clock);
+  for (const update of [
+    { language: "ru" },
+    { themes: { darkMode: true } },
+    { config: { time_zone: "Asia/Yekaterinburg" } },
+  ]) {
+    clock += halfHour;
+    hass.value = { ...hass.value, ...update };
+    await check(clock);
+    expect(callWS).toHaveBeenCalledTimes(1);
+  }
+  clock += halfHour;
+  pending.resolve({ pressure_series_bar: [1.4] });
+  await check(clock);
+  expect(callWS).toHaveBeenCalledTimes(1);
+
+  const ended = clock - 60_000;
+  session.value = { ...session.value, ended_at: new Date(ended).toISOString() };
+  await check(ended);
+  const calls = callWS.mock.calls.length;
+  draw.mockClear();
+  clock += halfHour;
+  hass.value = { ...hass.value, themes: { darkMode: false } };
+  await check(ended);
+  expect(callWS).toHaveBeenCalledTimes(calls);
+});
