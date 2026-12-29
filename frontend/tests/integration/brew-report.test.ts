@@ -1875,7 +1875,12 @@ it.each(["complete", "partial"] as const)(
   },
 );
 
-it("shares the fermentation owner between the batch tab and report for two named portions", async () => {
+it.each(["resolve", "reject"] as const)(
+  "shares the fermentation owner and ignores late %s after leaving the batch",
+  checkFermentationOwner,
+);
+
+async function checkFermentationOwner(lateOutcome: "resolve" | "reject") {
   const transfer = {
     id: "transfer-a",
     type: "transfer",
@@ -1907,7 +1912,9 @@ it("shares the fermentation owner between the batch tab and report for two named
     })),
   });
   const form = { status: "form", flow_id: "unfinished-b", request_code: "reserved-b" };
-  const makeStatusGate = () => Promise.withResolvers<typeof form>();
+  const linked = { status: "linked", entry_id: "entry-b" };
+  const makeStatusGate = () => Promise.withResolvers<typeof form | typeof linked>();
+  let permanentlyLinked = false;
   let cancelled = false;
   let statusGate: ReturnType<typeof makeStatusGate> | undefined;
   const fixture = brewFixture(snapshot, ({ type, action, entry_id }) => {
@@ -1958,7 +1965,13 @@ it("shares the fermentation owner between the batch tab and report for two named
     Object.assign(batch.brew, {
       journal: other
         ? [{ ...transfer, name: "Other tank" }]
-        : [transfer, preparation, preparation, { type: "cooling_ready", id: "cooling" }],
+        : [
+            transfer,
+            permanentlyLinked ? { ...preparation, fermentation_entry_id: "entry-b" } : preparation,
+            // A repeated journal ID is still one portion.
+            ...(permanentlyLinked ? [] : [preparation]),
+            { type: "cooling_ready", id: "cooling" },
+          ],
     });
     return result;
   };
@@ -1990,7 +2003,15 @@ it("shares the fermentation owner between the batch tab and report for two named
     attempts.push(subscription);
     active.add(subscription);
     const gate = request.type === "config_entries/flow/subscribe" ? heldSubscribe : undefined;
-    return gate ? gate.promise.then(() => subscription.stop) : Promise.resolve(subscription.stop);
+    return gate
+      ? gate.promise.then(
+          () => subscription.stop,
+          (error: unknown) => {
+            active.delete(subscription);
+            throw error;
+          },
+        )
+      : Promise.resolve(subscription.stop);
   };
   const callApi = vi.fn(async (method: string, _path: string) => {
     if (method === "DELETE") cancelled = true;
@@ -2034,7 +2055,10 @@ it("shares the fermentation owner between the batch tab and report for two named
     ...client,
     states: {
       ...client.states,
-      "sensor.tank_a_temperature": { state: "unknown", attributes: { unit_of_measurement: "°C" } },
+      "sensor.tank_a_temperature": {
+        state: "unknown",
+        attributes: { unit_of_measurement: "°C" },
+      },
     },
   } as HomeAssistant;
   await waitForUi(() =>
@@ -2133,8 +2157,13 @@ it("shares the fermentation owner between the batch tab and report for two named
   flows!.deliver([{ type: "removed" }]);
   currentEntries!.deliver([{ entry: { domain: "fermentation" } }]);
   currentFlows!.deliver([{ type: "removed" }]);
-  lateSubscribe.resolve();
-  lateStatus.resolve({ ...form, flow_id: "obsolete" });
+  if (lateOutcome === "reject") {
+    lateSubscribe.reject(new Error("obsolete subscribe"));
+    lateStatus.reject(new Error("obsolete status"));
+  } else {
+    lateSubscribe.resolve();
+    lateStatus.resolve(linked);
+  }
   await waitForUi(() => expect(active.size).toBe(0));
   expect(reads()).toBe(afterLeave);
   expect(rows()[0]?.textContent).toContain("Other tank");
@@ -2154,4 +2183,64 @@ it("shares the fermentation owner between the batch tab and report for two named
   expect(calls("brewery/brews/fermentation")).toHaveLength(beforeViewerStatus);
   expect(calls("fermentation/batches").length).toBeGreaterThan(beforeViewerLookup);
   expect(calls("brewery/brews/fermentation", "open")).toHaveLength(1);
-});
+
+  if (lateOutcome === "reject") {
+    await back();
+    fixture.card.hass = client as HomeAssistant;
+    await fixture.openBatch();
+    const refusedSubscribe = Promise.withResolvers<void>();
+    const refusedStatus = makeStatusGate();
+    heldSubscribe = refusedSubscribe;
+    statusGate = refusedStatus;
+    await select("fermentation");
+    await waitForUi(() => expect(attempts).toHaveLength(6));
+    refusedSubscribe.reject(new Error("subscribe refused"));
+    refusedStatus.reject(new Error("status refused"));
+    await waitForUi(() => {
+      expect(active.size).toBe(1);
+      expect(rows()[1]?.textContent).toContain("Could not check fermentation status");
+    });
+    await fixture.click("Retry");
+    await waitForUi(() => expect(rows()[1]?.textContent).toContain("Continue setup"));
+
+    heldSubscribe = undefined;
+    fixture.disconnect();
+    fixture.socket.connected = true;
+    fixture.socket.dispatchEvent(new Event("ready"));
+    await waitForUi(() => {
+      expect(active.size).toBe(2);
+      expect(rows()[1]?.querySelector(".fermentation-action")?.getAttribute("aria-busy")).toBe(
+        "false",
+      );
+    });
+
+    const confirmedWhileHidden = makeStatusGate();
+    statusGate = confirmedWhileHidden;
+    const entries = attempts.at(-2)!;
+    entries.deliver([{ entry: { domain: "fermentation" } }]);
+    await waitForUi(() =>
+      expect(rows()[1]?.querySelector(".fermentation-action")?.getAttribute("aria-busy")).toBe(
+        "true",
+      ),
+    );
+    await select("technology");
+    const before = calls("brewery/batches/get").length;
+    const beforeStatus = calls("brewery/brews/fermentation").length;
+    permanentlyLinked = true;
+    confirmedWhileHidden.resolve(linked);
+    await waitForUi(() => expect(rows()[1]?.textContent).toContain("Fermentation created"));
+    entries.deliver([{ entry: { domain: "fermentation" } }]);
+    expect(calls("brewery/batches/get")).toHaveLength(before);
+    await select("fermentation");
+    await waitForUi(() => {
+      expect(rows()[0]?.querySelector(".portion-readings")?.textContent).toMatch(/12.*18/);
+      expect(rows()[1]?.querySelector(".portion-readings")?.textContent).toMatch(/7.*31/);
+      expect(rows()[1]?.querySelector(".ha-destination")).toBeTruthy();
+    });
+    expect(calls("brewery/batches/get")).toHaveLength(before + 1);
+    expect(calls("brewery/brews/fermentation")).toHaveLength(beforeStatus);
+    expect(calls("brewery/brews/fermentation", "open")).toHaveLength(1);
+    await waitForUi(() => expect(active.size).toBe(0));
+    expect(calls("brewery/brews/fermentation", "recover")).toHaveLength(0);
+  }
+}

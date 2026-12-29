@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, watch } from "vue";
 import FermentationAction from "./fermentation-action.vue";
 import FermentationSummary from "./fermentation-summary.vue";
 import {
@@ -19,7 +19,29 @@ const props = defineProps<{
   visible: boolean;
   onLinked?: () => void;
 }>();
-const { i18n, formatting } = useRecipeScreenUi();
+const { i18n, formatting, hass, admin, onlineContext } = useRecipeScreenUi();
+const confirmed = new Set<string>();
+
+function refreshConfirmedLinks() {
+  if (!props.visible || !props.onLinked || !admin.value || !onlineContext.value) return;
+  const needsRefresh = props.anchors.some(
+    (link) => confirmed.has(link.id) && !hasFermentation(link),
+  );
+  confirmed.clear();
+  if (needsRefresh) props.onLinked();
+}
+
+function rememberLink(id: string) {
+  confirmed.add(id);
+  refreshConfirmedLinks();
+}
+
+watch([() => props.visible, () => props.onLinked, onlineContext], refreshConfirmedLinks, {
+  flush: "post",
+});
+watch([() => props.batchId, () => hass.value?.user?.id, admin], () => confirmed.clear(), {
+  flush: "sync",
+});
 const { data } = useFermentationLookup(
   () => props.anchors,
   false,
@@ -73,7 +95,7 @@ const readings = computed(() =>
       :link="link"
       :data="data"
       :visible="visible"
-      @linked="onLinked?.()"
+      @linked="rememberLink(link.id)"
     >
       <template #linked>
         <FermentationSummary

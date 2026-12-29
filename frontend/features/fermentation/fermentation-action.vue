@@ -96,7 +96,9 @@ let refreshOnShow = false;
 watch(
   () => props.visible,
   (visible) => {
-    if (visible && refreshOnShow) void refresh();
+    if (!visible || !refreshOnShow) return;
+    if (status.value === "linked") refreshOnShow = false;
+    else void refresh();
   },
 );
 let readGeneration = 0;
