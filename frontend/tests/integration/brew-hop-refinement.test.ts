@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { waitForUi } from "../wait-for-ui";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import type { BrewState, Commands } from "../../websocket/models.jsonschema";
 import { brewFixture } from "../fixtures/active-brew";
 import { installBreweryCardFixture } from "../fixtures/brewery-card";
@@ -156,7 +156,24 @@ it("reconciles an apply with lost acknowledgement from live revision and proposa
     throw new Error(String(request.type));
   });
   await fixture.open();
-  await fixture.click("Refine hop doses");
+  vi.useFakeTimers();
+  try {
+    fixture.button("Refine hop doses")!.click();
+    await vi.advanceTimersByTimeAsync(0);
+    const applyButton = fixture.button("Apply")!;
+    applyButton.tabIndex = 0;
+    applyButton.focus();
+    expect(fixture.root.activeElement).toBe(applyButton);
+    const beforePause = fixture.callWS.mock.calls.length;
+    const text = fixture.root.querySelector(".refinement")?.textContent;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(fixture.button("Apply")).toBe(applyButton);
+    expect(fixture.root.activeElement).toBe(applyButton);
+    expect(fixture.root.querySelector(".refinement")?.textContent).toBe(text);
+    expect(fixture.callWS.mock.calls).toHaveLength(beforePause);
+  } finally {
+    vi.useRealTimers();
+  }
   await fixture.click("Apply");
   await waitForUi(() => expect(fixture.button("Check saved doses")).toBeDefined());
   expect(fixture.button("Refine hop doses")).toHaveProperty("disabled", true);

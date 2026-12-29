@@ -4,7 +4,6 @@
 from dataclasses import dataclass, replace
 from functools import cache
 from math import isfinite
-from time import monotonic
 from typing import TYPE_CHECKING, cast
 
 from ..documents.hop_plan import catalog_acid_ranges
@@ -478,7 +477,7 @@ def calculate_hop_draft(
 
 
 class HopConfirmationStaleError(ValueError):
-    """The preview is expired or differs from the submitted plan."""
+    """The preview is no longer current or differs from the submitted plan."""
 
 
 @dataclass
@@ -486,18 +485,18 @@ class HopConfirmation:
     """One exact result, scoped to the originating WS session."""
 
     id: str
-    expires: float
     draft: HopPlanDraft
     result: HopCalculation
     session_current: Callable[[], bool]
+    active: bool = True
 
     def __call__(self) -> None:
-        """Expire a confirmation on disconnect, including queued saves."""
-        self.expires = 0
+        """Invalidate a confirmation on disconnect, including queued saves."""
+        self.active = False
 
     def is_current(self) -> bool:
-        """Check the ticket lifetime and live session context."""
-        return monotonic() < self.expires and self.session_current()
+        """Check the ticket against the live session context."""
+        return self.active and self.session_current()
 
     def check(
         self, draft: HopPlanDraft

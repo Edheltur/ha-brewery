@@ -55,10 +55,8 @@ const search = useTemplateRef<HTMLElement>("search");
 const apply = useTemplateRef<HTMLElement>("apply");
 let generation = 0;
 let writing: Attempt | undefined;
-let expiry: ReturnType<typeof setTimeout> | undefined;
 
 function clearResult() {
-  clearTimeout(expiry);
   result.value = undefined;
 }
 
@@ -147,7 +145,6 @@ async function calculate() {
   if (!client || !enabled.value || action.value || uncertain.value || context.value?.reason) return;
   const epoch = ++generation;
   const { batch_id, revision } = props.state;
-  const started = performance.now();
   const trigger = search.value;
   const root = trigger?.getRootNode() as ShadowRoot | undefined;
   const hadFocus = root?.activeElement === trigger;
@@ -163,19 +160,8 @@ async function calculate() {
     if (generation !== epoch || response.batch_id !== batch_id || response.revision !== revision)
       return;
     result.value = response;
-    if (response.proposal_id) {
-      if (hadFocus && root?.activeElement === trigger) {
-        void nextTick(() => apply.value?.focus({ preventScroll: true }));
-      }
-      // The server owns expiry. Use the request start as the conservative UI deadline.
-      expiry = setTimeout(
-        () => {
-          clearResult();
-          notice.value = "hop_calculation_stale";
-          restoreFocus();
-        },
-        Math.max(0, 15_000 - (performance.now() - started)),
-      );
+    if (response.proposal_id && hadFocus && root?.activeElement === trigger) {
+      void nextTick(() => apply.value?.focus({ preventScroll: true }));
     }
   } catch (error) {
     if (generation === epoch) showError(error);

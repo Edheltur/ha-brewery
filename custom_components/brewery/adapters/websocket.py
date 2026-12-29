@@ -11,7 +11,6 @@ from datetime import UTC, datetime
 from functools import cache, partial
 from pathlib import Path
 from sys import float_info
-from time import monotonic
 from typing import TYPE_CHECKING, Any, Literal, cast
 from uuid import uuid4
 from zoneinfo import ZoneInfo
@@ -832,7 +831,7 @@ _PLANNING_ERRORS: dict[type[Exception], tuple[str, str]] = {
 _HOP_SEARCH = HassKey["asyncio.Future[Any]"]("brewery_hop_search")
 _HOP_CALCULATION_SESSION = object()
 _HOP_CONFIRMATION_SESSION = object()
-_HOP_CALCULATION_TTL = 15.0
+_HOP_CALCULATION_TIMEOUT = 15.0
 _HOP_CALCULATION_COMMANDS = {
     "brewery/batches/preview_hop_calculation",
     "brewery/batches/search_hop_calculation",
@@ -865,7 +864,7 @@ def _hop_calculation_session(
     user = connection.user
     refresh_token_id = connection.refresh_token_id
     clock = asyncio.get_running_loop().time
-    expires = clock() + _HOP_CALCULATION_TTL
+    due_at = clock() + _HOP_CALCULATION_TIMEOUT
 
     def disconnected() -> None:
         nonlocal active
@@ -880,12 +879,12 @@ def _hop_calculation_session(
             or connection.refresh_token_id != refresh_token_id
             or not user.is_active
             or hass.config.time_zone != time_zone
-            or clock() >= expires
+            or clock() >= due_at
         ):
             raise HopCalculationStaleError
 
     connection.subscriptions[_HOP_CALCULATION_SESSION] = disconnected
-    deadline = asyncio.timeout_at(expires)
+    deadline = asyncio.timeout_at(due_at)
     try:
         yield require_current_session, deadline
     except TimeoutError as error:
@@ -996,6 +995,8 @@ def _cache_hop_confirmation(
     draft: HopPlanDraft,
     result: HopCalculation,
 ) -> None:
+    if previous := connection.subscriptions.pop(_HOP_CONFIRMATION_SESSION, None):
+        previous()
     if result["current"]["status"] != "available" and not (
         "label" in result or "aged" in result
     ):
@@ -1014,20 +1015,12 @@ def _cache_hop_confirmation(
             and hass.data.get(STORAGE) is storage
         )
 
-    ticket = HopConfirmation(
-        str(uuid4()), monotonic() + _HOP_CALCULATION_TTL, draft, result, session_current
-    )
+    ticket = HopConfirmation(str(uuid4()), draft, result, session_current)
     connection.subscriptions[_HOP_CONFIRMATION_SESSION] = ticket
     if result["current"]["status"] == "available":
         result["confirmation_id"] = ticket.id
     if "label" in result or "aged" in result:
         result["comparison_id"] = ticket.id
-
-    def expire_ticket() -> None:
-        if connection.subscriptions.get(_HOP_CONFIRMATION_SESSION) is ticket:
-            del connection.subscriptions[_HOP_CONFIRMATION_SESSION]
-
-    asyncio.get_running_loop().call_later(_HOP_CALCULATION_TTL, expire_ticket)
 
 
 def _hop_save_confirmation(
@@ -1085,7 +1078,7 @@ async def _async_planning(
         connection.send_error(
             msg["id"],
             "hop_confirmation_stale",
-            "The exact hop preview has expired or changed",
+            "The exact hop preview is no longer current",
         )
         return
     except HopCalculationBusyError:
@@ -1299,7 +1292,6 @@ class _HopProposal:
     revision: int
     proposal_id: str
     correction: HopCorrection
-    expires: float
     user: object
     token: str | None
     storage: BreweryStorage
@@ -1367,7 +1359,6 @@ async def _async_calculate_hop_refinement(
             response["revision"],
             response["proposal_id"],
             correction,
-            monotonic() + _HOP_CALCULATION_TTL,
             connection.user,
             connection.refresh_token_id,
             storage,
@@ -1375,11 +1366,6 @@ async def _async_calculate_hop_refinement(
         )
         connection.subscriptions[_HOP_PROPOSAL] = proposal
 
-        def expire() -> None:
-            if connection.subscriptions.get(_HOP_PROPOSAL) is proposal:
-                connection.subscriptions.pop(_HOP_PROPOSAL)()
-
-        asyncio.get_running_loop().call_later(_HOP_CALCULATION_TTL, expire)
     connection.send_result(msg["id"], response)
 
 
@@ -1425,7 +1411,6 @@ async def _async_mutate_hop_refinement(
                     not isinstance(proposal, _HopProposal)
                     or not proposal.active
                     or zone != proposal.time_zone
-                    or monotonic() >= proposal.expires
                     or user is not proposal.user
                     or token != proposal.token
                     or storage is not proposal.storage
