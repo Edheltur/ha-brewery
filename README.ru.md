@@ -28,7 +28,7 @@
 
 ## Дашборд
 
-Добавьте **Brewery** для каталога и при желании **Brewery — Current brew** для быстрого доступа к варке. См. [настройку, пример Panel и ресурсы YAML](docs/user/ru/installation.md#cards).
+Добавьте **Brewery** для каталога. **Brewery — Current brew** даёт быстрый доступ к варке, а **Brewery — Hop packages** открывает самостоятельный список «Пачки хмеля». См. [настройку, пример Panel и ресурсы YAML](docs/user/ru/installation.md#cards).
 
 ## Первая варка
 

@@ -6,6 +6,10 @@
 
 The **Hopping** summary on **Technology** groups effective doses by stage and step and shows the recipe dose when the amount or variety changes. Open **Calculation basis** to see saved aging estimates and details of a previous plan. An accepted range keeps its coverage and reason even when bounds are unavailable. The summary omits the range when none was accepted. After refinement, the target is the forecast at brew start. Restoring the starting plan restores its range.
 
+## Manage hop packages
+
+Add **Brewery — Hop packages** to a dashboard or Panel. Select a row to edit it, or use **New passport**. Administrators can delete a passport after confirming. **Refresh** reads changes saved in another card. If a change could not be verified and you return in the same recoverable card session, read the current passports and confirm that you checked the outcome before making another change.
+
 ## From package to plan
 
 1. Open the **Edit hop plan** pencil next to the **Hopping** heading. The editor groups additions by stage and step and shows the recipe dose beside each addition’s timing. Enter the variety and dose by hand, or select **Choose package**. Use **Replace package** to change the selection, or choose **No package** in the picker to restore the recipe variety. Select a row to assign a saved package, or select **New passport** to record one. The pencil in the list opens the passport. Administrators can delete the package from the editor.

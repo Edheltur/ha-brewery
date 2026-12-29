@@ -77,6 +77,7 @@ const { i18n, opening: indicator } = provideRecipeScreenUi(
   () => {
     const { entries, cursor } = current.value;
     const previous = entries[cursor - 1]?.screen.name;
+    if (previous === "passport-editor") return undefined;
     if (previous === "catalog" && props.currentBrew) return "active_brews";
     return previous;
   },

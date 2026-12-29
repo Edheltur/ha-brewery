@@ -1,6 +1,7 @@
 import "./shared/ha/ha-button.css";
 import { createApp, h, shallowRef, type App } from "vue";
 import Card from "./app/brewery-card.vue";
+import HopPackagesCardScreen from "./app/hop-packages-card.vue";
 import { createCardNavigation } from "./app/navigation/card-navigation";
 import { connectNavigationHistory, type HistoryBinding } from "./app/navigation/navigation-history";
 import {
@@ -25,6 +26,7 @@ declare global {
 const retentionMs = 300_000;
 const cardType = "brewery-card";
 const currentBrewType = "brewery-current-brew-card";
+const hopPackagesType = "brewery-hop-packages-card";
 let stylesheetRequest: Promise<CSSStyleSheet | undefined> | undefined;
 
 function loadStylesheet() {
@@ -332,23 +334,37 @@ class CardRuntime {
     this.mount.style.maxBlockSize = localScroll ? "calc(100dvh - var(--header-height, 56px))" : "";
     this.mount.style.overscrollBehaviorY = localScroll ? "contain" : "";
     this.mount.style.overflowAnchor = preview ? "" : "none";
+    const passportWrite =
+      type === hopPackagesType ? this.#session?.passportWrite(JSON.stringify([layout])) : undefined;
     this.#app = createApp({
       render: () =>
-        h(Card, {
-          client: this.#hass,
-          attached: this.#active,
-          navigation: this.#navigation,
-          back: this.#back,
-          currentBrew: type === currentBrewType,
-          inView: this.#inView,
-          scrollHost: preview || (!panel && !localScroll) ? undefined : this.mount,
-          panelScroll: panel && !preview,
-          planningDrafts: this.#session?.drafts,
-          shoppingSession: this.#session?.shopping,
-          preparationSession: this.#session?.preparation ?? this.#fallbackPreparation.value,
-          startSession: this.#session?.start,
-          hopWrites: this.hopWrites,
-        }),
+        type === hopPackagesType
+          ? h(HopPackagesCardScreen, {
+              client: this.#hass,
+              attached: this.#active,
+              navigation: this.#navigation,
+              back: this.#back,
+              inView: this.#inView,
+              scrollHost: preview || (!panel && !localScroll) ? undefined : this.mount,
+              panelScroll: panel && !preview,
+              passportWrite,
+              preview,
+            })
+          : h(Card, {
+              client: this.#hass,
+              attached: this.#active,
+              navigation: this.#navigation,
+              back: this.#back,
+              currentBrew: type === currentBrewType,
+              inView: this.#inView,
+              scrollHost: preview || (!panel && !localScroll) ? undefined : this.mount,
+              panelScroll: panel && !preview,
+              planningDrafts: this.#session?.drafts,
+              shoppingSession: this.#session?.shopping,
+              preparationSession: this.#session?.preparation ?? this.#fallbackPreparation.value,
+              startSession: this.#session?.start,
+              hopWrites: this.hopWrites,
+            }),
     });
     this.#app.mount(this.mount);
   }
@@ -631,6 +647,19 @@ if (!customCards.some((card) => card.type === currentBrewType)) {
     type: currentBrewType,
     name: "Brewery — Current brew",
     description: "Open an active brew and its report.",
+  });
+}
+
+class HopPackagesCard extends BreweryCard {}
+
+if (!customElements.get(hopPackagesType)) {
+  customElements.define(hopPackagesType, HopPackagesCard);
+}
+if (!customCards.some((card) => card.type === hopPackagesType)) {
+  customCards.push({
+    type: hopPackagesType,
+    name: "Brewery — Hop packages",
+    description: "Manage hop packages.",
   });
 }
 

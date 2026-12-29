@@ -2095,6 +2095,7 @@
 
       "batch-technology": "Batch technology settings",
       "interrupted_write": "Home Assistant did not confirm an operation. Check the current recipes or batches before trying it again.",
+      "passport_interrupted_write": "A passport change was sent, but its outcome could not be verified. Read the current passports and verify the outcome before making another change.",
       "verified": "I checked the result",
       "import": "Import recipe",
       "reimport": "Replace recipe from BeerJSON",
