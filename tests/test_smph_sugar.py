@@ -1,6 +1,7 @@
 """Directed controls for the SMPH sugar balance and its numerical consumers."""
 
 from dataclasses import replace
+from decimal import localcontext
 from math import exp, log
 from unittest import TestCase
 
@@ -93,6 +94,38 @@ class SmphSugarTest(TestCase):
         zero = planned_sugar(recipe, 60)
         assert zero is not None
         self.assertEqual(hot_malt_gravity(30, 1.070, zero), 1.070)
+
+    def test_mass_normalization_is_independent_of_decimal_context(self):
+        ingredient = {
+            "type": "sugar",
+            "yield": {"fine_grind": {"unit": "%", "value": 80}},
+        }
+        with localcontext(prec=2, Emin=-2, Emax=2):
+            grams = dry_sugar({**ingredient, "amount": {"unit": "g", "value": 1001}})
+            kilograms = dry_sugar(
+                {**ingredient, "amount": {"unit": "kg", "value": 1.001}}
+            )
+            milligrams = dry_sugar(
+                {**ingredient, "amount": {"unit": "mg", "value": 1001000}}
+            )
+        assert kilograms is not None
+        self.assertAlmostEqual(kilograms.liters, 0.63063)
+        self.assertEqual(grams, kilograms)
+        self.assertEqual(milligrams, kilograms)
+
+    def test_mass_normalization_preserves_binary64_range_checks(self):
+        ingredient = {
+            "type": "sugar",
+            "yield": {"fine_grind": {"unit": "%", "value": 80}},
+        }
+        largest = dry_sugar(
+            {**ingredient, "amount": {"unit": "kg", "value": 1.7976931348623157e308}}
+        )
+        assert largest is not None
+        self.assertEqual(largest.liters, 0.63 * 1.7976931348623157e308)
+        self.assertIsNone(
+            dry_sugar({**ingredient, "amount": {"unit": "g", "value": 5e-324}})
+        )
 
     def test_same_time_saturation_volume_and_inverse(self):
         profile = build_hot_profile(

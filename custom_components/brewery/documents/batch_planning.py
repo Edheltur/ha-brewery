@@ -5,8 +5,6 @@
 from datetime import UTC, datetime
 from enum import StrEnum
 from functools import cached_property
-from hashlib import sha256
-from json import dumps
 from math import isfinite
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
@@ -47,6 +45,7 @@ from ..domain.tempered_volumes import (
 )
 from .beerjson_import import require_yeast
 from .catalog_projection import batch_summary
+from .fingerprint import json_fingerprint
 from .hop_packages import HopPackageNotFoundError, HopPackages
 from .hop_plan import (
     HopPlanOutdatedError,
@@ -203,10 +202,6 @@ class ScalingPreview(NamedTuple):
     recipe_revision: int
     scale: float
     volumes: tuple[float | None, float | None] | None
-
-
-def _fingerprint(value: object) -> str:
-    return sha256(dumps(value, sort_keys=True, allow_nan=False).encode()).hexdigest()
 
 
 def _volumes(plan: WaterPlan) -> tuple[float, float, float]:
@@ -643,7 +638,7 @@ class BatchPlanning:
                 plan["forecast"] = {
                     "baseline_ibu": ibu,
                     "model_version": model,
-                    "input_basis": _fingerprint(draft.plan),
+                    "input_basis": json_fingerprint(draft.plan),
                 }
                 if scenario_range is not None:
                     plan["forecast"]["range"] = scenario_range
@@ -958,7 +953,7 @@ class BatchPlanning:
             if (ions := salt["ions"]) is not None
             and salt_available(salt["name"], targets)
         }
-        return _fingerprint((recipe["id"], volumes, targets, forms))
+        return json_fingerprint((recipe["id"], volumes, targets, forms))
 
     def preview_draft_water_plan(
         self,
@@ -1047,7 +1042,7 @@ class BatchPlanning:
     ) -> WaterPlanPreview:
         volumes = _volumes(plan)
         basis = self._salt_basis(recipe, volumes)
-        inputs = _fingerprint((basis, draft_id, calculation))
+        inputs = json_fingerprint((basis, draft_id, calculation))
         if confirmation is not None and confirmation.partition(".")[0] != inputs:
             raise WaterPlanOutdatedError(draft_id or recipe["id"])
         mash, sparge, reserve = volumes
@@ -1073,7 +1068,7 @@ class BatchPlanning:
                 self._salt_catalog,
                 sparge_reserve_volume=reserve_volume,
             )
-        token = f"{inputs}.{_fingerprint(mineralization)}"
+        token = f"{inputs}.{json_fingerprint(mineralization)}"
         if confirmation is not None and confirmation != token:
             raise WaterPlanOutdatedError(draft_id or recipe["id"])
         profiles: CalculatedProfilesMgL = {}

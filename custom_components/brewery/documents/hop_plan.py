@@ -8,8 +8,6 @@ from copy import deepcopy
 from dataclasses import dataclass
 from datetime import date
 from enum import StrEnum
-from hashlib import sha256
-from json import dumps
 from typing import TYPE_CHECKING, Literal
 
 from ..domain.calculations.hop_aging import (
@@ -22,7 +20,10 @@ from ..domain.calculations.hop_aging import (
     StorageConditions,
     estimate_aging,
 )
+from ..domain.efsm.addition_timing import duration_seconds
+from ..domain.efsm.smph_sugar import planned_sugar
 from ..domain.quantities import is_mass
+from .fingerprint import json_fingerprint
 
 if TYPE_CHECKING:
     from ..domain.calculations.hop_aging import AcidChoices
@@ -58,10 +59,6 @@ class HopPlanOutdatedError(ValueError):
     """The reviewed basis no longer matches the batch or recipe."""
 
 
-def _digest(value: object) -> str:
-    return sha256(dumps(value, sort_keys=True, allow_nan=False).encode()).hexdigest()
-
-
 def hop_plan_basis(batch: Batch, recipe: Recipe) -> HopPlanBasis:
     """Capture relevant inputs from the unscaled recipe and the batch settings."""
     beer = recipe["beerjson"]
@@ -71,7 +68,13 @@ def hop_plan_basis(batch: Batch, recipe: Recipe) -> HopPlanBasis:
     conditions: HopPlanConditions = {"batch_size": beer["batch_size"]}
     if "original_gravity" in beer:
         conditions["original_gravity"] = beer["original_gravity"]
-    if (boil := beer.get("boil")) is not None:
+    boil = beer.get("boil")
+    minutes = duration_seconds(boil["boil_time"]) / 60 if boil is not None else 0
+    sugar = planned_sugar(beer, minutes)
+    conditions["sugar_inputs"] = (
+        json_fingerprint(sugar.inputs) if sugar is not None else "unavailable"
+    )
+    if boil is not None:
         conditions["boil_time"] = boil["boil_time"]
         if "pre_boil_size" in boil:
             conditions["pre_boil_size"] = boil["pre_boil_size"]
@@ -93,7 +96,7 @@ def hop_plan_basis(batch: Batch, recipe: Recipe) -> HopPlanBasis:
 
 
 def _identity(addition: HopAdditionType) -> str:
-    return _digest(
+    return json_fingerprint(
         (
             addition["name"],
             addition.get("origin"),
@@ -118,6 +121,9 @@ def hop_plan_status(batch: Batch, recipe: Recipe) -> HopPlanStatus:
     if plan is None:
         return HopPlanStatus.ABSENT
     saved, current = calculation_basis(plan["basis"]), hop_plan_basis(batch, recipe)
+    if "sugar_inputs" not in saved["conditions"] and "forecast" not in plan:
+        # Legacy manual plans have no numerical prediction to invalidate.
+        current["conditions"].pop("sugar_inputs")
     if saved == current:
         return HopPlanStatus.CURRENT
     old, new = saved["additions"], current["additions"]
@@ -128,7 +134,7 @@ def hop_plan_status(batch: Batch, recipe: Recipe) -> HopPlanStatus:
         return HopPlanStatus.REASSIGN
     counts = Counter(identities)
     slots = [
-        (key, _digest(item["timing"]))
+        (key, json_fingerprint(item["timing"]))
         for key, item in zip(identities, old, strict=True)
     ]
     slot_counts = Counter(slots)

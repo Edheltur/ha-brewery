@@ -14,6 +14,7 @@ from brew_fixtures import BREW_START, completed_brew_batch, journal_entry
 
 from custom_components.brewery.adapters.brew_report import report_result
 from custom_components.brewery.adapters.brew_state import project
+from custom_components.brewery.adapters.planning import _hop_editor_rows
 from custom_components.brewery.adapters.websocket import _export_command
 from custom_components.brewery.documents.batch_planning import (
     BatchPlanning,
@@ -173,6 +174,99 @@ class HopPlanTest(unittest.TestCase):
             self.planning.draft_hop_plan(
                 self.batch_id, self.additions, expected_revision=started.revision
             )
+
+    def test_sugar_basis_uses_normalized_calculation_inputs(self):
+        fermentables = self.beer["ingredients"]["fermentable_additions"]
+        lactose = {
+            **deepcopy(fermentables[0]),
+            "name": "Lactose",
+            "type": "sugar",
+            "amount": {"unit": "g", "value": 1001},
+            "timing": {"use": "add_to_boil", "time": {"unit": "min", "value": 10}},
+            "yield": {"fine_grind": {"unit": "%", "value": 100}},
+        }
+        fermentables.append(lactose)
+        self.reimport()
+        saved = self.save_manual()
+        baseline = deepcopy(lactose)
+        changes = (
+            ({"amount": {"unit": "g", "value": 2000}}, HopPlanStatus.RECONFIRM),
+            (
+                {"yield": {"fine_grind": {"unit": "%", "value": 95}}},
+                HopPlanStatus.RECONFIRM,
+            ),
+            ({"timing": {"use": "add_to_mash"}}, HopPlanStatus.RECONFIRM),
+            (
+                {"timing": {"use": "add_to_boil", "time": {"unit": "min", "value": 5}}},
+                HopPlanStatus.RECONFIRM,
+            ),
+            ({"type": "extract"}, HopPlanStatus.RECONFIRM),
+            (
+                {"amount": {"unit": "kg", "value": 1.001}, "name": "New sugar name"},
+                HopPlanStatus.CURRENT,
+            ),
+            ({"amount": {"unit": "g", "value": 0}}, HopPlanStatus.RECONFIRM),
+        )
+        self.beer.update(name="New name", notes="Recipe notes")
+        for change, expected in changes:
+            with self.subTest(change=change):
+                fermentables[-1] = {**baseline, **change}
+                self.reimport()
+                self.assertEqual(
+                    self.planning.read_hop_plan(self.batch_id), (saved, expected)
+                )
+        fermentables[-1] = baseline
+        fermentables.append({**lactose, "amount": {"unit": "g", "value": 0}})
+        self.reimport()
+        self.assertEqual(
+            self.planning.read_hop_plan(self.batch_id), (saved, HopPlanStatus.CURRENT)
+        )
+        del fermentables[-2]
+        self.reimport()
+        self.assertEqual(
+            self.planning.read_hop_plan(self.batch_id), (saved, HopPlanStatus.RECONFIRM)
+        )
+
+    def test_editor_first_group_includes_ties_and_preserves_a_saved_choice(self):
+        self.beer["ingredients"]["hop_additions"] = [
+            _hop("Zero", 0, "g", "add_to_boil", 60),
+            _hop("Volume", 1, "ifloz", "add_to_boil", 60),
+            _hop("First", 12, "g", "add_to_boil", 30),
+            _hop("Second", 10, "g", "add_to_boil", 30),
+            _hop("Later", 8, "g", "add_to_boil", 20),
+        ]
+        self.reimport()
+        original = self.recipe.payload
+        rows = _hop_editor_rows(original, original, HopPlanStatus.ABSENT, None)
+        self.assertEqual(
+            [row["dose"]["in_correction_group"] for row in rows],
+            [False, False, True, True, False],
+        )
+        self.additions = [row["dose"] for row in rows]
+        for index, addition in enumerate(self.additions):
+            addition["in_correction_group"] = index == 4
+        saved = self.save_manual()
+        rows = _hop_editor_rows(
+            original, original, HopPlanStatus.CURRENT, saved.payload["hop_plan"]
+        )
+        self.assertEqual([row["dose"] for row in rows], self.additions)
+
+    def test_legacy_manual_plan_remains_current(self):
+        saved = self.save_manual()
+        legacy = deepcopy(saved.payload)
+        del legacy["hop_plan"]["basis"]["conditions"]["sugar_inputs"]
+        with self.store.transaction():
+            revision = self.store.replace(
+                "batch",
+                self.batch_id,
+                legacy,
+                expected_revision=saved.revision,
+                summary=batch_summary(legacy),
+            )
+        read, status = self.planning.read_hop_plan(self.batch_id)
+        self.assertEqual(status, HopPlanStatus.CURRENT)
+        self.assertEqual(read.revision, revision)
+        self.assertEqual(read.payload, legacy)
 
     def test_reimport_checks_inputs_without_rewriting_batches(self):
         saved = self.save_manual()

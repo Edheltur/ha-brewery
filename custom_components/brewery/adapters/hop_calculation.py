@@ -44,7 +44,11 @@ from ..domain.efsm.addition_timing import (
     duration_seconds,
     is_cooling_addition,
 )
-from ..domain.efsm.smph_sugar import hot_malt_gravity, planned_sugar
+from ..domain.efsm.smph_sugar import (
+    hot_malt_gravity,
+    planned_hot_balance,
+    planned_sugar,
+)
 from ..domain.quantities import Mass, Volume, is_mass
 
 if TYPE_CHECKING:
@@ -395,14 +399,15 @@ def calculate_hop_draft(
     if sugar.cooling.liters and chiller in ("plate", "counterflow"):
         result["missing_inputs"] = ["cooling_sugar_distribution"]
         return _unavailable_calculation(result, effective, range_requested)
-    volume = planned_post_boil_l(
+    kettle_l = planned_post_boil_l(
         recipe["batch_size"],
         plan["basis"]["conditions"].get("expected_kettle_residual_volume"),
     )
-    volume -= sugar.cooling.liters
-    evaporation = Volume(pre).magnitude_in("l") + sugar.added_during_boil_l - volume
+    volume, evaporation = planned_hot_balance(
+        Volume(pre).magnitude_in("l"), kettle_l, sugar
+    )
     malt_sg = hot_malt_gravity(volume, og, sugar)
-    if malt_sg is None:
+    if malt_sg is None or evaporation is None:
         result["missing_inputs"] = ["extract_contribution"]
         return _unavailable_calculation(result, effective, range_requested)
     terminal = sugar.terminal_volumes

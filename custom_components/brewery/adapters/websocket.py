@@ -848,6 +848,36 @@ class HopCalculationTimeoutError(TimeoutError):
     """The calculation exceeded its execution deadline."""
 
 
+def _hop_session_matches(
+    hass: HomeAssistant,
+    connection: websocket_api.ActiveConnection,
+    storage: BreweryStorage,
+    time_zone: str,
+    user: object,
+    token: str | None,
+) -> bool:
+    return (
+        connection.user is user
+        and connection.user.is_active
+        and connection.refresh_token_id == token
+        and hass.config.time_zone == time_zone
+        and hass.data.get(STORAGE) is storage
+    )
+
+
+_HOP_CALCULATION_ERRORS = {
+    HopCalculationBusyError: ("hop_calculation_busy", "Hop calculation is busy"),
+    HopCalculationTimeoutError: (
+        "hop_calculation_timeout",
+        "Hop calculation timed out",
+    ),
+    HopCalculationStaleError: (
+        "hop_calculation_stale",
+        "Refresh the batch before calculating again",
+    ),
+}
+
+
 @contextmanager
 def _hop_calculation_session(
     hass: HomeAssistant,
@@ -874,12 +904,8 @@ def _hop_calculation_session(
     def require_current_session() -> None:
         if not active:
             raise asyncio.CancelledError
-        if (
-            hass.data.get(STORAGE) is not storage
-            or connection.user is not user
-            or connection.refresh_token_id != refresh_token_id
-            or not user.is_active
-            or hass.config.time_zone != time_zone
+        if not _hop_session_matches(
+            hass, connection, storage, time_zone, user, refresh_token_id
         ):
             raise HopCalculationStaleError
         if clock() >= due_at:
@@ -1007,13 +1033,10 @@ def _cache_hop_confirmation(
 
     def session_current() -> bool:
         # This predicate also runs in the storage worker, immediately before CAS.
-        return (
-            connection.subscriptions.get(_HOP_CONFIRMATION_SESSION) is ticket
-            and connection.user is user
-            and user.is_active
-            and connection.refresh_token_id == refresh_token_id
-            and hass.config.time_zone == time_zone
-            and hass.data.get(STORAGE) is storage
+        return connection.subscriptions.get(
+            _HOP_CONFIRMATION_SESSION
+        ) is ticket and _hop_session_matches(
+            hass, connection, storage, time_zone, user, refresh_token_id
         )
 
     ticket = HopConfirmation(str(uuid4()), draft, result, session_current)
@@ -1082,22 +1105,12 @@ async def _async_planning(
             "The exact hop preview is no longer current",
         )
         return
-    except HopCalculationBusyError:
-        connection.send_error(
-            msg["id"], "hop_calculation_busy", "Hop calculation is busy"
-        )
-        return
-    except HopCalculationTimeoutError:
-        connection.send_error(
-            msg["id"], "hop_calculation_timeout", "Hop calculation timed out"
-        )
-        return
-    except HopCalculationStaleError:
-        connection.send_error(
-            msg["id"],
-            "hop_calculation_stale",
-            "Refresh the batch before calculating again",
-        )
+    except (
+        HopCalculationBusyError,
+        HopCalculationTimeoutError,
+        HopCalculationStaleError,
+    ) as error:
+        connection.send_error(msg["id"], *_HOP_CALCULATION_ERRORS[type(error)])
         return
     except UnscalableIngredientError as error:
         _send_error(
@@ -1341,22 +1354,12 @@ async def _async_calculate_hop_refinement(
                 check()
                 if current.document != original.document:
                     raise HopCalculationStaleError
-    except HopCalculationBusyError:
-        connection.send_error(
-            msg["id"], "hop_calculation_busy", "Hop calculation is busy"
-        )
-        return
-    except HopCalculationTimeoutError:
-        connection.send_error(
-            msg["id"], "hop_calculation_timeout", "Hop calculation timed out"
-        )
-        return
-    except HopCalculationStaleError:
-        connection.send_error(
-            msg["id"],
-            "hop_calculation_stale",
-            "Refresh the batch before calculating again",
-        )
+    except (
+        HopCalculationBusyError,
+        HopCalculationTimeoutError,
+        HopCalculationStaleError,
+    ) as error:
+        connection.send_error(msg["id"], *_HOP_CALCULATION_ERRORS[type(error)])
         return
     except (CommandUnavailable, BrewNotStartedError) as error:
         connection.send_error(msg["id"], "brew_action_unavailable", str(error))
@@ -1411,11 +1414,7 @@ async def _async_mutate_hop_refinement(
     def check() -> None:
         if (
             not active
-            or connection.user is not user
-            or not user.is_active
-            or connection.refresh_token_id != token
-            or hass.data.get(STORAGE) is not storage
-            or hass.config.time_zone != zone
+            or not _hop_session_matches(hass, connection, storage, zone, user, token)
             or (
                 applying
                 and (

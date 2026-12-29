@@ -4,8 +4,6 @@
 import logging
 from dataclasses import asdict
 from datetime import UTC, datetime
-from hashlib import sha256
-from json import dumps
 from math import isfinite
 from typing import TYPE_CHECKING, Any
 
@@ -23,7 +21,11 @@ from ..domain.efsm.addition_timing import duration_seconds
 from ..domain.efsm.journal import restore_stage
 from ..domain.efsm.non_grain import is_non_grain
 from ..domain.efsm.pre_boil_context import KettlePlan
-from ..domain.efsm.smph_sugar import planned_sugar, wort_withdrawals
+from ..domain.efsm.smph_sugar import (
+    planned_hot_balance,
+    planned_sugar,
+    wort_withdrawals,
+)
 from ..domain.efsm.transfer import transfers
 from ..domain.quantities import Volume
 from .actual_smph_context import (
@@ -31,6 +33,7 @@ from .actual_smph_context import (
     build_actual_smph_context,
     unconfirmed_extract,
 )
+from .fingerprint import json_fingerprint
 from .hop_projection import effective_plan, start_plan
 
 if TYPE_CHECKING:
@@ -85,13 +88,17 @@ def _context(
         residual = batch.get("clarifications", {}).get(
             "expected_kettle_residual_volume"
         )
-        after = planned_post_boil_l(
+        kettle_l = planned_post_boil_l(
             beer["batch_size"],
             residual["volume"]["value"] if residual is not None else None,
         )
-        after -= sugar.cooling.liters
-        planned_evaporation = before + sugar.added_during_boil_l - after
-        if after > 0 and isfinite(planned_evaporation) and planned_evaporation >= 0:
+        after, planned_evaporation = planned_hot_balance(before, kettle_l, sugar)
+        if (
+            after > 0
+            and planned_evaporation is not None
+            and isfinite(planned_evaporation)
+            and planned_evaporation >= 0
+        ):
             evaporation = planned_evaporation
 
     return build_actual_smph_context(
@@ -149,7 +156,7 @@ def factual_input_basis(batch: Batch, brew: StartedBrew) -> str:
         )
     ) is not None:
         basis["expected_kettle_residual_volume"] = residual
-    return sha256(dumps(basis, sort_keys=True, allow_nan=False).encode()).hexdigest()
+    return json_fingerprint(basis)
 
 
 def calculate_factual_ibu(

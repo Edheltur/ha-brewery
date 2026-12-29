@@ -48,6 +48,11 @@
       "title": "HopPlanConditions",
       "type": "object",
       "properties": {
+        "sugar_inputs": {
+          "description": "Fingerprint of normalized authored SMPH sugar inputs, or an explicit unavailable marker.",
+          "type": "string",
+          "pattern": "^(unavailable|[0-9a-f]{64})$"
+        },
         "batch_size": {
           "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/VolumeType"
         },

@@ -3,12 +3,11 @@
 # ruff: noqa: TID252
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime
-from hashlib import sha256
-from json import dumps
 from math import isfinite
 from typing import TYPE_CHECKING, cast
 from uuid import uuid4
 
+from ..documents.fingerprint import json_fingerprint
 from ..documents.hop_projection import start_plan
 from ..documents.hop_refinement import refine_pre_boil_hops, require_refinement_window
 from ..domain.calculations.kettle_volume import planned_post_boil_l
@@ -24,6 +23,7 @@ from ..domain.efsm.smph_sugar import (
     dry_sugar,
     hot_gravity,
     malt_gravity,
+    planned_hot_balance,
     planned_sugar,
     retained_pre_boil_sugar,
     wort_withdrawals,
@@ -79,10 +79,10 @@ def _context(
     authored = planned_sugar(beer, minutes)
     evaporation = None
     if authored is not None:
-        post_l -= authored.cooling.liters
+        post_l, loss = planned_hot_balance(pre_l, post_l, authored)
         sg = hot_gravity(post_l, sg, authored) if sg is not None else None
-        if pre_l is not None and (authored.boil_additions or authored.cooling.liters):
-            evaporation = pre_l + authored.added_during_boil_l - post_l
+        if authored.boil_additions or authored.cooling.liters:
+            evaporation = loss
 
     ingredients = beer["ingredients"]["fermentable_additions"]
     actual_volumes = {}
@@ -358,9 +358,7 @@ def calculate_refinement(
     if not grams:
         response["reason"] = "missing_input"
         return response, None
-    digest = sha256(
-        dumps([asdict(context), plan, grams], sort_keys=True, allow_nan=False).encode()
-    ).hexdigest()
+    digest = json_fingerprint([asdict(context), plan, grams])
     proposal_id = str(uuid4())
     response["proposal_id"] = proposal_id
     response["proposed_grams"] = list(proposed.grams)

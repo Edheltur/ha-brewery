@@ -6,6 +6,7 @@ from dataclasses import replace
 from unittest import TestCase
 
 from brew_fixtures import (
+    boil_and_cooling_sugar,
     completed_brew_batch,
     journal_entry,
     quantity,
@@ -182,6 +183,43 @@ class PreBoilContextTest(TestCase):
         self.assertEqual(canceled.smph_boil_additions, ())
         self.assert_extract(canceled, 31)
         self.assertEqual(canceled.smph_malt_sg, canceled.post_boil_density.value)
+
+    def test_refinement_reuses_hot_loss_with_measured_volume_and_withdrawal(self):
+        recipe = self.brew["recipe"]["beerjson"]
+        recipe["batch_size"] = quantity(30, "l")
+        recipe["original_gravity"] = quantity(1.060, "sg")
+        recipe["boil"] = {
+            "pre_boil_size": quantity(33, "l"),
+            "boil_time": quantity(60, "min"),
+        }
+        recipe["ingredients"]["fermentable_additions"].extend(boil_and_cooling_sugar())
+        plan = {"basis": {"conditions": {"chiller_type": "immersion"}}}
+        authored = refinement_context(self.brew, plan)
+        self.assertAlmostEqual(authored.post_boil_volume.value, 29.37)
+        self.assertAlmostEqual(authored.evaporation_l, 4.26)
+
+        self.brew["journal"] = [
+            _volume(liters=34),
+            _sample(minute=70),
+            journal_entry(
+                71,
+                "pre_boil",
+                "transfer",
+                id="withdrawal",
+                volume=tempered_volume_at(2, 20),
+            ),
+            journal_entry(72, "pre_boil", "transition", id="boil", to="boil"),
+        ]
+        refined = refinement_context(self.brew, plan)
+        self.assertEqual(refined.volume_id, "volume")
+        self.assertEqual(refined.post_boil_volume.source, "balance")
+        self.assertAlmostEqual(refined.post_boil_volume.value, 28.37)
+        self.assertAlmostEqual(refined.evaporation_l, 4.26)
+        self.assertFalse(refined.smph_extract_unavailable)
+        self.assertEqual(refined.smph_boil_additions, ((50, 0.63),))
+        self.assertEqual(refined.smph_cooling_addition_l, 0.63)
+        self.assertEqual(refined.smph_terminal_volumes, (0.63,))
+        self.assert_extract(refined, 32, 0.8)
 
     def test_refinement_accounts_for_withdrawal_after_the_control_pair(self):
         ingredient = _lactose()

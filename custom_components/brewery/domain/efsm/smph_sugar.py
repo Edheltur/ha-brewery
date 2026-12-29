@@ -2,7 +2,7 @@
 
 # ruff: noqa: TID252
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from math import fsum, isfinite
 from typing import TYPE_CHECKING
 
@@ -44,8 +44,10 @@ def dry_sugar(ingredient: FermentableAdditionType) -> SugarDose | None:
         return SugarDose(0.0, 0.0)
     if ingredient["type"] != "sugar" or not is_mass(amount):
         return None
-    kilograms = Mass(amount).magnitude_in("kg")
-    extract = extract_potential_kg(ingredient)
+    kilograms = float(Mass(amount).decimal_magnitude_in("kg"))
+    extract = extract_potential_kg(
+        {**ingredient, "amount": {"unit": "kg", "value": kilograms}}
+    )
     if not isfinite(kilograms) or kilograms <= 0 or extract is None:
         return None
     return SugarDose(0.63 * kilograms, extract)
@@ -154,6 +156,8 @@ class PlannedSugar:
     mash_extract_kg: float
     cooling: SugarDose
     late_l: float
+    # Authored input identity is separate from the physical kettle balance.
+    inputs: tuple[tuple[str, float | None, float, float], ...] = field(compare=False)
 
     @property
     def terminal_volumes(self) -> tuple[float, ...]:
@@ -164,6 +168,19 @@ class PlannedSugar:
     def added_during_boil_l(self) -> float:
         """Volume added between the pre- and post-boil checkpoints."""
         return fsum(liters for _, liters in self.boil_additions)
+
+
+def planned_hot_balance(
+    pre_boil_l: float | None, kettle_l: float, sugar: PlannedSugar
+) -> tuple[float, float | None]:
+    """Recover the end-of-boil volume and loss before cooling additions."""
+    post_boil_l = kettle_l - sugar.cooling.liters
+    evaporation_l = (
+        pre_boil_l + sugar.added_during_boil_l - post_boil_l
+        if pre_boil_l is not None
+        else None
+    )
+    return post_boil_l, evaporation_l
 
 
 def hot_gravity(post_boil_l: float, og: float, sugar: PlannedSugar) -> float | None:
@@ -199,6 +216,7 @@ def planned_sugar(
     actual_boil_minutes: Mapping[int, float] | None = None,
 ) -> PlannedSugar | None:
     """Use the declared boil schedule, with cooling doses at cooling start."""
+    inputs = []
     events = []
     boil_extract = []
     mash_extract = []
@@ -224,7 +242,7 @@ def planned_sugar(
                     if remaining is None:
                         return None
                     actual = minutes - remaining / 60
-                if not 0 <= actual <= minutes:
+                if not isfinite(actual) or not 0 <= actual <= minutes:
                     return None
                 events.append((actual, dose.liters))
                 boil_extract.append(dose.extract_kg)
@@ -234,13 +252,18 @@ def planned_sugar(
                 late.append(dose.liters)
             case _:
                 return None
-    return PlannedSugar(
-        tuple(events),
-        fsum(boil_extract),
-        fsum(mash_extract),
-        SugarDose(
-            fsum(dose.liters for dose in cooling),
-            fsum(dose.extract_kg for dose in cooling),
-        ),
-        fsum(late),
-    )
+        inputs.append((phase, actual, dose.liters, dose.extract_kg or 0.0))
+    try:
+        return PlannedSugar(
+            tuple(events),
+            fsum(boil_extract),
+            fsum(mash_extract),
+            SugarDose(
+                fsum(dose.liters for dose in cooling),
+                fsum(dose.extract_kg for dose in cooling),
+            ),
+            fsum(late),
+            tuple(inputs),
+        )
+    except OverflowError:
+        return None
