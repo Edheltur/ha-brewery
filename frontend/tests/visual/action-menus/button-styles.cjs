@@ -438,7 +438,7 @@ async function completedActions(page, origin, profile) {
   await openSurface(page, `${origin}?${params}`, card, profile);
   await card.locator(".batches ha-list-item-button").click();
   await card.locator("#batch-tab-technology").click();
-  const report = card.locator(".batch-actions > ha-button");
+  const report = card.locator("#batch-panel-technology .batch-actions > ha-button");
   const geometry = await capture("completed-report", report);
   await report.getByRole("button").click();
   await page.waitForFunction(() => calls.some(({ type }) => type === "brewery/brews/report"));
