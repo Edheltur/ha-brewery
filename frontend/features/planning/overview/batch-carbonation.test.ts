@@ -98,6 +98,7 @@ function mount(
   journal: object[] = [],
   deferred?: string,
   remaining?: number,
+  transferred: number | null = 30,
 ) {
   registerControls(deferred);
   const fermentation = {
@@ -132,11 +133,21 @@ function mount(
     const sessions = rows.get(request.batch_id) ?? [];
     const read = () => ({
       revision,
-      transferred_volume_l: 30,
+      transferred_volume_l: transferred ?? undefined,
+      final_estimates_vols: Object.fromEntries(
+        sessions
+          .filter(
+            (row) =>
+              row.ended_at &&
+              row.final_measurements?.pressure_bar === 0.6 &&
+              row.final_measurements.temperature_c === 4,
+          )
+          .map((row) => [row.id, 2.2]),
+      ),
       gas_inventory:
         remaining === undefined ? [] : [{ entity_id: "sensor.cylinder", mass_g: remaining }],
       devices: sessions.some((item) => item.spunding_assignments?.length)
-        ? [{ id: "valve", name: "Valve" }]
+        ? [{ id: "valve", name: "Valve", reading_entity: "sensor.valve", maximum_bar: 1 }]
         : [],
       batch: {
         id: request.batch_id,
@@ -152,9 +163,10 @@ function mount(
       await gate;
       return response;
     }
-    if (request.type === "brewery/carbonation/calculate")
+    if (request.type === "brewery/carbonation/calculate") {
+      if (request.temperature_c === 4) return { recommended_pressure_bar: 0.35 };
       return request.temperature_c === 20
-        ? { recommended_pressure_bar: 1.874149 }
+        ? { recommended_pressure_bar: request.target_vols === 1.9 ? 1.27 : 1.874149 }
         : request.temperature_c === 12
           ? { recommended_pressure_bar: 1.234381 }
           : request.temperature_c === 30
@@ -164,6 +176,7 @@ function mount(
               : request.temperature_c === 0 && request.target_vols === 2.4
                 ? { recommended_pressure_bar: 0.488525 }
                 : {};
+    }
     if (
       request.type === "brewery/carbonation/priming_preview" ||
       request.type === "brewery/carbonation/forced_co2_preview"
@@ -708,7 +721,11 @@ it.each([
       gas_delta_g: -0.06,
       liquid_delta_g: 0.06,
     };
-    const entry = { ...row, forced_co2: { inputs: coldInputs, calculation } };
+    const entry = {
+      ...row,
+      target_vols: coldInputs.target_vols,
+      forced_co2: { inputs: coldInputs, calculation },
+    };
     const ui = mount([entry], [], undefined, remaining);
     await ui.click(/#original/);
     await vi.waitFor(() => expect(ui.button(/^CO₂ mass balance$/)).toBeTruthy());
@@ -730,6 +747,71 @@ it.each([
     ).toBe(shortage);
     expect(ui.writes()).toHaveLength(0);
     expect(ui.rows.get("A")).toEqual([entry]);
+  },
+);
+
+it.each([
+  [27, 2.4, true],
+  [26.9, 2.4, false],
+  [27, 2, false],
+] as const)(
+  "checks a 27 → 26.9 L balance against a %s L / %s vols session",
+  async (volume_l, target_vols, matches) => {
+    const inputs = { ...coldInputs, liquid_initial_l: 27, liquid_target_l: 26.9 };
+    const entry = {
+      ...row,
+      volume_l,
+      target_vols,
+      forced_co2: {
+        inputs,
+        calculation: { ...coldResult, required_g: 100.49 },
+      },
+    };
+    const ui = mount([entry], [], undefined, 100.45);
+    await ui.click(/#original/);
+    await ui.click(/^CO₂ mass balance$/);
+    ui.root
+      .querySelector("ha-select[data-field=cylinder]")!
+      .dispatchEvent(new CustomEvent("selected", { detail: { value: "sensor.cylinder" } }));
+    await nextTick();
+    const shortage = "Last known mass is below the complete theoretical estimate.";
+    const mismatch = "The estimate uses a different initial beer volume or carbonation target.";
+    expect(ui.root.textContent).toContain("Initial beer volume, L · 27");
+    expect(ui.root.textContent).toContain("Target beer volume, L · 26.9");
+    expect(ui.root.textContent!.includes(mismatch)).toBe(!matches);
+    expect(ui.root.textContent!.includes(shortage)).toBe(matches);
+    ui.input(/^Target carbonation$/, "2.3");
+    await nextTick();
+    expect(ui.root.textContent).not.toContain(shortage);
+    ui.input(/^Target carbonation$/, "2.4");
+    ui.preview.mockResolvedValue({ ...coldResult, required_g: 100.49 });
+    await ui.click(/^Calculate estimate$/);
+    await vi.waitFor(() => expect(ui.root.textContent!.includes(shortage)).toBe(matches));
+    expect(ui.writes()).toHaveLength(0);
+  },
+);
+
+it.each([
+  [30, "15"],
+  [null, "15"],
+  [30, ""],
+] as const)(
+  "preserves explicit volume with transfer %s and manual entry %j across methods",
+  async (transfer, volume) => {
+    const ui = mount([], [], undefined, undefined, transfer);
+    await ui.click(/^Start a session$/);
+    await vi.waitFor(() => expect(ui.field(/^Volume/)).toBeTruthy());
+    ui.input(/^Volume/, volume);
+    for (const method of ["spunding", "priming", "forced"]) {
+      await selectPriming(ui, "method", method);
+      expect(ui.field(/^Volume/).value).toBe(volume);
+    }
+    await ui.click(/^Save$/);
+    expect(ui.writes()[0]?.session?.volume_l).toBe(volume ? Number(volume) : undefined);
+    await ui.click(/^All sessions$/);
+    await ui.click(/Forced/);
+    await ui.click(/^Correct session$/);
+    expect(ui.field(/^Volume/).value).toBe(volume);
   },
 );
 
@@ -1238,6 +1320,220 @@ it("uses the current assignment interval for temperature and clears obsolete pre
     temperature_c: 20,
     target_vols: 2.4,
   });
+});
+
+it.each(["forced", "spunding"] as const)(
+  "keeps the session temperature distinct from a pressure reading's older sample and closes %s",
+  async (method) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const date = (time: string) => `2026-12-26T${time}:00+05:00`;
+    const tick = (time: string) => vi.setSystemTime(new Date(date(time)));
+    try {
+      tick("14:24");
+      const ui = mount([
+        {
+          ...row,
+          method,
+          target_vols: 1.9,
+          temperature_assignments: [{ id: "A", source_id: "sensor.a", started_at: started }],
+        },
+      ]);
+      const publish = (name: string, value: string, updated: string, reported = updated) => {
+        ui.client.value = {
+          ...ui.client.value,
+          states: {
+            ...ui.client.value.states,
+            [name]: {
+              state: value,
+              last_updated: updated,
+              last_reported: reported,
+              attributes: { unit_of_measurement: "°C" },
+            },
+          },
+        } as HomeAssistant;
+      };
+      const count = (command: string) =>
+        ui.callWS.mock.calls.filter(
+          ([request]) => request.type === `brewery/carbonation/${command}`,
+        ).length;
+      const temperatureLine = () =>
+        [...ui.root.querySelectorAll("p")].find((line) =>
+          line.textContent?.trim().startsWith("Beer temperature, °C"),
+        )?.textContent;
+      publish("sensor.a", "20", date("14:20"));
+      await ui.click(/#original/);
+      await ui.click(/^Temperature reading$/);
+      ui.input(/^Beer temperature/, "4");
+      await ui.click(/^Save$/);
+      await vi.waitFor(() => expect(temperatureLine()).toContain("Manual reading"));
+      expect(temperatureLine()).toContain(formatDateTime(date("14:24"), ui.client.value));
+      tick("14:30");
+      await ui.click(/^Pressure reading$/);
+      expect(ui.field(/^Beer temperature/).value).toBe("20");
+      ui.input(/^Gauge pressure/, "0.8");
+      await ui.click(/^Save$/);
+      expect(ui.writes().at(-1)?.session?.facts?.at(-1)).toMatchObject({
+        at: expect.stringMatching(/^2026-12-26T09:30:00\.\d{3}Z$/),
+        temperature_c: 20,
+        temperature_assignment_id: "A",
+        temperature_at: date("14:20"),
+      });
+      const assertCurrent = async () => {
+        await vi.waitFor(() =>
+          expect(ui.root.textContent).toContain("Equilibrium gauge pressure · 0.35 bar"),
+        );
+        await vi.waitFor(() =>
+          expect(ui.root.textContent).toContain(
+            "Deviation at the measured temperature · -0.47 bar",
+          ),
+        );
+        expect(temperatureLine()).toContain("Manual reading");
+      };
+      await assertCurrent();
+      await ui.click(/^All sessions$/);
+      await ui.click(/#original/);
+      await assertCurrent();
+
+      publish("sensor.b", "4", date("14:20"));
+      await ui.click(/^Change equipment$/);
+      await selectPriming(ui, "beer-temperature-sensor", "sensor.b");
+      await ui.click(/^Save$/);
+      await vi.waitFor(() => expect(ui.button(/^Change equipment$/)).toBeTruthy());
+      tick("14:31");
+      const before = count("calculate");
+      publish("sensor.b", "4", date("14:20"), date("14:31"));
+      publish("sensor.a", "20", date("14:31"));
+      publish("sensor.other_portion", "20", date("14:31"));
+      await nextTick();
+      expect(temperatureLine()).toContain("Manual reading");
+      publish("sensor.b", "4", date("14:31"));
+      await vi.waitFor(() => expect(temperatureLine()).toContain("sensor.b"));
+      expect(temperatureLine()).toContain(formatDateTime(date("14:31"), ui.client.value));
+      expect(count("calculate")).toBe(before);
+
+      await ui.click(/^Finish session$/);
+      ui.input(/^Final gauge pressure/, "0.6");
+      ui.input(/^Final beer temperature/, "4");
+      await ui.click(/^Save$/);
+      const assertClosed = async () => {
+        await vi.waitFor(() =>
+          expect(ui.root.textContent).toContain("Estimate assuming equilibrium, vols · 2.2"),
+        );
+        expect(ui.root.textContent).not.toMatch(
+          /Equilibrium gauge pressure|Latest pressure reading|Deviation at the measured temperature|Above the declared/,
+        );
+        expect(ui.root.querySelector("li")?.textContent).toContain("Pressure reading");
+      };
+      await assertClosed();
+      await ui.click(/^All sessions$/);
+      expect(ui.root.textContent).toContain("Estimate assuming equilibrium, vols · 2.2");
+      await ui.click(/#original/);
+      await assertClosed();
+      expect(count("calculate")).toBe(before);
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
+it("recomputes the manual temperature after correcting time and deleting a fact", async () => {
+  const ui = mount([
+    {
+      ...row,
+      facts: [
+        {
+          id: "separate",
+          kind: "temperature_reading",
+          at: "2026-12-26T09:00:00Z",
+          temperature_c: 20,
+        },
+        { id: "gas", kind: "co2_added", at: "2026-12-26T09:02:00Z", temperature_c: 4 },
+        { id: "no-temperature", kind: "co2_added", at: "2026-12-26T09:03:00Z" },
+      ],
+    },
+  ]);
+  await ui.click(/#original/);
+  const summary = () =>
+    [...ui.root.querySelectorAll("p")]
+      .find((line) => line.textContent?.trim().startsWith("Beer temperature, °C"))
+      ?.textContent?.trim();
+  await vi.waitFor(() => expect(summary()).toMatch(/°C · 4 · Manual reading/));
+  const correction = () =>
+    [...ui.root.querySelectorAll("li")].find((item) => item.textContent?.includes("20 °C"));
+  correction()!.querySelector<HTMLElement>("ha-button")!.click();
+  await nextTick();
+  ui.input(/^Time of action$/, "2026-12-26T14:04");
+  await ui.click(/^Save$/);
+  await vi.waitFor(() => expect(summary()).toMatch(/°C · 20 · Manual reading/));
+  correction()!.querySelectorAll<HTMLElement>("ha-button")[1]!.click();
+  await ui.click(/^Confirm deletion$/);
+  await vi.waitFor(() => expect(summary()).toMatch(/°C · 4 · Manual reading/));
+});
+
+it.each([{ temperature_c: 4 }, { temperature_c: 40, pressure_bar: 0.6 }])(
+  "distinguishes a partial final pair from a complete pair outside the model: %j",
+  async (final_measurements) => {
+    const ui = mount([{ ...row, ended_at: "2026-12-26T10:00:00Z", final_measurements }]);
+    await ui.click(/#original/);
+    const expected =
+      "pressure_bar" in final_measurements
+        ? /outside the Haffmans model range/i
+        : /requires final pressure and beer temperature/i;
+    await vi.waitFor(() => expect(ui.root.textContent).toMatch(expected));
+    expect(
+      ui.callWS.mock.calls.some(([request]) => request.type === "brewery/carbonation/calculate"),
+    ).toBe(false);
+  },
+);
+
+it("uses one read and one scalar calculation for matching inputs and discards a late result on completion", async () => {
+  const ui = mount([
+    {
+      ...row,
+      target_vols: 1.9,
+      spunding_assignments: [{ id: "valve", source_id: "valve", started_at: started }],
+      facts: [
+        { id: "p", kind: "pressure_reading", at: started, pressure_bar: 0.8, temperature_c: 4 },
+      ],
+    },
+  ]);
+  ui.client.value = {
+    ...ui.client.value,
+    states: {
+      "sensor.valve": { state: "0.8", last_updated: started, attributes: {} },
+    },
+  } as HomeAssistant;
+  const late = Promise.withResolvers<unknown>();
+  const implementation = ui.callWS.getMockImplementation()!;
+  ui.callWS.mockImplementation((request) =>
+    request.type === "brewery/carbonation/calculate" ? late.promise : implementation(request),
+  );
+  const count = (command: string) =>
+    ui.callWS.mock.calls.filter(([request]) => request.type === `brewery/carbonation/${command}`)
+      .length;
+  await ui.click(/#original/);
+  expect(count("get")).toBe(1);
+  expect(count("calculate")).toBe(1);
+  ui.client.value = { ...ui.client.value, states: structuredClone(ui.client.value.states) };
+  await nextTick();
+  expect(count("get")).toBe(1);
+  expect(count("calculate")).toBe(1);
+  ui.client.value = {
+    ...ui.client.value,
+    states: {
+      "sensor.valve": { state: "0.9", last_updated: "2026-12-26T09:00:00Z", attributes: {} },
+    },
+  };
+  await vi.waitFor(() => expect(count("get")).toBe(2));
+  expect(count("calculate")).toBe(1);
+  await ui.click(/^Finish session$/);
+  ui.input(/^Final gauge pressure/, "0.6");
+  ui.input(/^Final beer temperature/, "4");
+  await ui.click(/^Save$/);
+  late.resolve({ recommended_pressure_bar: 0.35 });
+  await nextTick();
+  expect(ui.root.textContent).not.toContain("0.35 bar");
+  expect(count("calculate")).toBe(1);
 });
 
 it.each(["sensor.ambient", ""])(
