@@ -5,9 +5,16 @@ import {
   snapshot as sessionSnapshot,
 } from "./carbonation.js";
 import "./modules.js";
+import { load } from "./runtime.js";
 import "./card/brewery-card.js";
 const params = new URLSearchParams(location.search);
 const language = params.get("lang") || "en";
+if (params.has("hopPassport")) {
+  // The standalone fixture does not start HA's application language loader.
+  // Initialize the pinned HA Intl polyfills and load its real locale data.
+  await load(29585);
+  await load(73480).K(language);
+}
 document.documentElement.lang = language;
 document.documentElement.style.fontSize = params.has("nativeControlFont")
   ? "20px"
