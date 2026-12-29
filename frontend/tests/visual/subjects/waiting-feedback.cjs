@@ -1,9 +1,15 @@
 const assert = require("node:assert/strict");
 
+const { waitingMessages } = require("../../../libs/ha-css/waiting-text.cjs");
+
 async function observe(panel, allowRetry = false) {
-  await panel.evaluate((node, allowRetry) => {
-    const waiting =
-      /\b(?:loading|saving|calculating)(?:\s|…|\.{3})|(?:Загрузка|Сохранение|Расчёт)(?:\s|…|\.{3})/iu;
+  const config = { allowRetry, phrases: [...waitingMessages] };
+  await panel.evaluate((node, { allowRetry, phrases }) => {
+    window.waitingObserver?.disconnect();
+    const waiting = (text) => {
+      const normalized = text.replaceAll("...", "…");
+      return phrases.some((phrase) => normalized.includes(phrase));
+    };
     const flashes = [];
     const indicator = "ha-spinner, wa-spinner, [role=progressbar]";
     function excluded(element) {
@@ -28,7 +34,7 @@ async function observe(panel, allowRetry = false) {
       if (candidate.nodeType === Node.TEXT_NODE) {
         if (
           visible(candidate.parentElement?.isConnected ? candidate.parentElement : anchor) &&
-          waiting.test(candidate.data)
+          waiting(candidate.data)
         )
           flashes.push(candidate.data);
         return;
@@ -37,33 +43,81 @@ async function observe(panel, allowRetry = false) {
       const surface = candidate.isConnected ? candidate : anchor;
       if (!visible(surface) || candidate.matches("[hidden], .sr, .visually-hidden")) return;
       const permittedIndicator = permitted || excluded(candidate) || excluded(anchor);
-      if (candidate.matches(indicator) && !permittedIndicator) flashes.push(candidate.localName);
+      if (candidate.matches(indicator) && !permittedIndicator) flashes.push("indicator");
       for (const child of candidate.childNodes) inspect(child, surface, permittedIndicator);
       if (candidate.shadowRoot)
         for (const child of candidate.shadowRoot.childNodes)
           inspect(child, surface, permittedIndicator);
     }
+    const elementFor = (target) =>
+      target instanceof ShadowRoot
+        ? target.host
+        : target instanceof Element
+          ? target
+          : target.parentElement;
     const observer = new MutationObserver((records) => {
       for (const record of records) {
-        const anchor =
-          record.target instanceof Element ? record.target : record.target.parentElement;
-        if (visible(anchor) && record.oldValue && waiting.test(record.oldValue))
+        const anchor = elementFor(record.target);
+        if (visible(anchor) && record.oldValue && waiting(record.oldValue))
           flashes.push(record.oldValue);
         if (record.type === "characterData" || record.type === "attributes")
           inspect(record.target, anchor);
         for (const child of [...record.addedNodes, ...record.removedNodes]) inspect(child, anchor);
       }
     });
-    observer.observe(node, {
+    const options = {
       childList: true,
       subtree: true,
       attributes: true,
       attributeFilter: ["hidden", "style", "class", "loading"],
       characterData: true,
       characterDataOldValue: true,
-    });
+    };
+    observer.observe(node, options);
+    const controls =
+      "ha-button, ha-icon-button, ha-selector, ha-selector-boolean, ha-selector-select, ha-switch, ha-select, ha-input, wa-button, wa-switch, wa-spinner";
+    function observeControls(scope) {
+      for (const host of scope.querySelectorAll(controls)) {
+        if (!host.shadowRoot) continue;
+        observer.observe(host.shadowRoot, options);
+        observeControls(host.shadowRoot);
+      }
+    }
+    observeControls(node);
+    window.waitingObserver = observer;
     window.waitingFlashes = flashes;
-  }, allowRetry);
+  }, config);
+}
+
+async function checkShadowProbe(control) {
+  const logged = await control.evaluate(async (host) => {
+    const shadow = host.shadowRoot;
+    const insert = (message) => {
+      const marker = document.createElement("span");
+      marker.textContent = message;
+      shadow.append(marker);
+      return marker;
+    };
+    const hidden = insert("Подбор навесок…");
+    hidden.hidden = true;
+    const legal = insert("Использовать предохладитель");
+    const visible = insert("Читаем актуальный отчёт…");
+    visible.style.cssText = "position:fixed;top:8px;left:8px;display:block";
+    const spinner = document.createElement("ha-spinner");
+    spinner.style.cssText = "position:fixed;top:36px;left:8px;display:block;width:24px;height:24px";
+    shadow.append(spinner);
+    if (!visible.checkVisibility() || visible.getBoundingClientRect().width <= 1)
+      throw Error("The shadow probe must be rendered");
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    visible.remove();
+    spinner.remove();
+    hidden.remove();
+    legal.remove();
+    await Promise.resolve();
+    return window.waitingFlashes.splice(0);
+  });
+  assert.deepEqual(new Set(logged), new Set(["Читаем актуальный отчёт…", "indicator"]));
 }
 
 async function open(page, url, params) {
@@ -89,10 +143,10 @@ async function cooling(page, url) {
 
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
   await prechiller.scrollIntoViewIfNeeded();
+  await observe(panel);
+  await checkShadowProbe(prechiller);
   await page.clock.install();
   await page.clock.pauseAt(await page.evaluate(() => Date.now() + 200));
-
-  await observe(panel);
   const hopTop = () => hops.evaluate((node) => node.getBoundingClientRect().top + window.scrollY);
   const bounds = await hopTop();
   assert.ok(Number.isFinite(bounds));
@@ -144,6 +198,8 @@ async function passports(page, url) {
   const error = section.getByRole("alert");
   await page.evaluate(() => window.fixture.finishPassportList(true));
   await retry.waitFor();
+  assert.deepEqual(await page.evaluate(() => window.waitingFlashes), []);
+  await observe(section, true);
   const rectangle = (item) =>
     item.evaluate((node) => {
       const { x, y, width, height } = node.getBoundingClientRect();
@@ -200,17 +256,43 @@ async function passports(page, url) {
   await section.getByRole("button", { name: "Cancel", exact: true }).click();
   await page.evaluate(() => window.fixture.holdPassportList());
   await card.getByRole("button", { name: "Choose package" }).click();
+  await section.waitFor();
+  await observe(section, true);
   await page.evaluate(() => window.fixture.finishPassportList(true));
   await retry.waitFor();
+  assert.deepEqual(await page.evaluate(() => window.waitingFlashes), []);
+  await observe(section, true);
+  const capture = async () => ({
+    boxes: [await rectangle(error), await rectangle(retry)],
+    busy: await section.getAttribute("aria-busy"),
+    loading: await retry.evaluate((node) => node.loading),
+    disabled: await retry.evaluate((node) => node.disabled),
+    empty: await section.getByText("No saved packages", { exact: true }).count(),
+  });
+  const initial = await capture();
+  assert.deepEqual(initial, {
+    boxes,
+    busy: "false",
+    loading: false,
+    disabled: false,
+    empty: 0,
+  });
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 200));
   await page.evaluate(() => window.fixture.holdPassportList());
-  await retry.click();
-  const empty = section.getByText("No saved packages", { exact: true });
-  assert.equal(await empty.count(), 0);
-  assert.equal(await error.isVisible(), true);
+  await retry.evaluate((node) => node.click());
+  const early = await capture();
+  await page.clock.runFor(501);
+  const held = await capture();
+  assert.deepEqual(early, { ...initial, busy: "true", disabled: true });
+  assert.deepEqual(held, { ...early, loading: true });
   await page.evaluate(() => window.fixture.finishPassportList("empty"));
-  await empty.waitFor();
+  await page.clock.resume();
+  await section.getByText("No saved packages", { exact: true }).waitFor();
   assert.equal(await error.count(), 0);
+  assert.equal(await retry.count(), 0);
   assert.equal(await section.locator(".passport-choice").count(), 0);
+  assert.equal(await section.getAttribute("aria-busy"), "false");
+  assert.deepEqual(await page.evaluate(() => window.waitingFlashes), []);
   assert.equal(await reads(), before + 4);
 }
 

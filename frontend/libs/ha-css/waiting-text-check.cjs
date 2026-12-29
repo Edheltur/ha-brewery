@@ -15,17 +15,42 @@ test("rejects visible waiting text and waiting text substituted for a value", ()
     '<ha-button label="Расчёт диапазона сценариев…" />',
     "<small>Calculating scenario range…</small>",
     '<div class="visually-hidden"><small>{{ t("hop_plan.searching") }}</small></div>',
-    ...[
-      "hop_plan.searching",
-      "hop_plan.range_pending",
-      "hop_plan.preview_initial",
-      "hop_plan.preview_updating",
-      "hop_passport.observation_refreshing",
-      "water.messages.profile_checking",
-    ].map((key) => `<small v-text="pending ? t('${key}') : result" />`),
     "<ha-input :value=\"pending ? 'Calculating…' : amount\" />",
   ])
     assert.equal(lint(template).length, 1, template);
+});
+
+test("rejects every removed waiting key and its exact RU and EN wording", () => {
+  const keys = [
+    "ui.states.loading",
+    "ui.planning.grain_preview_pending",
+    "hop_plan.searching",
+    "hop_plan.range_pending",
+    "hop_plan.preview_initial",
+    "hop_plan.preview_updating",
+    "hop_passport.observation_refreshing",
+    "water.messages.profile_checking",
+    "brew.hop_refinement.calculate",
+    "brew.hop_refinement.save",
+    "brew.fermentation.checking",
+    "brew.fermentation.working",
+    "brew.report.hops.pending",
+    "brew.report.hops.checking",
+  ];
+  for (const key of keys) {
+    assert.equal(lint(`<small>{{ t("${key}") }}</small>`).length, 1, key);
+    assert.equal(lint(`<small v-text="pending ? t('${key}') : result" />`).length, 1, key);
+    for (const language of ["en", "ru"]) {
+      const locale = require(`../../../custom_components/brewery/data/locales/${language}.json`);
+      const message = key.split(".").reduce((entry, name) => entry[name], locale);
+      for (const template of [
+        `<small>${message}</small>`,
+        `<ha-input value="${message}" />`,
+        `<ha-button label="${message}" />`,
+      ])
+        assert.equal(lint(template).length, 1, template);
+    }
+  }
 });
 
 test("accepts accessible names and scoped initial and screen reader messages", () => {

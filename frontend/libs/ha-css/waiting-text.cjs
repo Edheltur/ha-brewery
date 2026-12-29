@@ -1,5 +1,9 @@
 const { parse } = require("vue/compiler-sfc");
 
+const locales = [
+  require("../../../custom_components/brewery/data/locales/en.json"),
+  require("../../../custom_components/brewery/data/locales/ru.json"),
+];
 const waitingKeys = new Set([
   "ui.states.loading",
   "ui.common.loading",
@@ -10,30 +14,32 @@ const waitingKeys = new Set([
   "hop_plan.preview_updating",
   "hop_passport.observation_refreshing",
   "water.messages.profile_checking",
+  "brew.hop_refinement.calculate",
+  "brew.hop_refinement.save",
+  "brew.fermentation.checking",
+  "brew.fermentation.working",
+  "brew.report.hops.pending",
+  "brew.report.hops.checking",
 ]);
 const waitingText =
   /^(?:loading|saving|calculating|please wait|загрузка|сохранение|расч[её]т|подождите)\s*(?:…|\.{3})?$/iu;
-const removedMessages = new Set([
-  "Finding hop doses…",
-  "Calculating scenario range…",
-  "Calculating the initial forecast…",
-  "Updating the forecast…",
-  "The observation date changed. Updating the estimate…",
-  "Checking the saved profile…",
-  "Подбор навесок…",
-  "Расчёт диапазона сценариев…",
-  "Первый расчёт прогноза…",
-  "Обновление прогноза…",
-  "Дата наблюдения обновилась. Получаем новую оценку…",
-  "Проверяем сохранённый профиль…",
-]);
+const waitingMessages = new Set();
+for (const key of waitingKeys) {
+  // HA owns this key. The Brewery RU/EN loading strings already cover its literal forms.
+  if (key === "ui.common.loading") continue;
+  for (const locale of locales) {
+    const message = key.split(".").reduce((branch, name) => branch?.[name], locale);
+    if (typeof message !== "string") throw Error(`Missing waiting message: ${key}`);
+    waitingMessages.add(message);
+  }
+}
 const visibleAttributes = ["value", "label", "placeholder", "status"];
 const hiddenStatusPath = "frontend/features/planning/technology/grain/grain-summary.vue";
 const commandStatusCallers = new Map([
   ["frontend/features/brew/brew-controls.vue", ["BrewReadinessGroup", "BrewOperationRow"]],
   ["frontend/features/brew/brew-addition-row.vue", ["BrewOperationRow"]],
 ]);
-const isLiteral = (text) => waitingText.test(text.trim()) || removedMessages.has(text.trim());
+const isLiteral = (text) => waitingText.test(text.trim()) || waitingMessages.has(text.trim());
 const classTokens = (node) =>
   node.props
     .find((prop) => prop.type === 6 && prop.name === "class")
@@ -109,4 +115,4 @@ function isWaiting(expression) {
   );
 }
 
-module.exports = { lintWaitingText };
+module.exports = { lintWaitingText, waitingMessages };
