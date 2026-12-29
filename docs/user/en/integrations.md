@@ -7,7 +7,7 @@
 ## Shopping and preparation tasks
 
 - **Shopping.** In a [saved batch](planning.md), open **Ingredients → Shopping list**, select items and choose **Add to shopping list (N)**. You need an accessible HA Shopping list. Once the list is available in **More actions**, choose **Open shopping list**. If HA did not confirm an item, use **Check to-do lists** beside the warning. It opens the target list when accessible, or the To-do page otherwise. The uncertain item stays locked. The check still refers to the original destination after you send other items. You can send the remaining items.
-- **Preparation.** In the planned batch overview, review **Preparation tasks**, select the items you need and choose **Add tasks**. For example, collect reverse-osmosis water according to the plan or freeze ice for a pre-chiller 3–4 days before brewing.
+- **Preparation.** In a planned batch, open **Brewing → Preparation tasks**, select the items you need and choose **Add tasks**. For example, collect reverse-osmosis water according to the plan or freeze ice for a pre-chiller 3–4 days before brewing.
 
 If sending takes more than half a second, the pressed Add or Retry button shows a spinner. The form blocks duplicate sends as soon as the request starts.
 

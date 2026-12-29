@@ -1,17 +1,26 @@
 const assert = require("node:assert/strict");
 
 async function pressPending(page, button, panel, ready) {
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  await page.waitForFunction(
+    (host) => {
+      const content = host.shadowRoot?.querySelector(".container");
+      return host.expanded && content?.style.height === "" && content.style.overflow === "initial";
+    },
+    await panel.elementHandle(),
+  );
   await button.getByRole("button").focus();
-  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 100));
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 10_000));
   await page.keyboard.press("Enter");
   await page.clock.runFor(1);
   const snapshot = () =>
     button.evaluate((host) => {
       const base = host.shadowRoot.querySelector('[part~="base"]');
       const label = host.shadowRoot.querySelector('[part~="label"]');
+      const panelTop = host.closest("ha-expansion-panel").getBoundingClientRect().top;
       const rect = (element) => {
         const { x, y, width, height } = element.getBoundingClientRect();
-        return [x, y + window.scrollY, width, height];
+        return [x, y - panelTop, width, height];
       };
       const text = [...host.childNodes].find(
         (child) => child.nodeType === Node.TEXT_NODE && child.textContent.trim(),
