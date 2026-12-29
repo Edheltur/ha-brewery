@@ -7,6 +7,7 @@ module.exports = {
   "forced-co2": require("./forced-co2.cjs"),
   "spunding-editor": require("./spunding-editor.cjs"),
   "spunding-gravity": require("./spunding-gravity.cjs"),
+  "hop-editor-qa": require("./hop-range.cjs").editorQa,
   "hop-range": require("./hop-range.cjs"),
   "hop-unavailable": require("./hop-range.cjs").unavailable,
   "hop-unknown-f": require("./hop-range.cjs").unknown,

@@ -10,6 +10,8 @@ import { pencilIcon } from "../../shared/components/pencil-icon";
 import HopPassportEditor from "./hop-passport-editor.vue";
 import {
   samePassportValue,
+  passportDisplayKey,
+  type PassportNumbers,
   passportTimeoutMs,
   readPassportDeadline,
   type HopFacts,
@@ -25,7 +27,11 @@ const props = withDefaults(
   }>(),
   { writable: true },
 );
-const emit = defineEmits<{ select: [passport: HopPassport | null]; close: [] }>();
+const emit = defineEmits<{
+  select: [passport: HopPassport | null];
+  close: [];
+  numbers: [numbers: PassportNumbers];
+}>();
 const locale = useI18n(() => props.hass.language);
 const format = computed(() =>
   decimalFormatter(props.hass.language, props.hass.locale?.number_format),
@@ -67,19 +73,32 @@ const rows = computed(() => {
       .join(" · ");
     const retail = displayDate(facts.retail_repacked);
     const purchase = displayDate(facts.purchased);
-    const key = JSON.stringify([name, details, retail, purchase]);
+    const key = passportDisplayKey(facts);
     const group = groups.get(key) ?? [];
     group.push(id);
     groups.set(key, group);
-    return { row, id, name, details, retail, purchase, group };
+    return { row, id, name, details, retail, purchase, group, key };
   });
   for (const group of groups.values()) group.sort();
-  return entries.map((entry) => ({
-    ...entry,
-    displayName:
-      entry.group.length > 1 ? `${entry.name} · №${entry.group.indexOf(entry.id) + 1}` : entry.name,
-  }));
+  return entries.map((entry) => {
+    const number = entry.group.length > 1 ? entry.group.indexOf(entry.id) + 1 : undefined;
+    return { ...entry, number, displayName: number ? `${entry.name} · №${number}` : entry.name };
+  });
 });
+watch(
+  passports,
+  () => {
+    emit(
+      "numbers",
+      new Map(
+        rows.value.flatMap(({ id, key, number }) =>
+          number === undefined ? [] : [[id, { key, number }] as const],
+        ),
+      ),
+    );
+  },
+  { flush: "sync" },
+);
 const editor = shallowRef<{ passport?: HopPassport }>();
 const confirmation = shallowRef<HopPassport>();
 const focusReturn = shallowRef<HTMLElement>();

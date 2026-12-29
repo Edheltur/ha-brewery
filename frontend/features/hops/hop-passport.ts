@@ -7,6 +7,19 @@ export type HopSelection = PackageCommand["request"]["selection"];
 export type HopCandidate = Commands["brewery/hop_packages/search"]["result"][number];
 export type HopDate = NonNullable<HopFacts["retail_repacked"]>;
 
+export function passportDisplayKey(facts: HopFacts) {
+  return JSON.stringify([
+    facts.name,
+    facts.declared_aa_pct,
+    facts.growing_origin?.place,
+    facts.harvest_year?.value,
+    facts.retail_repacked?.value,
+    facts.purchased?.value,
+  ]);
+}
+
+export type PassportNumbers = ReadonlyMap<string, { key: string; number: number }>;
+
 const agingReasons = {
   brew_before_purchase: "purchase_after_observation",
   retail_after_purchase_or_observation: "retail_after_limit",

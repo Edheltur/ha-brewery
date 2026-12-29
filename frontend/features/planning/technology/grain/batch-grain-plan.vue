@@ -16,6 +16,7 @@ const props = defineProps<{
   grainHeading: (element: HTMLElement | null) => void;
   grainSaving: boolean;
   reloadRequired: boolean;
+  reloadDelegated?: boolean;
   technologyFlight?: ReturnType<typeof useTechnologyWrites>["technologyFlight"]["value"];
 }>();
 const emit = defineEmits<{ retry: []; discard: []; reload: [] }>();
@@ -64,6 +65,7 @@ const {
       :editing="technologyEditable"
       :autosave="technologyEditable"
       :disabled="reloadRequired"
+      :reload-delegated="reloadDelegated"
       @draft-change="editGrainDraft"
       @conditioning-active="grainFinishing = $event"
       @change="changeGrain"

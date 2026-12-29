@@ -23,6 +23,7 @@ defineProps<{
   editable: boolean;
   pending: boolean;
   reloadRequired: boolean;
+  reloadDelegated?: boolean;
   review?: boolean;
   writing?: Writes["technologyFlight"]["value"];
   saving: boolean;
@@ -53,6 +54,7 @@ const { hass } = useRecipeScreenUi();
       :grain-heading="grainHeading"
       :grain-saving="grainSaving"
       :reload-required="reloadRequired"
+      :reload-delegated="reloadDelegated"
       @reload="emit('reload')"
       @retry="emit('retry')"
       @discard="emit('discard', 'grain')"

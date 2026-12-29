@@ -13,6 +13,7 @@ import { watchFrontendUpdate } from "./app/frontend-update";
 import { stylesheetUrl } from "./app/stylesheet-url";
 
 import type { PreparationSession } from "./features/planning/overview/preparation-draft";
+import type { HopWriteRef } from "./features/planning/technology/hops/hop-write-receipt";
 import type { HomeAssistant } from "./websocket/home-assistant";
 
 declare global {
@@ -110,7 +111,11 @@ class CardRuntime {
     stop: () => void;
   };
 
-  constructor(context: CardContext, conflict: boolean) {
+  constructor(
+    context: CardContext,
+    conflict: boolean,
+    private readonly hopWrites: Map<string, HopWriteRef>,
+  ) {
     this.context = context;
     this.mount = context.document.createElement("div");
     const view = context.document.defaultView;
@@ -342,6 +347,7 @@ class CardRuntime {
           shoppingSession: this.#session?.shopping,
           preparationSession: this.#session?.preparation ?? this.#fallbackPreparation.value,
           startSession: this.#session?.start,
+          hopWrites: this.hopWrites,
         }),
     });
     this.#app.mount(this.mount);
@@ -420,6 +426,8 @@ class BreweryCard extends HTMLElement {
   #sessionOption?: string;
   #scheduled = false;
   #view?: Window;
+  // Retain only submitted receipts across a user-context remount on this card.
+  #hopWrites = new Map<string, HopWriteRef>();
   // Memory-mode preparation belongs to this element, across its runtimes.
   #preparation: PreparationSession = {};
   #preparationScope?: Pick<CardContext, "document" | "path" | "user">;
@@ -508,7 +516,7 @@ class BreweryCard extends HTMLElement {
       });
       return;
     }
-    const runtime = new CardRuntime(context, Boolean(group && group.size));
+    const runtime = new CardRuntime(context, Boolean(group && group.size), this.#hopWrites);
     this.#runtime = runtime;
     runtime.attach(this, client, preparation);
   }

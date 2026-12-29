@@ -2,7 +2,7 @@
 import { useTemplateRef } from "vue";
 import type { HomeAssistant } from "../../websocket/home-assistant";
 import PassportSession from "./passport-session.vue";
-import type { HopPassport } from "./hop-passport";
+import type { HopPassport, PassportNumbers } from "./hop-passport";
 
 withDefaults(
   defineProps<{
@@ -13,7 +13,11 @@ withDefaults(
   }>(),
   { writable: true },
 );
-const emit = defineEmits<{ select: [passport: HopPassport | null]; close: [] }>();
+const emit = defineEmits<{
+  select: [passport: HopPassport | null];
+  close: [];
+  numbers: [numbers: PassportNumbers];
+}>();
 const session = useTemplateRef<InstanceType<typeof PassportSession>>("session");
 defineExpose({ back: () => session.value?.back() });
 </script>
@@ -27,5 +31,6 @@ defineExpose({ back: () => session.value?.back() });
     :writable="writable"
     @select="emit('select', $event)"
     @close="emit('close')"
+    @numbers="emit('numbers', $event)"
   />
 </template>

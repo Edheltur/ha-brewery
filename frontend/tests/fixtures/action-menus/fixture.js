@@ -201,10 +201,11 @@ if (startHop !== null) {
   ];
 }
 const assignedRange = params.has("assignedHopRange");
+const hopEditorQa = params.has("hopEditorQa");
 const rangeRows = [
   [
-    "Magnum · Northern growing region with a long package description",
-    31.5,
+    hopEditorQa ? "Magnum" : "Magnum · Northern growing region with a long package description",
+    hopEditorQa ? 20 : 31.5,
     "e2f765c2-8732-44c8-be52-70738d619bb1",
     "month",
     "2026-11",
@@ -212,13 +213,15 @@ const rangeRows = [
     0.9773345336599928,
   ],
   [
-    "East Kent Golding · Long English retail label for the aroma addition",
+    hopEditorQa
+      ? "East Kent Golding"
+      : "East Kent Golding · Long English retail label for the aroma addition",
     15,
     "4ea490ce-d719-4965-960c-4c811d8fbb03",
     "month",
     "2026-11",
     "2026-12-02",
-    0.9803940892907503,
+    hopEditorQa ? 0.9781 : 0.9803940892907503,
   ],
 ].map(([name, grams, id, precision, value, evaluated_on, factor], index) => ({
   // Draft differs from the original dose only in scenarios with a forecast.
@@ -234,7 +237,7 @@ const rangeRows = [
   },
   dose: {
     recipe_addition_index: index,
-    package_id: id,
+    ...(!hopEditorQa || index === 1 ? { package_id: id } : {}),
     variety: name,
     grams: missingHopInputs && index === 0 ? 20 : grams,
     in_correction_group: index === 0,
@@ -243,16 +246,24 @@ const rangeRows = [
   snapshot: {
     passport: {
       id,
-      facts: { name, declared_aa_pct: 5.7, purchased: { precision, value, source: "reported" } },
+      facts: {
+        name,
+        declared_aa_pct: hopEditorQa ? 5.5 : 5.7,
+        purchased: { precision, value, source: "reported" },
+      },
     },
     evaluated_on,
     ...(unknownRangeF && index === 0
       ? { unavailable_reason: "missing_start" }
-      : { aging: { factor } }),
+      : { aging: { factor, ...(hopEditorQa && { remaining_aa: 0.0537955 }) } }),
   },
 }));
 const rangePackages = assignedRange
-  ? Object.fromEntries(rangeRows.map(({ snapshot }) => [snapshot.passport.id, snapshot]))
+  ? Object.fromEntries(
+      rangeRows
+        .filter(({ dose }) => dose.package_id)
+        .map(({ snapshot }) => [snapshot.passport.id, snapshot]),
+    )
   : {};
 const initialRangePlan = assignedRange
   ? { additions: rangeRows.map(({ dose }) => dose), packages: rangePackages }
@@ -1295,6 +1306,14 @@ const callWS = async (msg) => {
     case "brewery/batches/search_hop_calculation":
     case "brewery/batches/range_hop_calculation": {
       if (!hopRange) throw Error(msg.type);
+      if (
+        hopEditorQa &&
+        window.fixture.hopReadConflict &&
+        msg.type.endsWith("/preview_hop_calculation")
+      ) {
+        window.fixture.hopReadConflict = false;
+        throw { code: "planning_conflict" };
+      }
       const expanded = msg.type.endsWith("/range_hop_calculation");
       const search = msg.type.endsWith("/search_hop_calculation");
       const additions = JSON.stringify(msg.additions);
@@ -1323,11 +1342,17 @@ const callWS = async (msg) => {
       const hasMissingInputs = params.has("hopRange") && missingInputs.length > 0;
       if (params.has("hopRange") && !batch_size?.value)
         throw Error("Hop calculation needs the batch volume");
+      const missingPackage =
+        hopEditorQa && msg.additions.some(({ grams, package_id }) => grams > 0 && !package_id);
       const target = { status: "available", ibu_42: 36.1 };
       const current =
-        unknownRangeF || hasMissingInputs ? missing : { status: "available", ibu_42: 22.8 };
+        unknownRangeF || hasMissingInputs || missingPackage
+          ? missing
+          : { status: "available", ibu_42: 22.8 };
       const original =
-        unknownRangeF || hasMissingInputs ? missing : { status: "available", ibu_42: 20.5 };
+        unknownRangeF || hasMissingInputs || missingPackage
+          ? missing
+          : { status: "available", ibu_42: 20.5 };
       const result = {
         batch_id: msg.batch_id,
         batch_revision: savedRangePlan ? 6 : 5,
@@ -1337,14 +1362,16 @@ const callWS = async (msg) => {
           basis: rangeBasis,
           additions: msg.additions,
           packages: structuredClone(rangePackages),
-          ...(missingHopInputs && { author_ibu: { value: { value: 28, unit: "IBU" } } }),
+          ...((missingHopInputs || hopEditorQa) && {
+            author_ibu: { value: { value: 28, unit: "IBU" } },
+          }),
         },
         target: hasMissingInputs ? missing : target,
         current,
         original,
         ...(hasMissingInputs && { missing_inputs: missingInputs }),
       };
-      if (search && !hasMissingInputs && !changedDose) {
+      if (search && !hasMissingInputs && !missingPackage && !changedDose) {
         const label = {
           grams: assignedRange ? [35, 15] : [35],
           status: "confirmed",
@@ -1403,7 +1430,7 @@ const callWS = async (msg) => {
     case "brewery/batches/save_hop_plan":
       if (
         !hopRange ||
-        (unknownRangeF
+        (unknownRangeF || hopEditorQa
           ? "confirmation_id" in msg
           : rangeConfirmation?.id !== msg.confirmation_id ||
             rangeConfirmation.additions !== JSON.stringify(msg.additions))
@@ -1413,14 +1440,15 @@ const callWS = async (msg) => {
         additions: structuredClone(msg.additions),
         packages: structuredClone(rangePackages),
         basis: rangeBasis,
-        ...(!unknownRangeF && {
-          target_ibu: 36.1,
-          forecast: {
-            baseline_ibu: 22.8,
-            ...(rangeConfirmation.range && { range: rangeConfirmation.range }),
-            model_version: "smph-1",
-          },
-        }),
+        ...(!unknownRangeF &&
+          !hopEditorQa && {
+            target_ibu: 36.1,
+            forecast: {
+              baseline_ibu: 22.8,
+              ...(rangeConfirmation.range && { range: rangeConfirmation.range }),
+              model_version: "smph-1",
+            },
+          }),
       };
       return { batch: { id: "batch-1", hop_plan: structuredClone(savedRangePlan) }, revision: 6 };
     case "brewery/carbonation/get":
@@ -1538,6 +1566,7 @@ const callWS = async (msg) => {
       };
       return { batch: { id: msg.batch_id }, revision: ++extractRevision };
     case "brewery/batches/get":
+      if (hopEditorQa && window.fixture.holdHopRead) await window.fixture.holdHopRead.promise;
       const rangeReadback = structuredClone(savedRangePlan ?? initialRangePlan);
       if (assignedRange && savedRangePlan) window.fixture.rangeReadback = rangeReadback;
       if (startedHopBatch) return structuredClone(startedHopBatch);
