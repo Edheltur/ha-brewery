@@ -1,10 +1,10 @@
 import json
 import math
 import unittest
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Barrier, Event
+from threading import Barrier, Event, Lock, Thread
 from unittest.mock import patch
 
 from brew_fixtures import completed_brew_batch
@@ -239,54 +239,92 @@ class DocumentLoaderTest(unittest.TestCase):
 
 
 class PackagedLoaderTest(unittest.TestCase):
-    def test_concurrent_cold_access_and_failed_construction(self) -> None:
-        for fail_first in (False, True):
-            with self.subTest(fail_first=fail_first):
-                self._check_concurrent_cold_access(fail_first)
+    def test_concurrent_cold_access_publishes_once(self) -> None:
+        self._check_concurrent_cold_access(fail_first=False)
 
-    def _check_concurrent_cold_access(self, fail_first: bool) -> None:
-        start = Barrier(3)
+    def test_concurrent_cold_access_retries_failed_construction(self) -> None:
+        self._check_concurrent_cold_access(fail_first=True)
+
+    def _check_concurrent_cold_access(self, *, fail_first: bool) -> None:
+        timeout = 5
         constructing = Event()
+        contended = Event()
         release = Event()
-        attempts = []
+        lock = Lock()
+        constructed: list[DocumentLoader] = []
+        attempts = 0
+        workers = []
 
-        def construct():
-            attempts.append(None)
-            first = len(attempts) == 1
-            if first:
+        class ObservedGuard:
+            def __enter__(self) -> None:
+                if lock.acquire(blocking=False):
+                    return
+                contended.set()
+                if not lock.acquire(timeout=timeout):
+                    raise TimeoutError("Packaged loader guard did not release")
+
+            def __exit__(self, *_exc: object) -> None:
+                lock.release()
+
+        def construct() -> DocumentLoader:
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
                 constructing.set()
-                self.assertTrue(release.wait(5))
-            if first and fail_first:
-                raise OSError("packaged schema unavailable")
-            return DocumentLoader()
+                self.assertTrue(release.wait(2 * timeout), "First construction held")
+                if fail_first:
+                    raise OSError("packaged schema unavailable")
+            loader = DocumentLoader()
+            constructed.append(loader)
+            return loader
 
-        def consume():
-            start.wait(5)
-            try:
-                return schema_loader.packaged_loader()
-            except OSError as error:
-                return error
+        def submit() -> Future[DocumentLoader]:
+            result: Future[DocumentLoader] = Future()
+
+            def consume() -> None:
+                try:
+                    result.set_result(schema_loader.packaged_loader())
+                except BaseException as error:  # noqa: BLE001 - Propagate worker failures.
+                    result.set_exception(error)
+
+            # A broken consumer must not prevent the test process from exiting.
+            worker = Thread(target=consume, daemon=True)
+            workers.append(worker)
+            worker.start()
+            return result
 
         with (
             patch.object(schema_loader, "_packaged_loader", None),
+            patch.object(schema_loader, "_packaged_lock", ObservedGuard()),
             patch.object(schema_loader, "DocumentLoader", side_effect=construct),
-            ThreadPoolExecutor(max_workers=2) as workers,
         ):
-            consumers = [workers.submit(consume) for _ in range(2)]
-            start.wait(5)
             try:
-                self.assertTrue(constructing.wait(5))
+                first = submit()
+                self.assertTrue(
+                    constructing.wait(timeout), "First consumer never started"
+                )
+                second = submit()
+                self.assertTrue(
+                    contended.wait(timeout), "Second consumer never contended"
+                )
+                self.assertIsNone(schema_loader._packaged_loader)
+                release.set()
+
+                if fail_first:
+                    with self.assertRaisesRegex(OSError, "packaged schema unavailable"):
+                        first.result(timeout)
+                shared = second.result(2 * timeout)
+                if not fail_first:
+                    self.assertIs(first.result(timeout), shared)
+                self.assertEqual(attempts, 2 if fail_first else 1)
+                self.assertEqual(constructed, [shared])
+                self.assertIs(schema_loader._packaged_loader, shared)
+                self.assertIs(submit().result(timeout), shared)
+                self.assertEqual(attempts, 2 if fail_first else 1)
             finally:
                 release.set()
-            results = [consumer.result(timeout=5) for consumer in consumers]
-            shared = schema_loader.packaged_loader()
-            self.assertEqual(len(attempts), 2 if fail_first else 1)
-            if fail_first:
-                (failure,) = (result for result in results if result is not shared)
-                self.assertIsInstance(failure, OSError)
-                self.assertEqual(str(failure), "packaged schema unavailable")
-            else:
-                self.assertTrue(all(result is shared for result in results))
+                for worker in workers:
+                    worker.join(timeout)
 
     def test_alternate_directory_and_concurrent_batch_diagnostics(self) -> None:
         loader = schema_loader.packaged_loader()
