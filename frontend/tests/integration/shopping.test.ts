@@ -749,7 +749,8 @@ it("restores known batch purchases in a replacement card and keeps late results 
   expect(mock.addItem.mock.calls[2]).toEqual(mock.addItem.mock.calls[1]);
 
   const unknown = await mock.replace();
-  expect(unknown.textContent).toContain("Adding items");
+  expect(unknown.querySelector("ha-button")?.getAttribute("aria-busy")).toBe("true");
+  expect(unknown.querySelector("ha-button")).toHaveProperty("loading", false);
   expect(unknown.textContent).not.toContain("Failed: 1");
   expect(unknown.querySelector("ha-button")?.disabled).toBe(true);
   mock.changeIngredients();
@@ -1082,4 +1083,45 @@ it("corrects a system Back during a shopping submission and allows Back after it
   pop(catalog);
   await waitForUi(() => expect(root.querySelector(".recipes ha-list-item-button")).toBeTruthy());
   expect(go).toHaveBeenCalledOnce();
+});
+
+it("blocks immediately and delays shopping loading through a held write and a tab round trip", async () => {
+  const { root, openBatch, addItem } = mountShopping();
+  const purchases = await openBatch();
+  const first = Promise.withResolvers<void>();
+  const second = Promise.withResolvers<void>();
+  addItem.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+  const primary = () => purchases.querySelector<HTMLButtonElement>(".batch-actions > ha-button")!;
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    primary().click();
+    primary().click();
+    await vi.advanceTimersByTimeAsync(499);
+    expect(addItem).toHaveBeenCalledOnce();
+    expect(primary().disabled).toBe(true);
+    expect(primary().getAttribute("aria-busy")).toBe("true");
+    expect(primary()).toHaveProperty("loading", false);
+    await vi.advanceTimersByTimeAsync(2);
+    expect(primary()).toHaveProperty("loading", true);
+    const label = primary().textContent;
+    first.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(addItem).toHaveBeenCalledTimes(2);
+    expect(primary().textContent).toBe(label);
+
+    root.getElementById("batch-tab-overview")!.click();
+    await nextTick();
+    expect(primary()).toBeNull();
+    await vi.advanceTimersByTimeAsync(501);
+    root.getElementById("batch-tab-ingredients")!.click();
+    await nextTick();
+    expect(primary()).toHaveProperty("loading", false);
+    expect(primary().getAttribute("aria-busy")).toBe("true");
+    second.resolve();
+    await vi.advanceTimersByTimeAsync(501);
+    expect(primary()).toBeNull();
+    expect(addItem).toHaveBeenCalledTimes(3);
+  } finally {
+    vi.useRealTimers();
+  }
 });

@@ -1780,7 +1780,7 @@ const callWS = async (msg) => {
         ...(batchStatus === "planned" && {
           ...(notesMode && { effective_recipe: scaledNotesRecipe }),
           ...(!notesMode && numericEditors && { effective_recipe: recipe }),
-          ...(buttonStyles && {
+          ...((buttonStyles || batchShopping) && {
             recipe_revision: 1,
             water_plan_status: "manual",
             preparation_tasks: [
@@ -2098,7 +2098,7 @@ const callWS = async (msg) => {
         };
       });
     case "brewery/batches/send_preparation":
-      if (!buttonStyles) throw Error(msg.type);
+      if (!buttonStyles && !batchShopping) throw Error(msg.type);
       return new Promise((resolve, reject) => {
         window.rejectPreparation = () => reject({ code: "planning_conflict" });
         window.acceptPreparation = (failed = []) =>
@@ -2334,7 +2334,14 @@ const callWS = async (msg) => {
         ? [{ entity_id: "todo.groceries", platform: "shopping_list", disabled_by: null }]
         : [];
     case "call_service":
-      if (batchShopping && msg.domain === "todo" && msg.service === "add_item") return {};
+      if (batchShopping && msg.domain === "todo" && msg.service === "add_item") {
+        if (window.holdShopping) {
+          return new Promise((resolve) => {
+            window.acceptShopping = () => resolve({});
+          });
+        }
+        return {};
+      }
       throw Error(msg.type);
     default:
       throw Error(msg.type);

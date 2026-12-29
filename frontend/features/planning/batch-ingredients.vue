@@ -48,15 +48,18 @@ const { hass, i18n, onlineContext } = useRecipeScreenUi();
         :source-id="`batch:${batch.batch.id}:${savedRecipe.id}`"
         :stale="stale || hass.connection?.connected === false"
         :disabled="disabled"
+        :visible="visible"
       >
-        <template #actions="{ count, sending, send, sendDisabled, canOpenList, openList }">
+        <template #actions="{ count, sending, loading, send, sendDisabled, canOpenList, openList }">
           <BatchActionRow v-if="visible && (count || sending || canOpenList)">
             <template v-if="count || sending" #primary>
               <ha-button
                 class="brewery-button-wrap brewery-button-wrap-roomy"
                 appearance="filled"
                 variant="brand"
-                :disabled="sendDisabled"
+                :disabled.prop="sendDisabled"
+                :aria-busy="sending"
+                :loading.prop="loading"
                 @click="send"
               >
                 {{ i18n.t("ui.shopping.send", { count }) }}

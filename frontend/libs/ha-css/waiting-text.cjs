@@ -23,7 +23,12 @@ const waitingKeys = new Set([
 ]);
 const waitingText =
   /^(?:loading|saving|calculating|please wait|загрузка|сохранение|расч[её]т|подождите)\s*(?:…|\.{3})?$/iu;
-const waitingMessages = new Set();
+const waitingMessages = new Set([
+  "Adding items…",
+  "Adding preparation tasks…",
+  "Добавление покупок…",
+  "Добавляем задачи подготовки…",
+]);
 for (const key of waitingKeys) {
   // HA owns this key. The Brewery RU/EN loading strings already cover its literal forms.
   if (key === "ui.common.loading") continue;

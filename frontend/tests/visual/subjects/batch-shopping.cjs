@@ -1,6 +1,87 @@
 const assert = require("node:assert/strict");
 
+async function pressPending(page, button, panel, ready) {
+  await button.getByRole("button").focus();
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 100));
+  await page.keyboard.press("Enter");
+  await page.clock.runFor(1);
+  const snapshot = () =>
+    button.evaluate((host) => {
+      const base = host.shadowRoot.querySelector('[part~="base"]');
+      const label = host.shadowRoot.querySelector('[part~="label"]');
+      const rect = (element) => {
+        const { x, y, width, height } = element.getBoundingClientRect();
+        return [x, y + window.scrollY, width, height];
+      };
+      const text = [...host.childNodes].find(
+        (child) => child.nodeType === Node.TEXT_NODE && child.textContent.trim(),
+      );
+      const range = document.createRange();
+      range.setStart(text, text.textContent.search(/\S/));
+      range.setEnd(text, text.textContent.trimEnd().length);
+      const bounds = base.getBoundingClientRect();
+      const lines = [...range.getClientRects()];
+      return {
+        button: rect(base),
+        label: rect(label),
+        font: getComputedStyle(label).fontSize,
+        textFits:
+          lines.length > 0 &&
+          lines.every(
+            (line) =>
+              line.width > 0 &&
+              line.left >= bounds.left - 1 &&
+              line.right <= bounds.right + 1 &&
+              line.top >= bounds.top - 1 &&
+              line.bottom <= bounds.bottom + 1,
+          ),
+      };
+    });
+  assert.equal(await page.evaluate(ready), true);
+  assert.equal(await button.getAttribute("aria-busy"), "true");
+  assert.equal(await button.evaluate((node) => node.disabled), true);
+  assert.equal(await button.evaluate((node) => node.loading), false);
+  const before = await snapshot();
+  const panelHeight = await panel.evaluate((node) => node.getBoundingClientRect().height);
+  assert.equal(before.font, "28px");
+  assert.equal(before.textFits, true);
+  await page.clock.runFor(500);
+  assert.equal(await button.evaluate((node) => node.loading), true);
+  assert.equal(
+    await panel
+      .locator("ha-button")
+      .evaluateAll((buttons) => buttons.filter((node) => node.loading).length),
+    1,
+  );
+  assert.deepEqual(await snapshot(), before);
+  assert.equal(await panel.evaluate((node) => node.getBoundingClientRect().height), panelHeight);
+  await page.clock.resume();
+}
+
+async function preparation(page, card) {
+  await card.locator("#batch-tab-technology").click();
+  const tab = card.locator("#batch-panel-technology");
+  const tasks = tab.locator("ha-expansion-panel:has(ul.tasks)");
+  await tasks.getByRole("button").first().click();
+  const action = tasks.locator(".actions > ha-button");
+  const label = async (key) =>
+    page.evaluate((name) => fixture.message(name).replace("{count}", "1"), key);
+  assert.equal((await action.textContent()).trim(), await label("tasks.actions.add_preparation"));
+  await pressPending(page, action, tasks, () => typeof window.acceptPreparation === "function");
+  await page.evaluate(() => {
+    window.acceptPreparation(["collect_ro_water"]);
+    delete window.acceptPreparation;
+  });
+  const retry = tasks.getByText(await label("tasks.actions.retry_failed"), { exact: true });
+  await retry.waitFor();
+  await pressPending(page, action, tasks, () => typeof window.acceptPreparation === "function");
+  await page.evaluate(() => acceptPreparation());
+  await action.waitFor({ state: "detached" });
+  await page.waitForFunction((node) => node.matches(":focus"), await tab.elementHandle());
+}
+
 module.exports = async function batchShopping(page, url, width, language) {
+  await page.clock.install({ time: new Date("2026-10-25T02:05:00Z") });
   const params = new URLSearchParams({
     batch: "planned",
     batchShopping: "",
@@ -67,8 +148,11 @@ module.exports = async function batchShopping(page, url, width, language) {
   await card.locator("#batch-tab-overview").click();
   await card.locator("#batch-tab-ingredients").click();
   assert.equal(await page.evaluate(() => window.calls.length), requests);
-  await send.getByRole("button").focus();
-  await page.keyboard.press("Enter");
+  await page.evaluate(() => {
+    window.holdShopping = true;
+  });
+  await pressPending(page, send, expansion, () => typeof window.acceptShopping === "function");
+  await page.evaluate(() => acceptShopping());
   await send.waitFor({ state: "detached" });
   await page.waitForFunction((node) => node.matches(":focus"), await panel.elementHandle());
   assert.equal(await trigger.count(), 1);
@@ -76,5 +160,6 @@ module.exports = async function batchShopping(page, url, width, language) {
     await page.evaluate(() => window.calls.filter((call) => call.service === "add_item").length),
     count,
   );
-  console.log("batch-shopping", width, language, "28px passed");
+  await preparation(page, card);
+  console.log("batch-shopping and preparation", width, language, "28px passed");
 };

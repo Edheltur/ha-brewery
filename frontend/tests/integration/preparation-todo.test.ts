@@ -610,3 +610,75 @@ it("requires a fresh plan after a preparation revision conflict before retrying"
   expect(calls.mock.calls[1]).toEqual([{ ...request, expected_revision: 5, selected: [water] }]);
   await waitForUi(() => expect(panel.textContent).toContain("Added"));
 });
+
+it("loads only the pressed preparation action and clears the delay on a user change", async () => {
+  const initial = Promise.withResolvers<unknown>();
+  const retry = Promise.withResolvers<unknown>();
+  const late = Promise.withResolvers<unknown>();
+  const calls = vi
+    .fn()
+    .mockReturnValueOnce(initial.promise)
+    .mockReturnValueOnce(retry.promise)
+    .mockReturnValueOnce(late.promise);
+  const { panel, root, card, client, ice, water, refresh } = await openPreparation(
+    calls,
+    true,
+    "delay",
+  );
+  root.getElementById("batch-tab-technology")!.click();
+  await nextTick();
+  const button = (text: string) =>
+    [...panel.querySelectorAll("ha-button")].find((item) => item.textContent?.includes(text))!;
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    button("Add tasks").click();
+    button("Add tasks").click();
+    await vi.advanceTimersByTimeAsync(499);
+    expect(calls).toHaveBeenCalledOnce();
+    expect(button("Add tasks").getAttribute("aria-busy")).toBe("true");
+    expect(button("Add tasks").disabled).toBe(true);
+    expect(button("Add tasks")).toHaveProperty("loading", false);
+    await vi.advanceTimersByTimeAsync(2);
+    expect(button("Add tasks")).toHaveProperty("loading", true);
+    initial.resolve({ entity_id: "todo.brewery", added: [], failed: [water] });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(button("Retry (1)")).toHaveProperty("loading", false);
+  } finally {
+    vi.useRealTimers();
+  }
+
+  await refresh({ prechiller: true });
+  const add = await waitForUi(() => {
+    expect(button("Retry (1)")?.disabled).toBe(false);
+    expect(button("Add tasks")?.disabled).toBe(false);
+    return button("Add tasks");
+  });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    button("Retry (1)").click();
+    await vi.advanceTimersByTimeAsync(501);
+    expect(calls).toHaveBeenCalledTimes(2);
+    expect(add.disabled).toBe(true);
+    expect(add.getAttribute("aria-busy")).toBe("false");
+    expect(add).toHaveProperty("loading", false);
+    expect(button("Retry (1)")).toHaveProperty("loading", true);
+    retry.resolve({ entity_id: "todo.brewery", added: [water], failed: [] });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(button("Retry (1)")).toBeUndefined();
+    add.click();
+    await vi.advanceTimersByTimeAsync(499);
+    card.hass = { ...client, user: { id: "another-user", is_admin: true } };
+    await vi.advanceTimersByTimeAsync(2);
+    if (add.isConnected) expect(add).toHaveProperty("loading", false);
+    late.resolve({ entity_id: "todo.brewery", added: [ice], failed: [] });
+    await vi.advanceTimersByTimeAsync(501);
+    expect(root.querySelector('ha-button[aria-busy="true"]')).toBeNull();
+    expect(calls.mock.calls.map(([request]) => request.selected)).toEqual([
+      [water],
+      [water],
+      [ice],
+    ]);
+  } finally {
+    vi.useRealTimers();
+  }
+});

@@ -9,6 +9,10 @@ test("rejects visible waiting text and waiting text substituted for a value", ()
   for (const template of [
     '<p role="status">Загрузка…</p>',
     "<div>Loading...</div>",
+    '<p role="status">Adding items…</p>',
+    '<p role="status">Добавление покупок…</p>',
+    '<ha-button label="Adding preparation tasks…" />',
+    "<span>{{ 'Добавляем задачи подготовки…' }}</span>",
     '<dd>{{ pending ? t("ui.states.loading") : liters }}</dd>',
     "<span v-text=\"hass.localize('ui.common.loading')\" />",
     '<ha-input value="Loading…" />',

@@ -1153,6 +1153,7 @@ watch(technologyEditable, (editable) => {
             :revision="mountedPreparationPlan.revision"
             :recipe-revision="mountedPreparationPlan.recipeRevision"
             :suggestions="mountedPreparationPlan.suggestions"
+            :visible="tab === 'technology' && Boolean(preparationPlan && !entry && hass?.user)"
             :disabled="
               technologyBlocked() ||
               running ||

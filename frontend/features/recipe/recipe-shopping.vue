@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import IngredientIcon from "./ingredient-icon.vue";
-import { computed, nextTick, onScopeDispose, ref, useTemplateRef, watch } from "vue";
+import { computed, nextTick, onScopeDispose, ref, shallowRef, useTemplateRef, watch } from "vue";
 import unitFactors from "../../shared/formatting/shopping-units.json";
 import type { ShoppingDraft } from "./shopping-draft";
 import DecimalInput from "../../shared/forms/decimal-input.vue";
@@ -15,6 +15,7 @@ import type { RecipeResult } from "../../websocket/models.jsonschema";
 import { wsErrorCode } from "../../websocket/home-assistant";
 import { openHaDestination } from "../../shared/ha/open-ha-destination";
 import HaDestination from "../../shared/ha/ha-destination.vue";
+import { useDelayedPending } from "../../shared/components/use-delayed-pending";
 import { useRecipeScreenUi } from "../../shared/components/recipe-screen-ui";
 
 const props = defineProps<{
@@ -24,11 +25,13 @@ const props = defineProps<{
   draft?: ShoppingDraft;
   disabled?: boolean;
   stale?: boolean;
+  visible: boolean;
 }>();
-const slots = defineSlots<{
-  actions?(state: {
+defineSlots<{
+  actions(state: {
     count: number;
     sending: boolean;
+    loading: boolean;
     send: () => Promise<void>;
     sendDisabled: boolean;
     canOpenList: boolean;
@@ -180,10 +183,18 @@ const ambiguousRows = computed(() => {
 });
 const sending = computed(() => draft.value?.sending ?? false);
 let disposed = false;
-let submission: ShoppingDraft | undefined;
+const submission = shallowRef<{
+  draft: ShoppingDraft;
+  rows: Set<ShoppingRow>;
+  destination: ShoppingDraft["destination"];
+}>();
+const activeSubmission = computed(() =>
+  submission.value?.draft === draft.value ? submission.value : undefined,
+);
+const loading = useDelayedPending(() => (props.visible ? activeSubmission.value : undefined));
 onScopeDispose(() => {
   disposed = true;
-  if (submission) submission.sending = false;
+  if (submission.value) submission.value.draft.sending = false;
 });
 const result = computed(() => draft.value?.result);
 function destinationPath(target: ShoppingDraft["destination"]) {
@@ -195,9 +206,17 @@ function destinationPath(target: ShoppingDraft["destination"]) {
   }
   return undefined;
 }
-const shoppingListPath = computed(() => destinationPath(draft.value?.destination));
+const shoppingListPath = computed(() =>
+  destinationPath(
+    activeSubmission.value ? activeSubmission.value.destination : draft.value?.destination,
+  ),
+);
 const uncertainPaths = computed(() =>
-  rows.value.flatMap(({ unconfirmed }) => (unconfirmed ? [destinationPath(unconfirmed)] : [])),
+  rows.value.flatMap((row) =>
+    row.unconfirmed && !activeSubmission.value?.rows.has(row)
+      ? [destinationPath(row.unconfirmed)]
+      : [],
+  ),
 );
 const unconfirmed = computed(() => uncertainPaths.value.length > 0);
 const verificationPath = computed(() => {
@@ -248,9 +267,12 @@ function restoreActionFocus(previous?: Element) {
 }
 
 watch(
-  [() => selected.value.length > 0, () => Boolean(shoppingListPath.value), unconfirmed],
+  [
+    () => Boolean(activeSubmission.value || selected.value.length),
+    () => Boolean(shoppingListPath.value),
+    unconfirmed,
+  ],
   async () => {
-    if (!slots.actions) return;
     const previous = actionFocus();
     await nextTick();
     restoreActionFocus(previous);
@@ -333,8 +355,13 @@ async function send() {
     item: `${rowLabel(row)} — ${format.quantity({ value: quantity!, unit: row.unit }, "source")}`,
   }));
 
-  const previous = slots.actions ? actionFocus() : undefined;
-  submission = submitted;
+  const previous = actionFocus();
+  const operation = {
+    draft: submitted,
+    rows: new Set(items.map(({ row }) => row)),
+    destination: submitted.destination,
+  };
+  submission.value = operation;
   submitted.sending = true;
   unavailable.value = false;
   submitted.result = undefined;
@@ -406,7 +433,7 @@ async function send() {
     stop();
     connection?.removeEventListener("disconnected", onDisconnect);
     if (!disposed) submitted.sending = false;
-    submission = undefined;
+    if (submission.value === operation) submission.value = undefined;
     if (previous) {
       await nextTick();
       restoreActionFocus(previous);
@@ -452,21 +479,9 @@ async function send() {
         @input="row.quantity = $event"
       />
     </div>
-    <template v-if="!$slots.actions">
-      <ha-button :disabled="disabled || sending || !canSend" @click="send">
-        <span class="send-label">{{ i18n.t("ui.shopping.send", { count: selected.length }) }}</span>
-      </ha-button>
-      <HaDestination v-if="shoppingListPath" :path="shoppingListPath" icon="mdi:cart-outline">
-        {{ i18n.t("tasks.actions.open_shopping_list") }}
-      </HaDestination>
-      <HaDestination v-else-if="unconfirmed && !sending" path="/todo" icon="mdi:cart-outline">
-        {{ i18n.t("tasks.actions.check_todo") }}
-      </HaDestination>
-    </template>
-    <p v-if="sending" role="status">{{ i18n.t("ui.shopping.sending") }}</p>
-    <p v-if="unconfirmed && !sending" role="alert">{{ i18n.t("ui.shopping.unconfirmed") }}</p>
+    <p v-if="unconfirmed" role="alert">{{ i18n.t("ui.shopping.unconfirmed") }}</p>
     <HaDestination
-      v-if="$slots.actions && unconfirmed && !sending"
+      v-if="unconfirmed"
       class="shopping-verification"
       :path="verificationPath"
       icon="mdi:cart-outline"
@@ -478,8 +493,9 @@ async function send() {
     <p v-else-if="result" role="status">{{ i18n.t("ui.shopping.added", result) }}</p>
     <slot
       name="actions"
-      :count="selected.length"
+      :count="activeSubmission?.rows.size ?? selected.length"
       :sending="sending"
+      :loading="loading"
       :send="send"
       :send-disabled="Boolean(disabled || sending || !canSend)"
       :can-open-list="Boolean(shoppingListPath)"
@@ -519,8 +535,5 @@ ha-checkbox::part(label) {
 }
 .quantity {
   margin-inline-start: auto;
-}
-.send-label {
-  white-space: normal;
 }
 </style>
