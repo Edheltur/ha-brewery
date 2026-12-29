@@ -1335,16 +1335,6 @@ const showCommand = useDelayedPending(() => inFlight.value);
       </BrewOperationRow>
     </div>
     <BrewGravityRaise v-if="!draft" :state="state" :enabled="!disabled" />
-    <BrewHopRefinement
-      v-if="state.stage === 'pre_boil' || state.stage === 'boil'"
-      v-show="!draft"
-      :state="state"
-      :live="live"
-      :disabled="disabled"
-      :mutate="mutate"
-      :read-snapshot="readSnapshot"
-      :stage-focus="() => stageHeading"
-    />
     <BrewAdditions
       v-if="!draft && additions.length"
       class="operations"
@@ -1483,6 +1473,15 @@ const showCommand = useDelayedPending(() => inFlight.value);
         />
       </div>
     </ExpandableSection>
+    <BrewHopRefinement
+      :hidden="Boolean(draft)"
+      :state="state"
+      :live="live"
+      :disabled="disabled"
+      :mutate="mutate"
+      :read-snapshot="readSnapshot"
+      :stage-focus="() => stageHeading"
+    />
     <ha-alert
       v-if="failure && !failure.fieldMessageKey && !confirmation"
       alert-type="error"

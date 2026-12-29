@@ -1,9 +1,10 @@
 const assert = require("node:assert/strict");
 
 module.exports = {
-  async open(page, url, language, dark) {
+  async open(page, url, language, dark, large = false) {
     const params = new URLSearchParams({ brew: "", brewHopRefinement: "", lang: language });
     if (dark) params.set("dark", "");
+    if (large) params.set("large", "");
     await page.goto(new URL("?" + params, url).href);
     const card = page.locator("brewery-card");
     const translate = (key) => page.evaluate((name) => fixture.message(name), key);
@@ -18,6 +19,27 @@ module.exports = {
     await openAction.click();
     const panel = card.locator(".refinement");
     await panel.waitFor();
+    const counts = () =>
+      page.evaluate(() =>
+        calls
+          .filter(({ type }) =>
+            /\/brews\/(get|calculate_hop_refinement|apply_hop_refinement|reset_hop_refinement)$/.test(
+              type,
+            ),
+          )
+          .map(({ type }) => type),
+      );
+    const verifyFormRoundTrip = async () => {
+      const before = await counts();
+      const measure = card.locator('ha-button[id$="-measurement:sample"]');
+      await measure.click();
+      await panel.waitFor({ state: "hidden" });
+      await card
+        .getByRole("button", { name: await translate("ui.actions.cancel"), exact: true })
+        .click();
+      await panel.waitFor();
+      assert.deepEqual(await counts(), before);
+    };
     const search = await button("brew.hop_refinement.search");
     const leave = await button("brew.hop_refinement.leave");
     const apply = await button("brew.hop_refinement.apply");
@@ -31,6 +53,8 @@ module.exports = {
       const root = document.querySelector("brewery-card").shadowRoot;
       return root.activeElement === root.querySelector(".refinement .actions ha-button");
     });
+    await verifyFormRoundTrip();
+    await apply.waitFor();
     const scroll = await page.evaluate(() => window.scrollY);
     await leave.focus();
     await leave.press("Enter");
@@ -42,7 +66,7 @@ module.exports = {
     return {
       card,
       async checkWrites() {
-        const heading = panel.locator("h3");
+        const heading = panel.locator(".refinement-focus");
         const reset = await button("brew.hop_refinement.reset");
         async function write(control, conflict = false) {
           await control.focus();
@@ -65,7 +89,87 @@ module.exports = {
         assert.equal(await panel.locator("tbody td").first().innerText(), "35");
         await write(reset);
         await reset.waitFor({ state: "detached" });
-        assert.match(await panel.locator("tbody td").first().innerText(), /^31[,.]5$/);
+        assert.match(await panel.locator("tbody td").first().textContent(), /^31[,.]5$/);
+        await page.evaluate(() => fixture.noHopProposal(true));
+        await search.click();
+        await panel.getByText(await translate("brew.hop_refinement.reasons.unreachable")).waitFor();
+        assert.equal(await apply.count(), 0);
+        await page.evaluate(() => fixture.noHopProposal(false));
+        await search.click();
+        await apply.waitFor();
+        await page.evaluate(() => fixture.hopContext({}, true));
+        await apply.waitFor({ state: "detached" });
+      },
+      async checkRecovery(resetWrite = false) {
+        const original = await page.evaluate(() => fixture.hopSnapshot());
+        const reset = await button("brew.hop_refinement.reset");
+        const check = await button("brew.hop_refinement.check");
+        const stop = await button("brew.hop_refinement.stop_waiting");
+        if (resetWrite) {
+          await apply.click();
+          await page.waitForFunction(() => typeof fixture.finishHopWrite === "function");
+          await page.evaluate(() => fixture.finishHopWrite());
+          await reset.waitFor();
+          await search.click();
+          await apply.waitFor();
+          assert.match(await panel.innerText(), /24[,.]9/);
+          assert.match(await panel.innerText(), /26[,.]1/);
+          await leave.click();
+          await page.evaluate(() =>
+            fixture.hopContext(
+              { hop_refinement: { ...fixture.hopSnapshot().hop_refinement, reason: "no_control" } },
+              true,
+            ),
+          );
+        }
+        const before = await counts();
+        await (resetWrite ? reset : apply).click();
+        await page.waitForFunction(() => typeof fixture.finishHopWrite === "function");
+        assert.equal(await transition.isEnabled(), true);
+        await page.evaluate(() => fixture.finishHopWrite("lost"));
+        await check.waitFor();
+        await verifyFormRoundTrip();
+        await page.evaluate(() => {
+          const state = fixture.hopSnapshot();
+          const deadline = new Date(Date.parse(state.observed_at) + 10).toISOString();
+          fixture.hopContext({ hop_refinement: { ...state.hop_refinement, deadline } });
+        });
+        await search.waitFor({ state: "detached" });
+        await reset.waitFor({ state: "detached" });
+        assert.equal(await check.isEnabled(), true);
+        assert.equal(await transition.isEnabled(), true);
+        const mutation = resetWrite ? "reset" : "apply";
+        assert.deepEqual((await counts()).slice(before.length), [
+          `brewery/brews/${mutation}_hop_refinement`,
+        ]);
+        await page.evaluate(() => fixture.failHopRead());
+        await check.click();
+        await panel.getByText(await translate("brew.hop_refinement.check_failed")).waitFor();
+        assert.equal(await stop.count(), 0);
+        await check.click();
+        await stop.waitFor();
+        await page.evaluate(() => {
+          fixture.hopConnection(false);
+          fixture.hopConnection(true);
+        });
+        await stop.waitFor({ state: "detached" });
+        await check.click();
+        await stop.waitFor();
+        if (resetWrite) {
+          await page.evaluate(() =>
+            fixture.hopContext({ hop_refinement: undefined, hop_correction: undefined }, true),
+          );
+          await check.waitFor({ state: "detached" });
+        } else {
+          await stop.click();
+          await check.waitFor({ state: "detached" });
+          await panel.getByText(await translate("brew.hop_refinement.abandoned")).waitFor();
+        }
+        assert.equal(
+          (await counts()).filter((type) => type.endsWith(`/${mutation}_hop_refinement`)).length,
+          1,
+        );
+        assert.ok(original.hop_refinement.basis.ph_source === "sample");
       },
       async check() {
         assert.equal(await panel.count(), 1);
@@ -77,7 +181,37 @@ module.exports = {
           ),
           ["31.5", "35", "12.34", "12.34"],
         );
-        assert.ok(await panel.evaluate((node) => node.scrollWidth <= node.clientWidth + 1));
+        const bounds = await panel.evaluate((node) => {
+          const card = node.getRootNode().host;
+          const shell = card.getBoundingClientRect();
+          const order = node.compareDocumentPosition(
+            node.getRootNode().querySelector(".transition"),
+          );
+          const overflow = [];
+          for (const element of node.querySelectorAll(
+            "th, td, dt, dd, .command-label, .command-detail, ha-button",
+          )) {
+            for (const child of element.childNodes) {
+              if (child.nodeType !== Node.TEXT_NODE || !child.textContent.trim()) continue;
+              const range = document.createRange();
+              range.selectNode(child);
+              for (const rect of range.getClientRects()) {
+                const container = (
+                  element.shadowRoot?.querySelector('[part~="label"]') ?? element
+                ).getBoundingClientRect();
+                if (
+                  rect.left < Math.max(shell.left, container.left) - 1 ||
+                  rect.right > Math.min(shell.right, container.right) + 1
+                )
+                  overflow.push(child.textContent.trim());
+              }
+            }
+          }
+          return { width: node.scrollWidth <= node.clientWidth + 1, overflow, order };
+        });
+        assert.equal(bounds.width, true);
+        assert.deepEqual(bounds.overflow, []);
+        assert.ok(bounds.order & 4, "Refinement precedes the transition");
       },
     };
   },
