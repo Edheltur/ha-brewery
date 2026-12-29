@@ -386,6 +386,19 @@ function renderTrace(
       let chart: ApexCharts | undefined;
       const plot = document.createElement("div");
       node.replaceChildren(plot);
+      // Apex's touchend can clear a marker tooltip in the same gesture as
+      // the synthesized mouse events. Replay the hover after a confirmed tap.
+      plot.addEventListener("click", (event) => {
+        if (event.pointerType !== "touch" || !(event.target instanceof Element)) return;
+        const marker = event.target.closest(".apexcharts-marker[rel]");
+        if (!marker) return;
+        requestAnimationFrame(() => {
+          if (!current || !plot.contains(marker)) return;
+          marker.dispatchEvent(
+            new MouseEvent("mousemove", { clientX: event.clientX, clientY: event.clientY }),
+          );
+        });
+      });
       cleanup(() => {
         current = false;
         chart?.destroy();

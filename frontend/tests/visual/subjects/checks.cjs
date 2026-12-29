@@ -5,11 +5,13 @@ module.exports = async function runSubject(name, scenarios, url, withPage) {
     const timeline = require("./carbonation-timeline.cjs");
     for (const width of [320, 360]) {
       for (const language of ["en", "ru"]) {
-        await withPage(
-          { viewport: { width: width + 24, height: 600 }, hasTouch: true, isMobile: true },
-          (page) => timeline(page, url, width, language),
-          language,
-        );
+        for (const scenario of ["session", "day", "seconds"]) {
+          await withPage(
+            { viewport: { width: width + 24, height: 600 }, hasTouch: true, isMobile: true },
+            (page) => timeline(page, url, width, language, scenario),
+            language,
+          );
+        }
       }
     }
     return true;
