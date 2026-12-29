@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import BatchActionRow from "./batch-action-row.vue";
+import MoreActions from "../../shared/components/more-actions.vue";
 import IngredientTable from "../recipe/ingredient-table.vue";
 import RecipeShopping from "../recipe/recipe-shopping.vue";
 import type { ShoppingDraft } from "../recipe/shopping-draft";
@@ -18,7 +20,7 @@ defineProps<{
   disabled: boolean;
 }>();
 const shoppingDraft = defineModel<ShoppingDraft>("shoppingDraft");
-const { hass, i18n } = useRecipeScreenUi();
+const { hass, i18n, onlineContext } = useRecipeScreenUi();
 </script>
 
 <template>
@@ -46,7 +48,30 @@ const { hass, i18n } = useRecipeScreenUi();
         :source-id="`batch:${batch.batch.id}:${savedRecipe.id}`"
         :stale="stale || hass.connection?.connected === false"
         :disabled="disabled"
-      />
+      >
+        <template #actions="{ count, sending, send, sendDisabled, canOpenList, openList }">
+          <BatchActionRow v-if="count || sending || canOpenList">
+            <template v-if="count || sending" #primary>
+              <ha-button
+                class="brewery-button-wrap brewery-button-wrap-roomy"
+                appearance="filled"
+                variant="brand"
+                :disabled="sendDisabled"
+                @click="send"
+              >
+                {{ i18n.t("ui.shopping.send", { count }) }}
+              </ha-button>
+            </template>
+            <template v-if="canOpenList" #more>
+              <MoreActions :disabled="!onlineContext" @select="openList">
+                <ha-dropdown-item value="open" :disabled="!onlineContext">
+                  {{ i18n.t("tasks.actions.open_shopping_list") }}
+                </ha-dropdown-item>
+              </MoreActions>
+            </template>
+          </BatchActionRow>
+        </template>
+      </RecipeShopping>
     </template>
     <p v-else-if="batch.scaling_outdated" role="alert">
       {{ i18n.t("ui.planning.scaling_outdated") }}

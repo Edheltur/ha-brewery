@@ -14,6 +14,7 @@ import {
   mockHistory,
   mountCatalog,
   recipeEntry,
+  selectMenuItem,
   stout,
 } from "../fixtures/brewery-card-helpers";
 
@@ -256,6 +257,7 @@ function mountShopping(
     openRecipe: () => open("recipes"),
     openBatch: async () => (await open("batches"))!,
     addItem,
+    registry,
     callWS,
     setState,
     beforeRead,
@@ -465,10 +467,21 @@ it("counts and sends only the four selected rows in the compact batch shopping e
   await nextTick();
   expect(send.textContent).toContain("(4)");
   expect(inputs[4].disabled).toBe(true);
+  send.focus();
   send.click();
-  await waitForUi(() => expect(send.textContent).toContain("(0)"));
-  expect(send.disabled).toBe(true);
-  expectDestination(purchases, "/todo?entity_id=todo.groceries");
+  const panel = purchases.closest("#batch-panel-ingredients");
+  await waitForUi(() => {
+    expect(purchases.querySelector(".batch-actions > ha-button")).toBeNull();
+    expect(purchases.getRootNode()).toHaveProperty("activeElement", panel);
+  });
+  expect(purchases.querySelector(".ha-destination")).toBeNull();
+  const navigate = vi.spyOn(history, "pushState").mockImplementation(() => {});
+  try {
+    selectMenuItem(purchases.querySelector("ha-dropdown-item")!);
+    expect(navigate).toHaveBeenCalledWith(null, "", "/todo?entity_id=todo.groceries");
+  } finally {
+    navigate.mockRestore();
+  }
   expect(addItem.mock.calls).toEqual([
     ["Pale Ale — 5 кг"],
     ["Munich {A} ' # <b> — 1 кг"],
@@ -916,23 +929,74 @@ it("sends purchases from the effective recipe of a saved batch", async () => {
   expect(callWS.mock.calls.some(([{ type }]) => type === "brewery/recipes/get")).toBe(false);
 });
 
-it("locks an unconfirmed purchase and sends only the remaining rows after reconnect", async () => {
-  const { openBatch, addItem, reconnect } = mountShopping();
+it("keeps explicit verification beside the warning after a lost ACK, alongside the normal menu", async () => {
+  const { root, openBatch, addItem, callWS, disconnect, ready, setState } = mountShopping();
   const purchases = await openBatch();
-  addItem.mockRejectedValueOnce({ code: 3, message: "Connection lost" });
-  const send = purchases.querySelector("ha-button")!;
+  let loseAck!: (error: unknown) => void;
+  addItem.mockImplementationOnce(() => new Promise((_, reject) => (loseAck = reject)));
+  const send = purchases.querySelector<HTMLButtonElement>(".batch-actions > ha-button")!;
   send.click();
+  await waitForUi(() => expect(addItem.mock.calls).toEqual([["Pale Ale — 5 kg"]]));
+  disconnect();
+  loseAck({ code: 3, message: "Connection lost" });
   await waitForUi(() => expect(purchases.textContent).toContain("did not confirm"));
-  expect(addItem.mock.calls).toEqual([["Pale Ale — 5 kg"]]);
-  await reconnect();
+  ready();
   await waitForUi(() => expect(send.disabled).toBe(false));
 
   const first = purchases.querySelector<HaCheckbox>("ha-checkbox")!;
   expect(first.checked).toBe(true);
   expect(first.disabled).toBe(true);
+  const calls = callWS.mock.calls.length;
+  root.getElementById("batch-tab-overview")!.click();
+  root.getElementById("batch-tab-ingredients")!.click();
+  await nextTick();
+  purchases.querySelector<HTMLElement>("ha-dropdown ha-icon-button")!.click();
+  const verify = purchases.querySelector<HTMLElement>(".shopping-verification")!;
+  expect(verify.previousElementSibling?.getAttribute("role")).toBe("alert");
+  expect(purchases.querySelector("ha-dropdown-item")?.textContent).toContain("Open shopping list");
+  expectDestination(purchases, "/todo?entity_id=todo.groceries");
+  setState("unavailable");
+  await nextTick();
+  await waitForUi(() => expect(Boolean(purchases.querySelector("ha-dropdown-item"))).toBe(false));
+  expectDestination(purchases, "/todo");
+  expect(callWS).toHaveBeenCalledTimes(calls);
+  setState("0");
+  await nextTick();
   send.click();
-  await waitForUi(() => expect(addItem.mock.calls).toHaveLength(3));
+  await waitForUi(() => expect(purchases.querySelector(".batch-actions > ha-button")).toBeNull());
   expect(addItem.mock.calls.slice(1)).toEqual([["Hops: Cascade — 20 g"], ["Yeast: US-05 — 11 g"]]);
+  expectDestination(purchases, "/todo?entity_id=todo.groceries");
+  expect(first.disabled).toBe(true);
+});
+
+it("hides an empty action row and retries a known rejection after the list becomes available", async () => {
+  const { openBatch, addItem, registry } = mountShopping();
+  const purchases = await openBatch();
+  const choices = [...purchases.querySelectorAll<HaCheckbox>("ha-checkbox")];
+  choices.forEach((choice) => choice.click());
+  await nextTick();
+  expect(purchases.querySelector(".batch-actions")).toBeNull();
+  choices[0].click();
+  await nextTick();
+  const send = purchases.querySelector<HTMLButtonElement>(".batch-actions > ha-button")!;
+  const target = registry.pop()!;
+  send.click();
+  await waitForUi(() =>
+    expect(purchases.querySelector('[role="alert"]')?.textContent).toContain("unavailable"),
+  );
+  expect(addItem).not.toHaveBeenCalled();
+
+  registry.push(target);
+  addItem.mockRejectedValueOnce({ code: "unauthorized" });
+  send.click();
+  await waitForUi(() => expect(purchases.textContent).toContain("Failed: 1"));
+  expect(send.disabled).toBe(false);
+  expect(choices[0].checked).toBe(true);
+  expect(choices[0].disabled).toBe(false);
+  expect(purchases.querySelector(".shopping-verification")).toBeNull();
+  send.click();
+  await waitForUi(() => expect(purchases.querySelector(".batch-actions > ha-button")).toBeNull());
+  expect(addItem.mock.calls).toEqual([["Pale Ale — 5 kg"], ["Pale Ale — 5 kg"]]);
 });
 
 it("keeps all purchases selected while Shopping List is unavailable", async () => {
