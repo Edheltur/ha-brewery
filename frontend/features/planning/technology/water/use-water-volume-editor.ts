@@ -14,6 +14,7 @@ import type { Commands } from "../../../../websocket/models.jsonschema";
 import {
   mineralizationDraft,
   normalizeMineralizationDraft,
+  sameSaltSelection,
 } from "../../../water/mineralization-draft";
 import { targetsMgL, type Targets } from "../../../water/water-profile-selection";
 import type { PlanningDraft } from "../../session/planning-draft";
@@ -187,8 +188,7 @@ export function useWaterVolumeEditor({
       ((waterTouched.value || scaling.value !== undefined) && (changedVolume || changedScale)) ||
       changedWaterPlan.value ||
       removeLegacySalts.value ||
-      (!!editor &&
-        JSON.stringify(editor.forms) !== JSON.stringify(initialMineralization.value?.forms))
+      (!!editor && !sameSaltSelection(editor.forms, initialMineralization.value?.forms ?? []))
     );
   });
   const legacySalts = computed(

@@ -1,6 +1,7 @@
 import { waitForUi } from "../wait-for-ui";
 import { expect, vi } from "vitest";
 import { nextTick } from "vue";
+import type { Targets } from "../../features/water/water-profile-selection";
 import type { HomeAssistant } from "../../websocket/home-assistant";
 import { createBreweryCard, type CardElement } from "./brewery-card";
 import { batchCreateForm, recipeEntry, stout } from "./brewery-card-helpers";
@@ -89,8 +90,9 @@ export function planningReviewFixture(
     basis: { mash: 23, sparge: originalSparge } as { mash: number | null; sparge: number | null },
     scaleAvailable: true,
     nonGrain: false,
-    waterTargets: undefined as { sulfate: number; potassium?: number } | undefined,
+    waterTargets: undefined as Targets | undefined,
     legacySalts: false,
+    waterPlanStatus: undefined as "accepted" | "outdated" | undefined,
     externallyStarted: false,
     canStart: false,
     hopPlanOutdated: false,
@@ -205,7 +207,8 @@ export function planningReviewFixture(
               : {}),
           },
           water_targets: state.waterTargets,
-          water_plan_status: state.legacySalts || state.canStart ? "accepted" : undefined,
+          water_plan_status:
+            state.waterPlanStatus ?? (state.legacySalts || state.canStart ? "accepted" : undefined),
           fermenter_target_l: target,
           planned_kettle_post_boil_l:
             target === undefined ? undefined : target + (state.savedResidual ?? 0),

@@ -2,58 +2,101 @@
 import { expect, it, onTestFinished } from "vitest";
 import { nextTick } from "vue";
 import { installBreweryCardFixture } from "../fixtures/brewery-card";
+import { stout } from "../fixtures/brewery-card-helpers";
 import { planningReviewFixture } from "../fixtures/batch-planning";
 import { waitForUi } from "../wait-for-ui";
 
 installBreweryCardFixture();
 
+const chloride = "calcium_chloride_anhydrous";
+const gypsum = "calcium_sulfate_dihydrate";
+const dihydrate = "calcium_chloride_dihydrate";
+const fields = {
+  mash: 'input[id$="-mash_water_volume"]',
+  sparge: 'input[id$="-sparge_water_volume"]',
+  reserve: 'input[id$="-sparge_water_reserve_volume"]',
+  residue: 'input[id$="-expected_kettle_residual_volume"]',
+};
+const volume = (value: number) => ({
+  volume: { value, unit: "l" },
+  temperature: { value: 20, unit: "C" },
+});
+const targets = (dose: number) => ({
+  calcium: 361.1 * dose,
+  chloride: 638.9 * dose,
+  magnesium: 0,
+  sodium: 0,
+  sulfate: 0,
+  bicarbonate: 0,
+});
+
+// Responses model rounded vessel doses for the catalog's anhydrous calcium chloride.
+function waterPreview(
+  confirmation: string,
+  { mash = 23, sparge = 15, reserve = 2, dose = 0.05, basis = "a" } = {},
+) {
+  const vessel = (liters: number) => {
+    const mass = Number((liters * dose).toFixed(2));
+    return {
+      masses_g: { [chloride]: mass },
+      concentrations_mg_l: targets(mass / liters),
+      deviations_mg_l: {
+        calcium: 361.1 * (mass / liters - dose),
+        chloride: 638.9 * (mass / liters - dose),
+      },
+    };
+  };
+  const mashResult = vessel(mash);
+  const spargeResult = vessel(sparge + reserve);
+  return {
+    confirmation,
+    expected_water_plan: {
+      mash_water_volume: volume(mash),
+      sparge_water_volume: volume(sparge),
+      sparge_water_reserve_volume: volume(reserve),
+      salt_additions_basis: basis.repeat(64),
+      calculated_profiles_mg_l: {
+        sparge: spargeResult.concentrations_mg_l,
+        mash: mashResult.concentrations_mg_l,
+      },
+      salt_additions: {
+        [chloride]: {
+          sparge: { unit: "g", value: spargeResult.masses_g[chloride] },
+          mash: { unit: "g", value: mashResult.masses_g[chloride] },
+        },
+      },
+    },
+    doses_g_l: { [chloride]: dose },
+    mash: mashResult,
+    sparge: spargeResult,
+  };
+}
+
+function dirty(plan: ReturnType<typeof planningReviewFixture>) {
+  return plan.root().querySelector(".water-dirty");
+}
+
 it("compares automatic water previews to the accepted plan through edit, save and reopen", async () => {
   const submitted = Promise.withResolvers<never>();
-  const volume = (value: number) => ({
-    volume: { value, unit: "l" },
-    temperature: { value: 20, unit: "C" },
-  });
-  const salt = "calcium_chloride_dihydrate";
-  const profile = {
-    calcium: 12,
-    magnesium: 0,
-    sodium: 0,
-    chloride: 21,
-    sulfate: 0,
-    bicarbonate: 0,
-  };
-  const accepted = {
-    mash_water_volume: volume(23),
-    sparge_water_volume: volume(15),
-    sparge_water_reserve_volume: volume(2),
-    salt_additions: { [salt]: { mash: { value: 1.15, unit: "g" } } },
-    salt_additions_basis: "a".repeat(64),
-    calculated_profiles_mg_l: { mash: profile, sparge: profile },
-  };
+  const accepted = waterPreview("stored").expected_water_plan;
   const plan = planningReviewFixture("accepted-water", "accepted-water", 15, () => {
     plan.state.savedResidual = 3;
     plan.state.batchRevision++;
     return submitted.promise;
   });
-  plan.state.waterTargets = { sulfate: 50 };
-  plan.state.canStart = true;
-  plan.state.waterPlan = accepted;
+  plan.state.waterTargets = targets(0.05);
+  plan.state.waterPlanStatus = "accepted";
+  // Different object key order, identical persisted contents.
+  plan.state.waterPlan = {
+    ...accepted,
+    calculated_profiles_mg_l: {
+      mash: accepted.calculated_profiles_mg_l.mash,
+      sparge: accepted.calculated_profiles_mg_l.sparge,
+    },
+  };
   plan.state.kettleResidualEnabled = true;
 
-  const preview = (confirmation: string, mass = 1.15) => ({
-    confirmation,
-    expected_water_plan: {
-      ...accepted,
-      calculated_profiles_mg_l: { sparge: profile, mash: profile },
-      salt_additions: { [salt]: { mash: { unit: "g", value: mass } } },
-    },
-    doses_g_l: {},
-    mash: { masses_g: { [salt]: mass }, concentrations_mg_l: profile, deviations_mg_l: {} },
-    sparge: { masses_g: {}, concentrations_mg_l: profile, deviations_mg_l: {} },
-  });
-  const mash = 'input[id$="-mash_water_volume"]';
-  const residue = 'input[id$="-expected_kettle_residual_volume"]';
-  const dirty = () => plan.root().querySelector(".water-dirty");
+  const { mash, residue } = fields;
   const unexpectedNotes: Node[] = [];
   const observer = new MutationObserver((records) => {
     for (const record of records) {
@@ -71,35 +114,70 @@ it("compares automatic water previews to the accepted plan through edit, save an
 
   await plan.open(true, "Edit water preparation");
   await waitForUi(() => expect(plan.waterPreviews).toHaveLength(1));
-  expect(dirty()).toBeNull();
+  expect(dirty(plan)).toBeNull();
   expect(plan.confirm().disabled).toBe(true);
-  plan.waterPreviews[0]!.resolve(preview("initial"));
+  plan.waterPreviews[0]!.resolve(waterPreview("initial"));
   await waitForUi(() => expect(plan.confirm().disabled).toBe(false));
-  expect(dirty()).toBeNull();
+  expect(dirty(plan)).toBeNull();
   expect(unexpectedNotes).toEqual([]);
   expect(plan.writes()).toEqual([]);
   observer.disconnect();
 
   plan.enter(mash, "24");
   await waitForUi(() => {
-    expect(dirty()).not.toBeNull();
+    expect(dirty(plan)).not.toBeNull();
     expect(plan.waterPreviews).toHaveLength(2);
   });
+  plan.waterPreviews[1]!.resolve(waterPreview("changed-mash", { mash: 24, basis: "b" }));
+  await waitForUi(() => {
+    expect(plan.confirm().disabled).toBe(false);
+    expect(
+      plan.root().querySelectorAll(".mineralization .salt-doses table")[1]?.textContent,
+    ).toContain("1.2");
+    expect(dirty(plan)).not.toBeNull();
+  });
+
   plan.enter(mash, "23");
   await waitForUi(() => {
-    expect(dirty()).toBeNull();
+    expect(dirty(plan)).toBeNull();
     expect(plan.waterPreviews).toHaveLength(3);
   });
-  plan.waterPreviews[2]!.resolve(preview("repeat"));
+  for (const [field, changed, saved, requestCount] of [
+    [fields.sparge, "16", "15", 4],
+    [fields.reserve, "3", "2", 6],
+  ] as const) {
+    plan.enter(field, changed);
+    await waitForUi(() => {
+      expect(dirty(plan)).not.toBeNull();
+      expect(plan.waterPreviews).toHaveLength(requestCount);
+    });
+    plan.enter(field, saved);
+    await waitForUi(() => {
+      expect(dirty(plan)).toBeNull();
+      expect(plan.waterPreviews).toHaveLength(requestCount + 1);
+    });
+  }
+  plan.waterPreviews[6]!.resolve(waterPreview("repeat"));
   await waitForUi(() => expect(plan.confirm().disabled).toBe(false));
-  plan.waterPreviews[1]!.resolve(preview("obsolete", 9.99));
+  plan.waterPreviews[2]!.resolve(waterPreview("obsolete-equivalent"));
+  plan.waterPreviews[3]!.resolve(waterPreview("obsolete-sparge", { sparge: 16, basis: "c" }));
+  plan.waterPreviews[4]!.resolve(waterPreview("obsolete-equivalent-again"));
+  plan.waterPreviews[5]!.resolve(waterPreview("obsolete-reserve", { reserve: 3, basis: "d" }));
   await nextTick();
-  expect(dirty()).toBeNull();
-  expect(plan.root().textContent).not.toContain("9.99");
+  expect(dirty(plan)).toBeNull();
+  expect(plan.root().querySelector(".mineralization table")?.textContent).toContain("1.15");
   expect(plan.writes()).toEqual([]);
 
-  plan.enter(residue, "3");
-  await waitForUi(() => expect(dirty()).not.toBeNull());
+  for (const [value, changed] of [
+    ["-", true],
+    ["", false],
+    ["3", true],
+  ] as const) {
+    plan.enter(residue, value);
+    await waitForUi(() => expect(Boolean(dirty(plan))).toBe(changed));
+    expect(plan.input(residue).value).toBe(value);
+  }
+  expect(plan.writes()).toEqual([]);
   const readCount = plan.requests("brewery/batches/get").length;
   plan.confirm().click();
   await waitForUi(() => expect(plan.writes()).toHaveLength(1));
@@ -117,18 +195,200 @@ it("compares automatic water previews to the accepted plan through edit, save an
   ]);
 
   plan.button("Edit water preparation")!.click();
-  await waitForUi(() => expect(plan.waterPreviews).toHaveLength(4));
+  await waitForUi(() => expect(plan.waterPreviews).toHaveLength(8));
   expect(plan.input(residue).value).toBe("3");
-  expect(dirty()).toBeNull();
-  plan.waterPreviews[3]!.resolve(preview("replacement", 2.45));
+  expect(dirty(plan)).toBeNull();
+  plan.waterPreviews[7]!.resolve(waterPreview("reopened"));
+  await waitForUi(() => expect(plan.confirm().disabled).toBe(false));
+  expect(dirty(plan)).toBeNull();
+
+  // A small recipe target adjustment changes the basis and still rounds to the same masses.
+  plan.state.waterTargets = targets(0.0501);
+  plan.state.waterPlanStatus = "outdated";
+  plan.state.revision++;
+  plan.reconnect();
+  await waitForUi(() => expect(plan.waterPreviews).toHaveLength(9));
+  expect(dirty(plan)).toBeNull();
+  plan.waterPreviews[8]!.resolve(waterPreview("updated-basis", { dose: 0.0501, basis: "e" }));
+  const mineralization = () => plan.root().querySelector(".mineralization")!;
   await waitForUi(() => {
-    expect(dirty()).not.toBeNull();
-    expect(plan.root().textContent).toContain("Saving will replace the accepted salt additions");
-    expect(plan.root().textContent).toContain("2.45");
+    expect(dirty(plan)).not.toBeNull();
+    expect(mineralization().textContent).toContain("The water plan is out of date");
+    expect(mineralization().textContent).not.toContain("Saving will replace");
+    expect(mineralization().querySelectorAll(".salt-doses table")).toHaveLength(1);
+  });
+
+  plan.state.waterTargets = targets(0.10652);
+  plan.state.revision++;
+  plan.reconnect();
+  await waitForUi(() => expect(plan.waterPreviews).toHaveLength(10));
+  plan.waterPreviews[9]!.resolve(waterPreview("replacement", { dose: 0.10652, basis: "f" }));
+  await waitForUi(() => {
+    expect(dirty(plan)).not.toBeNull();
+    expect(mineralization().textContent).toContain(
+      "Saving will replace the accepted salt additions",
+    );
+    const rows = [...mineralization().querySelectorAll(".salt-doses table tbody tr")];
+    expect(rows.map((row) => row.querySelector("th")?.textContent?.trim())).toEqual([
+      "Calcium chloride, anhydrous",
+      "Calcium chloride, anhydrous",
+    ]);
+    expect(rows.map((row) => row.querySelector("td span:last-child")?.textContent)).toEqual([
+      "1.15",
+      "2.45",
+    ]);
   });
   plan.button("Discard changes")!.click();
   await waitForUi(() => expect(plan.input(mash)).toBeNull());
-  expect(plan.waterPreviews).toHaveLength(4);
-  expect(plan.requests("brewery/batches/get")).toHaveLength(readCount + 1);
+  expect(plan.waterPreviews).toHaveLength(10);
+  expect(plan.requests("brewery/batches/get")).toHaveLength(readCount + 3);
+  expect(plan.previews).toHaveLength(0);
   expect(plan.writes()).toHaveLength(1);
+});
+
+it("tracks the selected forms and the preferred calcium chloride through restoration", async () => {
+  const plan = planningReviewFixture("water-salt-selection", "water-salt-selection");
+  plan.state.waterTargets = targets(0.05);
+  plan.state.waterPlanStatus = "accepted";
+  plan.state.waterPlan = waterPreview("stored").expected_water_plan;
+  const checkbox = (label: string) =>
+    [
+      ...plan
+        .root()
+        .querySelectorAll<HTMLElement & { checked: boolean }>(".mineralization ha-checkbox"),
+    ].find((element) => element.textContent?.trim() === label)!;
+  const prefer = (label: string) =>
+    plan
+      .root()
+      .querySelector<HTMLElement>(`.mineralization ha-button[aria-label="Prefer ${label}"]`)!;
+  const latestForms = () => {
+    const request = plan.requests("brewery/batches/preview_draft_water_plan").at(-1)!;
+    return (request.calculation as { preferred_forms: string[] }).preferred_forms;
+  };
+  const waitForPreview = (count: number, changed: boolean) =>
+    waitForUi(() => {
+      expect(plan.waterPreviews).toHaveLength(count);
+      expect(Boolean(dirty(plan))).toBe(changed);
+      expect(plan.confirm().disabled).toBe(true);
+    });
+  const replyWithEquivalent = async (count: number) => {
+    plan.waterPreviews[count - 1]!.resolve(waterPreview(`equivalent-${count}`));
+    await waitForUi(() => {
+      expect(plan.confirm().disabled).toBe(false);
+      expect(dirty(plan)).toBeNull();
+    });
+  };
+
+  await plan.open(true, "Edit water preparation");
+  await waitForPreview(1, false);
+  const initial = latestForms();
+  await replyWithEquivalent(1);
+  const toggleGypsum = (checked: boolean) => {
+    const control = checkbox("Calcium sulfate dihydrate (gypsum)");
+    control.checked = checked;
+    control.dispatchEvent(new Event("change"));
+  };
+  toggleGypsum(false);
+  await waitForPreview(2, true);
+  expect(latestForms()).toEqual(initial.filter((form) => form !== gypsum));
+  toggleGypsum(true);
+  await waitForPreview(3, false);
+  const reordered = [...initial.filter((form) => form !== gypsum), gypsum];
+  expect(latestForms()).toEqual(reordered);
+  await replyWithEquivalent(3);
+  plan.waterPreviews[1]!.resolve(waterPreview("obsolete-gypsum"));
+
+  prefer("Calcium chloride dihydrate").click();
+  await waitForPreview(4, true);
+  expect(latestForms().slice(0, 2)).toEqual([dihydrate, chloride]);
+  const reads = plan.requests("brewery/batches/get").length;
+  plan.replace();
+  await waitForPreview(5, true);
+  expect(latestForms().slice(0, 2)).toEqual([dihydrate, chloride]);
+  expect(prefer("Calcium chloride, anhydrous")).not.toBeNull();
+  prefer("Calcium chloride, anhydrous").click();
+  await waitForPreview(6, false);
+  expect(latestForms()).toEqual(reordered);
+  await replyWithEquivalent(6);
+  plan.waterPreviews[3]!.resolve(waterPreview("obsolete-before-restore"));
+  plan.waterPreviews[4]!.resolve(waterPreview("obsolete-after-restore"));
+  await nextTick();
+  expect(dirty(plan)).toBeNull();
+  expect(plan.waterPreviews).toHaveLength(6);
+  expect(plan.requests("brewery/batches/get")).toHaveLength(reads + 1);
+  expect(plan.previews).toHaveLength(0);
+  expect(plan.writes()).toEqual([]);
+});
+
+it("tracks a saved scale independently of water volumes and undoes legacy salt removal", async () => {
+  const plan = planningReviewFixture("water-saved-scale", "water-saved-scale");
+  Object.assign(plan.state, {
+    legacySalts: true,
+    savedScale: 2,
+    basis: { mash: 11.5, sparge: 7.5 },
+  });
+  const recipe = {
+    ...stout.recipe,
+    beerjson: { ...stout.recipe.beerjson, batch_size: { unit: "l", value: 20 } },
+  };
+  const resolveScale = async (count: number, scale: number, changed: boolean) => {
+    await waitForUi(() => expect(plan.previews).toHaveLength(count));
+    plan.previews[count - 1]!.resolve({
+      recipe_revision: plan.state.revision,
+      recipe_scale: scale,
+      volumes: { mash: 23, sparge: 15 },
+      original: recipe,
+      effective: {
+        ...recipe,
+        beerjson: { ...recipe.beerjson, batch_size: { unit: "l", value: 20 * scale } },
+      },
+    });
+    await waitForUi(() => {
+      expect(plan.confirm().disabled).toBe(false);
+      expect(Boolean(dirty(plan))).toBe(changed);
+    });
+    expect(plan.input(fields.mash).value).toBe("23");
+    expect(plan.input(fields.sparge).value).toBe("15");
+    expect(plan.input(fields.reserve).value).toBe("2");
+  };
+
+  await plan.open(true, "Edit water preparation");
+  await waitForUi(() => expect(plan.previews).toHaveLength(1));
+  expect(dirty(plan)).toBeNull();
+  await resolveScale(1, 2, false);
+  plan.scaling(false);
+  await waitForUi(() => expect(dirty(plan)).not.toBeNull());
+  await resolveScale(2, 1, true);
+  plan.scaling(true);
+  await resolveScale(3, 2, false);
+
+  plan.button("Remove salt additions")!.click();
+  await waitForUi(() => expect(dirty(plan)).not.toBeNull());
+  plan.button("Cancel")!.click();
+  await waitForUi(() => expect(dirty(plan)).toBeNull());
+
+  // A reimport can change the ratio while restoring to the same entered water volumes.
+  plan.button("Discard changes")!.click();
+  await waitForUi(() => expect(plan.input(fields.mash)).toBeNull());
+  const reads = plan.requests("brewery/batches/get").length;
+  plan.state.revision++;
+  plan.state.basis = { mash: 23, sparge: 15 };
+  plan.state.scalingOutdated = true;
+  plan.reconnect();
+  await waitForUi(() =>
+    expect(plan.button("Edit water preparation")).toMatchObject({ disabled: false }),
+  );
+  plan.button("Edit water preparation")!.click();
+  await resolveScale(4, 1, true);
+  plan.button("Restore original water volumes")!.click();
+  await resolveScale(5, 1, true);
+  expect(plan.requests("brewery/batches/preview_scaling").at(-1)).toMatchObject({
+    expected_recipe_revision: 2,
+    enabled: true,
+    anchor: "restore",
+  });
+  expect(plan.requests("brewery/batches/get")).toHaveLength(reads + 1);
+  expect(plan.waterPreviews).toHaveLength(0);
+  expect(plan.previews).toHaveLength(5);
+  expect(plan.writes()).toEqual([]);
 });
