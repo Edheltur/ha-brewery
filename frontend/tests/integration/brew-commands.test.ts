@@ -994,6 +994,7 @@ it("shows and records the server top-up proposal, with manual entry below one st
     density_stale: true,
     target_sg: 1.05,
   };
+  action.parameters.reason = "missing_dilution_inputs";
   fixture.push({ ...changed, revision: 3 });
   await waitForUi(() => {
     expect(fixture.root.querySelector("s")?.textContent).toContain("1.060 SG");
@@ -1007,13 +1008,20 @@ it("shows and records the server top-up proposal, with manual entry below one st
     density_stale: false,
     target_sg: 1.05,
   };
+  action.parameters.reason = "dilution_not_needed";
   fixture.push({ ...changed, revision: 4 });
   await waitForUi(() =>
     expect(fixture.root.textContent).toContain("No dilution needed to adjust gravity"),
   );
+  delete action.parameters.reason;
+  fixture.push({ ...changed, revision: 5 });
+  await waitForUi(() => {
+    expect(fixture.root.querySelector(".kettle")?.textContent).toContain("1.050");
+    expect(fixture.root.textContent).not.toContain("No dilution needed to adjust gravity");
+  });
   action.parameters.top_up_below_step = { volume: { value: 0.04, unit: "l" }, temperature };
   action.form!.data = { temperature: 20 };
-  fixture.push({ ...changed, revision: 5 });
+  fixture.push({ ...changed, revision: 6 });
   await waitForUi(() => expect(fixture.root.textContent).toContain("< 0.1 L"));
   await fixture.click("Top up with water");
   expect(fixture.input("volume").value).toBe("");
@@ -1493,6 +1501,7 @@ it("previews gravity raise without writing and clears input across portion and r
           portion_offers: {
             a: { label: "A", can_raise_gravity: true },
             b: { label: "B", can_raise_gravity: true },
+            c: { label: "C", reason: "missing_dilution_inputs" },
           },
         },
         form: { schema: [], data: {} },
@@ -1526,6 +1535,10 @@ it("previews gravity raise without writing and clears input across portion and r
     input().value = value;
     input().dispatchEvent(new Event("input"));
   }
+  expect(input().disabled).toBe(true);
+  select("c");
+  await nextTick();
+  expect(input().disabled).toBe(true);
   select("a");
   await nextTick();
   enter("82,0");
@@ -1548,8 +1561,25 @@ it("previews gravity raise without writing and clears input across portion and r
     "620",
   );
   enter("84");
-  await fixture.click("Calculate addition");
-  fixture.push({ ...snapshot, revision: snapshot.revision + 1 });
+  await nextTick();
+  const panel = fixture.root.querySelector(".gravity-raise form")!;
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    panel.dispatchEvent(new Event("submit", { cancelable: true }));
+    panel.dispatchEvent(new Event("submit", { cancelable: true }));
+    await nextTick();
+    expect(panel.querySelector("ha-button")?.disabled).toBe(true);
+    expect(
+      fixture.callWS.mock.calls.filter(([request]) => request.portion_id === "b"),
+    ).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(499);
+    expect(panel.querySelector("ha-spinner")).toBeNull();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(panel.querySelector("ha-spinner")).not.toBeNull();
+  } finally {
+    select("c");
+    vi.useRealTimers();
+  }
   await nextTick();
   expect(input().value).toBe("");
   late.resolve(reply);

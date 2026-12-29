@@ -452,6 +452,8 @@
       }
     },
     "hints": {
+      "pre_boil_gravity_hint": "After draining and mixing the wort",
+      "pre_boil_volume_hint": "After returning the wort to the kettle, before heating",
       "salt_amount": "{salt} ({vessel}) · {amount}",
       "ingredient_amount": "{name} · {amount}",
       "total_mass": "Total grain mass: {mass}",
@@ -1234,8 +1236,6 @@
       "unconfirmed_og_basis": "Confirm that the portion is comparable to the final OG.",
       "yeast_pitched": "Yeast has been pitched in this portion.",
       "sparge_reference": "At {temperature}",
-      "pre_boil_gravity_hint": "After draining and mixing the wort",
-      "pre_boil_volume_hint": "After returning the wort to the kettle, before heating",
       "kettle_volume": "Kettle volume at 20 °C",
       "kettle_gravity_target": "Gravity target",
       "kettle_volume_target": "Kettle volume target",

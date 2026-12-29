@@ -714,8 +714,6 @@
           },
           "required": [
             "sparge_reference",
-            "pre_boil_gravity_hint",
-            "pre_boil_volume_hint",
             "kettle_volume",
             "kettle_gravity_target",
             "kettle_volume_target",
@@ -746,7 +744,7 @@
             "warning_label",
             "normalized_density_unavailable"
           ],
-          "maxProperties": 32,
+          "maxProperties": 30,
           "additionalProperties": { "$ref": "#/$defs/message" }
         }
       },
