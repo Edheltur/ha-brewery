@@ -67,14 +67,15 @@ const summaryGroups = computed(() => {
   const originals = "recipe" in brew ? brew.recipe.beerjson.ingredients.hop_additions : undefined;
   return groupHopNeighbors(summary.value, (hop) => hop.timing ?? {}).map(
     ({ stage: { use, step }, entries }) => {
-      const masses = entries.map(({ row }) => row.amount && massInGrams(row.amount));
+      const total = entries.reduce<number | undefined>((sum, { row }) => {
+        const grams = row.amount && massInGrams(row.amount);
+        return sum === undefined || grams === undefined ? undefined : sum + grams;
+      }, 0);
       return {
         index: entries[0]!.index,
         use,
         step,
-        total: masses.every((grams) => grams !== undefined)
-          ? masses.reduce<number>((total, grams) => total + grams!, 0)
-          : undefined,
+        total,
         rows: entries.map(({ row: hop, index }) => ({
           index,
           hop,
@@ -87,14 +88,16 @@ const summaryGroups = computed(() => {
 });
 
 const activeSnapshots = computed(() =>
-  summaryGroups.value.flatMap(({ rows }) => rows.filter((row) => row.selection !== undefined)),
+  summaryGroups.value.flatMap(({ rows }) =>
+    rows.flatMap(({ index, hop, selection }) => (selection ? [{ index, hop, selection }] : [])),
+  ),
 );
 type Selection = NonNullable<ReturnType<typeof selection>>;
 const displayAlpha = computed(() =>
   distinguishHopAlpha(
     quantities.value,
     [
-      ...activeSnapshots.value.map((row) => row.selection!),
+      ...activeSnapshots.value.map((row) => row.selection),
       ...referenceRows.value.flatMap((row) => (row.selection ? [row.selection] : [])),
     ].map(({ name, snapshot }) => [name, snapshot.passport.facts.declared_aa_pct]),
   ),
@@ -108,7 +111,7 @@ const packageLabels = computed(() => {
     group.set(pack.id, pack);
     groups.set(key, group);
   }
-  for (const { hop, selection } of activeSnapshots.value) add(selection!, timing(hop));
+  for (const { hop, selection } of activeSnapshots.value) add(selection, timing(hop));
   for (const row of referenceRows.value) {
     if (row.selection) add(row.selection, row.timing);
   }
@@ -245,7 +248,7 @@ function snapshotIssue(snapshot: PackageSnapshot) {
       <p v-for="{ index, hop, selection } in activeSnapshots" :key="index">
         <strong>{{ hop.name }}</strong>
         <template v-if="timing(hop)"> · {{ timing(hop) }}</template>
-        · {{ packageBasis(selection!) }}
+        · {{ packageBasis(selection) }}
       </p>
       <template v-if="referenceOnly && saved">
         <h4>{{ t("hop_plan.reference_details") }}</h4>

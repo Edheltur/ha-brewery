@@ -118,6 +118,7 @@ async function mount(call: (request: Record<string, unknown>) => unknown, admin 
 it("selects colliding passports by ID and saves a comma AA with month precision and explicit origin", async () => {
   const first = passport("first");
   const second = passport("second");
+  first.package.facts.declared_aa_pct = 5.01;
   const ui = await mount((message) =>
     message.type === list
       ? [first, second]
@@ -141,7 +142,7 @@ it("selects colliding passports by ID and saves a comma AA with month precision 
   expect(ui.host.textContent).not.toContain("Permanently delete");
   await ui.click("New passport");
   await ui.input(".passport-editor > label ha-input", "Northern Brewer");
-  await ui.input(".decimal input", "7,25");
+  await ui.input(".decimal input", "5,04");
   await ui.input("input[aria-label='Retail repacking']", "2026-12");
   await ui.input('ha-input[accessible-label="Growing location"]', "Yakima");
   const hemisphere = [
@@ -156,11 +157,17 @@ it("selects colliding passports by ID and saves a comma AA with month precision 
     facts: {
       name: "Northern Brewer",
       observed_on: expect.any(String),
-      declared_aa_pct: 7.25,
+      declared_aa_pct: 5.04,
       retail_repacked: { precision: "month", value: "2026-12", source: "reported" },
       growing_origin: { place: "Yakima", source: "reported", hemisphere: "north" },
     },
   });
+  const saved = [...ui.host.querySelectorAll("ul.passports > li")];
+  const index = saved.findIndex((entry) => entry.textContent?.includes("Label AA 5.04 %"));
+  expect(index).toBeGreaterThanOrEqual(0);
+  expect(saved.some((entry) => entry.textContent?.includes("Label AA 5.01 %"))).toBe(true);
+  await ui.edit(index);
+  expect(ui.host.querySelector<HTMLInputElement>(".decimal input")?.value).toBe("5.04");
 });
 
 it("keeps a pending or unknown create mounted on Back until reconciliation", async () => {

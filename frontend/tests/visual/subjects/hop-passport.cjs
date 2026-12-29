@@ -720,6 +720,24 @@ async function deletion(page, url, width, language, manage) {
     await label.waitFor();
     assert.match(await label.innerText(), /Magnum ExperimentalNorthernBrewer.*5[,.]01/);
     assert.doesNotMatch(await label.innerText(), /Unsaved|ea3cc848/);
+    const geometry = await label.evaluate((node) => {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const frame = node.getBoundingClientRect();
+      const lines = [...range.getClientRects()];
+      return {
+        font: parseFloat(getComputedStyle(node).fontSize),
+        wrapped: lines.length > 1,
+        inside: lines.every(
+          ({ left, right, top, bottom }) =>
+            left >= Math.max(0, frame.left) - 1 &&
+            right <= Math.min(innerWidth, frame.right) + 1 &&
+            top >= frame.top - 1 &&
+            bottom <= frame.bottom + 1,
+        ),
+      };
+    });
+    assert.ok(geometry.font >= 20 && geometry.wrapped && geometry.inside, JSON.stringify(geometry));
     for (const locator of [label, cancel, confirm]) {
       const bounds = await locator.boundingBox();
       assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= width + 24);

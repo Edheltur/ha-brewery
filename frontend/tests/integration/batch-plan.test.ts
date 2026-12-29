@@ -4479,7 +4479,11 @@ it("keeps the Technology hop summary aligned with each saved batch revision", as
     collisionReply(false, false),
     collisionReply(false, true),
     collisionReply(false, false),
+    collisionReply(false, true),
   ];
+  const catalog = new Map(
+    Object.entries(packages).map(([id, snapshot]) => [id, snapshot.passport]),
+  );
   let revision = 0;
   let selectedBatch = id;
   const callWS = vi.fn(async ({ type, batch_id }: { type: string; batch_id?: string }) => {
@@ -4508,6 +4512,7 @@ it("keeps the Technology hop summary aligned with each saved batch revision", as
       ];
     if (type === "brewery/batches/preview_grain") return noGrainPreview;
     if (type === "brewery/recipes/list") return [];
+    if (type === "brewery/hop_packages/list") return [...catalog.values()];
     throw new Error(type);
   });
   const connection = Object.assign(new EventTarget(), {
@@ -4721,7 +4726,14 @@ it("keeps the Technology hop summary aligned with each saved batch revision", as
     [16, false, ["№2", "№1"]],
     [17, true, ["№2", "№1"]],
     [18, false, ["№2", "№1"]],
+    [19, true, ["№2", "№1"]],
   ] as const) {
+    if (next === 18) {
+      // Changes from another catalog owner leave the saved batch snapshots untouched.
+      const first = catalog.get(firstPack)!;
+      catalog.set(firstPack, { ...first, facts: { ...first.facts, name: "Externally edited" } });
+      catalog.delete(secondPack);
+    }
     await refresh(next, () => {
       const expected = [labels[0], labels[1], labels[0]];
       const basisLabels = list(reference ? ".reference-addition" : "ha-expansion-panel > p").filter(
