@@ -2153,6 +2153,7 @@ async function checkFermentationOwner(lateOutcome: "resolve" | "reject") {
   });
   expect(active.has(currentFlows!)).toBe(true);
   const afterLeave = reads();
+  const afterLeaveBatchReads = calls("brewery/batches/get").length;
   entries!.deliver([{ entry: { domain: "fermentation" } }]);
   flows!.deliver([{ type: "removed" }]);
   currentEntries!.deliver([{ entry: { domain: "fermentation" } }]);
@@ -2166,6 +2167,7 @@ async function checkFermentationOwner(lateOutcome: "resolve" | "reject") {
   }
   await waitForUi(() => expect(active.size).toBe(0));
   expect(reads()).toBe(afterLeave);
+  expect(calls("brewery/batches/get")).toHaveLength(afterLeaveBatchReads);
   expect(rows()[0]?.textContent).toContain("Other tank");
 
   const beforeViewerStatus = calls("brewery/brews/fermentation").length;
