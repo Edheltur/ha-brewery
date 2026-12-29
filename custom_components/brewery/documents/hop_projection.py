@@ -24,7 +24,9 @@ class EffectiveHop:
     aa_known: bool
 
 
-def effective_plan(batch: Batch, original: Recipe) -> HopPlan | None:
+def effective_plan(
+    batch: Batch, original: Recipe, *, status: HopPlanStatus | None = None
+) -> HopPlan | None:
     """Select the live current plan or the explicitly pinned started plan."""
     if "recipe" in batch["brew"]:
         plan = start_plan(batch)
@@ -42,7 +44,9 @@ def effective_plan(batch: Batch, original: Recipe) -> HopPlan | None:
                 "forecast": correction["forecast"],
             }
         return plan
-    if hop_plan_status(batch, original) is HopPlanStatus.CURRENT:
+    if (
+        status if status is not None else hop_plan_status(batch, original)
+    ) is HopPlanStatus.CURRENT:
         return batch.get("hop_plan")
     return None
 

@@ -173,6 +173,14 @@ def _positive(row: HopPortion) -> bool:
     return row.grams is not None and isfinite(row.grams) and row.grams > 0
 
 
+def first_correction_group(times: tuple[float | None, ...]) -> tuple[bool, ...]:
+    """Select all doses at the first eligible elapsed time."""
+    first = min(
+        (time for time in times if time is not None and isfinite(time)), default=None
+    )
+    return tuple(first is not None and time == first for time in times)
+
+
 def _selection(
     recipe: tuple[HopPortion, ...], selected: tuple[bool, ...] | None
 ) -> tuple[bool, ...]:
@@ -181,23 +189,11 @@ def _selection(
             enabled and row.use == HopUse.BOIL
             for row, enabled in zip(recipe, selected, strict=True)
         )
-    first = min(
-        (
-            row.minute
+    return first_correction_group(
+        tuple(
+            row.minute if row.use == HopUse.BOIL and _positive(row) else None
             for row in recipe
-            if row.use == HopUse.BOIL
-            and _positive(row)
-            and row.minute is not None
-            and isfinite(row.minute)
-        ),
-        default=None,
-    )
-    return tuple(
-        first is not None
-        and row.use == HopUse.BOIL
-        and row.minute == first
-        and _positive(row)
-        for row in recipe
+        )
     )
 
 

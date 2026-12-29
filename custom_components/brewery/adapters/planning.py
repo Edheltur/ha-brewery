@@ -26,6 +26,7 @@ from ..domain.calculations.brew_context import (
     grain_mass_kg,
     milling_options,
 )
+from ..domain.calculations.hop_recommendation import first_correction_group
 from ..domain.calculations.kettle_volume import planned_post_boil_l
 from ..domain.calculations.preparation import preparation_tasks, suggests_ice
 from ..domain.calculations.recipe_scaling import RecipeScalingError
@@ -409,8 +410,9 @@ def _get(
     if is_completed_brew(batch):
         result["completed_brew"] = True
     if recipe is not None:
+        hop_status = hop_plan_status(batch, recipe.payload)
         if "hop_plan" in batch:
-            result["hop_plan_outdated"] = hop_plan_status(batch, recipe.payload) in {
+            result["hop_plan_outdated"] = hop_status in {
                 HopPlanStatus.RECONFIRM,
                 HopPlanStatus.REASSIGN,
             }
@@ -436,12 +438,12 @@ def _get(
         result["scaling_outdated"] = planning.scaling_outdated(batch, recipe.payload)
         if not result["scaling_outdated"]:
             scaled = planning.effective_recipe(batch, recipe.payload)
-            _project_hops(result, batch, recipe.payload, scaled)
+            _project_hops(result, batch, recipe.payload, scaled, status=hop_status)
             _project_kettle_volumes(result, batch, scaled)
             result["hop_editor_rows"] = _hop_editor_rows(
                 recipe.payload,
                 scaled,
-                hop_plan_status(batch, recipe.payload),
+                hop_status,
                 batch.get("hop_plan"),
             )
         _project_process_and_diagnostics(
@@ -573,17 +575,27 @@ def _hop_editor_rows(
         elif not is_mass(original_amount):
             dose["unsupported_amount"] = original_amount
         rows.append({"original": addition, "dose": dose, "correctable": correctable})
-    if pinned is None and remaining:
-        first = max(remaining.values())
-        for index, time in remaining.items():
-            rows[index]["dose"]["in_correction_group"] = time == first
+    if pinned is None:
+        selected = first_correction_group(
+            tuple(
+                -remaining[index] if index in remaining else None
+                for index in range(len(rows))
+            )
+        )
+        for row, enabled in zip(rows, selected, strict=True):
+            row["dose"]["in_correction_group"] = enabled
     return rows
 
 
 def _project_hops(
-    result: BatchPlanningResult, batch: Batch, original: Recipe, scaled: Recipe
+    result: BatchPlanningResult,
+    batch: Batch,
+    original: Recipe,
+    scaled: Recipe,
+    *,
+    status: HopPlanStatus | None = None,
 ) -> None:
-    plan = effective_plan(batch, original)
+    plan = effective_plan(batch, original, status=status)
     if plan is None:
         if "recipe_id" in batch["brew"]:
             result["effective_recipe"] = scaled

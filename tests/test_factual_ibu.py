@@ -232,6 +232,8 @@ class FactualIbuTest(TestCase):
             "yeast_occurred_at": second_pitch,
         }
         brew["journal"].insert(-1, second)
+        # The archived basis predates the dry sugar fingerprint on hop plans.
+        del self.batch["hop_plan"]["basis"]["conditions"]["sugar_inputs"]
         # Captured via BrewJournal.calculate_factual_ibu with month-precision passport facts.
         self.batch["factual_ibu"] = json.loads(
             (

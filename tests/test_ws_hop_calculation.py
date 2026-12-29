@@ -1614,6 +1614,135 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
             saved["result"]["batch"]["hop_plan"]["forecast"],
         )
 
+    async def test_reimported_lactose_can_be_reconfirmed_before_start(self):
+        await self._legacy_lactose_plan(use_recipe_hops=False)
+
+    async def test_reimported_legacy_lactose_can_use_recipe_hops(self):
+        await self._legacy_lactose_plan(use_recipe_hops=True)
+
+    async def _legacy_lactose_plan(self, *, use_recipe_hops):
+        fermentables = self.original["ingredients"]["fermentable_additions"]
+        lactose = {
+            **fermentables[0],
+            "name": "Lactose",
+            "type": "sugar",
+            "amount": {"unit": "g", "value": 500},
+            "timing": {"use": "add_to_boil", "time": {"unit": "min", "value": 10}},
+            "yield": {"fine_grind": {"unit": "%", "value": 100}},
+        }
+        fermentables.append(lactose)
+        request, recipe_id = await self._draft(hop_minutes=10)
+        batch_id = request["batch_id"]
+
+        async def reimport(revision):
+            result = await self._command(
+                "reimport",
+                recipe_id=recipe_id,
+                expected_revision=revision,
+                document=self._document(self.original),
+                position=0,
+            )
+            self.assertTrue(result["success"], result)
+            request["expected_recipe_revision"] = result["result"]["revision"]
+
+        async def save():
+            preview = await self._batch_command("range_hop_calculation", **request)
+            self.assertTrue(preview["success"], preview)
+            self.assertEqual(preview["result"]["model"], "smph-1")
+            saved = await self._batch_command(
+                "save_hop_plan",
+                **request,
+                confirmation_id=preview["result"]["confirmation_id"],
+            )
+            self.assertTrue(saved["success"], saved)
+            request["expected_revision"] = saved["result"]["revision"]
+            request["package_revisions"] = {}
+            return preview["result"]["evaporation_l"], saved["result"]["batch"][
+                "hop_plan"
+            ]
+
+        async def read():
+            result = await self._batch_command("get", batch_id=batch_id)
+            self.assertTrue(result["success"], result)
+            return result["result"]
+
+        async def assert_stale(pinned):
+            with patch.object(
+                websocket, "calculate_hop_draft", side_effect=AssertionError
+            ):
+                view = await read()
+                self.assertTrue(view["hop_plan_outdated"])
+                self.assertEqual(view["batch"]["hop_plan"], pinned)
+                self.assertNotIn("effective_hop_ibu", view)
+                self.assertNotIn("effective_hop_range", view)
+                self.assertEqual(
+                    view["hop_editor_rows"][0]["dose"], request["additions"][0]
+                )
+                exported = await self._batch_command("export", batch_id=batch_id)
+                self.assertTrue(exported["success"], exported)
+                beer = json.loads(exported["result"]["document"])["beerjson"][
+                    "recipes"
+                ][0]
+                self.assertNotIn("accepted hop plan", beer.get("notes", ""))
+                self.assertEqual(
+                    beer["ingredients"]["hop_additions"][0]["amount"]["value"], 20
+                )
+                denied = await start()
+                self.assertFalse(denied["success"], denied)
+                self.assertEqual(denied["error"]["code"], "hop_plan_outdated")
+
+        async def start(**choice):
+            return await self._batch_command(
+                "start",
+                batch_id=batch_id,
+                expected_revision=request["expected_revision"],
+                expected_recipe_revision=request["expected_recipe_revision"],
+                **choice,
+            )
+
+        evaporation, original = await save()
+        self.assertAlmostEqual(evaporation, 3.315)
+        self.assertIn("range", original["forecast"])
+        lactose["amount"]["value"] = 1000
+        await reimport(1)
+        await assert_stale(original)
+        evaporation, _ = await save()
+        self.assertAlmostEqual(evaporation, 3.630)
+        self.assertFalse((await read())["hop_plan_outdated"])
+
+        # Simulate the old writer and remove the lactose before any updated reader.
+        def persist_legacy(store):
+            before = store.read("batch", batch_id)
+            legacy = deepcopy(before.payload)
+            legacy["hop_plan"] = deepcopy(original)
+            del legacy["hop_plan"]["basis"]["conditions"]["sugar_inputs"]
+            revision = self._write_refinement_fixture(store, before, legacy)
+            return revision, legacy["hop_plan"]
+
+        storage = self.hass.data[websocket.STORAGE]
+        request["expected_revision"], legacy = await storage.async_run(persist_legacy)
+        fermentables.pop()
+        await reimport(2)
+        await assert_stale(legacy)
+        if use_recipe_hops:
+            started = await start(use_recipe_hops=True)
+            self.assertTrue(started["success"], started)
+            view = await read()
+            self.assertEqual(view["batch"]["hop_plan_at_start"], "recipe")
+            self.assertEqual(view["batch"]["hop_plan"], legacy)
+            self.assertNotIn("effective_hop_range", view)
+            self.assertNotIn("effective_hop_ibu", view)
+            return
+        evaporation, accepted = await save()
+        self.assertAlmostEqual(evaporation, 3)
+        for _ in range(2):
+            view = await read()
+            self.assertFalse(view["hop_plan_outdated"])
+            self.assertEqual(view["effective_hop_range"], accepted["forecast"]["range"])
+        started = await start()
+        self.assertTrue(started["success"], started)
+        self.assertEqual((await read())["batch"]["hop_plan_at_start"], "plan")
+
     async def test_missing_prestart_inputs_are_typed_and_leave_manual_save_available(
         self,
     ):

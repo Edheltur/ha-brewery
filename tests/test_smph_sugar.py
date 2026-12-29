@@ -38,6 +38,7 @@ from custom_components.brewery.domain.efsm.smph_sugar import (
     dry_sugar,
     hot_malt_gravity,
     malt_gravity,
+    planned_hot_balance,
     planned_sugar,
 )
 from tests.test_smph_forecast import _HOPS
@@ -93,6 +94,31 @@ class SmphSugarTest(TestCase):
         zero = planned_sugar(recipe, 60)
         assert zero is not None
         self.assertEqual(hot_malt_gravity(30, 1.070, zero), 1.070)
+
+    def test_planned_hot_balance_partitions_boil_and_cooling_doses(self):
+        dose = {
+            "type": "sugar",
+            "amount": {"unit": "kg", "value": 1},
+            "timing": {"use": "add_to_boil", "time": {"unit": "min", "value": 10}},
+            "yield": {"fine_grind": {"unit": "%", "value": 100}},
+        }
+        cooling = {
+            **dose,
+            "timing": {
+                "use": "add_to_boil",
+                "time": {"unit": "min", "value": 0},
+                "duration": {"unit": "min", "value": 5},
+            },
+        }
+        sugar = planned_sugar(
+            {"ingredients": {"fermentable_additions": [dose, cooling]}}, 60
+        )
+        assert sugar is not None
+        after, loss = planned_hot_balance(33, 30, sugar)
+        self.assertAlmostEqual(after, 29.37)
+        self.assertAlmostEqual(loss, 4.26)
+        self.assertEqual(sugar.boil_additions, ((50, 0.63),))
+        self.assertEqual(sugar.terminal_volumes, (0.63,))
 
     def test_same_time_saturation_volume_and_inverse(self):
         profile = build_hot_profile(
