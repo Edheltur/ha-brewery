@@ -128,20 +128,28 @@
       "step": {
         "user": {
           "title": "Add spunding valve",
-          "description": "The declared maximum is used for a warning. The pressure limit of the system must be established separately.",
+          "description": "All pressure values are gauge pressures.",
           "data": {
             "name": "Name",
-            "max_pressure": "Declared maximum (bar gauge)",
-            "initial_setpoint": "Initial setpoint (bar gauge)",
-            "initial_reading": "Initial gauge reading (bar gauge)"
+            "max_pressure": "Rated pressure",
+            "initial_setpoint": "Opening pressure",
+            "initial_reading": "Gauge reading"
+          },
+          "data_description": {
+            "max_pressure": "Maximum pressure specified by the valve manufacturer. Used for warnings; does not establish the safe pressure of the system.",
+            "initial_setpoint": "Pressure at which the valve is currently set to open.",
+            "initial_reading": "Current gauge reading."
           }
         },
         "reconfigure": {
           "title": "Configure spunding valve",
-          "description": "The declared maximum is used for a warning. The pressure limit of the system must be established separately.",
+          "description": "All pressure values are gauge pressures.",
           "data": {
             "name": "Name",
-            "max_pressure": "Declared maximum (bar gauge)"
+            "max_pressure": "Rated pressure"
+          },
+          "data_description": {
+            "max_pressure": "Maximum pressure specified by the valve manufacturer. Used for warnings; does not establish the safe pressure of the system."
           }
         }
       },
@@ -191,6 +199,13 @@
           "name": "Pressure",
           "description": "Gauge pressure in bar."
         }
+      }
+    }
+  },
+  "selector": {
+    "spunding_pressure": {
+      "unit_of_measurement": {
+        "bar": "bar"
       }
     }
   }

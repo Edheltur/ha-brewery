@@ -112,6 +112,7 @@ class SpundingConfigFlow(ConfigSubentryFlow):
                         step=PRESSURE_STEP,
                         mode=NumberSelectorMode.BOX,
                         unit_of_measurement=UnitOfPressure.BAR,
+                        translation_key="spunding_pressure",
                     )
                 )
                 for field in fields
