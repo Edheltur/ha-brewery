@@ -795,7 +795,7 @@ const editorQa = {
           elements.every((row) => row.scrollWidth <= row.clientWidth),
         ),
       );
-      assert.equal(await save.evaluate((node) => node.disabled), false);
+      await save.and(card.locator("button:enabled")).waitFor();
       if (page.viewportSize().width !== 384 || ru) return;
       await page.evaluate(() => (window.fixture.hopReadConflict = true));
       await dose.fill("20,125");
