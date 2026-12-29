@@ -409,7 +409,7 @@ function selectTab(name: string) {
 }
 
 onMounted(() => {
-  if (entry.value === "start") selectTab("technology");
+  if (entry.value === "start" && props.tab !== "technology") tab.value = "technology";
 });
 
 const startTrigger = useTemplateRef<HTMLElement>("startTrigger");

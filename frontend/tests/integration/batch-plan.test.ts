@@ -3471,7 +3471,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     callWS.mock.calls
       .map(([request]) => request)
       .filter(({ type }) => type === "brewery/batches/patch_cooling");
-  await click("Technology");
+  await click("Brewing");
   expect(chiller()?.value).toBe("unspecified");
   expect(prechiller()?.value).toBe(false);
   rejectCoolingRefresh = true;

@@ -10,7 +10,7 @@ import {
   installBreweryCardFixture,
   type ExpansionPanel,
 } from "../fixtures/brewery-card";
-import { mountCatalog, recipeEntry, stout } from "../fixtures/brewery-card-helpers";
+import { mountCatalog, recipeEntry, selectMenuItem, stout } from "../fixtures/brewery-card-helpers";
 
 import { brewSnapshot, brewReport } from "../fixtures/brew-snapshots";
 
@@ -325,8 +325,17 @@ it("keeps a cancelled batch on its own snapshot and exposes history only in the 
     [...root.querySelectorAll<HTMLElement>("ha-button")].find((button) =>
       button.querySelector('ha-icon[icon="mdi:arrow-left"]'),
     )!;
+  const expectBrewingTab = () =>
+    expect(root.getElementById("batch-tab-technology")?.getAttribute("aria-selected")).toBe("true");
   back().click();
-  await waitForUi(() => expect(root.querySelector("#batch-tab-overview")).toBeTruthy());
+  await waitForUi(expectBrewingTab);
+  const journal = root.querySelector<HTMLElement>(
+    '#batch-panel-technology ha-dropdown-item[value="journal"]',
+  )!;
+  selectMenuItem(journal);
+  await waitForUi(() => expect(root.querySelector(".timeline")).toBeTruthy());
+  back().click();
+  await waitForUi(expectBrewingTab);
   back().click();
   await waitForUi(() => {
     expect(row()?.querySelector("time")?.textContent).toContain("20:17");

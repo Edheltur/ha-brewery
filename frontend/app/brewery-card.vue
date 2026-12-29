@@ -466,8 +466,11 @@ function openBrew(batchId: string, recipeName?: string) {
 function openReportBatch() {
   const { screen, entries, cursor } = navigation.state.get();
   if (screen.name !== "report" || !screen.recipeId) return;
-  const previous = entries[cursor - 1]?.screen;
-  if (previous?.name === "planning" && previous.batchId === screen.batchId) return props.back();
+  const previous = entries[cursor - 1];
+  if (previous?.screen.name === "planning" && previous.screen.batchId === screen.batchId) {
+    navigation.replace(previous.screen, previous.key, { tab: "overview", scroll: 0 });
+    return props.back();
+  }
   void openObject({ name: "planning", recipeId: screen.recipeId, batchId: screen.batchId });
 }
 

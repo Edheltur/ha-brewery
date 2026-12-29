@@ -494,6 +494,8 @@ it("keeps the batch visible through a failed brew read and opens it after Retry"
   const incomplete = Promise.withResolvers<BrewState>();
   fixture.readBrew.mockReturnValueOnce(incomplete.promise);
   await fixture.openBatch();
+  await waitForUi(() => expect(fixture.root.getElementById("batch-tab-technology")).toBeTruthy());
+  fixture.root.getElementById("batch-tab-technology")!.click();
   await fixture.click("Open brew");
   expect(fixture.root.getElementById("batch-tab-overview")).toBeTruthy();
   expect(fixture.root.querySelector("ha-spinner")).toBeNull();
@@ -577,6 +579,7 @@ it("opens a completed catalog batch in Overview and restores Brewing on Back fro
       "true",
     ),
   );
+  expect(fixture.root.querySelector(".calendar-status")?.textContent).toBe("Brew completed");
   expect(fixture.callWS.mock.calls.some(([r]) => r.type === "brewery/brews/report")).toBe(false);
   fixture.root.getElementById("batch-tab-technology")!.click();
   await waitForUi(() =>
