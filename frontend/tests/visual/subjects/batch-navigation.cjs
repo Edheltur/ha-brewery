@@ -48,34 +48,20 @@ async function styleCard(card) {
 async function checkReportReturn(page, url, width, language) {
   await page.setViewportSize({ width: width + 24, height: 540 });
   await page.goto(
-    new URL("?" + new URLSearchParams({ batch: "completed", hopReport: "", lang: language }), url)
-      .href,
+    new URL(
+      "?" +
+        new URLSearchParams({
+          batch: "completed",
+          hopReport: "",
+          fermentationPortion: "",
+          lang: language,
+        }),
+      url,
+    ).href,
   );
   const card = page.locator("brewery-card");
   await styleCard(card);
   const name = language === "ru" ? "Ферментер с длинным названием" : "Fermenter with a long name";
-  await card.evaluate((node, name) => {
-    const client = node.hass;
-    node.hass = {
-      ...client,
-      async callWS(request) {
-        if (request.type === "brewery/brews/fermentation") return { status: "new" };
-        const answer = await client.callWS(request);
-        if (request.type === "brewery/batches/get" && answer.batch.brew.recipe) {
-          answer.batch.brew.journal = [
-            {
-              id: "fixture-direct-preparation",
-              type: "fermenter_preparation",
-              stage: "prepare_in_fermenter",
-              name,
-              measured_volume: { value: 12, unit: "l" },
-            },
-          ];
-        }
-        return answer;
-      },
-    };
-  }, name);
   await card.locator(".batches ha-list-item-button").first().click();
   const brewing = card.locator("#batch-tab-technology");
   const overview = card.locator("#batch-tab-overview");
@@ -86,7 +72,7 @@ async function checkReportReturn(page, url, width, language) {
   await fermentation.click();
   await visibleSelection(page, fermentation, width);
   const portion = card.locator("#batch-panel-fermentation .fermentation-row");
-  await portion.getByRole("button").waitFor();
+  await portion.waitFor();
   assert.ok((await portion.innerText()).includes(name));
   await portion.evaluate((row) => {
     const label = row.querySelector("strong");

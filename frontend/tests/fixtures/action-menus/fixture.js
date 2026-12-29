@@ -1734,10 +1734,22 @@ const callWS = async (msg) => {
                   recipe: scaledNotesRecipe ?? recipe,
                   planned_at: date,
                   ...(!params.has("missingExportStart") && { started_at: startedAt }),
-                  journal:
-                    batchStatus === "cancelled" ||
-                    ((exportDates || params.has("preparedFermentation")) &&
-                      batchStatus === "completed")
+                  journal: params.has("fermentationPortion")
+                    ? [
+                        {
+                          id: "fixture-direct-preparation",
+                          type: "fermenter_preparation",
+                          stage: "prepare_in_fermenter",
+                          name:
+                            language === "ru"
+                              ? "Ферментер с длинным названием"
+                              : "Fermenter with a long name",
+                          measured_volume: { value: 12, unit: "l" },
+                        },
+                      ]
+                    : batchStatus === "cancelled" ||
+                        ((exportDates || params.has("preparedFermentation")) &&
+                          batchStatus === "completed")
                       ? [
                           ...(params.has("preparedFermentation")
                             ? [{ type: "transfer", fermentation_batch_id: "synthetic-request" }]
