@@ -477,7 +477,7 @@ async function manage(page, url, language, dark) {
   assert.equal(writes[0].facts.declared_aa_pct, 0);
   assert.equal(writes[0].facts.home_storage?.packaging, undefined);
   assert.equal(writes[1].facts.declared_aa_pct, undefined);
-  assert.equal(writes[1].facts.notes, undefined);
+  assert.equal(writes[1].facts.notes, "");
   await first.click();
   assert.equal(await notes.inputValue(), "");
   assert.equal(await aa.inputValue(), "");
