@@ -99,6 +99,7 @@ function mount(
   deferred?: string,
   remaining?: number,
   transferred: number | null = 30,
+  initialStates?: HomeAssistant["states"],
 ) {
   registerControls(deferred);
   const fermentation = {
@@ -120,6 +121,7 @@ function mount(
     ],
   };
   const viewId = shallowRef("A");
+  const listedSessions = shallowRef<Row[]>();
   const rows = new Map<string, Row[]>([
     ["A", structuredClone(records)],
     ["B", []],
@@ -226,6 +228,7 @@ function mount(
   });
   const client = shallowRef<HomeAssistant>({
     language: "en",
+    states: initialStates,
     config: { time_zone: "Asia/Yekaterinburg" },
     callWS: callWS as HomeAssistant["callWS"],
   });
@@ -238,7 +241,7 @@ function mount(
         h(BatchCarbonation, {
           batchId: viewId.value,
           visible: true,
-          sessions: rows.get(viewId.value),
+          sessions: listedSessions.value ?? rows.get(viewId.value),
         });
     },
   });
@@ -313,6 +316,7 @@ function mount(
     input,
     field,
     viewId,
+    listedSessions,
     client,
     fermentation,
     holdFermentation: (gate: Promise<void>) => {
@@ -1486,23 +1490,150 @@ it.each([{ temperature_c: 4 }, { temperature_c: 40, pressure_bar: 0.6 }])(
   },
 );
 
-it("uses one read and one scalar calculation for matching inputs and discards a late result on completion", async () => {
-  const ui = mount([
-    {
-      ...row,
-      target_vols: 1.9,
-      spunding_assignments: [{ id: "valve", source_id: "valve", started_at: started }],
-      facts: [
-        { id: "p", kind: "pressure_reading", at: started, pressure_bar: 0.8, temperature_c: 4 },
+it.each(["before opening", "during the opening read", "with a changed assignment"] as const)(
+  "refreshes an assigned valve measurement %s",
+  async (timing) => {
+    const initial: NonNullable<Row["facts"]>[number] = {
+      id: "p",
+      kind: "pressure_reading",
+      at: started,
+      pressure_bar: 0.8,
+      temperature_c: 4,
+    };
+    const ui = mount(
+      [
+        {
+          ...row,
+          target_vols: 1.9,
+          spunding_assignments: [{ id: "valve", source_id: "valve", started_at: started }],
+          facts: [initial],
+        },
       ],
-    },
-  ]);
-  ui.client.value = {
-    ...ui.client.value,
-    states: {
+      [],
+      undefined,
+      undefined,
+      30,
+      {
+        "sensor.valve": { state: "0.8", last_updated: started, attributes: {} },
+      },
+    );
+    const readCount = () =>
+      ui.callWS.mock.calls.filter(([request]) => request.type === "brewery/carbonation/get").length;
+    const publish = (pressure: number, minute: number) => {
+      const at = `2026-12-26T09:${minute}:00Z`;
+      const facts = [
+        ...ui.rows.get("A")![0]!.facts!,
+        {
+          ...initial,
+          id: `p-${minute}`,
+          at,
+          pressure_bar: pressure,
+        },
+      ];
+      ui.setConcurrent({ facts });
+      ui.client.value = {
+        ...ui.client.value,
+        states: {
+          "sensor.valve": { state: String(pressure), last_updated: at, attributes: {} },
+        },
+      };
+    };
+    await vi.waitFor(() => expect(readCount()).toBe(1));
+    const getIndex = ui.callWS.mock.calls.findIndex(
+      ([request]) => request.type === "brewery/carbonation/get",
+    );
+    await ui.callWS.mock.results[getIndex]?.value;
+    await nextTick();
+    const previousStates = ui.client.value.states;
+    publish(0.9, 10);
+    if (timing === "with a changed assignment") {
+      const at = "2026-12-26T09:10:00Z";
+      const previous = ui.rows.get("A")![0]!.spunding_assignments![0]!;
+      ui.setConcurrent({
+        spunding_assignments: [
+          { ...previous, ended_at: at },
+          { ...previous, id: "replacement", started_at: at },
+        ],
+      });
+      ui.listedSessions.value = structuredClone(ui.rows.get("A")!);
+      ui.client.value = { ...ui.client.value, states: previousStates };
+    }
+    if (timing === "during the opening read") {
+      const gate = Promise.withResolvers<void>();
+      const implementation = ui.callWS.getMockImplementation()!;
+      ui.callWS.mockImplementationOnce(async (request) => {
+        const response = await implementation(request);
+        await gate.promise;
+        return response;
+      });
+      await ui.click(/#original/);
+      expect(readCount()).toBe(2);
+      publish(1, 11);
+      gate.resolve();
+    } else {
+      await ui.click(/#original/);
+    }
+    const newest = timing === "during the opening read" ? "1" : "0.9";
+    const deviation = timing === "during the opening read" ? "0.65" : "0.55";
+    const expectedReads = timing === "during the opening read" ? 3 : 2;
+    await vi.waitFor(() => {
+      expect(ui.root.textContent).toContain(`Latest pressure reading · ${newest} bar`);
+      expect(ui.root.textContent).toContain(
+        `Deviation at the measured temperature · ${deviation} bar`,
+      );
+    });
+    expect(
+      [...ui.root.querySelectorAll("li")].some((item) =>
+        item.textContent?.includes(`${newest} bar`),
+      ),
+    ).toBe(true);
+    expect(readCount()).toBe(expectedReads);
+    publish(1.1, 12);
+    await vi.waitFor(() =>
+      expect(ui.root.textContent).toContain("Latest pressure reading · 1.1 bar"),
+    );
+    expect(readCount()).toBe(expectedReads + 1);
+    const calculations = () =>
+      ui.callWS.mock.calls.filter(([request]) => request.type === "brewery/carbonation/calculate")
+        .length;
+    const before = calculations();
+    await ui.click(/^Finish session$/);
+    ui.input(/^Final gauge pressure/, "0.6");
+    ui.input(/^Final beer temperature/, "4");
+    await ui.click(/^Save$/);
+    expect(ui.writes().at(-1)?.expected_revision).toBe(
+      expectedReads + (timing === "with a changed assignment" ? 2 : 1),
+    );
+    await vi.waitFor(() =>
+      expect(ui.root.textContent).toContain("Estimate assuming equilibrium, vols · 2.2"),
+    );
+    publish(1.2, 13);
+    await nextTick();
+    expect(readCount()).toBe(expectedReads + 1);
+    expect(calculations()).toBe(before);
+  },
+);
+
+it("uses one read and one scalar calculation for matching inputs and discards a late result on completion", async () => {
+  const ui = mount(
+    [
+      {
+        ...row,
+        target_vols: 1.9,
+        spunding_assignments: [{ id: "valve", source_id: "valve", started_at: started }],
+        facts: [
+          { id: "p", kind: "pressure_reading", at: started, pressure_bar: 0.8, temperature_c: 4 },
+        ],
+      },
+    ],
+    [],
+    undefined,
+    undefined,
+    30,
+    {
       "sensor.valve": { state: "0.8", last_updated: started, attributes: {} },
     },
-  } as HomeAssistant;
+  );
   const late = Promise.withResolvers<unknown>();
   const implementation = ui.callWS.getMockImplementation()!;
   ui.callWS.mockImplementation((request) =>
@@ -1511,6 +1642,8 @@ it("uses one read and one scalar calculation for matching inputs and discards a 
   const count = (command: string) =>
     ui.callWS.mock.calls.filter(([request]) => request.type === `brewery/carbonation/${command}`)
       .length;
+  await nextTick();
+  ui.client.value = { ...ui.client.value, states: structuredClone(ui.client.value.states) };
   await ui.click(/#original/);
   expect(count("get")).toBe(1);
   expect(count("calculate")).toBe(1);

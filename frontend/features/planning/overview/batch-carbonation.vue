@@ -255,21 +255,25 @@ const volumeFromTransfer = computed(
     method.value !== "priming" &&
     snapshot.value?.transferred_volume_l !== undefined,
 );
+type HaStates = NonNullable<typeof hass.value>["states"];
+function valveState(device: Result["devices"][number] | undefined, states: HaStates) {
+  if (!device) return [];
+  const setpoint = states?.[device.setpoint_entity ?? ""];
+  const reading = states?.[device.reading_entity ?? ""];
+  return [
+    device.id,
+    setpoint?.state,
+    setpoint?.last_updated,
+    reading?.state,
+    reading?.last_updated,
+  ];
+}
+function activeValve(row?: Session) {
+  if (!row?.started_at || row.ended_at || row.method === "priming") return undefined;
+  return row.spunding_assignments?.find((assignment) => !assignment.ended_at);
+}
 watch(
-  () => {
-    const device = live.value ? valveDevice.value : undefined;
-    const states = hass.value?.states;
-    if (!device || !states) return [];
-    const setpoint = states[device.setpoint_entity ?? ""];
-    const reading = states[device.reading_entity ?? ""];
-    return [
-      device.id,
-      setpoint?.state,
-      setpoint?.last_updated,
-      reading?.state,
-      reading?.last_updated,
-    ];
-  },
+  () => valveState(live.value ? valveDevice.value : undefined, hass.value?.states),
   (next, previous) => {
     if (
       props.visible &&
@@ -741,7 +745,23 @@ function stableJson(value: unknown): string {
 }
 
 let readSequence = 0;
-let listReadAvailable = false;
+function valveAssignmentKey(row?: Session) {
+  const assignment = activeValve(row);
+  return assignment && JSON.stringify([assignment.id, assignment.source_id, assignment.started_at]);
+}
+function listedValves() {
+  return new Map(props.sessions?.map((row) => [row.id, valveAssignmentKey(row)]));
+}
+let listRead: { states: HaStates; valves: ReturnType<typeof listedValves> } | undefined;
+
+function listReadIsStale(id: string, receipt: NonNullable<typeof listRead>) {
+  if (receipt.valves.get(id) !== valveAssignmentKey(props.sessions?.find((row) => row.id === id)))
+    return true;
+  const assignment = activeValve(sessions.value.find((row) => row.id === id));
+  const device = snapshot.value?.devices.find((device) => device.id === assignment?.source_id);
+  const current = valveState(device, hass.value?.states);
+  return valveState(device, receipt.states).some((value, index) => value !== current[index]);
+}
 let regularRead: { sequence: number; connection: unknown; promise: Promise<void> } | undefined;
 const explicitRead = shallowRef<number>();
 const showReadRetry = useDelayedPending(() => explicitRead.value !== undefined);
@@ -753,7 +773,7 @@ watch(
     () => hass.value?.user?.id,
   ],
   () => {
-    listReadAvailable = false;
+    listRead = undefined;
     ++readSequence;
     explicitRead.value = undefined;
   },
@@ -786,6 +806,8 @@ async function readSnapshot(
   sequence: number,
   clearDraft: boolean,
 ) {
+  const receipt =
+    !selected.value && !clearDraft ? { states: owner.states, valves: listedValves() } : undefined;
   try {
     const result = await callBreweryWS(owner, {
       type: "brewery/carbonation/get",
@@ -793,7 +815,7 @@ async function readSnapshot(
     });
     if (sequence !== readSequence) return;
     snapshot.value = result;
-    if (!selected.value && !clearDraft) listReadAvailable = true;
+    listRead = selected.value ? undefined : receipt;
     if (clearDraft) {
       const expected = unconfirmed;
       const saved = result.batch.carbonations?.find((row) => row.id === expected?.id);
@@ -836,7 +858,7 @@ watch(
       factToDelete.value = undefined;
       reviewedConflict.value = false;
       snapshot.value = undefined;
-      listReadAvailable = false;
+      listRead = undefined;
       selected.value = undefined;
       unconfirmed = undefined;
       uncertain.value = false;
@@ -858,9 +880,13 @@ watch(
 async function openSession(id: string) {
   if (pending.value || uncertain.value) return;
   const epoch = viewEpoch;
-  if (!listReadAvailable) await read();
+  if (!listRead) await read();
+  while (epoch === viewEpoch && props.visible && listRead && listReadIsStale(id, listRead)) {
+    listRead = undefined;
+    await read();
+  }
   if (epoch === viewEpoch && props.visible && sessions.value.some((row) => row.id === id)) {
-    listReadAvailable = false;
+    listRead = undefined;
     selected.value = id;
   }
 }
@@ -1037,7 +1063,7 @@ async function mutate(id: string, candidate?: Session, inputs?: ForcedInputs) {
     });
     if (epoch !== viewEpoch) return;
     snapshot.value = result;
-    listReadAvailable = false;
+    listRead = undefined;
     unconfirmed = undefined;
     selected.value = candidate === undefined ? undefined : id;
     closeForm(true);
