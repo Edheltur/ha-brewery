@@ -741,8 +741,8 @@ it("takes a shared current-time snapshot on display redraws and late calculation
   expect(callWS).toHaveBeenCalledTimes(calls);
 });
 
-it.each(["reconnect", "replacement"])(
-  "refreshes forced temperature traces on return after %s and drops old history",
+it.each(["visible sample", "reconnect", "replacement"])(
+  "refreshes forced temperature traces on return after %s",
   async (change) => {
     draw.mockClear();
     const sensor = "sensor.forced_temperature";
@@ -823,6 +823,43 @@ it.each(["reconnect", "replacement"])(
     visible.value = true;
     await settleChart();
     expect(callWS.mock.calls).toHaveLength(3);
+
+    if (change === "visible sample") {
+      clock += step;
+      publish(7);
+      await settleChart();
+      expect(callWS.mock.calls).toHaveLength(3);
+      visible.value = false;
+      await settleChart();
+      expect(callWS.mock.calls).toHaveLength(3);
+      clock += step;
+      visible.value = true;
+      await vi.waitFor(() => expect(requests(calculate)).toHaveLength(2));
+      await settleChart();
+      expect(requests(history).at(-1)?.end_time).toBe(new Date(clock).toISOString());
+      expect(requests(calculate).at(-1)?.temperatures_c).toEqual([7]);
+      const charts = draw.mock.calls.map(([chart]) => chart);
+      for (const [unit, y] of [
+        ["°C", 7],
+        ["bar", 0.7],
+      ] as const) {
+        expect(
+          charts.findLast(({ yaxis }) => !Array.isArray(yaxis) && yaxis?.title?.text === unit),
+        ).toMatchObject({
+          xaxis: { min: started, max: clock },
+          series: [expect.objectContaining({ data: [{ x: clock - 1000, y }] })],
+        });
+      }
+      visible.value = false;
+      await settleChart();
+      clock += step;
+      visible.value = true;
+      await settleChart();
+      expect(requests(history)).toHaveLength(2);
+      expect(requests(stats)).toHaveLength(2);
+      expect(requests(calculate)).toHaveLength(2);
+      return;
+    }
 
     visible.value = false;
     await nextTick();

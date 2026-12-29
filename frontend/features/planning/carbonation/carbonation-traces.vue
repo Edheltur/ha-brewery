@@ -361,26 +361,29 @@ const assignmentIntervals = computed(() =>
     ]),
   ),
 );
+const temperatureSourceState = computed(() =>
+  JSON.stringify(
+    props.session.ended_at
+      ? []
+      : (props.session.temperature_assignments ?? [])
+          .filter(({ ended_at }) => !ended_at)
+          .map(({ source_id }) => {
+            const state = hass.value?.states?.[source_id];
+            return [
+              source_id,
+              state?.state,
+              state?.last_updated,
+              state?.attributes?.unit_of_measurement,
+            ];
+          }),
+  ),
+);
+let requestedTemperatureState: string | undefined;
 const hiddenTemperatureChanges = shallowRef(0);
 watch(
-  () =>
-    JSON.stringify(
-      props.session.ended_at
-        ? []
-        : (props.session.temperature_assignments ?? [])
-            .filter(({ ended_at }) => !ended_at)
-            .map(({ source_id }) => {
-              const state = hass.value?.states?.[source_id];
-              return [
-                source_id,
-                state?.state,
-                state?.last_updated,
-                state?.attributes?.unit_of_measurement,
-              ];
-            }),
-    ),
-  () => {
-    if (!visible.value) hiddenTemperatureChanges.value++;
+  [temperatureSourceState, visible],
+  ([state, shown]) => {
+    if (!shown && state !== requestedTemperatureState) hiddenTemperatureChanges.value++;
   },
   { flush: "sync" },
 );
@@ -410,6 +413,7 @@ watch(
     whenVisible(() => {
       const owner = hass.value;
       if (!owner) return;
+      requestedTemperatureState = temperatureSourceState.value;
       const now = Date.now();
       void Promise.all(
         assignments.map(async (assignment) => {

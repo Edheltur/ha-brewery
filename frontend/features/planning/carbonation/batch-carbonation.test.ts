@@ -1318,6 +1318,64 @@ it("refreshes the authoritative list once after reconnecting on the same connect
   expect(reads()).toHaveLength(4);
 });
 
+it.each(["return", "new", "historical"])(
+  "retries a failed deferred list refresh on %s without using the previous snapshot",
+  async (entry) => {
+    const ui = mount();
+    const reads = () =>
+      ui.callWS.mock.calls.filter(([{ type }]) => type === "brewery/carbonation/get");
+    await vi.waitFor(() => expect(reads()).toHaveLength(1));
+    await ui.callWS.mock.results.at(-1)?.value;
+    ui.visible.value = false;
+    await nextTick();
+    ui.rows.get("A")!.push({ ...row, id: "remote", destination: "Fresh portion" });
+    ui.listedSessions.value = structuredClone(ui.rows.get("A")!);
+    ui.callWS.mockRejectedValueOnce({ code: "connection_lost" });
+    ui.visible.value = true;
+    await vi.waitFor(() => expect(ui.root.querySelector('[role="alert"]')).toBeTruthy());
+    expect(reads()).toHaveLength(2);
+    expect(ui.button(/Fresh portion/)).toBeUndefined();
+
+    async function enter() {
+      if (entry === "new") await ui.click(/^New session$/);
+      else {
+        ui.root
+          .querySelector("ha-dropdown")!
+          .dispatchEvent(
+            new CustomEvent("wa-select", { detail: { item: { value: "historical" } } }),
+          );
+        await nextTick();
+      }
+    }
+
+    if (entry === "return") {
+      ui.visible.value = false;
+      await nextTick();
+      ui.visible.value = true;
+      await vi.waitFor(() => expect(ui.button(/Fresh portion/)).toBeTruthy());
+      ui.visible.value = false;
+      await nextTick();
+      ui.visible.value = true;
+      await nextTick();
+      expect(reads()).toHaveLength(3);
+    } else {
+      ui.callWS.mockRejectedValueOnce({ code: "connection_lost" });
+      await enter();
+      await ui.callWS.mock.results.at(-1)?.value.catch(() => undefined);
+      await nextTick();
+      expect(reads()).toHaveLength(3);
+      expect(ui.root.querySelector("form")).toBeNull();
+      await enter();
+      await vi.waitFor(() => expect(ui.root.querySelector("form")).toBeTruthy());
+      expect(reads()).toHaveLength(4);
+      await ui.click(/^Cancel$/);
+      expect(ui.button(/Fresh portion/)).toBeTruthy();
+    }
+    expect(ui.root.querySelector('[role="alert"]')).toBeNull();
+    expect(ui.writes()).toHaveLength(0);
+  },
+);
+
 it("discards the previous party's held priming preview in the new party's form", async () => {
   const ui = mount([]);
   const old = Promise.withResolvers<unknown>();

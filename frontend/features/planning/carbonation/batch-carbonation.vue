@@ -901,11 +901,11 @@ function listReadIsStale(id: string, receipt: NonNullable<typeof listRead>) {
   const current = valveState(device, hass.value?.states);
   return valveState(device, receipt.states).some((value, index) => value !== current[index]);
 }
-const needsListRead = ref(true);
+const listInvalidation = shallowRef<symbol | undefined>(Symbol());
 const connectionOnline = ref(true);
 
 function invalidateList(scopeChanged = false) {
-  needsListRead.value = true;
+  listInvalidation.value = Symbol();
   listRead = undefined;
   // Parent snapshots can invalidate background reads without replacing an explicit readback.
   if (scopeChanged || explicitRead.value === undefined) ++readSequence;
@@ -961,8 +961,10 @@ function read(mode: "regular" | "refresh" | "reconcile" = "regular") {
   )
     return regularRead.promise;
   const sequence = ++readSequence;
-  if (clearDraft) explicitRead.value = sequence;
-  needsListRead.value = false;
+  if (clearDraft) {
+    explicitRead.value = sequence;
+    listInvalidation.value = undefined;
+  }
   const promise = readSnapshot(owner, sequence, clearDraft);
   if (!clearDraft) regularRead = { sequence, connection: owner.connection, promise };
   return promise;
@@ -982,6 +984,10 @@ async function readSnapshot(
     });
     if (sequence !== readSequence) return;
     snapshot.value = result;
+    if (!clearDraft && listInvalidation.value) {
+      listInvalidation.value = undefined;
+      if (error.value === "failed" && !uncertain.value) error.value = undefined;
+    }
     listRead = selected.value ? undefined : receipt;
     if (clearDraft) {
       const expected = unconfirmed;
@@ -1033,7 +1039,7 @@ watch(
     () => props.visible,
     () => props.batchStale,
     connectionOnline,
-    needsListRead,
+    () => listInvalidation.value,
     blocked,
     draftRevision,
   ],
@@ -1107,6 +1113,7 @@ async function openSession(id: string) {
     epoch === viewEpoch &&
     attempt === entrySequence &&
     props.visible &&
+    !listInvalidation.value &&
     sessions.value.some((row) => row.id === id)
   ) {
     listRead = undefined;
@@ -1118,8 +1125,14 @@ async function createSession(mode: "new" | "historical") {
   if (pending.value || uncertain.value) return;
   const epoch = viewEpoch;
   const attempt = ++entrySequence;
-  if (!snapshot.value || needsListRead.value || regularRead) await read();
-  if (epoch === viewEpoch && attempt === entrySequence && props.visible && snapshot.value)
+  if (!snapshot.value || listInvalidation.value || regularRead) await read();
+  if (
+    epoch === viewEpoch &&
+    attempt === entrySequence &&
+    props.visible &&
+    !listInvalidation.value &&
+    snapshot.value
+  )
     enter(mode);
 }
 function enter(mode: NonNullable<typeof form.value>) {
@@ -1289,7 +1302,7 @@ async function mutate(id: string, candidate?: Session, inputs?: ForcedInputs) {
     });
     if (epoch !== viewEpoch) return;
     snapshot.value = result;
-    if (writeSequence === readSequence) needsListRead.value = false;
+    if (writeSequence === readSequence) listInvalidation.value = undefined;
     listRead = undefined;
     unconfirmed = undefined;
     selected.value = candidate === undefined ? undefined : id;
