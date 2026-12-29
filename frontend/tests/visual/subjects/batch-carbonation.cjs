@@ -75,7 +75,7 @@ module.exports = async function batchCarbonation(page, url, width, language) {
   assert.equal(await page.evaluate(() => window.history.length), history);
   await page.evaluate(() => registerPrimingControls());
   async function chooseMethod(value) {
-    const control = panel.locator('ha-selector[name="method"] ha-select');
+    const control = panel.locator(".fields > ha-selector").first().locator("ha-select");
     await control.locator("ha-picker-field").getByRole("button").click();
     const option = await control.evaluate(
       (node, value) => node.options.find((item) => item.value === value).label,
