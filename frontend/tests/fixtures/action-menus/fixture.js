@@ -1160,7 +1160,9 @@ const callWS = async (msg) => {
       if (!hopPassport) throw Error(msg.type);
       if (passportListReply) {
         const reply = passportListReply;
-        if (await reply.promise) throw { code: "unauthorized" };
+        const outcome = await reply.promise;
+        if (outcome === "empty") return [];
+        if (outcome) throw { code: "unauthorized" };
       }
       return structuredClone(passportRows);
     case "brewery/hop_packages/search":

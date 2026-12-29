@@ -732,10 +732,30 @@ const editorQa = {
       const checkBatch = card.getByRole("button", { name: "Check batch state", exact: true });
       await checkBatch.waitFor();
       assert.equal(await save.evaluate((node) => node.disabled), true);
+      const recovery = card.locator(".recovery");
+      const button = recovery.locator("ha-button").filter({ hasText: "Check batch state" });
       await page.evaluate(() => (window.fixture.holdHopRead = Promise.withResolvers()));
       await checkBatch.click();
-      await card.locator(".recovery[aria-busy=true]").waitFor();
-      assert.equal(await checkBatch.evaluate((node) => node.disabled), true);
+      await recovery.and(card.locator("[aria-busy=true]")).waitFor();
+      await page.evaluate(() => {
+        window.fixture.holdHopRead.reject({ code: "unauthorized" });
+        delete window.fixture.holdHopRead;
+      });
+      const failure = recovery.getByText("Could not read the batch. Try checking again.");
+      await failure.waitFor();
+      const bounds = await failure.boundingBox();
+      const reads = () =>
+        page.evaluate(
+          () => window.calls.filter(({ type }) => type === "brewery/batches/get").length,
+        );
+      const previousReads = await reads();
+      await page.evaluate(() => (window.fixture.holdHopRead = Promise.withResolvers()));
+      await checkBatch.click();
+      await recovery.and(card.locator("[aria-busy=true]")).waitFor();
+      assert.equal(await button.evaluate((node) => node.disabled), true);
+      assert.deepEqual(await failure.boundingBox(), bounds);
+      await button.evaluate((node) => node.click());
+      assert.equal(await reads(), previousReads + 1);
       await page.evaluate(() => {
         window.fixture.holdHopRead.resolve();
         delete window.fixture.holdHopRead;

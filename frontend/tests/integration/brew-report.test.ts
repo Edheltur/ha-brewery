@@ -1389,8 +1389,7 @@ it.each(["first", "retry", "retry-fails", "lost", "concurrent", "rights"] as con
       ).toBeGreaterThan(1),
     );
     expect(section.textContent).toContain("No accepted forecast");
-    const pendingButton = fixture.button(label);
-    if (pendingButton) expect(pendingButton).toHaveProperty("disabled", true);
+    expect(fixture.button(label)).toHaveProperty("disabled", true);
     expect(fixture.root.querySelector(".report-chronology")?.textContent).toContain(
       "Journal retained",
     );
@@ -1728,11 +1727,28 @@ it("reconciles an IBU timeout on the same socket across a mismatched report and 
   expect(section.getAttribute("aria-busy")).toBe("false");
   expect(fixture.button("Calculate IBU")).toBeUndefined();
 
-  await fixture.click("Retry");
-  await waitForUi(() => expect(section.getAttribute("aria-busy")).toBe("true"));
-  failedRead.reject({ code: "read_failed" });
-  await waitForUi(() => expect(fixture.button("Retry")).toBeTruthy());
-  expect(section.getAttribute("aria-busy")).toBe("false");
+  const retryButton = fixture.button("Retry")!;
+  const alert = fixture.root.querySelector('ha-alert[role="alert"]');
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    retryButton.click();
+    await nextTick();
+    expect(section.getAttribute("aria-busy")).toBe("true");
+    expect(fixture.button("Retry")).toBe(retryButton);
+    expect(fixture.root.querySelector('ha-alert[role="alert"]')).toBe(alert);
+    expect(retryButton).toMatchObject({ disabled: true, loading: false });
+    retryButton.click();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(retryButton).toHaveProperty("loading", true);
+    failedRead.reject({ code: "read_failed" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fixture.button("Retry")).toBe(retryButton);
+    expect(retryButton).toMatchObject({ disabled: false, loading: false });
+    expect(section.getAttribute("aria-busy")).toBe("false");
+  } finally {
+    vi.useRealTimers();
+  }
   expect(section.textContent).toContain("The calculation response was lost");
   expect(fixture.button("Calculate IBU")).toBeUndefined();
   expect(read).toHaveBeenCalledTimes(2);

@@ -394,6 +394,37 @@ it.each(["create", "edit", "native", "delete"] as const)(
     }
     ui.loseNext();
     await ui.click(operation === "delete" ? /^Confirm deletion$/ : /^Save$/);
+    if (operation === "edit") {
+      const failedGet = Promise.withResolvers<never>();
+      await vi.waitFor(() => expect(ui.button(/^Read saved session$/)).toBeTruthy());
+      const retry = ui.button(/^Read saved session$/)!;
+      const alert = ui.root.querySelector('[role="alert"]');
+      expect(alert).toBeTruthy();
+      const errorText = alert?.textContent;
+      const before = ui.callWS.mock.calls.length;
+      ui.callWS.mockReturnValueOnce(failedGet.promise);
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        retry.click();
+        retry.click();
+        await vi.advanceTimersByTimeAsync(499);
+        expect(ui.callWS.mock.calls.slice(before)).toEqual([
+          [{ type: "brewery/carbonation/get", batch_id: "A" }],
+        ]);
+        expect(ui.button(/^Read saved session$/)).toBe(retry);
+        expect(ui.root.querySelector('[role="alert"]')).toBe(alert);
+        expect(retry).toMatchObject({ disabled: true, loading: false });
+        await vi.advanceTimersByTimeAsync(1);
+        expect(retry).toHaveProperty("loading", true);
+        failedGet.reject({ code: "unauthorized" });
+        await vi.advanceTimersByTimeAsync(0);
+        expect(ui.button(/^Read saved session$/)).toBe(retry);
+        expect(retry).toMatchObject({ disabled: false, loading: false });
+        expect(ui.root.querySelector('[role="alert"]')?.textContent).toBe(errorText);
+      } finally {
+        vi.useRealTimers();
+      }
+    }
     await ui.click(/^Read saved session$/);
     await vi.waitFor(() => expect(ui.button(/^Read saved session$/)).toBeUndefined());
     expect(ui.writes()).toHaveLength(1);

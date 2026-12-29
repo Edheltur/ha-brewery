@@ -1,28 +1,69 @@
 const assert = require("node:assert/strict");
 
-async function observe(panel) {
-  await panel.evaluate((node) => {
-    const waiting = /^(Loading|Загрузка)(…|\.{3})$/u;
+async function observe(panel, allowRetry = false) {
+  await panel.evaluate((node, allowRetry) => {
+    const waiting =
+      /\b(?:loading|saving|calculating)(?:\s|…|\.{3})|(?:Загрузка|Сохранение|Расчёт)(?:\s|…|\.{3})/iu;
     const flashes = [];
-    function inspect(text) {
-      if (waiting.test(text?.trim())) flashes.push(text);
+    const indicator = "ha-spinner, wa-spinner, [role=progressbar]";
+    function excluded(element) {
+      if (!allowRetry) return false;
+      while (element) {
+        const button = element.closest("ha-button");
+        if (button) return button.textContent.trim() === "Read current passports";
+        element = element.getRootNode().host;
+      }
+      return false;
+    }
+    function visible(element) {
+      if (
+        !element?.isConnected ||
+        !element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })
+      )
+        return false;
+      const rect = element.getBoundingClientRect();
+      return rect.width > 1 && rect.height > 1 && getComputedStyle(element).clipPath === "none";
+    }
+    function inspect(candidate, anchor, permitted = false) {
+      if (candidate.nodeType === Node.TEXT_NODE) {
+        if (
+          visible(candidate.parentElement?.isConnected ? candidate.parentElement : anchor) &&
+          waiting.test(candidate.data)
+        )
+          flashes.push(candidate.data);
+        return;
+      }
+      if (!(candidate instanceof Element)) return;
+      const surface = candidate.isConnected ? candidate : anchor;
+      if (!visible(surface) || candidate.matches("[hidden], .sr, .visually-hidden")) return;
+      const permittedIndicator = permitted || excluded(candidate) || excluded(anchor);
+      if (candidate.matches(indicator) && !permittedIndicator) flashes.push(candidate.localName);
+      for (const child of candidate.childNodes) inspect(child, surface, permittedIndicator);
+      if (candidate.shadowRoot)
+        for (const child of candidate.shadowRoot.childNodes)
+          inspect(child, surface, permittedIndicator);
     }
     const observer = new MutationObserver((records) => {
       for (const record of records) {
-        inspect(record.oldValue);
-        if (record.type === "characterData") inspect(record.target.data);
-        for (const child of [...record.addedNodes, ...record.removedNodes])
-          inspect(child.textContent);
+        const anchor =
+          record.target instanceof Element ? record.target : record.target.parentElement;
+        if (visible(anchor) && record.oldValue && waiting.test(record.oldValue))
+          flashes.push(record.oldValue);
+        if (record.type === "characterData" || record.type === "attributes")
+          inspect(record.target, anchor);
+        for (const child of [...record.addedNodes, ...record.removedNodes]) inspect(child, anchor);
       }
     });
     observer.observe(node, {
       childList: true,
       subtree: true,
+      attributes: true,
+      attributeFilter: ["hidden", "style", "class", "loading"],
       characterData: true,
       characterDataOldValue: true,
     });
     window.waitingFlashes = flashes;
-  });
+  }, allowRetry);
 }
 
 async function open(page, url, params) {
@@ -98,7 +139,7 @@ async function passports(page, url) {
   await card.getByRole("button", { name: "Choose package" }).click();
   const section = card.locator("section.passports");
   await section.waitFor();
-  await observe(section);
+  await observe(section, true);
   const retry = section.locator("ha-button").filter({ hasText: "Read current passports" });
   const error = section.getByRole("alert");
   await page.evaluate(() => window.fixture.finishPassportList(true));
@@ -150,9 +191,27 @@ async function passports(page, url) {
   }
   await page.clock.resume();
   await section.locator(".passport-choice").first().waitFor();
+  assert.equal(await section.getByText("No saved packages").count(), 0);
   assert.equal(await error.count(), 0);
   assert.equal(await retry.count(), 0);
+  assert.equal(await section.getAttribute("aria-busy"), "false");
+  assert.ok(await page.evaluate(() => matchMedia("(prefers-reduced-motion: reduce)").matches));
   assert.deepEqual(await page.evaluate(() => window.waitingFlashes), []);
+  await section.getByRole("button", { name: "Cancel", exact: true }).click();
+  await page.evaluate(() => window.fixture.holdPassportList());
+  await card.getByRole("button", { name: "Choose package" }).click();
+  await page.evaluate(() => window.fixture.finishPassportList(true));
+  await retry.waitFor();
+  await page.evaluate(() => window.fixture.holdPassportList());
+  await retry.click();
+  const empty = section.getByText("No saved packages", { exact: true });
+  assert.equal(await empty.count(), 0);
+  assert.equal(await error.isVisible(), true);
+  await page.evaluate(() => window.fixture.finishPassportList("empty"));
+  await empty.waitFor();
+  assert.equal(await error.count(), 0);
+  assert.equal(await section.locator(".passport-choice").count(), 0);
+  assert.equal(await reads(), before + 4);
 }
 
 module.exports = { cooling, passports };

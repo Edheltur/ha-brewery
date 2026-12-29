@@ -11,6 +11,18 @@ test("rejects visible waiting text and waiting text substituted for a value", ()
     "<div>Loading...</div>",
     '<dd>{{ pending ? t("ui.states.loading") : liters }}</dd>',
     "<span v-text=\"hass.localize('ui.common.loading')\" />",
+    '<ha-input value="Loading…" />',
+    '<ha-button label="Расчёт диапазона сценариев…" />',
+    "<small>Calculating scenario range…</small>",
+    '<div class="visually-hidden"><small>{{ t("hop_plan.searching") }}</small></div>',
+    ...[
+      "hop_plan.searching",
+      "hop_plan.range_pending",
+      "hop_plan.preview_initial",
+      "hop_plan.preview_updating",
+      "hop_passport.observation_refreshing",
+      "water.messages.profile_checking",
+    ].map((key) => `<small v-text="pending ? t('${key}') : result" />`),
     "<ha-input :value=\"pending ? 'Calculating…' : amount\" />",
   ])
     assert.equal(lint(template).length, 1, template);
@@ -19,13 +31,14 @@ test("rejects visible waiting text and waiting text substituted for a value", ()
 test("accepts accessible names and scoped initial and screen reader messages", () => {
   assert.deepEqual(
     lint(`
-      <span class="visually-hidden" role="status">{{ t("ui.states.loading") }}</span>
       <ha-button :aria-label="t('ui.states.loading')">Retry</ha-button>
-      <BrewOperationRow :status="t('ui.states.loading')" />
       <dd>{{ pending ? "—" : liters }}</dd>
     `),
     [],
   );
+  const status = `<BrewOperationRow :status="i18n.t('ui.states.loading')" />`;
+  assert.deepEqual(lint(status, "frontend/features/brew/brew-addition-row.vue"), []);
+  assert.equal(lint(status).length, 1);
   const path = "frontend/shared/components/recipe-screen.vue";
   const initial =
     '<div v-if="initial && showLoader" class="status loading">{{ hass.localize("ui.common.loading") }}</div>';

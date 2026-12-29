@@ -705,9 +705,31 @@ function stableJson(value: unknown): string {
 }
 
 let readSequence = 0;
+const explicitRead = shallowRef<number>();
+const showReadRetry = useDelayedPending(() => explicitRead.value !== undefined);
+watch(
+  [
+    () => props.batchId,
+    () => props.visible,
+    () => hass.value?.connection,
+    () => hass.value?.user?.id,
+  ],
+  () => {
+    if (explicitRead.value === undefined) return;
+    ++readSequence;
+    explicitRead.value = undefined;
+  },
+  { flush: "sync" },
+);
 async function read(clearDraft = false) {
-  if (!hass.value) return;
+  if (
+    !hass.value ||
+    explicitRead.value !== undefined ||
+    (clearDraft && (!props.visible || pending.value))
+  )
+    return;
   const sequence = ++readSequence;
+  if (clearDraft) explicitRead.value = sequence;
   try {
     const result = await callBreweryWS(hass.value, {
       type: "brewery/carbonation/get",
@@ -733,6 +755,8 @@ async function read(clearDraft = false) {
     }
   } catch {
     if (sequence === readSequence) error.value = "failed";
+  } finally {
+    if (explicitRead.value === sequence) explicitRead.value = undefined;
   }
 }
 watch(
@@ -879,7 +903,10 @@ function closeForm(confirmed = false) {
   factToDelete.value = undefined;
 }
 const deleteLifetime = new AbortController();
-onScopeDispose(() => deleteLifetime.abort());
+onScopeDispose(() => {
+  ++readSequence;
+  deleteLifetime.abort();
+});
 const removingLabel = computed(() =>
   factToDelete.value
     ? `${t(factToDelete.value.kind === "co2_added" ? "co2_fact" : factToDelete.value.kind)} · ${formatTime(factToDelete.value.at)}`
@@ -1350,7 +1377,13 @@ const showForcedPreview = useDelayedPending(
   </div>
   <div v-if="components === 'ready' && error">
     <p role="alert">{{ t(error) }}</p>
-    <ha-button v-if="uncertain && !reviewedConflict" :disabled.prop="pending" @click="read(true)">
+    <ha-button
+      v-if="uncertain && !reviewedConflict"
+      :disabled.prop="pending || explicitRead !== undefined"
+      :aria-busy="explicitRead !== undefined"
+      :loading.prop="showReadRetry"
+      @click="read(true)"
+    >
       {{ t("retry") }}
     </ha-button>
     <ha-button v-if="reviewedConflict" @click="closeForm()" :disabled.prop="pending">

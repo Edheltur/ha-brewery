@@ -30,6 +30,7 @@ export function useBrewReport(
   const fresh = shallowRef<ReportSnapshot>();
   const calculation = shallowRef<"pending" | "checking">();
   const calculationNotice = shallowRef<string>();
+  let appliedCalculation = false;
   const user = () => hass.value?.user?.id ?? Boolean(hass.value?.user);
   const admin = () => hass.value?.user?.is_admin;
   const connection = () => hass.value?.connection;
@@ -95,9 +96,14 @@ export function useBrewReport(
           const next = { state: current, report: result };
           snapshot.value = next;
           fresh.value = next;
-          if (calculation.value === "checking") calculation.value = undefined;
+          if (calculation.value === "checking") {
+            calculation.value = undefined;
+            if (appliedCalculation) calculationNotice.value = undefined;
+            appliedCalculation = false;
+          }
           const status = result.factual_ibu?.actual?.status;
           if (
+            calculation.value !== "pending" &&
             calculationNotice.value === "outcome_unknown" &&
             (status === "complete" || status === "partial")
           ) {
@@ -132,7 +138,7 @@ export function useBrewReport(
     const client = hass.value;
     const revision = fresh.value?.report.revision;
     if (!client || revision === undefined || !action.value) return;
-    calculationNotice.value = undefined;
+    appliedCalculation = false;
     calculation.value = "pending";
     let timer: ReturnType<typeof setTimeout> | undefined;
     let cancelled = false;
@@ -153,6 +159,7 @@ export function useBrewReport(
         stop,
       ]);
       if (cancelled) return;
+      if (result?.outcome === "applied") appliedCalculation = true;
       if (!result) calculationNotice.value = "outcome_unknown";
       else if (result.outcome === "revision_conflict")
         calculationNotice.value = "revision_conflict";

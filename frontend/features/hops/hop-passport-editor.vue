@@ -38,6 +38,7 @@ const props = defineProps<{
   disabled: boolean;
   cancelDisabled?: boolean;
   saving?: boolean;
+  saveDisabled?: boolean;
 }>();
 const emit = defineEmits<{
   save: [facts: HopFacts, selection: HopSelection];
@@ -330,7 +331,7 @@ function setHomePackaging(value: "" | "vacuum" | "air") {
   facts.home_storage = next;
 }
 function save() {
-  if (props.disabled) return;
+  if (props.disabled || props.saveDisabled) return;
   if (!existing) {
     const today = passportDateToday(props.hass.config?.time_zone);
     if (today !== facts.observed_on) {
@@ -653,7 +654,7 @@ function save() {
         type="button"
         variant="brand"
         :loading.prop="Boolean(saving || refreshIndicator)"
-        :disabled.prop="disabled || refreshingObservation"
+        :disabled.prop="disabled || saveDisabled || refreshingObservation"
         @click="save"
         >{{ t("ui.actions.save") }}</ha-button
       >

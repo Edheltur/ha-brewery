@@ -162,7 +162,7 @@ const limitations = computed(() => [
 const button = useTemplateRef<HTMLElement>("button");
 const status = useTemplateRef<HTMLElement>("status");
 watch(
-  () => props.action,
+  () => Boolean(props.action || props.calculation),
   (action) => {
     const control = button.value;
     if (
@@ -351,7 +351,7 @@ const actionLabel = computed<"first" | "retry">((previous) => props.action ?? pr
       {{ notice ? label(notice) : "" }}
     </p>
     <ha-button
-      v-if="action || calculation === 'pending'"
+      v-if="action || calculation"
       ref="button"
       :disabled="!action"
       :loading.prop="showCalculation"

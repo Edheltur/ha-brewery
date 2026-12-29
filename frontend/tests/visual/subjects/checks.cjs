@@ -5,7 +5,7 @@ module.exports = async function runSubject(name, scenarios, url, withPage) {
     const { cooling, passports } = require("./waiting-feedback.cjs");
     const viewport = { width: 344, height: 900 };
     await withPage({ viewport }, (page) => cooling(page, url), "ru");
-    await withPage({ viewport }, (page) => passports(page, url), "en");
+    await withPage({ viewport, reducedMotion: "reduce" }, (page) => passports(page, url), "en");
     return true;
   }
 

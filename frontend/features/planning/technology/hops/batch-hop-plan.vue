@@ -593,7 +593,6 @@ async function calculate(search: boolean, range = false) {
     key === calculationKey.value;
   calculationPending.value = range ? "range" : search ? "search" : "preview";
   const previous = calculation.value;
-  calculationError.value = undefined;
   try {
     const response = await readPassportDeadline(
       range
@@ -619,6 +618,7 @@ async function calculate(search: boolean, range = false) {
     )
       return;
     clearTimeout(expiry);
+    calculationError.value = undefined;
     calculation.value = response;
     if (!range) searchResult.value = search;
     aging.value = response.draft;
@@ -957,7 +957,6 @@ function recheck() {
       epoch === props.session.connectionEpoch &&
       user?.id === hass.value?.user?.id &&
       Boolean(hass.value?.user);
-    recheckFailed.value = false;
     busyOperation.value = "recheck";
     status.value = "busy";
     try {
@@ -1035,7 +1034,6 @@ function submit(preview: boolean) {
       onlineContext.value &&
       epoch === props.session.connectionEpoch &&
       hass.value?.user?.id === user;
-    if (preview) refreshError.value = false;
     busyOperation.value = preview ? "refresh" : "save";
     status.value = "busy";
     if (!preview) {
@@ -1074,6 +1072,7 @@ function submit(preview: boolean) {
         );
         if (current() && writable.value && base.value === snapshot) {
           aging.value = response;
+          refreshError.value = false;
           refreshAging.value = true;
         }
         return;

@@ -158,7 +158,8 @@ watch(
     }
     const ready = () => {
       connected.value = true;
-      if (!attempt.value && !editor.value) void load();
+      if (!attempt.value && (!editor.value || (!editor.value.passport && !listCurrent.value)))
+        void load();
     };
     const disconnected = () => {
       invalidateRead();
@@ -270,6 +271,7 @@ async function write(change: Change) {
     blocked.value ||
     !connected.value ||
     !canWrite.value ||
+    (change.kind === "create" && !listCurrent.value) ||
     (change.kind === "delete" && !canDelete.value)
   )
     return;
@@ -356,6 +358,7 @@ function openEditor(event: Event, passport?: HopPassport) {
 function closeEditor() {
   if (attempt.value) return;
   editor.value = undefined;
+  if (!listCurrent.value && failedRead.value === undefined) void load();
   void nextTick(() => {
     const trigger = focusReturn.value?.isConnected ? focusReturn.value : newButton.value;
     if (trigger) void restoreDeletionFocus(trigger, () => live && !editor.value);
@@ -426,10 +429,11 @@ function save(facts: HopFacts, selection: HopSelection) {
         :passport="editor.passport"
         :cancel-disabled="Boolean(attempt)"
         :saving="showWriteIndicator"
+        :save-disabled="!editor.passport && !listCurrent"
         :disabled="
           !canWrite ||
           !connected ||
-          blocked ||
+          (editor.passport ? blocked : pending || Boolean(attempt)) ||
           failure === 'conflict' ||
           failure === 'review_create'
         "
