@@ -675,4 +675,69 @@ async function manage(page, url, language, dark) {
   assert.equal(await aa.inputValue(), "");
 }
 
-module.exports = { check, manage, coldPicker };
+async function deletion(page, url, width, language, manage) {
+  const params = new URLSearchParams({ hopPassport: "", passportDeletion: "", lang: language });
+  if (manage) params.set("managePassports", "");
+  else params.set("batch", "planned");
+  await page.goto(new URL("?" + params, url).href);
+  const card = page.locator(manage ? "brewery-hop-packages-card" : "brewery-card");
+  assert.deepEqual(
+    await card.evaluate((element) => {
+      document.documentElement.style.fontSize = element.style.fontSize = "28px";
+      document.documentElement.style.setProperty("--ha-font-size-m", "28px");
+      element.style.setProperty("--ha-font-size-m", "28px");
+      return [element.getBoundingClientRect().width, getComputedStyle(element).fontSize];
+    }),
+    [width, "28px"],
+  );
+  const ru = language === "ru";
+  const saved = card.locator("ul.passports > li").filter({ hasText: /5[,.]01/ });
+  if (manage) {
+    await saved.locator(".passport-choice").click();
+  } else {
+    await card.locator(".batches ha-list-item-button").click();
+    await card.locator("#batch-tab-technology").click();
+    await card
+      .getByRole("button", { name: ru ? "Изменить план охмеления" : "Edit hop plan" })
+      .click();
+    await card.getByRole("button", { name: ru ? "Выбрать пачку" : "Choose package" }).click();
+    await saved.locator("ha-icon-button").click();
+  }
+  const editor = card.locator(".passport-editor");
+  const notes = editor.getByRole("textbox", { name: ru ? "Примечание" : "Notes", exact: true });
+  await notes.fill("Unsaved deletion draft");
+  const trigger = editor.getByRole("button", { name: ru ? "Удалить" : "Delete", exact: true });
+  const dialog = page.locator("brewery-delete-dialog");
+  const label = dialog.locator("li");
+  const cancel = dialog.getByRole("button", { name: ru ? "Отмена" : "Cancel", exact: true });
+  const confirm = dialog.getByRole("button", { name: ru ? "Удалить" : "Delete", exact: true });
+  for (const close of [
+    () => cancel.click(),
+    () => page.keyboard.press("Escape"),
+    () => page.goBack(),
+  ]) {
+    await trigger.click();
+    await label.waitFor();
+    assert.match(await label.innerText(), /Magnum ExperimentalNorthernBrewer.*5[,.]01/);
+    assert.doesNotMatch(await label.innerText(), /Unsaved|ea3cc848/);
+    for (const locator of [label, cancel, confirm]) {
+      const bounds = await locator.boundingBox();
+      assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= width + 24);
+    }
+    await close();
+    await dialog.waitFor({ state: "detached" });
+    await page.waitForFunction(() => !history.state?.dialog);
+    await trigger.evaluate((button) => {
+      if (button.getRootNode().activeElement !== button) throw Error("Delete did not regain focus");
+    });
+    assert.equal(await notes.inputValue(), "Unsaved deletion draft");
+  }
+  assert.equal(
+    await page.evaluate(
+      () => calls.filter(({ type }) => type === "brewery/hop_packages/delete").length,
+    ),
+    0,
+  );
+}
+
+module.exports = { check, manage, coldPicker, deletion };

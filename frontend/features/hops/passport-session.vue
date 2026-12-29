@@ -2,7 +2,7 @@
 import { computed, nextTick, onScopeDispose, ref, shallowRef, useTemplateRef, watch } from "vue";
 import { callBreweryWS, wsErrorCode, type HomeAssistant } from "../../websocket/home-assistant";
 import { useI18n } from "../../shared/localization/localization";
-import { restoreDeletionFocus } from "../../shared/ha/ha-confirm-deletion";
+import { confirmDeletion, restoreDeletionFocus } from "../../shared/ha/ha-confirm-deletion";
 import { useHaComponents } from "../../shared/ha/ha-components";
 import { decimalFormatter } from "../../shared/forms/form-values";
 import { useDelayedPending } from "../../shared/components/use-delayed-pending";
@@ -50,9 +50,11 @@ const format = computed(() =>
 );
 const host = useTemplateRef<HTMLElement>("host");
 const newButton = useTemplateRef<HTMLElement>("newButton");
-const cancelDelete = useTemplateRef<HTMLElement>("cancelDelete");
 const components = useHaComponents(
-  () => ["buttons", "lists"],
+  () =>
+    client().user?.is_admin && props.writable
+      ? ["buttons", "lists", "dialog"]
+      : ["buttons", "lists"],
   () => (active() ? props.hass : undefined),
   () => host.value,
 );
@@ -77,25 +79,13 @@ const rows = computed(() => {
   const groups = new Map<string, string[]>();
   const entries = passports.value.map((row) => {
     const { id, facts } = row.package;
-    const name = facts.name;
-    const details = [
-      facts.declared_aa_pct === undefined
-        ? locale.value.t("hop_passport.unknown_aa")
-        : `${locale.value.t("hop_passport.label_aa")} ${format.value(facts.declared_aa_pct)} %`,
-      facts.growing_origin?.place,
-      facts.harvest_year?.value,
-    ]
-      .filter((value) => value !== undefined)
-      .join(" · ");
-    const retail = displayDate(facts.retail_repacked);
-    const purchase = displayDate(facts.purchased);
     const key = managing.value ? passportDisplayKey(facts) : undefined;
     if (key !== undefined) {
       const group = groups.get(key) ?? [];
       group.push(id);
       groups.set(key, group);
     }
-    return { row, id, name, details, retail, purchase, key };
+    return { row, id, key };
   });
   for (const group of groups.values()) group.sort();
   return entries.map((entry) => {
@@ -106,7 +96,7 @@ const rows = computed(() => {
         : group && group.length > 1
           ? group.indexOf(entry.id) + 1
           : undefined;
-    return { ...entry, number, displayName: number ? `${entry.name} · №${number}` : entry.name };
+    return { ...entry, number, ...passportDescription(entry.row.package.facts, number) };
   });
 });
 watch(
@@ -117,10 +107,9 @@ watch(
   { flush: "sync" },
 );
 const editor = shallowRef<{ passport?: HopPassport }>();
-const confirmation = shallowRef<HopPassport>();
+const confirmation = shallowRef<AbortController>();
 const finishing = ref(false);
 const focusReturn = shallowRef<HTMLElement>();
-const deleting = shallowRef<HTMLElement>();
 const loading = ref(false);
 const failure = ref<"refused" | "uncertain" | "conflict" | "review_create">();
 const listReadErrors = {
@@ -183,6 +172,7 @@ let readVersion = 0;
 let writeVersion = 0;
 onScopeDispose(() => {
   live = false;
+  closeConfirmation();
   clearTimeout(timer);
 });
 
@@ -197,7 +187,6 @@ watch(
   () => {
     writeVersion++;
     setUncertain();
-    if (!attempt.value && !canDelete.value) closeConfirmation();
   },
   { flush: "sync" },
 );
@@ -447,22 +436,86 @@ function closeEditor() {
     if (trigger) void restoreDeletionFocus(trigger, () => live && !editor.value);
   });
 }
+function passportDescription(facts: HopFacts, number?: number) {
+  const details = [
+    facts.declared_aa_pct === undefined
+      ? locale.value.t("hop_passport.unknown_aa")
+      : `${locale.value.t("hop_passport.label_aa")} ${format.value(facts.declared_aa_pct)} %`,
+    facts.growing_origin?.place,
+    facts.harvest_year?.value,
+  ]
+    .filter((value) => value !== undefined)
+    .join(" · ");
+  return {
+    displayName: number ? `${facts.name} · №${number}` : facts.name,
+    details,
+    retail: displayDate(facts.retail_repacked),
+    purchase: displayDate(facts.purchased),
+  };
+}
+function passportLabel(entry: ReturnType<typeof passportDescription>) {
+  return [
+    entry.displayName,
+    entry.details,
+    entry.retail && `${locale.value.t("hop_passport.retail")} · ${entry.retail}`,
+    entry.purchase && `${locale.value.t("hop_passport.purchase")} · ${entry.purchase}`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+watch(
+  [active, managing, editor, canDelete, listBlocked, () => client().user?.id],
+  closeConfirmation,
+  { flush: "sync" },
+);
+
 function askDelete(event: Event, passport: HopPassport) {
-  if (!canDelete.value || listBlocked.value) return;
-  deleting.value = event.currentTarget as HTMLElement;
-  confirmation.value = passport;
-  failure.value = undefined;
-  void nextTick(() => {
-    if (cancelDelete.value)
-      void restoreDeletionFocus(cancelDelete.value, () => live && Boolean(confirmation.value));
+  const trigger = event.currentTarget;
+  const current = editor.value;
+  const entry = rows.value.find(({ id }) => id === passport.package.id);
+  if (
+    !(trigger instanceof HTMLElement) ||
+    !active() ||
+    !canDelete.value ||
+    components.stateOf("dialog") !== "ready" ||
+    listBlocked.value ||
+    confirmation.value ||
+    !entry ||
+    !current
+  )
+    return;
+  const controller = new AbortController();
+  const user = client().user?.id;
+  const isCurrent = () =>
+    live && active() && current === editor.value && user === client().user?.id;
+  confirmation.value = controller;
+  const focusTrigger = () => nextTick(() => restoreDeletionFocus(trigger, isCurrent));
+  confirmDeletion(trigger, {
+    title: locale.value.t("ui.deletion.delete") ?? "",
+    text: locale.value.t("hop_passport.delete_question") ?? "",
+    items: [passportLabel(passportDescription(passport.package.facts, entry.number))],
+    cancel: locale.value.t("ui.actions.cancel") ?? "",
+    confirm: locale.value.t("ui.deletion.delete") ?? "",
+    signal: controller.signal,
+    waitForHistory: true,
+    accept: () => {
+      if (!isCurrent() || confirmation.value !== controller || controller.signal.aborted) return;
+      confirmation.value = undefined;
+      void write({ kind: "delete", previous: passport }).then(() => {
+        if (!attempt.value && failure.value === "refused") void focusTrigger();
+      });
+    },
+    closed: (accepted) => {
+      if (confirmation.value === controller) confirmation.value = undefined;
+      if (!accepted) void focusTrigger();
+    },
   });
 }
 function closeConfirmation() {
-  if (attempt.value) return;
+  const current = confirmation.value;
   confirmation.value = undefined;
-  void nextTick(() => {
-    if (deleting.value) void restoreDeletionFocus(deleting.value, () => live);
-  });
+  current?.abort();
 }
 function save(facts: HopFacts, selection: HopSelection) {
   const previous = editor.value?.passport;
@@ -528,13 +581,13 @@ function save(facts: HopFacts, selection: HopSelection) {
       }}
     </ha-button>
 
-    <div v-if="editor" v-show="!confirmation">
+    <div v-if="editor">
       <HopPassportEditor
         v-if="editor"
         :hass="hass"
         :passport="editor.passport"
         :cancel-disabled="Boolean(attempt)"
-        :saving="showWriteIndicator"
+        :saving="showWriteIndicator && attempt?.kind !== 'delete'"
         :save-disabled="!listCurrent"
         :disabled="
           !canWrite ||
@@ -552,7 +605,10 @@ function save(facts: HopFacts, selection: HopSelection) {
           type="button"
           appearance="plain"
           variant="danger"
-          :disabled.prop="listBlocked || failure === 'conflict'"
+          :disabled.prop="
+            listBlocked || failure === 'conflict' || components.stateOf('dialog') !== 'ready'
+          "
+          :loading.prop="showWriteIndicator && attempt?.kind === 'delete'"
           @click="askDelete($event, editor.passport)"
           >{{ locale.t("ui.deletion.delete") }}</ha-button
         >
@@ -594,17 +650,7 @@ function save(facts: HopFacts, selection: HopSelection) {
             <ha-icon-button
               v-if="canWrite && !managing"
               :path="pencilIcon"
-              :label="
-                [
-                  locale.t('hop_passport.edit'),
-                  entry.displayName,
-                  entry.details,
-                  entry.retail && `${locale.t('hop_passport.retail')} · ${entry.retail}`,
-                  entry.purchase && `${locale.t('hop_passport.purchase')} · ${entry.purchase}`,
-                ]
-                  .filter(Boolean)
-                  .join(' · ')
-              "
+              :label="`${locale.t('hop_passport.edit')} · ${passportLabel(entry)}`"
               :disabled.prop="listBlocked"
               @click="openEditor($event, entry.row)"
             />
@@ -642,39 +688,6 @@ function save(facts: HopFacts, selection: HopSelection) {
         </ha-button>
       </div>
     </div>
-    <div
-      v-if="confirmation"
-      class="confirmation"
-      role="group"
-      :aria-label="locale.t('hop_passport.delete_question')"
-    >
-      <p>{{ locale.t("hop_passport.delete_question") }}</p>
-      <p>
-        {{
-          rows.find((row) => row.id === confirmation?.package.id)?.displayName ??
-          confirmation.package.facts.name
-        }}
-      </p>
-      <div class="actions">
-        <ha-button
-          ref="cancelDelete"
-          type="button"
-          appearance="plain"
-          :disabled.prop="Boolean(attempt)"
-          @click="closeConfirmation"
-          >{{ locale.t("ui.actions.cancel") }}</ha-button
-        >
-        <ha-button
-          type="button"
-          variant="danger"
-          :disabled.prop="listBlocked || !canDelete"
-          :loading.prop="showWriteIndicator"
-          @click="write({ kind: 'delete', previous: confirmation })"
-        >
-          {{ locale.t("ui.deletion.delete") }}
-        </ha-button>
-      </div>
-    </div>
   </section>
 </template>
 
@@ -708,10 +721,6 @@ ha-list-item-button::part(supporting-text) {
 .passport-description {
   display: grid;
   min-inline-size: 0;
-}
-.confirmation {
-  display: grid;
-  gap: var(--ha-space-2, 8px);
 }
 .actions {
   display: flex;

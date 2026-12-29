@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { distinguishHopAlpha } from "../../shared/formatting/hop-alpha-format";
 import IngredientIcon from "./ingredient-icon.vue";
 import { fermentableAppearanceKind } from "./ingredient-appearance";
 import { computed } from "vue";
@@ -45,22 +46,15 @@ function amountText(
 const normalized = computed(
   () => new Map(props.normalizedIngredients?.map((dose) => [`${dose.array}:${dose.index}`, dose])),
 );
-const alphaGroups = computed(() => {
-  const groups = new Map<string, Set<number>>();
-  for (const [index, hop] of (props.recipe.ingredients.hop_additions ?? []).entries()) {
-    if (props.unknownHopAaIndices?.includes(index)) continue;
-    const value = hop.alpha_acid?.value;
-    if (value === undefined) continue;
-    const key = alphaKey(hop.name, value);
-    const values = groups.get(key) ?? new Set<number>();
-    values.add(value);
-    groups.set(key, values);
-  }
-  return groups;
-});
-function alphaKey(name: string, value: number) {
-  return JSON.stringify([name, format.value.number(value, "%", "recipeTarget")]);
-}
+const displayAlpha = computed(() =>
+  distinguishHopAlpha(
+    format.value,
+    (props.recipe.ingredients.hop_additions ?? []).map((hop, index) => [
+      hop.name,
+      props.unknownHopAaIndices?.includes(index) ? undefined : hop.alpha_acid?.value,
+    ]),
+  ),
+);
 function secondaryText(
   kind: string,
   index: number,
@@ -77,14 +71,9 @@ function secondaryText(
   const grain = "type" in item && item.type === "grain";
   const parts: (string | undefined)[] = [];
   if (alpha !== undefined) {
-    const collision = (alphaGroups.value.get(alphaKey(item.name, alpha))?.size ?? 0) > 1;
     parts.push(
       t("recipe.composition.alpha", {
-        value:
-          format.value.quantity(
-            { value: alpha, unit: "%" },
-            collision ? "source" : "recipeTarget",
-          ) ?? "",
+        value: displayAlpha.value(item.name, alpha) + " %",
       }),
     );
   }

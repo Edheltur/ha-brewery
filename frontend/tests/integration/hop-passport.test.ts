@@ -1,10 +1,16 @@
 // @vitest-environment happy-dom
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { createApp, h, nextTick, shallowRef } from "vue";
 import PassportSelect from "../../features/hops/passport-select.vue";
 import HopPassportPicker from "../../features/hops/hop-passport-picker.vue";
 import type { HopPassport } from "../../features/hops/hop-passport";
 import type { HomeAssistant } from "../../websocket/home-assistant";
+
+import { installBreweryCardFixture } from "../fixtures/brewery-card";
+import { dialogButton, manageDeleteDialog } from "../fixtures/brewery-card-dialogs";
+import { waitForUi } from "../wait-for-ui";
+
+installBreweryCardFixture();
 
 const list = "brewery/hop_packages/list";
 const create = "brewery/hop_packages/create";
@@ -32,6 +38,7 @@ async function flush() {
   await nextTick();
 }
 async function mount(call: (request: Record<string, unknown>) => unknown, admin = false) {
+  const dialog = manageDeleteDialog(onTestFinished);
   const request = vi.fn(async (message: Record<string, unknown>) => call(message));
   const client = shallowRef<HomeAssistant>({
     language: "en",
@@ -86,7 +93,26 @@ async function mount(call: (request: Record<string, unknown>) => unknown, admin 
     host.querySelectorAll<HTMLElement>("ha-icon-button")[index].click();
     await flush();
   }
-  return { host, request, context, selectedId, client, picked, closed, click, input, back, edit };
+  async function answerDeletion(label: "Delete" | "Cancel") {
+    await waitForUi(() => expect(dialogButton(dialog(), label)).toBeDefined());
+    dialogButton(dialog(), label)!.click();
+    await flush();
+  }
+  return {
+    host,
+    request,
+    context,
+    selectedId,
+    client,
+    picked,
+    closed,
+    click,
+    input,
+    back,
+    edit,
+    dialog,
+    answerDeletion,
+  };
 }
 
 it("selects colliding passports by ID and saves a comma AA with month precision and explicit origin", async () => {
@@ -270,10 +296,10 @@ it("confirms deletion, preserves the passport after refusal and disables deletio
   await ui.edit();
   await ui.click("Delete");
   expect(ui.request).toHaveBeenCalledTimes(1);
-  await ui.click("Cancel");
+  await ui.answerDeletion("Cancel");
   expect(ui.request).toHaveBeenCalledTimes(1);
   await ui.click("Delete");
-  await ui.click("Delete");
+  await ui.answerDeletion("Delete");
   expect(ui.host.textContent).toContain("The server rejected the request");
   expect(ui.host.querySelector("li strong")?.textContent).toBe("Northern Brewer");
   ui.client.value = { ...ui.client.value, user: { id: "brewer", is_admin: false } };
@@ -283,6 +309,62 @@ it("confirms deletion, preserves the passport after refusal and disables deletio
       (item) => item.textContent?.trim() === "Delete",
     ),
   ).toBe(false);
+});
+
+it("names the saved passport, retains the draft on cancellation, and drops a stale confirmation", async () => {
+  const row = passport("first", 3);
+  row.package.facts.declared_aa_pct = 5.01;
+  row.package.facts.purchased = { value: "2026-10", precision: "month", source: "reported" };
+  const duplicate = { ...row, package: { ...row.package, id: "second" } };
+  const ui = await mount(({ type }) => {
+    if (type !== list) throw Error(String(type));
+    return [duplicate, row];
+  }, true);
+  await ui.edit(1);
+  const input = ".passport-editor > label ha-input";
+  await ui.input(input, "Unsaved Cascade");
+  await ui.click("Delete");
+  const label = ui.dialog()?.shadowRoot?.querySelector("li")?.textContent;
+  expect(label).toMatch(/Northern Brewer · №1.*5\.01 %.*10\/2026/);
+  expect(label).not.toContain("Unsaved Cascade");
+  await ui.answerDeletion("Cancel");
+  expect(ui.host.querySelector<HTMLInputElement>(input)?.value).toBe("Unsaved Cascade");
+
+  await ui.click("Delete");
+  const confirm = dialogButton(ui.dialog(), "Delete")!;
+  ui.client.value = { ...ui.client.value, user: { id: "different-admin", is_admin: true } };
+  await flush();
+  expect(ui.dialog()).toBeNull();
+  confirm.click();
+  expect(ui.request.mock.calls.every(([request]) => request.type === list)).toBe(true);
+});
+
+it("reads back a revision conflict and keeps the editor draft", async () => {
+  const before = passport("first", 3);
+  const after = {
+    ...before,
+    revision: 4,
+    package: {
+      ...before.package,
+      facts: { ...before.package.facts, name: "Externally updated" },
+    },
+  };
+  let current = before;
+  const ui = await mount((message) => {
+    if (message.type === list) return [current];
+    expect(message).toEqual({ type: remove, package_id: "first", expected_revision: 3 });
+    current = after;
+    throw { code: "revision_conflict" };
+  }, true);
+  await ui.edit();
+  const field = ".passport-editor > label ha-input";
+  await ui.input(field, "Draft");
+  await ui.click("Delete");
+  await ui.answerDeletion("Delete");
+  expect(ui.request.mock.calls.map(([message]) => message.type)).toEqual([list, remove, list]);
+  expect(ui.host.querySelector<HTMLInputElement>(field)?.value).toBe("Draft");
+  expect(ui.host.querySelector("li strong")?.textContent).toBe("Externally updated");
+  expect(ui.dialog()).toBeNull();
 });
 
 it.each([
@@ -313,7 +395,7 @@ it.each([
     } else {
       await ui.edit();
       await ui.click("Delete");
-      await ui.click("Delete");
+      await ui.answerDeletion("Delete");
     }
     expect(ui.request.mock.calls.filter(([request]) => request.type === command)).toEqual([
       [expect.objectContaining({ type: command, package_id: "first", expected_revision: 1 })],
@@ -364,7 +446,8 @@ it.each([
         ui.host.querySelector<HTMLInputElement>(".passport-editor > label ha-input")?.value,
       ).toBe("Draft on A");
     } else {
-      expect(ui.host.textContent).toContain("Permanently delete the selected passport?");
+      expect(ui.dialog()).toBeNull();
+      expect(ui.host.querySelector(".passport-editor")).toBeTruthy();
     }
   },
 );
@@ -694,7 +777,7 @@ it.each(["aging", "refused"] as const)(
       const basis = ui.host.querySelector<HTMLElement & { header: string }>(
         ".passport-editor ha-expansion-panel",
       );
-      expect(basis?.getAttribute("header")).toBe("Calculation basis");
+      expect(basis).toMatchObject({ header: "Calculation basis" });
       expect(basis?.textContent).toContain("industrial storage conditions up to purchase");
       await ui.input("input[aria-label='Retail repacking']", "2026-12");
       // A reported month is distinct from an unknown date even when the preview gives zero retail days.

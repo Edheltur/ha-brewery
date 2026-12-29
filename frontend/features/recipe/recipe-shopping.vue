@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { distinguishHopAlpha } from "../../shared/formatting/hop-alpha-format";
 import IngredientIcon from "./ingredient-icon.vue";
 import { computed, nextTick, onScopeDispose, shallowRef, useTemplateRef, watch } from "vue";
 import unitFactors from "../../shared/formatting/shopping-units.json";
@@ -281,27 +282,16 @@ function quantityError(row: (typeof rows.value)[number]) {
   const zero = editorFormat.value.number(0, row.unit, "source");
   return t("ui.form.number_gt", { min: unit ? `${zero} ${unit}` : zero });
 }
-const collidingAlphaAcids = computed(() => {
-  const groups = new Map<string, Set<number>>();
-  for (const row of rows.value) {
-    if (row.alphaAcid === undefined) continue;
-    const compact = editorFormat.value.number(row.alphaAcid, "%", "recipeTarget");
-    const key = JSON.stringify([baseLabel(row), compact]);
-    const values = groups.get(key) ?? new Set<number>();
-    values.add(row.alphaAcid);
-    groups.set(key, values);
-  }
-  return groups;
-});
+const displayAlpha = computed(() =>
+  distinguishHopAlpha(
+    editorFormat.value,
+    rows.value.map((row) => [baseLabel(row), row.alphaAcid]),
+  ),
+);
 
 function alphaAcidSuffix(row: ShoppingRow) {
   if (row.alphaAcid === undefined) return "";
-  const format = editorFormat.value;
-  const compact = format.number(row.alphaAcid, "%", "recipeTarget");
-  const key = JSON.stringify([baseLabel(row), compact]);
-  const distinct = collidingAlphaAcids.value.get(key)?.size ?? 0;
-  const value = distinct > 1 ? format.number(row.alphaAcid, "%", "source") : compact;
-  return ` (${value} % AA)`;
+  return ` (${displayAlpha.value(baseLabel(row), row.alphaAcid)} % AA)`;
 }
 
 function rowLabel(row: (typeof rows.value)[number]) {

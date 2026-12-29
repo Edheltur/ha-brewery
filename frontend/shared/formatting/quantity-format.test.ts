@@ -221,3 +221,15 @@ it.each([
     expect(format.number(-0.49, "g", "carbonation")).toBe("> -1");
   },
 );
+
+it.each([
+  ["en", "."],
+  ["ru", ","],
+])("formats %s forecasts independently of whole recipe IBU", async (language, separator) => {
+  const format = createQuantityFormatter(await localization(language), language);
+  expect([undefined, null, 0, 0.04, 0.05, 24.94].map((value) => format.hopForecast(value))).toEqual(
+    ["—", "—", "0 IBU", `<0${separator}1 IBU`, `0${separator}1 IBU`, `24${separator}9 IBU`],
+  );
+  expect(format.hopForecastRange(0.04, 0.05)).toBe(`<0${separator}1 – 0${separator}1 IBU`);
+  expect(format.quantity({ unit: "IBUs", value: 24.94 }, "recipeTarget")).toBe("25 IBU");
+});

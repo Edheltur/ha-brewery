@@ -192,6 +192,20 @@ let passportRows = [
     },
   },
 ];
+if (params.has("passportDeletion")) {
+  passportRows = passportRows.map((row, index) => ({
+    ...row,
+    package: {
+      ...row.package,
+      facts: {
+        ...row.package.facts,
+        name: "Magnum " + "ExperimentalNorthernBrewer".repeat(4),
+        declared_aa_pct: index === 0 ? 5.01 : 5.04,
+      },
+    },
+  }));
+}
+
 const rangeHop = {
   name: "Cascade",
   amount: { unit: "g", value: 31.5 },
@@ -2527,6 +2541,22 @@ el.addEventListener("show-dialog", async ({ detail }) => {
   await detail.dialogImport();
   const dialog = document.createElement(detail.dialogTag);
   dialog.params = detail.dialogParams;
+  if (params.has("passportDeletion") && detail.dialogTag === "brewery-delete-dialog") {
+    const previous = history.state;
+    const back = () => {
+      if (history.state?.dialog !== detail.dialogTag) dialog.closeDialog();
+    };
+    history.pushState({ ...previous, dialog: detail.dialogTag }, "");
+    window.addEventListener("popstate", back);
+    dialog.addEventListener(
+      "dialog-closed",
+      () => {
+        window.removeEventListener("popstate", back);
+        if (history.state?.dialog === detail.dialogTag) history.back();
+      },
+      { once: true },
+    );
+  }
   document.body.append(dialog);
   if (carbonationActions && detail.dialogTag === "brewery-delete-dialog") {
     dialog.shadowRoot.querySelector("ha-dialog").addEventListener(

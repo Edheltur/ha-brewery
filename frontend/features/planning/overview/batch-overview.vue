@@ -1,8 +1,8 @@
 <script setup lang="ts">
+import { createQuantityFormatter } from "../../../shared/formatting/quantity-format";
 import { computed, nextTick, useTemplateRef } from "vue";
 import { useRecipeScreenUi } from "../../../shared/components/recipe-screen-ui";
 import { formatDateTime } from "../../../shared/formatting/date-time-format";
-import { decimalFormatter } from "../../../shared/forms/form-values";
 import type { Commands } from "../../../websocket/models.jsonschema";
 import HopRangeResult from "../hop-range-result.vue";
 import RecipeIngredients from "../../recipe/recipe-ingredients.vue";
@@ -19,7 +19,7 @@ const props = defineProps<{
   reloadRequired: boolean;
   focusHeading: () => boolean;
 }>();
-const { hass, i18n } = useRecipeScreenUi();
+const { hass, i18n, language, numberFormat } = useRecipeScreenUi();
 const overview = useTemplateRef<HTMLElement>("overview");
 
 function restoreOverviewFocus() {
@@ -31,8 +31,7 @@ function restoreOverviewFocus() {
 const acceptedIbu = computed(() => {
   const ibu = props.batch.effective_hop_ibu;
   if (ibu === undefined) return undefined;
-  const format = decimalFormatter(hass.value?.language ?? "en", hass.value?.locale?.number_format);
-  return format(Math.round(ibu * 10) / 10);
+  return createQuantityFormatter(i18n.value, language.value, numberFormat.value).hopForecast(ibu);
 });
 
 const historicalDates = computed(() => {
@@ -63,7 +62,7 @@ const historicalDates = computed(() => {
       :i18n="i18n"
     />
     <p v-if="acceptedIbu !== undefined">
-      {{ i18n.t("hop_plan.saved_forecast") }} · {{ acceptedIbu }} IBU
+      {{ i18n.t("hop_plan.saved_forecast") }} · {{ acceptedIbu }}
     </p>
     <HopRangeResult v-if="batch.effective_hop_range" :range="batch.effective_hop_range" />
     <RecipeDiagnostics

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { createQuantityFormatter } from "../../shared/formatting/quantity-format";
 import { computed } from "vue";
 import { useRecipeScreenUi } from "../../shared/components/recipe-screen-ui";
 import { decimalFormatter } from "../../shared/forms/form-values";
@@ -9,7 +10,7 @@ const props = defineProps<{
   range: Range;
   markers?: { forecast: number; target?: number };
 }>();
-const { hass, i18n } = useRecipeScreenUi();
+const { hass, i18n, language, numberFormat } = useRecipeScreenUi();
 const format = computed(() =>
   decimalFormatter(hass.value?.language ?? "en", hass.value?.locale?.number_format),
 );
@@ -21,8 +22,11 @@ const coverage = computed(() => {
   const [checked, total] = props.range.coverage.split("/");
   return { checked, total, partial: checked !== total };
 });
+const quantities = computed(() =>
+  createQuantityFormatter(i18n.value, language.value, numberFormat.value),
+);
 function ibu(value: number) {
-  return format.value(Math.round(value * 10) / 10);
+  return quantities.value.hopForecast(value, false);
 }
 const description = computed(() => {
   const pair = bounds.value;

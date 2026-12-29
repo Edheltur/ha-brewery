@@ -504,14 +504,9 @@ function doseText(row: Row, index: number, kind: (typeof allDoseKinds)[number]) 
 
 function rangeText(range: ScenarioRange, labelOnly = false) {
   const { bounds, coverage, reason } = range;
-  const lower = bounds && ibuText(bounds.lower_ibu);
-  const upper = bounds && ibuText(bounds.upper_ibu);
-  const value =
-    lower && upper
-      ? lower === upper
-        ? lower
-        : `${lower} – ${upper}`
-      : (t("hop_plan.range_unavailable") ?? "");
+  const value = bounds
+    ? quantities.value.hopForecastRange(bounds.lower_ibu, bounds.upper_ibu)
+    : (t("hop_plan.range_unavailable") ?? "");
   const label = t(labelOnly ? "hop_plan.range_label_result" : "hop_plan.range_result", {
     value,
     coverage: coverage ?? "0/?",
@@ -853,7 +848,7 @@ const showCalculation = useDelayedPending(() => calculationPending.value);
             {{ t("hop_plan.saved_forecast") }} · {{ ibuText(saved.forecast.baseline_ibu) }}
           </p>
           <p v-if="authorIbu?.value !== undefined">
-            {{ t("hop_plan.author") }} · {{ quantity(authorIbu) }}
+            {{ t("hop_plan.author") }} · {{ quantities.quantity(authorIbu, "recipeTarget") }}
           </p>
           <template v-if="calculation">
             <p v-for="reason in missingDetails" :key="reason">{{ reason }}</p>
