@@ -104,11 +104,13 @@ diagrams:
     @uv run --no-sync python scripts/model_diagrams.py
 
 # Run the complete unittest suite in worker processes.
-test-backend-parallel: generate
+test-backend-parallel: generate _run-backend-tests
+
+_run-backend-tests:
     uv run --no-sync python -m scripts.parallel_tests
 
 [parallel]
-_ci-backend-tests: test-backend-parallel contracts
+_ci-backend-tests: _run-backend-tests contracts
 
 _ci-backend: lint-backend typecheck-backend _ci-backend-tests
 
