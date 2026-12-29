@@ -42,6 +42,7 @@ if (params.has("technologyInline")) {
   `;
 }
 const buttonStyles = params.has("buttonStyles");
+const batchShopping = params.has("batchShopping");
 const numericEditors = params.has("numericEditors");
 if (numericEditors) {
   await Promise.all(
@@ -2324,7 +2325,12 @@ const callWS = async (msg) => {
       }
       throw Error(msg.type);
     case "config/entity_registry/list":
-      return [];
+      return batchShopping
+        ? [{ entity_id: "todo.groceries", platform: "shopping_list", disabled_by: null }]
+        : [];
+    case "call_service":
+      if (batchShopping && msg.domain === "todo" && msg.service === "add_item") return {};
+      throw Error(msg.type);
     default:
       throw Error(msg.type);
   }
@@ -2355,8 +2361,9 @@ const client = {
   callWS,
   connection,
   language,
+  ...(batchShopping && { states: { "todo.groceries": { state: "0" } } }),
   user: {
-    ...((waterPlanning || carbonationActions || params.has("batchNavigation")) && {
+    ...((waterPlanning || carbonationActions || batchShopping || params.has("batchNavigation")) && {
       id: "fixture-user",
     }),
     is_admin: !hopReport && !params.has("viewer"),

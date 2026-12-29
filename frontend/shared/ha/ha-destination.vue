@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { openHaDestination } from "./open-ha-destination";
 import { useRecipeScreenUi } from "../components/recipe-screen-ui";
 
 const props = defineProps<{ path: string; icon: string; success?: boolean }>();
@@ -6,8 +7,7 @@ const { onlineContext } = useRecipeScreenUi();
 
 function open() {
   if (!onlineContext.value) return;
-  window.history.pushState(null, "", props.path);
-  window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
+  openHaDestination(props.path);
 }
 </script>
 

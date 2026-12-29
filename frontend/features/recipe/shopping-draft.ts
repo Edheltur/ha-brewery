@@ -1,5 +1,7 @@
 import { ref } from "vue";
 
+type ShoppingDestination = { entityId: string; userId: string | undefined };
+
 export function createShoppingDraft() {
   return ref<{
     key: string;
@@ -12,10 +14,10 @@ export function createShoppingDraft() {
       alphaAcid: number | undefined;
       quantity: string;
       selected: boolean;
-      unconfirmed?: boolean;
+      unconfirmed?: ShoppingDestination;
     }[];
     sending: boolean;
-    destination?: { entityId: string; userId: string | undefined };
+    destination?: ShoppingDestination;
     result?: { added: number; failed: number };
   }>();
 }

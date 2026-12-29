@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import IngredientIcon from "./ingredient-icon.vue";
-import { computed, onScopeDispose, ref, watch } from "vue";
+import { computed, nextTick, onScopeDispose, ref, useTemplateRef, watch } from "vue";
 import unitFactors from "../../shared/formatting/shopping-units.json";
 import type { ShoppingDraft } from "./shopping-draft";
 import DecimalInput from "../../shared/forms/decimal-input.vue";
@@ -13,6 +13,7 @@ import {
 } from "../../shared/formatting/quantity-format";
 import type { RecipeResult } from "../../websocket/models.jsonschema";
 import { wsErrorCode } from "../../websocket/home-assistant";
+import { openHaDestination } from "../../shared/ha/open-ha-destination";
 import HaDestination from "../../shared/ha/ha-destination.vue";
 import { useRecipeScreenUi } from "../../shared/components/recipe-screen-ui";
 
@@ -24,6 +25,17 @@ const props = defineProps<{
   disabled?: boolean;
   stale?: boolean;
 }>();
+const slots = defineSlots<{
+  actions?(state: {
+    count: number;
+    sending: boolean;
+    send: () => Promise<void>;
+    sendDisabled: boolean;
+    canOpenList: boolean;
+    openList: () => void;
+  }): unknown;
+}>();
+const panel = useTemplateRef<HTMLElement>("panel");
 const emit = defineEmits<{ "update:draft": [ShoppingDraft] }>();
 const { hass, onlineContext, i18n, formatting } = useRecipeScreenUi();
 const yeastTypes = new Set(["ale", "brett", "champagne", "kveik", "lager", "wheat", "wine"]);
@@ -174,8 +186,7 @@ onScopeDispose(() => {
   if (submission) submission.sending = false;
 });
 const result = computed(() => draft.value?.result);
-const shoppingListPath = computed(() => {
-  const target = draft.value?.destination;
+function destinationPath(target: ShoppingDraft["destination"]) {
   const client = hass.value;
   if (!target || !client?.user || client.user.id !== target.userId) return undefined;
   const state = client.states?.[target.entityId];
@@ -183,8 +194,19 @@ const shoppingListPath = computed(() => {
     return `/todo?${new URLSearchParams({ entity_id: target.entityId })}`;
   }
   return undefined;
+}
+const shoppingListPath = computed(() => destinationPath(draft.value?.destination));
+const uncertainPaths = computed(() =>
+  rows.value.flatMap(({ unconfirmed }) => (unconfirmed ? [destinationPath(unconfirmed)] : [])),
+);
+const unconfirmed = computed(() => uncertainPaths.value.length > 0);
+const verificationPath = computed(() => {
+  const [first, ...rest] = uncertainPaths.value;
+  return first && rest.every((path) => path === first) ? first : "/todo";
 });
-const unconfirmed = computed(() => rows.value.some((row) => row.unconfirmed));
+function openList() {
+  if (onlineContext.value && shoppingListPath.value) openHaDestination(shoppingListPath.value);
+}
 const unavailable = ref(false);
 watch(
   () => source.value.key,
@@ -207,6 +229,34 @@ const invalidQuantities = computed(
 const canSend = computed(
   () => !props.stale && quantities.value.length > 0 && invalidQuantities.value.size === 0,
 );
+function actionFocus() {
+  const root = panel.value?.getRootNode() as ShadowRoot | Document | undefined;
+  const active = root?.activeElement;
+  return active?.closest(".batch-actions, .shopping-verification") && panel.value?.contains(active)
+    ? active
+    : undefined;
+}
+
+function restoreActionFocus(previous?: Element) {
+  const fallback = panel.value?.closest<HTMLElement>('[role="tabpanel"]');
+  const root = fallback?.getRootNode() as ShadowRoot | Document | undefined;
+  if (!previous || previous.isConnected || !fallback || fallback.style.display === "none") return;
+  const active = root?.activeElement;
+  const document = fallback.ownerDocument;
+  if (active === previous || document.activeElement === document.body)
+    fallback.focus({ preventScroll: true });
+}
+
+watch(
+  [() => selected.value.length > 0, () => Boolean(shoppingListPath.value), unconfirmed],
+  async () => {
+    if (!slots.actions) return;
+    const previous = actionFocus();
+    await nextTick();
+    restoreActionFocus(previous);
+  },
+);
+
 function quantityError(row: (typeof rows.value)[number]) {
   if (!invalidQuantities.value.has(row)) return;
   const { t } = i18n.value;
@@ -283,6 +333,7 @@ async function send() {
     item: `${rowLabel(row)} — ${format.quantity({ value: quantity!, unit: row.unit }, "source")}`,
   }));
 
+  const previous = slots.actions ? actionFocus() : undefined;
   submission = submitted;
   submitted.sending = true;
   unavailable.value = false;
@@ -327,7 +378,7 @@ async function send() {
       // A replacement may happen before the result arrives. Reserve this one row
       // before writing, so a replacement cannot offer it as a known failed row.
       submitted.destination = { entityId: target.entity_id, userId: client.user?.id };
-      row.unconfirmed = true;
+      row.unconfirmed = submitted.destination;
       try {
         await current.callWS({
           type: "call_service",
@@ -337,13 +388,13 @@ async function send() {
           service_data: { item },
         });
         if (!isCurrent()) return;
-        row.unconfirmed = false;
+        row.unconfirmed = undefined;
         row.selected = false;
         added++;
       } catch (error) {
         if (!isCurrent()) return;
         if (disconnected || currentDisconnected() || wsErrorCode(error) === 3) break;
-        row.unconfirmed = false;
+        row.unconfirmed = undefined;
         failed++;
       }
       submitted.result = { added, failed };
@@ -356,6 +407,10 @@ async function send() {
     connection?.removeEventListener("disconnected", onDisconnect);
     if (!disposed) submitted.sending = false;
     submission = undefined;
+    if (previous) {
+      await nextTick();
+      restoreActionFocus(previous);
+    }
   }
 }
 </script>
@@ -363,6 +418,7 @@ async function send() {
 <template>
   <ha-expansion-panel
     v-if="rows.length"
+    ref="panel"
     :key="source.key"
     :header="i18n.t('ui.shopping.title') ?? ''"
   >
@@ -391,25 +447,44 @@ async function send() {
         :value="row.quantity"
         :accessible-label="`${i18n.t('ui.fields.amount')} · ${rowLabel(row)}`"
         :unit="quantityUnitLabel(i18n, row.unit)"
-        :disabled="disabled || sending || row.unconfirmed || !row.selected"
+        :disabled="disabled || sending || Boolean(row.unconfirmed) || !row.selected"
         :deferred-error="quantityError(row)"
         @input="row.quantity = $event"
       />
     </div>
-    <ha-button :disabled="disabled || sending || !canSend" @click="send">
-      <span class="send-label">{{ i18n.t("ui.shopping.send", { count: selected.length }) }}</span>
-    </ha-button>
-    <HaDestination v-if="shoppingListPath" :path="shoppingListPath" icon="mdi:cart-outline">
-      {{ i18n.t("tasks.actions.open_shopping_list") }}
-    </HaDestination>
-    <HaDestination v-else-if="unconfirmed && !sending" path="/todo" icon="mdi:cart-outline">
-      {{ i18n.t("tasks.actions.check_todo") }}
-    </HaDestination>
+    <template v-if="!$slots.actions">
+      <ha-button :disabled="disabled || sending || !canSend" @click="send">
+        <span class="send-label">{{ i18n.t("ui.shopping.send", { count: selected.length }) }}</span>
+      </ha-button>
+      <HaDestination v-if="shoppingListPath" :path="shoppingListPath" icon="mdi:cart-outline">
+        {{ i18n.t("tasks.actions.open_shopping_list") }}
+      </HaDestination>
+      <HaDestination v-else-if="unconfirmed && !sending" path="/todo" icon="mdi:cart-outline">
+        {{ i18n.t("tasks.actions.check_todo") }}
+      </HaDestination>
+    </template>
     <p v-if="sending" role="status">{{ i18n.t("ui.shopping.sending") }}</p>
     <p v-if="unconfirmed && !sending" role="alert">{{ i18n.t("ui.shopping.unconfirmed") }}</p>
+    <HaDestination
+      v-if="$slots.actions && unconfirmed && !sending"
+      class="shopping-verification"
+      :path="verificationPath"
+      icon="mdi:cart-outline"
+    >
+      {{ i18n.t("tasks.actions.check_todo") }}
+    </HaDestination>
     <p v-if="unavailable" role="alert">{{ i18n.t("ui.shopping.unavailable") }}</p>
     <p v-if="result?.failed" role="alert">{{ i18n.t("ui.shopping.failed", result) }}</p>
     <p v-else-if="result" role="status">{{ i18n.t("ui.shopping.added", result) }}</p>
+    <slot
+      name="actions"
+      :count="selected.length"
+      :sending="sending"
+      :send="send"
+      :send-disabled="Boolean(disabled || sending || !canSend)"
+      :can-open-list="Boolean(shoppingListPath)"
+      :open-list="openList"
+    />
   </ha-expansion-panel>
 </template>
 
