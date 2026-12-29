@@ -17,7 +17,7 @@ from ..documents.carbonation_sessions import (  # noqa: TID252
     CarbonationSessions,
     LivePressureRequest,
 )
-from ..documents.schema_loader import DocumentLoader  # noqa: TID252
+from ..documents.schema_loader import packaged_loader  # noqa: TID252
 
 if TYPE_CHECKING:
     from ..models.generated.batch import CarbonationLivePressure  # noqa: TID252
@@ -76,7 +76,7 @@ class SpundingHistory:
         try:
             return await self._storage.async_run(
                 lambda store: CarbonationSessions(
-                    store, DocumentLoader()
+                    store, packaged_loader()
                 ).record_pressure(
                     source_id,
                     kind,
@@ -103,7 +103,7 @@ class SpundingHistory:
         """Read a recovery value without recording a measurement."""
         return await self._storage.async_run(
             lambda store: CarbonationSessions(
-                store, DocumentLoader()
+                store, packaged_loader()
             ).restored_pressure(source_id, kind, at)
         )
 

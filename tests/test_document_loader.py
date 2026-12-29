@@ -1,9 +1,15 @@
 import json
 import math
 import unittest
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Barrier, Event, Lock, Thread
+from unittest.mock import patch
 
+from brew_fixtures import completed_brew_batch
+
+from custom_components.brewery.documents import schema_loader
 from custom_components.brewery.documents.schema_loader import (
     DocumentLoader,
     DocumentValidationError,
@@ -230,3 +236,143 @@ class DocumentLoaderTest(unittest.TestCase):
                 r"\$\.beerjson: unresolved schema reference 'missing\.json'",
             ):
                 loader.recipe('{"beerjson":{}}')
+
+
+class PackagedLoaderTest(unittest.TestCase):
+    def test_concurrent_cold_access_publishes_once(self) -> None:
+        self._check_concurrent_cold_access(fail_first=False)
+
+    def test_concurrent_cold_access_retries_failed_construction(self) -> None:
+        self._check_concurrent_cold_access(fail_first=True)
+
+    def _check_concurrent_cold_access(self, *, fail_first: bool) -> None:
+        timeout = 5
+        constructing = Event()
+        contended = Event()
+        release = Event()
+        lock = Lock()
+        constructed: list[DocumentLoader] = []
+        attempts = 0
+        workers = []
+
+        class ObservedGuard:
+            def __enter__(self) -> None:
+                if lock.acquire(blocking=False):
+                    return
+                contended.set()
+                if not lock.acquire(timeout=timeout):
+                    raise TimeoutError("Packaged loader guard did not release")
+
+            def __exit__(self, *_exc: object) -> None:
+                lock.release()
+
+        def construct() -> DocumentLoader:
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                constructing.set()
+                self.assertTrue(release.wait(2 * timeout), "First construction held")
+                if fail_first:
+                    raise OSError("packaged schema unavailable")
+            loader = DocumentLoader()
+            constructed.append(loader)
+            return loader
+
+        def submit() -> Future[DocumentLoader]:
+            result: Future[DocumentLoader] = Future()
+
+            def consume() -> None:
+                try:
+                    result.set_result(schema_loader.packaged_loader())
+                except BaseException as error:  # noqa: BLE001 - Propagate worker failures.
+                    result.set_exception(error)
+
+            # A broken consumer must not prevent the test process from exiting.
+            worker = Thread(target=consume, daemon=True)
+            workers.append(worker)
+            worker.start()
+            return result
+
+        with (
+            patch.object(schema_loader, "_packaged_loader", None),
+            patch.object(schema_loader, "_packaged_lock", ObservedGuard()),
+            patch.object(schema_loader, "DocumentLoader", side_effect=construct),
+        ):
+            try:
+                first = submit()
+                self.assertTrue(
+                    constructing.wait(timeout), "First consumer never started"
+                )
+                second = submit()
+                self.assertTrue(
+                    contended.wait(timeout), "Second consumer never contended"
+                )
+                self.assertIsNone(schema_loader._packaged_loader)
+                release.set()
+
+                if fail_first:
+                    with self.assertRaisesRegex(OSError, "packaged schema unavailable"):
+                        first.result(timeout)
+                shared = second.result(2 * timeout)
+                if not fail_first:
+                    self.assertIs(first.result(timeout), shared)
+                self.assertEqual(attempts, 2 if fail_first else 1)
+                self.assertEqual(constructed, [shared])
+                self.assertIs(schema_loader._packaged_loader, shared)
+                self.assertIs(submit().result(timeout), shared)
+                self.assertEqual(attempts, 2 if fail_first else 1)
+            finally:
+                release.set()
+                for worker in workers:
+                    worker.join(timeout)
+
+    def test_alternate_directory_and_concurrent_batch_diagnostics(self) -> None:
+        loader = schema_loader.packaged_loader()
+        with TemporaryDirectory() as directory:
+            schemas = Path(directory)
+            name = json.loads((SCHEMAS / "name.json").read_text(encoding="utf-8"))
+            name["pattern"] = "^alternate only$"
+            (schemas / "name.json").write_text(json.dumps(name), encoding="utf-8")
+            alternate = DocumentLoader(schemas)
+            self.assertTrue(alternate.is_document_name("alternate only"))
+            self.assertFalse(loader.is_document_name("alternate only"))
+            self.assertTrue(loader.is_document_name("transfer"))
+            self.assertFalse(alternate.is_document_name("transfer"))
+
+        invalid_id = {**completed_brew_batch(), "id": 42}
+        invalid_time = completed_brew_batch()
+        invalid_time["brew"]["planned_at"] = "not a timestamp"
+        start = Barrier(2)
+
+        def diagnose(batch, path):
+            start.wait(5)
+            with self.assertRaises(DocumentValidationError) as text_error:
+                loader.batch(json.dumps(batch))
+            with self.assertRaises(DocumentValidationError) as memory_error:
+                loader.batch_payload(batch)
+            self.assertEqual(text_error.exception.path, path)
+            self.assertEqual(str(memory_error.exception), str(text_error.exception))
+
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            for future in (
+                workers.submit(diagnose, invalid_id, "$.id"),
+                workers.submit(diagnose, invalid_time, "$.brew.planned_at"),
+            ):
+                future.result(timeout=5)
+
+        damaged = completed_brew_batch()
+        density = next(
+            row for row in damaged["brew"]["journal"] if row.get("metric") == "density"
+        )
+        density["instrument"] = "missing_instrument"
+        for validate, value in (
+            (loader.batch, json.dumps(damaged)),
+            (loader.batch_payload, damaged),
+        ):
+            with self.assertRaisesRegex(
+                ValueError, "Missing instrument snapshot 'missing_instrument'"
+            ):
+                validate(value)
+
+        valid = completed_brew_batch()
+        self.assertEqual(loader.batch_payload(valid), loader.batch(json.dumps(valid)))

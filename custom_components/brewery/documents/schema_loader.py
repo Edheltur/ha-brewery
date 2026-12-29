@@ -4,8 +4,9 @@
 # ruff: noqa: TID252
 from collections.abc import Iterator
 from copy import deepcopy
-from functools import cache
+from functools import cached_property
 from pathlib import Path
+from threading import Lock
 from typing import TYPE_CHECKING, cast
 
 from jsonschema import Draft202012Validator, FormatChecker, validators  # type: ignore[import-untyped]
@@ -56,15 +57,22 @@ _FORMATS = FormatChecker(formats=("date", "date-time", "uri"))
 _REF = Draft202012Validator.VALIDATORS["$ref"]
 
 
-@cache
-def _name_validator() -> Draft202012Validator:
-    schema = strict_json.loads((_SCHEMAS / "name.json").read_text(encoding="utf-8"))
-    return Draft202012Validator(schema)
+_packaged_loader: DocumentLoader | None = None
+_packaged_lock = Lock()
+
+
+def packaged_loader() -> DocumentLoader:
+    """Return the shared packaged schemas. Call from synchronous worker code."""
+    global _packaged_loader
+    with _packaged_lock:
+        if _packaged_loader is None:
+            _packaged_loader = DocumentLoader()
+        return _packaged_loader
 
 
 def is_document_name(value: str) -> bool:
     """Check a technical name against the packaged name schema."""
-    return bool(_name_validator().is_valid(value))
+    return packaged_loader().is_document_name(value)
 
 
 class DocumentValidationError(ValueError):
@@ -207,12 +215,10 @@ class DocumentLoader:
 
     def batch_payload(self, document: object) -> Batch:
         """Validate an already decoded batch payload."""
-        batch = cast(
-            "Batch",
-            self._validate_and_normalize(
-                strict_json.prepare_value(document), "batch.json"
-            ),
-        )
+        return self._batch(strict_json.prepare_value(document))
+
+    def _batch(self, document: JsonValue) -> Batch:
+        batch = cast("Batch", self._validate_and_normalize(document, "batch.json"))
         self._validate_instrument_snapshots(batch["brew"])
         validate_transfers(batch["brew"])
         validate_extract_additions(batch["brew"])
@@ -267,14 +273,7 @@ class DocumentLoader:
 
     def batch(self, document: str) -> Batch:
         """Read a brewery batch document."""
-        batch = cast("Batch", self._load(document, "batch.json"))
-        self._validate_instrument_snapshots(batch["brew"])
-        validate_transfers(batch["brew"])
-        validate_extract_additions(batch["brew"])
-        if "hop_plan" in batch:
-            validate_hop_plan_links(batch["hop_plan"])
-        validate_hop_correction(batch)
-        return batch
+        return self._batch(strict_json.loads(document))
 
     def brew(self, document: str) -> Brew:
         """Read a brewery brew document."""
@@ -370,6 +369,14 @@ class DocumentLoader:
             payload, {"$ref": f"{schema['$id']}#/$defs/{definition}"}, self._registry
         )
         return _plain_numbers(payload)
+
+    @cached_property
+    def _name_validator(self) -> Draft202012Validator:
+        return Draft202012Validator(self._schemas["name.json"])
+
+    def is_document_name(self, value: str) -> bool:
+        """Validate a technical name using the loaded schema."""
+        return bool(self._name_validator.is_valid(value))
 
     def recipe_summary_validator(self) -> Draft202012Validator:
         """Validate compact recipe projections against the original amount contracts."""

@@ -261,7 +261,11 @@ class ForcedCO2WebSocketTest(WebSocketTestCase):
         self.hass.states.async_set(
             cylinder.entity_id, "0.0105", {"unit_of_measurement": "kg"}
         )
-        initial = await read()
+        with patch.object(
+            type(self.hass.states), "async_all", wraps=self.hass.states.async_all
+        ) as states:
+            initial = await read()
+            states.assert_called_once_with("sensor")  # Gas inventory only.
         original_rows = initial["batch"]["carbonations"]
         self.assertEqual(original_rows, [session, legacy])
         preview = await self.preview(CLOSED)

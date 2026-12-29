@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from unicodedata import normalize
 
-from .schema_loader import DocumentLoader
+from .schema_loader import packaged_loader
 
 if TYPE_CHECKING:
     from ..models.generated.hops import (
@@ -63,7 +63,7 @@ def _normalized(value: str) -> str:
 
 @cache
 def _catalog() -> Hops:
-    return DocumentLoader().hops(_DATA.read_text(encoding="utf-8"))
+    return packaged_loader().hops(_DATA.read_text(encoding="utf-8"))
 
 
 def _key(catalog: Hops, slug: str) -> HopCardKey:

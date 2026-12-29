@@ -4,6 +4,7 @@ from datetime import timedelta
 from pathlib import Path
 from sqlite3 import OperationalError
 from tempfile import TemporaryDirectory
+from threading import get_ident
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, Mock, patch
@@ -12,6 +13,7 @@ from brew_fixtures import BREW_START, completed_brew_batch, journal_entry
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.loader import IntegrationNotFound
+from ws_support import WebSocketTestCase
 
 from custom_components.brewery.adapters.fermentation import (
     _proposals,
@@ -19,6 +21,8 @@ from custom_components.brewery.adapters.fermentation import (
 )
 from custom_components.brewery.adapters.planning import run_planning_command
 from custom_components.brewery.adapters.storage import BreweryStorage
+from custom_components.brewery.adapters.websocket import STORAGE
+from custom_components.brewery.documents import schema_loader
 from custom_components.brewery.documents.brew_journal import BrewJournal
 from custom_components.brewery.documents.catalog_projection import (
     batch_summaries,
@@ -774,3 +778,51 @@ class FermentationTransferTest(IsolatedAsyncioTestCase):
         flow.assert_not_awaited()
         stored = await storage.async_run(lambda store: store.read("batch", batch["id"]))
         self.assertEqual(stored.revision, 4)
+
+
+class FermentationColdWebSocketTest(WebSocketTestCase):
+    async def test_first_fermentation_status_loads_packaged_schemas_off_loop(self):
+        batch = DocumentLoader().batch_payload(completed_brew_batch())
+        brew = batch["brew"]
+        assert "journal" in brew
+        [anchor] = fermentation_anchors(brew)
+        anchor["name"] = "Tank A"
+        anchor["fermentation_entry_id"] = "linked"
+        await self.hass.data[STORAGE].async_run(
+            lambda store: store.insert(
+                "batch", batch["id"], batch, summary=batch_summary(batch)
+            )
+        )
+        loop_thread = get_ident()
+        reads = []
+        read_text = Path.read_text
+
+        def observe_read(path, *args, **kwargs):
+            if path.is_relative_to(schema_loader._SCHEMAS):
+                reads.append((path.name, get_ident()))
+            return read_text(path, *args, **kwargs)
+
+        with (
+            patch.object(schema_loader, "_packaged_loader", None),
+            patch.object(Path, "read_text", observe_read),
+        ):
+            status = await self._command(
+                "fermentation",
+                namespace="brews",
+                action="status",
+                batch_id=batch["id"],
+                entry_id=anchor["id"],
+            )
+            self.assertTrue(status["success"], status)
+            self.assertEqual(status["result"]["status"], "linked")
+            self.assertTrue(reads)
+            self.assertNotIn(loop_thread, {thread for _, thread in reads}, reads)
+            reads.clear()
+
+            # An active/finished batch exercises the stage name schema.
+            catalog = await self._batch_command("list")
+            self.assertTrue(catalog["success"], catalog)
+            self.assertEqual(
+                [row["batch_id"] for row in catalog["result"]], [batch["id"]]
+            )
+            self.assertEqual(reads, [])

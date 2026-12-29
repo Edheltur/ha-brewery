@@ -19,7 +19,7 @@ import probatio
 from homeassistant.auth.const import GROUP_ID_READ_ONLY
 from homeassistant.auth.permissions.const import POLICY_READ
 from homeassistant.components import websocket_api
-from homeassistant.core import Context, HomeAssistant, callback
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, Unauthorized
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import (
@@ -77,7 +77,7 @@ from ..documents.recipe_water import (
     recipe_targets_mg_l,
     water_addition_mg_l,
 )
-from ..documents.schema_loader import DocumentLoader, DocumentValidationError
+from ..documents.schema_loader import DocumentValidationError, packaged_loader
 from ..domain.calculations.carbonation import (
     NoNonnegativeGaugePressure,
     equilibrium_carbonation_vols,
@@ -173,22 +173,17 @@ _ACTIVE_BREWS_READS = HassKey["dict[BreweryStorage, asyncio.Task[ActiveBrewEvent
 
 
 @cache
-def _loader() -> DocumentLoader:
-    return DocumentLoader()
-
-
-@cache
 def _bjcp_catalog(family: Literal["beer", "mead"] = "beer") -> BjcpCatalog:
     filename = "bjcp-mead-2026.json" if family == "mead" else "bjcp-2021.json"
     path = Path(__file__).resolve().parents[1] / "data" / filename
-    return _loader().bjcp(path.read_text(encoding="utf-8"))
+    return packaged_loader().bjcp(path.read_text(encoding="utf-8"))
 
 
 @cache
 def _glassware() -> dict[str, BeerGlass]:
     path = Path(__file__).resolve().parents[1] / "data" / "beer-glassware.json"
     try:
-        return _loader().beer_glassware(
+        return packaged_loader().beer_glassware(
             path.read_text(encoding="utf-8"), _bjcp_catalog()
         )
     except (OSError, ValueError) as error:
@@ -200,13 +195,13 @@ def _glassware() -> dict[str, BeerGlass]:
 @cache
 def _water_profiles(filename: str = "water_profiles.json") -> WaterProfileCatalog:
     path = Path(__file__).resolve().parents[1] / "data" / filename
-    return _loader().water_profiles(path.read_text(encoding="utf-8"))
+    return packaged_loader().water_profiles(path.read_text(encoding="utf-8"))
 
 
 @cache
 def _diagnostic_salts() -> SaltCatalog:
     path = Path(__file__).resolve().parents[1] / "data" / "salts.json"
-    return _loader().salts(path.read_text(encoding="utf-8"))
+    return packaged_loader().salts(path.read_text(encoding="utf-8"))
 
 
 def _diagnose_water_targets(values: Ions) -> Ions:
@@ -291,7 +286,7 @@ def _water_options(
 
 
 def _catalog(store: DocumentStore) -> RecipeCatalog:
-    return RecipeCatalog(store, _loader())
+    return RecipeCatalog(store, packaged_loader())
 
 
 def _recipe_result(document: StoredDocument[Recipe]) -> RecipeResult:
@@ -325,7 +320,7 @@ def _read_recipe_result(store: DocumentStore, recipe_id: str) -> RecipeResult | 
         style_code = None
     result["water"] = _water_options(document.payload, style_code, edition)
     selected = select_process(
-        _loader(), document.payload, document.revision, include_preview=True
+        packaged_loader(), document.payload, document.revision, include_preview=True
     )
     result["process_selection"] = selected.selection
     composition = recipe_composition(beerjson)
@@ -407,7 +402,9 @@ def _invalid_document(
 def _preview(document: str) -> list[RecipePreview]:
     return [
         {"position": position, "name": recipe["name"]}
-        for position, recipe in enumerate(load_recipes(document, loader=_loader()))
+        for position, recipe in enumerate(
+            load_recipes(document, loader=packaged_loader())
+        )
     ]
 
 
@@ -684,7 +681,7 @@ def _read_export_batch(planning: BatchPlanning, batch_id: str) -> Batch:
 def _export_command(
     store: DocumentStore, msg: dict[str, Any]
 ) -> BeerJsonExport | RecipeResult:
-    loader = _loader()
+    loader = packaged_loader()
     catalog = _catalog(store)
     planning = BatchPlanning(store, loader)
     command = msg["type"]
@@ -931,7 +928,7 @@ async def _async_hop_calculation(
     heavy = search or range_requested
 
     def snapshot(store: DocumentStore) -> HopPlanDraft:
-        loader = _loader()
+        loader = packaged_loader()
         return BatchPlanning(store, loader).draft_hop_plan(
             msg["batch_id"],
             loader.manual_hop_additions(msg["additions"]),
@@ -964,9 +961,9 @@ async def _async_hop_calculation(
             result = await _async_hop_worker(hass, heavy, calculate)
             require_current_session()
             await storage.async_run(
-                lambda store: BatchPlanning(store, _loader()).check_hop_plan_draft(
-                    draft
-                )
+                lambda store: BatchPlanning(
+                    store, packaged_loader()
+                ).check_hop_plan_draft(draft)
             )
             require_current_session()
             if compare_ticket is not None and not compare_ticket.is_current():
@@ -1069,7 +1066,7 @@ async def _async_planning(
             result = await storage.async_run(
                 lambda store: run_planning_command(
                     store,
-                    _loader(),
+                    packaged_loader(),
                     msg,
                     time_zone,
                     _bjcp_catalog,
@@ -1167,7 +1164,7 @@ async def _async_preparation(
         return
     try:
         tasks = await storage.async_run(
-            lambda store: selected_preparation(store, _loader(), msg)
+            lambda store: selected_preparation(store, packaged_loader(), msg)
         )
     except (
         BatchNotFoundError,
@@ -1319,7 +1316,7 @@ async def _async_calculate_hop_refinement(
         return
 
     def snapshot(store: DocumentStore) -> HopRefinementSnapshot:
-        document = BrewJournal(store, _loader(), {}).read(msg["batch_id"])
+        document = BrewJournal(store, packaged_loader(), {}).read(msg["batch_id"])
         if document.revision != msg["expected_revision"]:
             raise HopCalculationStaleError
         return hop_refinement.refinement_snapshot(
@@ -1443,7 +1440,7 @@ async def _async_mutate_hop_refinement(
         )
         return run_brew_command(
             store,
-            _loader(),
+            packaged_loader(),
             msg,
             ZoneInfo(zone),
             correction=correction,
@@ -1529,7 +1526,9 @@ async def _async_brew(
     try:
         time_zone = hass.config.time_zone
         result = await storage.async_run(
-            lambda store: run_brew_command(store, _loader(), msg, ZoneInfo(time_zone))
+            lambda store: run_brew_command(
+                store, packaged_loader(), msg, ZoneInfo(time_zone)
+            )
         )
     except BrewNotStartedError:
         unsubscribe()
@@ -1591,7 +1590,7 @@ async def _async_fermentation(
         result = await async_transfer_flow(
             hass,
             storage,
-            _loader(),
+            await hass.async_add_executor_job(packaged_loader),
             connection.user.id,
             msg["batch_id"],
             msg["entry_id"],
@@ -1606,7 +1605,7 @@ async def _async_fermentation(
     state = await storage.async_run(
         lambda store: run_brew_command(
             store,
-            _loader(),
+            packaged_loader(),
             {"type": "brewery/brews/get", "batch_id": msg["batch_id"]},
             ZoneInfo(hass.config.time_zone),
         )
@@ -1657,7 +1656,7 @@ def _hop_package_result(document: StoredDocument[HopPackage]) -> HopPackageResul
 def _hop_package_command(
     store: DocumentStore, msg: dict[str, Any]
 ) -> HopPackageResult | list[HopPackageResult] | HopPlanPackage | None:
-    packages = HopPackages(store, _loader())
+    packages = HopPackages(store, packaged_loader())
     match msg["type"]:
         case "brewery/hop_packages/preview":
             return packages.preview(
@@ -1857,7 +1856,7 @@ async def _async_carbonation_pressure(
             service,
             {"entity_id": entity_id, key: pressure},
             blocking=True,
-            context=Context(user_id=connection.user.id),
+            context=connection.context(msg),
         )
     except Unauthorized:
         connection.send_error(
@@ -1990,14 +1989,19 @@ async def _async_carbonation(
         return
 
     devices = _spunding_devices(hass)
-    sensors = {
-        state.entity_id
-        for state in hass.states.async_all("sensor")
-        if state.attributes.get("device_class") == "temperature"
-    }
+    sensors = (
+        {
+            state.entity_id
+            for state in hass.states.async_all("sensor")
+            if state.attributes.get("device_class") == "temperature"
+        }
+        if saving
+        else set()
+    )
 
     def operation(store: DocumentStore) -> dict[str, Any] | None:
-        history = CarbonationSessions(store, _loader())
+        loader = packaged_loader()
+        history = CarbonationSessions(store, loader)
         if saving:
             document = history.save(
                 batch_id,
@@ -2013,7 +2017,7 @@ async def _async_carbonation(
             if stored is None:
                 return None
             document = StoredDocument(
-                _loader().batch_payload(stored.payload), stored.revision
+                loader.batch_payload(stored.payload), stored.revision
             )
         for source_id, owner in history.current_owners(datetime.now(UTC)).items():
             if source_id in devices:
@@ -2057,7 +2061,6 @@ async def _async_carbonation(
 
 def _command_schemas() -> dict[str, VolDictType]:
     definitions = json.loads(_SCHEMA.read_text(encoding="utf-8"))["$defs"]
-    calculation = Draft202012Validator(definitions["WaterCalculationRequest"])
     water_targets = Draft202012Validator(
         json.loads(_SCHEMA.with_name("ions.json").read_text(encoding="utf-8"))
     )
@@ -2069,11 +2072,6 @@ def _command_schemas() -> dict[str, VolDictType]:
             or not all(0 <= item <= float_info.max for item in value.values())
         ):
             raise probatio.Invalid("Expected at least one finite ion target")
-        return value
-
-    def validate_calculation(value: object) -> object:
-        if not calculation.is_valid(value):
-            raise probatio.Invalid("Expected a list of preferred salt forms")
         return value
 
     def schema_validator(
@@ -2100,12 +2098,6 @@ def _command_schemas() -> dict[str, VolDictType]:
 
     forms_path = _SCHEMA.with_name("forms.json")
     forms = json.loads(forms_path.read_text(encoding="utf-8"))
-    form_values = Draft202012Validator({**forms, "$ref": "#/$defs/FormValues"})
-
-    def validate_form_values(value: object) -> object:
-        if not form_values.is_valid(value):
-            raise probatio.Invalid("Expected declarative form values")
-        return value
 
     def changes_validator(name: str) -> Callable[[object], object]:
         schema = definitions[name]
@@ -2188,7 +2180,10 @@ def _command_schemas() -> dict[str, VolDictType]:
             definitions["CarbonationTemperatureSeries"],
             "Expected up to 256 temperatures",
         ),
-        ("$ref", "#/$defs/WaterCalculationRequest"): validate_calculation,
+        ("$ref", "#/$defs/WaterCalculationRequest"): schema_validator(
+            definitions["WaterCalculationRequest"],
+            "Expected a list of preferred salt forms",
+        ),
         ("$ref", "#/$defs/WaterTargetValues"): dict,
         ("$ref", "ions.json"): validate_diagnostic_targets,
         ("$ref", "#/$defs/WaterPlanAcceptance"): definition_validator(
@@ -2219,7 +2214,9 @@ def _command_schemas() -> dict[str, VolDictType]:
         ): schema_validator(
             clarifications["mash_ph_target"], "Expected two pH limits from 0 to 14"
         ),
-        ("$ref", "forms.json#/$defs/FormValues"): validate_form_values,
+        ("$ref", "forms.json#/$defs/FormValues"): schema_validator(
+            {**forms, "$ref": "#/$defs/FormValues"}, "Expected declarative form values"
+        ),
     }
     schemas: dict[str, VolDictType] = {}
     for command, contract in definitions["Commands"]["properties"].items():

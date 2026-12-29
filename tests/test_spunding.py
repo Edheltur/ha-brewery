@@ -37,12 +37,13 @@ from homeassistant.util.unit_conversion import PressureConverter
 from ws_support import WebSocketTestCase, receive
 
 from custom_components.brewery import DOMAIN
+from custom_components.brewery.adapters.spunding import SpundingHistory
 from custom_components.brewery.documents.carbonation_sessions import (
     AssignmentConflict,
     CarbonationSessions,
 )
 from custom_components.brewery.documents.catalog_projection import batch_summary
-from custom_components.brewery.documents.schema_loader import DocumentLoader
+from custom_components.brewery.documents.schema_loader import _SCHEMAS, DocumentLoader
 from custom_components.brewery.number import SpundingSetpoint
 from custom_components.brewery.sensor import SpundingReading
 
@@ -875,9 +876,36 @@ class SpundingTest(WebSocketTestCase):
             "pressure_bar": 1.5,
         }
         self.client.user = await self.hass.auth.async_create_user("Owner")
-        published = await self._command("pressure", namespace="carbonation", **request)
-        self.assertTrue(published["success"], published)
-        self.assertEqual(float(self.hass.states.get(setpoint).state), 1.5)
+        schema_reads = []
+        read_text = Path.read_text
+
+        def observe_read(path, *args, **kwargs):
+            if path.is_relative_to(_SCHEMAS):
+                schema_reads.append(path.name)
+            return read_text(path, *args, **kwargs)
+
+        context = Context(user_id=self.client.user.id)
+        with (
+            patch.object(Path, "read_text", observe_read),
+            patch.object(
+                type(self.client), "context", return_value=context
+            ) as get_context,
+        ):
+            published = await self._command(
+                "pressure", namespace="carbonation", **request
+            )
+            self.assertTrue(published["success"], published)
+            state = self.hass.states.get(setpoint)
+            self.assertEqual(float(state.state), 1.5)
+            self.assertEqual(state.context.id, context.id)
+            self.assertEqual(get_context.call_args.args[0]["id"], published["id"])
+            history = SpundingHistory(self.entry.runtime_data)
+            restored = await history.async_restore(
+                valve.subentry_id, "setpoint", dt_util.utcnow()
+            )
+            self.assertIsNotNone(restored)
+            self.assertEqual(restored["pressure_bar"], 1.5)
+        self.assertEqual(schema_reads, [])
         stale = await self._command("pressure", namespace="carbonation", **request)
         self.assertFalse(stale["success"], stale)
         self.assertEqual(stale["error"]["code"], "revision_conflict")
