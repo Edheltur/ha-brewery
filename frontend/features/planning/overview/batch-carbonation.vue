@@ -18,8 +18,16 @@ import DecimalInput from "../../../shared/forms/decimal-input.vue";
 import { confirmDeletion, restoreDeletionFocus } from "../../../shared/ha/ha-confirm-deletion";
 import { useHaComponents, type HaSelectorConfig } from "../../../shared/ha/ha-components";
 import { useRecipeScreenUi } from "../../../shared/components/recipe-screen-ui";
-import { createQuantityFormatter } from "../../../shared/formatting/quantity-format";
-import { formatDateTime, zonedWallTime } from "../../../shared/formatting/date-time-format";
+import {
+  createQuantityFormatter,
+  createRegionalNumberFormatter,
+} from "../../../shared/formatting/quantity-format";
+import {
+  createCalendarDateFormatter,
+  formatDateTime,
+  relativeSeconds,
+  zonedWallTime,
+} from "../../../shared/formatting/date-time-format";
 import { callBreweryWS, wsErrorCode } from "../../../websocket/home-assistant";
 import type { Commands } from "../../../websocket/models.jsonschema";
 import {
@@ -64,6 +72,8 @@ const quantities = computed(() =>
   createQuantityFormatter(i18n.value, language.value, numberFormat.value),
 );
 const t = (key: string) => i18n.value.translateDynamic(`carbonation.${key}`);
+const volumeUnit = computed(() => t("unit_liter"));
+const pressureUnit = computed(() => t("unit_bar"));
 const fieldLabel = (key: string) => t(key)?.replace(/, (?:bar|бар|°C|vols|L|л|g|г)$/i, "");
 const form = ref<
   "new" | "historical" | "edit" | "finish" | "equipment" | "priming_mass" | "forced_mass"
@@ -705,7 +715,9 @@ function identity(row: Session) {
   const values = [
     t(row.method === "spunding" ? "spunding_method" : row.method),
     row.destination,
-    row.volume_l === undefined ? undefined : `${formatNumber(row.volume_l, "l")} L`,
+    row.volume_l === undefined
+      ? undefined
+      : `${formatNumber(row.volume_l, "l")} ${volumeUnit.value ?? ""}`,
     formatTime(row.started_at),
   ];
   return [...values.filter(Boolean), `#${row.id}`].join(" · ");
@@ -1023,7 +1035,7 @@ function confirmSessionDeletion(event: MouseEvent, item?: Fact) {
     title: t(item ? "delete_fact" : "delete") ?? "",
     text: [identity(row), removingLabel.value].filter(Boolean).join(" · "),
     cancel: t("cancel") ?? "",
-    confirm: t("confirm_delete") ?? "",
+    confirm: t(item ? "confirm_delete_fact" : "confirm_delete") ?? "",
     signal: deleteLifetime.signal,
     accept: () => {
       if (isCurrent()) executeDeletion();
@@ -1302,11 +1314,11 @@ function submitFact() {
       kind: draft.kind,
       pressure_bar: pressure,
       sg_20_20: numeric(draft.gravity),
-      spunding_assignment_id:
-        previous?.spunding_assignment_id ??
-        (draft.kind === "pressure_reading" || draft.kind === "spunding_setting"
+      spunding_assignment_id: previous
+        ? previous.spunding_assignment_id
+        : draft.kind === "pressure_reading" || draft.kind === "spunding_setting"
           ? valveAtTime?.id
-          : undefined),
+          : undefined,
       pressure_before_bar: numeric(draft.before),
       pressure_after_bar: numeric(draft.after),
       temperature_c: ["pressure_reading", "temperature_reading", "co2_added"].includes(draft.kind)
@@ -1391,18 +1403,21 @@ const recommendationVisible = computed(
       ? method.value !== "priming" && form.value !== "historical"
       : Boolean(live.value)),
 );
-const recommendationInputs = computed(() => {
+const recommendationBasis = computed(() => {
   if (!recommendationVisible.value) return undefined;
   try {
     const temperature = newForm.value
       ? (numeric(fields.value?.temperature) ?? newTemperatureSample.value?.value)
       : currentTemperature.value?.value;
     const target = fields.value ? numeric(fields.value.target) : session.value?.target_vols;
-    return calculationKey(temperature, target);
+    return { temperature, target };
   } catch {
     return undefined;
   }
 });
+const recommendationInputs = computed(() =>
+  calculationKey(recommendationBasis.value?.temperature, recommendationBasis.value?.target),
+);
 function calculationKey(temperature?: number, target?: number) {
   return temperature === undefined || target === undefined
     ? undefined
@@ -1414,13 +1429,30 @@ const measuredInputs = computed(() =>
     : undefined,
 );
 type ScalarResult = Commands["brewery/carbonation/calculate"]["result"];
-const calculations = shallowRef(new Map<string, Ref<ScalarResult | undefined>>());
-const pressureCalculation = computed(
-  () => calculations.value.get(recommendationInputs.value ?? "")?.value,
-);
-const measuredCalculation = computed(
-  () => calculations.value.get(measuredInputs.value ?? "")?.value,
-);
+type CalculationState = ScalarResult | "failed";
+const calculations = shallowRef(new Map<string, Ref<CalculationState | undefined>>());
+function calculationState(key?: string) {
+  return calculations.value.get(key ?? "")?.value;
+}
+const pressureCalculation = computed(() => {
+  const state = calculationState(recommendationInputs.value);
+  return state === "failed" ? undefined : state;
+});
+const measuredCalculation = computed(() => {
+  const state = calculationState(measuredInputs.value);
+  return state === "failed" ? undefined : state;
+});
+const recommendationHint = computed(() => {
+  if (!recommendationVisible.value) return undefined;
+  const basis = recommendationBasis.value;
+  if (!basis || calculationState(recommendationInputs.value) === "failed")
+    return t("calculation_failed");
+  if (basis.temperature === undefined)
+    return t(basis.target === undefined ? "missing_inputs" : "missing_temperature");
+  if (basis.target === undefined) return t("missing_target");
+  const reason = pressureCalculation.value?.recommendation_reason;
+  return reason && t(reason === "missing_inputs" ? "calculation_failed" : reason);
+});
 watch(
   [
     recommendationInputs,
@@ -1433,7 +1465,7 @@ watch(
   ([recommendation, measured, ...scope], previous) => {
     const sameOwner = scope.every((value, index) => value === previous[index + 2]);
     const owner = hass.value;
-    const next = new Map<string, Ref<ScalarResult | undefined>>();
+    const next = new Map<string, Ref<CalculationState | undefined>>();
     for (const key of [recommendation, measured]) {
       if (!key || !owner || next.has(key)) continue;
       const previous = sameOwner ? calculations.value.get(key) : undefined;
@@ -1441,7 +1473,7 @@ watch(
         next.set(key, previous);
         continue;
       }
-      const slot = shallowRef<ScalarResult>();
+      const slot = shallowRef<CalculationState>();
       next.set(key, slot);
       const [temperature_c, target_vols] = JSON.parse(key) as [number, number];
       void callBreweryWS(owner, {
@@ -1452,7 +1484,9 @@ watch(
         (result) => {
           if (calculations.value.get(key) === slot) slot.value = result;
         },
-        () => {},
+        () => {
+          if (calculations.value.get(key) === slot) slot.value = "failed";
+        },
       );
     }
     calculations.value = next;
@@ -1463,7 +1497,7 @@ function finalEstimate(row: Session) {
 }
 function finalEstimateLabel(row: Session) {
   const estimate = finalEstimate(row);
-  if (estimate !== undefined) return formatNumber(estimate, "vols");
+  if (estimate !== undefined) return `${formatNumber(estimate, "vols")} vols`;
   return t(
     row.final_measurements?.pressure_bar === undefined ||
       row.final_measurements?.temperature_c === undefined
@@ -1478,8 +1512,48 @@ function submitHaForm(event: Event) {
 }
 
 function duration(start?: string, end = now()) {
-  return start
-    ? `${formatNumber(Math.max(0, (Date.parse(end) - Date.parse(start)) / 3_600_000), "hr")} ${t("hours")}`
+  if (!start) return t("unknown");
+  const elapsed = Math.max(0, relativeSeconds(start, end));
+  const minutes = Math.floor(elapsed / 60);
+  const number = createRegionalNumberFormatter(language.value, numberFormat.value, {});
+  const part = (value: number, unit: string) =>
+    [number.format(value), t(unit)].filter(Boolean).join(" ");
+  if (!minutes) return `${elapsed ? "< " : ""}${part(elapsed ? 1 : 0, "minutes")}`;
+  const parts = [
+    [Math.floor(minutes / 1440), "days"],
+    [Math.floor(minutes / 60) % 24, "hours"],
+    [minutes % 60, "minutes"],
+  ] as const;
+  return parts.flatMap(([value, unit]) => (value ? [part(value, unit)] : [])).join(" ");
+}
+const journalDay = computed(() => {
+  const first = latest.value[0]?.at;
+  if (!first) return undefined;
+  const calendar = createCalendarDateFormatter(timeZone.value);
+  const day = calendar.format(new Date(first));
+  return latest.value.every((item) => calendar.format(new Date(item.at)) === day)
+    ? first
+    : undefined;
+});
+const journalDate = computed(
+  () =>
+    journalDay.value &&
+    new Intl.DateTimeFormat(language.value, {
+      timeZone: timeZone.value,
+      year: "numeric",
+      month: "short",
+      day: "numeric",
+    }).format(new Date(journalDay.value)),
+);
+function journalTime(at: string) {
+  return hass.value
+    ? formatDateTime(
+        at,
+        hass.value,
+        undefined,
+        timeZone.value,
+        journalDay.value ? "time" : "compact",
+      )
     : t("unknown");
 }
 const showForcedPreview = useDelayedPending(
@@ -1526,10 +1600,11 @@ const showForcedPreview = useDelayedPending(
               · {{ duration(row.started_at, row.ended_at) }}</template
             >
             <template v-if="row.target_vols !== undefined">
-              · {{ t("target") }} · {{ formatNumber(row.target_vols, "vols") }}</template
+              · {{ fieldLabel("target") }} ·
+              {{ formatNumber(row.target_vols, "vols") }} vols</template
             >
             <template v-if="row.ended_at && row.method !== 'priming'">
-              · {{ t("estimate") }} · {{ finalEstimateLabel(row) }}</template
+              · {{ fieldLabel("estimate") }} · {{ finalEstimateLabel(row) }}</template
             >
           </span>
           <ha-icon slot="end" icon="mdi:chevron-right" aria-hidden="true" />
@@ -1564,12 +1639,12 @@ const showForcedPreview = useDelayedPending(
         {{ t("duration") }} · {{ duration(session.started_at, session.ended_at) }}
       </p>
       <p v-if="session.target_vols !== undefined">
-        {{ t("target") }} · {{ formatNumber(session.target_vols, "vols") }}
+        {{ fieldLabel("target") }} · {{ formatNumber(session.target_vols, "vols") }} vols
       </p>
       <p v-if="live && !form">
-        {{ t("temperature") }} ·
+        {{ fieldLabel("temperature") }} ·
         <template v-if="currentTemperature">
-          {{ formatNumber(currentTemperature.value, "C") }} ·
+          {{ formatNumber(currentTemperature.value, "C") }} °C ·
           {{ currentTemperature.entityId ?? t("manual_temperature_source") }} ·
           {{ formatTime(currentTemperature.at) }}
           <template v-if="currentTemperature.cached">
@@ -1595,7 +1670,8 @@ const showForcedPreview = useDelayedPending(
         {{ formatTime(lastGravity.at) }}
       </p>
       <p v-if="live && lastPressure?.pressure_bar !== undefined">
-        {{ t("last_pressure") }} · {{ formatNumber(lastPressure.pressure_bar, "bar") }} bar ·
+        {{ t("last_pressure") }} · {{ formatNumber(lastPressure.pressure_bar, "bar") }}
+        {{ pressureUnit }} ·
         {{ formatTime(lastPressure.at) }}
         <template v-if="lastPressureSource">· {{ lastPressureSource }}</template>
       </p>
@@ -1615,8 +1691,8 @@ const showForcedPreview = useDelayedPending(
           "
         >
           <p>
-            {{ t("forced_liquid_initial_l") }} ·
-            {{ formatNumber(session.forced_co2.inputs.liquid_initial_l, "l") }} L
+            {{ fieldLabel("forced_liquid_initial_l") }} ·
+            {{ formatNumber(session.forced_co2.inputs.liquid_initial_l, "l") }} {{ volumeUnit }}
           </p>
           <p
             v-if="
@@ -1624,12 +1700,12 @@ const showForcedPreview = useDelayedPending(
               session.forced_co2.inputs.liquid_target_l
             "
           >
-            {{ t("forced_liquid_target_l") }} ·
-            {{ formatNumber(session.forced_co2.inputs.liquid_target_l, "l") }} L
+            {{ fieldLabel("forced_liquid_target_l") }} ·
+            {{ formatNumber(session.forced_co2.inputs.liquid_target_l, "l") }} {{ volumeUnit }}
           </p>
           <p v-if="forcedSnapshotMismatch">
-            {{ t("forced_target_vols") }} ·
-            {{ formatNumber(session.forced_co2.inputs.target_vols, "vols") }}
+            {{ fieldLabel("forced_target_vols") }} ·
+            {{ formatNumber(session.forced_co2.inputs.target_vols, "vols") }} vols
           </p>
         </template>
         <p v-if="session.forced_co2">
@@ -1690,7 +1766,7 @@ const showForcedPreview = useDelayedPending(
             {{ formatNumber(session.priming.temperature_c, "C") }} °C
           </p>
           <p v-if="session.priming.pressure_bar !== undefined">
-            {{ formatNumber(session.priming.pressure_bar, "bar") }} bar
+            {{ formatNumber(session.priming.pressure_bar, "bar") }} {{ pressureUnit }}
           </p>
           <p>
             {{ session.priming.calculation?.model
@@ -1712,15 +1788,15 @@ const showForcedPreview = useDelayedPending(
       </template>
       <template v-else-if="session.ended_at && session.method !== 'priming'">
         <p v-if="session.final_measurements?.pressure_bar !== undefined">
-          {{ t("final_pressure") }} ·
-          {{ formatNumber(session.final_measurements.pressure_bar, "bar") }}
+          {{ fieldLabel("final_pressure") }} ·
+          {{ formatNumber(session.final_measurements.pressure_bar, "bar") }} {{ pressureUnit }}
         </p>
         <p v-if="session.final_measurements?.temperature_c !== undefined">
-          {{ t("final_temperature") }} ·
-          {{ formatNumber(session.final_measurements.temperature_c, "C") }}
+          {{ fieldLabel("final_temperature") }} ·
+          {{ formatNumber(session.final_measurements.temperature_c, "C") }} °C
         </p>
         <p>
-          {{ t("estimate") }} ·
+          {{ fieldLabel("estimate") }} ·
           {{ finalEstimateLabel(session) }}
         </p>
         <p v-if="session.final_measurements?.note">{{ session.final_measurements.note }}</p>
@@ -1779,10 +1855,10 @@ const showForcedPreview = useDelayedPending(
     </p>
     <p v-if="recommendationVisible && pressureCalculation?.recommended_pressure_bar !== undefined">
       {{ t("recommendation") }} ·
-      {{ formatNumber(pressureCalculation.recommended_pressure_bar, "bar") }} bar
+      {{ formatNumber(pressureCalculation.recommended_pressure_bar, "bar") }} {{ pressureUnit }}
     </p>
-    <p v-else-if="recommendationVisible">
-      {{ t(pressureCalculation?.recommendation_reason ?? "missing_inputs") }}
+    <p v-else-if="recommendationHint">
+      {{ recommendationHint }}
     </p>
     <p
       v-if="
@@ -1809,7 +1885,7 @@ const showForcedPreview = useDelayedPending(
           "bar",
         )
       }}
-      bar
+      {{ pressureUnit }}
     </p>
     <div v-if="form === 'forced_mass'" class="fields">
       <p>{{ t("forced_assumptions") }}</p>
@@ -1828,7 +1904,13 @@ const showForcedPreview = useDelayedPending(
           "
           :value="forcedDraft[field] ?? ''"
           :label="fieldLabel('forced_' + field)"
-          :unit="forcedUnits[field]"
+          :unit="
+            forcedUnits[field] === 'L'
+              ? volumeUnit
+              : forcedUnits[field] === 'bar'
+                ? pressureUnit
+                : forcedUnits[field]
+          "
           :signed="forcedUnits[field] === '°C'"
           :disabled="blocked"
           @input="forcedDraft[field] = $event"
@@ -1930,7 +2012,18 @@ const showForcedPreview = useDelayedPending(
       :confirm-disabled="
         invalidAssignmentDate || invalidPrimingTime || (newForm && methodControls !== 'ready')
       "
-      :confirm-label="t('save')"
+      wrap-actions
+      :confirm-label="
+        t(
+          form === 'new'
+            ? 'start'
+            : form === 'historical'
+              ? 'historical'
+              : form === 'finish'
+                ? 'finish'
+                : 'save',
+        )
+      "
       :cancel-label="t('cancel')"
       @change="
         (name, values) => {
@@ -1977,7 +2070,7 @@ const showForcedPreview = useDelayedPending(
             <DecimalInput
               :value="fields.volume"
               :label="fieldLabel('volume')"
-              unit="L"
+              :unit="volumeUnit"
               :disabled="blocked"
               @input="
                 fields.volume = $event;
@@ -2058,7 +2151,7 @@ const showForcedPreview = useDelayedPending(
               v-if="primingDraft.source === 'closed'"
               :value="primingDraft.pressure"
               :label="t('priming_measured_pressure')"
-              unit="bar"
+              :unit="pressureUnit"
               :disabled="blocked"
               @input="primingDraft.pressure = $event"
             />
@@ -2073,7 +2166,7 @@ const showForcedPreview = useDelayedPending(
             <p role="status">
               {{ t("priming_dose") }} · {{ primingMass(primingPreview) }}
               <template v-if="previewRequest?.volume_l !== undefined">
-                · {{ formatNumber(previewRequest.volume_l, "l") }} L</template
+                · {{ formatNumber(previewRequest.volume_l, "l") }} {{ volumeUnit }}</template
               >
             </p>
             <p v-if="primingPreviewFailed">{{ t("invalid") }}</p>
@@ -2171,7 +2264,7 @@ const showForcedPreview = useDelayedPending(
             <DecimalInput
               :value="fields.finalPressure"
               :label="fieldLabel('final_pressure')"
-              unit="bar"
+              :unit="pressureUnit"
               :disabled="blocked"
               @input="fields.finalPressure = $event"
             />
@@ -2249,7 +2342,7 @@ const showForcedPreview = useDelayedPending(
           v-if="['pressure_reading', 'regulator_setting', 'spunding_setting'].includes(fact.kind)"
           :value="fact.pressure"
           :label="fieldLabel('pressure')"
-          unit="bar"
+          :unit="pressureUnit"
           required
           :disabled="blocked"
           @input="fact.pressure = $event"
@@ -2266,14 +2359,14 @@ const showForcedPreview = useDelayedPending(
           <DecimalInput
             :value="fact.before"
             :label="fieldLabel('pressure_before')"
-            unit="bar"
+            :unit="pressureUnit"
             :disabled="blocked"
             @input="fact.before = $event"
           />
           <DecimalInput
             :value="fact.after"
             :label="fieldLabel('pressure_after')"
-            unit="bar"
+            :unit="pressureUnit"
             :disabled="blocked"
             @input="fact.after = $event"
           />
@@ -2302,7 +2395,11 @@ const showForcedPreview = useDelayedPending(
         </p>
         <div class="actions">
           <ha-button variant="brand" :disabled.prop="blocked" @click="submitHaForm($event)">{{
-            t("save")
+            t(
+              fact.kind === "co2_added" && !latest.some((item) => item.id === fact?.id)
+                ? "co2_added"
+                : "save",
+            )
           }}</ha-button>
           <ha-button appearance="plain" @click="closeForm()" :disabled.prop="blocked">{{
             t("cancel")
@@ -2319,9 +2416,10 @@ const showForcedPreview = useDelayedPending(
         :regulator="snapshot?.regulator_intervals?.[session.id] ?? []"
       />
       <ha-expansion-panel v-if="latest.length" :header="t('history')">
+        <p v-if="journalDate">{{ journalDate }}</p>
         <ul>
           <li v-for="item in latest" :key="item.id">
-            {{ formatTime(item.at) }} ·
+            <time :datetime="item.at">{{ journalTime(item.at) }}</time> ·
             {{ t(item.kind === "co2_added" ? "co2_fact" : item.kind) }}
             <template v-for="assignment in factAssignments(item)" :key="assignment.id">
               ·
@@ -2339,22 +2437,32 @@ const showForcedPreview = useDelayedPending(
             </template>
             <template v-if="item.temperature_at"> · {{ formatTime(item.temperature_at) }}</template>
             <template v-if="item.pressure_bar !== undefined">
-              · {{ formatNumber(item.pressure_bar, "bar") }} bar</template
+              · {{ formatNumber(item.pressure_bar, "bar") }} {{ pressureUnit }}</template
             >
             <template v-if="item.temperature_c !== undefined">
               · {{ formatNumber(item.temperature_c, "C") }} °C</template
             >
-            <template v-if="item.pressure_before_bar !== undefined">
-              · {{ t("pressure_before") }}
-              {{ formatNumber(item.pressure_before_bar, "bar") }}</template
+            <template
+              v-if="item.pressure_before_bar !== undefined && item.pressure_after_bar !== undefined"
             >
-            <template v-if="item.pressure_after_bar !== undefined">
-              · {{ t("pressure_after") }}
-              {{ formatNumber(item.pressure_after_bar, "bar") }}</template
-            >
+              · {{ formatNumber(item.pressure_before_bar, "bar") }} →
+              {{ formatNumber(item.pressure_after_bar, "bar") }} {{ pressureUnit }}
+            </template>
+            <template v-else-if="item.pressure_before_bar !== undefined">
+              · {{ t("before") }} {{ formatNumber(item.pressure_before_bar, "bar") }}
+              {{ pressureUnit }}
+            </template>
+            <template v-else-if="item.pressure_after_bar !== undefined">
+              · {{ t("after") }} {{ formatNumber(item.pressure_after_bar, "bar") }}
+              {{ pressureUnit }}
+            </template>
             <div class="actions">
               <ha-button @click="enterFact(item.kind, item)" :disabled.prop="blocked">{{
-                t("edit")
+                t(
+                  ["pressure_reading", "temperature_reading", "gravity_reading"].includes(item.kind)
+                    ? "edit_reading"
+                    : "edit_entry",
+                )
               }}</ha-button>
               <ha-button
                 variant="danger"
@@ -2437,6 +2545,18 @@ const showForcedPreview = useDelayedPending(
   display: flex;
   gap: var(--ha-space-2, 8px);
   flex-wrap: wrap;
+}
+.actions > ha-button {
+  min-width: 0;
+  max-width: 100%;
+}
+.actions > ha-button::part(base) {
+  height: auto;
+  min-height: var(--ha-button-height);
+}
+.actions > ha-button::part(label) {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 ha-list-item-button::part(headline),
 ha-list-item-button::part(supporting-text) {

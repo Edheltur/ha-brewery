@@ -51,6 +51,7 @@ const props = defineProps<{
   pairError?: string;
   inline?: boolean;
   stackedActions?: boolean;
+  wrapActions?: boolean;
   visuallyHiddenDateLabel?: string;
   errors?: Readonly<Record<string, string>>;
   initialDraft?: FormDraft;
@@ -711,7 +712,8 @@ function confirm() {
         <component
           :is="nativeActions ? 'button' : 'ha-button'"
           :class="{
-            'brewery-button-wrap brewery-button-wrap-roomy': stackedActions && !nativeActions,
+            'brewery-button-wrap brewery-button-wrap-roomy':
+              (stackedActions || wrapActions) && !nativeActions,
           }"
           v-if="action === 'confirm' && validDefinition"
           :type="nativeActions ? 'submit' : 'button'"
@@ -727,7 +729,8 @@ function confirm() {
         <component
           :is="nativeActions ? 'button' : 'ha-button'"
           :class="{
-            'brewery-button-wrap brewery-button-wrap-roomy': stackedActions && !nativeActions,
+            'brewery-button-wrap brewery-button-wrap-roomy':
+              (stackedActions || wrapActions) && !nativeActions,
           }"
           v-else-if="action === 'cancel'"
           type="button"
