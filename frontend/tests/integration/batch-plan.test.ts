@@ -104,7 +104,7 @@ for (const scenario of hopPlanScenarios) {
 async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
   const mixed = scenario === "independent label and limited aged columns";
   const unsupported = scenario === "zero and unsupported measures";
-  let agedOutcome: "limit" | "unconfirmed" | "decrease" = "limit";
+  let agedOutcome: "limit" | "unconfirmed" | "decrease" | "label-only" = "limit";
   let rangeError: string | undefined;
   let failSearch = false;
   const readConflict = scenario === "read conflict";
@@ -551,6 +551,12 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
           if (mixed) {
             if (!request.additions?.some(({ in_correction_group }) => in_correction_group))
               return result;
+            if (agedOutcome === "label-only") {
+              return {
+                ...result,
+                label: { ...comparison.label, grams: [20, 15] },
+              };
+            }
             if (agedOutcome === "unconfirmed") {
               return {
                 ...result,
@@ -1178,9 +1184,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
       expect(hops()?.querySelector(".calculation")?.textContent).toMatch(
         /Author's estimate\s*·\s*0 IBU/,
       );
-      expect(hops()?.querySelector(".dose-comparison tbody")?.textContent).toMatch(
-        /Cascade.*60 min.*Cascade.*10 min/s,
-      );
+      expect(hops()?.querySelector(".dose-comparison")).toBeNull();
       button("Find hop doses")!.click();
       await waitForUi(() => expect(button("Find hop doses")).toHaveProperty("disabled", true));
       vi.useFakeTimers();
@@ -1204,6 +1208,9 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
       } finally {
         vi.useRealTimers();
       }
+      expect(hops()?.querySelector(".dose-comparison tbody")?.textContent).toMatch(
+        /Cascade.*60 min.*Cascade.*10 min/s,
+      );
       const [recipe, label, aged] = hops()!.querySelectorAll(".forecasts section");
       expect(recipe.textContent).toContain("21.3 IBU");
       expect(label.textContent).toContain("26.4 IBU");
@@ -1215,9 +1222,12 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
       expect(aged.textContent).toContain("Target is unreachable");
       expect(aged.textContent).toContain("Calculation budget exhausted");
       expect(aged.textContent).toContain("Aging calls for a higher dose");
-      expect(recipe.textContent).toContain("0/27");
+      expect(recipe.textContent).not.toContain("0/27");
+      expect(hops()?.querySelector(".calculation ha-expansion-panel")?.textContent).toContain(
+        "0/27",
+      );
       expect(bitternessPairs()).toEqual([
-        ["SMPH target", "26.4 IBU"],
+        ["Calculated target", "26.4 IBU"],
         ["Current forecast", "22.4 IBU"],
       ]);
       expect(hops()?.querySelector(".current-range")?.textContent?.trim()).toBe(
@@ -1239,7 +1249,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
         }
         expect(hops()?.querySelector(".dose-comparison")).toBe(table);
         expect(bitternessPairs()).toEqual([
-          ["SMPH target", "26,4 IBU"],
+          ["Calculated target", "26,4 IBU"],
           ["Current forecast", "22,4 IBU"],
         ]);
         expect(hops()?.querySelector(".current-range")?.textContent).toContain("22,8 IBU · 1/27");
@@ -1312,6 +1322,15 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
     adjust.checked = true;
     adjust.dispatchEvent(new Event("change", { bubbles: true }));
     await nextTick();
+    agedOutcome = "label-only";
+    await runSearch();
+    expect(doseCells()).toEqual([
+      ["20 g", "20 g", "20 g"],
+      ["15 g", "15 g", "15 g"],
+    ]);
+    expect(hops()?.querySelector(".forecasts")?.textContent).toContain("23.8 IBU");
+    expect(hops()?.querySelector(".bitterness")?.textContent).toContain("22.4 IBU");
+    expect(button("Apply aged doses")).toBeUndefined();
     agedOutcome = "unconfirmed";
     await runSearch();
     button("Calculate IBU range")!.click();
@@ -1321,7 +1340,8 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
     const fallback = hops()!.querySelectorAll(".forecasts section")[2];
     expect(fallback.textContent).toContain("Search: Search was inconclusive");
     expect(fallback.textContent).toContain("23.8 IBU");
-    expect(fallback.textContent).toContain("reserve set");
+    expect(fallback.textContent).toContain("With aging");
+    expect(fallback.textContent).toContain("Reserve");
     expect(doseCells()[0][2]).toMatch(/30\.4 g\s*Reserve/);
     expect(doseCells()[0].at(-1)).toBe("20 g");
     expect(button("Apply aged doses")).toBeUndefined();
@@ -1512,10 +1532,10 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
         expect(previews()).toEqual([...before, nextDose]);
         expect(button(action)).toHaveProperty("disabled", false);
         if (nextDose === 21) {
-          const factors = [...hops()!.querySelectorAll(".calculation ha-expansion-panel > p")]
-            .map((node) => node.textContent?.match(/· F (0|1)(?![.\d])/u)?.[0])
+          const factors = [...hops()!.querySelectorAll(".calculation ha-expansion-panel li")]
+            .map((node) => node.textContent?.match(/F (0|1)(?![.\d])/u)?.[0])
             .filter(Boolean);
-          expect(factors).toEqual(["· F 1", "· F 0"]);
+          expect(factors).toEqual(["F 1", "F 0"]);
         } else {
           expect(hops()?.textContent).toContain("F < 0.0001");
           expect(hops()?.textContent).toContain("Aging estimate unavailable");
@@ -1693,7 +1713,11 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
     } else {
       expect(hops()?.textContent).toContain("Search: Calculation budget exhausted");
       expect(button("Apply aged doses")).toBeUndefined();
-      expect(doseCells()[0][2]).toMatch(cap && !improves ? /20 g\s*Reserve/ : /30 g\s*Reserve/);
+      if (cap && !improves) {
+        expect(doseCells()[0]).toEqual(["20 g", "20 g Reserve", "20 g"]);
+      } else {
+        expect(doseCells()[0][2]).toMatch(/30 g\s*Reserve/);
+      }
     }
     if (cap) {
       expect(hops()?.textContent?.includes("Doses at the limit get closer")).toBe(improves);
@@ -1710,7 +1734,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
         request.type.endsWith("_hop_calculation") ? [request.type.split("/").at(-1)] : [],
       );
     const calculation = hops()!.querySelector(".calculation")!;
-    expect(calculation.textContent).toContain("Dose search has not been run.");
+    expect(calculation.textContent).not.toContain("Dose search has not been run.");
     expect(calculation.textContent).not.toContain("Alternatives unavailable");
     expect(calculations()).toEqual(["preview_hop_calculation"]);
     for (const fail of [true, false]) {
@@ -1740,7 +1764,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
       }
       expect(button("Apply label doses")).toBeUndefined();
       expect(button("Apply aged doses")).toBeUndefined();
-      expect(doseCells()).toEqual([["20 g", "20 g"]]);
+      expect(doseCells()).toEqual([]);
     }
     expect(calculations()).toEqual([
       "preview_hop_calculation",
@@ -1899,7 +1923,9 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
     await waitForUi(() => expect(releaseRange).toBeDefined());
     releaseRange!();
     await waitForUi(() =>
-      expect(hops()?.textContent).toContain(`Unavailable · ${expectedRange.coverage}`),
+      expect(hops()?.querySelector(".calculation ha-expansion-panel")?.textContent).toContain(
+        expectedRange.coverage,
+      ),
     );
   }
   button("Save")!.click();

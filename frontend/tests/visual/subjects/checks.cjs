@@ -61,21 +61,23 @@ module.exports = async function runSubject(name, scenarios, url, withPage) {
     return true;
   }
   if (name === "hop-editor-qa") {
-    const scenario = require("./hop-range.cjs").editorQa;
+    const { editorQa: scenario, noPackages } = require("./hop-range.cjs");
     for (const [width, language, dark] of [
       [320, "ru", true],
       [360, "en", false],
       [768, "ru", false],
     ]) {
-      await withPage(
-        { viewport: { width: width + 24, height: 900 } },
-        async (page) => {
-          const { card, check } = await scenario.open(page, url, language, dark, 20);
-          assert.equal(await card.evaluate((node) => node.getBoundingClientRect().width), width);
-          await check();
-        },
-        language,
-      );
+      for (const subject of [scenario, noPackages]) {
+        await withPage(
+          { viewport: { width: width + 24, height: 900 } },
+          async (page) => {
+            const { card, check } = await subject.open(page, url, language, dark, 20);
+            assert.equal(await card.evaluate((node) => node.getBoundingClientRect().width), width);
+            await check();
+          },
+          language,
+        );
+      }
       console.log(name, width, language, "20px passed");
     }
     return true;
@@ -102,6 +104,8 @@ module.exports = async function runSubject(name, scenarios, url, withPage) {
       "extract-planning",
       "mead-planning",
       "hop-range",
+      "hop-unavailable",
+      "hop-unknown-f",
       "cold-measurement-destination",
       "gravity-portion-preview",
       "stale-hop-start",

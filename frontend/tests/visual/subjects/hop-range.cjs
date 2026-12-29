@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 async function open(page, url, language, dark, mode) {
   const unavailable = mode === "unavailable";
   const unknown = mode === "unknown";
+  const noPackages = mode === "no-packages";
   const params = new URLSearchParams({
     batch: "planned",
     hopRange: "",
@@ -14,6 +15,7 @@ async function open(page, url, language, dark, mode) {
   if (unavailable) params.set("unavailableHopResult", "");
   params.set("refreshHopBasis", "");
   if (unknown) params.set("unknownRangeF", "");
+  if (noPackages) params.set("noHopPackages", "");
   await page.goto(new URL("?" + params, url).href);
   const card = page.locator("brewery-card");
   await card.locator(".batches ha-list-item-button").click();
@@ -21,48 +23,39 @@ async function open(page, url, language, dark, mode) {
   const ru = language === "ru";
   const edit = card.getByRole("button", { name: ru ? "Изменить план охмеления" : "Edit hop plan" });
   await edit.click();
-  if (unavailable) {
+  if (unavailable || noPackages) {
     const result = card.locator(".calculation");
     const check = async () => {
       await result
         .getByText(ru ? /Авторская оценка.*28 IBU/ : /Author's estimate.*28 IBU/)
         .waitFor();
-      for (const reason of ru
-        ? [
-            /Начальная плотность отсутствует/,
-            /Нет параметров кипячения/,
-            /Нет планового объёма/,
-            /Не задан способ охлаждения/,
-          ]
-        : [
-            /Original gravity is missing/,
-            /Boil settings are missing/,
-            /Planned pre-boil volume is missing/,
-            /No cooling method/,
-          ]) {
-        assert.equal(await result.getByText(reason).count(), 1);
-      }
-      assert.equal(await result.locator(".bitterness").getByText("—", { exact: true }).count(), 2);
+      const reasons = noPackages
+        ? [ru ? /Выберите пачки для внесений/ : /Select hop packages for the additions/]
+        : ru
+          ? [
+              /Начальная плотность отсутствует/,
+              /Нет параметров кипячения/,
+              /Нет планового объёма/,
+              /Не задан способ охлаждения/,
+            ]
+          : [
+              /Original gravity is missing/,
+              /Boil settings are missing/,
+              /Planned pre-boil volume is missing/,
+              /No cooling method/,
+            ];
+      for (const reason of reasons) assert.equal(await result.getByText(reason).count(), 1);
+      const target = noPackages ? (ru ? "15,8 IBU" : "15.8 IBU") : "—";
+      assert.deepEqual(await result.locator(".bitterness strong").allTextContents(), [target, "—"]);
       assert.equal(await result.getByRole("button", { name: /Apply|Применить/ }).count(), 0);
-      assert.deepEqual(
-        await card
-          .locator(".dose-comparison tbody tr")
-          .evaluateAll((rows) =>
-            rows.map((row) =>
-              [...row.cells].slice(1).map((cell) => cell.lastElementChild.textContent.trim()),
-            ),
-          ),
-        [
-          ["20 " + (ru ? "г" : "g"), "20 " + (ru ? "г" : "g")],
-          ["15 " + (ru ? "г" : "g"), "15 " + (ru ? "г" : "g")],
-        ],
-      );
-      const draft = await page.evaluate(() => window.fixture.hopCalculation.draft);
-      assert.equal("chiller_type" in draft.basis.conditions, false);
-      assert.ok(
+      assert.equal(await result.locator(".forecasts, .dose-comparison").count(), 0);
+      assert.equal(
         await result
-          .locator(".dose-comparison")
-          .evaluate((node) => node.scrollWidth <= node.clientWidth),
+          .getByText(
+            /резервн|reserve set|Подбор навесок ещё не запускался|Dose search has not been run/i,
+          )
+          .count(),
+        0,
       );
       assert.equal(
         await card
@@ -83,18 +76,69 @@ async function open(page, url, language, dark, mode) {
               .filter(({ type }) => type.endsWith("_hop_calculation"))
               .map(({ type }) => type.split("/").at(-1)),
           );
-        await result
-          .getByText(ru ? "Подбор навесок ещё не запускался." : "Dose search has not been run.")
-          .waitFor();
+        const search = card.getByRole("button", {
+          name: ru ? "Подобрать навески" : "Find hop doses",
+        });
         assert.deepEqual(await calls(), ["preview_hop_calculation"]);
-        await card
-          .getByRole("button", { name: ru ? "Подобрать навески" : "Find hop doses" })
-          .click();
+        await search.click();
         await result
           .getByText(ru ? "Альтернативные навески недоступны" : "Alternatives unavailable")
           .waitFor();
         await check();
-        assert.deepEqual(await calls(), ["preview_hop_calculation", "search_hop_calculation"]);
+        const range = card.getByRole("button", {
+          name: ru ? "Рассчитать диапазон IBU" : "Calculate IBU range",
+        });
+        await range.click();
+        await page.waitForFunction(() => Boolean(window.fixture.finishRange));
+        assert.equal(await result.getAttribute("aria-busy"), "true");
+        assert.equal(
+          await result
+            .getByText(/Диапазон IBU для текущих навесок недоступен|Current IBU range unavailable/)
+            .count(),
+          0,
+        );
+        await page.evaluate(() => window.fixture.finishRange());
+        await result
+          .getByText(/Диапазон IBU для текущих навесок недоступен|Current IBU range unavailable/)
+          .waitFor();
+        await check();
+        assert.equal(await result.getByText(/0\/\?/).filter({ visible: true }).count(), 0);
+        const heading = result.locator("ha-expansion-panel [part=summary]");
+        await heading.press("Enter");
+        await result.getByText(/0\/\?/).filter({ visible: true }).waitFor();
+        assert.equal(await result.getByText(/0\/\?/).count(), 1);
+        assert.deepEqual(await calls(), [
+          "preview_hop_calculation",
+          "search_hop_calculation",
+          "range_hop_calculation",
+        ]);
+        const draft = await page.evaluate(() => window.fixture.hopCalculation.draft);
+        assert.deepEqual(
+          draft.additions.map(({ grams }) => grams),
+          noPackages ? [16, 12] : [20, 15],
+        );
+        if (noPackages) {
+          assert.deepEqual(draft.packages, {});
+          const dose = card
+            .locator(".editor .dose")
+            .first()
+            .getByRole("textbox", {
+              name: ru ? "Навеска" : "Dose",
+              exact: true,
+            });
+          await dose.fill(ru ? "16,000001" : "16.000001");
+          await result.locator(".dose-comparison").waitFor();
+          assert.deepEqual(
+            await result
+              .locator(".dose-comparison tbody tr")
+              .first()
+              .locator("td > span:last-child")
+              .evaluateAll((cells) => cells.map((cell) => cell.textContent.trim())),
+            Array(2).fill(ru ? "16 г" : "16 g"),
+          );
+          await dose.fill("16");
+          await result.locator(".dose-comparison").waitFor({ state: "detached" });
+        }
       },
     };
   }
@@ -108,7 +152,7 @@ async function open(page, url, language, dark, mode) {
     name: ru ? "Применить по этикетке" : "Apply label doses",
   });
   const basis = card.locator(".calculation ha-expansion-panel");
-  await basis.getByText(/^smph-1/).waitFor({ state: "attached" });
+  await basis.getByText(/smph-1/).waitFor({ state: "attached" });
   await search.click();
   const searchResult = await page.waitForFunction(
     () => window.fixture.hopCalculation?.comparison_id === "search-comparison",
@@ -154,8 +198,9 @@ async function open(page, url, language, dark, mode) {
     assert.deepEqual(await display.locator(".bitterness strong").allTextContents(), [fmt, "—"]);
     assert.equal(
       await conditional.locator("..").locator(".forecast-line strong").last().innerText(),
-      "—",
+      fmt,
     );
+    assert.equal(await display.locator(".dose-comparison td.aged").count(), 0);
     await display
       .getByText(
         ru ? "Нужен год урожая или дата упаковки." : "Harvest year or a packing date is needed.",
@@ -163,7 +208,7 @@ async function open(page, url, language, dark, mode) {
       )
       .filter({ visible: true })
       .waitFor();
-    assert.equal(await display.getByText(/0\/\?/).count(), 3);
+    assert.equal(await display.getByText(/0\/\?/).count(), 1);
     await display.locator("h4").scrollIntoViewIfNeeded();
     return {
       card,
@@ -323,7 +368,9 @@ async function open(page, url, language, dark, mode) {
       const assigned = row.locator(".package > small").first();
       const redesigned = await row.locator(".dose-fields").count();
       const evaluated = redesigned
-        ? card.locator(".calculation ha-expansion-panel > p").filter({ hasText: expected.name })
+        ? card
+            .locator(".calculation ha-expansion-panel > section")
+            .filter({ hasText: expected.name })
         : row.locator(".package > small").nth(1);
       assert.equal(
         await row.locator(redesigned ? ".original strong" : ".package-name").innerText(),
@@ -491,7 +538,7 @@ async function open(page, url, language, dark, mode) {
     await heading.and(card.locator('[aria-expanded="false"]')).waitFor();
     await heading.press("Enter");
     await heading.and(card.locator('[aria-expanded="true"]')).waitFor();
-    await basis.getByText(/^smph-1/).waitFor();
+    await basis.getByText(/smph-1/).waitFor();
     const previews = await countPreviews();
     await card
       .locator(".editor .dose")
@@ -501,7 +548,7 @@ async function open(page, url, language, dark, mode) {
       .press("Space");
     await heading.focus();
     await page.waitForFunction(() => Boolean(window.fixture.finishBasisPreview));
-    await basis.getByText(/^smph-1/).waitFor({ state: "detached" });
+    await basis.getByText(/smph-1/).waitFor({ state: "detached" });
     assert.equal(
       await heading.evaluate(
         (node) => node.isConnected && node.getRootNode().activeElement === node,
@@ -510,7 +557,7 @@ async function open(page, url, language, dark, mode) {
     );
     await stableChurn(true, false);
     await page.evaluate(() => window.fixture.finishBasisPreview());
-    await basis.getByText(/^smph-refresh/).waitFor();
+    await basis.getByText(/smph-refresh/).waitFor();
     assert.equal(await heading.getAttribute("aria-expanded"), "true");
     assert.equal(
       await heading.evaluate(
@@ -521,7 +568,7 @@ async function open(page, url, language, dark, mode) {
     assert.equal(await countPreviews(), previews + 1);
     assert.equal(await expandedCalls(), 1);
     if (page.viewportSize().width === 384 && !ru) {
-      // Reset the TTL with an explicit request after installing the browser clock.
+      // Keep the successful result and disclosure across the old timeout boundary.
       await page.clock.install();
       await search.click();
       await card.locator(".calculation[aria-busy=false]").waitFor();
@@ -539,14 +586,14 @@ async function open(page, url, language, dark, mode) {
               .length,
         );
       const before = await heavyCalls();
-      const agingFacts = (await basis.locator("p").allTextContents()).slice(0, 2);
+      const agingFacts = await basis.locator("section").allTextContents();
       assert.match(agingFacts[0], /Magnum.*0\.9773/s);
       assert.match(agingFacts[1], /East Kent Golding.*0\.9804/s);
       await page.clock.pauseAt(await page.evaluate(() => Date.now() + 200));
       await page.clock.runFor(15_001);
       await page.clock.resume();
-      await basis.getByText(/^smph-refresh/).waitFor({ state: "detached" });
-      assert.deepEqual(await basis.locator("p").allTextContents(), agingFacts);
+      await basis.getByText(/smph-refresh/).waitFor();
+      assert.deepEqual(await basis.locator("section").allTextContents(), agingFacts);
       assert.equal(await heading.getAttribute("aria-expanded"), "true");
       assert.equal(
         await summary.evaluate((node) => node.getRootNode().activeElement === node),
@@ -555,7 +602,7 @@ async function open(page, url, language, dark, mode) {
       assert.equal(await heavyCalls(), before);
       assert.equal(await countPreviews(), previews + 1);
       await search.click();
-      await basis.getByText(/^smph-refresh/).waitFor();
+      await basis.getByText(/smph-refresh/).waitFor();
       assert.equal(await panel.evaluate((node) => node.isConnected), true);
       assert.equal(
         await summary.evaluate(
@@ -580,6 +627,25 @@ async function open(page, url, language, dark, mode) {
     }
     const rows = card.locator(".dose-comparison tbody tr");
     assert.equal(await rows.count(), 2);
+    await rows.evaluateAll((elements) => {
+      for (const row of elements) {
+        const cells = [...row.cells].slice(1);
+        const narrow = getComputedStyle(row).display === "grid";
+        for (const cell of cells) {
+          const label = cell.firstElementChild.getBoundingClientRect();
+          const mass = cell.lastElementChild.getBoundingClientRect();
+          if (narrow && (label.right > mass.left || Math.abs(label.top - mass.top) > 1))
+            throw Error("Mobile dose label and mass do not line up");
+          if (
+            narrow &&
+            Math.abs(mass.right - cells[0].lastElementChild.getBoundingClientRect().right) > 1
+          )
+            throw Error("Mobile doses have different right edges");
+        }
+        if (!narrow && cells.some((cell) => cell.offsetTop !== cells[0].offsetTop))
+          throw Error("Desktop doses are not on the same row");
+      }
+    });
     const unit = ru ? "г" : "g";
     const cells = await rows.evaluateAll((elements) =>
       elements.map((row) =>
@@ -685,7 +751,11 @@ const editorQa = {
       .waitFor();
     const result = card.locator(".calculation");
     await result
-      .getByText(language === "ru" ? /не выбрана пачка хмеля/i : /no selected hop package/i)
+      .getByText(
+        language === "ru"
+          ? /Выберите пачки для внесений/i
+          : /Select hop packages for the additions/i,
+      )
       .waitFor();
     assert.deepEqual(await result.locator(".bitterness strong").allTextContents(), [
       language === "ru" ? "36,1 IBU" : "36.1 IBU",
@@ -785,11 +855,13 @@ const editorQa = {
 module.exports = {
   open,
   editorQa,
+  noPackages: {
+    open: (page, url, language, dark) => open(page, url, language, dark, "no-packages"),
+  },
   unavailable: {
     open: (page, url, language, dark) => open(page, url, language, dark, "unavailable"),
     targets: {
       calculation: { selector: ".calculation", properties: ["width", "font-size"] },
-      doses: { selector: ".dose-comparison", properties: ["width", "font-size"] },
     },
   },
   unknown: {

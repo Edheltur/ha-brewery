@@ -201,11 +201,12 @@ if (startHop !== null) {
   ];
 }
 const assignedRange = params.has("assignedHopRange");
-const hopEditorQa = params.has("hopEditorQa");
+const noHopPackages = params.has("noHopPackages");
+const hopEditorQa = params.has("hopEditorQa") || noHopPackages;
 const rangeRows = [
   [
     hopEditorQa ? "Magnum" : "Magnum · Northern growing region with a long package description",
-    hopEditorQa ? 20 : 31.5,
+    noHopPackages ? 16 : hopEditorQa ? 20 : 31.5,
     "e2f765c2-8732-44c8-be52-70738d619bb1",
     "month",
     "2026-11",
@@ -216,7 +217,7 @@ const rangeRows = [
     hopEditorQa
       ? "East Kent Golding"
       : "East Kent Golding · Long English retail label for the aroma addition",
-    15,
+    noHopPackages ? 12 : 15,
     "4ea490ce-d719-4965-960c-4c811d8fbb03",
     "month",
     "2026-11",
@@ -228,7 +229,7 @@ const rangeRows = [
   original: {
     ...rangeHop,
     name,
-    amount: { unit: "g", value: index === 0 ? 20 : grams },
+    amount: { unit: "g", value: index === 0 && !noHopPackages ? 20 : grams },
     timing: {
       ...rangeHop.timing,
       time: { unit: "min", value: index === 0 ? 60 : 10 },
@@ -237,9 +238,9 @@ const rangeRows = [
   },
   dose: {
     recipe_addition_index: index,
-    ...(!hopEditorQa || index === 1 ? { package_id: id } : {}),
+    ...(!noHopPackages && (!hopEditorQa || index === 1) ? { package_id: id } : {}),
     variety: name,
-    grams: missingHopInputs && index === 0 ? 20 : grams,
+    grams: missingHopInputs && index === 0 && !noHopPackages ? 20 : grams,
     in_correction_group: index === 0,
   },
   correctable: true,
@@ -1374,7 +1375,7 @@ const callWS = async (msg) => {
         throw Error("Hop calculation needs the batch volume");
       const missingPackage =
         hopEditorQa && msg.additions.some(({ grams, package_id }) => grams > 0 && !package_id);
-      const target = { status: "available", ibu_42: 36.1 };
+      const target = { status: "available", ibu_42: noHopPackages ? 15.8 : 36.1 };
       const current =
         unknownRangeF || hasMissingInputs || missingPackage
           ? missing
@@ -1401,7 +1402,19 @@ const callWS = async (msg) => {
         original,
         ...(hasMissingInputs && { missing_inputs: missingInputs }),
       };
-      if (search && !hasMissingInputs && !missingPackage && !changedDose) {
+      if (search && noHopPackages && !changedDose) {
+        rangeComparison = {
+          id: "qa-no-packages",
+          additions,
+          label: {
+            grams: [16, 12],
+            status: "missing_input",
+            factor: null,
+            forecast: missing,
+            scenario_forecast: missing,
+          },
+        };
+      } else if (search && !hasMissingInputs && !missingPackage && !changedDose) {
         const label = {
           grams: assignedRange ? [35, 15] : [35],
           status: "confirmed",
@@ -1442,11 +1455,15 @@ const callWS = async (msg) => {
           original:
             original.status === "available" ? { coverage: "0/27", reason: "budget" } : unavailable,
           ...(rangeComparison && {
-            label: {
-              bounds: { lower_ibu: 35.2, upper_ibu: 37.4, coverage: "9/9" },
-              coverage: "9/9",
-            },
-            aged: unknownRangeF ? unavailable : { coverage: "0/27", reason: "budget" },
+            label: noHopPackages
+              ? unavailable
+              : {
+                  bounds: { lower_ibu: 35.2, upper_ibu: 37.4, coverage: "9/9" },
+                  coverage: "9/9",
+                },
+            ...(!noHopPackages && {
+              aged: unknownRangeF ? unavailable : { coverage: "0/27", reason: "budget" },
+            }),
           }),
         };
       }
