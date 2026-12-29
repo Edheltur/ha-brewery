@@ -27,6 +27,8 @@ import MoreActions from "../../shared/components/more-actions.vue";
 import { vDescribe } from "../../shared/ha/ha-button-description";
 import BatchOverviewActions from "./overview/batch-overview-actions.vue";
 import BatchOverview from "./overview/batch-overview.vue";
+import FermentationOutlet from "../fermentation/fermentation-outlet.vue";
+import { fermentationPortions } from "../fermentation/fermentation-portions";
 import BatchCarbonation from "./carbonation/batch-carbonation.vue";
 import BatchCreationForm from "./creation/batch-creation-form.vue";
 import type { HopWriteReceipt, HopWriteRef } from "./technology/hops/hop-write-receipt";
@@ -408,6 +410,10 @@ const tab = computed({
     localTab.value = value;
     emit("tab", value);
   },
+});
+const portions = computed(() => {
+  const brew = batch.value?.batch.brew;
+  return brew && "journal" in brew ? fermentationPortions(brew.journal) : [];
 });
 const tablist = useTemplateRef<HTMLElement>("tablist");
 
@@ -1334,6 +1340,21 @@ watch(technologyEditable, (editable) => {
           Boolean(entry)
         "
       />
+      <div
+        v-if="batch"
+        v-show="tab === 'fermentation'"
+        id="batch-panel-fermentation"
+        role="tabpanel"
+        aria-labelledby="batch-tab-fermentation"
+        tabindex="0"
+      >
+        <FermentationOutlet
+          :batch-id="batch.batch.id"
+          :anchors="portions"
+          :visible="tab === 'fermentation'"
+          :on-linked="retryReload"
+        />
+      </div>
       <div
         v-if="batch"
         v-show="tab === 'carbonation'"

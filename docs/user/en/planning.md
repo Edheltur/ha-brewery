@@ -2,11 +2,15 @@
 
 # Batch planning
 
-The batch opens on **Overview**, where you can open a recipe created from the batch. The Overview menu shows available actions for BeerJSON export, recipe creation, rescheduling and deletion. **Ingredients** contains the batch composition. Use **Brewing** for preparation tasks, readiness checks and starting or reopening the brew. Open the **Carbonation** tab for sessions in a completed batch. On a phone, scroll the tab strip to the right.
+The batch opens on **Overview**, where you can open a recipe created from the batch. The Overview menu shows available actions for BeerJSON export, recipe creation, rescheduling and deletion. **Ingredients** contains the batch composition. Use **Brewing** for preparation tasks, readiness checks and starting or reopening the brew. Use **Fermentation** to check each recorded fermenter and continue its Home Assistant setup. Open the **Carbonation** tab for sessions in a completed batch. On a phone, scroll the tab strip to the right.
 
 ![Batch navigation with Brewing selected](images/batch-tabs.png)
 
 Open the recipe, select **Plan a batch**, enter the planned start and supply any missing water volumes. Select **Create batch**. The initial scale factor is ×1. Valid suggestions from the recipe, including zero, may be hidden during creation. Check them under **Brewing** in the saved batch.
+
+## Fermentation
+
+Open **Fermentation** in the batch after recording a transfer or preparing wort directly in a fermenter. Each portion shows its recorded volume when available. Linked devices supply fermentation metrics and temperature when available. Administrators can set up or recover a link for each fermenter.
 
 <a name="extract"></a>
 

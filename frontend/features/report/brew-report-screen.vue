@@ -1,13 +1,8 @@
 <script setup lang="ts">
 import { useDelayedPending } from "../../shared/components/use-delayed-pending";
 import RecipeHeading from "../recipe/recipe-heading.vue";
-import FermentationAction from "../fermentation/fermentation-action.vue";
-import FermentationSummary from "../fermentation/fermentation-summary.vue";
-import {
-  isFermentationAnchor,
-  hasFermentation,
-  useFermentations,
-} from "../fermentation/fermentation-data";
+import FermentationOutlet from "../fermentation/fermentation-outlet.vue";
+import { isFermentationAnchor } from "../fermentation/fermentation-data";
 import { computed, ref, shallowRef, useTemplateRef, watch } from "vue";
 import { bjcpStyleWithOriginal } from "../../shared/localization/localization";
 import type { Commands, RecipeResult } from "../../websocket/models.jsonschema";
@@ -108,7 +103,6 @@ const anchors = computed(
       entries.flatMap(({ entry }) => (isFermentationAnchor(entry) ? [entry] : [])),
     ) ?? [],
 );
-const fermentationData = useFermentations(() => anchors.value);
 const recipe = shallowRef<{
   name: string;
   glass?: RecipeResult["glass"];
@@ -234,21 +228,7 @@ const duration = computed(() => {
       <ReportSummary :report="snapshot.report" :duration="duration" />
       <section v-if="anchors.length">
         <h4>{{ i18n.t("brew.fermentation.title") }}</h4>
-        <div v-for="(link, index) in anchors" :key="link.id" class="fermentation-row">
-          <strong v-if="!hasFermentation(link)">{{
-            link.name ?? `${i18n.t("brew.journal.types.transfer.title")} ${index + 1}`
-          }}</strong>
-          <FermentationAction :batch-id="batchId" :link="link" :data="fermentationData">
-            <template #linked>
-              <FermentationSummary
-                :link="link"
-                :label="link.name ?? `${i18n.t('brew.journal.types.transfer.title')} ${index + 1}`"
-                :data="fermentationData"
-                anchor
-              />
-            </template>
-          </FermentationAction>
-        </div>
+        <FermentationOutlet :batch-id="batchId" :anchors="anchors" report visible />
       </section>
       <ReportCompleteness
         :report="snapshot.report"
@@ -364,11 +344,6 @@ const duration = computed(() => {
 .report > :deep(section) {
   border-block-start: 1px solid var(--divider-color);
   margin-block-start: var(--ha-space-4, 16px);
-}
-.fermentation-row + .fermentation-row {
-  border-block-start: 1px solid var(--divider-color);
-  margin-block-start: var(--ha-space-2, 8px);
-  padding-block-start: var(--ha-space-2, 8px);
 }
 .report :deep(dl:not(.summary-grid, .pair-values, .fermentation-metrics, .sample dl)) {
   display: grid;

@@ -20,7 +20,11 @@ import HaDestination from "../../shared/ha/ha-destination.vue";
 import MoreActions from "../../shared/components/more-actions.vue";
 import { useRecipeScreenUi } from "../../shared/components/recipe-screen-ui";
 
-const props = defineProps<{ batchId: string; link: TransferLink; data: FermentationData }>();
+const props = withDefaults(
+  defineProps<{ batchId: string; link: TransferLink; data: FermentationData; visible?: boolean }>(),
+  { visible: true },
+);
+const emit = defineEmits<{ linked: [] }>();
 const { hass, admin, i18n, onlineContext } = useRecipeScreenUi();
 const linked = computed(() => hasFermentation(props.link));
 const device = computed(() => resolveFermentation(props.data, props.link)?.device);
@@ -88,6 +92,13 @@ onUpdated(async () => {
   (control ?? target).focus({ preventScroll: true });
 });
 const canReopen = ref(false);
+let refreshOnShow = false;
+watch(
+  () => props.visible,
+  (visible) => {
+    if (visible && refreshOnShow) void refresh();
+  },
+);
 let readGeneration = 0;
 let actionGeneration = 0;
 
@@ -101,6 +112,11 @@ function requestStatus(client: NonNullable<typeof hass.value>) {
 }
 
 async function refresh() {
+  if (props.visible === false) {
+    refreshOnShow = true;
+    return;
+  }
+  refreshOnShow = false;
   const client = hass.value;
   const generation = ++readGeneration;
   if (
@@ -117,8 +133,10 @@ async function refresh() {
   try {
     const result = await requestStatus(client);
     if (generation === readGeneration) {
+      const confirmed = result.status === "linked" && status.value !== "linked";
       flow.value = result;
       readFailed.value = false;
+      if (confirmed) emit("linked");
       if (result.status !== "unconfirmed") canReopen.value = false;
     }
   } catch {
@@ -284,7 +302,7 @@ async function act(action: Action) {
     await client.callApi(action === "cancel" ? "DELETE" : "GET", flowPath);
     if (generation !== actionGeneration) return;
     if (action === "cancel") canReopen.value = true;
-    if (action === "open" && window.location.href === origin) {
+    if (action === "open" && props.visible !== false && window.location.href === origin) {
       const search = new URLSearchParams(step.request_code ? { search: step.request_code } : {});
       history.pushState(null, "", `/config/integrations/integration/fermentation?${search}`);
       window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));

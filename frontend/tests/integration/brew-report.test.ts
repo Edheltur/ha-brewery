@@ -1874,3 +1874,117 @@ it.each(["complete", "partial"] as const)(
     ]);
   },
 );
+
+it("shares the fermentation owner between the batch tab and report for two named portions", async () => {
+  const transfer = {
+    id: "transfer-a",
+    type: "transfer",
+    stage: "transfer",
+    occurred_at: brewObserved,
+    name: "Tank",
+    volume: { volume: { value: 12, unit: "l" }, temperature: { value: 26, unit: "C" } },
+    fermentation_batch_id: "batch-a",
+    fermentation_entry_id: "entry-a",
+  } as const;
+  const preparation = {
+    id: "preparation-b",
+    type: "fermenter_preparation",
+    stage: "prepare_in_fermenter",
+    occurred_at: brewObserved,
+    name: "Tank",
+    yeast_index: 0,
+    yeast_occurred_at: brewObserved,
+    fermentation_batch_id: "batch-b",
+  } as const;
+  const snapshot = brewSnapshot({
+    stage: "completed",
+    journal: [transfer, preparation].map((entry) => ({
+      stage: entry.stage,
+      entered_at: brewStart,
+      duration_seconds: null,
+      entries: [{ entry, can_delete: false, form: { schema: [], data: {} } }],
+    })),
+  });
+  const held = Promise.withResolvers<{ status: "unconfirmed" }>();
+  const fixture = brewFixture(snapshot, ({ type, action }) => {
+    if (type === "brewery/brews/report") return brewReport(1, { stage: "completed" });
+    if (type === "brewery/brews/fermentation") {
+      return action === "recover" ? held.promise : { status: "unconfirmed" };
+    }
+    if (type === "fermentation/batches") {
+      return {
+        batches: [
+          {
+            id: transfer.fermentation_batch_id,
+            device: "device-a",
+            start: 1,
+            end: null,
+            roles: { temperature: "sensor.tank_a_temperature", abv: "sensor.tank_a_abv" },
+          },
+        ],
+      };
+    }
+    throw new Error(String(type));
+  });
+  const batchGet = async <T>(request: { type: string }): Promise<T> => {
+    const result = await fixture.client.callWS<T>(request);
+    if (request.type !== "brewery/batches/get") return result;
+    const read = result as { batch: { brew: object } };
+    Object.assign(read.batch.brew, {
+      journal: [transfer, preparation, preparation, { type: "cooling_ready", id: "cooling" }],
+    });
+    return result;
+  };
+  const client = {
+    ...fixture.client,
+    callWS: batchGet,
+    states: {
+      "sensor.tank_a_temperature": { state: "18", attributes: { unit_of_measurement: "°C" } },
+      "sensor.tank_a_abv": { state: "4.1", attributes: { unit_of_measurement: "%" } },
+    },
+  };
+  fixture.card.hass = client as HomeAssistant;
+  await fixture.openBatch();
+  const select = async (tab: string) => {
+    const control = () => fixture.root.getElementById(`batch-tab-${tab}`);
+    await waitForUi(() => expect(control()).toBeTruthy());
+    control()!.click();
+    await waitForUi(() => expect(control()?.getAttribute("aria-selected")).toBe("true"));
+  };
+  const calls = (type: string, action?: string) =>
+    fixture.callWS.mock.calls.filter(([r]) => r.type === type && (!action || r.action === action));
+  expect(calls("brewery/brews/fermentation")).toHaveLength(0);
+  await select("fermentation");
+  const rows = () => [...fixture.root.querySelectorAll(".fermentation-row")];
+  await waitForUi(() => {
+    expect(rows()).toHaveLength(2);
+    expect(rows()[0]?.textContent).toContain("12");
+    expect(rows()[0]?.textContent).toContain("18");
+    expect(rows()[0]?.textContent).toContain("4.1");
+    expect(rows()[0]?.textContent).not.toContain("26");
+    expect(rows()[1]?.textContent).toContain("Tank");
+    expect(rows()[1]?.querySelector(".portion-readings")).toBeNull();
+  });
+  const pendingAction = rows()[1]?.querySelector(".fermentation-action");
+  await fixture.click("Recover link");
+  await select("technology");
+  await fixture.click("Brew report");
+  await waitForUi(() => {
+    expect(fixture.root.querySelectorAll(".report .fermentation-row")).toHaveLength(2);
+    expect(rows()[1]?.querySelector(".fermentation-action")).toBe(pendingAction);
+    expect(pendingAction?.getAttribute("aria-busy")).toBe("true");
+    expect(fixture.root.querySelector(".report .portion-readings")).toBeNull();
+  });
+  expect(calls("fermentation/batches")).toHaveLength(1);
+  expect(calls("brewery/brews/fermentation", "status")).toHaveLength(1);
+  expect(calls("brewery/brews/fermentation", "recover")).toHaveLength(1);
+  held.resolve({ status: "unconfirmed" });
+  await waitForUi(() => expect(pendingAction?.querySelector('[value="open"]')).toBeTruthy());
+
+  fixture.card.hass = { ...client, user: { is_admin: false } } as HomeAssistant;
+  await waitForUi(() => {
+    expect(rows()[0]?.textContent).toContain("4.1");
+    expect(rows()[0]?.querySelector(".ha-destination")).toBeNull();
+    expect(rows()[1]?.querySelector("ha-button, ha-dropdown")).toBeNull();
+  });
+});

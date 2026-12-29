@@ -692,6 +692,7 @@
       "unavailable": "Fermentation integration is unavailable",
       "checking": "Checking fermentation status…",
       "offline": "Connection to Home Assistant lost",
+      "empty": "No fermenters recorded yet.",
       "status_failed": "Could not check fermentation status",
       "working": "Updating the fermentation request…",
       "recover": "Recover link",
@@ -2033,6 +2034,7 @@
       "process_confirmation_required": "Confirm the preparation mode before starting.",
       "tabs": {
         "overview": "Overview",
+        "fermentation": "Fermentation",
         "carbonation": "Carbonation",
         "technology": "Brewing",
         "ingredients": "Ingredients"
