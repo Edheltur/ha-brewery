@@ -2,6 +2,8 @@ const assert = require("node:assert/strict");
 const { visibleSelection, styleCard } = require("./batch-navigation.cjs");
 
 module.exports = async function batchCarbonation(page, url, width, language) {
+  // Each fixture navigation needs a fresh response for the asset digest checks.
+  await page.route("**/*", (route) => route.continue());
   const card = page.locator("brewery-card");
   const tab = card.locator("#batch-tab-carbonation");
   const overview = card.locator("#batch-tab-overview");
@@ -74,6 +76,14 @@ module.exports = async function batchCarbonation(page, url, width, language) {
   const rows = panel.locator("ha-list-item-button");
   await rows.first().waitFor();
   assert.ok((await rows.count()) > 1);
+  await rows
+    .first()
+    .getByText(await label("carbonation.status_active"), { exact: false })
+    .waitFor();
+  await rows
+    .last()
+    .getByText(await label("carbonation.status_finished"), { exact: false })
+    .waitFor();
   await rows.first().click();
   await primary.waitFor({ state: "detached" });
   await (await button("carbonation.back")).click();

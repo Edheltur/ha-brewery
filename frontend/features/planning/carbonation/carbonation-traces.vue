@@ -378,6 +378,7 @@ watch(
 );
 
 const chartContext = computed(() => ({
+  visible: visible.value,
   language: language.value,
   dark: dark.value,
   zone: timeZone.value,
@@ -419,10 +420,10 @@ function renderTrace(
   marks = () => [] as typeof additions.value,
 ) {
   watch(
-    [host, series, marks, timeRange, chartContext, visible],
-    ([node, data, annotations, range, context, shown], _previous, cleanup) => {
+    [host, series, marks, timeRange, chartContext],
+    ([node, data, annotations, range, context], _previous, cleanup) => {
       const { language: lang, dark, zone, numberFormat: regionalFormat, localization } = context;
-      if (!shown || !node || !data.length) return;
+      if (!context.visible || !node || !data.length) return;
       let current = true;
       let chart: ApexCharts | undefined;
       const plot = document.createElement("div");
