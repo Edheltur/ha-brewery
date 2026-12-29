@@ -54,6 +54,8 @@ async function geometry(button, expected) {
         rect.right <= innerWidth &&
         lines.every(
           (line) =>
+            line.width > 0 &&
+            line.height > 0 &&
             line.left >= labelRect.left - 1 &&
             line.right <= labelRect.right + 1 &&
             line.top >= rect.top - 1 &&
@@ -272,6 +274,7 @@ async function checkActionDetails(page, card, lang, dark) {
     registerCard();
   });
   const ru = lang === "ru";
+  const width = (await card.boundingBox()).width;
   const label = (stage, action) =>
     page.evaluate(([stage, action]) => window.fixture.label(stage, action), [stage, action]);
   const message = (key) => page.evaluate((key) => window.fixture.message(key), key);
@@ -297,7 +300,7 @@ async function checkActionDetails(page, card, lang, dark) {
   const preBoilGravity = await label("lautering", "measure_pre_boil_sample");
   const unavailable = await message("brew.sample.no_instruments");
   const warningLabel = await brewMessage("warning_label");
-  const gravityHint = await brewMessage("pre_boil_gravity_hint");
+  const gravityHint = await message("process.hints.pre_boil_gravity_hint");
   await page.evaluate(() => window.fixture.setActionDetails("lautering", "sampleAvailable"));
   const available = await explainedAction(card, preBoilGravity, gravityHint, dark);
   await available.button.locator(".command-detail").tap();
@@ -316,7 +319,7 @@ async function checkActionDetails(page, card, lang, dark) {
     await gravity.native.getAttribute("aria-description"),
     `${warningLabel} · ${unavailable}`,
   );
-  if (!dark && !ru && page.viewportSize().width === 320) {
+  if (!dark && !ru && width === 320) {
     const surface = card.locator("ha-card.card:has(.command-blocking-reason)");
     const previousStyle = await surface.getAttribute("style");
     await surface.evaluate((element) =>
@@ -360,7 +363,7 @@ async function checkActionDetails(page, card, lang, dark) {
   const volume = await explainedAction(
     card,
     await label("lautering", "measure_start_volume"),
-    await brewMessage("pre_boil_volume_hint"),
+    await message("process.hints.pre_boil_volume_hint"),
     dark,
   );
   assert.equal(await gravity.button.locator(".command-detail").count(), 1);
@@ -372,6 +375,21 @@ async function checkActionDetails(page, card, lang, dark) {
   await page.evaluate(() => window.fixture.setActionDetails("lautering", "sampleAvailable"));
   const restored = await explainedAction(card, preBoilGravity, gravityHint, dark);
   assert.equal(await restored.native.getAttribute("aria-description"), gravityHint);
+
+  await page.evaluate(() => window.fixture.setActionDetails("lautering", "legacyHints"));
+  const oldVolume = actionRow(card, await label("lautering", "measure_start_volume"));
+  await oldVolume.waitFor();
+  assert.equal(await oldVolume.locator(".command-detail").count(), 0);
+
+  const oldSample = actionRow(card, preBoilGravity);
+  const oldSampleButton = oldSample.getByRole("button", { name: preBoilGravity, exact: true });
+  assert.equal(await oldSample.locator(".command-detail").count(), 0);
+  assert.equal(await oldSampleButton.getAttribute("aria-description"), null);
+  await oldSampleButton.press("Enter");
+  await reading.waitFor();
+  assert.ok(await reading.isEditable());
+  await cancelForm();
+  await checkFocus(oldSampleButton);
 
   const topUpLabel = await label("boil", "add_top_up_water");
   const missing = await brewMessage("missing_dilution_inputs");
@@ -385,6 +403,7 @@ async function checkActionDetails(page, card, lang, dark) {
     ["invalidDensity", await message("ui.density.temperature_outside_correction_short")],
     ["noTarget", await brewMessage("missing_dilution_target")],
     ["atTarget", notNeeded],
+    ["outOfRange", await brewMessage("density_correction_out_of_range")],
     ["belowTarget", notNeeded],
   ]) {
     await page.evaluate((scenario) => window.fixture.setActionDetails("boil", scenario), scenario);
@@ -400,6 +419,17 @@ async function checkActionDetails(page, card, lang, dark) {
         description.includes((await brewMessage("density_correction_volume")).split("{amount}")[0]),
       );
       assert.ok(description.includes(await brewMessage("density_correction_close")));
+    } else if (scenario === "atTarget" || scenario === "outOfRange") {
+      const target = ru ? "1,050 SG" : "1.050 SG";
+      const outside = ru ? "1,005 SG" : "1.005 SG";
+      const values = await card.locator(".kettle dd").allTextContents();
+      assert.deepEqual(
+        values.map((value) => value.trim().replace(/\s/g, " ")),
+        [scenario === "atTarget" ? target : outside, target, ru ? "20 л" : "20 L", "—"],
+      );
+      assert.equal(await card.locator(".kettle s").count(), 0);
+      const close = await brewMessage("density_correction_close");
+      assert.equal(description, scenario === "atTarget" ? `${expected} · ${close}` : expected);
     } else if (scenario === "invalidDensity")
       assert.equal(
         description,
@@ -441,18 +471,70 @@ async function checkActionDetails(page, card, lang, dark) {
 
   await page.evaluate(() => window.fixture.setActionDetails("boil", "belowTarget"));
   const raise = card.locator(".gravity-raise");
-  await raise.getByRole("button", { name: await message("brew.gravity_raise.title") }).click();
-  const extract = raise.locator("ha-input input");
+  const raiseTitle = await message("brew.gravity_raise.title");
+  const trigger = raise.getByRole("button", { name: raiseTitle, exact: true });
+  assert.equal(
+    await raise.evaluate((element) => element.previousElementSibling.className),
+    "command",
+  );
+  assert.equal(
+    await raise.evaluate((element) =>
+      element.previousElementSibling.querySelector(".command-label").textContent.trim(),
+    ),
+    topUpLabel,
+  );
+  assert.equal(await trigger.getAttribute("aria-expanded"), "false");
+  await trigger.focus();
+  await trigger.press("Enter");
+  await checkFocus(trigger);
+  assert.equal(await trigger.getAttribute("aria-expanded"), "true");
+  const triggerMetrics = () =>
+    trigger.evaluate((button) => ({
+      bounds: button.getBoundingClientRect().toJSON(),
+      viewport: { width: innerWidth, height: innerHeight },
+      font: parseFloat(getComputedStyle(button).fontSize),
+      moving:
+        Boolean(button.getRootNode().host.closest(".expandable-section.moving")) ||
+        Boolean(
+          button
+            .getRootNode()
+            .host.closest(".gravity-raise")
+            ?.querySelector(".expandable-section.moving"),
+        ),
+      scrollY,
+    }));
+  await trigger.scrollIntoViewIfNeeded();
+  const duringExpansion = await triggerMetrics();
+  await card.locator(".expandable-section.moving").waitFor({ state: "detached" });
+  const afterExpansion = await triggerMetrics();
+  await trigger.evaluate(async (button) => {
+    button.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
+  const raiseGeometry = await geometry(raise.locator("ha-button").first(), raiseTitle);
+  const settled = await triggerMetrics();
+  const evidence = JSON.stringify({ duringExpansion, afterExpansion, settled });
+  if (width === 320 && ru && dark) console.log("Raise gravity geometry", evidence);
+  assert.equal(raiseGeometry.font, 28);
+  assert.equal(settled.font, 28, evidence);
+  const { top, bottom, left, right, width: buttonWidth, height } = settled.bounds;
+  assert.ok(buttonWidth > 0 && height > 0, evidence);
+  assert.ok(left >= 0 && right <= settled.viewport.width, evidence);
+  assert.ok(top >= 0 && bottom <= settled.viewport.height, evidence);
+  const extract = raise.locator("form input");
   await extract.fill(ru ? "82,0" : "82");
   await raise.getByRole("button", { name: await message("brew.gravity_raise.calculate") }).click();
   const estimate = raise.getByRole("status");
   await estimate.getByText(/2[\s,]?620/).waitFor();
   assert.ok(await raise.evaluate((node) => node.scrollWidth <= node.clientWidth + 1));
   assert.equal(await extract.inputValue(), ru ? "82,0" : "82");
-  await raise.getByRole("button", { name: await message("brew.gravity_raise.title") }).click();
-  await raise.getByRole("button", { name: await message("brew.gravity_raise.title") }).click();
+  await trigger.press("Enter");
+  await trigger.press("Enter");
   assert.equal(await extract.inputValue(), "");
-  await raise.getByRole("button", { name: await message("brew.gravity_raise.title") }).click();
+  await trigger.press("Enter");
+
+  await checkFocus(trigger);
+  assert.equal(await trigger.getAttribute("aria-expanded"), "false");
 
   const sample = await explainedAction(
     card,
@@ -548,7 +630,7 @@ async function checkActionDetails(page, card, lang, dark) {
   await instruction.waitFor();
   assert.ok(await instruction.evaluate((element) => !element.closest("button, ha-button")));
   assert.equal(await writes(), baseline + 1);
-  console.log("PASS explained actions", page.viewportSize().width, lang, dark ? "dark" : "light");
+  console.log("PASS explained actions", width, lang, dark ? "dark" : "light");
 }
 
 const triggerSelector = 'ha-icon-button[slot="trigger"]';
@@ -1378,7 +1460,7 @@ async function actionDetailsMatrix(fixtureUrl, withPage) {
     for (const lang of ["en", "ru"]) {
       for (const dark of [false, true]) {
         await withPage(
-          { viewport: { width, height: 900 }, hasTouch: true },
+          { viewport: { width: width + 24, height: 900 }, hasTouch: true },
           async (page) => {
             const { card } = await openSurface(
               page,
@@ -1389,6 +1471,17 @@ async function actionDetailsMatrix(fixtureUrl, withPage) {
                 ...(dark && { dark: "" }),
               },
               fixtureUrl,
+            );
+            await card.evaluate((element) => {
+              document.documentElement.style.fontSize = element.style.fontSize = "28px";
+              element.style.setProperty("--ha-font-size-m", "28px");
+            });
+            assert.deepEqual(
+              await card.evaluate((element) => [
+                element.getBoundingClientRect().width,
+                getComputedStyle(element).fontSize,
+              ]),
+              [width, "28px"],
             );
             await checkActionDetails(page, card, lang, dark);
           },

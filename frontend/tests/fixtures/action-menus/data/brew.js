@@ -40,7 +40,8 @@ const kettleProjections = {
   stale: { density_stale: true },
   invalidDensity: { density_sg: null },
   noTarget: { target_sg: null, volume_l: null, density_sg: null },
-  atTarget: { density_sg: 1.05, volume_l: null },
+  atTarget: { density_sg: 1.05, volume_l: 20 },
+  outOfRange: { density_sg: 1.005, volume_l: 20 },
   belowStep: { volume_l: 20, density_sg: 1.05012 },
   belowTarget: { density_sg: 1.045 },
   newerGravity: { density_sg: 1.047 },
@@ -50,7 +51,7 @@ function snapshot(stage, finalPortion = false) {
   const commands = [
     ...activeStages.find(({ name }) => name === stage).commands,
     ...process.common_commands,
-  ].map(({ name, type, to, parameters }) =>
+  ].map(({ name, type, to, parameters, hints }) =>
     to
       ? { kind: "transition", name, to, blocking_actions: [] }
       : {
@@ -59,7 +60,9 @@ function snapshot(stage, finalPortion = false) {
           action_type: type,
           form: { schema: [], data: {} },
           timing: [],
-          hints: [],
+          hints: (hints ?? [])
+            .filter(({ type, args }) => type === "text" && !Object.keys(args).length)
+            .map(({ key }) => ({ key, args: {} })),
           parameters:
             name === "add_sparge_water"
               ? {
@@ -459,8 +462,12 @@ export const brewControls = {
     }
     for (const command of next.commands) {
       switch (command.name) {
+        case "measure_start_volume":
+          if (scenario === "legacyHints") command.hints = [];
+          break;
         case "measure_pre_boil_sample":
-          if (scenario === "sampleAvailable") {
+          if (scenario === "legacyHints") command.hints = [];
+          if (scenario === "sampleAvailable" || scenario === "legacyHints") {
             command.form.schema = [
               {
                 name: "refractometer",
@@ -536,12 +543,30 @@ export const brewControls = {
               close_to_target: true,
               correction_final_volume_l: 20.048276390811,
             }),
+            ...(scenario === "atTarget" && { close_to_target: true }),
+            reason: {
+              missing: "missing_dilution_inputs",
+              estimated: "missing_dilution_inputs",
+              stale: "missing_dilution_inputs",
+              invalidDensity: "missing_dilution_inputs",
+              noTarget: "missing_dilution_target",
+              atTarget: "dilution_not_needed",
+              outOfRange: "density_correction_out_of_range",
+              belowTarget: "dilution_not_needed",
+              newerGravity: "dilution_not_needed",
+            }[scenario],
             ...(["belowTarget", "newerGravity"].includes(scenario) && { can_raise_gravity: true }),
             ...(params.has("gravityPortions") && {
               portion_offers: {
                 a: { label: "A", can_raise_gravity: true },
-                b: { label: "B", can_raise_gravity: true },
-                c: { label: "C", can_raise_gravity: false },
+                b: {
+                  label:
+                    language === "ru"
+                      ? "Вторая порция для отдельного брожения"
+                      : "Second portion for separate fermentation",
+                  can_raise_gravity: true,
+                },
+                c: { label: "C", reason: "missing_dilution_inputs" },
               },
             }),
             ...(scenario === "invalidDensity" && {

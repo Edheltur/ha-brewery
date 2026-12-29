@@ -1013,13 +1013,29 @@ module.exports = {
       await editor
         .getByRole("button", { name: ru ? "Повысить плотность" : "Raise gravity" })
         .click();
-      const portion = (value) => editor.locator(`ha-radio-option[value="${value}"]`).click();
-      const extract = editor.locator("ha-input input");
+      const option = (index) => editor.locator("ha-radio-option").nth(index);
+      const portion = (value) => option(["a", "b", "c"].indexOf(value)).click();
+      const extract = editor.locator("form input");
       const preview = editor.locator("form > ha-button");
       await extract.waitFor();
       assert.ok(
         await extract.evaluate((node) => parseFloat(getComputedStyle(node).fontSize) >= 20),
       );
+      assert.equal(await extract.isDisabled(), true);
+      const longOption = option(1);
+      const label = longOption.locator('[part~="label"]');
+      await label.waitFor();
+      await editor.locator(".expandable-section.moving").waitFor({ state: "detached" });
+      const { box } = await visibleGeometry(label);
+      const { painted } = await visibleGeometry(longOption, { kind: "text" });
+      for (const { left, right, top, bottom } of painted)
+        assert.ok(
+          left >= box.left - 1 &&
+            right <= box.right + 1 &&
+            top >= box.top - 1 &&
+            bottom <= box.bottom + 1,
+        );
+      assert.equal(await label.evaluate((node) => parseFloat(getComputedStyle(node).fontSize)), 20);
       await portion("c");
       assert.equal(await extract.isDisabled(), true);
       assert.equal(await preview.evaluate((button) => button.disabled), true);
@@ -1027,15 +1043,25 @@ module.exports = {
       await extract.fill("0");
       await preview.press("Enter");
       const status = editor.locator("form [role=status]");
-      await status.locator("p").waitFor();
+      const unreachable = await page.evaluate(() =>
+        window.fixture.message("brew.gravity_raise.unreachable"),
+      );
+      await status.getByText(unreachable, { exact: true }).waitFor();
       await extract.fill("");
       assert.equal(await preview.evaluate((button) => button.disabled), true);
       async function holdPreview() {
         await portion("b");
         await extract.fill(ru ? "82,5" : "82.5");
-        await preview.click();
+        assert.deepEqual(
+          await preview.evaluate(async (button) => {
+            button.click();
+            await Promise.resolve();
+            return [button.disabled, Boolean(button.querySelector("ha-spinner"))];
+          }),
+          [true, false],
+        );
+        await preview.locator("ha-spinner").waitFor();
         await page.waitForFunction(() => Boolean(window.fixture.releaseGravity));
-        assert.equal(await preview.evaluate((button) => button.disabled), true);
       }
       async function releaseObsoletePreview() {
         await page.evaluate(async () => {
@@ -1055,7 +1081,7 @@ module.exports = {
       await page.waitForFunction(() => {
         const input = document
           .querySelector("brewery-card")
-          .shadowRoot.querySelector(".gravity-raise ha-input");
+          .shadowRoot.querySelector(".gravity-raise form :is(ha-input, input)");
         return input?.value === "";
       });
       await releaseObsoletePreview();
