@@ -50,7 +50,8 @@ if (params.has("technologyInline")) {
 }
 const buttonStyles = params.has("buttonStyles");
 const batchShopping = params.has("batchShopping");
-let preparationIce = batchShopping;
+let preparationIce = false;
+let heldPreparationRead = batchShopping ? { enabled: false } : undefined;
 let preparationRevision = 5;
 const numericEditors = params.has("numericEditors");
 if (numericEditors) {
@@ -726,9 +727,8 @@ window.fixture = {
     this.updateCarbonationPortion("Portion B under second user");
     el.hass = { ...client, user: { id, is_admin: true } };
   },
-  changePreparationIce(enabled) {
-    preparationIce = enabled;
-    preparationRevision++;
+  refreshPreparationWithIce(enabled) {
+    heldPreparationRead = { enabled };
     this.reconnect();
   },
   disconnect() {
@@ -1728,6 +1728,18 @@ const callWS = async (msg) => {
       usePrechiller = msg.changes.use_prechiller;
       return { revision: ++waterRevision, batch: { id: msg.batch_id } };
     case "brewery/batches/get":
+      if (heldPreparationRead) {
+        const { enabled } = heldPreparationRead;
+        heldPreparationRead = undefined;
+        await new Promise((resolve) => {
+          window.fixture.releasePreparationRead = () => {
+            delete window.fixture.releasePreparationRead;
+            preparationIce = enabled;
+            preparationRevision++;
+            resolve();
+          };
+        });
+      }
       if (hopEditorQa && window.fixture.holdHopRead) await window.fixture.holdHopRead.promise;
       const rangeReadback = structuredClone(savedRangePlan ?? initialRangePlan);
       if (assignedRange && savedRangePlan) window.fixture.rangeReadback = rangeReadback;
@@ -1885,6 +1897,7 @@ const callWS = async (msg) => {
         ...(batchStatus === "planned" && {
           ...(notesMode && { effective_recipe: scaledNotesRecipe }),
           ...(!notesMode && numericEditors && { effective_recipe: recipe }),
+          ...(batchShopping && { diagnostics: [] }),
           ...((buttonStyles || batchShopping) && {
             recipe_revision: 1,
             water_plan_status: "manual",

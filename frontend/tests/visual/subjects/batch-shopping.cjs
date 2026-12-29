@@ -73,38 +73,97 @@ async function pressPending(page, button, panel, ready) {
   await page.clock.resume();
 }
 
+async function preparationLayout(page, card, openBatch) {
+  const iceLabel = await page.evaluate(() =>
+    fixture.message("tasks.preparation_labels.freeze_prechiller_ice"),
+  );
+  const ice = card.locator("ul.tasks li").filter({ hasText: iceLabel });
+  const calendarSelector = ".screen-content > .batch-calendar";
+  const calendar = card.locator(calendarSelector);
+
+  await card.evaluate((host, calendarSelector) => {
+    const root = host.shadowRoot;
+    const frames = [];
+    let request;
+    function observe() {
+      const calendar = root.querySelector(calendarSelector);
+      const tabs = root.querySelector(".batch-tabs");
+      const overview = root.querySelector("#batch-panel-overview");
+      const rect = (element) => {
+        if (!element) return null;
+        const { x, y, width, height } = element.getBoundingClientRect();
+        return [x, y + window.scrollY, width, height];
+      };
+      frames.push({
+        calendar: rect(calendar),
+        tabs: rect(tabs),
+        overview: rect(overview)?.slice(0, 3) ?? null,
+        adjacent: !calendar || calendar.nextElementSibling === tabs,
+        reminder:
+          Boolean(root.querySelector('ha-icon[icon="mdi:snowflake"]')) ||
+          /Заморозить лёд за|Freeze ice for the pre-chiller 3[–-]4/.test(root.textContent),
+      });
+      request = requestAnimationFrame(observe);
+    }
+    window.preparationFrames = frames;
+    window.stopPreparationFrames = () => cancelAnimationFrame(request);
+    observe();
+  }, calendarSelector);
+
+  async function heldFrames() {
+    await page.waitForFunction(() => typeof fixture.releasePreparationRead === "function");
+    const start = await page.evaluate(() => preparationFrames.length);
+    await page.clock.runFor(80);
+    const frames = await page.evaluate((offset) => preparationFrames.slice(offset), start);
+    assert.ok(frames.length >= 3, "record multiple frames while batches/get is held");
+    return frames;
+  }
+  async function releaseRead() {
+    await page.evaluate(() => fixture.releasePreparationRead());
+    await page.clock.runFor(80);
+  }
+  await openBatch();
+  for (const frame of await heldFrames()) {
+    assert.equal(frame.calendar, null, "initial calendar appears with the first plan");
+    assert.equal(frame.tabs, null);
+  }
+  await releaseRead();
+  await calendar.waitFor();
+  await card.locator("#batch-panel-overview").waitFor();
+  assert.equal(await ice.count(), 0);
+
+  for (const enabled of [true, false]) {
+    await page.evaluate((value) => fixture.refreshPreparationWithIce(value), enabled);
+    await heldFrames();
+    // The new proposal appears only after this read is accepted.
+    assert.equal(await ice.count(), Number(!enabled));
+    await releaseRead();
+    await ice.waitFor({ state: enabled ? "attached" : "detached" });
+    assert.equal(await ice.count(), Number(enabled));
+    if (enabled) assert.equal(await ice.locator(".task-details").count(), 0);
+  }
+
+  const frames = await page.evaluate(() => {
+    stopPreparationFrames();
+    return preparationFrames;
+  });
+  assert.ok(frames.every(({ reminder, adjacent }) => !reminder && adjacent));
+  const firstRender = frames.findIndex((frame) => frame.calendar);
+  assert.ok(firstRender >= 0, "record the first calendar render");
+  const rendered = frames.slice(firstRender);
+  assert.ok(rendered.length >= 9, "record initial render plus both refreshes");
+  const baseline = rendered[0];
+  const gap = baseline.tabs[1] - (baseline.calendar[1] + baseline.calendar[3]);
+  assert.ok(gap >= 0 && gap <= 24, "no blank row before named tabs");
+  assert.ok(baseline.overview[2] > 0, "neighboring overview is visible");
+  for (const frame of rendered) assert.deepEqual(frame, baseline);
+}
+
 async function preparation(page, card) {
   await card.locator("#batch-tab-technology").click();
   const tab = card.locator("#batch-panel-technology");
   const tasks = tab.locator("ha-expansion-panel:has(ul.tasks)");
   await tasks.getByRole("button").first().click();
-  const iceLabel = await page.evaluate(() =>
-    fixture.message("tasks.preparation_labels.freeze_prechiller_ice"),
-  );
-  const ice = tasks.locator("ul.tasks li").filter({ hasText: iceLabel });
-  const tabs = card.locator(".batch-tabs");
-  const headerGeometry = () =>
-    tabs.evaluate((element) => {
-      const calendar = element.previousElementSibling;
-      const rect = element.getBoundingClientRect();
-      return [
-        rect.y + window.scrollY,
-        rect.height,
-        rect.top - calendar.getBoundingClientRect().bottom,
-      ];
-    });
-  await ice.waitFor();
-  assert.equal(await ice.count(), 1);
-  assert.equal(await ice.locator(".task-details").count(), 0);
-  assert.equal(await card.getByText(iceLabel, { exact: true }).count(), 1);
-  const initial = await headerGeometry();
-  assert.ok(initial[2] >= 0 && initial[2] <= 24, "no blank row before tabs");
-  for (const enabled of [false, true, false]) {
-    await page.evaluate((value) => fixture.changePreparationIce(value), enabled);
-    await ice.waitFor({ state: enabled ? "visible" : "detached" });
-    assert.equal(await ice.count(), Number(enabled));
-    assert.deepEqual(await headerGeometry(), initial);
-  }
   const action = tasks.locator(".actions > ha-button");
   const label = async (key) =>
     page.evaluate((name) => fixture.message(name).replace("{count}", "1"), key);
@@ -134,7 +193,7 @@ module.exports = async function batchShopping(page, url, width, language) {
   await page.goto(new URL("?" + params, url).href);
   const card = page.locator("brewery-card");
   assert.equal(await card.evaluate((node) => node.getBoundingClientRect().width), width);
-  await card.locator(".batches ha-list-item-button").click();
+  await preparationLayout(page, card, () => card.locator(".batches ha-list-item-button").click());
   await card.locator("#batch-tab-ingredients").click();
   const panel = card.locator("#batch-panel-ingredients");
   const expansion = panel.locator("ha-expansion-panel:has(> .row)");
