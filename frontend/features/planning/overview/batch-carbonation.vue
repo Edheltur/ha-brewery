@@ -770,8 +770,16 @@ function haUpdated(at: string, compact = false) {
   return `${t("ha_updated")} ${sameDay ? journalTime(at) : formatTime(at)}`;
 }
 
+const editedFact = computed(() => latest.value.find((row) => row.id === fact.value?.id));
+const factValve = computed(() =>
+  fact.value?.useNative
+    ? currentValve.value
+    : session.value?.spunding_assignments?.find(
+        (row) => row.id === editedFact.value?.spunding_assignment_id,
+      ),
+);
 const editedTemperatureOrigin = computed(() => {
-  const item = latest.value.find((row) => row.id === fact.value?.id);
+  const item = editedFact.value;
   if (!item || fact.value?.temperatureEdited || item.temperature_c === undefined) return undefined;
   const assignment = factAssignments(item).find((row) => row.id === item.temperature_assignment_id);
   return assignment && { label: sourceLabel(assignment.source_id), at: item.temperature_at };
@@ -1712,7 +1720,7 @@ const showForcedPreview = useDelayedPending(
         {{ t("temperature_sensor") }} · {{ sourceLabel(currentSensor.source_id) }}
         <template v-if="!temperatureSample"> · {{ sensorStatus() }}</template>
       </p>
-      <p v-if="live && !form">
+      <p v-if="live && !form && (currentTemperature || !currentSensor)">
         {{ fieldLabel("temperature") }} ·
         <template v-if="currentTemperature">
           {{ formatNumber(currentTemperature.value, "C") }} °C ·
@@ -2382,6 +2390,7 @@ const showForcedPreview = useDelayedPending(
       </div>
       <form v-if="fact" class="fields" :aria-label="identity(session)" @submit.prevent="submitFact">
         <h5>{{ t(fact.kind) }}</h5>
+        <p v-if="factValve">{{ t("spunding") }} · {{ sourceLabel(factValve.source_id) }}</p>
         <ha-checkbox
           v-if="
             live &&
