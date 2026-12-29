@@ -3207,18 +3207,18 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   };
   const card = mountStartCatalog();
   let root = card.shadowRoot!;
-  const button = (label: string) =>
+  const button = (label: string, scope: ParentNode = root) =>
     [
-      ...root.querySelectorAll<HTMLElement>(
+      ...scope.querySelectorAll<HTMLElement>(
         "button, ha-button, ha-icon-button, ha-dropdown-item, ha-tab-group-tab",
       ),
     ].find((element) => (element.getAttribute("label") ?? element.textContent?.trim()) === label);
-  const click = async (label: string) => {
+  const click = async (label: string, scope: ParentNode = root) => {
     await waitForUi(() => {
-      expect(button(label), label).toBeDefined();
-      expect(button(label)).not.toMatchObject({ disabled: true });
+      expect(button(label, scope), label).toBeDefined();
+      expect(button(label, scope)).not.toMatchObject({ disabled: true });
     });
-    const action = button(label)!;
+    const action = button(label, scope)!;
     const panel = action.closest<HTMLElement>('[role="tabpanel"]');
     if (panel) root.getElementById(panel.getAttribute("aria-labelledby")!)!.click();
     await nextTick();
@@ -3232,8 +3232,11 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     element.value = value;
     element.dispatchEvent(new Event("input"));
   };
+  const startForm = () => root.querySelector("fieldset.instruments")?.closest("form");
   const confirm = async () => {
-    root.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+    (startForm() ?? root.querySelector("form"))!.dispatchEvent(
+      new Event("submit", { cancelable: true }),
+    );
     await nextTick();
   };
   const checkDateField = () => {
@@ -3618,11 +3621,11 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   socket.connected = false;
   socket.dispatchEvent(new Event("disconnected"));
   await nextTick();
-  expect(root.querySelector("form .confirm")).toHaveProperty("disabled", true);
+  expect(startForm()?.querySelector(".confirm")).toHaveProperty("disabled", true);
   socket.connected = true;
   socket.dispatchEvent(new Event("ready"));
   await waitForUi(() =>
-    expect(root.querySelector("form .confirm")).toHaveProperty("disabled", false),
+    expect(startForm()?.querySelector(".confirm")).toHaveProperty("disabled", false),
   );
   expect(callWS.mock.calls.filter(([r]) => r.type === "brewery/batches/get")).toHaveLength(
     readsBeforeReconnect + 1,
@@ -3642,7 +3645,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   let mountedStartCard = mountStartCatalog();
   root = mountedStartCard.shadowRoot!;
   await waitForUi(() =>
-    expect(root.querySelector("form .confirm")).toHaveProperty("disabled", false),
+    expect(startForm()?.querySelector(".confirm")).toHaveProperty("disabled", false),
   );
   expect(callWS.mock.calls.filter(([r]) => r.type === "brewery/batches/get")).toHaveLength(
     readsBeforeReplacement + 1,
@@ -3711,7 +3714,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   await click("Start brew");
   assertCleanSelection();
   await choose("ph_meter", ["ph818"]);
-  await click("Cancel");
+  await click("Cancel", startForm()!);
   expect(
     callWS.mock.calls.filter(([request]) => request.type === "brewery/batches/start"),
   ).toHaveLength(0);
@@ -3722,12 +3725,12 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     expect.objectContaining({ type: "brewery/batches/start", instruments: [] }),
   );
   await waitForUi(() => expect(root.textContent).toContain("The batch or recipe changed."));
-  const confirmStart = root.querySelector("form .confirm");
+  const confirmStart = startForm()?.querySelector(".confirm");
   expect(confirmStart).toHaveProperty("disabled", true);
   expect(
-    root.querySelector('form [data-code="ui.planning.status.outdated"]')?.textContent,
+    startForm()?.querySelector('[data-code="ui.planning.status.outdated"]')?.textContent,
   ).toContain("The water plan is out of date.");
-  await click("Cancel");
+  await click("Cancel", startForm()!);
   const expectStaleStart = () => {
     const reasons = root.querySelector(".start-reasons");
     expect(
