@@ -682,3 +682,41 @@ it("loads only the pressed preparation action and clears the delay on a user cha
     vi.useRealTimers();
   }
 });
+
+it("cancels the delay after quick preparation partial failure and quick explicit retry", async () => {
+  const write = Promise.withResolvers<unknown>();
+  const calls = vi
+    .fn()
+    .mockResolvedValueOnce({
+      entity_id: "todo.brewery",
+      added: ["freeze_prechiller_ice"],
+      failed: ["collect_ro_water"],
+    })
+    .mockReturnValueOnce(write.promise);
+  const { panel, root, ice, water } = await openPreparation(calls);
+  root.getElementById("batch-tab-technology")!.click();
+  await nextTick();
+  const add = panel.querySelector("ha-button")!;
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    add.click();
+    await vi.advanceTimersByTimeAsync(300);
+    expect(add.isConnected).toBe(false);
+    const retry = panel.querySelector("ha-button")!;
+    expect(retry.textContent).toContain("Retry (1)");
+    expect(retry.getAttribute("aria-busy")).toBe("false");
+    expect(retry).toHaveProperty("loading", false);
+    retry.click();
+    await vi.advanceTimersByTimeAsync(201);
+    expect(retry.getAttribute("aria-busy")).toBe("true");
+    expect(retry).toHaveProperty("loading", false);
+    write.resolve({ entity_id: "todo.brewery", added: [], failed: [water] });
+    await vi.advanceTimersByTimeAsync(501);
+    expect(panel.querySelector("ha-button")).toBe(retry);
+    expect(retry.getAttribute("aria-busy")).toBe("false");
+    expect(retry).toHaveProperty("loading", false);
+    expect(calls.mock.calls.map(([request]) => request.selected)).toEqual([[ice, water], [water]]);
+  } finally {
+    vi.useRealTimers();
+  }
+});

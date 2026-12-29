@@ -2335,6 +2335,10 @@ const callWS = async (msg) => {
         : [];
     case "call_service":
       if (batchShopping && msg.domain === "todo" && msg.service === "add_item") {
+        if (window.rejectNextShopping) {
+          window.rejectNextShopping = false;
+          throw { code: "service_exception" };
+        }
         if (window.holdShopping) {
           return new Promise((resolve) => {
             window.acceptShopping = () => resolve({});

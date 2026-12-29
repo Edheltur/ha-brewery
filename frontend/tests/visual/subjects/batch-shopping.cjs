@@ -11,13 +11,12 @@ async function pressPending(page, button, panel, ready) {
   });
   await button.getByRole("button").focus();
   await page.clock.pauseAt(await page.evaluate(() => Date.now() + 10_000));
-  await page.keyboard.press("Enter");
-  await page.clock.runFor(1);
   const snapshot = () =>
     button.evaluate((host) => {
       const base = host.shadowRoot.querySelector('[part~="base"]');
       const label = host.shadowRoot.querySelector('[part~="label"]');
-      const panelTop = host.closest("ha-expansion-panel").getBoundingClientRect().top;
+      const panel = host.closest("ha-expansion-panel");
+      const panelTop = panel.getBoundingClientRect().top;
       const rect = (element) => {
         const { x, y, width, height } = element.getBoundingClientRect();
         return [x, y - panelTop, width, height];
@@ -30,7 +29,12 @@ async function pressPending(page, button, panel, ready) {
       range.setEnd(text, text.textContent.trimEnd().length);
       const bounds = base.getBoundingClientRect();
       const lines = [...range.getClientRects()];
+      const alert = panel.querySelector('[role="alert"]');
+      const menu = host.nextElementSibling;
       return {
+        panelHeight: panel.getBoundingClientRect().height,
+        alert: alert && { text: alert.textContent, bounds: rect(alert) },
+        menu: menu && rect(menu),
         button: rect(base),
         label: rect(label),
         font: getComputedStyle(label).fontSize,
@@ -46,14 +50,17 @@ async function pressPending(page, button, panel, ready) {
           ),
       };
     });
+  assert.equal(await button.evaluate((node) => node.matches(":focus-within")), true);
+  const before = await snapshot();
+  assert.equal(before.font, "28px");
+  assert.equal(before.textFits, true);
+  await page.keyboard.press("Enter");
+  await page.clock.runFor(1);
   assert.equal(await page.evaluate(ready), true);
   assert.equal(await button.getAttribute("aria-busy"), "true");
   assert.equal(await button.evaluate((node) => node.disabled), true);
   assert.equal(await button.evaluate((node) => node.loading), false);
-  const before = await snapshot();
-  const panelHeight = await panel.evaluate((node) => node.getBoundingClientRect().height);
-  assert.equal(before.font, "28px");
-  assert.equal(before.textFits, true);
+  assert.deepEqual(await snapshot(), before);
   await page.clock.runFor(500);
   assert.equal(await button.evaluate((node) => node.loading), true);
   assert.equal(
@@ -63,7 +70,6 @@ async function pressPending(page, button, panel, ready) {
     1,
   );
   assert.deepEqual(await snapshot(), before);
-  assert.equal(await panel.evaluate((node) => node.getBoundingClientRect().height), panelHeight);
   await page.clock.resume();
 }
 
@@ -111,12 +117,22 @@ module.exports = async function batchShopping(page, url, width, language) {
   const trigger = row.locator("ha-icon-button");
   const count = await panel.locator("ha-checkbox").count();
   assert.ok(count > 1);
-  // Send all but one so the primary and menu share the constrained row.
+  // Send all but one, with a known refusal, so the retry and menu share the constrained row.
   const choice = panel.locator("ha-checkbox").first();
   await choice.click();
+  await page.evaluate(() => {
+    window.rejectNextShopping = true;
+  });
   await send.getByRole("button").click();
   await trigger.getByRole("button").waitFor();
-  await choice.click();
+  const error = expansion.locator('[role="alert"]');
+  await error.waitFor();
+  assert.equal(
+    await panel
+      .locator("ha-checkbox")
+      .evaluateAll((boxes) => boxes.filter((box) => box.checked).length),
+    1,
+  );
   const expected = language === "ru" ? "Добавить в список покупок (1)" : "Add to shopping list (1)";
   assert.equal((await send.textContent()).trim(), expected);
   await page.waitForFunction(
@@ -157,17 +173,33 @@ module.exports = async function batchShopping(page, url, width, language) {
   await card.locator("#batch-tab-overview").click();
   await card.locator("#batch-tab-ingredients").click();
   assert.equal(await page.evaluate(() => window.calls.length), requests);
+  const previousError = await error.textContent();
+  await choice.click();
+  assert.equal((await send.textContent()).trim(), expected.replace("(1)", "(2)"));
   await page.evaluate(() => {
     window.holdShopping = true;
   });
   await pressPending(page, send, expansion, () => typeof window.acceptShopping === "function");
-  await page.evaluate(() => acceptShopping());
+  assert.equal(await error.textContent(), previousError);
+  const requestTypes = () =>
+    page.evaluate((offset) => window.calls.slice(offset).map(({ type }) => type), requests);
+  assert.deepEqual(await requestTypes(), ["config/entity_registry/list", "call_service"]);
+  await page.evaluate(() => {
+    window.holdShopping = false;
+    acceptShopping();
+  });
   await send.waitFor({ state: "detached" });
   await page.waitForFunction((node) => node.matches(":focus"), await panel.elementHandle());
   assert.equal(await trigger.count(), 1);
+  await error.waitFor({ state: "detached" });
+  assert.deepEqual(await requestTypes(), [
+    "config/entity_registry/list",
+    "call_service",
+    "call_service",
+  ]);
   assert.equal(
     await page.evaluate(() => window.calls.filter((call) => call.service === "add_item").length),
-    count,
+    count + 1,
   );
   await preparation(page, card);
   console.log("batch-shopping and preparation", width, language, "28px passed");

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import IngredientIcon from "./ingredient-icon.vue";
-import { computed, nextTick, onScopeDispose, ref, shallowRef, useTemplateRef, watch } from "vue";
+import { computed, nextTick, onScopeDispose, shallowRef, useTemplateRef, watch } from "vue";
 import unitFactors from "../../shared/formatting/shopping-units.json";
 import type { ShoppingDraft } from "./shopping-draft";
 import DecimalInput from "../../shared/forms/decimal-input.vue";
@@ -226,13 +226,6 @@ const verificationPath = computed(() => {
 function openList() {
   if (onlineContext.value && shoppingListPath.value) openHaDestination(shoppingListPath.value);
 }
-const unavailable = ref(false);
-watch(
-  () => source.value.key,
-  () => {
-    unavailable.value = false;
-  },
-);
 const selected = computed(() => rows.value.filter((row) => row.selected && !row.unconfirmed));
 const quantities = computed(() =>
   selected.value.map((row) => ({ row, quantity: parseDecimal(row.quantity) })),
@@ -363,8 +356,6 @@ async function send() {
   };
   submission.value = operation;
   submitted.sending = true;
-  unavailable.value = false;
-  submitted.result = undefined;
   submitted.destination = undefined;
   let disconnected = false;
   const connection = client.connection;
@@ -378,6 +369,9 @@ async function send() {
     { flush: "sync" },
   );
   const isCurrent = () => !disposed && draft.value === submitted;
+  let added = 0;
+  let failed = 0;
+  let unavailable = false;
   try {
     const entities = await client.callWS<
       { entity_id: string; platform: string; disabled_by: string | null }[]
@@ -388,18 +382,16 @@ async function send() {
         platform === "shopping_list" && entity_id.startsWith("todo.") && disabled_by === null,
     );
     if (!target) {
-      unavailable.value = true;
+      unavailable = true;
       return;
     }
 
-    let added = 0;
-    let failed = 0;
     for (const { row, item } of items) {
       if (!isCurrent() || disconnected || currentDisconnected()) break;
       const current = hass.value;
       const state = current?.states?.[target.entity_id];
       if (!current || !state || state.state === "unavailable") {
-        unavailable.value = true;
+        unavailable = true;
         break;
       }
       // A replacement may happen before the result arrives. Reserve this one row
@@ -424,14 +416,16 @@ async function send() {
         row.unconfirmed = undefined;
         failed++;
       }
-      submitted.result = { added, failed };
     }
   } catch {
     // The entity lookup failed before any write was attempted.
-    if (isCurrent()) unavailable.value = true;
+    unavailable = true;
   } finally {
     stop();
     connection?.removeEventListener("disconnected", onDisconnect);
+    if (isCurrent() && (unavailable || added || failed)) {
+      submitted.result = { added, failed, unavailable };
+    }
     if (!disposed) submitted.sending = false;
     if (submission.value === operation) submission.value = undefined;
     if (previous) {
@@ -488,9 +482,13 @@ async function send() {
     >
       {{ i18n.t("tasks.actions.check_todo") }}
     </HaDestination>
-    <p v-if="unavailable" role="alert">{{ i18n.t("ui.shopping.unavailable") }}</p>
-    <p v-if="result?.failed" role="alert">{{ i18n.t("ui.shopping.failed", result) }}</p>
-    <p v-else-if="result" role="status">{{ i18n.t("ui.shopping.added", result) }}</p>
+    <p v-if="result?.unavailable" role="alert">{{ i18n.t("ui.shopping.unavailable") }}</p>
+    <p v-if="result?.failed" role="alert">
+      {{ i18n.t("ui.shopping.failed", { added: result.added, failed: result.failed }) }}
+    </p>
+    <p v-else-if="result?.added" role="status">
+      {{ i18n.t("ui.shopping.added", { added: result.added }) }}
+    </p>
     <slot
       name="actions"
       :count="activeSubmission?.rows.size ?? selected.length"
