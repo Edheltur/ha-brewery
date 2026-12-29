@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useDelayedPending } from "../../shared/components/use-delayed-pending";
-import { computed } from "vue";
+import { computed, useTemplateRef, watchEffect } from "vue";
 import { vDescribe } from "../../shared/ha/ha-button-description";
 import ContextMessage from "../../shared/components/context-message.vue";
 import type { BrewActionDetail } from "./brew-display";
@@ -17,6 +17,8 @@ const props = defineProps<{
   disabled: boolean;
   pending: boolean;
   indicator: boolean;
+  expanded?: boolean;
+  controls?: string;
 }>();
 defineEmits<{ activate: [Event] }>();
 
@@ -27,6 +29,27 @@ const description = computed(() =>
     )
     .join(" · "),
 );
+const trigger = useTemplateRef<HTMLElement & { updateComplete?: Promise<unknown> }>("trigger");
+watchEffect(
+  async (cleanup) => {
+    const host = trigger.value;
+    const { expanded, controls } = props;
+    if (!host || expanded === undefined || !controls) return;
+    let current = true;
+    cleanup(() => (current = false));
+    await customElements.whenDefined("ha-button");
+    await host.updateComplete;
+    if (!current) return;
+    const button = host.shadowRoot?.querySelector<HTMLButtonElement>('button[part~="base"]');
+    button?.setAttribute("aria-expanded", String(expanded));
+    const root = host.getRootNode();
+    if (button && (root instanceof ShadowRoot || root instanceof Document)) {
+      const region = root.getElementById(controls);
+      if (region) button.ariaControlsElements = [region];
+    }
+  },
+  { flush: "post" },
+);
 const showPending = useDelayedPending(() => props.pending);
 </script>
 
@@ -36,6 +59,7 @@ const showPending = useDelayedPending(() => props.pending);
       <ha-button
         class="brewery-button-wrap brewery-button-wrap-roomy"
         v-if="canBrew"
+        ref="trigger"
         :id="id"
         v-describe="description"
         appearance="plain"
@@ -43,6 +67,8 @@ const showPending = useDelayedPending(() => props.pending);
         :accessible-label="accessibleLabel ?? (details.length ? label : undefined)"
         :disabled="disabled"
         :aria-busy="pending"
+        :aria-expanded="expanded"
+        :aria-controls="controls"
         @click="$emit('activate', $event)"
       >
         <ha-icon v-if="icon" :icon="icon" slot="start" aria-hidden="true" />

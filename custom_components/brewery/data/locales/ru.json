@@ -452,6 +452,8 @@
       }
     },
     "hints": {
+      "pre_boil_gravity_hint": "После полного стекания и перемешивания сусла",
+      "pre_boil_volume_hint": "После возврата сусла в котёл, до нагрева",
       "salt_amount": "{salt} ({vessel}) · {amount}",
       "ingredient_amount": "{name} · {amount}",
       "total_mass": "Общая масса зерна: {mass}",
@@ -1235,8 +1237,6 @@
       "unconfirmed_og_basis": "Подтвердите сопоставимость порции с конечной OG.",
       "yeast_pitched": "В эту порцию уже внесены дрожжи.",
       "sparge_reference": "При {temperature}",
-      "pre_boil_gravity_hint": "После полного стекания и перемешивания сусла",
-      "pre_boil_volume_hint": "После возврата сусла в котёл, до нагрева",
       "kettle_volume": "Объём в котле при 20 °C",
       "kettle_gravity_target": "Цель плотности",
       "kettle_volume_target": "Цель объёма в котле",

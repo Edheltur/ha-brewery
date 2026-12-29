@@ -1264,6 +1264,23 @@ class MeasurementWebSocketTest(WebSocketTestCase):
         self.assertTrue(
             pre_boil_actions <= {item["name"] for item in state["commands"]}
         )
+        self.assertEqual(
+            [
+                (item["name"], item["hints"])
+                for item in state["commands"]
+                if item["name"] in pre_boil_actions
+            ],
+            [
+                (
+                    "measure_pre_boil_sample",
+                    [{"key": "pre_boil_gravity_hint", "args": {}}],
+                ),
+                (
+                    "measure_start_volume",
+                    [{"key": "pre_boil_volume_hint", "args": {}}],
+                ),
+            ],
+        )
         warning = (await execute("finish_lautering", confirm=False))["result"]
         self.assertTrue(pre_boil_actions <= set(warning["skipped_actions"]))
         [start_volume] = [
@@ -1587,6 +1604,35 @@ class MeasurementWebSocketTest(WebSocketTestCase):
             delta=1e-9,
         )
 
+        missing_close = object()
+        for sg, reason, expected_close in (
+            (1.05, "dilution_not_needed", True),
+            (1.005, "density_correction_out_of_range", missing_close),
+        ):
+            offer = top_up(
+                await record(
+                    "measure_sample",
+                    **{**hydro, "hydrometer": sg, "hydrometer_temperature": 20},
+                )
+            )
+            parameters = offer["parameters"]
+            self.assertEqual(parameters["reason"], reason)
+            self.assertEqual(
+                parameters["kettle"],
+                {
+                    "density_sg": sg,
+                    "target_sg": 1.05,
+                    "volume_l": 20,
+                    "volume_estimated": False,
+                    "density_stale": False,
+                },
+            )
+            self.assertIs(
+                parameters.get("close_to_target", missing_close), expected_close
+            )
+            self.assertNotIn("recommended_top_up_volume", offer["parameters"])
+            self.assertNotIn("can_raise_gravity", offer["parameters"])
+
         below_target = top_up(
             await record(
                 "measure_sample",
@@ -1632,6 +1678,9 @@ class MeasurementWebSocketTest(WebSocketTestCase):
             2.3,
         )
         self.assertIsNone(recommendation(diluted))
+        self.assertEqual(
+            top_up(diluted)["parameters"]["reason"], "missing_dilution_inputs"
+        )
         self.assertTrue(kettle(diluted)["density_stale"])
         self.assertTrue(kettle(diluted)["volume_estimated"])
         self.assertAlmostEqual(kettle(diluted)["volume_l"], initial + 2.3)

@@ -136,6 +136,7 @@
             "metric": "sample",
             "checkpoint": "start"
           },
+          "hints": [{"type": "text", "key": "pre_boil_gravity_hint", "args": {}}],
           "on_stage_exit": "warn"
         },
         {
@@ -145,6 +146,7 @@
             "metric": "volume",
             "checkpoint": "start"
           },
+          "hints": [{"type": "text", "key": "pre_boil_volume_hint", "args": {}}],
           "on_stage_exit": "warn"
         },
         {

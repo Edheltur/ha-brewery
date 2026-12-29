@@ -184,9 +184,6 @@ const kettle = computed(() => {
   const sg = (value: unknown) =>
     typeof value === "number" ? display.value.measurement({ value, unit: "sg" }) : "—";
   return {
-    densitySg,
-    targetSg,
-    volumeL,
     density: sg(densitySg),
     densityStale: "density_stale" in values && values.density_stale === true,
     target: sg(targetSg),
@@ -394,21 +391,11 @@ function dilutionDetail(offer: Record<string, unknown>) {
 
 function topUpDetail(command: BrewAction): BrewActionDetail | undefined {
   const { density_unavailable: unavailable } = command.parameters;
-  const { t, translateOptional } = i18n.value;
+  const { translateOptional } = i18n.value;
   if (typeof unavailable === "string" && translateOptional(`ui.density.${unavailable}`))
     return densityDetail(unavailable);
   const text = dilutionDetail(command.parameters);
   if (text) return { text };
-
-  const readings = kettle.value;
-  if (!readings) return;
-  const { targetSg, densitySg, volumeL, estimated, densityStale } = readings;
-  if (typeof targetSg !== "number" || targetSg <= 1)
-    return { text: t("brew.messages.missing_dilution_target") };
-  if (!densityStale && typeof densitySg === "number" && densitySg <= targetSg)
-    return { text: t("brew.messages.dilution_not_needed") };
-  if (typeof volumeL !== "number" || typeof densitySg !== "number" || estimated || densityStale)
-    return { text: t("brew.messages.missing_dilution_inputs") };
 }
 
 function densityDetail(code: string, context?: string): BrewActionDetail {
@@ -457,10 +444,6 @@ function rowDetails(row: (typeof commandRows.value)[number]) {
 
     const instructions: BrewActionDetail[] = [];
     if (!hasBlockingReason) {
-      if (props.state.stage === "lautering" && command.name === "measure_pre_boil_sample")
-        instructions.push({ text: t("brew.messages.pre_boil_gravity_hint") });
-      if (props.state.stage === "lautering" && command.name === "measure_start_volume")
-        instructions.push({ text: t("brew.messages.pre_boil_volume_hint") });
       for (const { key, args } of command.hints)
         instructions.push({ text: display.value.hint(key, args) });
     }
@@ -468,9 +451,7 @@ function rowDetails(row: (typeof commandRows.value)[number]) {
     if (command.action_type === "top_up_water") {
       const offers = command.parameters.portion_offers;
       if (typeof offers === "object" && offers !== null) {
-        const rows = Object.entries(offers);
-        if (!rows.length) instructions.push({ text: t("brew.messages.unconfirmed_og_basis") });
-        for (const [portion, offer] of rows) {
+        for (const [portion, offer] of Object.entries(offers)) {
           const detail = dilutionDetail(offer);
           if (detail) instructions.push({ text: `${offer.label ?? portion} · ${detail}` });
         }
@@ -1349,7 +1330,6 @@ const showCommand = useDelayedPending(() => inFlight.value);
         </span>
       </BrewOperationRow>
     </div>
-    <BrewGravityRaise v-if="!draft" :state="state" :enabled="!disabled" />
     <BrewAdditions
       v-if="!draft && additions.length"
       class="operations"
@@ -1497,6 +1477,12 @@ const showCommand = useDelayedPending(() => inFlight.value);
             :mutate="mutate"
             :read-snapshot="readSnapshot"
             :stage-focus="() => stageHeading"
+          />
+          <BrewGravityRaise
+            v-if="row?.actions[0].action_type === 'top_up_water' && !draft && canBrew"
+            :state="state"
+            :parameters="row.actions[0].parameters"
+            :enabled="!disabled && availableAction(row.actions[0])"
           />
         </template>
       </div>
