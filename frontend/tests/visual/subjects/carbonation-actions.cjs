@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 
 module.exports = {
-  async open(page, url, language, dark) {
+  async open(page, url, language, dark, fontSize) {
     const query = new URLSearchParams({
       batch: "completed",
       lang: language,
@@ -12,6 +12,12 @@ module.exports = {
     await page.goto(new URL("?" + query, url).href);
     const card = page.locator("brewery-card");
     await card.waitFor();
+    if (fontSize) {
+      await card.evaluate((node, size) => {
+        document.documentElement.style.fontSize = node.style.fontSize = `${size}px`;
+        node.style.setProperty("--ha-font-size-m", `${size}px`);
+      }, fontSize);
+    }
     const editor = card.locator("fieldset.carbonation");
     const label = (key) => page.evaluate((key) => fixture.message(`carbonation.${key}`), key);
     const action = async (key, root = editor) =>
@@ -103,6 +109,14 @@ module.exports = {
     await click("back");
 
     await click("historical");
+    if (fontSize) {
+      const submit = await action("historical", form);
+      const bounds = await submit.boundingBox();
+      const available = await editor.boundingBox();
+      assert.ok(bounds && available && bounds.width >= 24 && bounds.height >= 24);
+      assert.ok(bounds.x >= available.x - 1);
+      assert.ok(bounds.x + bounds.width <= available.x + available.width + 1);
+    }
     await form.locator('[data-form-field="started"] input').fill("2026-10-23T12:15:23");
     await form.locator('[data-form-field="ended"] input').fill("2026-10-23T13:30:56");
     await valveTrigger.click();

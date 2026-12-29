@@ -9,6 +9,27 @@ module.exports = async function runSubject(name, scenarios, url, withPage) {
     return true;
   }
 
+  if (name === "carbonation-actions") {
+    for (const width of [320, 360]) {
+      for (const language of ["en", "ru"]) {
+        await withPage(
+          { viewport: { width: width + 24, height: 900 } },
+          async (page) => {
+            const state = await scenarios[name].open(page, url, language, language === "ru", 20);
+            const size = await state.card.evaluate((node) => [
+              node.getBoundingClientRect().width,
+              getComputedStyle(node).fontSize,
+            ]);
+            assert.deepEqual(size, [width, "20px"]);
+            await state.check();
+          },
+          language,
+        );
+        console.log(name, width, language, "20px passed");
+      }
+    }
+    return true;
+  }
   if (["carbonation-precision", "forced-co2", "priming-editor", "report-hops"].includes(name)) {
     const scenario =
       name === "carbonation-precision" ? require("./spunding-gravity.cjs") : scenarios[name];

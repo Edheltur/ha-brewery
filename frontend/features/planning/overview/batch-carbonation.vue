@@ -1809,9 +1809,7 @@ const showForcedPreview = useDelayedPending(
           {{ t("forced_balance") }}
         </ha-button>
         <ha-button
-          v-if="
-            session.priming && (session.started_at || session.priming.actual_mass_g !== undefined)
-          "
+          v-if="session.started_at && session.priming"
           @click="enter('priming_mass')"
           :disabled.prop="blocked"
         >

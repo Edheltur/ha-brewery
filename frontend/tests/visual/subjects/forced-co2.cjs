@@ -141,7 +141,7 @@ module.exports = {
     await opener.focus();
     await opener.press("Enter");
     await opener.and(history.locator('[aria-expanded="true"]')).waitFor();
-    await history.getByText(/0 bar/).waitFor();
+    await history.getByText(new RegExp(`0 ${await label("unit_bar")}`)).waitFor();
     assert.ok(await opener.evaluate((element) => element.matches(":focus")));
     await history.evaluate((panel) =>
       Promise.allSettled(panel.shadowRoot.getAnimations().map((animation) => animation.finished)),

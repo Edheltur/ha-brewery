@@ -89,7 +89,7 @@ module.exports = {
         { type: "brewery/carbonation/priming_preview", ...expected },
       );
       await editor.locator("form [role=status]").getByText(less, { exact: false }).waitFor();
-      const save = await action("save");
+      const save = await action("start");
       const size = await save.boundingBox();
       assert.ok(size.width >= 24 && size.height >= 24);
       await save.click();
