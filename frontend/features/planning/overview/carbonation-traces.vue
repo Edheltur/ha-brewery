@@ -40,6 +40,7 @@ const sgSource = computed(() =>
     ? exactFermentation(props.fermentations ?? [], props.fermentationId, "sg")
     : undefined,
 );
+const timeZone = computed(() => hass.value?.config?.time_zone ?? "UTC");
 const reconnect = shallowRef(0);
 watch(
   () => hass.value?.connection,
@@ -77,6 +78,7 @@ watch(
     () => hass.value?.user?.id,
     () => hass.value?.user?.is_admin,
     () => props.session.id,
+    () => props.session.method,
     () => props.session.started_at,
     () => props.session.ended_at,
     () => props.fermentationId,
@@ -161,40 +163,74 @@ watch(
 );
 
 const temperatureHost = useTemplateRef<HTMLElement>("temperatureHost");
-const temperatures = shallowRef<Trace[]>([]);
-const manualTemperatures = computed<Trace>(() => ({
-  name: t("manual_temperature_trace"),
-  type: "scatter",
-  data: (props.session.facts ?? []).flatMap((fact) =>
+const temperatures = shallowRef<
+  { source: string; kind: "recorder_detail" | "recorder_hourly"; data: Point[] }[]
+>([]);
+const now = shallowRef(0);
+watch(
+  [() => props.session, () => props.regulator, temperatures, gravity],
+  () => {
+    now.value = Date.now();
+  },
+  { immediate: true },
+);
+const sessionEnd = computed(() =>
+  props.session.ended_at ? Date.parse(props.session.ended_at) : now.value,
+);
+const manualTemperatures = computed(() =>
+  (props.session.facts ?? []).flatMap((fact) =>
     fact.temperature_c === undefined
       ? []
       : [{ x: Date.parse(fact.temperature_at ?? fact.at), y: fact.temperature_c }],
   ),
-}));
-const temperatureSeries = computed(() => [
-  ...(manualTemperatures.value.data.length ? [manualTemperatures.value] : []),
-  ...temperatures.value,
+);
+const temperaturePoints = computed(() => [
+  ...manualTemperatures.value,
+  ...temperatures.value.flatMap(({ data }) => data),
 ]);
+function finalTrace(key: "pressure_bar" | "temperature_c", label: string): Trace {
+  const value = props.session.final_measurements?.[key];
+  return {
+    name: t(label),
+    type: "scatter",
+    data: props.session.ended_at && value !== undefined ? [{ x: sessionEnd.value, y: value }] : [],
+  };
+}
+const temperatureSeries = computed<Trace[]>(() =>
+  [
+    { name: t("manual_temperature_trace"), data: manualTemperatures.value, type: "scatter" },
+    ...temperatures.value.map(({ source, kind, data }) => ({
+      name: `${source} · ${t(kind)}`,
+      data,
+      type: "scatter" as const,
+    })),
+    finalTrace("temperature_c", "final_temperature"),
+  ].filter((trace): trace is Trace => trace.data.length > 0),
+);
 const recommendations = shallowRef<Point[]>([]);
 watch(
-  [temperatureSeries, () => props.session.target_vols, () => Boolean(hass.value)],
-  ([series, target], _previous, cleanup) => {
+  [
+    temperaturePoints,
+    () => props.session.target_vols,
+    () => Boolean(hass.value),
+    () => props.session.method,
+  ],
+  ([points, target, connected, method], _previous, cleanup) => {
     recommendations.value = [];
-    if (!hass.value || target === undefined) return;
-    const points = series
-      .flatMap((trace) => trace.data)
+    if (!connected || !hass.value || target === undefined || method === "priming") return;
+    const sorted = points
       .filter((point): point is { x: number; y: number } => point.y !== null)
       .sort((a, b) => a.x - b.x);
-    if (!points.length) return;
+    if (!sorted.length) return;
     const client = hass.value;
     let active = true;
     cleanup(() => {
       active = false;
     });
     // Bound the density of the plotted recommendation without changing the saved measurements.
-    const every = Math.ceil(points.length / 255);
-    const picked = points.filter(
-      (_point, index) => index % every === 0 || index === points.length - 1,
+    const every = Math.ceil(sorted.length / 255);
+    const picked = sorted.filter(
+      (_point, index) => index % every === 0 || index === sorted.length - 1,
     );
     void callBreweryWS(client, {
       type: "brewery/carbonation/calculate",
@@ -226,7 +262,6 @@ const pressure = computed<Trace[]>(() => {
   const thresholds = facts.filter(
     (fact) => fact.kind === "spunding_setting" && fact.pressure_bar !== undefined,
   );
-  const sessionEnd = props.session.ended_at ? Date.parse(props.session.ended_at) : Date.now();
   return [
     {
       name: t("regulator_setting"),
@@ -251,8 +286,8 @@ const pressure = computed<Trace[]>(() => {
           (assignment) => assignment.id === fact.spunding_assignment_id,
         )?.ended_at;
         const next = thresholds[index + 1];
-        const nextAt = next ? Date.parse(next.at) : sessionEnd;
-        const until = Math.min(end ? Date.parse(end) : sessionEnd, nextAt);
+        const nextAt = next ? Date.parse(next.at) : sessionEnd.value;
+        const until = Math.min(end ? Date.parse(end) : sessionEnd.value, nextAt);
         const y = fact.pressure_bar!;
         return [{ x, y }, { x: until, y }, ...(until < nextAt ? [{ x: until, y: null }] : [])];
       }),
@@ -266,18 +301,21 @@ const pressure = computed<Trace[]>(() => {
           : [],
       ),
     },
+    finalTrace("pressure_bar", "final_pressure"),
     { name: t("recommendation"), type: "scatter", data: recommendations.value },
   ].filter((series): series is Trace => series.data.some((point) => point.y !== null));
 });
 watch(
   [
+    () => props.session.id,
+    () => props.session.method,
     () => props.session.temperature_assignments,
     () => props.session.ended_at,
     () => Boolean(hass.value),
   ],
-  ([assignments, end], _previous, cleanup) => {
+  ([, method, assignments, end], _previous, cleanup) => {
     temperatures.value = [];
-    if (!hass.value || !assignments?.length) return;
+    if (method === "priming" || !hass.value || !assignments?.length) return;
     let current = true;
     cleanup(() => {
       current = false;
@@ -288,14 +326,14 @@ watch(
         const { raw, hourly } = await assignedTemperature(owner, assignment, end);
         return [
           {
-            name: `${assignment.source_id} · ${t("recorder_detail")}`,
+            source: assignment.source_id,
+            kind: "recorder_detail",
             data: raw,
-            type: "scatter",
           } as const,
           {
-            name: `${assignment.source_id} · ${t("recorder_hourly")}`,
+            source: assignment.source_id,
+            kind: "recorder_hourly",
             data: hourly,
-            type: "scatter",
           } as const,
         ];
       }),
@@ -309,6 +347,19 @@ watch(
   { immediate: true },
 );
 
+const timeRange = computed(() => {
+  const end = sessionEnd.value;
+  // With no recorded start, show the earliest available evidence on every chart.
+  const start = props.session.started_at
+    ? Date.parse(props.session.started_at)
+    : [pressure.value, temperatureSeries.value, gravitySeries.value].flat().reduce(
+        (earliest, trace) => trace.data.reduce((min, point) => Math.min(min, point.x), earliest),
+        additions.value.reduce((min, mark) => Math.min(min, mark.x), end),
+      );
+  const padding = start === end ? 60_000 : 0;
+  return { min: start - padding, max: end + padding };
+});
+
 function renderTrace(
   host: typeof pressureHost,
   series: () => Trace[],
@@ -316,8 +367,8 @@ function renderTrace(
   marks = () => [] as typeof additions.value,
 ) {
   watch(
-    [host, series, dark, marks, language, numberFormat],
-    ([node, data, dark, annotations, lang, regionalFormat], _previous, cleanup) => {
+    [host, series, dark, marks, language, numberFormat, timeRange, timeZone],
+    ([node, data, dark, annotations, lang, regionalFormat, range, zone], _previous, cleanup) => {
       if (!node || !data.length) return;
       let current = true;
       let chart: ApexCharts | undefined;
@@ -334,24 +385,35 @@ function renderTrace(
           const quantities = createQuantityFormatter(i18n.value, lang, regionalFormat);
           const formatY = (value: number) => quantities.number(value, unit, "carbonation");
           const clock = new Intl.DateTimeFormat(lang, {
-            timeZone: hass.value?.config?.time_zone ?? "UTC",
+            timeZone: zone,
             day: "numeric",
             month: "short",
             hour: "2-digit",
             minute: "2-digit",
           });
-          const timestamps = [
-            ...data.flatMap((trace) => trace.data.map(({ x }) => x)),
-            ...annotations.map(({ x }) => x),
-          ];
-          const start = timestamps.reduce((min, value) => Math.min(min, value));
-          const finish = timestamps.reduce((max, value) => Math.max(max, value));
-          const padding = start === finish ? 60_000 : 0;
+          const shortClock = new Intl.DateTimeFormat(
+            lang,
+            range.max - range.min >= 86_400_000
+              ? { timeZone: zone, day: "numeric", month: "short" }
+              : { timeZone: zone, hour: "2-digit", minute: "2-digit" },
+          );
+          let min = Infinity;
+          let max = -Infinity;
+          for (const trace of data) {
+            for (const { y } of trace.data) {
+              if (y === null) continue;
+              min = Math.min(min, y);
+              max = Math.max(max, y);
+            }
+          }
+          const padding = Math.max((max - min) * 0.05, { bar: 0.05, C: 0.5, sg: 0.001 }[unit]);
           const config: ApexOptions = {
             chart: {
               type: "line",
               height: 236,
               toolbar: { show: false },
+              zoom: { enabled: false },
+              selection: { enabled: false },
               animations: { enabled: false },
               background: "transparent",
             },
@@ -362,20 +424,23 @@ function renderTrace(
             annotations: { xaxis: annotations },
             xaxis: {
               type: "datetime",
+              ...range,
               labels: {
                 formatter: (label, timestamp) =>
-                  timestamp === undefined ? String(label) : clock.format(timestamp),
+                  timestamp === undefined ? String(label) : shortClock.format(timestamp),
               },
-              min: start - padding,
-              max: finish + padding,
             },
             yaxis: {
               title: { text: { bar: "bar", C: "°C", sg: "SG" }[unit] },
-              labels: { formatter: formatY },
+              min: min - padding,
+              max: max + padding,
+              tickAmount: 4,
+              labels: { formatter: formatY, minWidth: 48 },
             },
             stroke: { width: 2, curve: "straight" },
             markers: { size: 3 },
             tooltip: {
+              intersect: true,
               shared: false,
               fixed: { enabled: true, position: "topLeft" },
               style: { fontSize: "inherit" },
@@ -404,46 +469,58 @@ renderTrace(gravityHost, () => gravitySeries.value, "sg");
 </script>
 
 <template>
-  <div v-if="pressure.length" ref="pressureHost" :aria-label="t('pressure')" role="img"></div>
-  <ul v-else-if="additions.length">
-    <li v-for="(addition, index) in additions" :key="index">
-      {{ addition.label.text }} ·
-      <time :datetime="new Date(addition.x).toISOString()">
-        {{
-          hass
-            ? formatDateTime(new Date(addition.x).toISOString(), hass)
-            : new Date(addition.x).toISOString()
-        }}
-      </time>
-    </li>
-  </ul>
-  <p v-else>{{ t("pressure_data_missing") }}</p>
-  <h5>{{ t("telemetry") }}</h5>
-  <div
-    v-if="temperatureSeries.length"
-    ref="temperatureHost"
-    :aria-label="t('telemetry')"
-    role="img"
-  ></div>
-  <p v-else>
-    {{
-      t(session.temperature_assignments?.length ? "telemetry_missing" : "temperature_data_missing")
-    }}
-  </p>
-  <section v-if="session.method === 'spunding'">
-    <h5>{{ t("gravity_history") }}</h5>
+  <template v-if="session.method !== 'priming'">
+    <div v-if="pressure.length" ref="pressureHost" :aria-label="t('pressure')" role="img"></div>
+    <ul v-else-if="additions.length">
+      <li v-for="(addition, index) in additions" :key="index">
+        {{ addition.label.text }} ·
+        <time :datetime="new Date(addition.x).toISOString()">
+          {{
+            hass
+              ? formatDateTime(new Date(addition.x).toISOString(), hass)
+              : new Date(addition.x).toISOString()
+          }}
+        </time>
+      </li>
+    </ul>
+    <p v-else>{{ t("pressure_data_missing") }}</p>
+    <h5>{{ t("telemetry") }}</h5>
     <div
-      v-if="gravitySeries.length"
-      ref="gravityHost"
-      :aria-label="t('gravity_history')"
+      v-if="temperatureSeries.length"
+      ref="temperatureHost"
+      :aria-label="t('telemetry')"
       role="img"
     ></div>
-    <p v-if="!gravity?.raw.length && !gravity?.hourly.length">{{ t("gravity_history_missing") }}</p>
-    <p v-else>{{ t("linked_gravity_freshness_unknown") }}</p>
-  </section>
+    <p v-else>
+      {{
+        t(
+          session.temperature_assignments?.length
+            ? "telemetry_missing"
+            : "temperature_data_missing",
+        )
+      }}
+    </p>
+    <section v-if="session.method === 'spunding'">
+      <h5>{{ t("gravity_history") }}</h5>
+      <div
+        v-if="gravitySeries.length"
+        ref="gravityHost"
+        :aria-label="t('gravity_history')"
+        role="img"
+      ></div>
+      <p v-if="!gravity?.raw.length && !gravity?.hourly.length">
+        {{ t("gravity_history_missing") }}
+      </p>
+      <p v-else>{{ t("linked_gravity_freshness_unknown") }}</p>
+    </section>
+  </template>
 </template>
 
 <style scoped>
+:deep(.apexcharts-canvas) {
+  touch-action: pan-y;
+}
+
 :deep(.apexcharts-tooltip) {
   max-width: calc(100% - 24px);
   font-size: inherit;

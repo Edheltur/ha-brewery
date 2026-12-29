@@ -58,6 +58,8 @@ Open **Carbonation** in the overview of a completed batch. Start a session or re
 
 Select a row to open the corresponding session. Expand the calculation basis, history or equipment assignments where available. To delete a session or fact, check the selected record in the Home Assistant confirmation dialog.
 
+Pressure, temperature and, for spunding, SG share the session timeline. Active charts run to the current time when drawn. Completed charts show each saved final pressure or temperature at the end of the session. Tap a point to read its value.
+
 Record regulator settings, disconnections, gauge readings and CO₂ additions as they happen. A disconnection ends the regulator trace until the next setting. A CO₂ addition appears as a timed event even without pressure readings. If you have an assigned spunding valve, use **Record through Home Assistant** for the current setpoint or gauge reading. Native HA changes also go into the current assignment. If the assignment changes while a command waits to be recorded, HA rejects it. Check the assignment before retrying. Corrections in the session history leave the valve’s current values alone.
 
 You can change the valve or beer-temperature sensor during the session. The temperature chart uses Recorder for each assignment interval. Manual facts remain in the batch even if a device or Recorder history is removed. Finish each session explicitly and optionally record its final pressure and beer temperature. The result is an estimate assuming equilibrium. Use the original recipe target for BeerJSON export.
