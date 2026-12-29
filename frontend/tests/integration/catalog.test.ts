@@ -228,15 +228,15 @@ it("keeps a cancelled batch on its own snapshot and exposes history only in the 
   expect(root.querySelector(".calendar-status")?.textContent).toBe("Cancelled");
   expect(root.querySelector(".batch-calendar time")?.getAttribute("datetime")).toBe(endedAt);
   const overview = root.getElementById("batch-panel-overview")!;
-  const brewing = root.getElementById("batch-panel-technology")!;
+  const brewingPanel = root.getElementById("batch-panel-technology")!;
   expect(overview.querySelector(".batch-actions > ha-button")).toBeNull();
   expect(
     [...overview.querySelectorAll(".batch-actions ha-dropdown-item")].map((item) =>
       item.getAttribute("value"),
     ),
   ).toEqual(["export"]);
-  expect(brewing.style.display).toBe("none");
-  expect(brewing.querySelector(".batch-actions ha-dropdown-item")?.getAttribute("value")).toBe(
+  expect(brewingPanel.style.display).toBe("none");
+  expect(brewingPanel.querySelector(".batch-actions ha-dropdown-item")?.getAttribute("value")).toBe(
     "journal",
   );
   const calls = callWS.mock.calls.length;
@@ -303,7 +303,7 @@ it("keeps a cancelled batch on its own snapshot and exposes history only in the 
 
   root.getElementById("batch-tab-technology")!.click();
   await nextTick();
-  const report = brewing.querySelector<HTMLElement>(".batch-actions > ha-button")!;
+  const report = brewingPanel.querySelector<HTMLElement>(".batch-actions > ha-button")!;
   expect(report.textContent?.trim()).toBe("Brew report");
   report.click();
   await waitForUi(() => expect(report).toHaveProperty("loading", true));

@@ -3536,6 +3536,8 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   expect(root.textContent).toContain("Water plan accepted");
   checkMineralization("refreshed");
 
+  root.getElementById("batch-tab-technology")!.click();
+  await nextTick();
   await click("Start brew");
   expect(root.textContent).toContain("Choose instruments for the entire brew");
   type InstrumentList = HTMLElement & {

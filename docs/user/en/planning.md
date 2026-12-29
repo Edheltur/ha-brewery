@@ -2,7 +2,9 @@
 
 # Batch planning
 
-The batch opens on **Overview**, with recipe access when available and a menu for BeerJSON, recipe creation, rescheduling and deletion. **Ingredients** contains the batch composition. Use **Brewing** for preparation tasks, readiness checks and starting or reopening the brew.
+The batch opens on **Overview**, where you can open a recipe created from the batch. The Overview menu shows available actions for BeerJSON export, recipe creation, rescheduling and deletion. **Ingredients** contains the batch composition. Use **Brewing** for preparation tasks, readiness checks and starting or reopening the brew.
+
+![Batch navigation with Brewing selected](images/batch-tabs.png)
 
 Open the recipe, select **Plan a batch**, enter the planned start and supply any missing water volumes. Select **Create batch**. The initial scale factor is ×1. Valid suggestions from the recipe, including zero, may be hidden during creation. Check them under **Brewing** in the saved batch.
 
