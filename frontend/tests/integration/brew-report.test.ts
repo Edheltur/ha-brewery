@@ -1880,13 +1880,21 @@ it.each(["resolve", "reject"] as const)(
   checkFermentationOwner,
 );
 
-it.each(["stale", "fresh", "user switch", "batch switch"] as const)(
+it.each(["stale", "fresh", "retry", "retry then leave", "user switch", "batch switch"] as const)(
   "reconciles fermentation confirmation during a batch read (%s)",
   checkFermentationOwner,
 );
 
 async function checkFermentationOwner(
-  lateOutcome: "resolve" | "reject" | "stale" | "fresh" | "user switch" | "batch switch",
+  lateOutcome:
+    | "resolve"
+    | "reject"
+    | "stale"
+    | "fresh"
+    | "retry"
+    | "retry then leave"
+    | "user switch"
+    | "batch switch",
 ) {
   const transfer = {
     id: "transfer-a",
@@ -2127,10 +2135,46 @@ async function checkFermentationOwner(
     }
 
     const beforeRelease = calls("brewery/batches/get").length;
+    const failedRefresh =
+      lateOutcome === "retry" || lateOutcome === "retry then leave"
+        ? Promise.withResolvers<boolean>()
+        : undefined;
+    if (failedRefresh) batchReadGate = failedRefresh;
     heldBatch.resolve(lateOutcome === "fresh");
     await heldBatch.promise;
     await nextTick();
-    if (lateOutcome === "fresh" || lateOutcome === "stale") {
+    if (failedRefresh) {
+      await waitForUi(() => expect(batchReadGate).toBeUndefined());
+      expect(calls("brewery/batches/get")).toHaveLength(beforeRelease + 1);
+      failedRefresh.reject({ code: "connection_lost" });
+      await waitForUi(() => {
+        expect(fixture.root.querySelector('[role="alert"].status')?.textContent).toContain(
+          "Could not complete the request",
+        );
+        expect(fixture.button("Retry")).toBeTruthy();
+        expect(rows()[1]?.querySelector(".portion-readings")?.textContent?.trim()).toBe("7 L");
+      });
+      if (lateOutcome === "retry then leave") {
+        await back();
+        await waitForUi(() =>
+          expect(fixture.root.querySelectorAll(".batches ha-list-item-button")).toHaveLength(2),
+        );
+        fixture.root.querySelectorAll<HTMLElement>(".batches ha-list-item-button")[1]!.click();
+        await select("fermentation");
+        await waitForUi(() => expect(rows()[0]?.textContent).toContain("Other tank"));
+        expect(fixture.button("Retry")).toBeUndefined();
+        expect(fixture.root.querySelector('[role="alert"].status')).toBeNull();
+        expect(calls("brewery/batches/get")).toHaveLength(beforeRelease + 2);
+        expect(calls("brewery/brews/fermentation")).toHaveLength(beforeStatus);
+        return;
+      }
+      // Reopening the tab keeps recovery explicit.
+      await select("technology");
+      await select("fermentation");
+      expect(calls("brewery/batches/get")).toHaveLength(beforeRelease + 1);
+      await fixture.click("Retry");
+    }
+    if (lateOutcome === "fresh" || lateOutcome === "stale" || failedRefresh) {
       await waitForUi(() => {
         expect(rows()[0]?.querySelector(".portion-readings")?.textContent).toMatch(/12.*18/);
         expect(rows()[1]?.querySelector(".portion-readings")?.textContent).toMatch(/7.*31/);
@@ -2142,9 +2186,13 @@ async function checkFermentationOwner(
       else expect(rows()).toHaveLength(0);
     }
     expect(calls("brewery/batches/get")).toHaveLength(
-      beforeRelease + (lateOutcome === "stale" ? 1 : 0),
+      beforeRelease + (failedRefresh ? 2 : lateOutcome === "stale" ? 1 : 0),
     );
     expect(calls("brewery/brews/fermentation")).toHaveLength(beforeStatus);
+    if (failedRefresh) {
+      expect(fixture.button("Retry")).toBeUndefined();
+      expect(fixture.root.querySelector('[role="alert"].status')).toBeNull();
+    }
     return;
   }
   await select("technology");

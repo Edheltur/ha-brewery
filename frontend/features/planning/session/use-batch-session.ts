@@ -201,7 +201,10 @@ export function useBatchSession({
         if (hasFermentation(link)) confirmedFermentation.delete(link.id);
       }
     }
-    const needed = refreshOnIdle || confirmedFermentation.size > 0;
+    const linkedSnapshotRequired = confirmedFermentation.size > 0;
+    const needed = refreshOnIdle || linkedSnapshotRequired;
+    // Keep the existing Retry available if this read fails or is rejected by the write guard.
+    if (linkedSnapshotRequired) reloadRequired.value = true;
     refreshOnIdle = false;
     confirmedFermentation.clear();
     if (needed) void run(refresh, true);
