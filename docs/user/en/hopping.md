@@ -13,13 +13,13 @@ Add **Brewery — Hop packages** to a dashboard or Panel. Select a row to edit i
 ## From package to plan
 
 1. Open the **Edit hop plan** pencil next to the **Hopping** heading. The editor groups additions by stage and step and shows the recipe dose beside each addition’s timing. Enter the variety and dose by hand, or select **Choose package**. Use **Replace package** to change the selection, or choose **No package** in the picker to restore the recipe variety. Select a row to assign a saved package, or select **New passport** to record one. The pencil in the list opens the passport. Administrators can delete the package from the editor.
-2. Copy the name, hop form and alpha acid content (AA) from the label. Leave unknown AA unknown instead of copying a variety average. For aging estimates, check the harvest year, packing and purchase dates, and storage conditions at the retailer and at home. If you reschedule the brew, check the assessment date and use **Refresh aging estimate** if needed.
+2. Copy the name, hop form and alpha acid content (AA) from the label. Leave unknown AA unknown instead of copying a variety average. For aging estimates, check the harvest year, packing and purchase dates, and storage conditions at the retailer and at home.
 3. Check the **Dose** for each addition. Volume-based doses keep their recipe units. Select **Include in dose adjustment** for eligible additions you want to scale by the same factor. Select **Find hop doses**. Compare recipe and current doses, **By label** and **With aging** options, the target and the day-42 forecast.
 4. Select **Apply label doses** or **Apply aged doses** when that option is available. The action copies the entire set of doses into the draft. Check the forecast again and select **Save**. If the batch changed while calculating, use **Check batch state** before reviewing the draft. If saving could not be confirmed, use **Check save** to read back the plan before you try to save again.
 
 If the list fails to open, follow the message and select **Read current passports** to retry. If the error persists, press and hold the diagnostic code to select and copy it.
 
-An assigned package shows its label AA, remaining AA when available, and purchase month. Open **Calculation basis** for assessment dates and storage assumptions even when bitterness is unavailable. Use **Refresh aging estimate** in the raw material section to recalculate using the pinned facts.
+An assigned package shows its label AA, remaining AA when available, and purchase month. Open **Calculation basis** for assessment dates and storage assumptions even when bitterness is unavailable. The editor automatically estimates aging for the planned brew date in Home Assistant’s time zone. After rescheduling, open the editor, compare the forecast with the saved value, and select **Save** to accept the new estimate.
 
 ![Hop plan editor with manual entry and an assigned package](images/hop-plan-editor.png)
 

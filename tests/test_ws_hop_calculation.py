@@ -63,7 +63,11 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
         self.original["original_gravity"] = {"unit": "sg", "value": 1.05}
         self.original["boil"] = {
             "boil_time": {"unit": "min", "value": 60},
-            "pre_boil_size": {"unit": "l", "value": pre_boil_l / scale},
+            **(
+                {"pre_boil_size": {"unit": "l", "value": pre_boil_l / scale}}
+                if pre_boil_l is not None
+                else {}
+            ),
         }
         self.original["ingredients"]["hop_additions"] = [
             {
@@ -156,7 +160,6 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
             "batch_id": batch_id,
             "expected_revision": updated["result"]["revision"],
             "expected_recipe_revision": 1,
-            "refresh_aging": False,
             "package_revisions": {package_id: package["revision"]},
             "additions": [
                 {
@@ -1281,7 +1284,7 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
                 {"coverage": "0/?", "reason": "budget"},
             )
 
-    async def test_range_base_uses_positive_portions_and_does_not_confirm_missing_preview(
+    async def test_range_base_uses_positive_portions_and_preserves_partial_snapshot(
         self,
     ):
         request, _ = await self._draft(pre_boil_l=31.5)
@@ -1373,7 +1376,44 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
                 label = ranges["label"]["bounds"]
                 self.assertLessEqual(label["lower_ibu"], nominal.ibu_42)
                 self.assertGreaterEqual(label["upper_ibu"], nominal.ibu_42)
-                self.assertEqual("confirmation_id" in result, assigned)
+                self.assertIn("confirmation_id", result)
+
+    async def test_partial_preview_requires_same_ha_day_snapshot_to_save(self):
+        self.hass.config.time_zone = "UTC"
+        request, _ = await self._draft(pre_boil_l=None)
+        [package_id] = request["package_revisions"]
+
+        async def preview(day):
+            response = await self._batch_command("preview_hop_calculation", **request)
+            self.assertTrue(response["success"], response)
+            result = response["result"]
+            self.assertEqual(result["current"]["status"], "missing_input")
+            snapshot = result["draft"]["packages"][package_id]
+            self.assertEqual(snapshot["evaluated_on"], day)
+            return result, snapshot["aging"]["factor"]
+
+        old, old_factor = await preview("2026-07-14")
+        self.hass.config.time_zone = "Pacific/Pago_Pago"
+        with patch.object(websocket, "calculate_hop_draft", side_effect=AssertionError):
+            stale = await self._batch_command(
+                "save_hop_plan", **request, confirmation_id=old["confirmation_id"]
+            )
+        self.assertEqual(stale["error"]["code"], "hop_confirmation_stale")
+        unchanged = await self._batch_command("get", batch_id=request["batch_id"])
+        self.assertEqual(unchanged["result"]["revision"], request["expected_revision"])
+        self.assertNotIn("hop_plan", unchanged["result"]["batch"])
+
+        current, current_factor = await preview("2026-07-13")
+        self.assertNotEqual(old_factor, current_factor)
+        with patch.object(websocket, "calculate_hop_draft", side_effect=AssertionError):
+            saved = await self._batch_command(
+                "save_hop_plan", **request, confirmation_id=current["confirmation_id"]
+            )
+        self.assertTrue(saved["success"], saved)
+        readback = await self._batch_command("get", batch_id=request["batch_id"])
+        self.assertEqual(saved["result"]["batch"]["hop_plan"], current["draft"])
+        self.assertEqual(readback["result"]["batch"]["hop_plan"], current["draft"])
+        self.assertNotIn("forecast", current["draft"])
 
     async def test_exact_confirmation_is_session_scoped_and_never_recalculates(self):
         request, _ = await self._draft(pre_boil_l=31.5)
@@ -1603,7 +1643,6 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
             "batch_id": batch_id,
             "expected_revision": 1,
             "expected_recipe_revision": 1,
-            "refresh_aging": False,
             "package_revisions": {},
             "additions": [
                 {

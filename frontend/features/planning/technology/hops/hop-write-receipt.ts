@@ -1,14 +1,14 @@
 import type { ShallowRef } from "vue";
 import type { Commands } from "../../../../websocket/models.jsonschema";
 
-type Plan = Commands["brewery/batches/preview_hop_aging"]["result"];
-type Snapshot = Plan["packages"][string];
+type Plan = Commands["brewery/batches/preview_hop_calculation"]["result"]["draft"];
 
 export type HopWriteReceipt = {
   additions: Plan["additions"];
   batchId: string;
   revision: number;
-  packages: { id: string; evaluatedOn?: string; snapshot?: Snapshot }[];
+  basis?: Plan["basis"];
+  packages?: Plan["packages"];
   calculation?: Commands["brewery/batches/preview_hop_calculation"]["result"];
   acknowledged?: { revision: number; plan: Plan | undefined };
   inFlight: boolean;

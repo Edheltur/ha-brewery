@@ -937,7 +937,6 @@ async def _async_hop_calculation(
             loader.manual_hop_additions(msg["additions"]),
             expected_revision=msg["expected_revision"],
             expected_recipe_revision=msg["expected_recipe_revision"],
-            refresh_aging=msg["refresh_aging"],
             package_revisions=msg["package_revisions"],
             time_zone=ZoneInfo(time_zone),
         )
@@ -1003,7 +1002,7 @@ def _cache_hop_confirmation(
     if previous := connection.subscriptions.pop(_HOP_CONFIRMATION_SESSION, None):
         previous()
     if result["current"]["status"] != "available" and not (
-        "label" in result or "aged" in result
+        draft.plan["packages"] or "label" in result or "aged" in result
     ):
         return
     user = connection.user
@@ -1022,7 +1021,7 @@ def _cache_hop_confirmation(
 
     ticket = HopConfirmation(str(uuid4()), draft, result, session_current)
     connection.subscriptions[_HOP_CONFIRMATION_SESSION] = ticket
-    if result["current"]["status"] == "available":
+    if result["current"]["status"] == "available" or draft.plan["packages"]:
         result["confirmation_id"] = ticket.id
     if "label" in result or "aged" in result:
         result["comparison_id"] = ticket.id
@@ -2275,7 +2274,6 @@ async def async_register_commands(hass: HomeAssistant) -> None:
         "brewery/batches/delete": _admin_delete_batch,
         "brewery/batches/reschedule": _async_planning,
         "brewery/batches/save_hop_plan": _async_planning,
-        "brewery/batches/preview_hop_aging": _async_planning,
         "brewery/batches/preview_hop_calculation": _async_planning,
         "brewery/batches/search_hop_calculation": _async_planning,
         "brewery/batches/range_hop_calculation": _async_planning,
