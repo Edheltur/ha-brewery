@@ -310,9 +310,16 @@ class BatchPlanning:
         scale = 1.0
         volumes: tuple[float | None, float | None] | None = None
         if restore:
-            mash, sparge, _ = water_volume_defaults(original)
+            original_volumes = water_volume_defaults(original)
+            mash, sparge, _ = original_volumes
             if enabled:
-                validate_scaled_water_volumes(original, 1, mash or 0, sparge or 0)
+                validate_scaled_water_volumes(
+                    original,
+                    1,
+                    mash or 0,
+                    sparge or 0,
+                    original_volumes=original_volumes,
+                )
             volumes = (mash, sparge)
         elif enabled and uses_total_water(original):
             mash, sparge = water
@@ -373,14 +380,18 @@ class BatchPlanning:
                     "Scaling or milling selection requires a recipe revision"
                 )
             current = self._current_recipe(recipe_id, expected_recipe_revision)
-            water_volume_defaults(current)
+            original_volumes = water_volume_defaults(current)
             if uses_total_water(current):
                 batch["clarifications"].pop("mash_ph_target", None)
             if clarifications is not None and "milling_indices" in clarifications:
                 validate_milling_selection(current, clarifications["milling_indices"])
             if recipe_scale is not None:
                 validate_scaled_water_volumes(
-                    current, recipe_scale, mash_water_volume, sparge_water_volume
+                    current,
+                    recipe_scale,
+                    mash_water_volume,
+                    sparge_water_volume,
+                    original_volumes=original_volumes,
                 )
                 scale_recipe(current, recipe_scale)
                 batch["recipe_scale"] = recipe_scale
