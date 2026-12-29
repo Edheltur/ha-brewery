@@ -352,14 +352,9 @@ class HopPackageWebSocketTest(WebSocketTestCase):
         self.addCleanup(hop_catalog._catalog.cache_clear)
         with (
             patch.object(hop_catalog, "_DATA", catalog_path),
-            patch.object(hop_catalog, "DocumentLoader", return_value=loader),
             patch(
-                "custom_components.brewery.adapters.websocket._loader",
-                return_value=loader,
-            ),
-            patch(
-                "custom_components.brewery.adapters.storage._migration_loader",
-                return_value=loader,
+                "custom_components.brewery.documents.schema_loader._packaged_loader",
+                loader,
             ),
         ):
             self.assertIsNone(hop_card_details(original_key))

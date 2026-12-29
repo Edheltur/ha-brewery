@@ -10,7 +10,7 @@ from ..domain.calculations.recipe_style import bjcp_family  # noqa: TID252
 from ..domain.efsm.journal import restored_stage_fact  # noqa: TID252
 from ..domain.efsm.transfer import fermentation_anchors  # noqa: TID252
 from ..domain.storage.sqlite import StorageFormatError  # noqa: TID252
-from .schema_loader import DocumentLoader, is_document_name
+from .schema_loader import is_document_name, packaged_loader
 
 if TYPE_CHECKING:
     from ..domain.storage.sqlite import DocumentStore  # noqa: TID252
@@ -25,7 +25,7 @@ _DATES = FormatChecker(formats=("date-time",))
 
 @cache
 def _recipe_summary_validator() -> Draft202012Validator:
-    return DocumentLoader().recipe_summary_validator()
+    return packaged_loader().recipe_summary_validator()
 
 
 class PlannedSummary(TypedDict, closed=True):

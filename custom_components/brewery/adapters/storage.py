@@ -3,13 +3,13 @@
 import asyncio
 from contextlib import contextmanager
 from datetime import datetime
-from functools import cache, partial
+from functools import partial
 from threading import Lock
 from typing import TYPE_CHECKING, Any, cast
 
 from homeassistant.util.hass_dict import HassKey
 
-from ..documents.schema_loader import DocumentLoader  # noqa: TID252
+from ..documents.schema_loader import packaged_loader  # noqa: TID252
 from ..domain.storage.sqlite import (  # noqa: TID252
     DocumentStore,
     StorageFormatError,
@@ -205,13 +205,8 @@ class BreweryStorage:
         await self._access.async_drain()
 
 
-@cache
-def _migration_loader() -> DocumentLoader:
-    return DocumentLoader()
-
-
 def _validate_document(document_type: str, payload: str) -> None:
-    loader = _migration_loader()
+    loader = packaged_loader()
     match document_type:
         case "recipe":
             loader.recipe(payload)
