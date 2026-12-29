@@ -27,7 +27,7 @@ import MoreActions from "../../shared/components/more-actions.vue";
 import { vDescribe } from "../../shared/ha/ha-button-description";
 import BatchOverviewActions from "./overview/batch-overview-actions.vue";
 import BatchOverview from "./overview/batch-overview.vue";
-import BatchCarbonation from "./overview/batch-carbonation.vue";
+import BatchCarbonation from "./carbonation/batch-carbonation.vue";
 import BatchCreationForm from "./creation/batch-creation-form.vue";
 import type { HopWriteReceipt, HopWriteRef } from "./technology/hops/hop-write-receipt";
 import BatchHopPlan from "./technology/hops/batch-hop-plan.vue";
@@ -966,12 +966,6 @@ watch(technologyEditable, (editable) => {
           @confirm="submit"
           @cancel="cancelForm"
         />
-        <BatchCarbonation
-          v-if="batchState === 'completed'"
-          :batch-id="batch.batch.id"
-          :sessions="batch.batch.carbonations"
-          :visible="tab === 'overview'"
-        />
         <BatchOverviewActions
           :batch="batch"
           :entry="entry"
@@ -1315,6 +1309,23 @@ watch(technologyEditable, (editable) => {
           Boolean(entry)
         "
       />
+      <div
+        v-if="batch"
+        v-show="tab === 'carbonation'"
+        id="batch-panel-carbonation"
+        role="tabpanel"
+        aria-labelledby="batch-tab-carbonation"
+        tabindex="0"
+      >
+        <BatchCarbonation
+          v-if="batchState === 'completed'"
+          :key="batch.batch.id"
+          :batch-id="batch.batch.id"
+          :sessions="batch.batch.carbonations"
+          :visible="tab === 'carbonation'"
+        />
+        <p v-else>{{ i18n.t("carbonation.unavailable") }}</p>
+      </div>
     </template>
     <template #after-status>
       <ha-button

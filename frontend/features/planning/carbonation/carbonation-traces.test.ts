@@ -110,7 +110,7 @@ const detailed = {
 const raw = { [entity]: [{ lu: Date.parse(at) / 1000, s: "1.019" }] };
 const bucket = { start: Date.parse(start), end: Date.parse(start) + 3600000, mean: 1.024 };
 
-function mountGravity(independentContext = false) {
+function mountGravity(independentContext = false, keepMounted = false) {
   draw.mockClear();
   const batch = {
     id: "a",
@@ -160,14 +160,16 @@ function mountGravity(independentContext = false) {
     setup() {
       const { data, recorder, recheck } = useFermentationLookup(
         () =>
-          !independentContext && visible.value && exact.value
+          !independentContext && (keepMounted || visible.value) && exact.value
             ? [{ id: "anchor", fermentation_batch_id: exact.value, fermentation_entry_id: "entry" }]
             : [],
         true,
+        () => visible.value,
       );
       return () =>
-        visible.value
+        keepMounted || visible.value
           ? h(CarbonationTraces, {
+              visible: visible.value,
               session: session.value,
               regulator: [],
               fermentations: independentContext ? mountedBatches : data.value.batches,
@@ -211,6 +213,24 @@ function mountGravity(independentContext = false) {
     state,
   };
 }
+
+it("keeps the existing Recorder traces on a tab round trip", async () => {
+  const ui = mountGravity(false, true);
+  ui.mount();
+  await vi.waitFor(() => {
+    expect(ui.calls(history)).toHaveLength(1);
+    expect(ui.calls(stats)).toHaveLength(1);
+    expect(ui.series()).toBeDefined();
+  });
+  const lookups = ui.calls(lookup).length;
+  ui.visible.value = false;
+  await nextTick();
+  ui.visible.value = true;
+  await nextTick();
+  expect(ui.calls(history)).toHaveLength(1);
+  expect(ui.calls(stats)).toHaveLength(1);
+  expect(ui.calls(lookup)).toHaveLength(lookups);
+});
 
 it("rechecks the exact permission after empty History before it requests Statistics", async () => {
   const ui = mountGravity();

@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { useDelayedPending } from "../../../shared/components/use-delayed-pending";
+import MoreActions from "../../../shared/components/more-actions.vue";
+import BatchActionRow from "../batch-action-row.vue";
 import SectionPending from "../../../shared/components/section-pending.vue";
 import {
   computed,
@@ -81,7 +83,17 @@ const form = ref<
 const newForm = computed(() => form.value === "new" || form.value === "historical");
 const registrationHost = useTemplateRef<HTMLElement>("registrationHost");
 const { state: components } = useHaComponents(
-  () => ["buttons", "lists", "dialog", "expansion", "textInputs", "checkbox", "picker", "selector"],
+  () => [
+    "buttons",
+    "dropdown",
+    "lists",
+    "dialog",
+    "expansion",
+    "textInputs",
+    "checkbox",
+    "picker",
+    "selector",
+  ],
   () => hass.value,
   () => registrationHost.value,
 );
@@ -117,10 +129,14 @@ const {
   data: fermentationData,
   recorder: fermentationRecorder,
   recheck: recheckFermentation,
-} = useFermentationLookup(() => {
-  const link = newFermentation.value ?? (spunding.value ? selectedFermentation.value : undefined);
-  return props.visible && link ? [link] : [];
-}, true);
+} = useFermentationLookup(
+  () => {
+    const link = newFermentation.value ?? (spunding.value ? selectedFermentation.value : undefined);
+    return link ? [link] : [];
+  },
+  true,
+  () => props.visible,
+);
 const explicitTemperature = ref(false);
 const temperatureProposal = computed(() => {
   const link = newFermentation.value;
@@ -135,7 +151,7 @@ const temperatureProposal = computed(() => {
 watch(
   temperatureProposal,
   (entity) => {
-    if (form.value === "new" && fields.value && !explicitTemperature.value)
+    if (props.visible && form.value === "new" && fields.value && !explicitTemperature.value)
       fields.value.sensor = entity ?? currentSensor.value?.source_id ?? "";
   },
   { flush: "sync" },
@@ -279,21 +295,23 @@ function activeValve(row?: Session) {
   if (!row?.started_at || row.ended_at || row.method === "priming") return undefined;
   return row.spunding_assignments?.find((assignment) => !assignment.ended_at);
 }
+const valveChangedWhileHidden = ref(false);
 watch(
   () => valveState(live.value ? valveDevice.value : undefined, hass.value?.states),
   (next, previous) => {
-    if (
-      props.visible &&
-      !pending.value &&
-      !fact.value &&
-      !form.value &&
-      next[0] !== undefined &&
-      next[0] === previous[0] &&
-      next.some((state, index) => state !== previous[index])
-    )
-      void read("refresh");
+    if (next[0] !== previous[0]) {
+      valveChangedWhileHidden.value = false;
+    } else if (next[0] !== undefined && next.some((state, index) => state !== previous[index])) {
+      if (!props.visible) valveChangedWhileHidden.value = true;
+      else if (!pending.value && !fact.value && !form.value) void read("refresh");
+    }
   },
 );
+watch([() => props.visible, blocked, fact, form], ([visible, busy, entry, mode]) => {
+  if (!visible || busy || entry || mode || !valveChangedWhileHidden.value) return;
+  valveChangedWhileHidden.value = false;
+  void read("refresh");
+});
 const thermostat = {
   entity: { filter: { domain: "sensor", device_class: "temperature" } },
 } as const;
@@ -679,28 +697,39 @@ const previewRequest = computed<
     return undefined;
   }
 });
-watch(previewRequest, (request, _, onCleanup) => {
-  const owner = hass.value;
-  primingPreview.value = undefined;
-  primingPreviewFailed.value = false;
-  if (!request || !owner) return;
-  let current = true;
-  const timer = setTimeout(async () => {
-    try {
-      const result = await callBreweryWS(owner, {
-        type: "brewery/carbonation/priming_preview",
-        ...request,
-      });
-      if (current) primingPreview.value = result;
-    } catch {
-      if (current) primingPreviewFailed.value = true;
+watch(
+  [previewRequest, () => props.visible, () => hass.value?.connection, () => hass.value?.user?.id],
+  (
+    [request, visible, connection, user],
+    [previousRequest, , previousConnection, previousUser],
+    onCleanup,
+  ) => {
+    const owner = hass.value;
+    if (request !== previousRequest || connection !== previousConnection || user !== previousUser) {
+      primingPreview.value = undefined;
+      primingPreviewFailed.value = false;
     }
-  }, 200);
-  onCleanup(() => {
-    current = false;
-    clearTimeout(timer);
-  });
-});
+    if (!visible || !request || !owner || primingPreview.value || primingPreviewFailed.value)
+      return;
+    let current = true;
+    const timer = setTimeout(async () => {
+      try {
+        const result = await callBreweryWS(owner, {
+          type: "brewery/carbonation/priming_preview",
+          ...request,
+        });
+        if (current) primingPreview.value = result;
+      } catch {
+        if (current) primingPreviewFailed.value = true;
+      }
+    }, 200);
+    onCleanup(() => {
+      current = false;
+      clearTimeout(timer);
+    });
+  },
+  { flush: "sync" },
+);
 
 function formatNumber(value: number, unit: "l" | "vols" | "C" | "bar" | "sg" | "hr" | "g") {
   return quantities.value.number(value, unit, "carbonation");
@@ -866,17 +895,14 @@ function listReadIsStale(id: string, receipt: NonNullable<typeof listRead>) {
   const current = valveState(device, hass.value?.states);
   return valveState(device, receipt.states).some((value, index) => value !== current[index]);
 }
+let needsListRead = true;
 let regularRead: { sequence: number; connection: unknown; promise: Promise<void> } | undefined;
 const explicitRead = shallowRef<number>();
 const showReadRetry = useDelayedPending(() => explicitRead.value !== undefined);
 watch(
-  [
-    () => props.batchId,
-    () => props.visible,
-    () => hass.value?.connection,
-    () => hass.value?.user?.id,
-  ],
+  [() => props.batchId, () => hass.value?.connection, () => hass.value?.user?.id],
   () => {
+    needsListRead = true;
     listRead = undefined;
     ++readSequence;
     explicitRead.value = undefined;
@@ -919,6 +945,7 @@ async function readSnapshot(
     });
     if (sequence !== readSequence) return;
     snapshot.value = result;
+    needsListRead = false;
     listRead = selected.value ? undefined : receipt;
     if (clearDraft) {
       const expected = unconfirmed;
@@ -972,6 +999,7 @@ watch(
     }
     if (
       visible &&
+      needsListRead &&
       (snapshot.value || props.sessions?.length) &&
       !pending.value &&
       draftRevision.value === undefined
@@ -981,24 +1009,65 @@ watch(
   { immediate: true },
 );
 
+const heading = useTemplateRef<HTMLElement>("heading");
+const listActions = useTemplateRef<InstanceType<typeof BatchActionRow>>("listActions");
+let listTrigger = "ha-button";
+let entrySequence = 0;
+watch(
+  () => props.visible,
+  () => ++entrySequence,
+  { flush: "sync" },
+);
+watch(
+  [selected, form],
+  ([id, mode], [previousId, previousMode]) => {
+    if (!props.visible) return;
+    if (!id && !mode && (previousId || previousMode)) {
+      listActions.value?.$el.querySelector(listTrigger)?.focus();
+    } else if (
+      (!previousId && id) ||
+      (!previousMode && (mode === "new" || mode === "historical"))
+    ) {
+      heading.value?.focus({ preventScroll: true });
+    }
+  },
+  { flush: "post" },
+);
+
 async function openSession(id: string) {
+  listTrigger = "ha-button";
   if (pending.value || uncertain.value) return;
   const epoch = viewEpoch;
+  const attempt = ++entrySequence;
   if (!listRead) await read();
-  while (epoch === viewEpoch && props.visible && listRead && listReadIsStale(id, listRead)) {
+  while (
+    epoch === viewEpoch &&
+    attempt === entrySequence &&
+    props.visible &&
+    listRead &&
+    listReadIsStale(id, listRead)
+  ) {
     listRead = undefined;
     await read();
   }
-  if (epoch === viewEpoch && props.visible && sessions.value.some((row) => row.id === id)) {
+  if (
+    epoch === viewEpoch &&
+    attempt === entrySequence &&
+    props.visible &&
+    sessions.value.some((row) => row.id === id)
+  ) {
     listRead = undefined;
     selected.value = id;
   }
 }
 async function createSession(mode: "new" | "historical") {
+  listTrigger = mode === "historical" ? "ha-icon-button" : "ha-button";
   if (pending.value || uncertain.value) return;
   const epoch = viewEpoch;
+  const attempt = ++entrySequence;
   if (!snapshot.value) await read();
-  if (epoch === viewEpoch && snapshot.value) enter(mode);
+  if (epoch === viewEpoch && attempt === entrySequence && props.visible && snapshot.value)
+    enter(mode);
 }
 function enter(mode: NonNullable<typeof form.value>) {
   if (!snapshot.value || pending.value || uncertain.value) return;
@@ -1167,6 +1236,7 @@ async function mutate(id: string, candidate?: Session, inputs?: ForcedInputs) {
     });
     if (epoch !== viewEpoch) return;
     snapshot.value = result;
+    needsListRead = false;
     listRead = undefined;
     unconfirmed = undefined;
     selected.value = candidate === undefined ? undefined : id;
@@ -1542,13 +1612,16 @@ watch(
   [
     recommendationInputs,
     measuredInputs,
+    () => props.visible,
     () => hass.value?.connection,
     () => hass.value?.user?.id,
     () => props.batchId,
     selected,
   ],
-  ([recommendation, measured, ...scope], previous) => {
-    const sameOwner = scope.every((value, index) => value === previous[index + 2]);
+  ([recommendation, measured, visible, ...scope], previous) => {
+    const sameOwner = scope.every((value, index) => value === previous[index + 3]);
+    if (!sameOwner) calculations.value = new Map();
+    if (!visible) return;
     const owner = hass.value;
     const next = new Map<string, Ref<CalculationState | undefined>>();
     for (const key of [recommendation, measured]) {
@@ -1669,7 +1742,7 @@ const showForcedPreview = useDelayedPending(
     </ha-button>
   </div>
   <fieldset v-if="components === 'ready'" class="carbonation" :disabled="blocked">
-    <h3>{{ t("heading") }}</h3>
+    <h3 ref="heading" tabindex="-1">{{ t("heading") }}</h3>
     <template v-if="!session && !form">
       <ha-list-base v-if="sessions.length" :aria-label="t('heading')">
         <ha-list-item-button
@@ -1695,17 +1768,26 @@ const showForcedPreview = useDelayedPending(
           <ha-icon slot="end" icon="mdi:chevron-right" aria-hidden="true" />
         </ha-list-item-button>
       </ha-list-base>
-      <div class="actions">
-        <ha-button variant="brand" @click="createSession('new')" :disabled.prop="blocked">{{
-          t("new")
-        }}</ha-button>
-        <ha-button
-          appearance="outlined"
-          @click="createSession('historical')"
-          :disabled.prop="blocked"
-          >{{ t("historical") }}</ha-button
-        >
-      </div>
+      <p v-else>{{ t("empty") }}</p>
+      <BatchActionRow ref="listActions">
+        <template #primary>
+          <ha-button
+            class="brewery-button-wrap brewery-button-wrap-roomy"
+            appearance="filled"
+            variant="brand"
+            :disabled.prop="blocked"
+            @click="createSession('new')"
+            >{{ t("new") }}</ha-button
+          >
+        </template>
+        <template #more>
+          <MoreActions :disabled="blocked" @select="createSession('historical')">
+            <ha-dropdown-item value="historical" :disabled="blocked">
+              {{ t("historical") }}
+            </ha-dropdown-item>
+          </MoreActions>
+        </template>
+      </BatchActionRow>
     </template>
     <template v-if="session">
       <ha-button
@@ -2518,7 +2600,8 @@ const showForcedPreview = useDelayedPending(
         </div>
       </form>
       <CarbonationTraces
-        v-if="visible && snapshot"
+        v-if="snapshot"
+        :visible="visible"
         :session="session"
         :source-label="sourceLabel"
         :fermentation-id="selectedFermentation?.fermentation_batch_id"

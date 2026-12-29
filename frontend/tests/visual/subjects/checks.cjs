@@ -1,11 +1,12 @@
 const assert = require("node:assert/strict");
 
 module.exports = async function runSubject(name, scenarios, url, withPage) {
-  if (name === "batch-navigation" || name === "batch-shopping") {
-    const scenario =
-      name === "batch-shopping"
-        ? require("./batch-shopping.cjs")
-        : require("./batch-navigation.cjs");
+  if (["batch-navigation", "batch-shopping", "batch-carbonation"].includes(name)) {
+    const scenario = {
+      "batch-navigation": require("./batch-navigation.cjs"),
+      "batch-shopping": require("./batch-shopping.cjs"),
+      "batch-carbonation": require("./batch-carbonation.cjs"),
+    }[name];
     for (const width of [320, 360]) {
       for (const language of ["en", "ru"]) {
         await withPage(

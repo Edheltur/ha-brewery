@@ -23,15 +23,19 @@ type Trace = { name: string; data: Point[]; type: "line" | "scatter" };
 type RegulatorInterval = NonNullable<
   Commands["brewery/carbonation/get"]["result"]["regulator_intervals"]
 >[string][number];
-const props = defineProps<{
-  session: Session;
-  sourceLabel?: (id: string) => string;
-  regulator: RegulatorInterval[];
-  fermentationId?: string;
-  fermentations?: ReturnType<typeof useFermentationLookup>["data"]["value"]["batches"];
-  recorder?: boolean;
-  recheckFermentation?: ReturnType<typeof useFermentationLookup>["recheck"];
-}>();
+const props = withDefaults(
+  defineProps<{
+    session: Session;
+    visible?: boolean;
+    sourceLabel?: (id: string) => string;
+    regulator: RegulatorInterval[];
+    fermentationId?: string;
+    fermentations?: ReturnType<typeof useFermentationLookup>["data"]["value"]["batches"];
+    recorder?: boolean;
+    recheckFermentation?: ReturnType<typeof useFermentationLookup>["recheck"];
+  }>(),
+  { visible: true },
+);
 const { hass, i18n, language, numberFormat, dark } = useRecipeScreenUi();
 const t = (key: string) => i18n.value.translateDynamic(`carbonation.${key}`) ?? key;
 const pressureHost = useTemplateRef<HTMLElement>("pressureHost");
@@ -54,6 +58,24 @@ watch(
   },
   { immediate: true, flush: "sync" },
 );
+const visible = computed(() => props.visible !== false);
+
+function whenVisible(run: () => void, cleanup: (stop: () => void) => void) {
+  if (visible.value) {
+    run();
+  } else {
+    cleanup(
+      watch(
+        visible,
+        (shown) => {
+          if (shown) run();
+        },
+        { once: true },
+      ),
+    );
+  }
+}
+
 const gravity = shallowRef<Awaited<ReturnType<typeof recordedGravity>>>();
 const gravitySeries = computed<Trace[]>(() =>
   [
@@ -109,11 +131,11 @@ watch(
     const batch = source.batch;
     let current = true;
     let busy = false;
-    let dirty = false;
+    let dirty = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const authorized = async () => {
-      if (!current) return false;
-      const response = await recheck(() => current);
+      if (!current || !visible.value) return false;
+      const response = await recheck(() => current && visible.value);
       const resolved = exactFermentation(response?.batches ?? [], batch.id, "sg");
       return (
         current &&
@@ -126,6 +148,7 @@ watch(
     };
     const refresh = async () => {
       timer = undefined;
+      if (!visible.value) return;
       const window = gravityWindow(props.session, batch, Date.now());
       if (!window) return;
       busy = true;
@@ -133,12 +156,16 @@ watch(
       const points = await recordedGravity(client, id, window, authorized, () => current);
       busy = false;
       if (!current) return;
+      if (!visible.value) {
+        dirty = true;
+        return;
+      }
       gravity.value = points;
       if (dirty) schedule();
     };
     const schedule = () => {
       dirty = true;
-      if (!busy && timer === undefined) timer = setTimeout(refresh, 30_000);
+      if (visible.value && !busy && timer === undefined) timer = setTimeout(refresh, 30_000);
     };
     const stop = watch(
       () => hass.value?.states?.[id]?.last_updated,
@@ -153,12 +180,21 @@ watch(
       clearTimeout(timer);
     };
     connection?.addEventListener("disconnected", disconnect);
+    const stopVisibility = watch(visible, (shown) => {
+      if (!shown) {
+        clearTimeout(timer);
+        timer = undefined;
+      } else if (dirty && !busy) {
+        void refresh();
+      }
+    });
     cleanup(() => {
       disconnect();
+      stopVisibility();
       stop();
       connection?.removeEventListener("disconnected", disconnect);
     });
-    void refresh();
+    if (visible.value) void refresh();
   },
   { immediate: true, flush: "sync" },
 );
@@ -222,20 +258,22 @@ watch(
     const picked = sorted.filter(
       (_point, index) => index % every === 0 || index === sorted.length - 1,
     );
-    void callBreweryWS(client, {
-      type: "brewery/carbonation/calculate",
-      target_vols: target,
-      temperatures_c: picked.map(({ y }) => y),
-    }).then(
-      (result) => {
-        if (active && result.pressure_series_bar)
-          recommendations.value = picked.map(({ x }, index) => ({
-            x,
-            y: result.pressure_series_bar?.[index] ?? null,
-          }));
-      },
-      () => {},
-    );
+    whenVisible(() => {
+      void callBreweryWS(client, {
+        type: "brewery/carbonation/calculate",
+        target_vols: target,
+        temperatures_c: picked.map(({ y }) => y),
+      }).then(
+        (result) => {
+          if (active && result.pressure_series_bar)
+            recommendations.value = picked.map(({ x }, index) => ({
+              x,
+              y: result.pressure_series_bar?.[index] ?? null,
+            }));
+        },
+        () => {},
+      );
+    }, cleanup);
   },
   { immediate: true },
 );
@@ -311,28 +349,30 @@ watch(
       current = false;
     });
     const owner = hass.value;
-    void Promise.all(
-      assignments.map(async (assignment) => {
-        const { raw, hourly } = await assignedTemperature(owner, assignment, end);
-        return [
-          {
-            source: assignment.source_id,
-            kind: "recorder_detail",
-            data: raw,
-          } as const,
-          {
-            source: assignment.source_id,
-            kind: "recorder_hourly",
-            data: hourly,
-          } as const,
-        ];
-      }),
-    ).then((rows) => {
-      if (current)
-        temperatures.value = rows
-          .flat()
-          .filter((trace) => trace.data.some((point) => point.y !== null));
-    });
+    whenVisible(() => {
+      void Promise.all(
+        assignments.map(async (assignment) => {
+          const { raw, hourly } = await assignedTemperature(owner, assignment, end);
+          return [
+            {
+              source: assignment.source_id,
+              kind: "recorder_detail",
+              data: raw,
+            } as const,
+            {
+              source: assignment.source_id,
+              kind: "recorder_hourly",
+              data: hourly,
+            } as const,
+          ];
+        }),
+      ).then((rows) => {
+        if (current)
+          temperatures.value = rows
+            .flat()
+            .filter((trace) => trace.data.some((point) => point.y !== null));
+      });
+    }, cleanup);
   },
   { immediate: true },
 );
@@ -379,10 +419,10 @@ function renderTrace(
   marks = () => [] as typeof additions.value,
 ) {
   watch(
-    [host, series, marks, timeRange, chartContext],
-    ([node, data, annotations, range, context], _previous, cleanup) => {
+    [host, series, marks, timeRange, chartContext, visible],
+    ([node, data, annotations, range, context, shown], _previous, cleanup) => {
       const { language: lang, dark, zone, numberFormat: regionalFormat, localization } = context;
-      if (!node || !data.length) return;
+      if (!shown || !node || !data.length) return;
       let current = true;
       let chart: ApexCharts | undefined;
       const plot = document.createElement("div");

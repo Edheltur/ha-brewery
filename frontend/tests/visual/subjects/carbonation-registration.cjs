@@ -49,6 +49,7 @@ module.exports = {
     const editor = card.locator("fieldset.carbonation");
     try {
       await card.locator(".batches ha-list-item-button").first().click();
+      await card.locator("#batch-tab-carbonation").click();
       await pending.waitFor();
       assert.equal(await card.getByText(loading, { exact: true }).count(), 0);
       await Promise.race([
@@ -92,8 +93,9 @@ module.exports = {
     assert.equal(await page.evaluate(() => window.carbonationNavigationMarker), mark);
     assert.ok(await page.evaluate((tags) => tags.every((tag) => customElements.get(tag)), absent));
     await editor
-      .getByRole("button", { name: await message("carbonation.historical"), exact: true })
+      .getByRole("button", { name: await message("brew.messages.more_actions"), exact: true })
       .click();
+    await editor.getByText(await message("carbonation.historical"), { exact: true }).click();
     const destination = editor.locator("ha-input").getByRole("textbox", {
       name: await message("carbonation.destination"),
       exact: true,

@@ -112,6 +112,7 @@ module.exports = async function batchNavigation(page, url, width, language) {
     "overview",
     "ingredients",
     "technology",
+    "carbonation",
   ]);
   await visibleSelection(page, overview, width);
   assert.ok(await primary.isHidden());
@@ -155,3 +156,6 @@ module.exports = async function batchNavigation(page, url, width, language) {
   await visibleSelection(page, brewing, width);
   await checkReportReturn(page, url, width, language);
 };
+
+module.exports.visibleSelection = visibleSelection;
+module.exports.styleCard = styleCard;

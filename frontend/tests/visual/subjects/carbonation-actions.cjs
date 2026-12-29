@@ -133,6 +133,7 @@ module.exports = {
           hasText: which === "a" ? "Dry stout" : "Other stout",
         })
         .click();
+      await card.locator("#batch-tab-carbonation").click();
       const session = savedPortion
         ? editor.getByRole("button", { name: savedPortion })
         : row(`session-${which}`);
@@ -188,7 +189,9 @@ module.exports = {
     await row("second-a").click();
     await click("back");
 
-    await click("historical");
+    const more = await page.evaluate(() => fixture.message("brew.messages.more_actions"));
+    await editor.getByRole("button", { name: more, exact: true }).click();
+    await editor.getByText(await label("historical"), { exact: true }).click();
     if (fontSize) {
       const submit = await action("historical", form);
       const bounds = await submit.boundingBox();
@@ -409,6 +412,7 @@ module.exports = {
       await click("cancel", form);
       await card.locator(".navigation ha-button").first().click();
       await card.locator(".batches ha-list-item-button").filter({ hasText: "Dry stout" }).click();
+      await card.locator("#batch-tab-carbonation").click();
       await checkLabel(await action("new"));
       await click("new");
       await checkLabel(await action("start", form));

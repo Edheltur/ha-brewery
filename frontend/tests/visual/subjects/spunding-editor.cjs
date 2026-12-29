@@ -7,6 +7,7 @@ module.exports = {
     await page.goto(new URL("?" + params, url).href);
     const card = page.locator("brewery-card");
     await card.locator(".batches ha-list-item-button").first().click();
+    await card.locator("#batch-tab-carbonation").click();
     const editor = card.locator("fieldset.carbonation");
     const start = await page.evaluate(() => fixture.message("carbonation.new"));
     await editor.getByRole("button", { name: start, exact: true }).click();

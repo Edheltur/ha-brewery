@@ -48,6 +48,7 @@ export function exactFermentation(
 export function useFermentationLookup(
   links: () => readonly TransferLink[],
   trackSourceChanges = false,
+  visible: () => boolean = () => true,
 ) {
   const { hass, onlineContext } = useRecipeScreenUi();
   const lookup = shallowRef<Awaited<ReturnType<typeof readFermentations>>>();
@@ -81,8 +82,10 @@ export function useFermentationLookup(
         generation++;
         lookup.value = undefined;
       };
+      let refreshNeeded = false;
       const refresh = async (current: () => boolean) => {
-        if (!connected || !current()) return;
+        if (!connected || !visible() || !current()) return;
+        refreshNeeded = false;
         const epoch = generation;
         const sequence = ++requested;
         const result = await readFermentations(client).catch(() => undefined);
@@ -94,7 +97,13 @@ export function useFermentationLookup(
         return result;
       };
       refreshCurrent = refresh;
-      const update = () => void refresh(() => true);
+      const update = () => {
+        refreshNeeded = true;
+        void refresh(() => true);
+      };
+      const stopVisibility = watch(visible, (shown) => {
+        if (shown && refreshNeeded) update();
+      });
       const ready = () => {
         connected = true;
         update();
@@ -136,6 +145,7 @@ export function useFermentationLookup(
         : undefined;
       onCleanup(() => {
         stop();
+        stopVisibility();
         stopSourceChanges?.();
         reset();
         refreshCurrent = undefined;

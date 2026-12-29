@@ -81,6 +81,7 @@ module.exports = async function timeline(page, url, width, language, name) {
     { started, duration },
   );
   await card.locator(".batches ha-list-item-button").first().click();
+  await card.locator("#batch-tab-carbonation").click();
   const editor = card.locator("fieldset.carbonation");
   // The catalog fixture has no session summary. Opening and cancelling the
   // editor loads the authoritative session list through the normal entry point.
