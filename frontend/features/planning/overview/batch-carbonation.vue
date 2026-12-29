@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useDelayedPending } from "../../../shared/components/use-delayed-pending";
+import SectionPending from "../../../shared/components/section-pending.vue";
 import { computed, onScopeDispose, ref, shallowRef, useId, useTemplateRef, watch } from "vue";
 import BreweryForm from "../../../shared/forms/brewery-form.vue";
 import type { FormDefinition, FormValues } from "../../../shared/forms/models.jsonschema";
@@ -1334,6 +1336,9 @@ function duration(start?: string, end = now()) {
     ? `${formatNumber(Math.max(0, (Date.parse(end) - Date.parse(start)) / 3_600_000), "hr")} ${t("hours")}`
     : t("unknown");
 }
+const showForcedPreview = useDelayedPending(
+  () => props.visible && forcedPreviewState.value === "loading",
+);
 </script>
 
 <template>
@@ -1341,7 +1346,7 @@ function duration(start?: string, end = now()) {
     <ha-alert v-if="components === 'error'" alert-type="error" role="alert">
       {{ i18n.t("ui.states.component_unavailable") }}
     </ha-alert>
-    <p v-else role="status">{{ i18n.t("ui.states.loading") }}</p>
+    <SectionPending v-else :quiet="!visible || !sessions.length" />
   </div>
   <div v-if="components === 'ready' && error">
     <p role="alert">{{ t(error) }}</p>
@@ -1676,6 +1681,7 @@ function duration(start?: string, end = now()) {
       <div class="actions">
         <ha-button
           :disabled.prop="pending || uncertain || forcedPreviewState === 'loading'"
+          :loading.prop="showForcedPreview"
           @click="previewForced"
         >
           {{ t("forced_preview") }}
@@ -1776,9 +1782,7 @@ function duration(start?: string, end = now()) {
             <p v-if="methodControls === 'error'" role="alert">
               {{ i18n.t("ui.states.component_unavailable") }}
             </p>
-            <p v-else-if="methodControls === 'loading'" role="status">
-              {{ i18n.t("ui.states.loading") }}
-            </p>
+            <SectionPending v-else-if="methodControls === 'loading'" />
             <template v-for="control in primingControls" :key="control.name">
               <ha-selector
                 :name="control.name"

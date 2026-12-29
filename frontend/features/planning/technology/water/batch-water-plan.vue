@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useDelayedPending } from "../../../../shared/components/use-delayed-pending";
 import BreweryForm from "../../../../shared/forms/brewery-form.vue";
 import ContextMessage from "../../../../shared/components/context-message.vue";
 import { useRecipeScreenUi } from "../../../../shared/components/recipe-screen-ui";
@@ -112,6 +113,9 @@ const {
   mineralizationTrigger,
   restoreIcon,
 } = props.editor;
+const showMineralizationRetry = useDelayedPending(() =>
+  Boolean(mineralizationFailure.value && mineralizationPending.value),
+);
 </script>
 
 <template>
@@ -352,14 +356,14 @@ const {
                 <dt>{{ i18n.t("ui.planning.fermenter_target") }}</dt>
                 <dd v-if="draftKettleVolumes">{{ liters(draftKettleVolumes.fermenters) }}</dd>
                 <dd v-else>
-                  {{ i18n.t(scaleWaiting ? "ui.states.loading" : "ui.states.unavailable") }}
+                  {{ scaleWaiting ? "—" : i18n.t("ui.states.unavailable") }}
                 </dd>
               </div>
               <div>
                 <dt>{{ i18n.t("ui.planning.kettle_post_boil") }}</dt>
                 <dd v-if="draftKettleVolumes">{{ liters(draftKettleVolumes.kettle) }}</dd>
                 <dd v-else>
-                  {{ i18n.t(scaleWaiting ? "ui.states.loading" : "ui.states.unavailable") }}
+                  {{ scaleWaiting ? "—" : i18n.t("ui.states.unavailable") }}
                 </dd>
               </div>
             </dl>
@@ -402,7 +406,11 @@ const {
                 :i18n="i18n"
               />
             </ha-expansion-panel>
-            <section v-if="mineralizationApplicable" class="mineralization">
+            <section
+              v-if="mineralizationApplicable"
+              class="mineralization"
+              :aria-busy="mineralizationPending"
+            >
               <ExpandableSection
                 swap
                 :open="Boolean(mineralization)"
@@ -481,14 +489,11 @@ const {
                     type="button"
                     appearance="outlined"
                     :disabled.prop="pending || mineralizationPending"
+                    :loading.prop="showMineralizationRetry"
                     @click="previewMineralization"
                   >
                     {{ i18n.t("ui.actions.retry") }}
                   </ha-button>
-                  <p v-if="mineralizationPending" class="mineralization-progress" role="status">
-                    <ha-spinner aria-hidden="true" />
-                    {{ i18n.t("ui.states.loading") }}
-                  </p>
                   <template v-if="replacesSalts">
                     <ContextMessage severity="warning">
                       {{ i18n.t("ui.planning.replace_salts_on_save") }}
@@ -544,7 +549,6 @@ const {
     </ExpandableSection>
     <TechnologySaveStatus
       v-if="technologyEditable && technologyFailure?.group === 'volumes'"
-      :saving="false"
       failure="uncertain"
       :disabled="pending"
       @retry="emit('retryTechnology')"
@@ -679,9 +683,5 @@ const {
 
 .mineralization h4 {
   margin-block: var(--ha-space-2, 8px);
-}
-
-.mineralization-progress ha-spinner {
-  vertical-align: middle;
 }
 </style>

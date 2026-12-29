@@ -29,6 +29,8 @@ In the dashboard editor, select **Add card**. We recommend a separate Panel view
 
 The catalog loads recipes and batches when opened. HA WebSocket events update the catalog, active brew list and open brew without polling the database, including changes made on other clients. Starting, cancelling or finishing a brew updates the list automatically. On reconnect the card subscribes again and reloads the data. If loading fails, select **Retry**. Only saved changes reach other clients. Drafts stay on your device.
 
+On an open screen, automatic saves and recalculations run in the background. A dash marks a value that is temporarily unavailable. When an explicit action takes at least half a second, its control shows progress. Errors appear immediately. If the hop passport list fails to load, select **Read current passports**. The error stays visible while Brewery retries.
+
 <a name="navigation"></a>
 
 ## Navigation and drafts

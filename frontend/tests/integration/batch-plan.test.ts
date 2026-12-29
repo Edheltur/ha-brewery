@@ -906,7 +906,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
       expect(
         callWS.mock.calls.filter(([r]) => r.type === "brewery/batches/preview_hop_calculation"),
       ).toHaveLength(1);
-      expect(hops()?.textContent).toContain("Calculating the initial forecast");
+      expect(hops()?.querySelector(".calculation")?.getAttribute("aria-busy")).toBe("true");
     });
     const writes = () =>
       callWS.mock.calls.flatMap(([command]) =>
@@ -1654,7 +1654,8 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
       releaseSearch = undefined;
       button("Find hop doses")!.click();
       await waitForUi(() => expect(releaseSearch).toBeDefined());
-      expect(hops()?.textContent).toContain("Finding hop doses");
+      expect(button("Find hop doses")).toHaveProperty("disabled", true);
+      expect(calculation.getAttribute("aria-busy")).toBe("true");
       expect(calculation.textContent).not.toContain("Dose search has not been run");
       expect(calculation.textContent).not.toContain("Alternatives unavailable");
       releaseSearch!();
@@ -1688,7 +1689,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
     button("Calculate IBU range")!.click();
     await waitForUi(() => expect(releaseRange).toBeDefined());
     expect(button("Calculate IBU range")).toHaveProperty("disabled", true);
-    expect(hops()?.textContent).toContain("Calculating scenario range");
+    expect(hops()?.querySelector(".calculation")?.getAttribute("aria-busy")).toBe("true");
   }
   if (!neutral) {
     grams()!.value = manualFallback ? "31,543219" : "31,5";
@@ -1745,7 +1746,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
       expect(releaseAging).toBeDefined();
       expect(refresh()).toHaveProperty("disabled", true);
     });
-    expect(refresh().parentElement?.querySelector('[role="status"]')).toBeTruthy();
+    expect(refresh().parentElement?.querySelector('[role="status"]')).toBeNull();
     expect(grams()?.value).toBe("31,5");
     releaseAging!();
     await waitForUi(() => {
@@ -3540,7 +3541,7 @@ it("waits for the latest grain preview across tabs and serializes grain writes",
     await vi.advanceTimersByTimeAsync(499);
     expect(saving()).toBeNull();
     await vi.advanceTimersByTimeAsync(1);
-    expect(saving()).toBeTruthy();
+    expect(saving()).toBeNull();
   } finally {
     vi.useRealTimers();
   }

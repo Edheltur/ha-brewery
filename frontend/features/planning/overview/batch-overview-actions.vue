@@ -56,7 +56,9 @@ const { hass, i18n, opening } = useRecipeScreenUi();
     :disabled="exportDisabled"
     @scale-outdated="emit('scaleOutdated', $event)"
   >
-    <template #actions="{ download, canCreate, openCreation, canOpen, openRecipe }">
+    <template
+      #actions="{ download, creationPending, canCreate, openCreation, canOpen, openRecipe }"
+    >
       <div v-if="!entry || entry === 'volumes'" class="batch-actions">
         <ContextMessage
           v-if="grainOutdated && batchState === 'planned'"
@@ -127,13 +129,12 @@ const { hass, i18n, opening } = useRecipeScreenUi();
         <MoreActions
           v-if="!entry"
           :disabled="menuDisabled"
-          :pending="exportPending"
-          :immediate="
+          :pending="exportPending || creationPending"
+          :opening="
             opening?.name === 'journal' ||
             opening?.name === 'recipe' ||
             (batchState === 'cancelled' && opening?.name === 'report')
           "
-          delay-pending
           @select="
             (action, trigger) =>
               selectMoreAction(action, trigger, download, openCreation, openRecipe)

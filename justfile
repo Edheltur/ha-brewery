@@ -72,7 +72,7 @@ test-backend: generate
 test-frontend: _frontend-tests
 
 _frontend-tests workers="":
-    node --test frontend/libs/ha-css/check.cjs frontend/libs/ha-css/native-controls-check.cjs
+    node --test frontend/libs/ha-css/check.cjs frontend/libs/ha-css/native-controls-check.cjs frontend/libs/ha-css/waiting-text-check.cjs
     node --test scripts/check_frontend_imports.test.cjs
     npm exec --no -- vitest run --config frontend/vite.config.ts --dir frontend {{workers}}
 

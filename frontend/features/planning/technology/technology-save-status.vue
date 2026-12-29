@@ -1,13 +1,12 @@
 <script setup lang="ts">
 import { useRecipeScreenUi } from "../../../shared/components/recipe-screen-ui";
 
-defineProps<{ saving: boolean; failure?: "rejected" | "uncertain"; disabled: boolean }>();
+defineProps<{ failure?: "rejected" | "uncertain"; disabled: boolean }>();
 const emit = defineEmits<{ retry: []; discard: [] }>();
 const { i18n } = useRecipeScreenUi();
 </script>
 
 <template>
-  <p v-if="saving" role="status">{{ i18n.t("ui.states.loading") }}</p>
   <div v-if="failure" role="alert">
     {{
       i18n.t(

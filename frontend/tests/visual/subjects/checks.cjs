@@ -1,6 +1,14 @@
 const assert = require("node:assert/strict");
 
 module.exports = async function runSubject(name, scenarios, url, withPage) {
+  if (name === "waiting-feedback") {
+    const { cooling, passports } = require("./waiting-feedback.cjs");
+    const viewport = { width: 344, height: 900 };
+    await withPage({ viewport }, (page) => cooling(page, url), "ru");
+    await withPage({ viewport }, (page) => passports(page, url), "en");
+    return true;
+  }
+
   if (["carbonation-precision", "forced-co2", "priming-editor", "report-hops"].includes(name)) {
     const scenario =
       name === "carbonation-precision" ? require("./spunding-gravity.cjs") : scenarios[name];

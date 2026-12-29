@@ -26,8 +26,6 @@ defineProps<{
   reloadDelegated?: boolean;
   review?: boolean;
   writing?: Writes["technologyFlight"]["value"];
-  saving: boolean;
-  grainSaving: boolean;
   failure?: Writes["technologyFailure"]["value"];
 }>();
 const emit = defineEmits<{ discard: ["grain" | "mash_ph" | "cooling"]; retry: []; reload: [] }>();
@@ -52,7 +50,6 @@ const { hass } = useRecipeScreenUi();
       :technology-flight="writing"
       :pending="pending"
       :grain-heading="grainHeading"
-      :grain-saving="grainSaving"
       :reload-required="reloadRequired"
       :reload-delegated="reloadDelegated"
       @reload="emit('reload')"
@@ -68,7 +65,6 @@ const { hass } = useRecipeScreenUi();
       :technology-review="review"
       :technology-flight="writing"
       :pending="pending"
-      :technology-saving="saving"
       @retry="emit('retry')"
       @discard="emit('discard', 'mash_ph')"
     />
@@ -79,16 +75,13 @@ const { hass } = useRecipeScreenUi();
       :technology-editable="editable"
       :technology-failure="failure"
       :technology-review="review"
-      :technology-flight="writing"
       :pending="pending"
-      :technology-saving="saving"
       @retry="emit('retry')"
       @discard="emit('discard', 'cooling')"
     />
     <slot name="hops" />
     <TechnologySaveStatus
       v-if="!editable && review && hass?.user"
-      :saving="false"
       failure="uncertain"
       :disabled="pending"
       @retry="emit('retry')"

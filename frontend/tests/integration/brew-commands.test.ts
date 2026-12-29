@@ -528,7 +528,7 @@ it("sends a double tap once and retains N+2 when the N+1 ACK arrives late", asyn
   ]);
   await nextTick();
   expect(button.getAttribute("aria-busy")).toBe("true");
-  expect(button.querySelector("ha-spinner")).toBeTruthy();
+  expect(button.querySelector("ha-spinner")).toBeNull();
   const neighbor = fixture.button("Different portion");
   expect(neighbor).toBeTruthy();
   expect(neighbor?.querySelector("ha-spinner")).toBeNull();
@@ -1182,9 +1182,7 @@ it.each(["catalog", "current"] as const)(
     await waitForUi(() => expect(trigger().getAttribute("aria-busy")).toBe("true"));
     expect(trigger()).toBe(stableTrigger);
     expect(trigger()).toHaveProperty("disabled", true);
-    expect([...root.querySelectorAll("ha-spinner")]).toEqual([
-      trigger().querySelector("ha-spinner"),
-    ]);
+    expect(root.querySelector("ha-spinner")).toBeNull();
     expect(root.querySelector('.transitions [aria-busy="true"]')).toBeNull();
     select();
     expect(writes()).toEqual([

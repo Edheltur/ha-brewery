@@ -244,7 +244,11 @@ async function save(targets?: Targets) {
 </script>
 
 <template>
-  <section class="recipe-water" :aria-labelledby="`${id}-heading`">
+  <section
+    class="recipe-water"
+    :aria-busy="reading || Boolean(write)"
+    :aria-labelledby="`${id}-heading`"
+  >
     <div class="profile-heading">
       <h3 :id="`${id}-heading`" ref="heading" tabindex="-1">
         <IngredientIcon kind="water" />
@@ -311,9 +315,6 @@ async function save(targets?: Targets) {
       </ha-alert>
     </div>
 
-    <p v-if="write?.phase === 'checking'" role="status">
-      {{ i18n.t("water.messages.profile_checking") }}
-    </p>
     <ha-alert v-if="write?.phase === 'unconfirmed'" alert-type="warning" role="alert">
       {{ i18n.t("water.messages.profile_unconfirmed") }}
     </ha-alert>

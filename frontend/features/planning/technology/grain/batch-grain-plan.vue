@@ -14,7 +14,6 @@ const props = defineProps<{
   technologyFailure?: ReturnType<typeof useTechnologyWrites>["technologyFailure"]["value"];
   editor: ReturnType<typeof useGrainEditor>;
   grainHeading: (element: HTMLElement | null) => void;
-  grainSaving: boolean;
   reloadRequired: boolean;
   reloadDelegated?: boolean;
   technologyFlight?: ReturnType<typeof useTechnologyWrites>["technologyFlight"]["value"];
@@ -44,9 +43,6 @@ const {
       class="grain-heading"
     >
       {{ i18n.t("ui.planning.grain_preparation") }}
-      <span v-if="grainSaving" role="status" :aria-label="i18n.t('ui.states.loading')"
-        ><ha-spinner aria-hidden="true"
-      /></span>
     </h3>
     <p v-if="grainOutdated" role="alert">
       {{ i18n.t("batch.messages.milling_selection_outdated") }}
@@ -88,7 +84,6 @@ const {
     />
     <TechnologySaveStatus
       v-if="technologyEditable"
-      :saving="false"
       :failure="
         technologyFailure?.group === 'grain'
           ? technologyFailure?.uncertain || technologyReview

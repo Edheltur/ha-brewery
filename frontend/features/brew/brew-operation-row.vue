@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useDelayedPending } from "../../shared/components/use-delayed-pending";
 const props = defineProps<{
   pressed: boolean;
   pending: boolean;
@@ -18,6 +19,7 @@ function change(event: Event) {
   (event.currentTarget as HTMLElement & { checked: boolean }).checked = props.pressed;
   toggle();
 }
+const showPending = useDelayedPending(() => props.pending);
 </script>
 
 <template>
@@ -34,7 +36,7 @@ function change(event: Event) {
   >
     <span class="sr command-label">{{ label }}</span>
     <span aria-hidden="true"><slot /></span>
-    <ha-spinner v-if="pending" aria-hidden="true" />
+    <ha-spinner v-if="showPending" aria-hidden="true" />
   </ha-checkbox>
   <span class="sr" role="status">{{ pending ? status : "" }}</span>
 </template>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SectionPending from "../../../shared/components/section-pending.vue";
 import { computed } from "vue";
 import BreweryForm from "../../../shared/forms/brewery-form.vue";
 import {
@@ -155,9 +156,7 @@ function confirm() {
         <p v-if="components === 'error'" role="alert">
           {{ i18n.t("ui.states.component_unavailable") }}
         </p>
-        <p v-else-if="components === 'loading'" role="status">
-          {{ i18n.t("ui.states.loading") }}
-        </p>
+        <SectionPending v-else-if="components === 'loading'" />
       </fieldset>
       <slot />
     </template>

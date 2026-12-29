@@ -137,9 +137,6 @@ function cancel() {
     @confirm="create"
     @cancel="cancel"
   />
-  <p v-if="attempt?.phase === 'pending' && !formVisible" role="status">
-    {{ i18n.t("ui.states.loading") }}
-  </p>
   <ha-alert
     v-if="attempt?.phase === 'uncertain' || createFailure || failure"
     alert-type="error"
@@ -155,6 +152,7 @@ function cancel() {
     v-if="source === 'batch'"
     name="actions"
     :download="download"
+    :creation-pending="attempt?.phase === 'pending' && !formVisible"
     :can-create="canCreate"
     :open-creation="openCreation"
     :can-open="attempt?.phase === 'created'"

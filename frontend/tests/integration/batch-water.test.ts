@@ -204,7 +204,7 @@ it("shows only the current QA-01 draft volumes and commits them atomically", asy
   await waitForUi(() => expect(plan.previews).toHaveLength(1));
   plan.enter(mash, "25");
   await waitForUi(() => expect(plan.previews).toHaveLength(2));
-  await expectPair("Loading…", "Loading…");
+  await expectPair("—", "—");
   plan.previews[1]!.resolve(preview(1.25));
   await expectPair("25 L", "28 L");
   plan.previews[0]!.resolve(preview(1));

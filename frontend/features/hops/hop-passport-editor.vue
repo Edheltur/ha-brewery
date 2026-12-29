@@ -638,14 +638,12 @@ function save() {
       />
     </label>
 
-    <p v-if="observationRefreshed" role="status">
+    <p v-if="observationRefreshed && !refreshingObservation" role="status">
       {{
         t(
-          refreshingObservation
-            ? "hop_passport.observation_refreshing"
-            : previewFailed
-              ? "hop_passport.observation_manual_save"
-              : "hop_passport.observation_refreshed",
+          previewFailed
+            ? "hop_passport.observation_manual_save"
+            : "hop_passport.observation_refreshed",
         )
       }}
     </p>

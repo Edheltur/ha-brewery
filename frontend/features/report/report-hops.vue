@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useDelayedPending } from "../../shared/components/use-delayed-pending";
 import { computed, useTemplateRef, watch } from "vue";
 import {
   createQuantityFormatter,
@@ -177,10 +178,16 @@ function calculate() {
   status.value?.focus({ preventScroll: true });
   emit("calculate");
 }
+const showCalculation = useDelayedPending(() => props.calculation === "pending");
+const actionLabel = computed<"first" | "retry">((previous) => props.action ?? previous ?? "first");
 </script>
 
 <template>
-  <section class="report-hops" aria-labelledby="report-hops-heading">
+  <section
+    class="report-hops"
+    aria-labelledby="report-hops-heading"
+    :aria-busy="Boolean(calculation)"
+  >
     <h3 id="report-hops-heading">{{ t("title") }}</h3>
     <dl>
       <dt>{{ t("accepted") }}</dt>
@@ -341,16 +348,17 @@ function calculate() {
       </li>
     </ul>
     <p ref="status" role="status" tabindex="-1" class="status">
-      {{ calculation ? t(calculation) : notice ? label(notice) : "" }}
+      {{ notice ? label(notice) : "" }}
     </p>
     <ha-button
       v-if="action || calculation === 'pending'"
       ref="button"
       :disabled="!action"
-      :loading.prop="calculation === 'pending'"
+      :loading.prop="showCalculation"
+      :aria-busy="Boolean(calculation)"
       @click="calculate"
     >
-      {{ t(action ?? "pending") }}
+      {{ t(actionLabel) }}
     </ha-button>
   </section>
 </template>

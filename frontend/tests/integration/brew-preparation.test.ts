@@ -280,7 +280,7 @@ it("retries readiness refusals and heats only after both groups are confirmed", 
     control.click();
     control.click();
     await nextTick();
-    expect(control).toHaveProperty("loading", true);
+    expect(control).toHaveProperty("loading", false);
     expect(control.getAttribute("aria-busy")).toBe("true");
     expect(control.getAttribute("aria-disabled")).toBe("true");
   }

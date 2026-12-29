@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useDelayedPending } from "../../shared/components/use-delayed-pending";
 import { computed, useTemplateRef, watch } from "vue";
 import { useRecipeScreenUi } from "../../shared/components/recipe-screen-ui";
 
@@ -34,6 +35,7 @@ watch(
     }
   },
 );
+const showPending = useDelayedPending(() => props.pending);
 </script>
 
 <template>
@@ -50,7 +52,7 @@ watch(
         type="button"
         :accessible-label="`${action} · ${label}`"
         :disabled.prop="disabled && !pending"
-        :loading.prop="pending"
+        :loading.prop="showPending"
         :aria-disabled="disabled"
         :aria-busy="pending"
         @click="!disabled && $emit('toggle')"

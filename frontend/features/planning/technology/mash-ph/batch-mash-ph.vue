@@ -14,7 +14,6 @@ const props = defineProps<{
   technologyReview?: boolean;
   technologyFailure?: ReturnType<typeof useTechnologyWrites>["technologyFailure"]["value"];
   editor: ReturnType<typeof useMashPhEditor>;
-  technologySaving: boolean;
   technologyFlight?: ReturnType<typeof useTechnologyWrites>["technologyFlight"]["value"];
 }>();
 const emit = defineEmits<{ retry: []; discard: [] }>();
@@ -97,7 +96,6 @@ const {
     </ha-button>
     <TechnologySaveStatus
       v-if="technologyEditable"
-      :saving="technologySaving && technologyFlight === 'mash_ph'"
       :failure="
         technologyFailure?.group === 'mash_ph'
           ? technologyFailure?.uncertain || technologyReview

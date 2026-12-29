@@ -651,9 +651,10 @@ it.each(["aging", "refused"] as const)(
       ),
     ].find((button) => button.textContent?.trim() === "Save")!;
     expect(saveButton.disabled).toBe(true);
-    expect(status()).toContain("Updating the estimate");
+    expect(status()).toBeUndefined();
+    expect(saveButton.loading).toBe(false);
     await ui.click("Save");
-    await vi.advanceTimersByTimeAsync(450);
+    await vi.advanceTimersByTimeAsync(500);
     expect(saveButton.loading).toBe(true);
     expect(ui.request).toHaveBeenLastCalledWith({
       type: preview,

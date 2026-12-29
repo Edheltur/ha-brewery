@@ -327,7 +327,7 @@ it("waits for HA controls, reports registration failure and recovers on late def
   vi.useFakeTimers();
   try {
     const ui = mount([row], [], "ha-expansion-panel");
-    expect(ui.root.querySelector('[role="status"]')).toBeTruthy();
+    expect(ui.root.querySelector('.section-pending[aria-busy="true"]')).toBeTruthy();
     expect(ui.root.querySelector("button, ha-button")).toBeNull();
     await vi.advanceTimersByTimeAsync(5000);
     expect(ui.root.querySelector('[role="alert"]')).toBeTruthy();

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useDelayedPending } from "../../shared/components/use-delayed-pending";
 import ContextMessage from "../../shared/components/context-message.vue";
 import { vDescribe } from "../../shared/ha/ha-button-description";
 import FermentationAction from "../fermentation/fermentation-action.vue";
@@ -1050,6 +1051,7 @@ function toggleOperation(row: (typeof operations.value)[number]) {
     "selection",
   );
 }
+const showCommand = useDelayedPending(() => inFlight.value);
 </script>
 
 <template>
@@ -1506,7 +1508,7 @@ function toggleOperation(row: (typeof operations.value)[number]) {
           >
             {{ title(command) }}
             <span slot="end" class="command-indicator" aria-hidden="true">
-              <ha-spinner v-if="inFlight === command.name" />
+              <ha-spinner v-if="showCommand && inFlight === command.name" />
               <ha-icon v-else icon="mdi:arrow-right" />
             </span>
           </ha-button>
@@ -1514,7 +1516,8 @@ function toggleOperation(row: (typeof operations.value)[number]) {
       </div>
       <MoreActions
         :disabled="blocked"
-        :pending="cancelPending || opening?.name === 'journal' || opening?.name === 'report'"
+        :pending="cancelPending"
+        :opening="opening?.name === 'journal' || opening?.name === 'report'"
         @select="selectMoreAction"
       >
         <ha-dropdown-item v-if="canBrew && note" value="note" :disabled="disabled">

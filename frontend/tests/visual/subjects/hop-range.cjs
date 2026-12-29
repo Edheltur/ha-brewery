@@ -208,9 +208,7 @@ async function open(page, url, language, dark, mode) {
   assert.equal(initialPreviews, 1);
   assert.equal(await expandedCalls(), 0);
   await range.click();
-  await card
-    .getByText(ru ? "Расчёт диапазона сценариев…" : "Calculating scenario range…")
-    .waitFor();
+  await range.and(card.locator("[aria-busy=true] ha-button")).waitFor();
   await heading.press("Enter");
   await heading.and(card.locator('[aria-expanded="true"]')).waitFor();
 
