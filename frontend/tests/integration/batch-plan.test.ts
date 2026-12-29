@@ -946,20 +946,23 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
     const rows = () => [...hops()!.querySelectorAll(".dose")];
     const choose = async (index: number, number?: number) => {
       rows()[index].querySelector<HTMLElement>(".assignment ha-button")!.click();
-      const choices = () => [...root.querySelectorAll<HTMLElement>(".passport-choice")];
-      await waitForUi(() => expect(choices()).toHaveLength(3));
-      expect(choices().map((entry) => entry.textContent?.match(/№\d/)?.[0])).toEqual([
-        "№1",
-        "№2",
-        "№3",
-      ]);
-      if (number) choices()[number - 1].click();
-      else {
-        const remove = [...root.querySelectorAll<HTMLElement>("ha-button")].find(
-          (item) => item.textContent?.trim() === "No package" && !item.closest(".rows"),
-        );
-        remove!.click();
-      }
+      const action = await waitForUi(() => {
+        const choices = [...hops()!.querySelectorAll<HTMLElement>(".passport-choice")];
+        expect(choices.map((entry) => entry.textContent?.match(/№\d/)?.[0])).toEqual([
+          "№1",
+          "№2",
+          "№3",
+        ]);
+        if (number) {
+          const choice = choices[number - 1]!;
+          expect(choice.getAttribute("aria-disabled")).toBe("false");
+          return choice;
+        }
+        const remove = button("No package");
+        expect(remove).toHaveProperty("disabled", false);
+        return remove!;
+      });
+      action.click();
       await nextTick();
     };
     const forms = () => rows().map((row) => row.querySelector(".package")?.textContent);
