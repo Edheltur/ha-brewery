@@ -37,9 +37,13 @@ export function useHopCalculation(
     writeGeneration++;
   }
 
-  function retryPreview() {
-    requestedKey.value = undefined;
-    schedulePreview();
+  function rejectConfirmation(refresh: boolean) {
+    invalidateCalculation();
+    if (refresh) {
+      // A new aging snapshot needs a fresh preview and a separate Save.
+      requestedKey.value = undefined;
+      schedulePreview();
+    }
   }
   let disposed = false;
   watch(
@@ -152,6 +156,14 @@ export function useHopCalculation(
     }
   }
 
+  // The slot can still contain an older request after the draft changes.
+  const saveWaitingForPreview = computed(
+    () =>
+      (calculationRequest.value?.additions.some((dose) => dose.package_id) &&
+        (requestedKey.value !== calculationKey.value || Boolean(calculationPending.value))) ||
+      Boolean(calculationPending.value && calculation.value?.confirmation_id),
+  );
+
   return {
     calculation,
     calculationError,
@@ -160,10 +172,8 @@ export function useHopCalculation(
     previewScheduled,
     calculationPending,
     calculate,
-    invalidateCalculation,
-    requestedKey,
-    calculationKey,
+    saveWaitingForPreview,
     beginWrite,
-    retryPreview,
+    rejectConfirmation,
   };
 }

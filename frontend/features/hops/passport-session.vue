@@ -12,6 +12,7 @@ import HopPassportEditor from "./hop-passport-editor.vue";
 import {
   samePassportValue,
   passportDisplayKey,
+  passportNameNumbers,
   type PassportNumbers,
   PassportReadTimeout,
   passportTimeoutMs,
@@ -88,7 +89,7 @@ const rows = computed(() => {
     const group = groups.get(key) ?? [];
     group.push(id);
     groups.set(key, group);
-    return { row, id, name, details, retail, purchase, group, key };
+    return { row, id, name, details, retail, purchase, group };
   });
   for (const group of groups.values()) group.sort();
   return entries.map((entry) => {
@@ -98,16 +99,7 @@ const rows = computed(() => {
 });
 watch(
   passports,
-  () => {
-    emit(
-      "numbers",
-      new Map(
-        rows.value.flatMap(({ id, key, number }) =>
-          number === undefined ? [] : [[id, { key, number }] as const],
-        ),
-      ),
-    );
-  },
+  (current) => emit("numbers", passportNameNumbers(current.map(({ package: pack }) => pack))),
   { flush: "sync" },
 );
 const editor = shallowRef<{ passport?: HopPassport }>();

@@ -84,6 +84,7 @@ const hopPlanScenarios = [
   "read conflict",
   "manual save during a stale preview",
   "colliding package assignments",
+  "one assignment with distinct same-name packages",
   "different pinned aging after lost ACK",
   "same pinned aging after lost ACK",
   "live selection pinned by another writer",
@@ -113,6 +114,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
   let failSearch = false;
   const readConflict = scenario === "read conflict";
   const collisions = scenario === "colliding package assignments";
+  const sameNamePackages = scenario === "one assignment with distinct same-name packages";
   let conflictOnPreview = readConflict;
   const manualRace = scenario === "manual save during a stale preview";
   const oldPreview = Promise.withResolvers<void>();
@@ -229,6 +231,17 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
     ...passport,
     id: `${digit}474fa11-a72c-4a94-8b2a-0a4864da7a11`,
   }));
+  const distinctPassports = ["2027-01", "2027-02"].map((purchase, index) => {
+    const pack = identicalPassports[index]!;
+    return {
+      ...pack,
+      facts: {
+        ...pack.facts,
+        harvest_year: { value: 2024 + index, source: "reported" },
+        purchased: { precision: "month", value: purchase, source: "reported" },
+      },
+    };
+  });
   const pinned = {
     passport,
     evaluated_on: withPreview ? "2026-07-11" : "2026-12-01",
@@ -389,7 +402,9 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
           return [
             ...(collisions
               ? identicalPassports.map((pack) => ({ package: pack, revision: 1 }))
-              : [{ package: livePassport, revision: newPinRevision }]),
+              : sameNamePackages
+                ? distinctPassports.map((pack) => ({ package: pack, revision: 1 }))
+                : [{ package: livePassport, revision: newPinRevision }]),
             ...(stateChurn ? [{ package: ekgPin.passport, revision: 1 }] : []),
           ];
         case "brewery/batches/preview_grain":
@@ -398,6 +413,33 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
         case "brewery/batches/preview_hop_calculation":
         case "brewery/batches/search_hop_calculation":
         case "brewery/batches/range_hop_calculation": {
+          if (sameNamePackages) {
+            const selected = distinctPassports.find(
+              ({ id }) => id === request.additions?.[0]?.package_id,
+            );
+            const missing = { status: "missing_input" };
+            return {
+              batch_id: batch.id,
+              batch_revision: revision,
+              recipe_revision: recipeRevision,
+              model: "smph-1",
+              target: missing,
+              original: missing,
+              current: missing,
+              draft: {
+                additions: request.additions,
+                packages: selected
+                  ? {
+                      [selected.id]: {
+                        passport: selected,
+                        evaluated_on: "2026-12-10",
+                        unavailable_reason: "brew_before_purchase",
+                      },
+                    }
+                  : {},
+              },
+            };
+          }
           if (manualRace && !oldPreviewSettled) {
             await oldPreview.promise;
             oldPreviewSettled = true;
@@ -1065,6 +1107,46 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
     expect(callWS.mock.calls.filter(([r]) => r.type === "brewery/batches/get")).toHaveLength(2);
     editHopPlan()!.click();
     await waitForUi(() => expect(grams()?.value).toBe("20"));
+    return;
+  }
+  if (sameNamePackages) {
+    const row = () => hops()!.querySelector(".dose")!;
+    expect(hops()!.querySelectorAll(".dose")).toHaveLength(1);
+    expect(callWS.mock.calls.filter(([r]) => r.type === "brewery/hop_packages/list")).toHaveLength(
+      0,
+    );
+    grams()!.value = "0,000";
+    grams()!.dispatchEvent(new Event("input", { bubbles: true }));
+    const openPicker = () => row().querySelector<HTMLElement>(".assignment ha-button")!.click();
+    for (const [index, pack] of distinctPassports.entries()) {
+      openPicker();
+      await waitForUi(() => expect(hops()!.querySelectorAll(".passport-choice")).toHaveLength(2));
+      const choice = hops()!.querySelectorAll<HTMLElement>(".passport-choice")[index]!;
+      expect(choice.textContent).not.toContain("№");
+      choice.click();
+      await waitForUi(() => {
+        expect(row().querySelector(".package")?.textContent).toMatch(
+          new RegExp(`Label AA 9 %\\s+· №${index + 1}`),
+        );
+        expect(hops()!.querySelector(".addition-basis ul")?.textContent).toContain("12/10/2026");
+      });
+      const label = row().querySelector(".package")!.textContent;
+      expect(label).not.toContain(pack.id);
+      expect(label).not.toMatch(/2027|2024|2025|12\/10\/2026/);
+      expect(grams()?.value).toBe("0,000");
+    }
+    openPicker();
+    await waitForUi(() => expect(button("No package")).toBeTruthy());
+    button("No package")!.click();
+    await waitForUi(() => expect(row().querySelector(".package")).toBeNull());
+    expect(row().querySelector(".variety-field ha-input")).toHaveProperty("value", original.name);
+    expect(grams()?.value).toBe("0,000");
+    expect(callWS.mock.calls.filter(([r]) => r.type === "brewery/hop_packages/list")).toHaveLength(
+      3,
+    );
+    expect(
+      callWS.mock.calls.filter(([r]) => /search_hop|range_hop|save_hop/.test(r.type)),
+    ).toHaveLength(0);
     return;
   }
   if (collisions) {
@@ -2075,7 +2157,9 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
     expect(callWS.mock.calls.filter(([r]) => /search_hop|range_hop/.test(r.type))).toEqual([]);
   }
   if (withPreview) {
-    await waitForUi(() => expect(hops()?.textContent).toContain("Different assessment dates"));
+    await waitForUi(() =>
+      expect(hops()?.textContent).toContain("Packages were assessed on different dates"),
+    );
     button("Cancel")!.click();
     await waitForUi(() => expect(grams()).toBeFalsy());
     dateMoved = true;
@@ -2127,7 +2211,12 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
     } finally {
       vi.useRealTimers();
     }
-    expect(hops()?.textContent).toContain("Aging estimated on 07/21/2026");
+    expect(hops()?.querySelector(".calculation ha-expansion-panel")?.textContent).toContain(
+      "Aging estimated on 07/21/2026",
+    );
+    expect(hops()?.querySelector(".editor-additions")?.textContent).not.toContain(
+      "Aging estimated on",
+    );
     expect(callWS.mock.calls.filter(([r]) => /search_hop|range_hop/.test(r.type))).toHaveLength(1);
   }
   if (delayedRead) {
@@ -2304,8 +2393,11 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
     const basis = hops()?.querySelector(".calculation ha-expansion-panel");
     expect(basis?.textContent).toMatch(/Cascade.*07\/21\/2026.*F 0\.95/s);
     expect(basis?.textContent).toMatch(/East Kent Golding.*07\/21\/2026.*F 0\.96/s);
-    expect(hops()?.textContent).not.toContain("Different assessment dates");
-    expect(hops()?.textContent).toContain("Aging estimated on 07/21/2026");
+    expect(hops()?.textContent).not.toContain("Packages were assessed on different dates");
+    expect(basis?.textContent).toContain("Aging estimated on 07/21/2026");
+    expect(hops()?.querySelector(".editor-additions")?.textContent).not.toContain(
+      "Aging estimated on",
+    );
   }
   if (partialAckMismatch) {
     expect(saved?.packages).not.toEqual(firstPinPlan.packages);

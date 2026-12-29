@@ -1,17 +1,17 @@
 <script setup lang="ts">
 import { useDelayedPending } from "../../../../shared/components/use-delayed-pending";
 import { computed, nextTick, ref, shallowRef, useTemplateRef, watch } from "vue";
-import { matchesHopWrite, type HopWriteRef } from "./hop-write-receipt";
+import type { HopWriteRef } from "./hop-write-receipt";
 import BatchHopSummary from "./batch-hop-summary.vue";
 import { useHopPlanFormat } from "./use-hop-plan-format";
 import { useHopDraft, type Row } from "./use-hop-draft";
+import { useHopWrite } from "./use-hop-write";
 import { useHopCalculation } from "./use-hop-calculation";
 import HopPassportPicker from "../../../hops/hop-passport-picker.vue";
 import {
   hopAgingReason,
-  passportDisplayKey,
+  passportNameNumbers,
   type PassportNumbers,
-  readPassportDeadline,
   samePassportValue,
   type HopPassport,
 } from "../../../hops/hop-passport";
@@ -21,11 +21,7 @@ import { restoreDeletionFocus } from "../../../../shared/ha/ha-confirm-deletion"
 import { pencilIcon } from "../../../../shared/components/pencil-icon";
 import DecimalInput from "../../../../shared/forms/decimal-input.vue";
 import { parseDecimal } from "../../../../shared/forms/form-values";
-import {
-  callBreweryWS,
-  wsErrorCode,
-  type HomeAssistant,
-} from "../../../../websocket/home-assistant";
+import type { HomeAssistant } from "../../../../websocket/home-assistant";
 import type { Commands } from "../../../../websocket/models.jsonschema";
 import type { useBatchSession } from "../../session/use-batch-session";
 
@@ -50,7 +46,6 @@ const {
   t,
   format,
   quantities,
-  civilDate,
   summaryDose,
   passportBasis,
   snapshotBasisLines,
@@ -60,44 +55,51 @@ const {
   quantity,
 } = useHopPlanFormat();
 
-const { rows, editorGroups, editing, additions, loadDraft } = useHopDraft();
+const {
+  rows,
+  base,
+  editorGroups,
+  editing,
+  additions,
+  loadDraft,
+  closeDraft,
+  reviewAgainst,
+  markPassportConflict,
+  applyGrams,
+  conflictedPackage,
+  assignmentChanged,
+  currentPin,
+  pinnedAssignmentChanged,
+  assignPackage,
+  confirmPin: confirmDraftPin,
+  packageRevisions,
+} = useHopDraft();
 const picker = shallowRef<{ index: number; returnTo: HTMLElement }>();
 const passportPicker = useTemplateRef<InstanceType<typeof HopPassportPicker>>("passportPicker");
-const conflictedPackage = ref<string>();
 const editButton = shallowRef<HTMLElement>();
 const editHeading = useTemplateRef<HTMLElement>("editHeading");
-const canRecheck = computed(
-  () =>
-    Boolean(hass.value?.user) &&
-    onlineContext.value &&
-    !props.pending &&
-    !props.session.running.value &&
-    !(attempted.value?.inFlight && !attempted.value.acknowledged) &&
-    hass.value?.connection?.connected !== false,
-);
 const restoreEditFocus = ref(false);
-const base = shallowRef<Batch>();
-const status = ref<"busy" | "uncertain" | "rejected" | "conflict">();
-const readConflict = ref(false);
-const recheckFailed = ref(false);
-const recoveryOutcome = ref<"editor_save_verified" | "editor_save_conflict">();
-const busyOperation = ref<"save" | "recheck">();
+const {
+  attempted,
+  writable,
+  draftLocked,
+  blocked,
+  status,
+  unresolved,
+  readConflict,
+  busyOperation,
+  canRecheck,
+  recheckFailed,
+  recoveryOutcome,
+  requireReadback,
+  acceptBatchRead: settleBatchRead,
+  recheck: recheckWrite,
+  submit: submitWrite,
+  clearStatus,
+  startDraft,
+  preserveReceiptOnUserChange,
+} = useHopWrite(props, editing, close, markPassportConflict);
 const showOperation = useDelayedPending(() => busyOperation.value);
-const attempted = props.hopWrite.receipt;
-const writable = computed(() => props.editable && Boolean(hass.value?.user));
-const draftLocked = computed(
-  () => !writable.value || status.value === "busy" || Boolean(attempted.value),
-);
-const blocked = computed(
-  () =>
-    !writable.value ||
-    readConflict.value ||
-    props.pending ||
-    props.session.reloadRequired.value ||
-    !onlineContext.value ||
-    status.value === "busy" ||
-    Boolean(attempted.value),
-);
 const summary = computed(() => {
   const recipe =
     props.batch.effective_recipe ??
@@ -105,8 +107,6 @@ const summary = computed(() => {
   return recipe?.beerjson.ingredients.hop_additions ?? [];
 });
 const saved = computed(() => props.batch.batch.hop_plan);
-const reviewedPackages = computed(() => base.value?.batch.hop_plan?.packages);
-const assignmentChanged = computed(() => rows.value?.some(pinnedAssignmentChanged) ?? false);
 const editTrigger = useTemplateRef<HTMLElement>("editTrigger");
 const recoveryButton = useTemplateRef<HTMLElement>("recoveryButton");
 let restoreRecoveryFocus = false;
@@ -130,7 +130,7 @@ watch(
     close(false);
     packageNumbers.value = new Map();
     // Keep an unknown submitted write gated by a read in the new context.
-    if (attempted.value) props.session.reloadRequired.value = true;
+    preserveReceiptOnUserChange();
   },
   { flush: "sync" },
 );
@@ -141,30 +141,19 @@ watch(
   },
   { flush: "sync" },
 );
-function requireReadback() {
-  recheckFailed.value = false;
-  readConflict.value = true;
-  props.session.reloadRequired.value = true;
-  status.value = "conflict";
-}
 function open(event: Event) {
   if (blocked.value || !props.batch.hop_editor_rows?.length) return;
-  recoveryOutcome.value = undefined;
+  startDraft();
   restoreEditFocus.value = false;
   editButton.value = event.currentTarget as HTMLElement;
-  base.value = props.batch;
-  loadDraft(props.batch.hop_editor_rows, reviewedPackages.value, format.value);
+  loadDraft(props.batch, format.value);
   void nextTick(() => editHeading.value?.focus({ preventScroll: true }));
 }
 function close(focus = true) {
-  rows.value = undefined;
+  closeDraft();
   basisPresented.value = false;
-  conflictedPackage.value = undefined;
   picker.value = undefined;
-  calculationError.value = undefined;
-  calculationStale.value = false;
-  base.value = undefined;
-  if (!attempted.value) status.value = undefined;
+  clearStatus();
   restoreEditFocus.value = focus;
 }
 watch(
@@ -184,7 +173,6 @@ function back() {
   else return false;
   return true;
 }
-const unresolved = computed(() => Boolean(attempted.value || readConflict.value));
 defineExpose({ back, editing, unresolved, acceptBatchRead });
 
 function closePicker() {
@@ -192,79 +180,14 @@ function closePicker() {
   picker.value = undefined;
   if (target) void nextTick(() => restoreDeletionFocus(target, () => !picker.value));
 }
-function currentPin(row: Row) {
-  const id = row.dose.package_id;
-  return id ? reviewedPackages.value?.[id] : undefined;
-}
-
-function pinnedAssignmentChanged(row: Row) {
-  return !samePassportValue(row.pinned, currentPin(row));
-}
-
-function assignPassport(
-  packageId: string,
-  passport: HopPassport["package"],
-  pinned?: PackageSnapshot,
-  revision?: number,
-) {
-  for (const assigned of rows.value ?? []) {
-    if (assigned.dose.package_id !== packageId) continue;
-    assigned.passport = passport;
-    assigned.pinned = pinned;
-    assigned.passportRevision = revision;
-    assigned.dose.variety = passport.facts.name;
-  }
-  if (conflictedPackage.value === packageId) conflictedPackage.value = undefined;
+function selectPackage(passport: HopPassport | null) {
+  if (!picker.value || blocked.value) return;
+  assignPackage(picker.value.index, passport);
+  closePicker();
 }
 
 function confirmPin(row: Row) {
-  const pinned = currentPin(row);
-  if (blocked.value || basisChanged.value || !pinned || !pinnedAssignmentChanged(row)) return;
-  assignPassport(pinned.passport.id, pinned.passport, pinned);
-}
-
-function selectPackage(passport: HopPassport | null) {
-  const active = picker.value;
-  const row = active && rows.value?.[active.index];
-  if (!row || blocked.value) return;
-  const previousId = row.dose.package_id;
-  if (passport) {
-    const packageId = passport.package.id;
-    const pinned = reviewedPackages.value?.[packageId];
-    if (
-      pinned &&
-      rows.value?.some(
-        (assigned) => assigned.dose.package_id === packageId && pinnedAssignmentChanged(assigned),
-      )
-    ) {
-      closePicker();
-      return;
-    }
-    const revision = pinned ? undefined : passport.revision;
-    if (
-      conflictedPackage.value !== packageId &&
-      previousId === packageId &&
-      row.passportRevision === revision &&
-      samePassportValue(row.passport, pinned?.passport ?? passport.package)
-    ) {
-      closePicker();
-      return;
-    }
-    row.dose.package_id = packageId;
-    assignPassport(packageId, pinned?.passport ?? passport.package, pinned, revision);
-  } else {
-    delete row.dose.package_id;
-    row.passport = undefined;
-    row.pinned = undefined;
-    row.passportRevision = undefined;
-    row.dose.variety = row.source.original.name;
-  }
-  if (
-    conflictedPackage.value === previousId &&
-    !rows.value?.some((assigned) => assigned.dose.package_id === previousId)
-  )
-    conflictedPackage.value = undefined;
-  closePicker();
+  if (!blocked.value && !basisChanged.value) confirmDraftPin(row);
 }
 
 const resultHeading = useTemplateRef<HTMLElement>("resultHeading");
@@ -290,11 +213,7 @@ const calculationRequest = computed(() => {
     expected_revision: snapshot.revision,
     expected_recipe_revision: snapshot.recipe_revision,
     additions: additions.value,
-    package_revisions: Object.fromEntries(
-      (rows.value ?? []).flatMap(({ passport, passportRevision }) =>
-        passport && passportRevision !== undefined ? [[passport.id, passportRevision]] : [],
-      ),
-    ),
+    package_revisions: packageRevisions.value,
   };
 });
 const {
@@ -305,11 +224,9 @@ const {
   previewScheduled,
   calculationPending,
   calculate,
-  invalidateCalculation,
-  requestedKey,
-  calculationKey,
+  saveWaitingForPreview,
   beginWrite,
-  retryPreview,
+  rejectConfirmation,
 } = useHopCalculation(props.session, base, calculationRequest, blocked, attempted, requireReadback);
 const basisPresented = ref(false);
 // Keep the panel's own disclosure and keyboard focus while its facts are replaced.
@@ -335,18 +252,12 @@ const assignedRows = computed(() =>
     row.passport ? [{ row, passport: row.passport, snapshot: estimate(row) }] : [],
   ),
 );
-const estimatedRows = computed(() =>
-  assignedRows.value.flatMap(({ snapshot }) => (snapshot ? [snapshot] : [])),
-);
 const evaluationDates = computed(
-  () => new Set(estimatedRows.value.map(({ evaluated_on }) => evaluated_on)),
+  () =>
+    new Set(
+      assignedRows.value.flatMap(({ snapshot }) => (snapshot ? [snapshot.evaluated_on] : [])),
+    ),
 );
-const commonEvaluationDate = computed(() => {
-  return estimatedRows.value.length === assignedRows.value.length &&
-    evaluationDates.value.size === 1
-    ? estimatedRows.value[0]?.evaluated_on
-    : undefined;
-});
 const basisVisible = computed(() =>
   Boolean(
     calculation.value ||
@@ -394,10 +305,7 @@ function applyColumn(kind: "label" | "aged") {
   const column = calculation.value?.[kind];
   if (!draft || !column || blocked.value || !applicable(kind, column)) return;
   saveButton.value?.focus({ preventScroll: true });
-  for (const [index, row] of draft.entries()) {
-    const grams = column.grams[index];
-    if (grams != null && !row.dose.unsupported_amount) row.grams = format.value(grams);
-  }
+  applyGrams(column.grams, format.value);
 }
 
 function proposed(column: Column) {
@@ -607,49 +515,14 @@ function rangeText(range: ScenarioRange, labelOnly = false) {
     .join(" · ");
 }
 
-function reconcile(snapshot: Batch, before: NonNullable<typeof attempted.value>) {
-  const confirmed = matchesHopWrite(snapshot, before);
-  attempted.value = undefined;
-  status.value = undefined;
-  if (confirmed) close();
-  else if (base.value) status.value = "conflict";
-  return confirmed;
-}
-
-function acceptBatchRead(snapshot: Batch, client: HomeAssistant): boolean {
+function acceptBatchRead(snapshot: Batch, client: HomeAssistant) {
   if (!unresolved.value) return true;
-  const before = attempted.value;
-  const active = hass.value;
-  if (
-    !active?.user ||
-    !client.user ||
-    active.user.id !== client.user.id ||
-    active.user.is_admin !== client.user.is_admin ||
-    active.connection !== client.connection ||
-    active.connection?.connected === false ||
-    (before?.inFlight && !before.acknowledged) ||
-    snapshot.batch.id !== props.batch.batch.id ||
-    snapshot.revision <
-      Math.max(before?.acknowledged?.revision ?? before?.revision ?? 0, props.batch.revision)
-  ) {
-    props.session.reloadRequired.value = true;
-    return false;
-  }
   const button = recoveryButton.value;
   const root = button?.getRootNode() as Document | ShadowRoot | undefined;
   const restoreFocus =
     root?.activeElement === button || (restoreRecoveryFocus && !root?.activeElement);
+  if (!settleBatchRead(snapshot, client)) return false;
   restoreRecoveryFocus = false;
-  recheckFailed.value = false;
-  readConflict.value = false;
-  if (before) {
-    const confirmed = reconcile(snapshot, before);
-    if (!editing.value && busyOperation.value !== "save") {
-      recoveryOutcome.value = confirmed ? "editor_save_verified" : "editor_save_conflict";
-    }
-  } else {
-    status.value = editing.value ? "conflict" : undefined;
-  }
   if (restoreFocus) {
     void nextTick(() => {
       if (props.recoveryTarget) {
@@ -665,41 +538,16 @@ function acceptBatchRead(snapshot: Batch, client: HomeAssistant): boolean {
   return true;
 }
 
-let recheckToken: symbol | undefined;
 function recheck() {
   if (!canRecheck.value || !unresolved.value) return;
   restoreRecoveryFocus ||= recoveryButton.value?.matches(":focus-within") ?? false;
-  void props.session.run(async (client) => {
-    const epoch = props.session.connectionEpoch;
-    const user = client.user;
-    const token = (recheckToken = Symbol());
-    const current = () =>
-      !props.session.disposed &&
-      epoch === props.session.connectionEpoch &&
-      user?.id === hass.value?.user?.id &&
-      Boolean(hass.value?.user);
-    busyOperation.value = "recheck";
-    status.value = "busy";
-    try {
-      await props.session.read(client, true, readPassportDeadline);
-      if (current() && unresolved.value) recheckFailed.value = true;
-    } catch (error) {
-      if (!current()) return;
-      if (wsErrorCode(error) === "batch_not_found") throw error;
-      recheckFailed.value = true;
-    } finally {
-      if (token === recheckToken) {
-        busyOperation.value = undefined;
-        if (status.value === "busy") status.value = attempted.value ? "uncertain" : "conflict";
-      }
-    }
-  }, true);
+  recheckWrite();
 }
 
 function reviewChanges() {
   if (blocked.value || !canReview.value) return;
-  base.value = props.batch;
-  status.value = undefined;
+  reviewAgainst(props.batch);
+  clearStatus();
 }
 const canReview = computed(
   () =>
@@ -711,98 +559,14 @@ const canReview = computed(
     ),
 );
 
-const refused = new Set([
-  "unauthorized",
-  "invalid_format",
-  "planning_unavailable",
-  "invalid_planning",
-  "invalid_planning_field",
-  "recipe_not_found",
-]);
-
-// A previous request can still occupy the calculation slot after the draft changes.
-const saveWaitingForPreview = computed(
-  () =>
-    (rows.value?.some((row) => row.dose.package_id) &&
-      (requestedKey.value !== calculationKey.value || Boolean(calculationPending.value))) ||
-    Boolean(calculationPending.value && calculation.value?.confirmation_id),
-);
-
 function submit() {
-  const request = calculationRequest.value;
-  const result = calculation.value;
-  const confirmationId = result?.confirmation_id;
-  if (blocked.value || !request || saveWaitingForPreview.value) return;
-  void props.session.run(async (client) => {
-    const epoch = props.session.connectionEpoch;
-    const user = client.user?.id;
-    const current = () =>
-      !props.session.disposed &&
-      onlineContext.value &&
-      epoch === props.session.connectionEpoch &&
-      hass.value?.user?.id === user;
-    busyOperation.value = "save";
-    status.value = "busy";
-    beginWrite();
-    const receipt = (attempted.value = {
-      inFlight: true,
-      additions: request.additions,
-      batchId: request.batch_id,
-      calculation: confirmationId && result?.current.status === "available" ? result : undefined,
-      revision: request.expected_revision,
-      basis: result?.draft.basis,
-      packages: result?.draft.packages,
-    });
-    try {
-      const ack = await readPassportDeadline(
-        callBreweryWS(client, {
-          type: "brewery/batches/save_hop_plan",
-          ...request,
-          ...(confirmationId && { confirmation_id: confirmationId }),
-        }),
-      );
-      if (attempted.value !== receipt) return;
-      attempted.value = {
-        ...receipt,
-        acknowledged: { revision: ack.revision, plan: ack.batch.hop_plan },
-      };
-      if (!current() || !writable.value) return;
-      await props.session.read(client, true, readPassportDeadline);
-    } catch (error) {
-      if (!current()) return;
-      const code = wsErrorCode(error);
-      const conflict = error as { translation_placeholders?: { package_id?: unknown } };
-      const packageId = conflict?.translation_placeholders?.package_id;
-      if (!attempted.value?.acknowledged && code === "hop_confirmation_stale") {
-        attempted.value = undefined;
-        invalidateCalculation();
-        status.value = undefined;
-        if (confirmationId && result?.current.status !== "available") {
-          // A new aging snapshot needs a fresh preview and a separate Save.
-          retryPreview();
-        }
-      } else if (
-        !attempted.value?.acknowledged &&
-        code === "hop_plan_passport_conflict" &&
-        typeof packageId === "string"
-      ) {
-        attempted.value = undefined;
-        status.value = undefined;
-        conflictedPackage.value = packageId;
-      } else if (!attempted.value?.acknowledged && typeof code === "string" && refused.has(code)) {
-        attempted.value = undefined;
-        status.value = "rejected";
-      }
-    } finally {
-      busyOperation.value = undefined;
-      if (status.value === "busy") status.value = attempted.value ? "uncertain" : undefined;
-      const pendingReceipt = attempted.value;
-      if (pendingReceipt?.additions === receipt.additions) {
-        attempted.value = { ...pendingReceipt, inFlight: false };
-        props.session.reloadRequired.value = true;
-      }
-    }
-  });
+  submitWrite(
+    calculationRequest.value,
+    calculation.value,
+    saveWaitingForPreview.value,
+    beginWrite,
+    rejectConfirmation,
+  );
 }
 
 function labelAA(passport?: HopPassport["package"]) {
@@ -822,25 +586,17 @@ function unavailableAging(row: Row) {
   return t(reason ? `hop_passport.${reason}` : "hop_passport.aging_unavailable");
 }
 const packageNumbers = shallowRef<PassportNumbers>(new Map());
-const assignedPackageGroups = computed(() => {
-  const groups = new Map<string, Map<string, string>>();
-  for (const { passport } of rows.value ?? []) {
-    if (!passport) continue;
-    const key = passport.facts.name;
-    const group = groups.get(key) ?? new Map<string, string>();
-    group.set(passport.id, passportDisplayKey(passport.facts));
-    groups.set(key, group);
-  }
-  return groups;
-});
+const pinnedPackageNumbers = computed(() =>
+  passportNameNumbers(
+    Object.values(base.value?.batch.hop_plan?.packages ?? {}).map(({ passport }) => passport),
+  ),
+);
 function packageLabel(passport: HopPassport["package"]) {
-  const key = passportDisplayKey(passport.facts);
   const entry = packageNumbers.value.get(passport.id);
-  const group = assignedPackageGroups.value.get(passport.facts.name);
-  if (entry?.key === key && new Set(group?.values()).size <= 1) return `№${entry.number}`;
-  if (!group || group.size < 2) return;
-  const index = [...group.keys()].sort().indexOf(passport.id);
-  if (index >= 0) return t("hop_plan.editor_local_package", { number: index + 1 });
+  if (entry?.name === passport.facts.name) return `№${entry.number}`;
+  const pinned = pinnedPackageNumbers.value.get(passport.id);
+  if (pinned?.name === passport.facts.name)
+    return t("hop_plan.editor_local_package", { number: pinned.number });
 }
 function pinFacts(snapshot: PackageSnapshot) {
   const { passport } = snapshot;
@@ -1031,12 +787,6 @@ const showCalculation = useDelayedPending(() => calculationPending.value);
                 </template>
               </div>
             </div>
-          </div>
-          <div v-if="rows.some((row) => row.passport)" class="actions">
-            <small v-if="evaluationDates.size > 1">{{ t("hop_plan.editor_dates_differ") }}</small>
-            <small v-else-if="commonEvaluationDate">
-              {{ t("hop_plan.estimated_on", { date: civilDate(commonEvaluationDate) }) }}
-            </small>
           </div>
           <div class="actions">
             <ha-button
@@ -1289,6 +1039,7 @@ const showCalculation = useDelayedPending(() => calculationPending.value);
             <p v-if="rows.some((row) => row.source.correctable)">
               {{ t("hop_plan.correction_hint") }}
             </p>
+            <p v-if="evaluationDates.size > 1">{{ t("hop_plan.editor_dates_differ") }}</p>
             <section
               v-for="{ row, passport, snapshot } in assignedRows"
               :key="row.dose.recipe_addition_index"
