@@ -131,9 +131,14 @@ module.exports = {
     async function checkLabel(button) {
       assert.ok(
         await button.evaluate((control) => {
-          const internal = control.shadowRoot.querySelector("wa-button, button");
+          const internal = control.shadowRoot?.querySelector("wa-button, button") ?? control;
           if (!internal) return false;
-          const nodes = [...control.childNodes];
+          let source = control;
+          while (!source.matches("ha-button") && source.getRootNode() instanceof ShadowRoot) {
+            source = source.getRootNode().host;
+          }
+          if (!source.matches("ha-button")) source = control;
+          const nodes = [...source.childNodes];
           const host = internal.getBoundingClientRect();
           const lines = nodes
             .flatMap((node) => {
