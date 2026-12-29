@@ -134,15 +134,20 @@ module.exports = {
     });
     await verifyFormRoundTrip();
     await apply.waitFor();
+    await card.locator(".expandable-section.moving").waitFor({ state: "detached" });
+    await leave.evaluate((node) => node.focus({ preventScroll: true }));
     const scroll = await page.evaluate(() => window.scrollY);
-    await leave.focus();
     await leave.press("Enter");
     await search.waitFor();
     assert.equal(await active(search), true, "Leaving must return focus to Search");
-    const afterLeave = await page.evaluate(() => window.scrollY);
+    const { afterLeave, maxScroll } = await page.evaluate(() => ({
+      afterLeave: window.scrollY,
+      maxScroll: document.documentElement.scrollHeight - window.innerHeight,
+    }));
+    const expectedScroll = Math.min(scroll, Math.max(0, maxScroll));
     assert.ok(
-      Math.abs(afterLeave - scroll) <= 35,
-      `Leaving changed scroll from ${scroll} to ${afterLeave}`,
+      Math.abs(afterLeave - expectedScroll) <= 35,
+      `Leaving changed scroll from ${scroll} to ${afterLeave}, with page limit ${maxScroll}`,
     );
     await search.press("Enter");
     await apply.waitFor();
