@@ -407,7 +407,7 @@ async function checkNewPassport(page, card) {
   await candidates.nth(1).click();
   const mixed = editor.locator(".selected-card");
   assert.match(await mixed.innerText(), /Великобритания.*Territoire expérimental/u);
-  assert.ok(await mixed.evaluate((node) => text || node.scrollWidth <= node.clientWidth + 1));
+  assert.ok(await mixed.evaluate((node) => node.scrollWidth <= node.clientWidth + 1));
   assert.equal(await editor.getByRole("button", { name: /Указать место выращивания/ }).count(), 0);
   await mixed.locator("ha-icon-button").click();
   await candidates.first().waitFor();
