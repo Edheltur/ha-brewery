@@ -45,10 +45,12 @@ module.exports = {
     const loading = await message("ui.states.loading");
     const unavailable = await message("ui.states.component_unavailable");
     const loaders = card.locator("ha-selector[inert]");
+    const pending = card.locator('.section-pending[aria-busy="true"]');
     const editor = card.locator("fieldset.carbonation");
     try {
       await card.locator(".batches ha-list-item-button").first().click();
-      await card.getByText(loading, { exact: true }).waitFor();
+      await pending.waitFor();
+      assert.equal(await card.getByText(loading, { exact: true }).count(), 0);
       await Promise.race([
         importStarted,
         card
@@ -59,7 +61,8 @@ module.exports = {
             throw new Error("HA text module import did not start");
           }),
       ]);
-      await card.getByText(loading, { exact: true }).waitFor();
+      await pending.waitFor();
+      assert.equal(await card.getByText(loading, { exact: true }).count(), 0);
       assert.equal(await editor.count(), 0);
       assert.ok(
         await loaders.evaluateAll((nodes) =>
