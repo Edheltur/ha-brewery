@@ -945,6 +945,7 @@ const technologyInline = params.has("technologyInline");
 let usePrechiller = true;
 let coolingReply;
 let passportListReply;
+let passportUpdateReply;
 if (params.has("waitingFeedback")) {
   window.fixture.holdCooling = () => {
     coolingReply = Promise.withResolvers();
@@ -1238,6 +1239,11 @@ const callWS = async (msg) => {
         revision: old.revision + 1,
         package: { id: msg.package_id, facts: msg.facts },
       };
+      if (passportUpdateReply) {
+        const reply = passportUpdateReply;
+        passportUpdateReply = undefined;
+        await reply.promise;
+      }
       passportRows = passportRows.map((item) => (item === old ? row : item));
       return structuredClone(row);
     }
@@ -2409,6 +2415,12 @@ const client = {
   themes: { darkMode: params.has("dark") },
 };
 el.hass = client;
+if (params.has("coldPassportPicker")) {
+  window.fixture.holdPassportUpdate = () => {
+    passportUpdateReply = Promise.withResolvers();
+    window.fixture.finishPassportUpdate = passportUpdateReply.resolve;
+  };
+}
 if (params.has("coldPassport")) {
   window.fixture.setPassportLanguage = (language) => {
     el.hass = { ...client, language };

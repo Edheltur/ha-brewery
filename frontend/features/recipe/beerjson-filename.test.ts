@@ -20,6 +20,7 @@ it("names an evening UTC export by its next calendar day in Yekaterinburg", () =
     "Кармелита — 2026-12-30.json",
   );
   expect(beerJsonFilename("Кармелита", "2026-12-29T19:07:45", zone)).toBe("Кармелита.json");
+  expect(beerJsonFilename("Кармелита", "2026-13-29T19:07:45Z", zone)).toBe("Кармелита.json");
 });
 
 it("limits UTF-8 bytes without cutting a code point or the suffix", () => {

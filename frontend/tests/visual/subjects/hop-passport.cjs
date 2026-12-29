@@ -1,5 +1,82 @@
 const assert = require("node:assert/strict");
 
+async function checkBounds(locator, { text = false, fontSize = 0 } = {}) {
+  const result = await locator.evaluate(
+    (node, { text, fontSize }) => {
+      const editor = document
+        .querySelector("brewery-card, brewery-hop-packages-card")
+        .shadowRoot.querySelector(".passport-editor");
+      const outer = editor.getBoundingClientRect();
+      const container = node.closest("button, ha-list-item-button, .selected-card") ?? editor;
+      const frame = container.getBoundingClientRect();
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const rects = text ? [...range.getClientRects()] : [node.getBoundingClientRect()];
+      const font = parseFloat(getComputedStyle(node).fontSize);
+      return {
+        font,
+        inside:
+          font >= fontSize - 0.1 &&
+          rects.length > 0 &&
+          rects.every(
+            ({ left, right, top, bottom, width, height }) =>
+              width > 0 &&
+              height > 0 &&
+              left >= Math.max(0, outer.left, frame.left) - 1 &&
+              right <= Math.min(innerWidth, outer.right, frame.right) + 1 &&
+              top >= Math.max(outer.top, frame.top) - 1 &&
+              bottom <= Math.min(outer.bottom, frame.bottom) + 1,
+          ) &&
+          (text || node.scrollWidth <= node.clientWidth + 1),
+      };
+    },
+    { text, fontSize },
+  );
+  assert.ok(result.inside, `Passport bounds/font: ${JSON.stringify(result)}`);
+}
+
+async function checkMixedCountry(editor, ru) {
+  const search = editor.getByRole("button", {
+    name: ru ? "Найти карточку сорта" : "Find variety card",
+    exact: true,
+  });
+  const country = ru ? "Великобритания" : "United Kingdom";
+  const place = editor.getByRole("textbox", {
+    name: ru ? "Место выращивания" : "Growing location",
+    exact: true,
+  });
+  const before = await place.inputValue();
+  await search.click();
+  const candidates = editor.locator(".candidates ha-list-item-button");
+  const mixedName = new RegExp(`${country}.*Territoire expérimental`, "u");
+  const candidate = candidates.filter({ hasText: mixedName });
+  const headline = candidate.locator(".candidate-label");
+  await headline.waitFor();
+  await checkBounds(headline, { text: true, fontSize: 20 });
+  await candidate.click();
+  const selected = editor.locator(".selected-card");
+  await checkBounds(selected.getByText(mixedName), { text: true, fontSize: 20 });
+  await checkBounds(selected.locator("ha-icon-button").getByRole("button"));
+  const remove = selected.getByRole("button", {
+    name: ru ? "Снять карточку сорта" : "Remove variety card",
+    exact: true,
+  });
+  await checkBounds(remove);
+  await checkBounds(place, { fontSize: 20 });
+  assert.equal(await place.inputValue(), before);
+  assert.equal(
+    await editor
+      .getByRole("button", {
+        name: ru ? /^Указать место выращивания/ : /^Use growing location/,
+      })
+      .count(),
+    0,
+  );
+  await remove.click();
+  await selected.waitFor({ state: "detached" });
+  assert.equal(await place.inputValue(), before);
+}
+
 async function check(page, url, width, language, dark, fontSize) {
   const params = new URLSearchParams({ batch: "planned", hopPassport: "", lang: language });
   if (dark) params.set("dark", "");
@@ -98,6 +175,15 @@ async function check(page, url, width, language, dark, fontSize) {
     await material.waitFor();
     assert.equal(await material.inputValue(), "Ввод до регистрации\nВторая строка");
     await material.fill("");
+  }
+  if (width <= 360) {
+    const picker = editor.locator("ha-select").first().locator("ha-picker-field");
+    const trigger = picker.getByRole("button");
+    const textarea = editor.locator("ha-textarea").getByRole("textbox");
+    await checkBounds(trigger);
+    await checkBounds(textarea, { fontSize });
+    const pickerValue = trigger.locator('[slot="headline"]');
+    await checkBounds(pickerValue, { text: true, fontSize });
   }
   const geometry = await editor.evaluate((element) => [element.scrollWidth, element.clientWidth]);
   assert.ok(geometry[0] <= geometry[1], `Passport editor widths: ${geometry.join("/")}`);
@@ -301,6 +387,11 @@ async function checkPartialMonths(page, card, editor, ru) {
       source: "reported",
     });
   }
+  await card
+    .getByRole("button", { name: ru ? "Новый паспорт" : "New passport", exact: true })
+    .click();
+  await editor.locator("ha-input").first().getByRole("textbox").fill("East Kent Golding");
+  await checkMixedCountry(editor, ru);
 }
 
 async function checkNewPassport(page, card) {
@@ -316,7 +407,7 @@ async function checkNewPassport(page, card) {
   await candidates.nth(1).click();
   const mixed = editor.locator(".selected-card");
   assert.match(await mixed.innerText(), /Великобритания.*Territoire expérimental/u);
-  assert.ok(await mixed.evaluate((node) => node.scrollWidth <= node.clientWidth + 1));
+  assert.ok(await mixed.evaluate((node) => text || node.scrollWidth <= node.clientWidth + 1));
   assert.equal(await editor.getByRole("button", { name: /Указать место выращивания/ }).count(), 0);
   await mixed.locator("ha-icon-button").click();
   await candidates.first().waitFor();
@@ -432,6 +523,107 @@ async function checkNewPassport(page, card) {
   );
 }
 
+async function coldPicker(page, url) {
+  const held = Promise.withResolvers();
+  let requests = 0;
+  await page.route(/\/ha\/68338\.[a-f0-9]+\.js$/, async (route) => {
+    requests++;
+    await held.promise;
+    await route.continue();
+  });
+  const params = new URLSearchParams({
+    hopPassport: "",
+    managePassports: "",
+    coldPassport: "",
+    coldPassportPicker: "",
+    lang: "ru",
+    dark: "",
+  });
+  await page.goto(new URL("?" + params, url).href);
+  const card = page.locator("brewery-hop-packages-card");
+  await card.evaluate((node) => {
+    document.documentElement.style.fontSize = node.style.fontSize = "20px";
+    node.style.setProperty("--ha-font-size-m", "20px");
+  });
+  const first = card.locator(".passport-choice").first();
+  const editor = card.locator(".passport-editor");
+  await first.click();
+  const native = editor.getByRole("combobox", { name: "Форма хмеля", exact: true });
+  const original = await native.elementHandle();
+  try {
+    assert.equal(await native.evaluate((node) => node.localName), "select");
+    assert.equal(await page.evaluate(() => Boolean(customElements.get("ha-select"))), false);
+    await native.focus();
+    await native.selectOption("cone");
+    assert.equal(await native.inputValue(), "cone");
+    await native.selectOption({ label: "Не указано" });
+    assert.equal(await native.inputValue(), "__brewery_unspecified__");
+    await native.selectOption("pellet");
+    await page.evaluate(() => fixture.setPassportLanguage("en"));
+    const translated = editor.getByRole("combobox", { name: "Hop form", exact: true });
+    await translated.waitFor();
+    assert.equal(await translated.inputValue(), "pellet");
+    await page.evaluate(() => fixture.setPassportLanguage("ru"));
+    await native.waitFor();
+    assert.equal(requests, 1, "The real picker module must be held");
+  } finally {
+    held.resolve();
+  }
+  await page.waitForFunction(() => Boolean(customElements.get("ha-select")));
+  assert.ok(
+    await original.evaluate(
+      (node) =>
+        node.isConnected && node.getRootNode().activeElement === node && node.value === "pellet",
+    ),
+  );
+  await original.press("Tab");
+  await native.waitFor({ state: "detached" });
+  const picker = editor.locator("ha-select").filter({
+    has: page.getByText("Форма хмеля", { exact: true }),
+  });
+  const button = picker.locator("ha-picker-field").getByRole("button");
+  await button.waitFor();
+  assert.deepEqual(
+    await picker.evaluate(({ label, value, options }) => [
+      label,
+      value,
+      options.find((option) => option.value === "cone")?.label,
+    ]),
+    ["Форма хмеля", "pellet", "Шишки"],
+  );
+  await button.click();
+  await picker.locator("ha-dropdown-item").getByText("Шишки", { exact: true }).click();
+  assert.equal(await picker.evaluate((node) => node.value), "cone");
+
+  const notes = editor.locator("ha-textarea").getByRole("textbox");
+  const draft = "Примечание\nДо подтверждения";
+  await notes.fill(draft);
+  await page.evaluate(() => fixture.holdPassportUpdate());
+  await editor.getByRole("button", { name: "Сохранить", exact: true }).click();
+  await picker.locator("ha-picker-field").locator("button:disabled").waitFor();
+  assert.equal(await button.isDisabled(), true);
+  assert.equal(await notes.isDisabled(), true);
+  await button.press("Enter");
+  await notes.press("X");
+  assert.equal(await picker.locator("ha-dropdown-item").filter({ visible: true }).count(), 0);
+  assert.equal(await picker.evaluate((node) => node.value), "cone");
+  assert.equal(await notes.inputValue(), draft);
+  const writes = await page.evaluate(() =>
+    window.calls.filter(({ type }) => type === "brewery/hop_packages/update"),
+  );
+  assert.equal(writes.length, 1);
+  assert.deepEqual(writes[0].facts.form, { kind: "cone", source: "reported" });
+  assert.equal(writes[0].facts.notes, draft);
+  await page.evaluate(() => fixture.finishPassportUpdate());
+  await first.waitFor();
+  await first.click();
+  await button.waitFor();
+  assert.equal(await button.isEnabled(), true);
+  assert.equal(await notes.isEnabled(), true);
+  assert.equal(await picker.evaluate((node) => node.value), "cone");
+  assert.equal(await notes.inputValue(), draft);
+}
+
 async function manage(page, url, language, dark) {
   const params = new URLSearchParams({ hopPassport: "", managePassports: "", lang: language });
   if (dark) params.set("dark", "");
@@ -483,4 +675,4 @@ async function manage(page, url, language, dark) {
   assert.equal(await aa.inputValue(), "");
 }
 
-module.exports = { check, manage };
+module.exports = { check, manage, coldPicker };

@@ -112,33 +112,60 @@ module.exports = async function runSubject(name, scenarios, url, withPage) {
         "ru",
       );
       console.log(name, 320, "ru", "28px passed");
-      await withPage(
-        { viewport: { width: 384, height: 900 }, locale: "en-US", timezoneId: "UTC" },
-        async (page) => {
-          const { section } = await scenario.open(page, url, "ru", true, 20, "regional");
-          assert.deepEqual(
-            await page.evaluate(() => {
-              const { locale, timeZone } = Intl.DateTimeFormat().resolvedOptions();
-              return [locale, timeZone];
-            }),
-            ["en-US", "UTC"],
-          );
-          for (const [mode, time] of [
-            ["system", "12:07 AM"],
-            ["24", "00:07"],
-            ["12", "12:07 AM"],
-            ["language", "00:07"],
-          ]) {
-            await page.evaluate((format) => fixture.setHopClock(format), mode);
-            await section
-              .locator('time[datetime="2026-12-29T19:07:45Z"]')
-              .filter({ hasText: new RegExp(`^30 дек.*${time}$`, "u") })
-              .waitFor();
-          }
-        },
-        "ru",
-      );
-      console.log(name, "regional HA clock passed");
+      for (const [width, language, dark] of [
+        [360, "ru", true],
+        [320, "ru", false],
+        [320, "en", true],
+      ]) {
+        await withPage(
+          { viewport: { width: width + 24, height: 900 }, locale: "en-US", timezoneId: "UTC" },
+          async (page) => {
+            const { section } = await scenario.open(page, url, language, dark, 20, "regional");
+            assert.deepEqual(
+              await page.evaluate(() => {
+                const { locale, timeZone } = Intl.DateTimeFormat().resolvedOptions();
+                return [locale, timeZone, document.body.classList.contains("dark")];
+              }),
+              ["en-US", "UTC", dark],
+            );
+            for (const [mode, time] of [
+              ["system", "12:07 AM"],
+              ["24", "00:07"],
+              ["12", "12:07 AM"],
+              ["language", language === "ru" ? "00:07" : "12:07 AM"],
+            ]) {
+              await page.evaluate((format) => fixture.setHopClock(format), mode);
+              const observation = section.locator('time[datetime="2026-12-29T19:07:45Z"]').filter({
+                hasText: new RegExp(`^${language === "ru" ? "30 дек" : "Dec 30"}.*${time}$`, "u"),
+              });
+              await observation.waitFor();
+              assert.ok(
+                await observation.evaluate((node) => {
+                  const range = document.createRange();
+                  range.selectNodeContents(node);
+                  const bounds = node.parentElement.getBoundingClientRect();
+                  const rects = [...range.getClientRects()];
+                  return (
+                    rects.length > 0 &&
+                    rects.every(
+                      ({ left, right, top, bottom, width, height }) =>
+                        width > 0 &&
+                        height > 0 &&
+                        left >= Math.max(0, bounds.left) - 1 &&
+                        right <= Math.min(innerWidth, bounds.right) + 1 &&
+                        top >= bounds.top - 1 &&
+                        bottom <= bounds.bottom + 1,
+                    )
+                  );
+                }),
+                `Observation fits at ${width}px, ${language}, ${mode}`,
+              );
+            }
+          },
+          language,
+        );
+        console.log(name, "regional HA clock", width, language, dark ? "dark" : "light", "passed");
+      }
     }
     return true;
   }
@@ -193,6 +220,12 @@ module.exports = async function runSubject(name, scenarios, url, withPage) {
       );
       console.log(name, "management", width, language, "20px passed");
     }
+    await withPage(
+      { viewport: { width: 344, height: 900 } },
+      (page) => scenario.coldPicker(page, url),
+      "ru",
+    );
+    console.log(name, "cold picker and pending save passed");
     return true;
   }
   if (
