@@ -108,9 +108,19 @@ async function behavior(page, state) {
     assert.ok(box.width >= 24 && box.height >= 24);
   }
   const detailsHeader = await details.elementHandle();
-  await button.click();
-  await page.waitForFunction(() => typeof fixture.finishFactualIbu === "function");
-  assert.equal(await section.locator("ha-button").evaluate((node) => node.loading), true);
+  const calculate = section.locator("ha-button");
+  await page.clock.install();
+  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 200));
+  await calculate.evaluate((node) => node.click());
+  assert.equal(await page.evaluate(() => typeof fixture.finishFactualIbu), "function");
+  await page.clock.runFor(499);
+  assert.deepEqual(await calculate.evaluate((node) => [node.disabled, node.loading]), [
+    true,
+    false,
+  ]);
+  await page.clock.runFor(1);
+  assert.deepEqual(await calculate.evaluate((node) => [node.disabled, node.loading]), [true, true]);
+  await page.clock.resume();
   await details.evaluate((node) => node.focus({ preventScroll: true }));
   const before = await page.evaluate(() => {
     window.scrollTo(0, Math.min(window.scrollY, 180));

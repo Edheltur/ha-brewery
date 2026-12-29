@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useDelayedPending } from "../../shared/components/use-delayed-pending";
 import { computed, nextTick, onScopeDispose, shallowRef, useTemplateRef, watch } from "vue";
 import { createRegionalNumberFormatter } from "../../shared/formatting/quantity-format";
 import { actionFocusAvailable } from "../../shared/ha/ha-confirm-deletion";
@@ -300,10 +301,17 @@ function leave() {
   clearResult();
   restoreFocus(true);
 }
+const showAction = useDelayedPending(() => action.value);
+const showCheck = useDelayedPending(() => Boolean(checking.value));
 </script>
 
 <template>
-  <section v-if="context" class="refinement" :aria-label="i18n.t('brew.hop_refinement.title')">
+  <section
+    v-if="context"
+    class="refinement"
+    :aria-busy="Boolean(action || checking)"
+    :aria-label="i18n.t('brew.hop_refinement.title')"
+  >
     <h3 ref="heading" tabindex="-1">{{ i18n.t("brew.hop_refinement.title") }}</h3>
     <dl v-if="context.basis" class="basis">
       <template v-for="field in ['volume', 'density', 'ph'] as const" :key="field">
@@ -375,14 +383,12 @@ function leave() {
       </template>
     </dl>
     <p v-if="abandoned" role="status">{{ i18n.t("brew.hop_refinement.abandoned") }}</p>
-    <p v-if="action || uncertain || notice || result?.reason || context.reason" role="status">
+    <p v-if="uncertain || notice || result?.reason || context.reason" role="status">
       {{
-        action
-          ? i18n.t(`brew.hop_refinement.${action}`)
-          : uncertain
-            ? i18n.t("brew.hop_refinement.unknown")
-            : (reason(notice ?? result?.reason ?? context.reason) ??
-              i18n.t("brew.hop_refinement.failed"))
+        uncertain
+          ? i18n.t("brew.hop_refinement.unknown")
+          : (reason(notice ?? result?.reason ?? context.reason) ??
+            i18n.t("brew.hop_refinement.failed"))
       }}
     </p>
     <div class="actions">
@@ -390,6 +396,7 @@ function leave() {
         <ha-button
           ref="apply"
           :disabled="!enabled || Boolean(action || uncertain)"
+          :loading.prop="showAction && action === 'save' && writing?.proposal !== undefined"
           @click="save(false)"
         >
           {{ i18n.t("brew.hop_refinement.apply") }}
@@ -400,6 +407,7 @@ function leave() {
         v-else
         ref="search"
         :disabled="!enabled || Boolean(action || uncertain || context.reason)"
+        :loading.prop="showAction && action === 'calculate'"
         @click="calculate"
       >
         {{ i18n.t("brew.hop_refinement.search") }}
@@ -408,11 +416,17 @@ function leave() {
         v-if="state.hop_correction"
         appearance="plain"
         :disabled="!enabled || Boolean(action || uncertain)"
+        :loading.prop="showAction && action === 'save' && writing?.proposal === undefined"
         @click="save(true)"
       >
         {{ i18n.t("brew.hop_refinement.reset") }}
       </ha-button>
-      <ha-button v-if="uncertain" :disabled="!live || Boolean(checking)" @click="readBack">
+      <ha-button
+        v-if="uncertain"
+        :disabled="!live || Boolean(checking)"
+        :loading.prop="showCheck"
+        @click="readBack"
+      >
         {{ i18n.t("brew.hop_refinement.check") }}
       </ha-button>
       <ha-button

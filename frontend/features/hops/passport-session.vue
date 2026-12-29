@@ -105,7 +105,10 @@ const focusReturn = shallowRef<HTMLElement>();
 const deleting = shallowRef<HTMLElement>();
 const loading = ref(false);
 const failure = ref<"refused" | "uncertain" | "conflict" | "review_create">();
-const loadFailed = ref(false);
+const failedRead = ref<number>();
+const listCurrent = ref(false);
+const retrying = ref(false);
+const showRetry = useDelayedPending(() => retrying.value);
 const connected = ref(props.hass.connection?.connected ?? true);
 const canWrite = computed(() => Boolean(props.hass.user && props.writable !== false));
 const canDelete = computed(() => canWrite.value && props.hass.user?.is_admin === true);
@@ -118,6 +121,7 @@ const attempt = shallowRef<Change>();
 const pending = ref(false);
 const showWriteIndicator = useDelayedPending(() => pending.value);
 const blocked = computed(() => pending.value || loading.value || Boolean(attempt.value));
+const listBlocked = computed(() => blocked.value || !connected.value || !listCurrent.value);
 
 let timer: ReturnType<typeof setTimeout> | undefined;
 let live = true;
@@ -154,7 +158,8 @@ watch(
     }
     const ready = () => {
       connected.value = true;
-      if (!attempt.value && !editor.value) void load();
+      if (!attempt.value && (!editor.value || (!editor.value.passport && !listCurrent.value)))
+        void load();
     };
     const disconnected = () => {
       invalidateRead();
@@ -174,26 +179,36 @@ watch(
 function invalidateRead() {
   readVersion++;
   loading.value = false;
+  retrying.value = false;
+  listCurrent.value = false;
 }
 
-async function load() {
+async function load(explicit = false) {
   if (loading.value || pending.value || !connected.value) return;
   const version = ++readVersion;
   const unknown = attempt.value;
   loading.value = true;
-  loadFailed.value = false;
+  retrying.value = explicit;
   try {
     const current = await readPassportDeadline(
       callBreweryWS(props.hass, { type: "brewery/hop_packages/list" }),
     );
     if (!live || version !== readVersion) return;
     if (unknown && unknown !== attempt.value) return;
+    listCurrent.value = true;
+    failedRead.value = undefined;
     passports.value = current;
     if (unknown && unknown === attempt.value) reconcile(unknown, current);
   } catch {
-    if (live && version === readVersion) loadFailed.value = true;
+    if (live && version === readVersion) {
+      listCurrent.value = false;
+      failedRead.value = version;
+    }
   } finally {
-    if (live && version === readVersion) loading.value = false;
+    if (live && version === readVersion) {
+      loading.value = false;
+      retrying.value = false;
+    }
   }
 }
 function reconcile(change: Change, current: HopPassport[]) {
@@ -256,6 +271,7 @@ async function write(change: Change) {
     blocked.value ||
     !connected.value ||
     !canWrite.value ||
+    (change.kind === "create" && !listCurrent.value) ||
     (change.kind === "delete" && !canDelete.value)
   )
     return;
@@ -334,7 +350,7 @@ function back() {
 defineExpose({ back });
 
 function openEditor(event: Event, passport?: HopPassport) {
-  if (!canWrite.value || blocked.value) return;
+  if (!canWrite.value || listBlocked.value) return;
   focusReturn.value = event.currentTarget as HTMLElement;
   failure.value = undefined;
   editor.value = { passport };
@@ -342,6 +358,7 @@ function openEditor(event: Event, passport?: HopPassport) {
 function closeEditor() {
   if (attempt.value) return;
   editor.value = undefined;
+  if (!listCurrent.value && failedRead.value === undefined) void load();
   void nextTick(() => {
     const trigger = focusReturn.value?.isConnected ? focusReturn.value : newButton.value;
     if (trigger) void restoreDeletionFocus(trigger, () => live && !editor.value);
@@ -381,21 +398,26 @@ function save(facts: HopFacts, selection: HopSelection) {
 </script>
 
 <template>
-  <section ref="host" class="passports" :aria-label="locale.t('hop_passport.title')">
-    <p v-if="components.state.value === 'loading'" role="status">
-      {{ locale.t("ui.states.loading") }}
-    </p>
-    <p v-else-if="loading && !passports.length" role="status">
-      {{ locale.t("ui.states.loading") }}
+  <section
+    ref="host"
+    class="passports"
+    :aria-busy="loading || components.state.value === 'loading'"
+    :aria-label="locale.t('hop_passport.title')"
+  >
+    <p v-if="components.state.value === 'error'" role="alert">
+      {{ locale.t("ui.states.component_unavailable") }}
     </p>
     <p v-if="failure" role="alert">{{ locale.t(`hop_passport.${failure}`) }}</p>
-    <p v-if="loadFailed" role="alert">{{ locale.t("hop_passport.refused") }}</p>
+    <p v-if="failedRead !== undefined" :key="`passport-list-failure-${failedRead}`" role="alert">
+      {{ locale.t("hop_passport.refused") }}
+    </p>
     <ha-button
-      v-if="(attempt && !pending) || loadFailed"
+      v-if="(attempt && !pending) || failedRead !== undefined"
       type="button"
       appearance="outlined"
       :disabled.prop="!connected || pending || loading"
-      @click="load"
+      @click="load(true)"
+      :loading.prop="showRetry"
     >
       {{ locale.t("hop_passport.reload") }}
     </ha-button>
@@ -407,10 +429,11 @@ function save(facts: HopFacts, selection: HopSelection) {
         :passport="editor.passport"
         :cancel-disabled="Boolean(attempt)"
         :saving="showWriteIndicator"
+        :save-disabled="!editor.passport && !listCurrent"
         :disabled="
           !canWrite ||
           !connected ||
-          blocked ||
+          (editor.passport ? blocked : pending || Boolean(attempt)) ||
           failure === 'conflict' ||
           failure === 'review_create'
         "
@@ -430,7 +453,7 @@ function save(facts: HopFacts, selection: HopSelection) {
     </div>
     <div v-show="!editor" class="passports">
       <h3>{{ locale.t("hop_passport.title") }}</h3>
-      <p v-if="!passports.length && !loading && !loadFailed">
+      <p v-if="!passports.length && listCurrent && !loading">
         {{ locale.t("hop_passport.empty") }}
       </p>
       <ha-list-base v-if="rows.length" :aria-label="locale.t('hop_passport.title')">
@@ -439,8 +462,8 @@ function save(facts: HopFacts, selection: HopSelection) {
             <ha-list-item-button
               class="passport-choice"
               :aria-current="entry.id === selectedId ? 'true' : undefined"
-              :aria-disabled="blocked"
-              @click="!blocked && emit('select', entry.row)"
+              :aria-disabled="listBlocked"
+              @click="!listBlocked && emit('select', entry.row)"
             >
               <ha-icon
                 slot="start"
@@ -472,7 +495,7 @@ function save(facts: HopFacts, selection: HopSelection) {
                   .filter(Boolean)
                   .join(' · ')
               "
-              :disabled.prop="blocked || !connected"
+              :disabled.prop="listBlocked"
               @click="openEditor($event, entry.row)"
             />
           </li>
@@ -484,7 +507,7 @@ function save(facts: HopFacts, selection: HopSelection) {
           ref="newButton"
           type="button"
           appearance="outlined"
-          :disabled.prop="blocked || !connected || loadFailed || Boolean(confirmation)"
+          :disabled.prop="listBlocked || Boolean(confirmation)"
           @click="openEditor($event)"
         >
           {{ locale.t("hop_passport.new") }}
@@ -533,6 +556,7 @@ function save(facts: HopFacts, selection: HopSelection) {
           type="button"
           variant="danger"
           :disabled.prop="blocked || !connected || !canDelete"
+          :loading.prop="showWriteIndicator"
           @click="write({ kind: 'delete', previous: confirmation })"
         >
           {{ locale.t("ui.deletion.delete") }}

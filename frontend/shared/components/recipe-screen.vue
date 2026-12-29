@@ -47,7 +47,7 @@ const initial = computed(
     components.value === "loading" ||
     (components.value === "ready" && props.initialPending),
 );
-const showLoader = useDelayedPending(() => initial.value, 500);
+const showLoader = useDelayedPending(() => initial.value);
 </script>
 
 <template>

@@ -909,6 +909,20 @@ window.fixture = {
 const waterPlanning = params.get("waterPlanning");
 const nonGrainWater = waterPlanning === "mead";
 const technologyInline = params.has("technologyInline");
+let usePrechiller = true;
+let coolingReply;
+let passportListReply;
+if (params.has("waitingFeedback")) {
+  window.fixture.holdCooling = () => {
+    coolingReply = Promise.withResolvers();
+  };
+  window.fixture.finishCooling = () => coolingReply.resolve();
+  window.fixture.holdPassportList = () => {
+    passportListReply = Promise.withResolvers();
+  };
+  window.fixture.finishPassportList = (refuse) => passportListReply.resolve(refuse);
+}
+
 let recipeWater = { revision: 1, targets: { calcium: 55 } };
 let waterTargets = waterPlanning === "target" ? { sulfate: 50 } : {};
 const salt = "calcium_chloride_dihydrate";
@@ -939,7 +953,7 @@ function waterBatch() {
       ...(technologyInline && {
         clarifications: {
           chiller_type: "immersion",
-          use_prechiller: true,
+          use_prechiller: usePrechiller,
           milling_indices: [0],
           grain_conditioning: { value: 2, unit: "%" },
         },
@@ -974,7 +988,17 @@ function waterBatch() {
       }),
     recipe_name: recipe.beerjson.name,
     recipe_revision: 1,
-    effective_recipe: kettleScaleOutdated ? undefined : recipe,
+    effective_recipe: kettleScaleOutdated
+      ? undefined
+      : params.has("waitingFeedback")
+        ? {
+            ...recipe,
+            beerjson: {
+              ...recipe.beerjson,
+              ingredients: { ...recipe.beerjson.ingredients, hop_additions: [rangeHop] },
+            },
+          }
+        : recipe,
     water_targets: waterTargets,
     ...(nonGrainWater && { water_scaling_mode: "total" }),
     original_water_volumes: nonGrainWater ? { mash: 20, sparge: 0 } : { mash: 23, sparge: 15 },
@@ -992,7 +1016,7 @@ function waterBatch() {
           mash_ph_lower_default: 5.2,
           mash_ph_upper_default: 5.6,
           chiller_type: "immersion",
-          use_prechiller: true,
+          use_prechiller: usePrechiller,
         }),
       },
       schema: [
@@ -1134,6 +1158,12 @@ const callWS = async (msg) => {
   switch (msg.type) {
     case "brewery/hop_packages/list":
       if (!hopPassport) throw Error(msg.type);
+      if (passportListReply) {
+        const reply = passportListReply;
+        const outcome = await reply.promise;
+        if (outcome === "empty") return [];
+        if (outcome) throw { code: "unauthorized" };
+      }
       return structuredClone(passportRows);
     case "brewery/hop_packages/search":
       if (!hopPassport) throw Error(msg.type);
@@ -1565,6 +1595,16 @@ const callWS = async (msg) => {
         temperature_c: msg.temperature_c,
       };
       return { batch: { id: msg.batch_id }, revision: ++extractRevision };
+    case "brewery/batches/patch_cooling":
+      if (!params.has("waitingFeedback") || msg.expected_revision !== waterRevision)
+        throw { code: "planning_conflict" };
+      if (coolingReply) {
+        const reply = coolingReply;
+        await reply.promise;
+        if (coolingReply === reply) coolingReply = undefined;
+      }
+      usePrechiller = msg.changes.use_prechiller;
+      return { revision: ++waterRevision, batch: { id: msg.batch_id } };
     case "brewery/batches/get":
       if (hopEditorQa && window.fixture.holdHopRead) await window.fixture.holdHopRead.promise;
       const rangeReadback = structuredClone(savedRangePlan ?? initialRangePlan);

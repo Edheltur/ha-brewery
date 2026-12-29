@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useDelayedPending } from "../../../../shared/components/use-delayed-pending";
 import { computed, nextTick, onScopeDispose, ref, shallowRef, useTemplateRef, watch } from "vue";
 import type { HopWriteRef } from "./hop-write-receipt";
 import HopRangeResult from "../../hop-range-result.vue";
@@ -117,6 +118,7 @@ const readConflict = ref(false);
 const recheckFailed = ref(false);
 const recoveryOutcome = ref<"editor_save_verified" | "editor_save_conflict">();
 const busyOperation = ref<"refresh" | "save" | "recheck">();
+const showOperation = useDelayedPending(() => busyOperation.value);
 const attempted = props.hopWrite.receipt;
 const writable = computed(() => props.editable && Boolean(hass.value?.user));
 const draftLocked = computed(
@@ -591,7 +593,6 @@ async function calculate(search: boolean, range = false) {
     key === calculationKey.value;
   calculationPending.value = range ? "range" : search ? "search" : "preview";
   const previous = calculation.value;
-  calculationError.value = undefined;
   try {
     const response = await readPassportDeadline(
       range
@@ -617,6 +618,7 @@ async function calculate(search: boolean, range = false) {
     )
       return;
     clearTimeout(expiry);
+    calculationError.value = undefined;
     calculation.value = response;
     if (!range) searchResult.value = search;
     aging.value = response.draft;
@@ -955,7 +957,6 @@ function recheck() {
       epoch === props.session.connectionEpoch &&
       user?.id === hass.value?.user?.id &&
       Boolean(hass.value?.user);
-    recheckFailed.value = false;
     busyOperation.value = "recheck";
     status.value = "busy";
     try {
@@ -1033,7 +1034,6 @@ function submit(preview: boolean) {
       onlineContext.value &&
       epoch === props.session.connectionEpoch &&
       hass.value?.user?.id === user;
-    if (preview) refreshError.value = false;
     busyOperation.value = preview ? "refresh" : "save";
     status.value = "busy";
     if (!preview) {
@@ -1072,6 +1072,7 @@ function submit(preview: boolean) {
         );
         if (current() && writable.value && base.value === snapshot) {
           aging.value = response;
+          refreshError.value = false;
           refreshAging.value = true;
         }
         return;
@@ -1246,6 +1247,7 @@ function invalidGrams(row: Row) {
   const value = parseDecimal(row.grams);
   return value === undefined || value < 0;
 }
+const showCalculation = useDelayedPending(() => calculationPending.value);
 </script>
 
 <template>
@@ -1536,12 +1538,10 @@ function invalidGrams(row: Row) {
                 Boolean(basisChanged) ||
                 !rows.some((row) => row.passport)
               "
+              :loading.prop="showOperation && busyOperation === 'refresh'"
               @click="submit(true)"
               >{{ t("hop_plan.refresh") }}</ha-button
             >
-            <small v-if="busyOperation === 'refresh'" role="status">{{
-              t("ui.states.loading")
-            }}</small>
             <small v-if="refreshError" role="alert">{{
               t("hop_plan.editor_refresh_failed")
             }}</small>
@@ -1558,31 +1558,27 @@ function invalidGrams(row: Row) {
               type="button"
               appearance="outlined"
               :disabled.prop="blocked || Boolean(calculationPending) || !calculationRequest"
+              :loading.prop="showCalculation && calculationPending === 'search'"
               @click="calculate(true)"
               >{{ t("hop_plan.search") }}</ha-button
             >
-            <small v-if="calculationPending === 'search'" role="status">
-              {{ t("hop_plan.searching") }}
-            </small>
           </div>
         </div>
-        <div class="calculation">
+        <div class="calculation" :aria-busy="previewUpdating || Boolean(calculationPending)">
           <h4 ref="resultHeading" tabindex="-1">{{ t("hop_plan.day_42") }}</h4>
           <div class="actions">
             <ha-button
               type="button"
               appearance="outlined"
               :disabled.prop="blocked || Boolean(calculationPending) || !calculationRequest"
+              :loading.prop="showCalculation && calculationPending === 'range'"
               @click="calculate(false, true)"
               >{{ t("hop_plan.range_action") }}</ha-button
             >
-            <small v-if="calculationPending === 'range'" role="status">
-              {{ t("hop_plan.range_pending") }}
-            </small>
           </div>
           <p v-if="calculationError" role="status">{{ t(`hop_plan.${calculationError}`) }}</p>
           <p v-if="previewUpdating" role="status">
-            {{ t(basisPresented ? "hop_plan.preview_updating" : "hop_plan.preview_initial") }}
+            {{ basisPresented ? t("hop_plan.reference") : "—" }}
           </p>
           <p v-else-if="!calculation && !additions && !blocked" role="status">
             {{ t("hop_plan.preview_invalid") }}
@@ -1844,6 +1840,7 @@ function invalidGrams(row: Row) {
               !additions ||
               Boolean(basisChanged)
             "
+            :loading.prop="showOperation && busyOperation === 'save'"
             @click="submit(false)"
             >{{ t("ui.actions.save") }}</ha-button
           >
@@ -1855,7 +1852,6 @@ function invalidGrams(row: Row) {
             @click="close()"
             >{{ t("ui.actions.cancel") }}</ha-button
           >
-          <small v-if="busyOperation === 'save'" role="status">{{ t("ui.states.loading") }}</small>
         </div>
       </div>
       <HopPassportPicker
@@ -1878,6 +1874,7 @@ function invalidGrams(row: Row) {
         "
         role="alert"
         class="actions recovery"
+        :aria-busy="busyOperation === 'recheck'"
       >
         {{ t(attempted ? "hop_plan.editor_save_uncertain" : "hop_plan.editor_read_conflict") }}
         <ha-button
@@ -1886,12 +1883,12 @@ function invalidGrams(row: Row) {
           appearance="plain"
           :disabled.prop="!canRecheck"
           @pointerdown="restoreRecoveryFocus = true"
+          :loading.prop="showOperation && busyOperation === 'recheck'"
           @click="recheck"
         >
           {{ t(attempted ? "hop_plan.editor_check_save" : "hop_plan.editor_check_batch") }}
         </ha-button>
-        <small v-if="busyOperation === 'recheck'" role="status">{{ t("ui.states.loading") }}</small>
-        <small v-else-if="recheckFailed">{{ t("hop_plan.editor_recheck_failed") }}</small>
+        <small v-if="recheckFailed">{{ t("hop_plan.editor_recheck_failed") }}</small>
       </div>
       <p v-else-if="recoveryOutcome" role="status">{{ t(`hop_plan.${recoveryOutcome}`) }}</p>
     </Teleport>

@@ -286,7 +286,6 @@ async function loadRecipe(client?: HomeAssistant, verifying?: () => boolean) {
           <MoreActions
             :disabled="!recipe || pending || confirming"
             :pending="exportPending"
-            delay-pending
             @select="(action, trigger) => selectMoreAction(action, trigger, download)"
           >
             <ha-dropdown-item

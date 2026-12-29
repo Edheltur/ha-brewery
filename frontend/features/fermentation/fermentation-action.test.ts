@@ -65,7 +65,7 @@ it("keeps focused actions during status checks and only recovers a link explicit
   const checking = () => root.querySelectorAll("ha-spinner").length;
 
   expect(requests.map(({ action }) => action)).toEqual(["status"]);
-  expect(checking()).toBe(1);
+  expect(checking()).toBe(0);
   const form = { status: "form", flow_id: "original" };
   await settle(0, form);
   const original = primary();
@@ -76,7 +76,7 @@ it("keeps focused actions during status checks and only recovers a link explicit
     updates.get("config_entries/subscribe")!([{ entry: { domain: "fermentation" } }]);
   entryChanged();
   await nextTick();
-  expect(checking()).toBe(1);
+  expect(checking()).toBe(0);
   expect(primary()).toBe(original);
   expect(document.activeElement).toBe(original);
   expect(original.getAttribute("aria-disabled")).toBe("true");
@@ -104,7 +104,7 @@ it("keeps focused actions during status checks and only recovers a link explicit
 
   original.click();
   await nextTick();
-  expect(checking()).toBe(1);
+  expect(checking()).toBe(0);
   expect(requests[4]?.action).toBe("recover");
   await settle(4, { status: "linked" });
   await settle(5, { status: "linked" });

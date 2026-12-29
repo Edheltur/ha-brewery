@@ -151,7 +151,8 @@ export function useMineralizationPreview({
   async function previewMineralization() {
     const request = mineralizationRequest.value;
     const client = hass.value;
-    if (!request || !client || !canPreviewMineralization.value) return;
+    if (!request || !client || !canPreviewMineralization.value || mineralizationPending.value)
+      return;
     invalidateMineralization();
     const generation = mineralizationGeneration;
     const epoch = session.connectionEpoch;
@@ -162,12 +163,12 @@ export function useMineralizationPreview({
       generation === mineralizationGeneration &&
       canPreviewMineralization.value &&
       key === JSON.stringify(mineralizationRequest.value);
-    mineralizationFailure.value = undefined;
     mineralizationPending.value = true;
     try {
       // HA attaches the message ID to the object it sends.
       const preview = await callBreweryWS(client, { ...request });
       if (!current()) return;
+      mineralizationFailure.value = undefined;
       if (!presentedMineralization) animateSection("quote");
       presentedMineralization = true;
       mineralizationStale.value = false;

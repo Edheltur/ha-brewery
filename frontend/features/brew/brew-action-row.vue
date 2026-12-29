@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useDelayedPending } from "../../shared/components/use-delayed-pending";
 import { computed } from "vue";
 import { vDescribe } from "../../shared/ha/ha-button-description";
 import ContextMessage from "../../shared/components/context-message.vue";
@@ -26,6 +27,7 @@ const description = computed(() =>
     )
     .join(" · "),
 );
+const showPending = useDelayedPending(() => props.pending);
 </script>
 
 <template>
@@ -65,7 +67,7 @@ const description = computed(() =>
           </span>
         </span>
         <span v-if="indicator" slot="end" class="command-indicator" aria-hidden="true">
-          <ha-spinner v-if="pending" />
+          <ha-spinner v-if="showPending" />
         </span>
       </ha-button>
       <span v-if="temperature" class="sparge-secondary">{{ temperature }}</span>

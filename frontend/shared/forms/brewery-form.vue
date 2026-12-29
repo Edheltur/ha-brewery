@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SectionPending from "../components/section-pending.vue";
 import { useDelayedPending } from "../components/use-delayed-pending";
 import { vDescribe } from "../ha/ha-button-description";
 import {
@@ -691,7 +692,7 @@ function confirm() {
         </div>
       </div>
       <p v-if="components === 'error'" role="alert">{{ t("ui.states.component_unavailable") }}</p>
-      <p v-else-if="!ready" role="status">{{ t("ui.states.loading") }}</p>
+      <SectionPending v-else-if="!ready" />
       <slot name="before-actions" />
     </template>
     <div

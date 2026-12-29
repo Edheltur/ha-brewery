@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useDelayedPending } from "../../shared/components/use-delayed-pending";
 import RecipeHeading from "../recipe/recipe-heading.vue";
 import FermentationAction from "../fermentation/fermentation-action.vue";
 import FermentationSummary from "../fermentation/fermentation-summary.vue";
@@ -68,9 +69,18 @@ const readError = computed(
 );
 const reportHeading = useTemplateRef<HTMLElement>("reportHeading");
 const reportStatus = useTemplateRef<HTMLElement>("reportStatus");
+const retryError = shallowRef<typeof readError.value>();
+const showRetry = useDelayedPending(() => Boolean(retryError.value && loading.value));
+const displayedReadError = computed(() => retryError.value ?? readError.value);
+watch(loading, (busy) => {
+  if (!busy) retryError.value = undefined;
+});
 function retryReport() {
+  if (loading.value || retryError.value || !readError.value) return;
   reportStatus.value?.focus({ preventScroll: true });
+  retryError.value = readError.value;
   refresh();
+  if (!loading.value) retryError.value = undefined;
 }
 const display = computed(() =>
   snapshot.value
@@ -172,10 +182,10 @@ const duration = computed(() => {
   <RecipeScreen
     :title="i18n.t('brew.report.title')"
     :can-back="canBack"
-    :initial-pending="loading && !snapshot"
+    :initial-pending="loading && !snapshot && !retryError"
     :scroll-ready="Boolean(snapshot)"
     :pending="loading"
-    :failure="snapshot ? undefined : readError"
+    :failure="snapshot ? undefined : displayedReadError"
     :retain-content="Boolean(snapshot)"
     :requires="['expansion', 'dropdown']"
     @back="emit('back')"
@@ -296,13 +306,20 @@ const duration = computed(() => {
       </footer>
     </article>
     <template #after-status>
-      <ha-alert v-if="snapshot && readError" alert-type="error" role="alert">
-        {{ readError.message ?? i18n.t("ui.catalog.request_failed") }}
-        <code v-if="!readError.message && readError.path !== undefined">{{ readError.path }}</code>
+      <ha-alert v-if="snapshot && displayedReadError" alert-type="error" role="alert">
+        {{ displayedReadError.message ?? i18n.t("ui.catalog.request_failed") }}
+        <code v-if="!displayedReadError.message && displayedReadError.path !== undefined">{{
+          displayedReadError.path
+        }}</code>
       </ha-alert>
-      <ha-button v-if="readError && !loading" @click="retryReport">{{
-        i18n.t("ui.actions.retry")
-      }}</ha-button>
+      <ha-button
+        v-if="displayedReadError"
+        :disabled.prop="loading || Boolean(retryError)"
+        :loading.prop="showRetry"
+        :aria-busy="loading"
+        @click="retryReport"
+        >{{ i18n.t("ui.actions.retry") }}</ha-button
+      >
     </template>
   </RecipeScreen>
 </template>

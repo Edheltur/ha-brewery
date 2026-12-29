@@ -614,9 +614,9 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
             additions: [{ ...dose, grams: 31.5 }, ekgDose],
           });
           agingRequestCount++;
-          if (agingRequestCount === 1) {
+          if (agingRequestCount <= 2) {
             await new Promise<void>((resolve) => (releaseAging = resolve));
-            throw new Error("Aging could not be calculated");
+            if (agingRequestCount === 1) throw new Error("Aging could not be calculated");
           }
           return { packages: { [id]: refreshedCascade, [ekgId]: refreshedEkg } };
         case "brewery/batches/save_hop_plan": {
@@ -906,7 +906,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
       expect(
         callWS.mock.calls.filter(([r]) => r.type === "brewery/batches/preview_hop_calculation"),
       ).toHaveLength(1);
-      expect(hops()?.textContent).toContain("Calculating the initial forecast");
+      expect(hops()?.querySelector(".calculation")?.getAttribute("aria-busy")).toBe("true");
     });
     const writes = () =>
       callWS.mock.calls.flatMap(([command]) =>
@@ -1650,11 +1650,20 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
     expect(calculation.textContent).not.toContain("Alternatives unavailable");
     expect(calculations()).toEqual(["preview_hop_calculation"]);
     for (const fail of [true, false]) {
+      const priorError = [...calculation.querySelectorAll('[role="status"]')].find((node) =>
+        node.textContent?.includes("Calculation unavailable"),
+      );
       failSearch = fail;
       releaseSearch = undefined;
       button("Find hop doses")!.click();
       await waitForUi(() => expect(releaseSearch).toBeDefined());
-      expect(hops()?.textContent).toContain("Finding hop doses");
+      expect(button("Find hop doses")).toHaveProperty("disabled", true);
+      expect(calculation.getAttribute("aria-busy")).toBe("true");
+      if (!fail) {
+        expect(priorError).toBeTruthy();
+        expect(priorError?.isConnected).toBe(true);
+        expect(priorError?.textContent).toContain("Calculation unavailable");
+      }
       expect(calculation.textContent).not.toContain("Dose search has not been run");
       expect(calculation.textContent).not.toContain("Alternatives unavailable");
       releaseSearch!();
@@ -1688,7 +1697,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
     button("Calculate IBU range")!.click();
     await waitForUi(() => expect(releaseRange).toBeDefined());
     expect(button("Calculate IBU range")).toHaveProperty("disabled", true);
-    expect(hops()?.textContent).toContain("Calculating scenario range");
+    expect(hops()?.querySelector(".calculation")?.getAttribute("aria-busy")).toBe("true");
   }
   if (!neutral) {
     grams()!.value = manualFallback ? "31,543219" : "31,5";
@@ -1745,14 +1754,37 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
       expect(releaseAging).toBeDefined();
       expect(refresh()).toHaveProperty("disabled", true);
     });
-    expect(refresh().parentElement?.querySelector('[role="status"]')).toBeTruthy();
+    expect(refresh().parentElement?.querySelector('[role="status"]')).toBeNull();
     expect(grams()?.value).toBe("31,5");
     releaseAging!();
     await waitForUi(() => {
       expect(hops()?.textContent).toContain("Could not update the aging estimate");
       expect(refresh()).toHaveProperty("disabled", false);
     });
-    refresh().click();
+    const previousError = refresh().parentElement?.querySelector('[role="alert"]');
+    expect(previousError?.textContent).toContain("Could not update the aging estimate");
+    const trigger = refresh();
+    releaseAging = undefined;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      trigger.click();
+      trigger.click();
+      await vi.advanceTimersByTimeAsync(499);
+      expect(refresh()).toBe(trigger);
+      expect(trigger).toMatchObject({ disabled: true, loading: false });
+      expect(refresh().parentElement?.querySelector('[role="alert"]')).toBe(previousError);
+      expect(agingRequestCount).toBe(2);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(trigger).toHaveProperty("loading", true);
+      expect(refresh().parentElement?.querySelector('[role="alert"]')).toBe(previousError);
+      expect(releaseAging).toBeDefined();
+      (releaseAging as (() => void) | undefined)?.();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(trigger).toHaveProperty("loading", false);
+    } finally {
+      vi.useRealTimers();
+    }
+
     await waitForUi(() => expect(hops()?.textContent).toContain("Aging estimated on 07/21/2026"));
     button("Cancel")!.click();
     await waitForUi(() => expect(grams()).toBeFalsy());
@@ -3540,7 +3572,7 @@ it("waits for the latest grain preview across tabs and serializes grain writes",
     await vi.advanceTimersByTimeAsync(499);
     expect(saving()).toBeNull();
     await vi.advanceTimersByTimeAsync(1);
-    expect(saving()).toBeTruthy();
+    expect(saving()).toBeNull();
   } finally {
     vi.useRealTimers();
   }

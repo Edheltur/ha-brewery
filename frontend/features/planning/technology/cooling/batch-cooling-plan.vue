@@ -13,8 +13,6 @@ const props = defineProps<{
   technologyReview?: boolean;
   technologyFailure?: ReturnType<typeof useTechnologyWrites>["technologyFailure"]["value"];
   editor: ReturnType<typeof useCoolingEditor>;
-  technologySaving: boolean;
-  technologyFlight?: ReturnType<typeof useTechnologyWrites>["technologyFlight"]["value"];
 }>();
 const emit = defineEmits<{ retry: []; discard: [] }>();
 const { hass, i18n } = useRecipeScreenUi();
@@ -54,7 +52,6 @@ const {
     </ul>
     <TechnologySaveStatus
       v-if="technologyEditable"
-      :saving="technologySaving && technologyFlight === 'cooling'"
       :failure="
         technologyFailure?.group === 'cooling' || (!technologyFailure && technologyReview)
           ? technologyFailure?.uncertain || technologyReview

@@ -271,8 +271,6 @@ const technologyEditable = computed(() => !!batch.value?.edit_form && !!hass.val
 const {
   technologyIntents,
   technologyFlight,
-  technologySaving,
-  grainSaving,
   technologyFailure,
   reconcileTechnology,
   setTechnologyIntent,
@@ -1051,8 +1049,6 @@ watch(technologyEditable, (editable) => {
         :reload-delegated="Boolean(hopEditor?.unresolved)"
         :review="technologyReview"
         :writing="technologyFlight"
-        :saving="technologySaving"
-        :grain-saving="grainSaving"
         :failure="technologyFailure"
         @discard="discardTechnology"
         @retry="retryTechnology"

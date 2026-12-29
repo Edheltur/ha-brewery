@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useDelayedPending } from "../../shared/components/use-delayed-pending";
 import {
   computed,
   onBeforeUpdate,
@@ -223,8 +224,6 @@ onScopeDispose(invalidate);
 
 const feedback = computed(() => {
   if (!online.value) return "offline";
-  if (pending.value) return "working";
-  if (reading.value) return "checking";
   if (readFailed.value) return "status_failed";
   if (failed.value) return "failed";
   return undefined;
@@ -299,10 +298,17 @@ async function act(action: Action) {
     }
   }
 }
+const showAction = useDelayedPending(() => pending.value && pending.value !== "cancel");
 </script>
 
 <template>
-  <div ref="row" class="fermentation-action" tabindex="-1" @blur.self="fallbackFocused = false">
+  <div
+    ref="row"
+    class="fermentation-action"
+    :aria-busy="busy"
+    tabindex="-1"
+    @blur.self="fallbackFocused = false"
+  >
     <template v-if="linked || status === 'linked'">
       <slot v-if="linked && $slots.linked" name="linked" />
       <HaDestination
@@ -326,6 +332,7 @@ async function act(action: Action) {
             ref="primaryButton"
             appearance="plain"
             :aria-disabled="readFailed ? !online || busy : blocked"
+            :loading.prop="showAction && pending !== 'cancel'"
             @click="readFailed ? online && !busy && refresh() : primary && act(primary.action)"
           >
             <ha-icon
@@ -342,6 +349,7 @@ async function act(action: Action) {
           <MoreActions
             v-if="status === 'form' || (status === 'unconfirmed' && canReopen)"
             :disabled="false"
+            :pending="pending === 'cancel'"
             @select="selectMoreAction"
           >
             <ha-dropdown-item v-if="status === 'form'" value="cancel" :disabled="blocked">
@@ -353,7 +361,6 @@ async function act(action: Action) {
           </MoreActions>
         </div>
         <div class="flow-feedback" role="status">
-          <ha-spinner v-if="busy" aria-hidden="true" />
           <span v-if="feedback">{{ i18n.t(`brew.fermentation.${feedback}`) }}</span>
           <span v-else-if="status === 'form'">{{ i18n.t("brew.fermentation.next_step") }}</span>
           <span v-else-if="status === 'entry_exists'">
@@ -387,11 +394,6 @@ async function act(action: Action) {
   align-items: baseline;
   gap: var(--ha-space-2, 8px);
   overflow-wrap: anywhere;
-}
-.flow-feedback > ha-spinner {
-  flex: none;
-  align-self: center;
-  --ha-spinner-size: 1em;
 }
 .flow-actions > ha-button[aria-disabled="true"] {
   opacity: 0.6;

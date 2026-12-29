@@ -280,7 +280,7 @@ it("retries readiness refusals and heats only after both groups are confirmed", 
     control.click();
     control.click();
     await nextTick();
-    expect(control).toHaveProperty("loading", true);
+    expect(control).toHaveProperty("loading", false);
     expect(control.getAttribute("aria-busy")).toBe("true");
     expect(control.getAttribute("aria-disabled")).toBe("true");
   }
@@ -297,11 +297,25 @@ it("retries readiness refusals and heats only after both groups are confirmed", 
   summary.click();
   otherSummary.click();
   await waitForUi(() => expectBlocked(bothReasons));
-  await pressTwice(button);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    await pressTwice(button);
+    const status = group.querySelector('[role="status"]');
+    expect(status?.textContent).toContain("Loading");
+    await vi.advanceTimersByTimeAsync(499);
+    expect(button).toHaveProperty("loading", false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(button).toHaveProperty("loading", true);
+    expect(status?.textContent).toContain("Loading");
+    confirmRefusal.reject(refusal);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(button).toHaveProperty("loading", false);
+  } finally {
+    vi.useRealTimers();
+  }
   expect(confirmBrewery.mock.calls).toEqual([[execute(brewery.name, 1)]]);
   expect(icon(group)).toBeNull();
   expectBothOpen();
-  confirmRefusal.reject(refusal);
   await expectRefusal();
   expect(fixture.root.activeElement).toBe(button);
   expect(count()).toBe("Ready: 0 of 2");

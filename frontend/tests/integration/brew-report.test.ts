@@ -1389,7 +1389,7 @@ it.each(["first", "retry", "retry-fails", "lost", "concurrent", "rights"] as con
       ).toBeGreaterThan(1),
     );
     expect(section.textContent).toContain("No accepted forecast");
-    expect(fixture.button(label)).toBeUndefined();
+    expect(fixture.button(label)).toHaveProperty("disabled", true);
     expect(fixture.root.querySelector(".report-chronology")?.textContent).toContain(
       "Journal retained",
     );
@@ -1712,7 +1712,7 @@ it("reconciles an IBU timeout on the same socket across a mismatched report and 
     fixture.button("Calculate IBU")!.click();
     fixture.push(saved, false);
     await vi.advanceTimersByTimeAsync(14_999);
-    expect(section.textContent).toContain("Calculating IBU");
+    expect(fixture.button("Calculate IBU")).toMatchObject({ loading: true, disabled: true });
     expect(read).not.toHaveBeenCalled();
     expect(fixture.button("Retry")).toBeUndefined();
     await vi.advanceTimersByTimeAsync(1);
@@ -1724,14 +1724,31 @@ it("reconciles an IBU timeout on the same socket across a mismatched report and 
   expect(fixture.socket.connected).toBe(true);
   expect(read).toHaveBeenCalledTimes(1);
   expect(section.textContent).toContain("The calculation response was lost");
-  expect(section.textContent).not.toContain("Reading the current report");
+  expect(section.getAttribute("aria-busy")).toBe("false");
   expect(fixture.button("Calculate IBU")).toBeUndefined();
 
-  await fixture.click("Retry");
-  await waitForUi(() => expect(section.textContent).toContain("Reading the current report"));
-  failedRead.reject({ code: "read_failed" });
-  await waitForUi(() => expect(fixture.button("Retry")).toBeTruthy());
-  expect(section.textContent).not.toContain("Reading the current report");
+  const retryButton = fixture.button("Retry")!;
+  const alert = fixture.root.querySelector('ha-alert[role="alert"]');
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    retryButton.click();
+    await nextTick();
+    expect(section.getAttribute("aria-busy")).toBe("true");
+    expect(fixture.button("Retry")).toBe(retryButton);
+    expect(fixture.root.querySelector('ha-alert[role="alert"]')).toBe(alert);
+    expect(retryButton).toMatchObject({ disabled: true, loading: false });
+    retryButton.click();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(retryButton).toHaveProperty("loading", true);
+    failedRead.reject({ code: "read_failed" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fixture.button("Retry")).toBe(retryButton);
+    expect(retryButton).toMatchObject({ disabled: false, loading: false });
+    expect(section.getAttribute("aria-busy")).toBe("false");
+  } finally {
+    vi.useRealTimers();
+  }
   expect(section.textContent).toContain("The calculation response was lost");
   expect(fixture.button("Calculate IBU")).toBeUndefined();
   expect(read).toHaveBeenCalledTimes(2);
@@ -1798,7 +1815,7 @@ it.each(["complete", "partial"] as const)(
     expect(reads()).toBe(before + 1);
     expect(fixture.socket.connected).toBe(true);
     expect(section.textContent).toContain("The calculation response was lost");
-    expect(section.textContent).not.toContain("Reading the current report");
+    expect(section.getAttribute("aria-busy")).toBe("false");
 
     report = brewReport(saved.revision, {
       factual_ibu: {

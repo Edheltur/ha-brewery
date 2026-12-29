@@ -651,9 +651,10 @@ it.each(["aging", "refused"] as const)(
       ),
     ].find((button) => button.textContent?.trim() === "Save")!;
     expect(saveButton.disabled).toBe(true);
-    expect(status()).toContain("Updating the estimate");
+    expect(status()).toBeUndefined();
+    expect(saveButton.loading).toBe(false);
     await ui.click("Save");
-    await vi.advanceTimersByTimeAsync(450);
+    await vi.advanceTimersByTimeAsync(500);
     expect(saveButton.loading).toBe(true);
     expect(ui.request).toHaveBeenLastCalledWith({
       type: preview,
@@ -711,3 +712,132 @@ it.each(["aging", "refused"] as const)(
     });
   },
 );
+
+it("retains a new draft across a replaced list read and starts creation with current IDs", async () => {
+  const obsolete = Promise.withResolvers<HopPassport[]>();
+  const replacement = Promise.withResolvers<HopPassport[]>();
+  let rows = [passport("initial")];
+  const operations = [obsolete, replacement];
+  let reads = 0;
+  const ui = await mount((request) => {
+    if (request.type === list) {
+      reads++;
+      return reads === 1 ? rows : (operations.shift()?.promise ?? rows);
+    }
+    expect(request.type).toBe(create);
+    rows = [
+      {
+        ...passport("present-after-reconnect"),
+        package: {
+          id: "present-after-reconnect",
+          facts: request.facts as HopPassport["package"]["facts"],
+        },
+      },
+    ];
+    throw { code: "connection_lost" };
+  });
+  const commands = () => ui.request.mock.calls.map(([request]) => request.type);
+  const listeners = new EventTarget();
+  const socket = {
+    connected: true,
+    addEventListener: listeners.addEventListener.bind(listeners),
+    removeEventListener: listeners.removeEventListener.bind(listeners),
+    subscribeMessage: async () => async () => {},
+  } as NonNullable<HomeAssistant["connection"]>;
+  await ui.click("New passport");
+  await ui.input(".passport-editor > label ha-input", "Retained draft");
+
+  ui.client.value = { ...ui.client.value, connection: socket };
+  await flush();
+  expect(reads).toBe(2);
+  socket.connected = false;
+  listeners.dispatchEvent(new Event("disconnected"));
+  socket.connected = true;
+  listeners.dispatchEvent(new Event("ready"));
+  listeners.dispatchEvent(new Event("ready"));
+  await flush();
+  expect(reads).toBe(3);
+  const save = () =>
+    [...ui.host.querySelectorAll("ha-button")].find((item) => item.textContent?.trim() === "Save");
+  expect(save()).toHaveProperty("disabled", true);
+  await ui.click("Save");
+  expect(commands()).toEqual([list, list, list]);
+
+  replacement.reject({ code: "unauthorized" });
+  obsolete.resolve([passport("obsolete")]);
+  await flush();
+  expect(ui.host.textContent).toContain("The server rejected the request.");
+  expect(save()).toHaveProperty("disabled", true);
+  expect(ui.host.querySelector<HTMLInputElement>(".passport-editor > label ha-input")?.value).toBe(
+    "Retained draft",
+  );
+
+  rows = [passport("present-after-reconnect")];
+  await ui.click("Read current passports");
+  expect(save()).toHaveProperty("disabled", false);
+  await ui.click("Save");
+  await ui.click("Read current passports");
+  expect(save()).toHaveProperty("disabled", false);
+  expect(commands()).toEqual([list, list, list, list, create, list]);
+  await ui.click("Cancel");
+  expect(ui.host.querySelector(".passport-choice")?.textContent).toContain("Retained draft");
+  await ui.click("New passport");
+  expect(save()).toHaveProperty("disabled", false);
+});
+
+it("allows cancelling an unverified draft and confirms an empty list after retry", async () => {
+  const held = Promise.withResolvers<HopPassport[]>();
+  const lateRetry = Promise.withResolvers<HopPassport[]>();
+  let reads = 0;
+  const ui = await mount(() => {
+    reads++;
+    if (reads === 1) return [passport("initial")];
+    if (reads === 2) return held.promise;
+    if (reads === 4) throw { code: "unauthorized" };
+    if (reads === 5) return lateRetry.promise;
+    return [];
+  });
+  await ui.click("New passport");
+  ui.client.value = {
+    ...ui.client.value,
+    connection: {
+      connected: true,
+      addEventListener() {},
+      removeEventListener() {},
+      subscribeMessage: async () => async () => {},
+    },
+  };
+  await flush();
+  await ui.click("Cancel");
+  expect(reads).toBe(2);
+  expect(ui.host.textContent).not.toContain("No saved packages");
+  held.reject({ code: "unauthorized" });
+  await flush();
+  await ui.click("Read current passports");
+  expect(ui.host.textContent).toContain("No saved packages");
+  expect(ui.host.querySelector(".passport-choice")).toBeNull();
+  expect(reads).toBe(3);
+  await ui.click("Cancel");
+  expect(ui.closed).toHaveBeenCalledOnce();
+  ui.context.value = "addition:2";
+  await flush();
+  const button = () =>
+    Array.from(ui.host.querySelectorAll("ha-button")).find(
+      (item) => item.textContent?.trim() === "Read current passports",
+    );
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  await ui.click("Read current passports");
+  const oldButton = button();
+  expect(oldButton).toMatchObject({ disabled: true, loading: false });
+  await vi.advanceTimersByTimeAsync(499);
+  ui.context.value = "addition:3";
+  await flush();
+  lateRetry.resolve([passport("late")]);
+  await vi.advanceTimersByTimeAsync(501);
+  expect(reads).toBe(6);
+  expect(oldButton?.isConnected).toBe(false);
+  expect(oldButton).toHaveProperty("loading", false);
+  expect(button()).toBeUndefined();
+  expect(ui.host.textContent).toContain("No saved packages");
+  expect(ui.host.querySelector(".passport-choice")).toBeNull();
+});

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { useDelayedPending } from "../../../shared/components/use-delayed-pending";
+import SectionPending from "../../../shared/components/section-pending.vue";
 import { computed, onScopeDispose, ref, shallowRef, useId, useTemplateRef, watch } from "vue";
 import BreweryForm from "../../../shared/forms/brewery-form.vue";
 import type { FormDefinition, FormValues } from "../../../shared/forms/models.jsonschema";
@@ -703,9 +705,31 @@ function stableJson(value: unknown): string {
 }
 
 let readSequence = 0;
+const explicitRead = shallowRef<number>();
+const showReadRetry = useDelayedPending(() => explicitRead.value !== undefined);
+watch(
+  [
+    () => props.batchId,
+    () => props.visible,
+    () => hass.value?.connection,
+    () => hass.value?.user?.id,
+  ],
+  () => {
+    if (explicitRead.value === undefined) return;
+    ++readSequence;
+    explicitRead.value = undefined;
+  },
+  { flush: "sync" },
+);
 async function read(clearDraft = false) {
-  if (!hass.value) return;
+  if (
+    !hass.value ||
+    explicitRead.value !== undefined ||
+    (clearDraft && (!props.visible || pending.value))
+  )
+    return;
   const sequence = ++readSequence;
+  if (clearDraft) explicitRead.value = sequence;
   try {
     const result = await callBreweryWS(hass.value, {
       type: "brewery/carbonation/get",
@@ -731,6 +755,8 @@ async function read(clearDraft = false) {
     }
   } catch {
     if (sequence === readSequence) error.value = "failed";
+  } finally {
+    if (explicitRead.value === sequence) explicitRead.value = undefined;
   }
 }
 watch(
@@ -877,7 +903,10 @@ function closeForm(confirmed = false) {
   factToDelete.value = undefined;
 }
 const deleteLifetime = new AbortController();
-onScopeDispose(() => deleteLifetime.abort());
+onScopeDispose(() => {
+  ++readSequence;
+  deleteLifetime.abort();
+});
 const removingLabel = computed(() =>
   factToDelete.value
     ? `${t(factToDelete.value.kind === "co2_added" ? "co2_fact" : factToDelete.value.kind)} · ${formatTime(factToDelete.value.at)}`
@@ -1334,6 +1363,9 @@ function duration(start?: string, end = now()) {
     ? `${formatNumber(Math.max(0, (Date.parse(end) - Date.parse(start)) / 3_600_000), "hr")} ${t("hours")}`
     : t("unknown");
 }
+const showForcedPreview = useDelayedPending(
+  () => props.visible && forcedPreviewState.value === "loading",
+);
 </script>
 
 <template>
@@ -1341,11 +1373,17 @@ function duration(start?: string, end = now()) {
     <ha-alert v-if="components === 'error'" alert-type="error" role="alert">
       {{ i18n.t("ui.states.component_unavailable") }}
     </ha-alert>
-    <p v-else role="status">{{ i18n.t("ui.states.loading") }}</p>
+    <SectionPending v-else :quiet="!visible || !sessions.length" />
   </div>
   <div v-if="components === 'ready' && error">
     <p role="alert">{{ t(error) }}</p>
-    <ha-button v-if="uncertain && !reviewedConflict" :disabled.prop="pending" @click="read(true)">
+    <ha-button
+      v-if="uncertain && !reviewedConflict"
+      :disabled.prop="pending || explicitRead !== undefined"
+      :aria-busy="explicitRead !== undefined"
+      :loading.prop="showReadRetry"
+      @click="read(true)"
+    >
       {{ t("retry") }}
     </ha-button>
     <ha-button v-if="reviewedConflict" @click="closeForm()" :disabled.prop="pending">
@@ -1676,6 +1714,7 @@ function duration(start?: string, end = now()) {
       <div class="actions">
         <ha-button
           :disabled.prop="pending || uncertain || forcedPreviewState === 'loading'"
+          :loading.prop="showForcedPreview"
           @click="previewForced"
         >
           {{ t("forced_preview") }}
@@ -1776,9 +1815,7 @@ function duration(start?: string, end = now()) {
             <p v-if="methodControls === 'error'" role="alert">
               {{ i18n.t("ui.states.component_unavailable") }}
             </p>
-            <p v-else-if="methodControls === 'loading'" role="status">
-              {{ i18n.t("ui.states.loading") }}
-            </p>
+            <SectionPending v-else-if="methodControls === 'loading'" />
             <template v-for="control in primingControls" :key="control.name">
               <ha-selector
                 :name="control.name"

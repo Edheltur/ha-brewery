@@ -24,7 +24,7 @@ it("waits for lazy selectors, then blocks edits and submission while pending", a
   const root = mountForm(app, onTestFinished);
   const submit = root.querySelector<HTMLButtonElement>("button[type=submit]")!;
   expect(submit.disabled).toBe(true);
-  expect(root.querySelector("[role=status]")).not.toBeNull();
+  expect(root.querySelector(".section-pending[aria-busy=true]")).not.toBeNull();
 
   customElements.define(
     "ha-selector",

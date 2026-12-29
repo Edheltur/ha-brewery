@@ -1,5 +1,4 @@
 import { shallowRef, type Ref } from "vue";
-import { useDelayedPending } from "../../../shared/components/use-delayed-pending";
 import type { FormValues } from "../../../shared/forms/models.jsonschema";
 import { callBreweryWS, wsErrorCode, type HomeAssistant } from "../../../websocket/home-assistant";
 import type { Commands } from "../../../websocket/models.jsonschema";
@@ -82,10 +81,6 @@ export function useTechnologyWrites({
   const { batch, running, reloadRequired, read, run } = session;
   const technologyIntents = shallowRef(new Map<TechnologyGroup, TechnologyCommand>());
   const technologyFlight = shallowRef<TechnologyGroup>();
-  const technologySaving = useDelayedPending(
-    () => !!technologyFlight.value && technologyFlight.value !== "grain",
-  );
-  const grainSaving = useDelayedPending(() => technologyFlight.value === "grain", 500);
   const technologyFailure = shallowRef<{ group: TechnologyFailureGroup; uncertain: boolean }>();
 
   const technologyBases = new WeakMap<TechnologyCommand, string>();
@@ -320,8 +315,6 @@ export function useTechnologyWrites({
   return {
     technologyIntents,
     technologyFlight,
-    technologySaving,
-    grainSaving,
     technologyFailure,
     reconcileTechnology,
     setTechnologyIntent,

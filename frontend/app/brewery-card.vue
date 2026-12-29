@@ -179,7 +179,7 @@ watch(
   (visible) => {
     const target = opening.value?.destination.target;
     indicator.value =
-      visible && target
+      visible && target && !opening.value?.failure
         ? { name: target.name, id: target.name === "recipe" ? target.id : target.batchId }
         : undefined;
   },
@@ -334,7 +334,12 @@ async function openDestination(destination: Destination) {
   }
   const origin = screen.value;
   const hostWindow = props.scrollHost?.ownerDocument.defaultView ?? window;
-  const request = { destination, reading: true };
+  if (opening.value?.destination === destination && opening.value.reading) return;
+  const request: Opening = {
+    destination,
+    reading: true,
+    failure: opening.value?.destination === destination ? opening.value.failure : undefined,
+  };
   opening.value = request;
   const valid = () =>
     opening.value === request &&
@@ -637,7 +642,13 @@ provide(missingBatchRoute, leaveMissingBatch);
         <code v-if="!opening.failure.message && opening.failure.path !== undefined">{{
           opening.failure.path
         }}</code>
-        <ha-button appearance="plain" @click="openDestination(opening.destination)">
+        <ha-button
+          appearance="plain"
+          :disabled.prop="opening.reading"
+          :loading.prop="opening.reading && showOpening"
+          :aria-busy="opening.reading"
+          @click="openDestination(opening.destination)"
+        >
           {{ i18n.t("ui.actions.retry") }}
         </ha-button>
       </ha-alert>

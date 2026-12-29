@@ -208,9 +208,7 @@ async function open(page, url, language, dark, mode) {
   assert.equal(initialPreviews, 1);
   assert.equal(await expandedCalls(), 0);
   await range.click();
-  await card
-    .getByText(ru ? "Расчёт диапазона сценариев…" : "Calculating scenario range…")
-    .waitFor();
+  await card.locator(".calculation[aria-busy=true]").waitFor();
   await heading.press("Enter");
   await heading.and(card.locator('[aria-expanded="true"]')).waitFor();
 
@@ -526,7 +524,7 @@ async function open(page, url, language, dark, mode) {
       // Reset the TTL with an explicit request after installing the browser clock.
       await page.clock.install();
       await search.click();
-      await search.and(card.locator(":not([disabled])")).waitFor();
+      await card.locator(".calculation[aria-busy=false]").waitFor();
       const panel = await basis.elementHandle();
       const summary = await heading.elementHandle();
       await heading.focus();
@@ -541,13 +539,17 @@ async function open(page, url, language, dark, mode) {
               .length,
         );
       const before = await heavyCalls();
-      await page.clock.fastForward(15_000);
-      await basis.waitFor({ state: "hidden" });
-      assert.equal(await basis.locator("p").count(), 0);
+      const agingFacts = (await basis.locator("p").allTextContents()).slice(0, 2);
+      assert.match(agingFacts[0], /Magnum.*0\.9773/s);
+      assert.match(agingFacts[1], /East Kent Golding.*0\.9804/s);
+      await page.clock.pauseAt(await page.evaluate(() => Date.now() + 200));
+      await page.clock.runFor(15_001);
+      await page.clock.resume();
+      await basis.getByText(/^smph-refresh/).waitFor({ state: "detached" });
+      assert.deepEqual(await basis.locator("p").allTextContents(), agingFacts);
+      assert.equal(await heading.getAttribute("aria-expanded"), "true");
       assert.equal(
-        await card
-          .locator(".calculation h4")
-          .evaluate((node) => node.getRootNode().activeElement === node),
+        await summary.evaluate((node) => node.getRootNode().activeElement === node),
         true,
       );
       assert.equal(await heavyCalls(), before);
@@ -730,10 +732,30 @@ const editorQa = {
       const checkBatch = card.getByRole("button", { name: "Check batch state", exact: true });
       await checkBatch.waitFor();
       assert.equal(await save.evaluate((node) => node.disabled), true);
+      const recovery = card.locator(".recovery");
+      const button = recovery.locator("ha-button").filter({ hasText: "Check batch state" });
       await page.evaluate(() => (window.fixture.holdHopRead = Promise.withResolvers()));
       await checkBatch.click();
-      await card.locator(".recovery [role=status]").waitFor();
-      assert.equal(await checkBatch.evaluate((node) => node.disabled), true);
+      await recovery.and(card.locator("[aria-busy=true]")).waitFor();
+      await page.evaluate(() => {
+        window.fixture.holdHopRead.reject({ code: "unauthorized" });
+        delete window.fixture.holdHopRead;
+      });
+      const failure = recovery.getByText("Could not read the batch. Try checking again.");
+      await failure.waitFor();
+      const bounds = await failure.boundingBox();
+      const reads = () =>
+        page.evaluate(
+          () => window.calls.filter(({ type }) => type === "brewery/batches/get").length,
+        );
+      const previousReads = await reads();
+      await page.evaluate(() => (window.fixture.holdHopRead = Promise.withResolvers()));
+      await checkBatch.click();
+      await recovery.and(card.locator("[aria-busy=true]")).waitFor();
+      assert.equal(await button.evaluate((node) => node.disabled), true);
+      assert.deepEqual(await failure.boundingBox(), bounds);
+      await button.evaluate((node) => node.click());
+      assert.equal(await reads(), previousReads + 1);
       await page.evaluate(() => {
         window.fixture.holdHopRead.resolve();
         delete window.fixture.holdHopRead;

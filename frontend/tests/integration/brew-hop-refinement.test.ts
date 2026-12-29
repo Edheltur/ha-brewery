@@ -242,7 +242,7 @@ it("ignores an abandoned ACK, then accepts the later authoritative revision duri
   oldWrite.resolve({ outcome: "applied", state: corrected });
   await new Promise<void>((resolve) => setTimeout(resolve, 0));
   expect(fixture.root.querySelector(".refinement")?.textContent).toContain("31.5");
-  expect(fixture.root.querySelector(".refinement")?.textContent).toContain("Finding hop doses");
+  expect(fixture.root.querySelector(".refinement")?.getAttribute("aria-busy")).toBe("true");
   fixture.push(corrected);
   newSearch.resolve({ ...proposal, proposal_id: "new-proposal" });
   await waitForUi(() =>

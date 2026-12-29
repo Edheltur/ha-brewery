@@ -46,19 +46,14 @@ const mass = computed(() => {
   <div
     v-if="reserveStatus"
     class="status"
-    :class="{ quiet: !outdated && !pending }"
-    :aria-hidden="(!outdated && !pending) || undefined"
-    role="status"
+    :class="{ quiet: !outdated }"
+    :aria-hidden="!outdated || undefined"
   >
-    <span class="indicator" aria-hidden="true"><ha-spinner v-if="pending" /></span>
-    {{
-      i18n.t(
-        pending && !outdated
-          ? "ui.planning.grain_preview_pending"
-          : "ui.planning.grain_preview_outdated",
-      )
-    }}
+    {{ i18n.t("ui.planning.grain_preview_outdated") }}
   </div>
+  <span v-if="pending" class="sr" role="status">
+    {{ i18n.t("ui.planning.grain_preview_pending") }}
+  </span>
 </template>
 
 <style scoped>
@@ -94,12 +89,11 @@ dd.outdated {
 .quiet {
   visibility: hidden;
 }
-.indicator {
-  flex: 0 0 0.875em;
-  block-size: 0.875em;
-}
-ha-spinner {
-  display: block;
-  --ha-spinner-size: 0.875em;
+.sr {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 </style>
