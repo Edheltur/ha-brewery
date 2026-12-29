@@ -122,12 +122,14 @@ async function passports(page, url) {
     [499, true],
     [501, false],
   ]) {
+    const previousError = await error.elementHandle();
     await page.evaluate(() => window.fixture.holdPassportList());
     await retry.evaluate((node) => node.click());
     await page.clock.runFor(wait);
     assert.equal(await retry.evaluate((node) => node.loading), wait >= 500);
     assert.equal(await retry.evaluate((node) => node.disabled), true);
     assert.deepEqual([await rectangle(error), await rectangle(retry)], boxes);
+    assert.equal(await previousError.evaluate((node) => node.isConnected), true);
     assert.equal(
       await section
         .locator("ha-button")
@@ -139,6 +141,8 @@ async function passports(page, url) {
     await page.evaluate((refuse) => window.fixture.finishPassportList(refuse), refusal);
     await page.clock.runFor(5);
     assert.equal(await reads(), before + (refusal ? 1 : 2));
+    assert.equal(await previousError.evaluate((node) => node.isConnected), false);
+    await previousError.dispose();
     if (refusal) {
       assert.equal(await retry.evaluate((node) => node.loading || node.disabled), false);
       assert.deepEqual([await rectangle(error), await rectangle(retry)], boxes);

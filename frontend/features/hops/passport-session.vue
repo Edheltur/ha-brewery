@@ -105,7 +105,7 @@ const focusReturn = shallowRef<HTMLElement>();
 const deleting = shallowRef<HTMLElement>();
 const loading = ref(false);
 const failure = ref<"refused" | "uncertain" | "conflict" | "review_create">();
-const loadFailed = ref(false);
+const failedRead = ref<number>();
 const listCurrent = ref(false);
 const retrying = ref(false);
 const showRetry = useDelayedPending(() => retrying.value);
@@ -195,13 +195,13 @@ async function load(explicit = false) {
     if (!live || version !== readVersion) return;
     if (unknown && unknown !== attempt.value) return;
     listCurrent.value = true;
-    loadFailed.value = false;
+    failedRead.value = undefined;
     passports.value = current;
     if (unknown && unknown === attempt.value) reconcile(unknown, current);
   } catch {
     if (live && version === readVersion) {
       listCurrent.value = false;
-      loadFailed.value = true;
+      failedRead.value = version;
     }
   } finally {
     if (live && version === readVersion) {
@@ -405,9 +405,11 @@ function save(facts: HopFacts, selection: HopSelection) {
       {{ locale.t("ui.states.component_unavailable") }}
     </p>
     <p v-if="failure" role="alert">{{ locale.t(`hop_passport.${failure}`) }}</p>
-    <p v-if="loadFailed" role="alert">{{ locale.t("hop_passport.refused") }}</p>
+    <p v-if="failedRead !== undefined" :key="`passport-list-failure-${failedRead}`" role="alert">
+      {{ locale.t("hop_passport.refused") }}
+    </p>
     <ha-button
-      v-if="(attempt && !pending) || loadFailed"
+      v-if="(attempt && !pending) || failedRead !== undefined"
       type="button"
       appearance="outlined"
       :disabled.prop="!connected || pending || loading"
