@@ -1216,7 +1216,10 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
     await waitForUi(() => expect(grams()).toBeFalsy());
     editHopPlan()!.click();
     await waitForUi(() => expect(grams()?.value).toBe("20"));
-    expect(hops()?.querySelector(".dose .original")?.textContent).toContain("Chinook");
+    expect(hops()?.querySelector(".dose .variety-field ha-input")).toHaveProperty(
+      "value",
+      "Chinook",
+    );
     conflictOnPreview = true;
     grams()!.value = "33";
     grams()!.dispatchEvent(new Event("input", { bubbles: true }));
@@ -2294,7 +2297,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
     editHopPlan()!.click();
     await waitForUi(() => {
       expect(grams()?.value).toBe("31.5");
-      expect(hops()?.querySelector(".calculation ha-expansion-panel")).toBeTruthy();
+      expect(hops()?.querySelectorAll(".calculation .addition-basis ul")).toHaveLength(2);
     });
     const basis = hops()?.querySelector(".calculation ha-expansion-panel");
     expect(basis?.textContent).toMatch(/Cascade.*07\/21\/2026.*F 0\.95/s);
