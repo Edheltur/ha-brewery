@@ -24,8 +24,8 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ sending: [boolean]; stale: [] }>();
 const { hass, i18n, onlineContext } = useRecipeScreenUi();
-function taskKey({ kind, recipe_name, due_date, water_l }: Suggestion) {
-  return JSON.stringify([kind, recipe_name, due_date, water_l]);
+function taskKey({ kind, recipe_name, water_l }: Suggestion) {
+  return JSON.stringify([kind, recipe_name, water_l]);
 }
 function savedDraft() {
   const draft = props.session?.draft;
@@ -41,12 +41,7 @@ const rows = ref(props.suggestions.map(newRow));
 const action = ref<"add" | "retry">();
 const loading = useDelayedPending(() => (props.visible ? action.value : undefined));
 function sameTask(a: Suggestion, b: Suggestion) {
-  return (
-    a.kind === b.kind &&
-    a.recipe_name === b.recipe_name &&
-    a.due_date === b.due_date &&
-    a.water_l === b.water_l
-  );
+  return a.kind === b.kind && a.recipe_name === b.recipe_name && a.water_l === b.water_l;
 }
 const stale = ref(false);
 function markUnconfirmed(row: (typeof rows.value)[number]) {
@@ -124,13 +119,6 @@ const quantity = computed(() =>
     hass.value?.locale?.number_format,
   ),
 );
-
-function dueDate(date: string) {
-  return new Intl.DateTimeFormat(hass.value?.language, {
-    dateStyle: "medium",
-    timeZone: "UTC",
-  }).format(new Date(date + "T00:00:00Z"));
-}
 
 async function send(kind: "add" | "retry", event: MouseEvent) {
   const submitted = kind === "add" ? newSelection.value : retrySelection.value;
@@ -239,11 +227,7 @@ async function send(kind: "add" | "retry", event: MouseEvent) {
           />
           <span>{{ i18n.t(`tasks.preparation_labels.${row.task.kind}`) }}</span>
         </div>
-        <div class="task-details">
-          <span v-if="row.task.due_date">
-            {{ i18n.t("tasks.fields.due_date") }}
-            <time :datetime="row.task.due_date">{{ dueDate(row.task.due_date) }}</time>
-          </span>
+        <div v-if="row.task.water_l !== undefined || row.outcome" class="task-details">
           <span v-if="row.task.water_l !== undefined">
             {{ quantity.quantity({ value: row.task.water_l, unit: "l" }, "waterPlan") }}
           </span>
@@ -336,9 +320,6 @@ async function send(kind: "add" | "retry", event: MouseEvent) {
 .task-details {
   color: var(--secondary-text-color);
   font-size: var(--ha-font-size-s, 12px);
-}
-.task-details:empty {
-  display: none;
 }
 .success {
   color: var(--success-color);

@@ -1,6 +1,5 @@
 """Suggestions derived from the saved plan before brewing."""
 
-from datetime import date, datetime
 from math import isfinite
 from typing import TYPE_CHECKING, Literal, NamedTuple
 
@@ -19,7 +18,6 @@ class PreparationSuggestion(NamedTuple):
 
     kind: PreparationKind
     recipe_name: str
-    due_date: str | None = None
     water_l: float | None = None
 
 
@@ -36,19 +34,8 @@ def preparation_tasks(
     """Derive ice and water tasks from the saved plan and its recipe basis."""
     name = recipe["beerjson"]["name"]
     tasks: list[PreparationSuggestion] = []
-    brew = batch["brew"]
     if cooling and suggests_ice(batch.get("clarifications", {})):
-        planned = datetime.fromisoformat(brew["planned_at"].replace("z", "Z"))
-        due_ordinal = planned.date().toordinal() - 4
-        tasks.append(
-            PreparationSuggestion(
-                "freeze_prechiller_ice",
-                name,
-                due_date=date.fromordinal(due_ordinal).isoformat()
-                if due_ordinal > 0
-                else None,
-            )
-        )
+        tasks.append(PreparationSuggestion("freeze_prechiller_ice", name))
     water = batch.get("water_plan", {})
     mash = water.get("mash_water_volume")
     sparge = water.get("sparge_water_volume")

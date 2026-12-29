@@ -3099,7 +3099,10 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
                   : {}),
               },
             },
-            suggest_ice: cooling.use_prechiller === true && cooling.chiller_type !== "none",
+            preparation_tasks:
+              cooling.use_prechiller === true && cooling.chiller_type !== "none"
+                ? [{ kind: "freeze_prechiller_ice", recipe_name: stout.recipe.beerjson.name }]
+                : [],
             revision,
             recipe_revision: recipeRevision,
             water_targets: targets,
@@ -3557,7 +3560,12 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   await click("Edit water preparation");
   enter("sparge_water_reserve_volume", "4");
   changeSelector(prechiller()!, true);
-  await waitForUi(() => expect(root.textContent).toContain("Freeze ice for the pre-chiller"));
+  const iceTasks = () =>
+    [...root.querySelectorAll(".tasks li")].filter((row) =>
+      row.textContent?.includes("Freeze ice for the pre-chiller"),
+    );
+  await waitForUi(() => expect(iceTasks()).toHaveLength(1));
+  expect(root.textContent).not.toContain("3–4 days");
   expect(coolingWrites()[3]).toMatchObject({
     expected_revision: 8,
     changes: { use_prechiller: true },

@@ -1186,7 +1186,13 @@ class ExportReportWebSocketTest(WebSocketTestCase):
             expected_revision=plan["revision"],
             changes={"chiller_type": "immersion", "use_prechiller": True},
         )
-        self.assertTrue((await batch("get"))["suggest_ice"])
+        ice = "freeze_prechiller_ice"
+        self.assertEqual(
+            [task["kind"] for task in (await batch("get"))["preparation_tasks"]].count(
+                ice
+            ),
+            1,
+        )
         self.assertIn("Planned heat temperature: 72 °C", (await beer())["notes"])
         heat_output = await beer()
         self.assertIn("Planned heat duration: 900 s", heat_output["notes"])
@@ -1203,8 +1209,6 @@ class ExportReportWebSocketTest(WebSocketTestCase):
         )
         batch_id = original_id
         mix = await confirm("mix")
-        self.assertFalse(mix["suggest_ice"])
-        ice = "freeze_prechiller_ice"
         self.assertNotIn(ice, {task["kind"] for task in mix["preparation_tasks"]})
         refused = await self._batch_command(
             "send_preparation",
@@ -1217,8 +1221,9 @@ class ExportReportWebSocketTest(WebSocketTestCase):
         self.assertNotIn("Prechiller:", (await beer())["notes"])
         self.client = self._connect(admin=False)
         plan = await confirm("heat", **heat)
-        self.assertTrue(plan["suggest_ice"])
-        self.assertIn(ice, {task["kind"] for task in plan["preparation_tasks"]})
+        self.assertEqual(
+            [task["kind"] for task in plan["preparation_tasks"]].count(ice), 1
+        )
 
         plan = await confirm("boil", duration_seconds=1200)
         self.assertEqual(

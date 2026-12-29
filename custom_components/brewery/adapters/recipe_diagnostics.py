@@ -16,7 +16,6 @@ from custom_components.brewery.domain.calculations.recipe_scaling import (
 )
 from custom_components.brewery.domain.calculations.recipe_style import (
     BjcpFamily,
-    recipe_style_ranges,
 )
 from custom_components.brewery.domain.calculations.water_volumes import (
     UnsupportedMashError,
@@ -44,6 +43,10 @@ if TYPE_CHECKING:
     from custom_components.brewery.domain.calculations.recipe_composition import (
         RecipeComposition,
     )
+    from custom_components.brewery.domain.calculations.recipe_style import StyleRange
+    from custom_components.brewery.domain.calculations.water_volumes import (
+        WaterVolumeDefaults,
+    )
     from custom_components.brewery.domain.efsm.addition_timing import (
         PhaseReason,
         RecipeAddition,
@@ -63,11 +66,15 @@ if TYPE_CHECKING:
 
 
 def _water_issues(
-    recipe: Recipe, saved_volumes: tuple[bool, bool] | None
+    recipe: Recipe,
+    saved_volumes: tuple[bool, bool] | None,
+    original_volumes: WaterVolumeDefaults | ValueError | OverflowError | None,
 ) -> list[RecipeDiagnostic]:
     result: list[RecipeDiagnostic] = []
     try:
-        mash, sparge, _ = water_volume_defaults(recipe)
+        if isinstance(original_volumes, (ValueError, OverflowError)):
+            raise original_volumes
+        mash, sparge, _ = original_volumes or water_volume_defaults(recipe)
     except UnsupportedMashError as error:
         result.append(
             {
@@ -358,11 +365,16 @@ def recipe_diagnostics(
     original: Recipe | None = None,
     mode: str | None = None,
     saved_volumes: tuple[bool, bool] | None = None,
+    original_volumes: WaterVolumeDefaults | ValueError | OverflowError | None = None,
 ) -> list[RecipeDiagnostic]:
     """Describe limitations that can be determined before brewing."""
     beer = recipe["beerjson"]
     result = [
-        *_water_issues(original if original is not None else recipe, saved_volumes),
+        *_water_issues(
+            original if original is not None else recipe,
+            saved_volumes,
+            original_volumes,
+        ),
         *_combine_ingredient_issues(
             [
                 *_ingredient_issues(recipe),
@@ -464,7 +476,7 @@ def project_bjcp_style(
     return result
 
 
-def style_diagnostics(beer: RecipeType, match: Style | None) -> list[RecipeDiagnostic]:
+def style_diagnostics(ranges: list[StyleRange]) -> list[RecipeDiagnostic]:
     """Describe deviations from the same intervals used for recipe targets."""
     deviations: list[DiagnosticRange] = [
         {
@@ -474,7 +486,7 @@ def style_diagnostics(beer: RecipeType, match: Style | None) -> list[RecipeDiagn
             "value": interval.value,
             "unit": interval.unit,
         }
-        for interval in recipe_style_ranges(beer, match)
+        for interval in ranges
         if interval.outside
     ]
     return (

@@ -351,7 +351,7 @@ def _read_recipe_result(store: DocumentStore, recipe_id: str) -> RecipeResult | 
             }
             for interval in ranges
         ]
-    result["diagnostics"] = diagnostics + style_diagnostics(beerjson, match)
+    result["diagnostics"] = diagnostics + style_diagnostics(ranges)
     return result
 
 
@@ -720,9 +720,9 @@ def _export_command(
             original = saved.payload if saved is not None else None
             effective = profiles = None
             if original is not None:
-                if planning.scaling_outdated(batch, original):
+                effective = planning.checked_effective_recipe(batch, original)
+                if effective is None:
                     raise RecipeScaleOutdatedError
-                effective = planning.effective_recipe(batch, original)
                 profiles = planning.calculated_water_profiles(batch, original=original)
         exported = export_batch(
             batch,

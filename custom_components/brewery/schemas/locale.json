@@ -1216,12 +1216,6 @@
           ],
           "maxProperties": 5
         },
-        "fields": {
-          "description": "Срок выполнения задачи.",
-          "$ref": "#/$defs/message_map",
-          "required": ["due_date"],
-          "maxProperties": 1
-        },
         "results": {
           "type": "object",
           "properties": {
@@ -1235,7 +1229,7 @@
           "additionalProperties": { "$ref": "#/$defs/message" }
         }
       },
-      "required": ["title", "preparation", "preparation_labels", "actions", "fields", "results"],
+      "required": ["title", "preparation", "preparation_labels", "actions", "results"],
       "additionalProperties": false
     },
     "hop_plan": {"$ref": "#/$defs/message_map", "required": ["summary_forecast", "summary_target", "refinement_target", "start_forecast", "summary_recipe", "summary_manual", "summary_outdated", "summary_recipe_dose", "unknown_stage", "unknown_timing", "reference_details", "saved_range", "saved_range_unavailable", "saved_range_basis", "range_mark_forecast", "range_mark_target", "range_mark_outside", "coverage_known", "coverage_unknown", "pin_changed", "confirm_pin", "passport_changed", "choose_package", "title", "edit", "reference", "estimated_on", "recipe_dose", "variety", "grams", "correction", "correction_hint", "changed", "reopen", "review", "search", "searching", "expired", "timeout", "failed", "range_action", "range_pending", "range_result", "range_unavailable", "range_partial", "range_label_result", "range_explanation", "original_comparison", "current_comparison", "label", "aged", "conditional", "real_forecast", "neutral", "basis", "current_range_unavailable", "editor_bitterness", "editor_smph", "target", "author", "day_42", "kettle_volume", "evaporation", "unknown_factor", "saved_forecast", "confirmed", "unreachable", "unconfirmed", "missing_input", "outside_model", "unsupported_addition", "ambiguous_gravity", "budget", "capped_improvement", "beer_age_assumption", "residual_unknown", "residual_included", "one_pass_cooling", "pellet_assumption", "dose_limit", "missing_original_gravity", "missing_boil", "missing_pre_boil_volume", "missing_chiller", "missing_extract_contribution", "missing_cooling_sugar_distribution", "dry_sugar_basis", "addition", "aging_decrease", "aging_increase", "aging_unknown", "apply_aged", "apply_label", "compare_doses", "compare_forecasts", "current_dose", "no_correction_group", "missing_package", "preview_invalid", "preview_initial", "preview_updating", "outside_group", "doses_already_match", "alternatives_unavailable", "search_status", "fallback_dose", "editor_replace_package", "editor_recheck_failed", "editor_not_evaluated", "editor_nonmass", "editor_variety_error", "editor_dose_error", "editor_aging_days", "editor_dates_differ", "editor_read_conflict", "editor_check_batch", "editor_save_uncertain", "editor_check_save", "editor_save_verified", "editor_save_conflict", "editor_local_package"], "maxProperties": 121},
@@ -1364,7 +1358,6 @@
             "edit_cooling": {"type": "string"},
             "chiller_unspecified": {"type": "string"},
             "prechiller_not_applicable": {"type": "string"},
-            "prepare_ice": {"type": "string"},
             "grain_preparation": {"type": "string"},
             "grain_preview_error": {"type": "string"},
             "water_preparation": {"type": "string"},
@@ -1520,7 +1513,6 @@
             "edit_cooling",
             "chiller_unspecified",
             "prechiller_not_applicable",
-            "prepare_ice",
             "grain_preparation",
             "grain_preview_error",
             "water_preparation",
