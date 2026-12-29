@@ -8,7 +8,7 @@ const props = defineProps<{
   anchors: readonly FermentationAnchor[];
   report?: boolean;
   visible: boolean;
-  onLinked?: () => void;
+  onLinked?: (ids: readonly string[]) => void;
 }>();
 const register = inject(fermentationOutletKey, undefined);
 const outlet = useTemplateRef<HTMLElement>("outlet");

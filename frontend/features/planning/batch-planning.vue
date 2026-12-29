@@ -1352,7 +1352,7 @@ watch(technologyEditable, (editable) => {
           :batch-id="batch.batch.id"
           :anchors="portions"
           :visible="tab === 'fermentation'"
-          :on-linked="retryReload"
+          :on-linked="session.refreshFermentation"
         />
       </div>
       <div

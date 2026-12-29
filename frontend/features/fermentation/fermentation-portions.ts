@@ -23,7 +23,7 @@ export interface FermentationOutlet {
   target: HTMLElement;
   anchors: readonly FermentationAnchor[];
   report: boolean;
-  onLinked?: () => void;
+  onLinked?: (ids: readonly string[]) => void;
 }
 
 export const fermentationOutletKey: InjectionKey<(outlet: FermentationOutlet) => () => void> =

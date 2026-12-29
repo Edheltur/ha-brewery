@@ -17,18 +17,18 @@ const props = defineProps<{
   anchors: readonly FermentationAnchor[];
   report?: boolean;
   visible: boolean;
-  onLinked?: () => void;
+  onLinked?: (ids: readonly string[]) => void;
 }>();
 const { i18n, formatting, hass, admin, onlineContext } = useRecipeScreenUi();
 const confirmed = new Set<string>();
 
 function refreshConfirmedLinks() {
   if (!props.visible || !props.onLinked || !admin.value || !onlineContext.value) return;
-  const needsRefresh = props.anchors.some(
-    (link) => confirmed.has(link.id) && !hasFermentation(link),
-  );
+  const ids = props.anchors
+    .filter((link) => confirmed.has(link.id) && !hasFermentation(link))
+    .map(({ id }) => id);
   confirmed.clear();
-  if (needsRefresh) props.onLinked();
+  if (ids.length) props.onLinked(ids);
 }
 
 function rememberLink(id: string) {
