@@ -1875,6 +1875,7 @@ const showCalculation = useDelayedPending(() => calculationPending.value);
         "
         role="alert"
         class="actions recovery"
+        :aria-busy="busyOperation === 'recheck'"
       >
         {{ t(attempted ? "hop_plan.editor_save_uncertain" : "hop_plan.editor_read_conflict") }}
         <ha-button

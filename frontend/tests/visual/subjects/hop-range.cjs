@@ -730,7 +730,7 @@ const editorQa = {
       assert.equal(await save.evaluate((node) => node.disabled), true);
       await page.evaluate(() => (window.fixture.holdHopRead = Promise.withResolvers()));
       await checkBatch.click();
-      await card.locator(".recovery [role=status]").waitFor();
+      await card.locator(".recovery[aria-busy=true]").waitFor();
       assert.equal(await checkBatch.evaluate((node) => node.disabled), true);
       await page.evaluate(() => {
         window.fixture.holdHopRead.resolve();
