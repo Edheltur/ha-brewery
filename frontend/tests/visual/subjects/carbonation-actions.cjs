@@ -37,8 +37,8 @@ module.exports = {
           fixture.carbonationWrites.some(({ expected_revision }) => expected_revision === revision),
         revision,
       );
-    async function save(revision) {
-      await click("save", form);
+    async function save(revision, key = "save") {
+      await click(key, form);
       await awaitWrite(revision);
       await form.waitFor({ state: "hidden" });
       const write = (await writes()).at(-1);
@@ -56,7 +56,15 @@ module.exports = {
       await dialog.and(page.locator("[data-after-show]")).waitFor({ state: "attached" });
       await dialog.getByRole("dialog").or(dialog.getByRole("alertdialog")).waitFor();
       if (mode === "escape") await (await action("cancel", dialog)).press("Escape");
-      else await click(mode === "cancel" ? "cancel" : "confirm_delete", dialog);
+      else
+        await click(
+          mode === "cancel"
+            ? "cancel"
+            : name === "delete_fact"
+              ? "confirm_delete_fact"
+              : "confirm_delete",
+          dialog,
+        );
       await dialog.waitFor({ state: "detached" });
       if (mode !== "confirm") {
         await page.waitForFunction(
@@ -100,7 +108,7 @@ module.exports = {
     await valveTrigger.click();
     assert.equal(await busy.evaluate((node) => node.disabled), false);
     await choose(busy);
-    const historical = await save(5);
+    const historical = await save(5, "historical");
     assert.equal(new Date(historical.started_at).toISOString(), "2026-10-23T09:15:23.000Z");
     assert.equal(new Date(historical.ended_at).toISOString(), "2026-10-23T10:30:56.000Z");
     assert.equal(historical.spunding_assignments[0].source_id, "busy");
@@ -159,9 +167,14 @@ module.exports = {
     assert.equal(new Date(fact.at).toISOString(), "2026-10-25T03:30:24.000Z");
     const history = await action("history", historyPanel);
     await history.click();
-    await click("edit", historyPanel);
+    await click("edit_reading", historyPanel);
     await pressure.fill("0");
+    const priorSession = session;
     session = await save(10);
+    assert.deepEqual(session, {
+      ...priorSession,
+      facts: [...priorSession.facts.slice(0, -1), { ...fact, pressure_bar: 0 }],
+    });
     assert.equal(session.facts.at(-1).id, fact.id);
     assert.equal(session.facts.at(-1).pressure_bar, 0);
     await deletePrompt("delete_fact", "cancel", historyPanel);
@@ -183,7 +196,7 @@ module.exports = {
     assert.equal(session.destination, "Corrected Cornelius A");
     await click("finish");
     await form.locator("ha-textarea").getByRole("textbox").fill("Chilled overnight.\nTwo bottles.");
-    session = await save(13);
+    session = await save(13, "finish");
     assert.equal(session.final_measurements.note, "Chilled overnight.\nTwo bottles.");
     assert.ok(session.ended_at);
 

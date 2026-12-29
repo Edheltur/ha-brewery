@@ -1115,9 +1115,22 @@
         "deviation",
         "telemetry",
         "telemetry_missing",
-        "hours"
+        "hours",
+        "start",
+        "confirm_delete_fact",
+        "edit_reading",
+        "edit_entry",
+        "missing_temperature",
+        "missing_target",
+        "calculation_failed",
+        "unit_liter",
+        "unit_bar",
+        "days",
+        "minutes",
+        "before",
+        "after"
       ],
-      "maxProperties": 158
+      "maxProperties": 171
     },
     "batch": {
       "type": "object",

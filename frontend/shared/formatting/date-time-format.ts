@@ -16,6 +16,7 @@ export function formatDateTime(
   },
   now = new Date(),
   timeZone = hass.config?.time_zone ?? "UTC",
+  style: "default" | "compact" | "time" = "default",
 ): string | undefined {
   const instant = new Date(timestamp);
   if (!Number.isFinite(instant.getTime())) return undefined;
@@ -37,10 +38,10 @@ export function formatDateTime(
 
   return new Intl.DateTimeFormat(hass.language, {
     timeZone,
-    weekday: nearby ? "long" : undefined,
-    year: nearby ? undefined : "numeric",
-    month: "long",
-    day: "numeric",
+    weekday: style === "default" && nearby ? "long" : undefined,
+    year: style === "compact" || (style === "default" && !nearby) ? "numeric" : undefined,
+    month: style === "time" ? undefined : style === "compact" ? "short" : "long",
+    day: style === "time" ? undefined : "numeric",
     hour: hour12 === false ? "2-digit" : "numeric",
     minute: "2-digit",
     hourCycle: hour12 === undefined ? undefined : hour12 ? "h12" : "h23",
