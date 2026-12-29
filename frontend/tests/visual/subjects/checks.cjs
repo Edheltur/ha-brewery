@@ -255,22 +255,26 @@ module.exports = async function runSubject(name, scenarios, url, withPage) {
     return true;
   }
   if (name === "brew-hop-refinement") {
-    for (const width of [320, 360, 768]) {
+    for (const width of [320, 360]) {
       for (const language of ["en", "ru"]) {
-        await withPage(
-          { viewport: { width: width + 24, height: 900 } },
-          async (page) => {
-            const state = await scenarios[name].open(page, url, language, language === "ru");
-            assert.equal(
-              await state.card.evaluate((node) => node.getBoundingClientRect().width),
-              width,
-            );
-            await state.check();
-            await state.checkWrites();
-            console.log(name, width, language, "passed");
-          },
-          language,
-        );
+        for (const dark of [false, true]) {
+          await withPage(
+            { viewport: { width: width + 24, height: 900 } },
+            async (page) => {
+              const state = await scenarios[name].open(page, url, language, dark, true);
+              const size = await state.card.evaluate((node) => [
+                node.getBoundingClientRect().width,
+                getComputedStyle(node).fontSize,
+              ]);
+              assert.deepEqual(size, [width, "28px"]);
+              await state.check();
+              if (width === 320) await state.checkRecovery(dark);
+              else await state.checkWrites();
+              console.log(name, width, language, dark, "28px passed");
+            },
+            language,
+          );
+        }
       }
     }
     return true;

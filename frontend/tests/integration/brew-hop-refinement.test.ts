@@ -79,6 +79,23 @@ const calculate = "brewery/brews/calculate_hop_refinement";
 const apply = "brewery/brews/apply_hop_refinement";
 const reset = "brewery/brews/reset_hop_refinement";
 
+it("shows a start-plan forecast blocker in the standard action without calculating", async () => {
+  const fixture = brewFixture(
+    { ...heating, hop_refinement: { reason: "no_accepted_forecast" } },
+    () => {
+      throw new Error("Unexpected request");
+    },
+  );
+  await fixture.open();
+  const control = fixture.button("Refine hop doses")!;
+  expect(control).toHaveProperty("disabled", true);
+  expect(control.querySelector(".command-blocking-reason")?.textContent).toBe(
+    "The start plan has no IBU forecast.",
+  );
+  expect(control.querySelector("ha-icon")?.getAttribute("icon")).toBe("mdi:scale");
+  expect(fixture.callWS.mock.calls.some(([request]) => request.type === calculate)).toBe(false);
+});
+
 it("explains a calculation timeout and retries only on request", async () => {
   let attempts = 0;
   const fixture = brewFixture(heating, (request) => {
@@ -226,6 +243,33 @@ it("reconciles an apply with lost acknowledgement from live revision and proposa
   await waitForUi(() => expect(fixture.root.querySelector(".refinement")).toBeNull());
 });
 
+it("ignores an explicit readback that completes after a user change", async () => {
+  const heldRead = Promise.withResolvers<BrewState>();
+  const fixture = brewFixture(heating, (request) => {
+    if (request.type === calculate) return proposal;
+    if (request.type === apply) throw new Error("Connection lost");
+    throw new Error(String(request.type));
+  });
+  fixture.card.setConfig({});
+  await fixture.open();
+  const previousReads = fixture.readBrew.mock.calls.length;
+  fixture.readBrew.mockImplementationOnce(() => heldRead.promise);
+  await fixture.click("Refine hop doses");
+  await fixture.click("Apply");
+  await fixture.click("Check saved doses");
+  expect(fixture.readBrew).toHaveBeenCalledTimes(previousReads + 1);
+
+  fixture.card.hass = { ...fixture.client, user: { ...fixture.client.user!, id: "another-user" } };
+  await waitForUi(() => expect(fixture.button("Check saved doses")).toBeUndefined());
+  await fixture.open();
+  heldRead.resolve(corrected);
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  expect(fixture.button("Stop waiting")).toBeUndefined();
+  expect(fixture.button("Restore start-plan doses")).toBeUndefined();
+  expect(fixture.button("Refine hop doses")).toHaveProperty("disabled", false);
+  expect(fixture.callWS.mock.calls.filter(([request]) => request.type === apply)).toHaveLength(1);
+});
+
 it.each(["apply", "reset"] as const)(
   "allows a deliberate new %s after transport failure and a same-revision read",
   async (kind) => {
@@ -245,9 +289,14 @@ it.each(["apply", "reset"] as const)(
     }
     await fixture.open();
     await attempt();
+    await waitForUi(() => expect(fixture.button("Check saved doses")).toBeDefined());
+    expect(fixture.button("Stop waiting")).toBeUndefined();
+    await fixture.click("Check saved doses");
     await waitForUi(() => expect(fixture.button("Stop waiting")).toBeDefined());
     expect(writes()).toHaveLength(1);
-    expect(fixture.root.querySelector('[role="status"]')?.textContent).toContain("waiting");
+    expect(fixture.root.querySelector(".refinement")?.textContent).toContain(
+      "The outcome of the hop dose change is unknown",
+    );
     fixture.disconnect();
     await fixture.readyWithoutSnapshot();
     fixture.push(initial);
@@ -265,6 +314,128 @@ it.each(["apply", "reset"] as const)(
   },
 );
 
+it.each([
+  ["apply", "same"],
+  ["reset", "same"],
+  ["apply", "match"],
+  ["reset", "match"],
+  ["apply", "conflict"],
+  ["reset", "conflict"],
+] as const)("reconciles a pending %s at the local deadline with a %s read", async (kind, read) => {
+  const resetting = kind === "reset";
+  const command = resetting ? reset : apply;
+  const initial = brewSnapshot({
+    ...(resetting ? corrected : heating),
+    stage: "boil",
+    commands: [
+      {
+        kind: "transition",
+        name: "finish_boil",
+        to: "cooling",
+        skipped_actions: [],
+        blocking_actions: [],
+      },
+    ],
+  });
+  const closed = { ...initial, hop_refinement: undefined };
+  const accepted = {
+    ...closed,
+    revision: initial.revision + 1,
+    hop_correction: resetting ? undefined : corrected.hop_correction,
+  };
+  const heldWrite = Promise.withResolvers<{ outcome: "applied"; state: BrewState }>();
+  const fixture = brewFixture(initial, (request) => {
+    if (request.type === calculate) return proposal;
+    if (request.type === command) return heldWrite.promise;
+    throw new Error(String(request.type));
+  });
+  const button = resetting ? "Restore start-plan doses" : "Apply";
+  const check = "Check saved doses";
+  const stop = "Stop waiting";
+  const writes = () => fixture.callWS.mock.calls.filter(([request]) => request.type === command);
+  const panel = () => fixture.root.querySelector(".refinement");
+  const transition = () => fixture.root.querySelector(".transition ha-button");
+  await fixture.open();
+  const previousReads = fixture.readBrew.mock.calls.length;
+  vi.useFakeTimers();
+  try {
+    fixture.push({
+      ...initial,
+      hop_refinement: {
+        ...initial.hop_refinement,
+        deadline: new Date(Date.parse(initial.observed_at) + 1_000).toISOString(),
+      },
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    if (!resetting) {
+      fixture.button("Refine hop doses")!.click();
+      await vi.advanceTimersByTimeAsync(0);
+    }
+    fixture.button(button)!.click();
+    await vi.advanceTimersByTimeAsync(999);
+    expect(panel()?.getAttribute("aria-busy")).toBe("true");
+    expect(fixture.button(check)).toBeUndefined();
+    expect(transition()).toHaveProperty("disabled", false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(panel()?.getAttribute("aria-busy")).toBe("false");
+    expect(fixture.button(check)).toHaveProperty("disabled", false);
+  } finally {
+    vi.useRealTimers();
+  }
+  expect(fixture.socket.connected).toBe(true);
+  expect(fixture.button("Refine hop doses")).toBeUndefined();
+  expect(fixture.button(button)).toBeUndefined();
+  expect(fixture.button(stop)).toBeUndefined();
+  expect(transition()).toHaveProperty("disabled", false);
+  expect(fixture.readBrew).toHaveBeenCalledTimes(previousReads);
+  expect(writes()).toHaveLength(1);
+
+  async function finishLateWrite() {
+    heldWrite.resolve({
+      outcome: "applied",
+      state: { ...accepted, revision: accepted.revision + 1 },
+    });
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  }
+  if (read === "same") {
+    await finishLateWrite();
+    expect(fixture.button(check)).toHaveProperty("disabled", false);
+    expect(fixture.button(stop)).toBeUndefined();
+  }
+
+  const readback =
+    read === "same"
+      ? closed
+      : read === "match"
+        ? accepted
+        : {
+            ...accepted,
+            hop_correction: { ...corrected.hop_correction!, proposal_id: "different-proposal" },
+          };
+  fixture.readBrew.mockResolvedValueOnce(readback);
+  await fixture.click(check);
+  if (read === "same") {
+    expect(fixture.button(stop)).toBeDefined();
+    fixture.disconnect();
+    await fixture.readyWithoutSnapshot();
+    fixture.push(closed);
+    await waitForUi(() => expect(fixture.button(stop)).toBeUndefined());
+    await fixture.click(check);
+    await fixture.click(stop);
+    expect(panel()?.textContent).toContain("still unconfirmed");
+  } else {
+    expect(fixture.button(stop)).toBeUndefined();
+    if (read === "match") expect(panel()).toBeNull();
+    else expect(panel()?.textContent).toContain("The brew changed");
+  }
+  const settledText = panel()?.textContent;
+  if (read !== "same") await finishLateWrite();
+  expect(panel()?.textContent).toBe(settledText);
+  expect(fixture.button(check)).toBeUndefined();
+  expect(fixture.readBrew).toHaveBeenCalledTimes(previousReads + (read === "same" ? 2 : 1));
+  expect(writes()).toHaveLength(1);
+});
+
 it("ignores an abandoned ACK, then accepts the later authoritative revision during a new search", async () => {
   const oldWrite = Promise.withResolvers<{ outcome: "applied"; state: BrewState }>();
   const newSearch = Promise.withResolvers<typeof proposal>();
@@ -280,8 +451,13 @@ it("ignores an abandoned ACK, then accepts the later authoritative revision duri
   applyButton.tabIndex = 0;
   applyButton.focus();
   await fixture.click("Apply");
-  const heading = fixture.root.querySelector(".refinement h3");
+  const heading = fixture.root.querySelector(".refinement-focus");
   expect(fixture.root.activeElement).toBe(heading);
+  expect(fixture.button("Check saved doses")).toBeUndefined();
+  fixture.disconnect();
+  await fixture.readyWithoutSnapshot();
+  fixture.push(heating);
+  await waitForUi(() => expect(fixture.button("Check saved doses")).toBeDefined());
   await fixture.click("Check saved doses");
   await fixture.click("Stop waiting");
   await fixture.click("Refine hop doses");
@@ -311,7 +487,7 @@ it.each([
     "reading_outside_table",
     false,
     "Показание плотности вне таблицы поправок",
-    "Уточнить навески",
+    "Уточнить навески хмеля",
   ],
   [
     "en",
@@ -352,7 +528,7 @@ it.each([
 );
 
 it.each(["apply", "reset"] as const)(
-  "returns %s focus to the boil heading when a concurrent addition closes refinement",
+  "keeps focus on the refinement conflict when a concurrent addition closes an attempted %s",
   async (kind) => {
     const initial = { ...(kind === "apply" ? heating : corrected), stage: "boil" };
     const pending = Promise.withResolvers<{ outcome: "revision_conflict"; state: BrewState }>();
@@ -367,7 +543,7 @@ it.each(["apply", "reset"] as const)(
     control.tabIndex = 0;
     control.focus();
     await fixture.click(control.textContent!.trim());
-    expect(fixture.root.activeElement).toBe(fixture.root.querySelector(".refinement h3"));
+    expect(fixture.root.activeElement).toBe(fixture.root.querySelector(".refinement-focus"));
 
     const afterAddition = {
       ...initial,
@@ -375,13 +551,19 @@ it.each(["apply", "reset"] as const)(
       hop_refinement: undefined,
     };
     fixture.push(afterAddition);
-    await waitForUi(() => expect(fixture.root.querySelector(".refinement")).toBeNull());
-    const stage = fixture.root.querySelector(".stage h3");
-    expect(fixture.root.activeElement).toBe(stage);
+    await waitForUi(() =>
+      expect(fixture.root.querySelector(".refinement")?.textContent).toContain(
+        "The brew changed. Check the current doses.",
+      ),
+    );
+    expect(fixture.button("Refine hop doses")).toBeUndefined();
+    expect(fixture.button("Check saved doses")).toBeUndefined();
+    const status = fixture.root.querySelector(".refinement-focus");
+    expect(fixture.root.activeElement).toBe(status);
 
     pending.resolve({ outcome: "revision_conflict", state: afterAddition });
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
-    expect(fixture.root.activeElement).toBe(stage);
+    expect(fixture.root.activeElement).toBe(status);
   },
 );
 
@@ -394,7 +576,7 @@ it.each(["Apply", "Keep current doses", "outside"] as const)(
     });
     await fixture.open();
     await fixture.click("Refine hop doses");
-    const heading = fixture.root.querySelector(".refinement h3");
+    const heading = fixture.root.querySelector(".refinement-focus");
     const applyButton = fixture.button("Apply")!;
     applyButton.tabIndex = 0;
     applyButton.focus();
@@ -413,7 +595,7 @@ it.each(["Apply", "Keep current doses", "outside"] as const)(
         hop_refinement: { ...context, basis: { ...basis, post_boil_ph: 5.3 } },
       });
       await waitForUi(() => expect(fixture.button("Apply")).toBeUndefined());
-      expect(fixture.root.querySelector(".refinement h3")).toBe(heading);
+      expect(fixture.root.querySelector(".refinement-focus")).toBe(heading);
       if (focus === "outside") expect(document.activeElement).toBe(outside);
       else expect(fixture.root.activeElement).toBe(heading);
       expect(fixture.callWS.mock.calls.filter(([r]) => r.type === calculate)).toHaveLength(1);

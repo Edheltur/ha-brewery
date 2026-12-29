@@ -6,7 +6,8 @@ import { actionFocusAvailable } from "../../shared/ha/ha-confirm-deletion";
 import { useRecipeScreenUi } from "../../shared/components/recipe-screen-ui";
 import { callBreweryWS, wsErrorCode } from "../../websocket/home-assistant";
 import type { BrewState, Commands } from "../../websocket/models.jsonschema";
-import { brewDisplay } from "./brew-display";
+import BrewActionRow from "./brew-action-row.vue";
+import { brewDisplay, type BrewActionDetail } from "./brew-display";
 import type { BrewMutation, BrewRequest } from "./use-brew-state";
 
 type Result = Commands["brewery/brews/calculate_hop_refinement"]["result"];
@@ -16,6 +17,7 @@ const props = defineProps<{
   state: BrewState;
   live: boolean;
   disabled: boolean;
+  hidden: boolean;
   stageFocus: () => HTMLElement | null;
   mutate: (request: BrewRequest, isCurrent?: () => boolean) => Promise<BrewMutation>;
   readSnapshot: (isCurrent?: () => boolean) => Promise<BrewState>;
@@ -42,16 +44,18 @@ watch(
   { immediate: true },
 );
 const context = computed(() => (expired.value ? undefined : props.state.hop_refinement));
-const enabled = computed(() => props.live && !props.disabled && canBrew.value);
+const enabled = computed(() => props.live && !props.disabled && !props.hidden && canBrew.value);
 const result = shallowRef<Result>();
 const action = shallowRef<"calculate" | "save">();
 const notice = shallowRef<string>();
+const readFailed = shallowRef(false);
 const uncertain = shallowRef<Attempt>();
 const checked = shallowRef<Attempt>();
 const checking = shallowRef<symbol>();
 const abandoned = shallowRef(false);
 const heading = useTemplateRef<HTMLElement>("heading");
-const search = useTemplateRef<HTMLElement>("search");
+const section = useTemplateRef<HTMLElement>("section");
+const search = () => section.value?.querySelector<HTMLElement>("#brew-hop-refinement-search");
 const apply = useTemplateRef<HTMLElement>("apply");
 let generation = 0;
 let writing: Attempt | undefined;
@@ -67,6 +71,7 @@ function invalidate() {
   notice.value = undefined;
   checked.value = undefined;
   checking.value = undefined;
+  readFailed.value = false;
   restoreFocus();
 }
 
@@ -83,6 +88,35 @@ watch(
   ],
   invalidate,
   { flush: "sync" },
+);
+function detachWrite() {
+  writing = undefined;
+  if (action.value === "save") action.value = undefined;
+}
+
+watch(
+  expired,
+  (closed) => {
+    // Keep the unresolved attempt available for readback after the deadline.
+    if (closed) detachWrite();
+  },
+  { flush: "sync" },
+);
+watch([() => props.live, () => hass.value?.connection, () => props.state.stage], detachWrite, {
+  flush: "sync",
+});
+watch(
+  () => hass.value?.connection,
+  (connection, _, onCleanup) => {
+    // A disconnect and ready can be coalesced into one unchanged live prop.
+    function disconnected() {
+      invalidate();
+      detachWrite();
+    }
+    connection?.addEventListener("disconnected", disconnected);
+    onCleanup(() => connection?.removeEventListener("disconnected", disconnected));
+  },
+  { immediate: true, flush: "sync" },
 );
 onScopeDispose(() => {
   invalidate();
@@ -106,12 +140,11 @@ function confirm(snapshot: BrewState) {
 }
 watch(() => props.state, confirm, { flush: "sync" });
 watch(
-  [() => props.state.batch_id, () => props.state.stage, () => hass.value?.user?.id],
+  [() => props.state.batch_id, () => hass.value?.user?.id, canBrew],
   () => {
     uncertain.value = undefined;
     abandoned.value = false;
-    writing = undefined;
-    if (action.value === "save") action.value = undefined;
+    detachWrite();
   },
   { flush: "sync" },
 );
@@ -142,10 +175,18 @@ function showError(error: unknown) {
 
 async function calculate() {
   const client = hass.value;
-  if (!client || !enabled.value || action.value || uncertain.value || context.value?.reason) return;
+  if (
+    !client ||
+    !enabled.value ||
+    action.value ||
+    uncertain.value ||
+    !context.value ||
+    context.value.reason
+  )
+    return;
   const epoch = ++generation;
   const { batch_id, revision } = props.state;
-  const trigger = search.value;
+  const trigger = search();
   const root = trigger?.getRootNode() as ShadowRoot | undefined;
   const hadFocus = root?.activeElement === trigger;
   clearResult();
@@ -160,8 +201,15 @@ async function calculate() {
     if (generation !== epoch || response.batch_id !== batch_id || response.revision !== revision)
       return;
     result.value = response;
-    if (response.proposal_id && hadFocus && root?.activeElement === trigger) {
-      void nextTick(() => apply.value?.focus({ preventScroll: true }));
+    if (response.proposal_id && hadFocus) {
+      void nextTick(() => {
+        if (
+          generation === epoch &&
+          apply.value &&
+          (root?.activeElement === trigger || actionFocusAvailable(apply.value))
+        )
+          apply.value.focus({ preventScroll: true });
+      });
     }
   } catch (error) {
     if (generation === epoch) showError(error);
@@ -172,7 +220,9 @@ async function calculate() {
 
 async function readBack() {
   const attempt = uncertain.value;
-  if (!props.live || !attempt || checking.value) return;
+  if (!enabled.value || !attempt || action.value === "save" || checking.value) return;
+  checked.value = undefined;
+  readFailed.value = false;
   const check = Symbol();
   checking.value = check;
   const isCurrent = () => uncertain.value === attempt && checking.value === check;
@@ -187,7 +237,7 @@ async function readBack() {
     )
       checked.value = attempt;
   } catch {
-    // The next live snapshot or explicit check can still confirm the write.
+    if (isCurrent()) readFailed.value = true;
   } finally {
     if (checking.value === check) checking.value = undefined;
   }
@@ -214,14 +264,23 @@ function stopWaiting() {
 }
 
 function restoreFocus(preferSearch = false) {
-  const panel = heading.value?.parentElement;
+  const panel = section.value;
   const root = panel?.getRootNode() as Document | ShadowRoot | undefined;
   const focused = root?.activeElement;
   if (!focused || !panel?.contains(focused)) return;
   void nextTick(() => {
-    if (focused.isConnected || root?.activeElement) return;
-    const target = (preferSearch ? search.value : heading.value) ?? props.stageFocus();
-    if (target?.isConnected && actionFocusAvailable(target)) {
+    const active = root?.activeElement;
+    if (
+      (focused.isConnected && !props.hidden && actionFocusAvailable(focused as HTMLElement)) ||
+      (active && active !== focused && active !== focused.ownerDocument.body)
+    )
+      return;
+    const target = [
+      preferSearch && !props.hidden ? search() : undefined,
+      props.hidden ? undefined : heading.value,
+      props.stageFocus(),
+    ].find((element) => element?.isConnected && actionFocusAvailable(element));
+    if (target) {
       target.focus({ preventScroll: true });
     }
   });
@@ -233,7 +292,6 @@ async function save(reset: boolean) {
   if (reset ? !props.state.hop_correction : !proposal) return;
   const { batch_id, revision } = props.state;
   const attempt = { batch: batch_id, revision, proposal };
-  const epoch = generation;
   const request = { batch_id, expected_revision: revision };
   writing = attempt;
   uncertain.value = attempt;
@@ -251,9 +309,9 @@ async function save(reset: boolean) {
       proposal
         ? { type: "brewery/brews/apply_hop_refinement", ...request, proposal_id: proposal }
         : { type: "brewery/brews/reset_hop_refinement", ...request },
-      () => uncertain.value === attempt,
+      () => writing === attempt && uncertain.value === attempt,
     );
-    if (uncertain.value === attempt) {
+    if (writing === attempt && uncertain.value === attempt) {
       if (reply.outcome === "revision_conflict") {
         uncertain.value = undefined;
         notice.value = "revision_conflict";
@@ -262,7 +320,7 @@ async function save(reset: boolean) {
       }
     }
   } catch (error) {
-    if (uncertain.value !== attempt) return;
+    if (writing !== attempt || uncertain.value !== attempt) return;
     const code = wsErrorCode(error);
     if (
       code === "hop_calculation_stale" ||
@@ -271,9 +329,7 @@ async function save(reset: boolean) {
       code === "unauthorized"
     ) {
       uncertain.value = undefined;
-      if (generation === epoch) showError(error);
-    } else {
-      await readBack();
+      showError(error);
     }
   } finally {
     if (writing === attempt) {
@@ -287,135 +343,179 @@ function leave() {
   clearResult();
   restoreFocus(true);
 }
-const showAction = useDelayedPending(() => action.value);
+const showSave = useDelayedPending(() => action.value === "save");
 const showCheck = useDelayedPending(() => Boolean(checking.value));
+const basis = computed(() => result.value?.basis ?? context.value?.basis);
+const target = computed(() => result.value?.target_ibu_42 ?? context.value?.target_ibu_42);
+const rowDetails = computed<BrewActionDetail[]>(() => {
+  const code = context.value?.reason;
+  if (code) {
+    const text = reason(code) ?? code;
+    return [{ text, blockingReason: true, diagnostic: { code, text, description: text } }];
+  }
+  return target.value === undefined || result.value !== undefined
+    ? []
+    : [{ text: `${i18n.value.t("brew.hop_refinement.target")} · ${number(target.value, 1)}` }];
+});
+const visible = computed(() =>
+  Boolean(context.value || uncertain.value || notice.value || abandoned.value),
+);
 </script>
 
 <template>
   <section
-    v-if="context"
+    v-if="visible"
+    v-show="!hidden"
+    ref="section"
     class="refinement"
     :aria-busy="Boolean(action || checking)"
     :aria-label="i18n.t('brew.hop_refinement.title')"
   >
-    <h3 ref="heading" tabindex="-1">{{ i18n.t("brew.hop_refinement.title") }}</h3>
-    <dl v-if="context.basis" class="basis">
-      <template v-for="field in ['volume', 'density', 'ph'] as const" :key="field">
-        <dt>{{ i18n.t(`brew.hop_refinement.${field}`) }}</dt>
-        <dd>
-          {{
-            number(
-              field === "volume"
-                ? context.basis.post_boil_l
-                : field === "density"
-                  ? context.basis.post_boil_sg
-                  : context.basis.post_boil_ph,
-              field === "density" ? 4 : 2,
-            )
-          }}
-          <span v-if="context.basis[`${field}_source`]">
-            ·
-            {{ i18n.translateOptional(`brew.hop_refinement.${context.basis[`${field}_source`]}`) }}
-          </span>
-          <span v-if="reason(context.basis[`${field}_issue`])">
-            · {{ reason(context.basis[`${field}_issue`]) }}
-          </span>
-        </dd>
-      </template>
-    </dl>
-    <table v-if="context.rows?.length">
-      <thead>
-        <tr>
-          <th scope="col">{{ i18n.t("brew.hop_refinement.hop") }}</th>
-          <th scope="col">{{ i18n.t("brew.hop_refinement.current") }}</th>
-          <th v-if="result?.proposal_id" scope="col">
-            {{ i18n.t("brew.hop_refinement.proposed") }}
-          </th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr v-for="(row, index) in context.rows" :key="row.index">
-          <th scope="row">
-            {{ row.name }}
-            <div class="timing">{{ display.authorCondition(row.timing) }}</div>
-          </th>
-          <td>{{ number(row.grams) }}</td>
-          <td v-if="result?.proposal_id">{{ number(result.proposed_grams?.[index]) }}</td>
-        </tr>
-      </tbody>
-    </table>
-    <dl v-if="context.target_ibu_42 !== undefined" class="basis">
+    <div ref="heading" tabindex="-1" class="refinement-focus">
+      <BrewActionRow
+        v-if="context"
+        id="brew-hop-refinement-search"
+        :label="i18n.t('brew.hop_refinement.search')"
+        :accessible-label="i18n.t('brew.hop_refinement.search')"
+        icon="mdi:scale"
+        :details="rowDetails"
+        :sparge="false"
+        :can-brew="canBrew"
+        :disabled="
+          !enabled || Boolean(action || uncertain || context.reason || result?.proposal_id)
+        "
+        :pending="action === 'calculate'"
+        :indicator="action === 'calculate'"
+        @activate="calculate"
+      />
+      <p v-if="context && state.hop_correction" role="status">
+        {{ i18n.t("brew.hop_refinement.accepted") }} ·
+        {{ i18n.t("brew.hop_refinement.saved_forecast") }} ·
+        {{ number(state.hop_correction.forecast.baseline_ibu, 1) }}
+        <template v-if="context.reason && target !== undefined">
+          · {{ i18n.t("brew.hop_refinement.target") }} · {{ number(target, 1) }}
+        </template>
+      </p>
+    </div>
+    <component
+      :is="result?.proposal_id ? 'div' : 'ha-expansion-panel'"
+      v-if="basis"
+      :header="result?.proposal_id ? undefined : i18n.t('brew.hop_refinement.inputs')"
+    >
+      <dl class="basis">
+        <template v-for="field in ['volume', 'density', 'ph'] as const" :key="field">
+          <dt>{{ i18n.t(`brew.hop_refinement.${field}`) }}</dt>
+          <dd>
+            {{
+              number(
+                field === "volume"
+                  ? basis.post_boil_l
+                  : field === "density"
+                    ? basis.post_boil_sg
+                    : basis.post_boil_ph,
+                field === "density" ? 4 : 2,
+              )
+            }}
+            <span v-if="basis[`${field}_source`]">
+              ·
+              {{ i18n.translateOptional(`brew.hop_refinement.${basis[`${field}_source`]}`) }}
+            </span>
+            <span v-if="reason(basis[`${field}_issue`])">
+              · {{ reason(basis[`${field}_issue`]) }}
+            </span>
+          </dd>
+        </template>
+      </dl>
+
+      <table v-if="context?.rows?.length">
+        <thead>
+          <tr>
+            <th scope="col">{{ i18n.t("brew.hop_refinement.current") }}</th>
+            <th v-if="result?.proposal_id" scope="col">
+              {{ i18n.t("brew.hop_refinement.proposed") }}
+            </th>
+          </tr>
+        </thead>
+        <tbody v-for="(row, index) in context.rows" :key="row.index">
+          <tr>
+            <th scope="rowgroup" :colspan="result?.proposal_id ? 2 : 1">
+              {{ row.name }}
+              <div class="timing">{{ display.authorCondition(row.timing) }}</div>
+            </th>
+          </tr>
+          <tr>
+            <td>{{ number(result ? result.current_grams[index] : row.grams) }}</td>
+            <td v-if="result?.proposal_id">{{ number(result.proposed_grams?.[index]) }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </component>
+    <dl v-if="result" class="basis forecasts">
       <dt>{{ i18n.t("brew.hop_refinement.target") }}</dt>
-      <dd>{{ number(context.target_ibu_42, 1) }}</dd>
-      <template v-if="result || state.hop_correction">
-        <dt>
-          {{
-            i18n.t(
-              result
-                ? "brew.hop_refinement.current_forecast"
-                : "brew.hop_refinement.saved_forecast",
-            )
-          }}
-        </dt>
-        <dd>
-          {{
-            number(result ? result.current.ibu_42 : state.hop_correction?.forecast.baseline_ibu, 1)
-          }}
-        </dd>
-      </template>
+      <dd>{{ number(target, 1) }}</dd>
+      <dt>{{ i18n.t("brew.hop_refinement.current_forecast") }}</dt>
+      <dd>{{ number(result.current.ibu_42, 1) }}</dd>
       <template v-if="result?.proposal_id">
         <dt>{{ i18n.t("brew.hop_refinement.proposed_forecast") }}</dt>
         <dd>{{ number(result.proposed_ibu_42, 1) }}</dd>
       </template>
     </dl>
     <p v-if="abandoned" role="status">{{ i18n.t("brew.hop_refinement.abandoned") }}</p>
-    <p v-if="uncertain || notice || result?.reason || context.reason" role="status">
+    <ha-spinner v-if="showSave" :aria-label="i18n.t('brew.hop_refinement.save')" />
+    <p v-if="action !== 'save' && (uncertain || notice || result?.reason)" role="status">
       {{
         uncertain
           ? i18n.t("brew.hop_refinement.unknown")
-          : (reason(notice ?? result?.reason ?? context.reason) ??
-            i18n.t("brew.hop_refinement.failed"))
+          : (reason(notice ?? result?.reason) ?? i18n.t("brew.hop_refinement.failed"))
       }}
     </p>
-    <div class="actions">
+    <p v-if="readFailed && uncertain" role="status">
+      {{ i18n.t("brew.hop_refinement.check_failed") }}
+    </p>
+    <div
+      class="actions"
+      v-if="
+        result?.proposal_id || (context && state.hop_correction) || (uncertain && action !== 'save')
+      "
+    >
       <template v-if="result?.proposal_id">
         <ha-button
+          class="brewery-button-wrap brewery-button-wrap-roomy"
           ref="apply"
+          appearance="filled"
+          variant="brand"
           :disabled="!enabled || Boolean(action || uncertain)"
-          :loading.prop="showAction && action === 'save' && writing?.proposal !== undefined"
           @click="save(false)"
         >
           {{ i18n.t("brew.hop_refinement.apply") }}
         </ha-button>
-        <ha-button @click="leave">{{ i18n.t("brew.hop_refinement.leave") }}</ha-button>
+        <ha-button
+          class="brewery-button-wrap brewery-button-wrap-roomy"
+          appearance="plain"
+          @click="leave"
+          >{{ i18n.t("brew.hop_refinement.leave") }}</ha-button
+        >
       </template>
       <ha-button
-        v-else
-        ref="search"
-        :disabled="!enabled || Boolean(action || uncertain || context.reason)"
-        :loading.prop="showAction && action === 'calculate'"
-        @click="calculate"
-      >
-        {{ i18n.t("brew.hop_refinement.search") }}
-      </ha-button>
-      <ha-button
-        v-if="state.hop_correction"
+        class="brewery-button-wrap brewery-button-wrap-roomy"
+        v-if="context && state.hop_correction"
         appearance="plain"
         :disabled="!enabled || Boolean(action || uncertain)"
-        :loading.prop="showAction && action === 'save' && writing?.proposal === undefined"
         @click="save(true)"
       >
         {{ i18n.t("brew.hop_refinement.reset") }}
       </ha-button>
       <ha-button
-        v-if="uncertain"
-        :disabled="!live || Boolean(checking)"
+        class="brewery-button-wrap brewery-button-wrap-roomy"
+        v-if="uncertain && action !== 'save'"
+        :disabled="!enabled || Boolean(checking)"
         :loading.prop="showCheck"
         @click="readBack"
       >
         {{ i18n.t("brew.hop_refinement.check") }}
       </ha-button>
       <ha-button
+        class="brewery-button-wrap brewery-button-wrap-roomy"
         v-if="uncertain && checked === uncertain"
         :disabled="!enabled"
         @click="stopWaiting"
@@ -430,11 +530,9 @@ const showCheck = useDelayedPending(() => Boolean(checking.value));
 .refinement {
   display: grid;
   gap: var(--ha-space-2);
-  padding: var(--ha-space-3);
-  border: 1px solid var(--divider-color);
-  border-radius: var(--ha-border-radius-sm);
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
-h3,
 p,
 dl,
 dd {
@@ -445,21 +543,31 @@ dd {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: var(--ha-space-1) var(--ha-space-2);
 }
+.forecasts {
+  grid-template-columns: minmax(0, 1fr) max-content;
+}
 dd,
 th {
   overflow-wrap: anywhere;
 }
 table {
   width: 100%;
+  table-layout: fixed;
+  border-spacing: 0;
 }
 th {
   text-align: start;
   font-weight: 500;
 }
+.refinement ha-spinner {
+  --ha-spinner-size: 24px;
+}
 .timing {
+  font-size: var(--ha-font-size-s, 12px);
   color: var(--secondary-text-color);
 }
 td {
+  padding-block-end: var(--ha-space-2, 8px);
   font-variant-numeric: tabular-nums;
 }
 .actions {

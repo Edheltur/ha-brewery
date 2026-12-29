@@ -569,7 +569,7 @@ if (brewHopRefinement) {
       rows: [
         {
           index: 0,
-          name: "Northern Brewer Cascade",
+          name: "Northern Brewer Cascade with a long cultivar designation",
           grams: 31.5,
           timing: { use: "add_to_boil", time: { value: 60, unit: "min" } },
         },
@@ -582,6 +582,14 @@ if (brewHopRefinement) {
       ],
     },
   };
+  const sample = state.commands.find(({ name }) => name === "measure_sample");
+  sample.form.schema = [
+    {
+      name: "refractometer",
+      label_key: "instruments.refractometer_brix_atc_32.title",
+      selector: { number: { mode: "box", step: "any", unit_of_measurement: "brix" } },
+    },
+  ];
 }
 const hopRefinementReport = hopReport && params.has("hopRefinementReport");
 const reportHopName = "Northern Brewer Cascade with a long cultivar designation";
@@ -628,7 +636,28 @@ let failBatchRead = false;
 let failRecipeRead = false;
 let failBrewSubscription = false;
 const blockerScenario = params.has("blockers");
+let rejectHopRead = false;
+let noHopProposal = false;
 window.fixture = {
+  hopContext(change, bump = false) {
+    state = {
+      ...state,
+      ...change,
+      revision: state.revision + Number(bump),
+    };
+    publish(state);
+  },
+  hopSnapshot: () => structuredClone(state),
+  failHopRead() {
+    rejectHopRead = true;
+  },
+  noHopProposal(value) {
+    noHopProposal = value;
+  },
+  hopConnection(connected) {
+    connection.connected = connected;
+    connection.dispatchEvent(new Event(connected ? "ready" : "disconnected"));
+  },
   carbonationWrites,
   get carbonationAckCount() {
     return carbonationAckCount;
@@ -1845,6 +1874,10 @@ const callWS = async (msg) => {
         }),
       };
     case "brewery/brews/get":
+      if (brewHopRefinement && rejectHopRead) {
+        rejectHopRead = false;
+        throw Error("Read failed");
+      }
       return readBrewState(msg.batch_id);
     case "brewery/brews/preview_gravity_raise":
       if (params.has("gravityPortions")) {
@@ -1886,19 +1919,28 @@ const callWS = async (msg) => {
         batch_id: state.batch_id,
         revision: state.revision,
         basis: brewHopBasis,
-        current: { status: "available", ibu_42: 25.3 },
-        current_grams: [31.5, 12.34],
+        current: { status: "available", ibu_42: state.hop_correction ? 24.9 : 25.3 },
+        current_grams: state.hop_refinement.rows.map((row) => row.grams),
         target_ibu_42: 26.1,
-        proposal_id: "native-refinement",
-        proposed_grams: [35, 12.34],
-        proposed_ibu_42: 26.1,
+        ...(noHopProposal
+          ? { reason: "unreachable" }
+          : {
+              proposal_id: "native-refinement",
+              proposed_grams: [35, 12.34],
+              proposed_ibu_42: 26.1,
+            }),
       };
     case "brewery/brews/apply_hop_refinement":
     case "brewery/brews/reset_hop_refinement": {
       if (!brewHopRefinement || msg.expected_revision !== state.revision) throw Error(msg.type);
       const apply = msg.type === "brewery/brews/apply_hop_refinement";
-      return new Promise((resolve) => {
+      return new Promise((resolve, reject) => {
         window.fixture.finishHopWrite = (conflict = false) => {
+          delete window.fixture.finishHopWrite;
+          if (conflict === "lost") {
+            reject(Error("Connection lost"));
+            return;
+          }
           state = { ...state, revision: state.revision + 1 };
           if (!conflict) {
             state.hop_refinement = {
@@ -1915,7 +1957,6 @@ const callWS = async (msg) => {
               : undefined;
           }
           publish(state);
-          delete window.fixture.finishHopWrite;
           resolve({ outcome: conflict ? "revision_conflict" : "applied", state });
         };
       });
@@ -2358,7 +2399,7 @@ const el = document.createElement("brewery-card");
 el.setConfig({});
 if (assignedRange) el.layout = "masonry";
 else if (!params.has("ordinaryCard")) el.layout = "panel";
-if (blockerScenario) {
+if (blockerScenario || (brewHopRefinement && params.has("large"))) {
   el.style.fontSize = "28px";
   el.style.setProperty("--ha-font-size-m", "28px");
 }

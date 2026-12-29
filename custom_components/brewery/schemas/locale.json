@@ -285,6 +285,9 @@
             "proposed": {"$ref": "#/$defs/message"},
             "target": {"$ref": "#/$defs/message"},
             "current_forecast": {"$ref": "#/$defs/message"},
+            "accepted": {"$ref": "#/$defs/message"},
+            "inputs": {"$ref": "#/$defs/message"},
+            "check_failed": {"$ref": "#/$defs/message"},
             "saved_forecast": {"$ref": "#/$defs/message"},
             "proposed_forecast": {"$ref": "#/$defs/message"},
             "calculate": {"$ref": "#/$defs/message"},
@@ -301,7 +304,7 @@
             "failed": {"$ref": "#/$defs/message"},
             "reasons": {"$ref": "#/$defs/message_map", "required": ["no_accepted_forecast", "no_adjustable_hops", "no_control", "missing_chiller", "missing_boil_time", "missing_evaporation", "missing_input", "invalid_volume", "invalid_density", "temperature_outside_correction", "reading_outside_table", "invalid_corrected_density", "invalid_ph", "different_composition", "plan_pre_boil_volume", "missing_plan", "unknown_volume_change", "unknown_extract_change", "outside_balance", "outside_model", "unsupported_addition", "ambiguous_gravity", "unreachable", "unconfirmed", "budget", "hop_calculation_busy", "hop_calculation_timeout", "hop_calculation_stale", "hop_refinement_closed", "revision_conflict", "unauthorized", "failed"]}
           },
-          "required": ["title", "volume", "density", "ph", "plan", "balance", "sample", "default", "hop", "current", "proposed", "target", "current_forecast", "saved_forecast", "proposed_forecast", "calculate", "save", "unknown", "search", "apply", "leave", "reset", "stop_waiting", "abandoned", "check", "cooling", "failed", "reasons"],
+          "required": ["title", "volume", "density", "ph", "plan", "balance", "sample", "default", "hop", "current", "proposed", "target", "current_forecast", "saved_forecast", "accepted", "inputs", "check_failed", "proposed_forecast", "calculate", "save", "unknown", "search", "apply", "leave", "reset", "stop_waiting", "abandoned", "check", "cooling", "failed", "reasons"],
           "additionalProperties": false
         },
         "fermentation": {"$ref": "#/$defs/message_map", "required": ["title", "create", "cancel", "created", "device", "name_first", "failed", "no_data", "unlinked", "no_start", "waiting", "active", "ended", "extract", "delta", "days", "hours", "minutes", "next_step", "final_extract", "recover", "continue", "reopen", "awaiting_link", "unknown", "unavailable", "checking", "offline", "status_failed", "working"], "maxProperties": 30},
