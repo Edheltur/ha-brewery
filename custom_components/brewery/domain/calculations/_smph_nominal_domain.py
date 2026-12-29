@@ -208,6 +208,8 @@ class NominalDomain:
             return False
         malt = 19 * (self.og - 1) * (1 + 1.7348 * (5.75 - ph) / 0.70)
         age_a = _CONVERSION * Binary64.sum(aging)
+        if self.profile.inputs is not None and self.profile.inputs.dilute_malt:
+            malt *= post_boil_l * concentration
         age_b = malt + _CONVERSION * 0.03066 * Binary64.sum(polyphenols)
         # Construction of the final rounded range checks finiteness.
         _ = age_a * mature + age_b

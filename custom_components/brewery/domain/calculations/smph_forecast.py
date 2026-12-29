@@ -202,6 +202,8 @@ def _end_ph(
 
 def kettle_inputs(profile: HotProfile) -> tuple[float, float]:
     """Return the nominal boil duration and post-boil volume."""
+    if profile.inputs is not None and profile.inputs.cooling_start_addition_l:
+        return profile.inputs.boil_minutes, profile.inputs.post_boil_l
     first = profile.spans[0]
     boil_minutes = first.temperature.end if first.boiling else 0.0
     post_boil_l = (
@@ -365,6 +367,7 @@ def forecast_batch(
     if spread > 0.001:
         return ForecastUnavailable.AMBIGUOUS_GRAVITY
     malt = 19 * (og - 1) * (1 + 1.7348 * (5.75 - ph) / 0.70)
+    malt *= post_boil_l * concentration if profile.dilutes_malt else 1.0
     age_a = _CONVERSION * fsum(aging_terms)
     age_b = malt + _CONVERSION * 0.03066 * fsum(
         p.polyphenols_mg_l for p in contributions

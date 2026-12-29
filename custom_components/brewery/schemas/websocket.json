@@ -83,7 +83,7 @@
     "HopCalculationMissingInput": {
       "title": "HopCalculationMissingInput",
       "type": "string",
-      "enum": ["original_gravity", "boil", "pre_boil_volume", "chiller", "extract_contribution"]
+      "enum": ["original_gravity", "boil", "pre_boil_volume", "chiller", "extract_contribution", "cooling_sugar_distribution"]
     },
     "HopCalculationColumn": {
       "title": "HopCalculationColumn",
@@ -173,6 +173,7 @@
         },
         "post_boil_l": {"type": "number", "exclusiveMinimum": 0},
         "evaporation_l": {"type": "number", "minimum": 0},
+        "dry_sugar_basis": {"const": true},
         "target": {
           "$ref": "#/$defs/HopCalculationForecast"
         },

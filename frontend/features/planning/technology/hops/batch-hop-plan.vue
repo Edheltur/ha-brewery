@@ -249,10 +249,10 @@ function snapshotIssue(snapshot: PackageSnapshot) {
   return t(reason ? `hop_passport.${reason}` : "hop_passport.aging_unavailable");
 }
 
-function snapshotBasis(snapshot: PackageSnapshot) {
+function snapshotBasisLines(snapshot: PackageSnapshot) {
   const { aging, passport } = snapshot;
   const assessed = t("hop_plan.estimated_on", { date: civilDate(snapshot.evaluated_on) });
-  if (!aging) return [assessed, snapshotIssue(snapshot)].filter(Boolean).join(" · ");
+  if (!aging) return [assessed, snapshotIssue(snapshot)].filter(Boolean);
   const { retail_storage: retail, home_storage: home } = passport.facts;
   const temperature = (value: number) => `${format.value(value)} °C`;
   return [
@@ -274,9 +274,11 @@ function snapshotBasis(snapshot: PackageSnapshot) {
           : temperature(home.temperature_c),
         home?.packaging ? t(`hop_passport.${home.packaging}`) : t("hop_passport.packaging_default"),
       ].join(" · ")}`,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  ].filter(Boolean);
+}
+
+function snapshotBasis(snapshot: PackageSnapshot) {
+  return snapshotBasisLines(snapshot).join(" · ");
 }
 
 function acceptedRange(range: ScenarioRange | undefined) {
@@ -354,6 +356,7 @@ function close(focus = true) {
   refreshAging.value = false;
   refreshError.value = false;
   calculationError.value = undefined;
+  calculationStale.value = false;
   base.value = undefined;
   if (!attempted.value) status.value = undefined;
   restoreEditFocus.value = focus;
@@ -482,7 +485,8 @@ watch(
   },
   { flush: "sync" },
 );
-const calculationError = ref<"stale" | "failed" | "timeout">();
+const calculationError = ref<"failed" | "timeout">();
+const calculationStale = ref(false);
 const searchResult = ref(false);
 const resultHeading = useTemplateRef<HTMLElement>("resultHeading");
 const basisPanel = useTemplateRef<HTMLElement>("basisPanel");
@@ -536,6 +540,7 @@ watch(
     calculation.value = undefined;
     searchResult.value = false;
     calculationError.value = undefined;
+    calculationStale.value = false;
     schedulePreview();
   },
   { flush: "sync" },
@@ -569,6 +574,13 @@ function schedulePreview() {
     previewScheduled.value = false;
     void calculate(false);
   }, 180);
+}
+
+function invalidateCalculation() {
+  calculation.value = undefined;
+  searchResult.value = false;
+  calculationError.value = undefined;
+  calculationStale.value = true;
 }
 
 async function calculate(search: boolean, range = false) {
@@ -615,6 +627,7 @@ async function calculate(search: boolean, range = false) {
     )
       return;
     calculationError.value = undefined;
+    calculationStale.value = false;
     calculation.value = response;
     if (!range) searchResult.value = search;
     aging.value = response.draft;
@@ -625,8 +638,7 @@ async function calculate(search: boolean, range = false) {
       requireReadback();
     } else {
       if (code === "hop_calculation_stale" || code === "hop_confirmation_stale") {
-        calculation.value = undefined;
-        calculationError.value = "stale";
+        invalidateCalculation();
       } else {
         calculationError.value = code === "hop_calculation_timeout" ? "timeout" : "failed";
       }
@@ -726,27 +738,93 @@ function applicable(kind: "label" | "aged", column: Column) {
 
 const comparisonKinds = ["label", "aged"] as const;
 const allDoseKinds = ["recipe_dose", ...comparisonKinds, "current_dose"] as const;
-const alternativesUnavailable = computed(() => {
-  const result = calculation.value;
-  return (
-    result &&
-    !result.label &&
-    !result.aged &&
-    !result.scenario_ranges?.label &&
-    !result.scenario_ranges?.aged &&
-    result.target.ibu_42 === undefined &&
-    result.original.ibu_42 === undefined &&
-    result.current.ibu_42 === undefined &&
-    !result.scenario_ranges?.original?.bounds &&
-    !result.scenario_ranges?.current?.bounds
-  );
-});
-const doseKinds = computed(() =>
-  !calculation.value || alternativesUnavailable.value
-    ? (["recipe_dose", "current_dose"] as const)
-    : allDoseKinds,
+const dosesChanged = computed(() =>
+  rows.value?.some((row) => {
+    const original = row.source.original;
+    const amount = original.amount && massInGrams(original.amount);
+    return (
+      row.dose.variety !== original.name ||
+      (!row.dose.unsupported_amount && parseDecimal(row.grams) !== amount)
+    );
+  }),
 );
-const sharedForecastReasons = computed(() => {
+function comparisonRange(kind: "original" | (typeof comparisonKinds)[number]) {
+  const ranges = calculation.value?.scenario_ranges;
+  const range = ranges?.[kind];
+  return range?.bounds && !samePassportValue(range, ranges?.current) ? range : undefined;
+}
+
+const alternatives = computed(() =>
+  comparisonKinds.filter((kind) => {
+    const result = calculation.value;
+    const column = result?.[kind];
+    if (!column || !result) return false;
+    if (
+      kind === "aged" &&
+      !proposed(column) &&
+      column.forecast.ibu_42 === undefined &&
+      samePassportValue(column.grams, result.label?.grams) &&
+      !result.scenario_ranges?.aged?.bounds
+    )
+      return false;
+    return (
+      column.grams.some(
+        (grams, index) => grams != null && grams !== parseDecimal(rows.value?.[index]?.grams ?? ""),
+      ) ||
+      (column.forecast.ibu_42 !== undefined && column.forecast.ibu_42 !== result.current.ibu_42) ||
+      (kind === "label" &&
+        column.scenario_forecast.ibu_42 !== undefined &&
+        column.scenario_forecast.ibu_42 !== column.forecast.ibu_42) ||
+      Boolean(comparisonRange(kind))
+    );
+  }),
+);
+const doseKinds = computed(() => [
+  "recipe_dose" as const,
+  ...alternatives.value.filter((kind) =>
+    calculation.value?.[kind]?.grams.some((grams) => grams != null),
+  ),
+  "current_dose" as const,
+]);
+const suppressedSearchStatuses = computed(() => {
+  const result = calculation.value;
+  if (!result || !searchResult.value) return [];
+  return [
+    ...new Set(
+      comparisonKinds.flatMap((kind) => {
+        const status = result[kind]?.status;
+        return status &&
+          status !== "confirmed" &&
+          !alternatives.value.includes(kind) &&
+          !forecastReasons.value.some((reason) => reason === status)
+          ? [status]
+          : [];
+      }),
+    ),
+  ];
+});
+const originalRange = computed(() => comparisonRange("original"));
+const searchConfirmed = computed(() =>
+  comparisonKinds.some((kind) => calculation.value?.[kind]?.status === "confirmed"),
+);
+const rangeDetails = computed(() => {
+  const ranges = calculation.value?.scenario_ranges;
+  if (!ranges) return [];
+  const entries = [
+    ["current_comparison", ranges.current],
+    ["original_comparison", ranges.original],
+    ["label", ranges.label],
+    ["aged", ranges.aged],
+  ] as const;
+  const unbounded = entries.filter(([, range]) => range && !range.bounds);
+  return [...new Set(unbounded.map(([, range]) => range?.coverage ?? "0/?"))].map((coverage) => ({
+    coverage,
+    labels: unbounded
+      .filter(([, range]) => (range?.coverage ?? "0/?") === coverage)
+      .map(([key]) => t(`hop_plan.${key}`)),
+  }));
+});
+const forecastReasons = computed<Exclude<Calculation["current"]["status"], "available">[]>(() => {
   const result = calculation.value;
   if (!result) return [];
   const forecasts = [
@@ -757,12 +835,23 @@ const sharedForecastReasons = computed(() => {
     result.label?.forecast,
     result.aged?.forecast,
   ];
-  const reasons = forecasts.flatMap((forecast) =>
-    forecast && forecast.ibu_42 === undefined && forecast.status !== "available"
-      ? [forecast.status]
-      : [],
-  );
-  return [...new Set(reasons.filter((reason, index) => reasons.indexOf(reason) !== index))];
+  const ranges: (ScenarioRange | undefined)[] = Object.values(result.scenario_ranges ?? {});
+  return [
+    ...new Set<Exclude<Calculation["current"]["status"], "available">>([
+      ...forecasts.flatMap((forecast) =>
+        forecast && forecast.ibu_42 === undefined && forecast.status !== "available"
+          ? [forecast.status]
+          : [],
+      ),
+      ...ranges.flatMap((range) =>
+        range?.reason &&
+        !range.bounds &&
+        !ranges.some((other) => other?.bounds && other.reason === range.reason)
+          ? [range.reason]
+          : [],
+      ),
+    ]),
+  ];
 });
 const missingDetails = computed(
   () => calculation.value?.missing_inputs?.map((reason) => t(`hop_plan.missing_${reason}`)) ?? [],
@@ -796,15 +885,7 @@ const hasCorrectionGroup = computed(() =>
 );
 
 function forecastText(forecast?: Calculation["current"]) {
-  if (forecast?.ibu_42 !== undefined) return ibuText(forecast.ibu_42);
-  if (
-    !forecast ||
-    sharedForecastReasons.value.some((reason) => reason === forecast.status) ||
-    (forecast.status === "missing_input" &&
-      (missingDetails.value.length || agingDetails.value.length))
-  )
-    return "—";
-  return t(`hop_plan.${forecast.status === "available" ? "missing_input" : forecast.status}`);
+  return forecast?.ibu_42 === undefined ? "—" : ibuText(forecast.ibu_42);
 }
 
 function doseText(row: Row, index: number, kind: (typeof allDoseKinds)[number]) {
@@ -843,7 +924,7 @@ function rangeText(range: ScenarioRange, labelOnly = false) {
   const [covered, total] = coverage?.split("/") ?? [];
   return [
     label,
-    covered !== total && t("hop_plan.range_partial"),
+    (coverage === undefined || covered !== total) && t("hop_plan.range_partial"),
     reason && t(`hop_plan.${reason}`),
   ]
     .filter(Boolean)
@@ -1089,8 +1170,7 @@ function submit(preview: boolean) {
       const packageId = conflict?.translation_placeholders?.package_id;
       if (!attempted.value?.acknowledged && code === "hop_confirmation_stale") {
         attempted.value = undefined;
-        calculation.value = undefined;
-        calculationError.value = "stale";
+        invalidateCalculation();
         status.value = undefined;
       } else if (
         !attempted.value?.acknowledged &&
@@ -1214,16 +1294,14 @@ function pinFacts(snapshot: PackageSnapshot) {
 function editorSnapshotBasis(snapshot: PackageSnapshot) {
   const days = snapshot.aging?.period_days;
   return [
-    snapshotBasis(snapshot),
+    ...snapshotBasisLines(snapshot),
     days &&
       t("hop_plan.editor_aging_days", {
         industrial: format.value(days[0]),
         retail: format.value(days[1]),
         home: format.value(days[2]),
       }),
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  ].filter(Boolean);
 }
 function assignedAA(row: Row) {
   const snapshot = estimate(row);
@@ -1555,7 +1633,7 @@ const showCalculation = useDelayedPending(() => calculationPending.value);
           </div>
         </div>
         <div class="calculation" :aria-busy="previewUpdating || Boolean(calculationPending)">
-          <h4 ref="resultHeading" tabindex="-1">{{ t("hop_plan.day_42") }}</h4>
+          <h4 ref="resultHeading" tabindex="-1">{{ t("hop_plan.editor_bitterness") }}</h4>
           <div class="actions">
             <ha-button
               type="button"
@@ -1566,9 +1644,8 @@ const showCalculation = useDelayedPending(() => calculationPending.value);
               >{{ t("hop_plan.range_action") }}</ha-button
             >
           </div>
-          <p v-if="calculationError" role="status">
-            {{ t(`hop_plan.${calculationError === "stale" ? "expired" : calculationError}`) }}
-          </p>
+          <p v-if="calculationStale" role="status">{{ t("hop_plan.expired") }}</p>
+          <p v-if="calculationError" role="status">{{ t(`hop_plan.${calculationError}`) }}</p>
           <p v-if="previewUpdating" role="status">
             {{ basisPresented ? t("hop_plan.reference") : "—" }}
           </p>
@@ -1584,7 +1661,7 @@ const showCalculation = useDelayedPending(() => calculationPending.value);
               <span>{{ t("hop_plan.current_comparison") }}</span>
               <strong>{{ forecastText(calculation.current) }}</strong>
             </div>
-            <small v-if="calculation.scenario_ranges?.current" class="current-range">
+            <small v-if="calculation.scenario_ranges?.current.bounds" class="current-range">
               {{ rangeText(calculation.scenario_ranges.current) }}
             </small>
           </div>
@@ -1595,7 +1672,7 @@ const showCalculation = useDelayedPending(() => calculationPending.value);
             <p v-for="reason in missingDetails" :key="reason">{{ reason }}</p>
             <p v-for="reason in agingDetails" :key="reason">{{ reason }}</p>
             <p
-              v-for="reason in sharedForecastReasons.filter(
+              v-for="reason in forecastReasons.filter(
                 (reason) =>
                   reason !== 'missing_input' || (!missingDetails.length && !agingDetails.length),
               )"
@@ -1604,59 +1681,83 @@ const showCalculation = useDelayedPending(() => calculationPending.value);
               {{ t(`hop_plan.${reason}`) }}
             </p>
 
+            <p v-for="status in suppressedSearchStatuses" :key="status">
+              {{ t("hop_plan.search_status", { status: t(`hop_plan.${status}`) ?? status }) }}
+            </p>
+            <p v-if="calculation.scenario_ranges && !calculation.scenario_ranges.current.bounds">
+              {{ t("hop_plan.current_range_unavailable") }}
+            </p>
             <p
-              v-if="alternativesUnavailable && calculationPending !== 'search' && !calculationError"
+              v-if="
+                searchResult &&
+                !calculationError &&
+                !alternatives.length &&
+                !suppressedSearchStatuses.length
+              "
             >
               {{
-                t(searchResult ? "hop_plan.alternatives_unavailable" : "hop_plan.search_required")
+                t(
+                  searchConfirmed
+                    ? "hop_plan.doses_already_match"
+                    : !hasCorrectionGroup &&
+                        calculation.target.status === "available" &&
+                        calculation.current.status === "available"
+                      ? "hop_plan.no_correction_group"
+                      : "hop_plan.alternatives_unavailable",
+                )
               }}
             </p>
-            <div v-if="!alternativesUnavailable || calculation.scenario_ranges" class="forecasts">
+            <div
+              v-if="
+                alternatives.length ||
+                originalRange ||
+                (calculation.original.ibu_42 !== undefined &&
+                  calculation.original.ibu_42 !== calculation.current.ibu_42)
+              "
+              class="forecasts"
+            >
               <h5>{{ t("hop_plan.compare_forecasts") }}</h5>
-              <section>
+              <section
+                v-if="
+                  originalRange ||
+                  (calculation.original.ibu_42 !== undefined &&
+                    calculation.original.ibu_42 !== calculation.current.ibu_42)
+                "
+              >
                 <p class="forecast-line">
                   <span>{{ t("hop_plan.original_comparison") }}</span>
-                  <strong>{{ forecastText(calculation.original) }}</strong>
+                  <strong v-if="calculation.original.ibu_42 !== undefined">
+                    {{ forecastText(calculation.original) }}
+                  </strong>
                 </p>
-                <p v-if="calculation.scenario_ranges?.original">
-                  {{ rangeText(calculation.scenario_ranges.original) }}
-                </p>
+                <p v-if="originalRange">{{ rangeText(originalRange) }}</p>
               </section>
-              <div
-                v-if="
-                  !alternativesUnavailable &&
-                  !calculation.label &&
-                  !calculation.aged &&
-                  !searchResult
-                "
-              >
-                <p v-if="calculationPending !== 'search' && !calculationError">
-                  {{ t("hop_plan.search_required") }}
-                </p>
-              </div>
-              <p
-                v-else-if="
-                  searchResult &&
-                  !calculation.label &&
-                  !calculation.aged &&
-                  !hasCorrectionGroup &&
-                  calculation.target.status === 'available'
-                "
-              >
-                {{ t("hop_plan.no_correction_group") }}
-              </p>
-              <template v-else-if="!alternativesUnavailable">
-                <section v-for="kind in comparisonKinds" :key="kind">
+              <template v-for="kind in alternatives" :key="kind">
+                <section v-if="calculation[kind]">
                   <p class="forecast-line">
-                    <strong>{{ t(`hop_plan.${kind}`) }}</strong>
-                    <strong v-if="kind === 'aged' && calculation.aged">
+                    <strong>
+                      {{ t(`hop_plan.${kind}`) }}
+                      <template v-if="!proposed(calculation[kind])">
+                        · {{ t("hop_plan.fallback_dose") }}
+                      </template>
+                    </strong>
+                    <strong
+                      v-if="kind === 'aged' && calculation.aged?.forecast.ibu_42 !== undefined"
+                    >
                       {{ forecastText(calculation.aged.forecast) }}
                     </strong>
                   </p>
-                  <p v-if="kind === 'aged' && calculation.direction === 'neutral'">
+                  <p
+                    v-if="
+                      kind === 'aged' &&
+                      calculation.direction === 'neutral' &&
+                      calculation.label &&
+                      applicable('label', calculation.label)
+                    "
+                  >
                     {{ t("hop_plan.neutral") }}
                   </p>
-                  <template v-else-if="calculation[kind]">
+                  <template v-else>
                     <p>
                       {{
                         t("hop_plan.search_status", {
@@ -1665,7 +1766,6 @@ const showCalculation = useDelayedPending(() => calculationPending.value);
                         })
                       }}
                     </p>
-                    <p v-if="!proposed(calculation[kind])">{{ t("hop_plan.fallback_basis") }}</p>
                     <p v-if="calculation[kind].improved_at_limit">
                       {{ t("hop_plan.capped_improvement") }}
                     </p>
@@ -1673,27 +1773,36 @@ const showCalculation = useDelayedPending(() => calculationPending.value);
                       {{ t(`hop_plan.aging_${agingDirection}`) }}
                     </p>
                   </template>
-                  <p v-else>{{ t("hop_plan.column_unavailable") }}</p>
-                  <p v-if="kind === 'label' && calculation.label" class="forecast-line">
+                  <p
+                    v-if="
+                      kind === 'label' && calculation.label?.scenario_forecast.ibu_42 !== undefined
+                    "
+                    class="forecast-line"
+                  >
                     <span>{{ t("hop_plan.conditional") }}</span>
                     <strong>{{ forecastText(calculation.label.scenario_forecast) }}</strong>
                   </p>
-                  <p v-if="calculation.scenario_ranges?.[kind]">
+                  <p v-if="calculation.scenario_ranges?.[kind]?.bounds">
                     {{ rangeText(calculation.scenario_ranges[kind], kind === "label") }}
                   </p>
-                  <p v-if="kind === 'label' && calculation.label" class="forecast-line">
+                  <p
+                    v-if="kind === 'label' && calculation.label?.forecast.ibu_42 !== undefined"
+                    class="forecast-line"
+                  >
                     <span>{{ t("hop_plan.real_forecast") }}</span>
                     <strong>{{ forecastText(calculation.label.forecast) }}</strong>
                   </p>
                 </section>
               </template>
-              <small v-if="calculation.scenario_ranges">{{
-                t("hop_plan.range_explanation")
-              }}</small>
             </div>
           </template>
-          <h5>{{ t("hop_plan.compare_doses") }}</h5>
-          <table class="dose-comparison" role="table" :aria-label="t('hop_plan.compare_doses')">
+          <h5 v-if="dosesChanged || doseKinds.length > 2">{{ t("hop_plan.compare_doses") }}</h5>
+          <table
+            v-if="dosesChanged || doseKinds.length > 2"
+            class="dose-comparison"
+            role="table"
+            :aria-label="t('hop_plan.compare_doses')"
+          >
             <thead role="rowgroup">
               <tr role="row">
                 <th scope="col" role="columnheader">{{ t("hop_plan.addition") }}</th>
@@ -1734,7 +1843,7 @@ const showCalculation = useDelayedPending(() => calculationPending.value);
             </tbody>
           </table>
           <div ref="comparisonActions" class="actions comparison-actions">
-            <template v-for="kind in comparisonKinds" :key="kind">
+            <template v-for="kind in alternatives" :key="kind">
               <ha-button
                 v-if="calculation?.[kind] && applicable(kind, calculation[kind])"
                 type="button"
@@ -1751,18 +1860,33 @@ const showCalculation = useDelayedPending(() => calculationPending.value);
             ref="basisPanel"
             :header="t('hop_plan.basis')"
           >
-            <p v-for="{ row, snapshot } in estimatedRows" :key="row.dose.recipe_addition_index">
-              <strong
-                >{{ row.dose.variety
+            <section
+              v-for="{ row, snapshot } in estimatedRows"
+              :key="row.dose.recipe_addition_index"
+              class="addition-basis"
+            >
+              <h5>
+                {{ row.dose.variety
                 }}<template v-if="packageLabel(snapshot.passport)">
                   · {{ packageLabel(snapshot.passport) }}</template
-                ></strong
-              >
-              · {{ timing(row.source.original) }} ·
-              {{ editorSnapshotBasis(snapshot) }}
-            </p>
+                >
+                · {{ timing(row.source.original) }}
+              </h5>
+              <ul>
+                <li v-for="(line, index) in editorSnapshotBasis(snapshot)" :key="index">
+                  {{ line }}
+                </li>
+              </ul>
+            </section>
             <template v-if="calculation">
-              <p>{{ calculation.model }} · {{ t("hop_plan.beer_age_assumption") }}</p>
+              <p>
+                {{ t("hop_plan.editor_smph") }} · {{ calculation.model }} ·
+                {{ t("hop_plan.beer_age_assumption") }}
+              </p>
+              <p v-for="{ coverage, labels } in rangeDetails" :key="coverage">
+                {{ labels.join(" / ") }} · {{ coverage }}
+              </p>
+              <p v-if="calculation.scenario_ranges">{{ t("hop_plan.range_explanation") }}</p>
               <p v-if="calculation.post_boil_l !== undefined">
                 {{ t("hop_plan.kettle_volume") }} ·
                 {{
@@ -1802,6 +1926,7 @@ const showCalculation = useDelayedPending(() => calculationPending.value);
               >
                 {{ t("hop_plan.one_pass_cooling") }}
               </p>
+              <p v-if="calculation.dry_sugar_basis">{{ t("hop_plan.dry_sugar_basis") }}</p>
               <p v-if="usesPelletAssumption">{{ t("hop_plan.pellet_assumption") }}</p>
               <p v-if="calculation.limit_grams != null">
                 {{ t("hop_plan.dose_limit") }} ·
@@ -2032,6 +2157,9 @@ ha-checkbox.correction::part(label) {
 .bitterness :is(strong, small) {
   display: block;
 }
+.addition-basis {
+  overflow-wrap: anywhere;
+}
 .current-range {
   grid-column: 1 / -1;
 }
@@ -2092,16 +2220,19 @@ ha-checkbox.correction::part(label) {
   }
   .dose-comparison tr {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: minmax(0, 1fr);
   }
   .dose-comparison th {
     grid-column: 1 / -1;
   }
   .dose-comparison td {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    column-gap: var(--ha-space-1, 4px);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 40%);
+    column-gap: var(--ha-space-2, 8px);
+  }
+  .dose-comparison td > :last-child {
+    text-align: end;
+    overflow-wrap: anywhere;
   }
   .dose-label {
     display: inline;

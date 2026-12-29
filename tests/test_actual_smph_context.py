@@ -260,8 +260,8 @@ class ActualSmphContextTest(TestCase):
         ingredients = brew["recipe"]["beerjson"]["ingredients"]["fermentable_additions"]
         ingredients.append(
             {
-                "name": "Lactose",
-                "type": "sugar",
+                "name": "Dry malt extract",
+                "type": "extract",
                 "amount": quantity(1, "kg"),
                 "yield": {"fine_grind": quantity(80, "%")},
             }
@@ -285,6 +285,71 @@ class ActualSmphContextTest(TestCase):
             brew, KettlePlan(actual_extract_volume_l={"extract": 0.25})
         )
         self.assertAlmostEqual(known.evaporation.value, 2.25)
+
+    def test_sugar_uses_confirmed_mass_and_only_adjusts_volume_after_the_checkpoint(
+        self,
+    ):
+        for minute, pre_volume, evaporation in ((71, 32.63, 2.63), (125, 32, 2.63)):
+            with self.subTest(minute=minute):
+                brew = _brew(
+                    _volume(72, "boil", pre_volume, checkpoint="start"),
+                    _volume(131, "boil", 30),
+                    _entry(
+                        131,
+                        "boil",
+                        "sample",
+                        "end-sg",
+                        checkpoint="end",
+                        hydrometer={
+                            "instrument": "hydrometer_sg_20c",
+                            "value": quantity(1.070, "sg"),
+                            "temperature": quantity(20, "C"),
+                        },
+                    ),
+                )
+                ingredients = brew["recipe"]["beerjson"]["ingredients"][
+                    "fermentable_additions"
+                ]
+                ingredients.append(
+                    {
+                        "name": "Lactose",
+                        "type": "sugar",
+                        "amount": quantity(2, "kg"),
+                        "yield": {"fine_grind": quantity(80, "%")},
+                        "timing": {"use": "add_to_boil", "time": quantity(7, "min")},
+                    }
+                )
+                dose = _entry(
+                    minute,
+                    "pre_boil" if minute < 72 else "boil",
+                    "ingredient_added",
+                    "lactose",
+                    ingredient_kind="fermentable",
+                    recipe_addition_index=len(ingredients) - 1,
+                    amount=quantity(1000, "g"),
+                )
+                brew["journal"].append(dose)
+                context = build_actual_smph_context(
+                    brew, KettlePlan(chiller="immersion")
+                )
+                self.assertIsNotNone(context.profile)
+                self.assertAlmostEqual(context.post_boil_volume.value, 30)
+                self.assertAlmostEqual(context.evaporation.value, evaporation)
+                self.assertAlmostEqual(context.gravity.value, 1.070)
+                self.assertAlmostEqual(context.malt_sg, 1.059818, places=6)
+                dose["amount"] = quantity(0, "g")
+                canceled = build_actual_smph_context(
+                    brew, KettlePlan(chiller="immersion")
+                )
+                self.assertEqual(canceled.malt_sg, canceled.gravity.value)
+                brew["journal"].remove(dose)
+                missing = build_actual_smph_context(
+                    brew, KettlePlan(chiller="immersion", evaporation_l=3)
+                )
+                self.assertIsNone(missing.profile)
+                self.assertEqual(
+                    missing.profile_issue, Issue.UNSUPPORTED_VOLUME_HISTORY
+                )
 
     def test_cooling_delegates_interpolation_and_stops_at_gap_or_crossing(self):
         brew = _brew(
@@ -454,7 +519,23 @@ class ActualSmphContextTest(TestCase):
         zero = build_actual_smph_context(brew, KettlePlan(chiller="plate"))
         self.assertEqual(zero.evaporation.source, Source.BALANCE)
         self.assertAlmostEqual(zero.evaporation.value, 2)
-        self.assertIsNotNone(zero.profile)
+        self.assertIsNone(zero.profile)
+        self.assertEqual(zero.profile_issue, Issue.UNSUPPORTED_VOLUME_HISTORY)
+        brew["journal"].append(
+            _entry(
+                133,
+                "cooling",
+                "ingredient_added",
+                "cooling-canceled",
+                ingredient_kind="fermentable",
+                recipe_addition_index=len(ingredients) - 1,
+                amount=quantity(0, "g"),
+            )
+        )
+        self.assertIsNotNone(
+            build_actual_smph_context(brew, KettlePlan(chiller="plate")).profile
+        )
+        del brew["journal"][-1]
         confirmation["recipe_addition_index"] += 1
         wrong_position = build_actual_smph_context(brew, KettlePlan(chiller="plate"))
         self.assertIsNone(wrong_position.evaporation.value)

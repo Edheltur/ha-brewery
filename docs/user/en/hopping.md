@@ -31,11 +31,13 @@ The passport, plan, and report show the aging factor F with up to four decimal p
 
 ## Interpret IBU estimates
 
-Brewery estimates whole-batch bitterness with the SMPH model. The top of the result shows the SMPH target from the original recipe (F=1) and the day-42 forecast for the current doses. The author's estimate appears separately. Results depend on hop properties, volume, gravity, boil and cooling. Without an aging estimate, a label-based forecast may be conditional. An unreachable target differs from an exhausted calculation budget. In the latter case the search was inconclusive.
+The **Bitterness** section shows the **Calculated target** from the original recipe (F=1), the **Current forecast** for the selected hops and doses, and the author's estimate. SMPH estimates bitterness 42 days after yeast pitch. Open **Calculation basis** for the model's storage assumptions and the assessment date and aging factor for each addition.
 
-The forecast comparison pairs the conditional label forecast (F=1) with its range. The next line shows the forecast for those doses with the selected hops. The dose comparison groups quantities by addition and timing. When the search falls back to a reserve set, its doses identify the basis of the forecast and range. Reasons for unavailable estimates appear next to the results.
+For dry lactose, sucrose or dextrose, the model uses the recipe mass, yield and timing. The calculation basis shows the volume assumption of 0.63 L/kg. The gravity correction and malt background use malt extract, and the original gravity remains as recorded. This is a modeled estimate.
 
-**Calculate IBU range** explores additional raw material scenarios. Check the coverage. The bounds describe the scenarios evaluated. They give no measure of forecast accuracy or guarantee of a laboratory result.
+If a package is missing, select one for each affected addition. When aging is unknown, the label column can still show a conditional forecast (F=1). After **Find hop doses**, available comparisons keep the original timing and distinguish suggested doses from reserve doses. The dose table appears when a dose or variety changes or there is a meaningful alternative. If the search confirms the current doses and the results agree, the editor confirms the match without repeating the table.
+
+**Calculate IBU range** explores raw material scenarios. When bounds are available, the result shows their coverage and flags incomplete coverage. If bounds are unavailable, open **Calculation basis** to see how many scenarios were checked and how coverage is calculated.
 
 <a name="refine"></a>
 

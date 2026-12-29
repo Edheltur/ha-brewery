@@ -5,7 +5,7 @@
 from bisect import bisect_left, bisect_right
 from dataclasses import dataclass
 from enum import StrEnum
-from math import isfinite
+from math import fsum, isfinite
 from typing import TYPE_CHECKING
 
 from ..domain.calculations.hot_wort_profile import (
@@ -36,6 +36,7 @@ from ..domain.efsm.report_measurements import (
     observed_density,
     transfer_observation,
 )
+from ..domain.efsm.smph_sugar import SugarDose, dry_sugar, malt_gravity
 from ..domain.efsm.transfer import transfer_pair
 from ..domain.quantities import Mass, is_mass, temperature_c
 from ..domain.tempered_volumes import MAX_TEMPERATURE_C
@@ -123,6 +124,7 @@ class ActualSmphContext:
     profile_issue: Issue | None
     volume_changes_l: tuple[float, ...]
     hops: tuple[ActualHop, ...]
+    malt_sg: float | None = None
 
     @property
     def modeled_portions(self) -> tuple[HopPortion, ...]:
@@ -145,6 +147,7 @@ class _WortChange:
     volume_l: float | None
     changes_composition: bool
     terminal_supported: bool
+    sugar: SugarDose | None = None
 
 
 def _changes(
@@ -179,8 +182,23 @@ def _changes(
             and entry["amount"]["value"] != 0
         ):
             dose = _confirmed_extract(position, entry, brew, plan)
+            ingredients = brew["recipe"]["beerjson"]["ingredients"][
+                "fermentable_additions"
+            ]
+            index = entry["recipe_addition_index"]
+            sugar = (
+                dry_sugar({**ingredients[index], "amount": entry["amount"]})
+                if 0 <= index < len(ingredients)
+                else None
+            )
             changes.append(
-                _WortChange(position, dose.volume_l if dose else None, True, False)
+                _WortChange(
+                    position,
+                    sugar.liters if sugar else dose.volume_l if dose else None,
+                    True,
+                    sugar is not None,
+                    sugar,
+                )
             )
     return changes
 
@@ -265,18 +283,29 @@ def _end_controls(
         ),
         default=boil,
     )
-    for entry in entries[last_change + 1 : cooling]:
+    last_ph_change = max(
+        (
+            change.position
+            for change in changes
+            if change.position < cooling
+            and change.changes_composition
+            and change.sugar is None
+        ),
+        default=boil,
+    )
+    for position in range(min(last_change, last_ph_change) + 1, cooling):
+        entry = entries[position]
         if entry["stage"] != "boil" or entry.get("checkpoint") != "end":
             continue
         reading = observed_density(entry, profiles)
-        if reading is not None:
+        if reading is not None and position > last_change:
             gravity = (
                 ActualInput(reading.sg, Source.KETTLE, (entry["id"],))
                 if isinstance(reading, NormalizedDensity) and 1 <= reading.sg <= 1.5
                 else ActualInput(issue=Issue.GRAVITY)
             )
         value = _ph(entry)
-        if value is not None:
+        if value is not None and position > last_ph_change:
             ph = (
                 ActualInput(value, Source.KETTLE, (entry["id"],))
                 if 0 <= value <= 14
@@ -294,10 +323,11 @@ def _end_controls(
     return gravity, ph
 
 
-def _unconfirmed_boil_extract(brew: StartedBrew, entries: Sequence[Entry]) -> bool:
+def unconfirmed_extract(brew: StartedBrew, phases: set[str | None]) -> bool:
+    """Check whether the requested phases have unresolved fermentable doses."""
     confirmed = {
         entry["recipe_addition_index"]
-        for entry in entries
+        for entry in brew["journal"]
         if entry["type"] == "ingredient_added"
         and entry["ingredient_kind"] == "fermentable"
     }
@@ -307,7 +337,7 @@ def _unconfirmed_boil_extract(brew: StartedBrew, entries: Sequence[Entry]) -> bo
         index not in confirmed
         and ingredient["type"] != "grain"
         and (supports_extract or ingredient["amount"]["value"] != 0)
-        and extract_phase(ingredient.get("timing", {})) in {"boil", None}
+        and extract_phase(ingredient.get("timing", {})) in phases
         for index, ingredient in enumerate(ingredients)
     )
 
@@ -535,9 +565,21 @@ def _profile(
         len(entries),
     )
     terminal = []
+    boil_additions = []
+    cooling_start_l = 0.0
+    cooling_additions = []
     for change in changes:
         if change.position <= boil:
             continue
+        minute = _minutes(times[boil], times[change.position])
+        if change.sugar is not None and change.position < cooling:
+            boil_additions.append((minute, change.sugar.liters))
+            continue
+        if change.sugar is not None and change.position < first_transfer:
+            if minute == minutes:
+                cooling_start_l += change.sugar.liters
+            else:
+                cooling_additions.append((minute, change.sugar.liters))
         if (
             change.position < cooling
             or change.position >= first_transfer
@@ -563,6 +605,10 @@ def _profile(
             method=method,
             boiling_c=plan.boiling_c if plan.boiling_c is not None else 100,
             samples=samples,
+            boil_additions=boil_additions,
+            cooling_start_addition_l=cooling_start_l,
+            cooling_additions=cooling_additions,
+            dilute_malt=bool(terminal) and any(change.sugar for change in changes),
             event_minutes=tuple(
                 hop.minute
                 for hop in hops
@@ -574,7 +620,7 @@ def _profile(
     if any(
         _minutes(times[boil], times[change.position]) < profile.boundaries[-1]
         for change in changes
-        if change.position > cooling
+        if change.position > cooling and change.sugar is None
     ):
         return None, Issue.UNSUPPORTED_VOLUME_HISTORY, ()
     return profile, None, tuple(terminal)
@@ -649,20 +695,49 @@ def build_actual_smph_context(
         brew,
         kettle,
         entries,
-        min(
-            boil, before[0] if before else boil, controls.ph[0] if controls.ph else boil
-        ),
+        0,
         losses_l or {},
     )
     minutes = _minutes(times[boil], times[cooling])
     volume = _post_volume(entries, boil, cooling, changes)
     gravity, ph = _end_controls(brew, entries, boil, cooling, changes)
+    hot_sugars = [
+        change
+        for change in changes
+        if change.sugar is not None and change.position < cooling
+    ]
+    malt_sg = gravity.value
+    if hot_sugars and gravity.value is not None and volume.value is not None:
+        first_sugar = hot_sugars[0].position
+        lost_sugar = any(
+            first_sugar <= change.position < cooling and not change.changes_composition
+            for change in changes
+        )
+        malt_sg = (
+            None
+            if lost_sugar
+            else malt_gravity(
+                volume.value,
+                gravity.value,
+                fsum(
+                    change.sugar.extract_kg
+                    for change in hot_sugars
+                    if change.sugar is not None
+                ),
+            )
+        )
+        if malt_sg is None:
+            gravity = ActualInput(
+                gravity.value, gravity.source, gravity.fact_ids, Issue.GRAVITY
+            )
     if ph.value is None:
         pre_ph = controls.ph
         if pre_ph and (
             pre_ph[0] >= cooling
             or any(
-                pre_ph[0] < change.position <= boil and change.changes_composition
+                pre_ph[0] < change.position <= boil
+                and change.changes_composition
+                and change.sugar is None
                 for change in changes
             )
         ):
@@ -673,13 +748,14 @@ def build_actual_smph_context(
             if pre_ph and estimate.value is not None and estimate.source == "sample"
             else ActualInput(5.25, Source.DEFAULT_PH)
         )
+    unconfirmed_boil = unconfirmed_extract(brew, {"boil", None})
     evaporation = _evaporation(
         before,
         volume,
         changes,
         cooling,
         kettle.evaporation_l,
-        unconfirmed_extract=_unconfirmed_boil_extract(brew, entries),
+        unconfirmed_extract=unconfirmed_boil,
     )
     samples = _cooling_samples(entries, times, boil, cooling)
     profile, profile_issue, terminal = _profile(
@@ -696,6 +772,12 @@ def build_actual_smph_context(
         times,
         prepare_profile=prepare_profile,
     )
+    if unconfirmed_boil or unconfirmed_extract(brew, {"mashing", "cooling"}):
+        profile = None
+        profile_issue = Issue.UNSUPPORTED_VOLUME_HISTORY
+    if malt_sg is None and gravity.value is not None:
+        profile = None
+        profile_issue = Issue.GRAVITY
     return ActualSmphContext(
         volume,
         gravity,
@@ -708,4 +790,5 @@ def build_actual_smph_context(
         profile_issue,
         terminal,
         hops,
+        malt_sg,
     )

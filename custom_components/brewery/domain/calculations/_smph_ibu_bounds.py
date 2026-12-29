@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from enum import StrEnum
+from fractions import Fraction
 from itertools import groupby
 from math import fsum, isfinite
 
@@ -14,6 +15,7 @@ from ._smph_model import (
     SATURATION_LIMIT,
     SATURATION_LINEAR,
 )
+from ._smph_profile_bounds import rational_bounds
 from .hot_wort_profile import HotProfile, apply_volume_changes
 from .smph_forecast import (
     Flocculation,
@@ -345,6 +347,8 @@ def prepare_forecast_bounds(
     )
     gravity = P(og)
     malt = P(19) * (gravity - ONE) * (ONE + P("1.7348") * (P("5.75") - ph) / P("0.70"))
+    if inputs.dilute_malt:
+        malt *= P(inputs.post_boil_l) * concentration
     rows = []
     for portion, scales in zip(portions, adjustable, strict=True):
         t, grams = portion.minute, portion.grams
@@ -389,6 +393,9 @@ def prepare_forecast_bounds(
     boundary = {item.start: item for item in kinetics.boundaries}
     intervals = iter(kinetics.intervals)
     step = next(intervals, None)
+    additions = iter(sorted(inputs.boil_additions))
+    next_addition = next(additions, None)
+    future = sum((Fraction(v) for _, v in inputs.boil_additions), Fraction(0))
     for minute, members in groupby(
         sorted(rows, key=lambda row: row.minute), key=lambda row: row.minute
     ):
@@ -399,11 +406,15 @@ def prepare_forecast_bounds(
         while step is not None and step.end is not None and step.end <= minute:
             survival *= step.transition.a
             step = next(intervals, None)
+        while next_addition is not None and next_addition[0] <= minute:
+            future -= Fraction(next_addition[1])
+            next_addition = next(additions, None)
         groups.append(
             Group(
                 tuple(members),
                 P(inputs.post_boil_l)
-                + P(inputs.evaporation_l_hour) / P(60) * (boil - P(minute)),
+                + P(inputs.evaporation_l_hour) / P(60) * (boil - P(minute))
+                - rational_bounds(future),
                 nominal_volume
                 if minute == nominal_boil
                 else profile.spans[0].volume_l(minute),

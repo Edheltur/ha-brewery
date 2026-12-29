@@ -19,13 +19,18 @@ from ..domain.calculations.smph_forecast import (
 )
 from ..domain.calculations.smph_kinetics import prepare_hot_kinetics
 from ..domain.efsm import CommandUnavailable
-from ..domain.efsm.brew_report import extract_phase
+from ..domain.efsm.addition_timing import duration_seconds
 from ..domain.efsm.journal import restore_stage
 from ..domain.efsm.non_grain import is_non_grain
 from ..domain.efsm.pre_boil_context import KettlePlan
+from ..domain.efsm.smph_sugar import planned_sugar
 from ..domain.efsm.transfer import transfers
 from ..domain.quantities import Volume
-from .actual_smph_context import Issue, build_actual_smph_context
+from .actual_smph_context import (
+    Issue,
+    build_actual_smph_context,
+    unconfirmed_extract,
+)
 from .hop_projection import effective_plan, start_plan
 
 if TYPE_CHECKING:
@@ -68,13 +73,14 @@ def _context(
     beer = brew["recipe"]["beerjson"]
     boil = beer.get("boil")
     evaporation = None
-    planned_extract = any(
-        item["type"] != "grain"
-        and item["amount"]["value"] > 0
-        and extract_phase(item.get("timing", {})) in {"boil", None}
-        for item in beer["ingredients"]["fermentable_additions"]
-    )
-    if boil and "pre_boil_size" in boil and not planned_extract:
+    minutes = duration_seconds(boil["boil_time"]) / 60 if boil else 0
+    sugar = planned_sugar(beer, minutes)
+    if (
+        boil
+        and "pre_boil_size" in boil
+        and sugar is not None
+        and not unconfirmed_extract(brew, {"boil", None})
+    ):
         before = Volume(boil["pre_boil_size"]).magnitude_in("l")
         residual = batch.get("clarifications", {}).get(
             "expected_kettle_residual_volume"
@@ -83,8 +89,10 @@ def _context(
             beer["batch_size"],
             residual["volume"]["value"] if residual is not None else None,
         )
-        if isfinite(before - after) and before >= after > 0:
-            evaporation = before - after
+        after -= sugar.cooling.liters
+        planned_evaporation = before + sugar.added_during_boil_l - after
+        if after > 0 and isfinite(planned_evaporation) and planned_evaporation >= 0:
+            evaporation = planned_evaporation
 
     return build_actual_smph_context(
         brew,
@@ -183,7 +191,7 @@ def calculate_factual_ibu(
             context.profile,
             kinetics,
             context.modeled_portions,
-            og=context.gravity.value,
+            og=context.malt_sg,
             post_boil_ph=context.ph.value,
             volume_changes_l=context.volume_changes_l,
         )

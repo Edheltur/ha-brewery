@@ -138,6 +138,11 @@ class PreBoilContext:
     evaporation_l: float | None
     boiling_c: float | None
     chiller: Chiller | None
+    smph_malt_sg: float | None = None
+    smph_boil_additions: tuple[tuple[float, float], ...] = ()
+    smph_cooling_addition_l: float = 0.0
+    smph_terminal_volumes: tuple[float, ...] = ()
+    smph_extract_unavailable: bool = False
 
 
 def _liters(value: TemperedVolumeType) -> float | None:

@@ -1,10 +1,11 @@
 """Pure SMPH hot wort profile, in minutes from boil start and liters at 20 °C."""
 
+from bisect import bisect_right
 from dataclasses import dataclass, field
 from enum import StrEnum
 from fractions import Fraction
 from itertools import pairwise
-from math import exp, isfinite, log, pi
+from math import exp, fsum, isfinite, log, pi
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -68,17 +69,29 @@ class HotSpan:
     evaporation_l_min: float
     flow_l_min: float
     boiling: bool = False
+    future_additions: tuple[tuple[float, float], ...] = ()
+    cooling_additions: tuple[tuple[float, float], ...] = ()
 
     def volume_l(self, minute: float) -> float:
         """Hot volume on this span, bounded below by the empty kettle."""
         start = self.temperature.start
         if not start <= minute <= self.temperature.end:
             raise ValueError("Time is outside the hot span")
+        next_addition = bisect_right(
+            self.future_additions, minute, key=lambda dose: dose[0]
+        )
+        future = (
+            self.future_additions[next_addition][1]
+            if next_addition < len(self.future_additions)
+            else 0.0
+        )
         return max(
             0.0,
             self.start_volume_l
             - self.flow_l_min * (minute - start)
-            - self._evaporated_l(minute),
+            - self._evaporated_l(minute)
+            - future
+            + fsum(delta for time, delta in self.cooling_additions if time <= minute),
         )
 
     def _evaporated_l(self, minute: float) -> float:
@@ -104,6 +117,9 @@ class HotProfileInputs:
     boiling_c: float
     samples: tuple[TemperatureSample, ...]
     event_minutes: tuple[float, ...]
+    boil_additions: tuple[tuple[float, float], ...] = ()
+    cooling_start_addition_l: float = 0.0
+    dilute_malt: bool = False
 
 
 @dataclass(frozen=True)
@@ -117,6 +133,11 @@ class HotProfile:
     transferred_l: float
     depleted: bool
     inputs: HotProfileInputs | None = field(default=None, compare=False, repr=False)
+
+    @property
+    def dilutes_malt(self) -> bool:
+        """Whether the sugar model tracks terminal dilution of malt background."""
+        return self.inputs is not None and self.inputs.dilute_malt
 
 
 def span_times(profile: HotProfile, span: HotSpan) -> tuple[float, ...]:
@@ -372,6 +393,10 @@ def build_hot_profile(
     boiling_c: float = 100.0,
     samples: Sequence[TemperatureSample] = (),
     event_minutes: Sequence[float] = (),
+    boil_additions: Sequence[tuple[float, float]] = (),
+    cooling_start_addition_l: float = 0.0,
+    dilute_malt: bool = False,
+    cooling_additions: Sequence[tuple[float, float]] = (),
 ) -> HotProfile:
     """Build from normalized inputs. Supply samples in journal order, including gaps.
 
@@ -383,15 +408,33 @@ def build_hot_profile(
         not all(
             map(isfinite, (boil_minutes, post_boil_l, evaporation_l_hour, boiling_c))
         )
+        or not isfinite(cooling_start_addition_l)
+        or cooling_start_addition_l < 0
+        or any(
+            not isfinite(t) or t <= boil_minutes or not isfinite(v) or v < 0
+            for t, v in cooling_additions
+        )
         or boil_minutes < 0
         or post_boil_l <= 0
         or evaporation_l_hour < 0
         or boiling_c <= _CUTOFF_C
         or not all(isfinite(t) and t >= 0 for t in event_minutes)
+        or any(
+            not 0 <= t <= boil_minutes or not isfinite(v) or v < 0
+            for t, v in boil_additions
+        )
     ):
         raise ValueError("Invalid hot profile inputs")
+    cooling_volume = post_boil_l + cooling_start_addition_l
+    if (cooling_start_addition_l or cooling_additions) and method in (
+        CoolingMethod.COUNTERFLOW,
+        CoolingMethod.PLATE,
+    ):
+        raise ProfileUnavailable(
+            "Sugar distribution during one-pass cooling is unknown"
+        )
     cooling, source, flow = _cooling_spans(
-        method, boil_minutes, boiling_c, post_boil_l, samples
+        method, boil_minutes, boiling_c, cooling_volume, samples
     )
     evaporation = evaporation_l_hour / 60
     initial_volume = post_boil_l + evaporation * boil_minutes
@@ -400,15 +443,50 @@ def build_hot_profile(
     spans = []
     if boil_minutes:
         boil = TemperatureSpan(0, boil_minutes, lambda _: boiling_c)
-        spans.append(HotSpan(boil, initial_volume, evaporation, 0, boiling=True))
+        # Anchor at the measured end volume. Sugar at a boundary is dissolved
+        # before same-time hops enter the wort.
+        future = Fraction(0)
+        suffixes = []
+        for minute, volume in sorted(boil_additions, reverse=True):
+            future += Fraction(volume)
+            if initial_volume - evaporation * minute <= float(future):
+                raise ProfileUnavailable("Sugar additions imply an empty boil kettle")
+            suffixes.append((minute, float(future)))
+        spans.append(
+            HotSpan(
+                boil,
+                initial_volume,
+                evaporation,
+                0,
+                boiling=True,
+                future_additions=tuple(reversed(suffixes)),
+            )
+        )
 
-    volume = post_boil_l
+    volume = cooling_volume
     end = boil_minutes
     depleted = False
     transfer_limit_l = post_boil_l
+    changes = iter(sorted(cooling_additions))
+    change = next(changes, None)
     for curve in cooling:
-        span = HotSpan(curve, volume, evaporation, flow)
+        doses = []
+        while change is not None and change[0] <= curve.end:
+            if change[0] < curve.end and source != CoolingSource.MEASURED:
+                raise ProfileUnavailable(
+                    "Sugar during hot cooling requires a measured batch profile"
+                )
+            doses.append(change)
+            change = next(changes, None)
+        span = HotSpan(curve, volume, evaporation, flow, cooling_additions=tuple(doses))
         end = curve.end
+        # A dose cannot refill a kettle that already evaporated dry.
+        if doses and any(
+            volume + fsum(v for minute, v in doses if minute < time)
+            <= span._evaporated_l(time)
+            for time, _ in doses
+        ):
+            raise ProfileUnavailable("Sugar additions imply an empty cooling kettle")
         volume = span.volume_l(end)
         if volume == 0:
             if not flow:
@@ -427,6 +505,8 @@ def build_hot_profile(
     boundaries = {0.0, boil_minutes, end}
     boundaries.update(span.temperature.end for span in spans)
     boundaries.update(t for t in event_minutes if t <= end)
+    boundaries.update(t for t, _ in boil_additions)
+    boundaries.update(t for t, _ in cooling_additions if t <= end)
     return HotProfile(
         tuple(spans),
         tuple(sorted(boundaries)),
@@ -442,5 +522,8 @@ def build_hot_profile(
             boiling_c,
             tuple(samples),
             tuple(event_minutes),
+            tuple(boil_additions),
+            cooling_start_addition_l,
+            dilute_malt,
         ),
     )

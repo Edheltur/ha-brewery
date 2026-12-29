@@ -1528,6 +1528,52 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
         )
         self.assertEqual("hop_plan" in stored.payload, change is None)
 
+    async def test_late_lactose_keeps_scaled_plan_forecast_range_and_confirmation(self):
+        fermentables = self.original["ingredients"]["fermentable_additions"]
+        fermentables.append(
+            {
+                **fermentables[0],
+                "name": "Lactose",
+                "type": "sugar",
+                "amount": {"unit": "g", "value": 500},
+                "timing": {"use": "add_to_boil", "time": {"unit": "min", "value": 10}},
+                "yield": {"fine_grind": {"unit": "%", "value": 100}},
+            }
+        )
+        request, _ = await self._draft(scaled=True, pre_boil_l=28, hop_minutes=10)
+        self.client = self._connect(admin=False)
+        preview = await self._batch_command("preview_hop_calculation", **request)
+        self.assertTrue(preview["success"], preview)
+        result = preview["result"]
+        self.assertAlmostEqual(result["evaporation_l"], 3.63)
+        self.assertIs(result["dry_sugar_basis"], True)
+        for key in ("target", "current", "original"):
+            self.assertEqual(result[key]["status"], "available")
+
+        with patch(
+            "custom_components.brewery.adapters.hop_calculation._SEARCH_EVALUATIONS", 12
+        ):
+            search = await self._batch_command("search_hop_calculation", **request)
+        self.assertTrue(search["success"], search)
+        self.assertEqual(search["result"]["target"], result["target"])
+        self.assertEqual(search["result"]["current"], result["current"])
+        expanded = await self._batch_command("range_hop_calculation", **request)
+        self.assertTrue(expanded["success"], expanded)
+        bounds = expanded["result"]["scenario_ranges"]["current"]["bounds"]
+        self.assertLessEqual(bounds["lower_ibu"], result["current"]["ibu_42"])
+        self.assertGreaterEqual(bounds["upper_ibu"], result["current"]["ibu_42"])
+
+        confirmation_id = expanded["result"]["confirmation_id"]
+        saved = await self._batch_command(
+            "save_hop_plan", **request, confirmation_id=confirmation_id
+        )
+        self.assertTrue(saved["success"], saved)
+        read = await self._batch_command("get", batch_id=request["batch_id"])
+        self.assertEqual(
+            read["result"]["batch"]["hop_plan"]["forecast"],
+            saved["result"]["batch"]["hop_plan"]["forecast"],
+        )
+
     async def test_missing_prestart_inputs_are_typed_and_leave_manual_save_available(
         self,
     ):
