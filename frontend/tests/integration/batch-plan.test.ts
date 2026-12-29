@@ -286,7 +286,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
   };
   const ekgDose = {
     ...dose,
-    package_id: unsupported || collisions ? undefined : ekgId,
+    package_id: unsupported || collisions || previewFirstPin ? undefined : ekgId,
     variety: ekg.name,
     recipe_addition_index: 1,
     ...(unsupported ? { grams: undefined, unsupported_amount: ekg.amount } : { grams: 15 }),
@@ -313,6 +313,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
     },
   };
   const forecast = { baseline_ibu: 22.8, model_version: "smph-1", input_basis: "a".repeat(64) };
+  const previousForecast = { ...forecast, baseline_ibu: 21, range: expectedRange };
   let saved:
     | {
         additions: (typeof dose | typeof ekgDose)[];
@@ -321,7 +322,11 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
         forecast?: typeof forecast & { range?: typeof expectedRange };
       }
     | undefined = withPreview
-    ? { additions: [dose, ekgDose], packages: { [id]: pinned, [ekgId]: ekgPin } }
+    ? {
+        additions: [dose, ekgDose],
+        packages: { [id]: pinned, [ekgId]: ekgPin },
+        forecast: previousForecast,
+      }
     : collisions
       ? { additions: coldDoses, packages: coldPackages }
       : lostAck || neutralEqual || stateChurn || changedPin
@@ -337,13 +342,16 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
     expected_revision: 1,
     expected_recipe_revision: 1,
     package_revisions: { [id]: newPinRevision },
-    additions: [{ ...dose, package_id: id, grams: 31.5 }],
+    additions: [
+      { ...dose, package_id: id, grams: 31.5 },
+      ...(previewFirstPin ? [{ ...ekgDose, package_id: id, variety: original.name }] : []),
+    ],
   };
   const firstPinBatchSize = { unit: "l", value: 25 };
   let firstPinPlan = {
     basis: {
       recipe_id: brew.recipe_id,
-      additions: [original],
+      additions: previewFirstPin || withPreview ? [original, ekg] : [original],
       scale: 1,
       conditions: { batch_size: firstPinBatchSize },
       version: "1",
@@ -432,7 +440,13 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
               model: "smph-1",
               target: unavailable,
               original: unavailable,
-              current: unavailable,
+              current: withPreview
+                ? {
+                    status: "available",
+                    ibu_42: dateMoved ? forecast.baseline_ibu : previousForecast.baseline_ibu,
+                  }
+                : unavailable,
+              ...(withPreview && { confirmation_id: "planned-day-preview" }),
               draft: { ...draft, additions: request.additions },
             };
           }
@@ -699,7 +713,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
           expect(request).toMatchObject({
             additions: [
               { grams: neutral ? appliedGrams : manualFallback ? 31.543219 : 31.5 },
-              ...(withPreview ? [ekgDose] : []),
+              ...(withPreview || previewFirstPin ? [{ grams: 15 }] : []),
             ],
           });
           if (previewFirstPin) {
@@ -712,6 +726,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
             throw { code: "disconnected" };
           }
           if (firstPin) {
+            if (withPreview) expect(request.confirmation_id).toBe("planned-day-preview");
             expect(request).toMatchObject({
               package_revisions: withPreview ? {} : { [id]: 1 },
               additions: [
@@ -720,7 +735,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
               ],
             });
             saved = {
-              ...(withPreview && { basis: firstPinPlan.basis }),
+              ...(withPreview && { basis: firstPinPlan.basis, forecast }),
               additions: request.additions!,
               packages: {
                 ...(withPreview && { [ekgId]: refreshedEkg }),
@@ -877,7 +892,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
                   : (saved?.additions[0] ?? dose),
                 correctable: true,
               },
-              ...(stateChurn || mixed || unsupported || collisions || withPreview
+              ...(stateChurn || mixed || unsupported || collisions || withPreview || previewFirstPin
                 ? [
                     {
                       original: ekg,
@@ -911,7 +926,12 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
                       })),
                   }),
                   hop_additions:
-                    stateChurn || mixed || unsupported || collisions || withPreview
+                    stateChurn ||
+                    mixed ||
+                    unsupported ||
+                    collisions ||
+                    withPreview ||
+                    previewFirstPin
                       ? [original, ekg]
                       : [original],
                 },
@@ -1967,6 +1987,12 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
       beforeReselect,
     );
 
+    button("Choose package")!.click();
+    await waitForUi(() => expect(samePackage()).toBeTruthy());
+    samePackage()!.click();
+    await waitForUi(() => expect(hops()?.querySelectorAll(".dose .decimal input")).toHaveLength(2));
+    await waitForUi(() => expect(button("Save")).toHaveProperty("disabled", false));
+
     async function chooseNewRevision(revision: number, aa: number, factor: number) {
       newPinRevision = revision;
       newPinRequest.package_revisions[id] = revision;
@@ -1990,7 +2016,10 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
     await chooseNewRevision(8, 10, 0.9);
     await waitForUi(() => expect(releasePreviousRevision).toBeDefined());
     await chooseNewRevision(9, 11, 0.8);
-    expect(hops()?.textContent).toContain("Label AA 11 %");
+    expect([...hops()!.querySelectorAll(".dose")].map((row) => row.textContent)).toEqual([
+      expect.stringContaining("Label AA 11 %"),
+      expect.stringContaining("Label AA 11 %"),
+    ]);
     releasePreviousRevision!();
     await waitForUi(() => expect(hops()?.textContent).toContain("F 0.8"));
     expect(hops()?.textContent).not.toContain("F 0.9");
@@ -2013,12 +2042,15 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
     await waitForUi(() => expect(hops()?.textContent).toContain("Aging estimated on 07/21/2026"));
     expect(agingRequestCount).toBe(previewsBeforeMove + 1);
     expect(grams()?.value).toBe("20");
+    expect(hops()?.querySelector(".calculation")?.textContent).toContain("21 IBU");
+    expect(hops()?.querySelector(".calculation")?.textContent).toContain("22.8 IBU");
     expect(hops()?.textContent).toContain("F 0.95");
     expect(hops()?.textContent).toContain("F 0.96");
     button("Cancel")!.click();
     await waitForUi(() => expect(grams()).toBeFalsy());
     expect(writes()).toHaveLength(0);
     expect(saved?.packages).toEqual({ [id]: pinned, [ekgId]: ekgPin });
+    expect(saved?.forecast).toEqual(previousForecast);
     editHopPlan()!.click();
     await waitForUi(() => expect(grams()?.value).toBe("20"));
     grams()!.value = "31,5";
@@ -2184,6 +2216,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
   if (withPreview) {
     expect(saved).toEqual({
       basis: firstPinPlan.basis,
+      forecast,
       additions: [{ ...dose, grams: 31.5 }, ekgDose],
       packages: { [id]: refreshedCascade, [ekgId]: refreshedEkg },
     });
@@ -2206,7 +2239,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
           ? [r.package_revisions[id]]
           : [],
       ),
-    ).toEqual([7, 8, 9]);
+    ).toEqual([7, 7, 8, 9]);
     expect(
       callWS.mock.calls.filter(([r]) => r.type === "brewery/batches/save_hop_plan"),
     ).toHaveLength(1);
