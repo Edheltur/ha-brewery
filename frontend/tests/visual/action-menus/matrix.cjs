@@ -488,24 +488,39 @@ async function checkActionDetails(page, card, lang, dark) {
   await trigger.press("Enter");
   await checkFocus(trigger);
   assert.equal(await trigger.getAttribute("aria-expanded"), "true");
+  const triggerMetrics = () =>
+    trigger.evaluate((button) => ({
+      bounds: button.getBoundingClientRect().toJSON(),
+      viewport: { width: innerWidth, height: innerHeight },
+      font: parseFloat(getComputedStyle(button).fontSize),
+      moving:
+        Boolean(button.getRootNode().host.closest(".expandable-section.moving")) ||
+        Boolean(
+          button
+            .getRootNode()
+            .host.closest(".gravity-raise")
+            ?.querySelector(".expandable-section.moving"),
+        ),
+      scrollY,
+    }));
   await trigger.scrollIntoViewIfNeeded();
+  const duringExpansion = await triggerMetrics();
+  await card.locator(".expandable-section.moving").waitFor({ state: "detached" });
+  const afterExpansion = await triggerMetrics();
+  await trigger.evaluate(async (button) => {
+    button.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
   const raiseGeometry = await geometry(raise.locator("ha-button").first(), raiseTitle);
+  const settled = await triggerMetrics();
+  const evidence = JSON.stringify({ duringExpansion, afterExpansion, settled });
+  if (width === 320 && ru && dark) console.log("Raise gravity geometry", evidence);
   assert.equal(raiseGeometry.font, 28);
-  assert.equal(
-    await trigger.evaluate((button) => {
-      const { top, bottom, left, right, width, height } = button.getBoundingClientRect();
-      return (
-        width > 0 &&
-        height > 0 &&
-        left >= 0 &&
-        right <= innerWidth &&
-        top >= 0 &&
-        bottom <= innerHeight &&
-        parseFloat(getComputedStyle(button).fontSize) === 28
-      );
-    }),
-    true,
-  );
+  assert.equal(settled.font, 28, evidence);
+  const { top, bottom, left, right, width: buttonWidth, height } = settled.bounds;
+  assert.ok(buttonWidth > 0 && height > 0, evidence);
+  assert.ok(left >= 0 && right <= settled.viewport.width, evidence);
+  assert.ok(top >= 0 && bottom <= settled.viewport.height, evidence);
   const extract = raise.locator("form input");
   await extract.fill(ru ? "82,0" : "82");
   await raise.getByRole("button", { name: await message("brew.gravity_raise.calculate") }).click();
