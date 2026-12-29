@@ -403,7 +403,7 @@ async function checkNewPassport(page, card) {
   await none.click();
   const variety = dose.getByRole("textbox", { name: "Сорт", exact: true });
   await variety.waitFor();
-  assert.equal(await variety.inputValue(), "Magnum");
+  assert.equal(await variety.inputValue(), "Cascade");
   assert.equal(await input.inputValue(), "15,123456");
   assert.equal(await dose.locator(".package").count(), 0);
   assert.equal(
