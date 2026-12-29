@@ -14,6 +14,7 @@ import {
 } from "vue";
 import { useStore } from "@nanostores/vue";
 import { onSet } from "nanostores";
+import type { HopWriteRef } from "../features/planning/technology/hops/hop-write-receipt";
 import type { StartBrewSession } from "../features/planning/start/start-brew-draft";
 import type { PreparationSession } from "../features/planning/overview/preparation-draft";
 import type { ShoppingSession } from "../features/recipe/shopping-draft";
@@ -56,6 +57,7 @@ const props = defineProps<{
   shoppingSession?: ShoppingSession;
   preparationSession?: PreparationSession;
   startSession?: StartBrewSession;
+  hopWrites?: Map<string, HopWriteRef>;
 }>();
 const { navigation } = props;
 const current = useStore(navigation.state);
@@ -579,6 +581,7 @@ provide(missingBatchRoute, leaveMissingBatch);
         :shopping-session="shoppingSession"
         :preparation-session="preparationSession"
         :start-session="startSession"
+        :hop-writes="hopWrites"
         :recipe-creation="
           screen.batchId
             ? navigation.recipeCreation(screen.batchId, current.key, openCreatedRecipe)

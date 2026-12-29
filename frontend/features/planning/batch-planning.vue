@@ -17,6 +17,7 @@ import BatchOverviewActions from "./overview/batch-overview-actions.vue";
 import BatchOverview from "./overview/batch-overview.vue";
 import BatchCarbonation from "./overview/batch-carbonation.vue";
 import BatchCreationForm from "./creation/batch-creation-form.vue";
+import type { HopWriteReceipt, HopWriteRef } from "./technology/hops/hop-write-receipt";
 import BatchHopPlan from "./technology/hops/batch-hop-plan.vue";
 import BatchTechnology from "./technology/batch-technology.vue";
 import { useWaterVolumeEditor } from "./technology/water/use-water-volume-editor";
@@ -68,6 +69,7 @@ const props = defineProps<{
   shoppingSession?: ShoppingSession;
   preparationSession?: PreparationSession;
   startSession?: StartBrewSession;
+  hopWrites?: Map<string, HopWriteRef>;
 }>();
 const emit = defineEmits<{
   openBrew: [batchId: string, recipeName?: string];
@@ -80,6 +82,19 @@ const emit = defineEmits<{
 const { opening, hass, i18n, onlineContext, attached, language, numberFormat } =
   useRecipeScreenUi();
 const id = props.batchId;
+const hopWrite = (id ? props.hopWrites?.get(id) : undefined) ?? shallowRef<HopWriteReceipt>();
+if (id && props.hopWrites) {
+  watch(
+    hopWrite,
+    (receipt) => {
+      if (receipt) props.hopWrites?.set(id, hopWrite);
+      else if (props.hopWrites?.get(id) === hopWrite) props.hopWrites.delete(id);
+    },
+    { flush: "sync" },
+  );
+}
+
+const hopWriteRef = { receipt: hopWrite };
 let previousCreationKey: string | undefined;
 const session = useBatchSession({
   id,
@@ -91,6 +106,8 @@ const session = useBatchSession({
   deletionPending: () => deletePending.value,
   editingVolumes: () => planningVolumes.value,
   leaveAfterMissing: () => leaveAfterMissing(),
+  keepReloadRequired: () => Boolean(hopWrite.value),
+  acceptBatchRead: (result, client) => hopEditor.value?.acceptBatchRead(result, client) ?? true,
   afterBatchRead(result) {
     if (entry.value === "volumes" && !result.edit_form) {
       clearDraft();
@@ -287,6 +304,10 @@ const {
   leaveAfterMissing: () => leaveAfterMissing(),
 });
 const hopEditor = useTemplateRef<InstanceType<typeof BatchHopPlan>>("hopEditor");
+const hopRecoverySlot = useTemplateRef<HTMLElement>("hopRecoverySlot");
+function focusBatchTab() {
+  tablist.value?.querySelector<HTMLElement>(`[panel="${tab.value}"]`)?.focus();
+}
 
 function leavePlanning() {
   if (tab.value === "technology" && hopEditor.value?.back()) return;
@@ -602,6 +623,7 @@ const recipeName = computed(
 const showReloadRetry = computed(
   () =>
     reloadRequired.value &&
+    !hopEditor.value?.unresolved &&
     !running.value &&
     !pending.value &&
     hass.value?.connection?.connected !== false,
@@ -791,6 +813,7 @@ watch(technologyEditable, (editable) => {
       {{ i18n.t("ui.states.component_unavailable") }}
     </ha-alert>
 
+    <div ref="hopRecoverySlot" class="hop-recovery-slot" />
     <p v-if="reason && !failure?.message" role="alert">{{ i18n.t(`ui.planning.${reason}`) }}</p>
     <ha-button
       v-if="showReloadRetry && !retryAfterContent"
@@ -1025,6 +1048,7 @@ watch(technologyEditable, (editable) => {
         :editable="technologyEditable"
         :pending="pending"
         :reload-required="reloadRequired"
+        :reload-delegated="Boolean(hopEditor?.unresolved)"
         :review="technologyReview"
         :writing="technologyFlight"
         :saving="technologySaving"
@@ -1032,7 +1056,11 @@ watch(technologyEditable, (editable) => {
         :failure="technologyFailure"
         @discard="discardTechnology"
         @retry="retryTechnology"
-        @reload="run(read)"
+        @reload="
+          run(async (client) => {
+            await read(client);
+          })
+        "
       >
         <section v-if="nonGrainPlanning" class="process-settings">
           <h3>{{ i18n.t("ui.planning.process_title") }}</h3>
@@ -1145,6 +1173,9 @@ watch(technologyEditable, (editable) => {
             :session="session"
             :editable="technologyEditable"
             :pending="pending"
+            :hop-write="hopWriteRef"
+            :recovery-target="tab !== 'technology' ? hopRecoverySlot : undefined"
+            @focus-recovery-return="focusBatchTab"
           />
         </template>
       </BatchTechnology>
@@ -1182,6 +1213,9 @@ watch(technologyEditable, (editable) => {
 </template>
 
 <style scoped>
+.hop-recovery-slot:empty {
+  display: none;
+}
 .recipe-heading.creation-heading {
   align-items: flex-start;
   margin-block-end: var(--ha-space-4, 16px);

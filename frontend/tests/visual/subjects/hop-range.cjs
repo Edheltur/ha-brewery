@@ -647,7 +647,7 @@ async function open(page, url, language, dark, mode) {
 }
 
 const editorQa = {
-  async open(page, url, language, dark) {
+  async open(page, url, language, dark, fontSize) {
     const params = new URLSearchParams({
       batch: "planned",
       hopRange: "",
@@ -666,6 +666,12 @@ const editorQa = {
         name: language === "ru" ? "Изменить план охмеления" : "Edit hop plan",
       })
       .click();
+    if (fontSize) {
+      await card.evaluate((node, size) => {
+        document.documentElement.style.fontSize = node.style.fontSize = size;
+        node.style.setProperty("--ha-font-size-m", size);
+      }, `${fontSize}px`);
+    }
     const rows = card.locator(".editor .dose");
     assert.deepEqual(await rows.locator(".original strong").allTextContents(), [
       "Magnum",
@@ -675,7 +681,78 @@ const editorQa = {
       .locator(".calculation")
       .getByText(/28 IBU/)
       .waitFor();
-    return { card };
+    const result = card.locator(".calculation");
+    await result
+      .getByText(language === "ru" ? /не выбрана пачка хмеля/i : /no selected hop package/i)
+      .waitFor();
+    assert.deepEqual(await result.locator(".bitterness strong").allTextContents(), [
+      language === "ru" ? "36,1 IBU" : "36.1 IBU",
+      "—",
+    ]);
+    const save = card.getByRole("button", {
+      name: language === "ru" ? "Сохранить" : "Save",
+      exact: true,
+    });
+    assert.equal(await save.evaluate((node) => node.disabled), false);
+    const check = async () => {
+      const first = rows.first();
+      const last = rows.last();
+      const ru = language === "ru";
+      const variety = first.getByRole("textbox", { name: ru ? /^Сорт/ : /^Variety/ });
+      const dose = first.getByRole("textbox", { name: ru ? "Навеска" : "Dose", exact: true });
+      const assigned = last.getByRole("textbox", { name: ru ? "Навеска" : "Dose", exact: true });
+      assert.equal(await variety.inputValue(), "Magnum");
+      assert.equal(await dose.inputValue(), "20");
+      assert.equal(await assigned.inputValue(), "15");
+      assert.equal(await last.getByRole("textbox").count(), 1);
+      assert.equal(await rows.locator("ha-input[appearance=material]").count(), 3);
+      await variety.focus();
+      await variety.fill("Long Magnum name to check an enlarged editable field");
+      assert.ok(
+        await variety.evaluate((control) => control.getRootNode().activeElement === control),
+      );
+      await variety.fill("Magnum");
+      await dose.focus();
+      assert.ok(await dose.evaluate((control) => control.getRootNode().activeElement === control));
+      for (const control of [variety, dose, assigned]) {
+        const box = await control.boundingBox();
+        assert.ok(box && box.x >= 0 && box.x + box.width <= page.viewportSize().width);
+      }
+      assert.ok(
+        await rows.evaluateAll((elements) =>
+          elements.every((row) => row.scrollWidth <= row.clientWidth),
+        ),
+      );
+      assert.equal(await save.evaluate((node) => node.disabled), false);
+      if (page.viewportSize().width !== 384 || ru) return;
+      await page.evaluate(() => (window.fixture.hopReadConflict = true));
+      await dose.fill("20,125");
+      const checkBatch = card.getByRole("button", { name: "Check batch state", exact: true });
+      await checkBatch.waitFor();
+      assert.equal(await save.evaluate((node) => node.disabled), true);
+      await page.evaluate(() => (window.fixture.holdHopRead = Promise.withResolvers()));
+      await checkBatch.click();
+      await card.locator(".recovery [role=status]").waitFor();
+      assert.equal(await checkBatch.evaluate((node) => node.disabled), true);
+      await page.evaluate(() => {
+        window.fixture.holdHopRead.resolve();
+        delete window.fixture.holdHopRead;
+      });
+      const keep = card.getByRole("button", { name: "Keep draft with current batch", exact: true });
+      await keep.waitFor();
+      await keep.and(card.locator(":focus-within")).waitFor();
+      await keep.click();
+      assert.equal(await dose.inputValue(), "20,125");
+      assert.deepEqual(
+        await page.evaluate(() =>
+          window.calls.filter(({ type }) =>
+            /\/(?:search|range)_hop_calculation$|\/save_hop_plan$/.test(type),
+          ),
+        ),
+        [],
+      );
+    };
+    return { card, check };
   },
   targets: {
     editor: { selector: ".rows", properties: ["width", "font-size"] },

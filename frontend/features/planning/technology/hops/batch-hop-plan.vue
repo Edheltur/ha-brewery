@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onScopeDispose, ref, shallowRef, useTemplateRef, watch } from "vue";
+import type { HopWriteRef } from "./hop-write-receipt";
 import HopRangeResult from "../../hop-range-result.vue";
 import HopPassportPicker from "../../../hops/hop-passport-picker.vue";
 import {
   hopAgingReason,
+  passportDisplayKey,
+  type PassportNumbers,
   readPassportDeadline,
   samePassportValue,
   type HopPassport,
@@ -18,7 +21,11 @@ import { restoreDeletionFocus } from "../../../../shared/ha/ha-confirm-deletion"
 import { pencilIcon } from "../../../../shared/components/pencil-icon";
 import DecimalInput from "../../../../shared/forms/decimal-input.vue";
 import { decimalFormatter, parseDecimal } from "../../../../shared/forms/form-values";
-import { callBreweryWS, wsErrorCode } from "../../../../websocket/home-assistant";
+import {
+  callBreweryWS,
+  wsErrorCode,
+  type HomeAssistant,
+} from "../../../../websocket/home-assistant";
 import type { Commands } from "../../../../websocket/models.jsonschema";
 import type { useBatchSession } from "../../session/use-batch-session";
 
@@ -43,7 +50,10 @@ const props = defineProps<{
   session: ReturnType<typeof useBatchSession>;
   editable: boolean;
   pending: boolean;
+  hopWrite: { receipt: HopWriteRef };
+  recoveryTarget?: HTMLElement | null;
 }>();
+const emit = defineEmits<{ focusRecoveryReturn: [] }>();
 const { hass, i18n, language, numberFormat, onlineContext } = useRecipeScreenUi();
 const t: typeof i18n.value.t = (key, values) => i18n.value.t(key, values);
 const format = computed(() =>
@@ -96,7 +106,8 @@ const canRecheck = computed(
     onlineContext.value &&
     !props.pending &&
     !props.session.running.value &&
-    status.value !== "busy",
+    !(attempted.value?.inFlight && !attempted.value.acknowledged) &&
+    hass.value?.connection?.connected !== false,
 );
 const restoreEditFocus = ref(false);
 const aging = shallowRef<Plan>();
@@ -104,15 +115,9 @@ const base = shallowRef<Batch>();
 const status = ref<"busy" | "uncertain" | "rejected" | "conflict">();
 const readConflict = ref(false);
 const recheckFailed = ref(false);
+const recoveryOutcome = ref<"editor_save_verified" | "editor_save_conflict">();
 const busyOperation = ref<"refresh" | "save" | "recheck">();
-const attempted = shallowRef<{
-  additions: Dose[];
-  batchId: string;
-  revision: number;
-  packages: { id: string; evaluatedOn?: string; snapshot?: PackageSnapshot }[];
-  calculation?: Calculation;
-  acknowledged?: { revision: number; plan: Plan | undefined };
-}>();
+const attempted = props.hopWrite.receipt;
 const writable = computed(() => props.editable && Boolean(hass.value?.user));
 const draftLocked = computed(
   () => !writable.value || status.value === "busy" || Boolean(attempted.value),
@@ -120,6 +125,7 @@ const draftLocked = computed(
 const blocked = computed(
   () =>
     !writable.value ||
+    readConflict.value ||
     props.pending ||
     props.session.reloadRequired.value ||
     !onlineContext.value ||
@@ -280,17 +286,28 @@ function acceptedRange(range: ScenarioRange | undefined) {
     ...(reason !== undefined && { reason }),
   };
 }
-const basisChanged = computed(
+const editTrigger = useTemplateRef<HTMLElement>("editTrigger");
+const recoveryButton = useTemplateRef<HTMLElement>("recoveryButton");
+let restoreRecoveryFocus = false;
+const reviewButton = useTemplateRef<HTMLElement>("reviewButton");
+const conflictMessage = useTemplateRef<HTMLElement>("conflictMessage");
+const cancelButton = useTemplateRef<HTMLElement>("cancelButton");
+const revisionChanged = computed(
   () =>
     base.value &&
     (base.value.revision !== props.batch.revision ||
       base.value.recipe_revision !== props.batch.recipe_revision),
 );
 
+const basisChanged = computed(
+  () => revisionChanged.value || (status.value === "conflict" && !readConflict.value),
+);
+
 watch(
   () => hass.value?.user?.id,
   () => {
     close(false);
+    packageNumbers.value = new Map();
     // Keep an unknown submitted write gated by a read in the new context.
     if (attempted.value) props.session.reloadRequired.value = true;
   },
@@ -303,16 +320,6 @@ watch(
   },
   { flush: "sync" },
 );
-watch(
-  () => props.session.reloadRequired.value,
-  (required) => {
-    if (!required && readConflict.value) {
-      readConflict.value = false;
-      recheckFailed.value = false;
-      if (editing.value && status.value !== "busy") status.value = "conflict";
-    }
-  },
-);
 function requireReadback() {
   recheckFailed.value = false;
   readConflict.value = true;
@@ -321,6 +328,7 @@ function requireReadback() {
 }
 function open(event: Event) {
   if (blocked.value || !props.batch.hop_editor_rows?.length) return;
+  recoveryOutcome.value = undefined;
   restoreEditFocus.value = false;
   editButton.value = event.currentTarget as HTMLElement;
   base.value = props.batch;
@@ -365,7 +373,8 @@ function back() {
   else return false;
   return true;
 }
-defineExpose({ back, editing, unresolved: computed(() => Boolean(attempted.value)) });
+const unresolved = computed(() => Boolean(attempted.value || readConflict.value));
+defineExpose({ back, editing, unresolved, acceptBatchRead });
 
 function closePicker() {
   const target = picker.value?.returnTo;
@@ -846,15 +855,9 @@ function rangeText(range: ScenarioRange, labelOnly = false) {
     .join(" · ");
 }
 
-function reconcile(snapshot: Batch, before: typeof attempted.value) {
-  if (!before) {
-    status.value = editing.value ? "conflict" : undefined;
-    return;
-  }
-  if (snapshot.batch.id !== before.batchId) return;
+function reconcile(snapshot: Batch, before: NonNullable<typeof attempted.value>) {
   const plan = snapshot.batch.hop_plan;
   const ack = before?.acknowledged;
-  if (ack && snapshot.revision < ack.revision) return;
   const confirmed =
     snapshot.revision > before.revision &&
     (ack
@@ -884,40 +887,86 @@ function reconcile(snapshot: Batch, before: typeof attempted.value) {
   status.value = undefined;
   if (confirmed) close();
   else if (base.value) status.value = "conflict";
+  return confirmed;
 }
 
+function acceptBatchRead(snapshot: Batch, client: HomeAssistant): boolean {
+  if (!unresolved.value) return true;
+  const before = attempted.value;
+  const active = hass.value;
+  if (
+    !active?.user ||
+    !client.user ||
+    active.user.id !== client.user.id ||
+    active.user.is_admin !== client.user.is_admin ||
+    active.connection !== client.connection ||
+    active.connection?.connected === false ||
+    (before?.inFlight && !before.acknowledged) ||
+    snapshot.batch.id !== props.batch.batch.id ||
+    snapshot.revision <
+      Math.max(before?.acknowledged?.revision ?? before?.revision ?? 0, props.batch.revision)
+  ) {
+    props.session.reloadRequired.value = true;
+    return false;
+  }
+  const button = recoveryButton.value;
+  const root = button?.getRootNode() as Document | ShadowRoot | undefined;
+  const restoreFocus =
+    root?.activeElement === button || (restoreRecoveryFocus && !root?.activeElement);
+  restoreRecoveryFocus = false;
+  recheckFailed.value = false;
+  if (before) {
+    const confirmed = reconcile(snapshot, before);
+    if (!editing.value && busyOperation.value !== "save") {
+      recoveryOutcome.value = confirmed ? "editor_save_verified" : "editor_save_conflict";
+    }
+  } else {
+    readConflict.value = false;
+    status.value = editing.value ? "conflict" : undefined;
+  }
+  if (restoreFocus) {
+    void nextTick(() => {
+      if (props.recoveryTarget) {
+        emit("focusRecoveryReturn");
+        return;
+      }
+      const target = editing.value
+        ? (reviewButton.value ?? cancelButton.value ?? conflictMessage.value)
+        : (editTrigger.value ?? editHeading.value);
+      if (target) void restoreDeletionFocus(target, () => !unresolved.value);
+    });
+  }
+  return true;
+}
+
+let recheckToken: symbol | undefined;
 function recheck() {
-  if (!canRecheck.value || (!attempted.value && !readConflict.value)) return;
+  if (!canRecheck.value || !unresolved.value) return;
+  restoreRecoveryFocus ||= recoveryButton.value?.matches(":focus-within") ?? false;
   void props.session.run(async (client) => {
     const epoch = props.session.connectionEpoch;
-    const before = attempted.value;
-    const user = client.user?.id;
+    const user = client.user;
+    const token = (recheckToken = Symbol());
+    const current = () =>
+      !props.session.disposed &&
+      epoch === props.session.connectionEpoch &&
+      user?.id === hass.value?.user?.id &&
+      Boolean(hass.value?.user);
     recheckFailed.value = false;
     busyOperation.value = "recheck";
     status.value = "busy";
     try {
       await props.session.read(client, true, readPassportDeadline);
-      if (
-        props.session.disposed ||
-        epoch !== props.session.connectionEpoch ||
-        user !== hass.value?.user?.id
-      )
-        return;
-      const snapshot = props.session.batch.value;
-      if (!snapshot || props.session.reloadRequired.value) return;
-      reconcile(snapshot, before);
+      if (current() && unresolved.value) recheckFailed.value = true;
     } catch (error) {
+      if (!current()) return;
       if (wsErrorCode(error) === "batch_not_found") throw error;
-      if (
-        !props.session.disposed &&
-        epoch === props.session.connectionEpoch &&
-        user === hass.value?.user?.id
-      ) {
-        recheckFailed.value = true;
-      }
+      recheckFailed.value = true;
     } finally {
-      busyOperation.value = undefined;
-      if (status.value === "busy") status.value = attempted.value ? "uncertain" : "conflict";
+      if (token === recheckToken) {
+        busyOperation.value = undefined;
+        if (status.value === "busy") status.value = attempted.value ? "uncertain" : "conflict";
+      }
     }
   }, true);
 }
@@ -989,6 +1038,7 @@ function submit(preview: boolean) {
       const plannedAt = snapshot.edit_form?.data.planned_at;
       const plannedDay = typeof plannedAt === "string" ? plannedAt.slice(0, 10) : undefined;
       attempted.value = {
+        inFlight: true,
         additions: draft,
         batchId: snapshot.batch.id,
         calculation: confirmed,
@@ -1007,6 +1057,7 @@ function submit(preview: boolean) {
         }),
       };
     }
+    const receipt = preview ? undefined : attempted.value;
     try {
       if (preview) {
         const response = await readPassportDeadline(
@@ -1029,12 +1080,13 @@ function submit(preview: boolean) {
           ...(confirmed && { confirmation_id: confirmed.confirmation_id }),
         }),
       );
-      if (!current() || !writable.value || !attempted.value) return;
-      attempted.value.acknowledged = { revision: ack.revision, plan: ack.batch.hop_plan };
+      if (!receipt || attempted.value !== receipt) return;
+      attempted.value = {
+        ...receipt,
+        acknowledged: { revision: ack.revision, plan: ack.batch.hop_plan },
+      };
+      if (!current() || !writable.value) return;
       await props.session.read(client, true, readPassportDeadline);
-      if (!current() || !writable.value || props.session.reloadRequired.value) return;
-      const fresh = props.session.batch.value;
-      if (fresh) reconcile(fresh, attempted.value);
     } catch (error) {
       if (!current()) return;
       const code = wsErrorCode(error);
@@ -1064,7 +1116,11 @@ function submit(preview: boolean) {
     } finally {
       busyOperation.value = undefined;
       if (status.value === "busy") status.value = attempted.value ? "uncertain" : undefined;
-      if (attempted.value) props.session.reloadRequired.value = true;
+      const pendingReceipt = attempted.value;
+      if (receipt && pendingReceipt?.additions === receipt.additions) {
+        attempted.value = { ...pendingReceipt, inFlight: false };
+        props.session.reloadRequired.value = true;
+      }
     }
   });
 }
@@ -1126,28 +1182,24 @@ function rawMaterialDetails(passport: HopPassport["package"]) {
     .filter(Boolean)
     .join(" · ");
 }
-const packageNumbers = computed(() => {
-  const groups = new Map<string, Set<string>>();
-  const numbers = new Map<string, number>();
-  for (const { passport } of rows.value ?? []) {
-    if (!passport) continue;
-    const { name, declared_aa_pct, purchased } = passport.facts;
-    const key = JSON.stringify([
-      name,
-      declared_aa_pct,
-      purchased?.value,
-      rawMaterialDetails(passport),
-    ]);
-    const ids = groups.get(key) ?? new Set<string>();
-    ids.add(passport.id);
-    groups.set(key, ids);
-  }
-  for (const ids of groups.values()) {
-    if (ids.size < 2) continue;
-    for (const [index, id] of [...ids].sort().entries()) numbers.set(id, index + 1);
-  }
-  return numbers;
-});
+const packageNumbers = shallowRef<PassportNumbers>(new Map());
+function packageNumber(passport: HopPassport["package"]) {
+  const entry = packageNumbers.value.get(passport.id);
+  if (entry?.key === passportDisplayKey(passport.facts)) return entry.number;
+}
+function pinFacts(snapshot: PackageSnapshot) {
+  const { passport } = snapshot;
+  const { purchased } = passport.facts;
+  return [
+    passport.facts.name,
+    labelAA(passport),
+    rawMaterialDetails(passport),
+    purchased && `${t("hop_passport.purchase")} ${civilDate(purchased.value, purchased.precision)}`,
+    snapshotBasis(snapshot),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
 function editorSnapshotBasis(snapshot: PackageSnapshot) {
   const days = snapshot.aging?.period_days;
   return [
@@ -1183,6 +1235,7 @@ function invalidGrams(row: Row) {
       <ha-icon-button
         v-if="writable && batch.hop_editor_rows?.length"
         v-show="!editing"
+        ref="editTrigger"
         :path="pencilIcon"
         :label="t('hop_plan.edit')"
         :title="t('hop_plan.edit')"
@@ -1333,8 +1386,8 @@ function invalidGrams(row: Row) {
                   </strong>
                   <small>
                     {{ assignedAA(row) }}
-                    <template v-if="packageNumbers.has(row.passport.id)">
-                      · №{{ packageNumbers.get(row.passport.id) }}
+                    <template v-if="packageNumber(row.passport)">
+                      · №{{ packageNumber(row.passport) }}
                     </template>
                     <template v-if="row.passport.facts.purchased">
                       · {{ t("hop_passport.purchase") }}
@@ -1437,19 +1490,8 @@ function invalidGrams(row: Row) {
                   t(currentPin(row) ? "hop_plan.pin_changed" : "hop_plan.passport_changed")
                 }}</small>
                 <template v-if="currentPin(row)">
-                  <small v-if="row.pinned" class="previous-pin"
-                    >{{ labelAA(row.pinned.passport) }} · {{ snapshotBasis(row.pinned) }}</small
-                  >
-                  <small>
-                    {{ currentPin(row)?.passport.facts.name }} ·
-                    {{ labelAA(currentPin(row)?.passport) }} ·
-                    {{
-                      t("hop_plan.estimated_on", { date: civilDate(currentPin(row)?.evaluated_on) })
-                    }}
-                    <span v-if="currentPin(row)?.aging">
-                      · F {{ agingFactor(currentPin(row)!.aging!.factor) }}
-                    </span>
-                  </small>
+                  <small v-if="row.pinned" class="previous-pin">{{ pinFacts(row.pinned) }}</small>
+                  <small class="current-pin">{{ pinFacts(currentPin(row)!) }}</small>
                   <ha-button
                     type="button"
                     appearance="outlined"
@@ -1704,8 +1746,8 @@ function invalidGrams(row: Row) {
             <p v-for="{ row, snapshot } in estimatedRows" :key="row.dose.recipe_addition_index">
               <strong
                 >{{ row.dose.variety
-                }}<template v-if="packageNumbers.has(snapshot.passport.id)">
-                  · №{{ packageNumbers.get(snapshot.passport.id) }}</template
+                }}<template v-if="packageNumber(snapshot.passport)">
+                  · №{{ packageNumber(snapshot.passport) }}</template
                 ></strong
               >
               · {{ timing(row.source.original) }} ·
@@ -1772,6 +1814,8 @@ function invalidGrams(row: Row) {
           <ha-button
             ref="saveButton"
             type="button"
+            appearance="filled"
+            variant="brand"
             :disabled.prop="
               blocked ||
               Boolean(calculationPending && calculation?.confirmation_id) ||
@@ -1785,6 +1829,7 @@ function invalidGrams(row: Row) {
           >
           <ha-button
             type="button"
+            ref="cancelButton"
             appearance="plain"
             :disabled.prop="pending || Boolean(attempted)"
             @click="close()"
@@ -1802,33 +1847,47 @@ function invalidGrams(row: Row) {
         :writable="!blocked"
         @close="closePicker"
         @select="selectPackage"
+        @numbers="packageNumbers = $event"
       />
     </div>
-    <div
-      v-if="
-        (attempted && (busyOperation !== 'save' || !editing)) ||
-        (readConflict && session.reloadRequired.value)
-      "
-      role="alert"
-      class="actions recovery"
-    >
-      {{ t(attempted ? "hop_plan.editor_save_uncertain" : "hop_plan.editor_read_conflict") }}
-      <ha-button type="button" appearance="plain" :disabled.prop="!canRecheck" @click="recheck">
-        {{ t(attempted ? "hop_plan.editor_check_save" : "hop_plan.editor_check_batch") }}
-      </ha-button>
-      <small v-if="busyOperation === 'recheck'" role="status">{{ t("ui.states.loading") }}</small>
-      <small v-else-if="recheckFailed">{{ t("hop_plan.editor_recheck_failed") }}</small>
-    </div>
+    <Teleport :to="recoveryTarget ?? 'body'" :disabled="!recoveryTarget">
+      <div
+        v-if="
+          (attempted && (busyOperation !== 'save' || !editing)) ||
+          (readConflict && session.reloadRequired.value)
+        "
+        role="alert"
+        class="actions recovery"
+      >
+        {{ t(attempted ? "hop_plan.editor_save_uncertain" : "hop_plan.editor_read_conflict") }}
+        <ha-button
+          ref="recoveryButton"
+          type="button"
+          appearance="plain"
+          :disabled.prop="!canRecheck"
+          @pointerdown="restoreRecoveryFocus = true"
+          @click="recheck"
+        >
+          {{ t(attempted ? "hop_plan.editor_check_save" : "hop_plan.editor_check_batch") }}
+        </ha-button>
+        <small v-if="busyOperation === 'recheck'" role="status">{{ t("ui.states.loading") }}</small>
+        <small v-else-if="recheckFailed">{{ t("hop_plan.editor_recheck_failed") }}</small>
+      </div>
+      <p v-else-if="recoveryOutcome" role="status">{{ t(`hop_plan.${recoveryOutcome}`) }}</p>
+    </Teleport>
     <p v-if="editing && status === 'rejected'" role="alert">
       {{ t("ui.planning.technology_failed") }}
     </p>
     <div
       v-if="editing && !attempted && !readConflict && (basisChanged || status === 'conflict')"
+      ref="conflictMessage"
+      tabindex="-1"
       role="alert"
     >
       {{ t(canReview ? "hop_plan.changed" : "hop_plan.reopen") }}
       <ha-button
         v-if="canReview"
+        ref="reviewButton"
         type="button"
         appearance="plain"
         :disabled.prop="blocked"

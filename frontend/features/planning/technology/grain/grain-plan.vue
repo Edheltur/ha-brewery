@@ -34,6 +34,7 @@ const props = defineProps<{
   editing?: boolean;
   autosave?: boolean;
   disabled?: boolean;
+  reloadDelegated?: boolean;
 }>();
 const emit = defineEmits<{
   change: [draft: Draft, valid: boolean, defaults: number[], invalid?: boolean];
@@ -396,6 +397,7 @@ watch(
     <p v-if="error" role="alert">
       {{ i18n.t("ui.planning.grain_preview_error") }}
       <ha-button
+        v-if="!reloadDelegated"
         type="button"
         appearance="plain"
         :disabled.prop="disabled"

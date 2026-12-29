@@ -52,6 +52,26 @@ module.exports = async function runSubject(name, scenarios, url, withPage) {
     }
     return true;
   }
+  if (name === "hop-editor-qa") {
+    const scenario = require("./hop-range.cjs").editorQa;
+    for (const [width, language, dark] of [
+      [320, "ru", true],
+      [360, "en", false],
+      [768, "ru", false],
+    ]) {
+      await withPage(
+        { viewport: { width: width + 24, height: 900 } },
+        async (page) => {
+          const { card, check } = await scenario.open(page, url, language, dark, 20);
+          assert.equal(await card.evaluate((node) => node.getBoundingClientRect().width), width);
+          await check();
+        },
+        language,
+      );
+      console.log(name, width, language, "20px passed");
+    }
+    return true;
+  }
   if (name === "hop-passport") {
     const scenario = require("./hop-passport.cjs");
     for (const width of [320, 360, 768]) {

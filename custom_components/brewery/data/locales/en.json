@@ -1895,6 +1895,8 @@
     "editor_read_conflict": "Batch data changed",
     "editor_check_batch": "Check batch state",
     "editor_save_uncertain": "Could not confirm the save",
+    "editor_save_verified": "Hop plan save confirmed",
+    "editor_save_conflict": "The current hop plan differs from the submitted plan",
     "editor_check_save": "Check save",
     "title": "Hopping",
     "edit": "Edit hop plan",

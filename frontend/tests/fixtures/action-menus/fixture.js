@@ -1306,6 +1306,14 @@ const callWS = async (msg) => {
     case "brewery/batches/search_hop_calculation":
     case "brewery/batches/range_hop_calculation": {
       if (!hopRange) throw Error(msg.type);
+      if (
+        hopEditorQa &&
+        window.fixture.hopReadConflict &&
+        msg.type.endsWith("/preview_hop_calculation")
+      ) {
+        window.fixture.hopReadConflict = false;
+        throw { code: "planning_conflict" };
+      }
       const expanded = msg.type.endsWith("/range_hop_calculation");
       const search = msg.type.endsWith("/search_hop_calculation");
       const additions = JSON.stringify(msg.additions);
@@ -1334,11 +1342,17 @@ const callWS = async (msg) => {
       const hasMissingInputs = params.has("hopRange") && missingInputs.length > 0;
       if (params.has("hopRange") && !batch_size?.value)
         throw Error("Hop calculation needs the batch volume");
+      const missingPackage =
+        hopEditorQa && msg.additions.some(({ grams, package_id }) => grams > 0 && !package_id);
       const target = { status: "available", ibu_42: 36.1 };
       const current =
-        unknownRangeF || hasMissingInputs ? missing : { status: "available", ibu_42: 22.8 };
+        unknownRangeF || hasMissingInputs || missingPackage
+          ? missing
+          : { status: "available", ibu_42: 22.8 };
       const original =
-        unknownRangeF || hasMissingInputs ? missing : { status: "available", ibu_42: 20.5 };
+        unknownRangeF || hasMissingInputs || missingPackage
+          ? missing
+          : { status: "available", ibu_42: 20.5 };
       const result = {
         batch_id: msg.batch_id,
         batch_revision: savedRangePlan ? 6 : 5,
@@ -1357,7 +1371,7 @@ const callWS = async (msg) => {
         original,
         ...(hasMissingInputs && { missing_inputs: missingInputs }),
       };
-      if (search && !hasMissingInputs && !changedDose) {
+      if (search && !hasMissingInputs && !missingPackage && !changedDose) {
         const label = {
           grams: assignedRange ? [35, 15] : [35],
           status: "confirmed",
@@ -1416,7 +1430,7 @@ const callWS = async (msg) => {
     case "brewery/batches/save_hop_plan":
       if (
         !hopRange ||
-        (unknownRangeF
+        (unknownRangeF || hopEditorQa
           ? "confirmation_id" in msg
           : rangeConfirmation?.id !== msg.confirmation_id ||
             rangeConfirmation.additions !== JSON.stringify(msg.additions))
@@ -1426,14 +1440,15 @@ const callWS = async (msg) => {
         additions: structuredClone(msg.additions),
         packages: structuredClone(rangePackages),
         basis: rangeBasis,
-        ...(!unknownRangeF && {
-          target_ibu: 36.1,
-          forecast: {
-            baseline_ibu: 22.8,
-            ...(rangeConfirmation.range && { range: rangeConfirmation.range }),
-            model_version: "smph-1",
-          },
-        }),
+        ...(!unknownRangeF &&
+          !hopEditorQa && {
+            target_ibu: 36.1,
+            forecast: {
+              baseline_ibu: 22.8,
+              ...(rangeConfirmation.range && { range: rangeConfirmation.range }),
+              model_version: "smph-1",
+            },
+          }),
       };
       return { batch: { id: "batch-1", hop_plan: structuredClone(savedRangePlan) }, revision: 6 };
     case "brewery/carbonation/get":
@@ -1551,6 +1566,7 @@ const callWS = async (msg) => {
       };
       return { batch: { id: msg.batch_id }, revision: ++extractRevision };
     case "brewery/batches/get":
+      if (hopEditorQa && window.fixture.holdHopRead) await window.fixture.holdHopRead.promise;
       const rangeReadback = structuredClone(savedRangePlan ?? initialRangePlan);
       if (assignedRange && savedRangePlan) window.fixture.rangeReadback = rangeReadback;
       if (startedHopBatch) return structuredClone(startedHopBatch);

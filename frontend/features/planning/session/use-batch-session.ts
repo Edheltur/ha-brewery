@@ -23,6 +23,8 @@ export function useBatchSession({
   deletionPending,
   editingVolumes,
   leaveAfterMissing,
+  acceptBatchRead,
+  keepReloadRequired,
   afterBatchRead,
   beforeCreationRead,
   afterCreationRead,
@@ -40,6 +42,8 @@ export function useBatchSession({
   deletionPending: () => boolean;
   editingVolumes: () => boolean;
   leaveAfterMissing: () => void;
+  keepReloadRequired?: () => boolean;
+  acceptBatchRead?: (result: Batch, client: HomeAssistant) => boolean;
   afterBatchRead: (result: Batch) => void;
   beforeCreationRead: () => void;
   afterCreationRead: () => void;
@@ -72,11 +76,11 @@ export function useBatchSession({
     preserveForm = false,
     limitBatchRead = (request: Promise<Batch>) => request,
   ) {
-    if (!onlineContext.value || disposed) return;
+    if (!onlineContext.value || disposed) return false;
     client = hass.value ?? client;
     const epoch = connectionEpoch;
     if (!preserveForm) reloadRequired.value = true;
-    const user = client.user?.id;
+    const user = client.user;
     const seed = initialRead;
     initialRead = undefined;
     if (id) {
@@ -86,7 +90,8 @@ export function useBatchSession({
           : await limitBatchRead(
               callBreweryWS(client, { type: "brewery/batches/get", batch_id: id }),
             );
-      if (disposed || epoch !== connectionEpoch || user !== hass.value?.user?.id) return;
+      if (disposed || epoch !== connectionEpoch || user?.id !== hass.value?.user?.id) return false;
+      if (acceptBatchRead && !acceptBatchRead(result, client)) return false;
       batchTimeZone.value = client.config?.time_zone ?? "UTC";
       batch.value = result;
       afterBatchRead(result);
@@ -98,12 +103,13 @@ export function useBatchSession({
               type: "brewery/batches/create_form",
               recipe_id: recipeId,
             });
-      if (disposed || epoch !== connectionEpoch) return;
+      if (disposed || epoch !== connectionEpoch) return false;
       beforeCreationRead();
       creationPlan.value = result;
       afterCreationRead();
     }
-    reloadRequired.value = false;
+    reloadRequired.value = keepReloadRequired?.() ?? false;
+    return true;
   }
 
   async function run(
@@ -150,8 +156,8 @@ export function useBatchSession({
           reason.value = errorCode === "planning_conflict" ? "conflict" : "outdated";
         const preserveForm = beforeConflictRead();
         try {
-          await read(client, preserveForm);
-          if (!disposed && epoch === connectionEpoch && preserveForm) {
+          const accepted = await read(client, preserveForm);
+          if (accepted && !disposed && epoch === connectionEpoch && preserveForm) {
             const preview = afterConflictRead();
             if (preview) await preview;
           }
@@ -182,8 +188,8 @@ export function useBatchSession({
   async function refresh(client: HomeAssistant) {
     const epoch = connectionEpoch;
     const previous = batch.value;
-    await read(client, true);
-    if (disposed || epoch !== connectionEpoch) return;
+    const accepted = await read(client, true);
+    if (!accepted || disposed || epoch !== connectionEpoch) return;
     afterRefresh(previous);
   }
 
