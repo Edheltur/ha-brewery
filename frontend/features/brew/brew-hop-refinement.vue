@@ -94,6 +94,14 @@ function detachWrite() {
   if (action.value === "save") action.value = undefined;
 }
 
+watch(
+  expired,
+  (closed) => {
+    // Keep the unresolved attempt available for readback after the deadline.
+    if (closed) detachWrite();
+  },
+  { flush: "sync" },
+);
 watch([() => props.live, () => hass.value?.connection, () => props.state.stage], detachWrite, {
   flush: "sync",
 });

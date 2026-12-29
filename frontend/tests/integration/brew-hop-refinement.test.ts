@@ -314,6 +314,128 @@ it.each(["apply", "reset"] as const)(
   },
 );
 
+it.each([
+  ["apply", "same"],
+  ["reset", "same"],
+  ["apply", "match"],
+  ["reset", "match"],
+  ["apply", "conflict"],
+  ["reset", "conflict"],
+] as const)("reconciles a pending %s at the local deadline with a %s read", async (kind, read) => {
+  const resetting = kind === "reset";
+  const command = resetting ? reset : apply;
+  const initial = brewSnapshot({
+    ...(resetting ? corrected : heating),
+    stage: "boil",
+    commands: [
+      {
+        kind: "transition",
+        name: "finish_boil",
+        to: "cooling",
+        skipped_actions: [],
+        blocking_actions: [],
+      },
+    ],
+  });
+  const closed = { ...initial, hop_refinement: undefined };
+  const accepted = {
+    ...closed,
+    revision: initial.revision + 1,
+    hop_correction: resetting ? undefined : corrected.hop_correction,
+  };
+  const heldWrite = Promise.withResolvers<{ outcome: "applied"; state: BrewState }>();
+  const fixture = brewFixture(initial, (request) => {
+    if (request.type === calculate) return proposal;
+    if (request.type === command) return heldWrite.promise;
+    throw new Error(String(request.type));
+  });
+  const button = resetting ? "Restore start-plan doses" : "Apply";
+  const check = "Check saved doses";
+  const stop = "Stop waiting";
+  const writes = () => fixture.callWS.mock.calls.filter(([request]) => request.type === command);
+  const panel = () => fixture.root.querySelector(".refinement");
+  const transition = () => fixture.root.querySelector(".transition ha-button");
+  await fixture.open();
+  const previousReads = fixture.readBrew.mock.calls.length;
+  vi.useFakeTimers();
+  try {
+    fixture.push({
+      ...initial,
+      hop_refinement: {
+        ...initial.hop_refinement,
+        deadline: new Date(Date.parse(initial.observed_at) + 1_000).toISOString(),
+      },
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    if (!resetting) {
+      fixture.button("Refine hop doses")!.click();
+      await vi.advanceTimersByTimeAsync(0);
+    }
+    fixture.button(button)!.click();
+    await vi.advanceTimersByTimeAsync(999);
+    expect(panel()?.getAttribute("aria-busy")).toBe("true");
+    expect(fixture.button(check)).toBeUndefined();
+    expect(transition()).toHaveProperty("disabled", false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(panel()?.getAttribute("aria-busy")).toBe("false");
+    expect(fixture.button(check)).toHaveProperty("disabled", false);
+  } finally {
+    vi.useRealTimers();
+  }
+  expect(fixture.socket.connected).toBe(true);
+  expect(fixture.button("Refine hop doses")).toBeUndefined();
+  expect(fixture.button(button)).toBeUndefined();
+  expect(fixture.button(stop)).toBeUndefined();
+  expect(transition()).toHaveProperty("disabled", false);
+  expect(fixture.readBrew).toHaveBeenCalledTimes(previousReads);
+  expect(writes()).toHaveLength(1);
+
+  async function finishLateWrite() {
+    heldWrite.resolve({
+      outcome: "applied",
+      state: { ...accepted, revision: accepted.revision + 1 },
+    });
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  }
+  if (read === "same") {
+    await finishLateWrite();
+    expect(fixture.button(check)).toHaveProperty("disabled", false);
+    expect(fixture.button(stop)).toBeUndefined();
+  }
+
+  const readback =
+    read === "same"
+      ? closed
+      : read === "match"
+        ? accepted
+        : {
+            ...accepted,
+            hop_correction: { ...corrected.hop_correction!, proposal_id: "different-proposal" },
+          };
+  fixture.readBrew.mockResolvedValueOnce(readback);
+  await fixture.click(check);
+  if (read === "same") {
+    expect(fixture.button(stop)).toBeDefined();
+    fixture.disconnect();
+    await fixture.readyWithoutSnapshot();
+    fixture.push(closed);
+    await waitForUi(() => expect(fixture.button(stop)).toBeUndefined());
+    await fixture.click(check);
+    await fixture.click(stop);
+    expect(panel()?.textContent).toContain("still unconfirmed");
+  } else {
+    expect(fixture.button(stop)).toBeUndefined();
+    if (read === "match") expect(panel()).toBeNull();
+    else expect(panel()?.textContent).toContain("The brew changed");
+  }
+  const settledText = panel()?.textContent;
+  if (read !== "same") await finishLateWrite();
+  expect(panel()?.textContent).toBe(settledText);
+  expect(fixture.button(check)).toBeUndefined();
+  expect(fixture.readBrew).toHaveBeenCalledTimes(previousReads + (read === "same" ? 2 : 1));
+  expect(writes()).toHaveLength(1);
+});
+
 it("ignores an abandoned ACK, then accepts the later authoritative revision during a new search", async () => {
   const oldWrite = Promise.withResolvers<{ outcome: "applied"; state: BrewState }>();
   const newSearch = Promise.withResolvers<typeof proposal>();
