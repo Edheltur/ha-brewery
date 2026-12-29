@@ -746,12 +746,19 @@ const sourceNames = computed(() => {
   return names;
 });
 
+function equipmentContext(id: string) {
+  const device = snapshot.value?.devices.find((candidate) => candidate.id === id);
+  const entity = device?.reading_entity ?? device?.setpoint_entity ?? id;
+  return entity.includes(".") ? entity.slice(entity.indexOf(".") + 1).replaceAll("_", " ") : id;
+}
+
 function sourceLabel(id: string) {
   const name = sourceNames.value.get(id) ?? id;
-  return name !== id &&
-    [...sourceNames.value].some(([other, label]) => other !== id && label === name)
-    ? `${name} (${id})`
-    : name;
+  const peers = [...sourceNames.value].filter(([other, label]) => other !== id && label === name);
+  if (!peers.length || name === id) return name;
+  const context = equipmentContext(id);
+  const unique = peers.every(([other]) => equipmentContext(other) !== context);
+  return `${name} (${unique ? context : id})`;
 }
 
 function haUpdated(at: string, compact = false) {

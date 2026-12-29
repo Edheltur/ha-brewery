@@ -126,14 +126,17 @@ module.exports = {
         () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
       );
     }
-    async function catalogBatch(which) {
+    async function catalogBatch(which, savedPortion) {
       await card
         .locator(".batches ha-list-item-button")
         .filter({
           hasText: which === "a" ? "Dry stout" : "Other stout",
         })
         .click();
-      await row(`session-${which}`).click();
+      const session = savedPortion
+        ? editor.getByRole("button", { name: savedPortion })
+        : row(`session-${which}`);
+      await session.click();
     }
     async function checkLabel(button) {
       assert.ok(
@@ -168,6 +171,19 @@ module.exports = {
       );
     }
     await catalogBatch("a");
+    const summary = editor.locator("p").filter({ hasText: "Own valve" });
+    assert.equal(await summary.count(), 1);
+    assert.ok(
+      await summary.evaluate((node, size) => {
+        if (size && Number.parseFloat(getComputedStyle(node).fontSize) < size) return false;
+        const bounds = node.closest("fieldset").getBoundingClientRect();
+        const text = document.createRange();
+        text.selectNodeContents(node);
+        return [...text.getClientRects()].every(
+          (rect) => rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1,
+        );
+      }, fontSize),
+    );
     await click("back");
     await row("second-a").click();
     await click("back");
@@ -317,7 +333,7 @@ module.exports = {
     assert.equal(await form.count(), 0);
 
     await card.locator(".navigation ha-button").first().click();
-    await catalogBatch("a");
+    await catalogBatch("a", /A pending correction/);
     await deletePrompt("delete", "confirm");
     await awaitWrite(15);
     const deletion = (await writes()).at(-1);

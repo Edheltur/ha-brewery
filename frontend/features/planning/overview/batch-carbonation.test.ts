@@ -1434,7 +1434,7 @@ it.each(["forced", "spunding"] as const)(
       await nextTick();
       expect(temperatureLine()).toContain("Manual reading");
       publish("sensor.b", "4", date("14:31"));
-      await vi.waitFor(() => expect(temperatureLine()).toContain("Keg probe (sensor.b)"));
+      await vi.waitFor(() => expect(temperatureLine()).toContain("Keg probe (b)"));
       expect(temperatureLine()).toContain(formatDateTime(date("14:31"), ui.client.value));
       expect(count("calculate")).toBe(before);
 
