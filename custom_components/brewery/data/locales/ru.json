@@ -451,20 +451,6 @@
       "total_mass": "Общая масса зерна: {mass}",
       "conditioning_instruction": "На {grain} зерна при норме {percentage} добавьте {water} воды"
     },
-    "operation_states": {
-      "not_applicable": {
-        "title": "Не применяется"
-      },
-      "blocked": {
-        "title": "Заблокировано"
-      },
-      "available": {
-        "title": "Доступно"
-      },
-      "completed": {
-        "title": "Выполнено"
-      }
-    },
     "timing": {
       "at_stage_start": "В начале этапа",
       "at_stage_end": "В конце этапа",
@@ -481,10 +467,6 @@
       "title": "Завершить этап?",
       "warning": "Остались незавершённые действия",
       "confirm": "Завершить этап"
-    },
-    "recipe_addition": {
-      "numbered": "{command} № {number} · {name}, {amount}",
-      "unnumbered": "{command} · {name}, {amount}"
     }
   },
   "salts": {
@@ -510,8 +492,7 @@
       "title": "Хлорид натрия (поваренная соль)"
     },
     "calcium_carbonate": {
-      "title": "Карбонат кальция (мел)",
-      "description": "Для мела в обычной воде ионный вклад зависит от растворения и считается неопределённым."
+      "title": "Карбонат кальция (мел)"
     }
   },
   "water_profiles": {
@@ -627,7 +608,6 @@
   "brew": {
     "gravity_raise": {
       "title": "Повысить плотность",
-      "choose_portion": "Выберите порцию",
       "extract_percent": "Растворимый экстракт в сырье",
       "calculate": "Рассчитать навеску",
       "estimate": "Расчётная навеска: {dose}. Расчётный итоговый объём при 20 °C: {volume}.",
@@ -1067,11 +1047,6 @@
       }
     },
     "title": "Варочный день",
-    "states": {
-      "planned": {
-        "title": "Запланирована"
-      }
-    },
     "measurements": {
       "volume": {
         "title": "Объём"
@@ -1122,23 +1097,6 @@
       },
       "end": {
         "title": "Конец"
-      }
-    },
-    "ingredient_kinds": {
-      "fermentable": {
-        "title": "Источник экстракта"
-      },
-      "hop": {
-        "title": "Хмель"
-      },
-      "malt": {
-        "title": "Солод"
-      },
-      "miscellaneous": {
-        "title": "Прочие добавки"
-      },
-      "acid": {
-        "title": "Кислота"
       }
     },
     "acids": {
@@ -1233,44 +1191,29 @@
         "text": "Текст"
       },
       "actions": {
-        "add_entry": "Добавить запись",
         "edit_entry": "Редактировать запись",
         "save_entry": "Сохранить запись",
-        "delete_entry": "Удалить запись",
-        "choose_action": "Выбрать действие"
+        "delete_entry": "Удалить запись"
       },
       "title": "Журнал варки",
-      "empty": "Записей пока нет",
-      "delete_question": "Удалить эту запись журнала? Результаты варки будут пересчитаны.",
-      "no_actions": "На это время нет доступных действий"
+      "delete_question": "Удалить эту запись журнала? Результаты варки будут пересчитаны."
     },
     "fields": {
       "planned_at": "Плановое начало",
       "started_at": "Фактическое начало",
       "stage": "Этап",
-      "stage_started_at": "Начало этапа",
       "planned_duration": "Плановая длительность",
       "elapsed_duration": "Прошло времени",
-      "planned_time": "Плановое время",
-      "actual_time": "Фактическое время",
-      "progress": "Прогресс",
       "sparge_water_volume": "Промывочная вода",
       "sparge_water_added": "Внесено промывочной воды",
       "sparge_water_remaining": "Осталось",
-      "next_portion": "Следующая порция",
-      "boil_start_volume": "Объём до кипа",
-      "boil_end_volume": "Объём после кипа",
-      "recommended_top_up_volume": "Рекомендуемый объём долива",
-      "transfer_volume": "Объём перелива",
       "total_transfer_volume": "Всего перелито",
       "residual_volume": "Остаток в котле",
-      "cooling_duration": "Длительность охлаждения",
       "cooling_rate": "Скорость охлаждения"
     },
     "actions": {
       "open_report": "Открыть отчёт",
       "open_journal": "Открыть журнал",
-      "start_brew": "Начать варку",
       "open": "Открыть варку",
       "reload": "Обновить",
       "add_sparge_water": "Внести промывочную воду",
@@ -1353,11 +1296,7 @@
       "target_ions": "Целевые концентрации ионов"
     },
     "actions": {
-      "import_recipe": "Импортировать рецепт",
-      "reimport_recipe": "Обновить из BeerJSON",
-      "select_recipe": "Выбрать рецепт",
-      "create_from_brew": "Создать рецепт из варки",
-      "print_recipe": "Распечатать рецепт"
+      "reimport_recipe": "Обновить из BeerJSON"
     },
     "author_water_treatment": {
       "title": "Водоподготовка автора",
@@ -1449,8 +1388,6 @@
       "type_other": "Другой тип рецепта"
     },
     "messages": {
-      "invalid_format": "Ошибка формата BeerJSON по пути {path}",
-      "incomplete_recipe": "Рецепт заполнен не полностью",
       "bjcp_outside_range": "За пределами диапазона стиля",
       "bjcp_style_with_original": "{translation} ({original})"
     }
@@ -1652,59 +1589,10 @@
       }
     },
     "actions": {
-      "plan_brew": "Запланировать варку",
-      "reschedule_brew": "Перенести варку",
-      "select_milling_grain": "Выбрать зерно для помола",
       "confirm_milling_selection": "Подтвердить выбор зерна"
     },
     "messages": {
-      "milling_selection_outdated": "Выбор помола сброшен после изменения рецепта. Проверьте состав перед варкой",
-      "water_plan_outdated": "План воды устарел.",
-      "water_plan_required": "Нужен план воды."
-    },
-    "history": {
-      "title": "История партии",
-      "sections": {
-        "brew": {
-          "title": "Варка"
-        },
-        "fermentation": {
-          "title": "Брожение"
-        },
-        "packagings": {
-          "title": "Розлив"
-        },
-        "carbonations": {
-          "title": "Карбонизация"
-        },
-        "conditioning": {
-          "title": "Выдержка"
-        },
-        "labelings": {
-          "title": "Этикетки"
-        },
-        "tastings": {
-          "title": "Дегустации"
-        }
-      },
-      "fields": {
-        "planned_at": "Плановое начало",
-        "started_at": "Фактическое начало",
-        "ended_at": "Время окончания",
-        "occurred_at": "Время события",
-        "tasted_at": "Дата дегустации",
-        "method": "Способ",
-        "photos": "Фотографии",
-        "notes": "Заметки"
-      },
-      "carbonation_methods": {
-        "priming": {
-          "title": "Прайминг"
-        },
-        "forced": {
-          "title": "Принудительная карбонизация"
-        }
-      }
+      "milling_selection_outdated": "Выбор помола сброшен после изменения рецепта. Проверьте состав перед варкой"
     }
   },
   "water": {
@@ -1731,7 +1619,6 @@
       "balanced": "Баланс",
       "hoppy": "Хмель"
     },
-    "title": "Водоподготовка",
     "ions": {
       "calcium": {
         "title": "Кальций"
@@ -1772,35 +1659,15 @@
         "title": "Промывочная вода"
       }
     },
-    "modes": {
-      "direct": {
-        "title": "Рассчитать концентрации ионов"
-      },
-      "inverse": {
-        "title": "Рассчитать навески солей"
-      }
-    },
     "fields": {
       "profile": "Профиль воды",
       "concentration_unit": "мг/л",
       "target": "Цель",
-      "actual": "Факт",
-      "deviation": "Отклонение",
-      "dosage": "Дозировка",
-      "mass": "Масса",
-      "volume": "Объём",
-      "source_water": "Исходная вода",
-      "mash_water_volume": "Объём воды для затора",
-      "sparge_water_volume": "Объём воды для промывки",
-      "sparge_water_reserve_volume": "Резерв промывочной воды"
+      "actual": "Факт"
     },
     "actions": {
       "use_profile": "Использовать состав",
-      "fix_concentrations": "Исправить концентрации",
-      "calculate": "Рассчитать",
-      "calculate_dosages": "Рассчитать навески",
-      "accept_salt_additions": "Принять навески солей",
-      "clear_target": "Сбросить цель"
+      "fix_concentrations": "Исправить концентрации"
     },
     "messages": {
       "extract_no_target": "Если минеральный состав экстракта неизвестен, начните с осмотической воды без добавления солей.",
@@ -1821,7 +1688,6 @@
   },
   "tasks": {
     "title": "Задачи подготовки",
-    "list_title": "Пивоварение",
     "preparation": {
       "freeze_prechiller_ice": "Заморозить лёд для предохладителя · {recipe_name}",
       "collect_ro_water": "Набрать осмотическую воду · {recipe_name}"
@@ -1830,23 +1696,15 @@
       "freeze_prechiller_ice": "Заморозить лёд для предохладителя",
       "collect_ro_water": "Набрать осмотическую воду"
     },
-    "shopping": {
-      "malt": "Солод · {name}, {amount}",
-      "hop": "Хмель · {name}, {amount}",
-      "yeast": "Дрожжи · {name}, {amount}"
-    },
     "actions": {
       "add_preparation": "Добавить задачи ({count})",
       "check_todo": "Проверить списки задач",
       "open_preparation_list": "Открыть список подготовки",
-      "add_shopping": "Добавить в список покупок",
       "open_shopping_list": "Открыть список покупок",
       "retry_failed": "Повторить ({count})"
     },
     "fields": {
-      "due_date": "Срок",
-      "required_amount": "Нужно по рецепту",
-      "purchase_amount": "Купить"
+      "due_date": "Срок"
     },
     "results": {
       "sending": "Добавляем задачи подготовки…",
@@ -2315,17 +2173,14 @@
       "number_step": "Шаг {step} от {start}"
     },
     "card": {
-      "title": "Пивоварение",
       "current_brew_title": "Текущая варка",
       "no_active_brews": "Нет активных варок",
-      "no_active_brews_description": "Запланируйте и начните варку в каталоге",
-      "recipe_count": "{count, plural, =0 {Нет рецептов} one {# рецепт} few {# рецепта} many {# рецептов} other {# рецепта}}"
+      "no_active_brews_description": "Запланируйте и начните варку в каталоге"
     },
     "actions": {
       "save": "Сохранить",
       "cancel": "Отмена",
       "confirm": "Подтвердить",
-      "close": "Закрыть",
       "select": "Выбрать",
       "retry": "Повторить",
       "refresh": "Обновить"
@@ -2335,18 +2190,10 @@
       "loading": "Загрузка…",
       "no_data": "Нет данных",
       "unknown": "Неизвестно",
-      "unavailable": "Недоступно",
-      "not_set": "Не задано"
+      "unavailable": "Недоступно"
     },
     "fields": {
-      "name": "Название",
-      "amount": "Количество",
-      "unit": "Единица",
-      "date": "Дата",
-      "time": "Время",
-      "duration": "Длительность",
-      "temperature": "Температура",
-      "notes": "Заметки"
+      "amount": "Количество"
     },
     "shopping": {
       "fermentable_dry_extract": "Сухой экстракт",
@@ -2422,9 +2269,7 @@
       "hops": "Хмель",
       "cultures": "Дрожжи и культуры",
       "miscellaneous": "Прочие ингредиенты",
-      "water": "Вода",
       "empty": "Состав не указан",
-      "back": "Назад к каталогу",
       "packages": "упак.",
       "pieces": "шт."
     }
