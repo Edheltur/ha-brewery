@@ -363,7 +363,7 @@ const rowDetails = computed<BrewActionDetail[]>(() => {
   }
   return target.value === undefined || result.value !== undefined
     ? []
-    : [{ text: `${i18n.value.t("brew.hop_refinement.target")} · ${number(target.value, 1)}` }];
+    : [{ text: `${i18n.value.t("brew.hop_refinement.target")} · ${ibu(target.value)}` }];
 });
 const visible = computed(() =>
   Boolean(context.value || uncertain.value || notice.value || abandoned.value),

@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 
 module.exports = {
-  async open(page, url, language, dark, large = false) {
+  async open(page, url, language, dark, large = false, precision = false) {
     const params = new URLSearchParams({ brew: "", brewHopRefinement: "", lang: language });
     if (dark) params.set("dark", "");
     if (large) params.set("large", "");
@@ -46,6 +46,62 @@ module.exports = {
     const transition = card.locator(".transition").getByRole("button");
     const active = (locator) =>
       locator.evaluate((node) => node.getRootNode().activeElement === node);
+    if (precision) {
+      const original = await page.evaluate(() => fixture.hopSnapshot());
+      const target = await translate("brew.hop_refinement.target");
+      const accepted = await translate("brew.hop_refinement.accepted");
+      const saved = await translate("brew.hop_refinement.saved_forecast");
+      const detail = panel.locator("#brew-hop-refinement-search .command-detail");
+      const values = panel.locator("dl.forecasts dd");
+      const savedStatus = panel.locator(".refinement-focus > p[role=status]");
+      const regional = language === "en" ? "decimal_comma" : "comma_decimal";
+      const decimal = language === "en" ? "," : ".";
+      for (const [value, display] of [
+        [0, "0"],
+        [0.04, `<0${decimal}1`],
+        [0.05, `0${decimal}1`],
+        [24.94, `24${decimal}9`],
+      ]) {
+        await page.evaluate(
+          ({ original, value, regional }) => {
+            fixture.setHopForecasts({ current: 0.04, proposed: 0.05 }, regional);
+            fixture.hopContext(
+              {
+                hop_refinement: { ...original.hop_refinement, target_ibu_42: value },
+                hop_correction: { forecast: { baseline_ibu: 24.94 } },
+              },
+              true,
+            );
+          },
+          { original, value, regional },
+        );
+        await detail.getByText(`${target} · ${display}`, { exact: true }).waitFor();
+        assert.equal(await savedStatus.innerText(), `${accepted} · ${saved} · 24${decimal}9`);
+        await search.click();
+        await apply.waitFor();
+        assert.deepEqual(await values.allTextContents(), [
+          display,
+          `<0${decimal}1`,
+          `0${decimal}1`,
+        ]);
+        assert.equal(await savedStatus.innerText(), `${accepted} · ${saved} · 24${decimal}9`);
+        await leave.click();
+        await panel.locator("dl.forecasts").waitFor({ state: "detached" });
+        await detail.getByText(`${target} · ${display}`, { exact: true }).waitFor();
+      }
+      const before = await counts();
+      await page.evaluate(() => fixture.hopContext({ hop_refinement: undefined }, true));
+      await panel.waitFor({ state: "detached" });
+      assert.deepEqual(await counts(), before);
+      await page.evaluate((original) => {
+        fixture.setHopForecasts(undefined, "language");
+        fixture.hopContext(
+          { hop_refinement: original.hop_refinement, hop_correction: undefined },
+          true,
+        );
+      }, original);
+      await search.waitFor();
+    }
     await search.focus();
     await search.press("Enter");
     await apply.waitFor();

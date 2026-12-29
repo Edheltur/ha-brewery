@@ -198,7 +198,12 @@ module.exports = async function runSubject(name, scenarios, url, withPage) {
       for (const language of ["en", "ru"]) {
         for (const manage of [false, true]) {
           await withPage(
-            { viewport: { width: width + 24, height: 900 } },
+            {
+              viewport: {
+                width: width + 24,
+                height: width === 320 && language === "en" ? 640 : 900,
+              },
+            },
             (page) => scenario.deletion(page, url, width, language, manage),
             language,
           );
@@ -346,7 +351,14 @@ module.exports = async function runSubject(name, scenarios, url, withPage) {
           await withPage(
             { viewport: { width: width + 24, height: 900 } },
             async (page) => {
-              const state = await scenarios[name].open(page, url, language, dark, true);
+              const state = await scenarios[name].open(
+                page,
+                url,
+                language,
+                dark,
+                true,
+                width === 360 && !dark,
+              );
               const size = await state.card.evaluate((node) => [
                 node.getBoundingClientRect().width,
                 getComputedStyle(node).fontSize,

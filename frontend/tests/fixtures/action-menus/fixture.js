@@ -199,7 +199,7 @@ if (params.has("passportDeletion")) {
       ...row.package,
       facts: {
         ...row.package.facts,
-        name: "Magnum " + "ExperimentalNorthernBrewer".repeat(4),
+        name: "Magnum " + "ExperimentalNorthernBrewer".repeat(8),
         declared_aa_pct: index === 0 ? 5.01 : 5.04,
       },
     },
@@ -645,6 +645,7 @@ let reportFermenters = [
 ];
 
 if (hopReport) {
+  recipe.beerjson.ibu_estimate = { value: { unit: "IBUs", value: 24.94 } };
   recipe.beerjson.ingredients.hop_additions = [
     {
       name: reportHopName,
@@ -669,6 +670,7 @@ let failBrewSubscription = false;
 const blockerScenario = params.has("blockers");
 let rejectHopRead = false;
 let noHopProposal = false;
+let hopForecasts;
 window.fixture = {
   hopContext(change, bump = false) {
     state = {
@@ -679,6 +681,10 @@ window.fixture = {
     publish(state);
   },
   hopSnapshot: () => structuredClone(state),
+  setHopForecasts(forecasts, number_format) {
+    hopForecasts = forecasts;
+    el.hass = { ...client, locale: { number_format } };
+  },
   failHopRead() {
     rejectHopRead = true;
   },
@@ -1242,6 +1248,13 @@ const callWS = async (msg) => {
         if (outcome) throw { code: "unauthorized" };
       }
       return structuredClone(passportRows);
+    case "brewery/hop_packages/delete": {
+      if (!params.has("passportDeletion")) throw Error(msg.type);
+      const old = passportRows.find(({ package: passport }) => passport.id === msg.package_id);
+      if (!old || msg.expected_revision !== old.revision) throw Error("revision_conflict");
+      passportRows = passportRows.filter((row) => row !== old);
+      return null;
+    }
     case "brewery/hop_packages/search":
       if (!hopPassport) throw Error(msg.type);
       return structuredClone(passportCandidates);
@@ -1956,15 +1969,18 @@ const callWS = async (msg) => {
         batch_id: state.batch_id,
         revision: state.revision,
         basis: brewHopBasis,
-        current: { status: "available", ibu_42: state.hop_correction ? 24.9 : 25.3 },
+        current: {
+          status: "available",
+          ibu_42: hopForecasts?.current ?? (state.hop_correction ? 24.9 : 25.3),
+        },
         current_grams: state.hop_refinement.rows.map((row) => row.grams),
-        target_ibu_42: 26.1,
+        target_ibu_42: state.hop_refinement.target_ibu_42,
         ...(noHopProposal
           ? { reason: "unreachable" }
           : {
               proposal_id: "native-refinement",
               proposed_grams: [35, 12.34],
-              proposed_ibu_42: 26.1,
+              proposed_ibu_42: hopForecasts?.proposed ?? 26.1,
             }),
       };
     case "brewery/brews/apply_hop_refinement":

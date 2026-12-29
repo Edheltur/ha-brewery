@@ -683,9 +683,13 @@ async function deletion(page, url, width, language, manage) {
   const card = page.locator(manage ? "brewery-hop-packages-card" : "brewery-card");
   assert.deepEqual(
     await card.evaluate((element) => {
-      document.documentElement.style.fontSize = element.style.fontSize = "28px";
-      document.documentElement.style.setProperty("--ha-font-size-m", "28px");
-      element.style.setProperty("--ha-font-size-m", "28px");
+      element.style.fontSize = "28px";
+      document.body.style.fontSize = "28px";
+      // The fixture omits the HA shell that normally supplies the safe viewport height.
+      document.body.style.setProperty("--safe-height", "100dvh");
+      document.body.style.setProperty("--ha-space-20", "80px");
+      for (const token of ["--ha-font-size-m", "--ha-font-size-s"])
+        document.body.style.setProperty(token, "28px");
       return [element.getBoundingClientRect().width, getComputedStyle(element).fontSize];
     }),
     [width, "28px"],
@@ -709,39 +713,96 @@ async function deletion(page, url, width, language, manage) {
   const trigger = editor.getByRole("button", { name: ru ? "Удалить" : "Delete", exact: true });
   const dialog = page.locator("brewery-delete-dialog");
   const label = dialog.locator("li");
-  const cancel = dialog.getByRole("button", { name: ru ? "Отмена" : "Cancel", exact: true });
-  const confirm = dialog.getByRole("button", { name: ru ? "Удалить" : "Delete", exact: true });
+  const cancel = dialog
+    .locator("ha-button")
+    .getByRole("button", { name: ru ? "Отмена" : "Cancel", exact: true });
+  const confirm = dialog
+    .locator("ha-button")
+    .getByRole("button", { name: ru ? "Удалить" : "Delete", exact: true });
+  const actions = [cancel, confirm];
+  async function checkGeometry(locator, text = false) {
+    await locator.scrollIntoViewIfNeeded();
+    const geometry = await locator.evaluate((node, text) => {
+      const frame = node.getBoundingClientRect();
+      let top = 0;
+      let bottom = innerHeight;
+      let left = 0;
+      let right = innerWidth;
+      let scroller;
+      for (let ancestor = node; ancestor;) {
+        ancestor =
+          ancestor.assignedSlot ??
+          ancestor.parentElement ??
+          (ancestor.getRootNode() instanceof ShadowRoot ? ancestor.getRootNode().host : null);
+        if (!ancestor) break;
+        const { overflowX, overflowY } = getComputedStyle(ancestor);
+        const box = ancestor.getBoundingClientRect();
+        if (/auto|scroll|hidden|clip/.test(overflowX)) {
+          left = Math.max(left, box.left + ancestor.clientLeft);
+          right = Math.min(right, box.left + ancestor.clientLeft + ancestor.clientWidth);
+        }
+        if (/auto|scroll|hidden|clip/.test(overflowY)) {
+          top = Math.max(top, box.top + ancestor.clientTop);
+          bottom = Math.min(bottom, box.top + ancestor.clientTop + ancestor.clientHeight);
+        }
+        if (
+          !scroller &&
+          /auto|scroll/.test(overflowY) &&
+          ancestor.scrollHeight > ancestor.clientHeight
+        )
+          scroller = ancestor;
+      }
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const rects = text ? [...range.getClientRects()] : [frame];
+      const horizontal = rects.every(
+        (rect) =>
+          rect.width > 0 &&
+          rect.left >= Math.max(left, frame.left) - 1 &&
+          rect.right <= Math.min(right, frame.right) + 1,
+      );
+      const inView = (rect) => rect.height > 0 && rect.top >= top - 1 && rect.bottom <= bottom + 1;
+      const visible = rects.every(inView) || Boolean(text && scroller && rects.some(inView));
+      let scrolls = false;
+      if (text && scroller) {
+        const previous = scroller.scrollTop;
+        scroller.scrollTop = previous ? 0 : scroller.scrollHeight;
+        scrolls = scroller.scrollTop !== previous;
+        scroller.scrollTop = previous;
+      }
+      return {
+        font: getComputedStyle(node).fontSize,
+        horizontal,
+        visible,
+        lines: rects.length,
+        scrolls,
+      };
+    }, text);
+    assert.equal(geometry.font, "28px", JSON.stringify(geometry));
+    assert.ok(geometry.horizontal && geometry.visible, JSON.stringify(geometry));
+    if (text) assert.ok(geometry.lines > 1, JSON.stringify(geometry));
+    return geometry.scrolls;
+  }
+  async function openConfirmation(requireScroll = false) {
+    await trigger.click();
+    await label.waitFor();
+    assert.equal(await dialog.evaluate((node) => node.parentElement === document.body), true);
+    assert.match(await label.innerText(), /Magnum ExperimentalNorthernBrewer.*5[,.]01/);
+    assert.doesNotMatch(await label.innerText(), /Unsaved|ea3cc848/);
+    const scrolls = await checkGeometry(label, true);
+    if (requireScroll)
+      assert.ok(scrolls, "The dialog text must be scrollable on the short viewport");
+    for (const button of actions) {
+      await checkGeometry(button);
+      await button.click({ trial: true });
+    }
+  }
   for (const close of [
     () => cancel.click(),
     () => page.keyboard.press("Escape"),
     () => page.goBack(),
   ]) {
-    await trigger.click();
-    await label.waitFor();
-    assert.match(await label.innerText(), /Magnum ExperimentalNorthernBrewer.*5[,.]01/);
-    assert.doesNotMatch(await label.innerText(), /Unsaved|ea3cc848/);
-    const geometry = await label.evaluate((node) => {
-      const range = document.createRange();
-      range.selectNodeContents(node);
-      const frame = node.getBoundingClientRect();
-      const lines = [...range.getClientRects()];
-      return {
-        font: parseFloat(getComputedStyle(node).fontSize),
-        wrapped: lines.length > 1,
-        inside: lines.every(
-          ({ left, right, top, bottom }) =>
-            left >= Math.max(0, frame.left) - 1 &&
-            right <= Math.min(innerWidth, frame.right) + 1 &&
-            top >= frame.top - 1 &&
-            bottom <= frame.bottom + 1,
-        ),
-      };
-    });
-    assert.ok(geometry.font >= 20 && geometry.wrapped && geometry.inside, JSON.stringify(geometry));
-    for (const locator of [label, cancel, confirm]) {
-      const bounds = await locator.boundingBox();
-      assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= width + 24);
-    }
+    await openConfirmation();
     await close();
     await dialog.waitFor({ state: "detached" });
     await page.waitForFunction(() => !history.state?.dialog);
@@ -756,6 +817,23 @@ async function deletion(page, url, width, language, manage) {
     ),
     0,
   );
+  if (width === 320 && language === "en") {
+    await openConfirmation(true);
+    await confirm.click();
+    await dialog.waitFor({ state: "detached" });
+    await editor.waitFor({ state: "detached" });
+    await saved.waitFor({ state: "detached" });
+    assert.deepEqual(
+      await page.evaluate(() => calls.filter(({ type }) => type === "brewery/hop_packages/delete")),
+      [
+        {
+          type: "brewery/hop_packages/delete",
+          package_id: "ea3cc848-5505-474d-b01b-ec8f4b9965a1",
+          expected_revision: 1,
+        },
+      ],
+    );
+  }
 }
 
 module.exports = { check, manage, coldPicker, deletion };
