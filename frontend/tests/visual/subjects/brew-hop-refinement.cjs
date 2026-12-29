@@ -10,9 +10,12 @@ module.exports = {
     const button = async (key) =>
       card.getByRole("button", { name: await translate(key), exact: true });
     await card.locator(".batches ha-list-item-button").click();
-    await card
-      .getByText(language === "ru" ? "Открыть варку" : "Open brew", { exact: true })
-      .click();
+    const openAction = card.getByText(language === "ru" ? "Открыть варку" : "Open brew", {
+      exact: true,
+    });
+    await openAction.waitFor({ state: "attached" });
+    if (!(await openAction.isVisible())) await card.locator("#batch-tab-technology").click();
+    await openAction.click();
     const panel = card.locator(".refinement");
     await panel.waitFor();
     const search = await button("brew.hop_refinement.search");

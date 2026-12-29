@@ -2155,13 +2155,13 @@
       "process_confirmation_required": "Confirm the preparation mode before starting.",
       "tabs": {
         "overview": "Overview",
-        "technology": "Technology",
+        "technology": "Brewing",
         "ingredients": "Ingredients"
       },
       "batch_states": {
         "planned": "Planned",
         "active": "In progress",
-        "completed": "Completed",
+        "completed": "Brew completed",
         "cancelled": "Cancelled"
       },
       "recipe_targets": "Recipe targets",

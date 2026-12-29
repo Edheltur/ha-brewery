@@ -13,6 +13,7 @@ module.exports = {
       await target.goto(new URL("?" + query, url).href);
       const card = target.locator("brewery-card");
       await card.locator(".batches ha-list-item-button").first().click();
+      await card.locator("#batch-tab-technology").click();
       return card;
     }
     const startButton = (card) =>
@@ -95,7 +96,6 @@ module.exports = {
         },
       ],
     );
-    await card.locator("#batch-tab-overview").click();
     await start.waitFor();
     assert.equal(await start.evaluate((button) => button.disabled), false);
     await card

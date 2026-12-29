@@ -18,6 +18,7 @@ async function mashWaterMatrix(newPage) {
             await page.goto(`${url}?${params}`);
             const card = page.locator("brewery-card");
             await card.locator(".batches ha-list-item-button").click();
+            await card.locator("#batch-tab-technology").click();
             await card.getByText(ru ? "Открыть варку" : "Open brew", { exact: true }).click();
             await page.evaluate(() => fixture.setActionDetails("mash_water_heating", "mashWater"));
             const title = ru ? "Уточнить объём заторной воды" : "Refine mash water volume";

@@ -3645,6 +3645,8 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   expect(callWS.mock.calls.filter(([r]) => r.type === "brewery/batches/get")).toHaveLength(
     readsBeforeReplacement + 1,
   );
+  expect(root.getElementById("batch-tab-technology")?.getAttribute("aria-selected")).toBe("true");
+  expect(root.querySelector("#batch-panel-technology form .confirm")).toBeTruthy();
   expect(groupPanels()[0]).toBe(groupBeforeReconnect);
   expect(groupPanels().map(({ expanded }) => expanded)).toEqual([false, true, true]);
   expect(counts()).toEqual(["1 of 2", "0 of 1", "1 of 1"]);
@@ -3729,7 +3731,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     expect(
       reasons?.querySelector('[data-code="ui.planning.status.outdated"]')?.textContent,
     ).toContain("The water plan is out of date.");
-    expect(reasons?.nextElementSibling).toBe(button("Start brew"));
+    expect(reasons?.nextElementSibling).toBe(button("Start brew")?.closest(".batch-actions"));
     expect(button("Start brew")).toHaveProperty("disabled", true);
     expect(button("Edit water preparation")).toBeDefined();
     expect(button("Add water preparation")).toBeUndefined();
@@ -3874,7 +3876,7 @@ it.each([
     expect(
       root
         .querySelector(
-          '#batch-panel-overview [data-code="batch.messages.milling_selection_outdated"]',
+          '#batch-panel-technology [data-code="batch.messages.milling_selection_outdated"]',
         )
         ?.textContent?.includes("Milling selection was reset after the recipe changed") ?? false,
     ).toBe(grain);

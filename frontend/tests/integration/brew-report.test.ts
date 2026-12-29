@@ -565,7 +565,7 @@ it.each(["success", "failure", "failed already", "same socket reconnect"] as con
   },
 );
 
-it("opens a completed catalog batch in Overview and returns through it from the report", async () => {
+it("opens a completed catalog batch in Overview and restores Brewing on Back from the report", async () => {
   const snapshot = completedBrewWithNote("batch-1", "Boil sample");
   const fixture = brewFixture(snapshot, ({ type }) => {
     if (type === "brewery/brews/report") return brewReport(1);
@@ -578,6 +578,12 @@ it("opens a completed catalog batch in Overview and returns through it from the 
     ),
   );
   expect(fixture.callWS.mock.calls.some(([r]) => r.type === "brewery/brews/report")).toBe(false);
+  fixture.root.getElementById("batch-tab-technology")!.click();
+  await waitForUi(() =>
+    expect(fixture.root.getElementById("batch-tab-technology")?.getAttribute("aria-selected")).toBe(
+      "true",
+    ),
+  );
   await fixture.click("Brew report");
   await waitForUi(() => expect(fixture.root.querySelector("h2")?.textContent).toBe("Brew report"));
   await waitForUi(() => expect(fixture.root.querySelectorAll(".report h3")).toHaveLength(11));
@@ -626,11 +632,20 @@ it("opens a completed catalog batch in Overview and returns through it from the 
       "true",
     ),
   );
+  fixture.root.getElementById("batch-tab-technology")!.click();
+  await waitForUi(() =>
+    expect(fixture.root.getElementById("batch-tab-technology")?.getAttribute("aria-selected")).toBe(
+      "true",
+    ),
+  );
   await fixture.click("Brew report");
   await fixture.click("Batch");
   await waitForUi(() => expect(fixture.root.getElementById("batch-tab-overview")).toBeTruthy());
-  fixture.root.getElementById("batch-tab-technology")!.click();
-  await nextTick();
+  await waitForUi(() =>
+    expect(fixture.root.getElementById("batch-tab-technology")?.getAttribute("aria-selected")).toBe(
+      "true",
+    ),
+  );
   await fixture.click("Catalog");
   await waitForUi(() => expect(fixture.root.querySelector(".batches")).toBeTruthy());
   await fixture.openBatch();

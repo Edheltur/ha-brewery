@@ -280,21 +280,19 @@ it.each(["rejection", "uncertain", "other screen"] as const)(
           [...fixture.root.querySelectorAll(".batch-actions ha-dropdown-item")].map((item) =>
             item.getAttribute("value"),
           ),
-        ).toEqual(["export", "recipe", "journal", "delete"]),
+        ).toEqual(["export", "delete", "journal"]),
       );
       await fixture.click("Open recipe");
-      const spinner = () => fixture.root.querySelector(".batch-actions ha-icon-button ha-spinner");
-      expect(spinner()).toBeNull();
-      await waitForUi(() => expect(spinner()).toBeTruthy());
+      await waitForUi(() => expect(fixture.button("Open recipe")).toHaveProperty("loading", true));
+      fixture.root.getElementById("batch-tab-technology")!.click();
       await fixture.click("Brew report");
-      await waitForUi(() => expect(spinner()).toBeNull());
+      await waitForUi(() => expect(fixture.button("Open recipe")).toHaveProperty("loading", false));
       delayedRecipe.resolve(refined);
       await waitForUi(() => expect(fixture.button("Brew report")).toHaveProperty("loading", true));
-      expect(spinner()).toBeNull();
+      fixture.root.getElementById("batch-tab-overview")!.click();
       await fixture.click("Open recipe");
       supersededReport.resolve(brewReport(1));
       await waitForUi(() => expect(fixture.button("Retry")).toBeTruthy());
-      expect(spinner()).toBeNull();
       expect(fixture.button("Open recipe")).toBeTruthy();
       await fixture.click("Retry");
     } else if (outcome === "rejection") {

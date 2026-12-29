@@ -32,7 +32,12 @@ async function openPicker(page, url, language, dark) {
 async function openBrew(page, url, language, dark, params = {}) {
   const card = await open(page, url, language, dark, { brew: "", ...params });
   await card.locator(".batches ha-list-item-button").click();
-  await card.getByText(language === "ru" ? "Открыть варку" : "Open brew", { exact: true }).click();
+  const openAction = card.getByText(language === "ru" ? "Открыть варку" : "Open brew", {
+    exact: true,
+  });
+  await openAction.waitFor({ state: "attached" });
+  if (!(await openAction.isVisible())) await card.locator("#batch-tab-technology").click();
+  await openAction.click();
   await card.locator(".brew-controls").waitFor();
   return card;
 }
@@ -354,7 +359,7 @@ module.exports = {
     async open(page, url, language, dark) {
       const card = await open(page, url, language, dark, { batch: "planned" });
       await card.locator(".batches ha-list-item-button").click();
-      await card.locator(".batch-actions").waitFor();
+      await card.locator("#batch-panel-overview .batch-actions").waitFor();
       return { card };
     },
     behavior: layout,
@@ -368,6 +373,7 @@ module.exports = {
         spacingStart: "",
       });
       await card.locator(".batches ha-list-item-button").click();
+      await card.locator("#batch-tab-technology").click();
       await card
         .getByRole("button", {
           name: language === "ru" ? "Начать варку" : "Start brew",
@@ -565,9 +571,12 @@ module.exports = {
     async open(page, url, language, dark) {
       const card = await open(page, url, language, dark, { brew: "" });
       await card.locator(".batches ha-list-item-button").click();
-      await card
-        .getByText(language === "ru" ? "Открыть варку" : "Open brew", { exact: true })
-        .click();
+      const openAction = card.getByText(language === "ru" ? "Открыть варку" : "Open brew", {
+        exact: true,
+      });
+      await openAction.waitFor({ state: "attached" });
+      if (!(await openAction.isVisible())) await card.locator("#batch-tab-technology").click();
+      await openAction.click();
       await card.locator(".brew-controls").waitFor();
       await page.evaluate(() => window.fixture.setActionDetails("boil"));
       const kettle = card.locator(".kettle");
@@ -873,6 +882,7 @@ module.exports = {
         nativeControlFont: "",
       });
       await card.locator(".batches ha-list-item-button").click();
+      await card.locator("#batch-tab-technology").click();
       const ru = language === "ru";
       const label = ru ? "Начать варку" : "Start brew";
       const openStart = () => card.getByRole("button", { name: label, exact: true }).click();
@@ -1199,9 +1209,12 @@ module.exports = {
     async open(page, url, language, dark) {
       const card = await open(page, url, language, dark, { brew: "", spacingJournal: "" });
       await card.locator(".batches ha-list-item-button").click();
-      await card
-        .getByText(language === "ru" ? "Открыть варку" : "Open brew", { exact: true })
-        .click();
+      const openAction = card.getByText(language === "ru" ? "Открыть варку" : "Open brew", {
+        exact: true,
+      });
+      await openAction.waitFor({ state: "attached" });
+      if (!(await openAction.isVisible())) await card.locator("#batch-tab-technology").click();
+      await openAction.click();
       const menu = card.locator(".brew-controls ha-dropdown");
       await menu.locator('ha-icon-button[slot="trigger"]').getByRole("button").press("Enter");
       await menu

@@ -173,7 +173,6 @@ module.exports = {
       expected_recipe_revision: 2,
       mode: "boil",
     });
-    await card.locator("#batch-tab-overview").click();
     const gate = card.locator('[data-code="ui.planning.extract_main_water_required"]');
     await gate.waitFor();
     const start = card.getByRole("button", {

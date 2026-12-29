@@ -2,9 +2,9 @@
 
 # Hopping
 
-**After v1.2.0.** Use **Technology** in a saved batch to select hops and estimate bitterness. Calculations are optional. If inputs are missing, keep the recipe doses or save a manual plan without a forecast.
+**After v1.2.0.** Use **Brewing** in a saved batch to select hops and estimate bitterness. Calculations are optional. If inputs are missing, keep the recipe doses or save a manual plan without a forecast.
 
-The **Hopping** summary on **Technology** groups effective doses by stage and step and shows the recipe dose when the amount or variety changes. Open **Calculation basis** to see saved aging estimates and details of a previous plan. An accepted range keeps its coverage and reason even when bounds are unavailable. The summary omits the range when none was accepted. After refinement, the target is the forecast at brew start. Restoring the starting plan restores its range.
+The **Hopping** summary on **Brewing** groups effective doses by stage and step and shows the recipe dose when the amount or variety changes. Open **Calculation basis** to see saved aging estimates and details of a previous plan. An accepted range keeps its coverage and reason even when bounds are unavailable. The summary omits the range when none was accepted. After refinement, the target is the forecast at brew start. Restoring the starting plan restores its range.
 
 ## Manage hop packages
 

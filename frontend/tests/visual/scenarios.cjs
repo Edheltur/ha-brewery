@@ -19,7 +19,10 @@ async function sparge(page, url, language, dark) {
   await page.goto(new URL("?" + params, url).href);
   const card = page.locator("brewery-card");
   await card.locator(".batches ha-list-item-button").click();
-  await card.getByText(labels[language].open, { exact: true }).click();
+  const openAction = card.getByText(labels[language].open, { exact: true });
+  await openAction.waitFor({ state: "attached" });
+  if (!(await openAction.isVisible())) await card.locator("#batch-tab-technology").click();
+  await openAction.click();
   // The totals and the track are rendered in the same Vue update.
   await card.locator(".sparge-total strong").waitFor();
   assert.ok(await card.locator(track).isVisible(), "Missing .sparge-track");

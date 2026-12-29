@@ -9,6 +9,7 @@ async function check(browser, reducedMotion) {
     await page.goto(new URL("?brew&spargeProgress", url).href);
     const card = page.locator("brewery-card");
     await card.locator(".batches ha-list-item-button").click();
+    await card.locator("#batch-tab-technology").click();
     await card.getByText("Open brew", { exact: true }).click();
     const progress = card.getByRole("progressbar", { name: "Sparge water added" });
     const add = card.locator(".commands ha-button", { hasText: "Add 2 L" });
