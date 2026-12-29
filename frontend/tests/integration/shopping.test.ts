@@ -699,12 +699,18 @@ it("keeps the batch shopping editor focused during stale reads and explicit Retr
   destination.focus();
   destination.click();
   await nextTick();
-  checkStaleEditor(destination);
+  expect(root.activeElement).toBe(destination);
+  expect(panel.querySelector(".batch-actions")).toBeNull();
+  expect(addItem).not.toHaveBeenCalled();
   retryRead.resolve();
-  await waitForUi(() => expect(send.disabled).toBe(false));
+  await waitForUi(() => expect(beforeRead).toHaveBeenCalledTimes(reads + 3));
   expect(root.activeElement).toBe(destination);
   root.querySelector<HTMLElement>("#batch-tab-ingredients")!.click();
-  await nextTick();
+  await waitForUi(() =>
+    expect(panel.querySelector<HTMLButtonElement>(".batch-actions > ha-button")?.disabled).toBe(
+      false,
+    ),
+  );
   expect(panel.expanded).toBe(true);
   expect(cascade.value).toBe("110,5");
   expect(yeast.checked).toBe(false);
@@ -930,7 +936,8 @@ it("sends purchases from the effective recipe of a saved batch", async () => {
 });
 
 it("keeps explicit verification beside the warning after a lost ACK, alongside the normal menu", async () => {
-  const { root, openBatch, addItem, callWS, disconnect, ready, setState } = mountShopping();
+  const { root, openBatch, addItem, callWS, registry, disconnect, ready, setState } =
+    mountShopping();
   const purchases = await openBatch();
   let loseAck!: (error: unknown) => void;
   addItem.mockImplementationOnce(() => new Promise((_, reject) => (loseAck = reject)));
@@ -948,25 +955,37 @@ it("keeps explicit verification beside the warning after a lost ACK, alongside t
   expect(first.disabled).toBe(true);
   const calls = callWS.mock.calls.length;
   root.getElementById("batch-tab-overview")!.click();
+  await waitForUi(() => expect(Boolean(purchases.querySelector(".batch-actions"))).toBe(false));
   root.getElementById("batch-tab-ingredients")!.click();
-  await nextTick();
+  await waitForUi(() => expect(Boolean(purchases.querySelector(".batch-actions"))).toBe(true));
   purchases.querySelector<HTMLElement>("ha-dropdown ha-icon-button")!.click();
   const verify = purchases.querySelector<HTMLElement>(".shopping-verification")!;
   expect(verify.previousElementSibling?.getAttribute("role")).toBe("alert");
   expect(purchases.querySelector("ha-dropdown-item")?.textContent).toContain("Open shopping list");
   expectDestination(purchases, "/todo?entity_id=todo.groceries");
+  const menu = purchases.querySelector<HTMLElement>("ha-dropdown ha-icon-button")!;
+  menu.focus();
   setState("unavailable");
   await nextTick();
-  await waitForUi(() => expect(Boolean(purchases.querySelector("ha-dropdown-item"))).toBe(false));
+  await waitForUi(() => {
+    expect(Boolean(purchases.querySelector("ha-dropdown-item"))).toBe(false);
+    expect(root.activeElement?.id).toBe("batch-panel-ingredients");
+  });
   expectDestination(purchases, "/todo");
   expect(callWS).toHaveBeenCalledTimes(calls);
   setState("0");
   await nextTick();
-  send.click();
+  registry[0].platform = "shopping_list";
+  registry[1].platform = "local_todo";
+  purchases.querySelector<HTMLButtonElement>(".batch-actions > ha-button")!.click();
   await waitForUi(() => expect(purchases.querySelector(".batch-actions > ha-button")).toBeNull());
   expect(addItem.mock.calls.slice(1)).toEqual([["Hops: Cascade — 20 g"], ["Yeast: US-05 — 11 g"]]);
   expectDestination(purchases, "/todo?entity_id=todo.groceries");
   expect(first.disabled).toBe(true);
+  expect(callWS.mock.calls.filter(([call]) => call.type === "call_service").slice(1)).toEqual([
+    [expect.objectContaining({ target: { entity_id: "todo.shopping_list" } })],
+    [expect.objectContaining({ target: { entity_id: "todo.shopping_list" } })],
+  ]);
 });
 
 it("hides an empty action row and retries a known rejection after the list becomes available", async () => {

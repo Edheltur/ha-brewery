@@ -50,7 +50,7 @@ const { hass, i18n, onlineContext } = useRecipeScreenUi();
         :disabled="disabled"
       >
         <template #actions="{ count, sending, send, sendDisabled, canOpenList, openList }">
-          <BatchActionRow v-if="count || sending || canOpenList">
+          <BatchActionRow v-if="visible && (count || sending || canOpenList)">
             <template v-if="count || sending" #primary>
               <ha-button
                 class="brewery-button-wrap brewery-button-wrap-roomy"
