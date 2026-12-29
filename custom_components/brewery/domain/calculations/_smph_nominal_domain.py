@@ -22,6 +22,7 @@ from .smph_forecast import (
     _forecast_factors,
     _portion_inputs,
     _portion_terms,
+    hop_event_volume,
     kettle_inputs,
 )
 from .smph_kinetics import HotKinetics
@@ -162,11 +163,7 @@ class NominalDomain:
             while step is not None and step.end <= minute:
                 dissolved *= step.transition.a
                 step = next(intervals, None)
-            current_l = (
-                post_boil_l
-                if minute == boil
-                else self.profile.spans[0].volume_l(minute)
-            )
+            current_l = hop_event_volume(self.profile, minute, boil, post_boil_l)
             previous = dissolved / current_l
             if previous.low >= SATURATION_LIMIT or previous.high < 0:
                 return EnclosureFailure.OUTSIDE_MODEL
@@ -208,6 +205,8 @@ class NominalDomain:
             return False
         malt = 19 * (self.og - 1) * (1 + 1.7348 * (5.75 - ph) / 0.70)
         age_a = _CONVERSION * Binary64.sum(aging)
+        if self.profile.inputs is not None and self.profile.inputs.dilute_malt:
+            malt *= post_boil_l * concentration
         age_b = malt + _CONVERSION * 0.03066 * Binary64.sum(polyphenols)
         # Construction of the final rounded range checks finiteness.
         _ = age_a * mature + age_b

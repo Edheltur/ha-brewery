@@ -202,6 +202,8 @@ def _end_ph(
 
 def kettle_inputs(profile: HotProfile) -> tuple[float, float]:
     """Return the nominal boil duration and post-boil volume."""
+    if profile.inputs is not None and profile.inputs.cooling_start_addition_l:
+        return profile.inputs.boil_minutes, profile.inputs.post_boil_l
     first = profile.spans[0]
     boil_minutes = first.temperature.end if first.boiling else 0.0
     post_boil_l = (
@@ -210,6 +212,17 @@ def kettle_inputs(profile: HotProfile) -> tuple[float, float]:
         else first.volume_l(boil_minutes)
     )
     return boil_minutes, post_boil_l
+
+
+def hop_event_volume(
+    profile: HotProfile, minute: float, boil: float, post_boil_l: float
+) -> float:
+    """Volume after any simultaneous sugar dose, before loading hop AA."""
+    if minute != boil:
+        return profile.spans[0].volume_l(minute)
+    return post_boil_l + (
+        profile.inputs.cooling_start_addition_l if profile.inputs is not None else 0
+    )
 
 
 def _forecast_factors(
@@ -275,7 +288,6 @@ def forecast_batch(
         return ForecastUnavailable.OUTSIDE_MODEL
 
     boil_minutes, post_boil_l = kettle_inputs(profile)
-    first = profile.spans[0]
     ph, ph_source = _end_ph(boil_minutes, post_boil_ph, pre_boil_ph)
     if not isfinite(og) or og <= 0 or not 0 <= ph <= 14:
         return ForecastUnavailable.OUTSIDE_MODEL
@@ -285,8 +297,6 @@ def forecast_batch(
         return ForecastUnavailable.OUTSIDE_MODEL
 
     by_time = {boundary.minute: boundary for boundary in kinetics.boundaries}
-    # All supported additions are at or before flameout. The first span has
-    # their volumes, even when the subsequent cooling involves withdrawal.
     inputs = _portion_inputs(portions, boil_minutes, by_time.keys())
     if isinstance(inputs, ForecastUnavailable):
         return inputs
@@ -306,7 +316,7 @@ def forecast_batch(
         while interval is not None and interval.end <= minute:
             dissolved *= interval.transition.a
             interval = next(intervals, None)
-        current_l = post_boil_l if minute == boil_minutes else first.volume_l(minute)
+        current_l = hop_event_volume(profile, minute, boil_minutes, post_boil_l)
         previous = dissolved / current_l
         if not 0 <= previous < SATURATION_LIMIT:
             return ForecastUnavailable.OUTSIDE_MODEL
@@ -365,6 +375,7 @@ def forecast_batch(
     if spread > 0.001:
         return ForecastUnavailable.AMBIGUOUS_GRAVITY
     malt = 19 * (og - 1) * (1 + 1.7348 * (5.75 - ph) / 0.70)
+    malt *= post_boil_l * concentration if profile.dilutes_malt else 1.0
     age_a = _CONVERSION * fsum(aging_terms)
     age_b = malt + _CONVERSION * 0.03066 * fsum(
         p.polyphenols_mg_l for p in contributions

@@ -33,6 +33,8 @@ The passport, plan, and report show the aging factor F with up to four decimal p
 
 The **Bitterness** section shows the **Calculated target** from the original recipe (F=1), the **Current forecast** for the selected hops and doses, and the author's estimate. SMPH estimates bitterness 42 days after yeast pitch. Open **Calculation basis** for the model's storage assumptions and the assessment date and aging factor for each addition.
 
+For dry lactose, sucrose or dextrose, the model uses the recipe mass, yield and timing. The calculation basis shows the volume assumption of 0.63 L/kg. The gravity correction and malt background use malt extract, and the original gravity remains as recorded. This is a modeled estimate. A mash sugar dose alone cannot establish how much extract reached the kettle, so the forecast may be unavailable.
+
 If a package is missing, select one for each affected addition. When aging is unknown, the label column can still show a conditional forecast (F=1). After **Find hop doses**, available comparisons keep the original timing and distinguish suggested doses from reserve doses. The dose table appears when a dose or variety changes or there is a meaningful alternative. If the search confirms the current doses and the results agree, the editor confirms the match without repeating the table.
 
 **Calculate IBU range** explores raw material scenarios. When bounds are available, the result shows their coverage and flags incomplete coverage. If bounds are unavailable, open **Calculation basis** to see how many scenarios were checked and how coverage is calculated.
