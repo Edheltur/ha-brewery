@@ -135,6 +135,7 @@ function mountShopping(
     { entity_id: "todo.groceries", platform: "shopping_list", disabled_by: null },
   ];
   const addItem = vi.fn<(item: string) => Promise<void>>().mockResolvedValue(undefined);
+  const beforeRegistry = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
   const beforeRead = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
   const callWS = vi.fn(async (message: { type: string; service_data?: { item: string } }) => {
     switch (message.type) {
@@ -192,6 +193,7 @@ function mountShopping(
         await beforeRead();
         return structuredClone(recipe);
       case "config/entity_registry/list":
+        await beforeRegistry();
         return registry;
       case "call_service":
         return addItem(message.service_data!.item);
@@ -261,6 +263,7 @@ function mountShopping(
     callWS,
     setState,
     beforeRead,
+    beforeRegistry,
     disconnect,
     ready,
     reconnect: async () => {
@@ -749,8 +752,9 @@ it("restores known batch purchases in a replacement card and keeps late results 
   expect(mock.addItem.mock.calls[2]).toEqual(mock.addItem.mock.calls[1]);
 
   const unknown = await mock.replace();
-  expect(unknown.textContent).toContain("Adding items");
-  expect(unknown.textContent).not.toContain("Failed: 1");
+  expect(unknown.querySelector("ha-button")?.getAttribute("aria-busy")).toBe("true");
+  expect(unknown.querySelector("ha-button")).toHaveProperty("loading", false);
+  expect(unknown.textContent).toContain("Failed: 1");
   expect(unknown.querySelector("ha-button")?.disabled).toBe(true);
   mock.changeIngredients();
   const changed = await mock.replace();
@@ -989,7 +993,7 @@ it("keeps explicit verification beside the warning after a lost ACK, alongside t
 });
 
 it("hides an empty action row and retries a known rejection after the list becomes available", async () => {
-  const { openBatch, addItem, registry } = mountShopping();
+  const { openBatch, addItem, registry, beforeRegistry } = mountShopping();
   const purchases = await openBatch();
   const choices = [...purchases.querySelectorAll<HaCheckbox>("ha-checkbox")];
   choices.forEach((choice) => choice.click());
@@ -1005,16 +1009,39 @@ it("hides an empty action row and retries a known rejection after the list becom
   );
   expect(addItem).not.toHaveBeenCalled();
 
+  const lookup = Promise.withResolvers<void>();
+  beforeRegistry.mockReturnValueOnce(lookup.promise);
   registry.push(target);
-  addItem.mockRejectedValueOnce({ code: "unauthorized" });
+  const rejection = Promise.withResolvers<void>();
+  addItem.mockReturnValueOnce(rejection.promise);
+  const unavailable = purchases.querySelector('[role="alert"]');
   send.click();
+  await waitForUi(() => expect(beforeRegistry).toHaveBeenCalledTimes(2));
+  expect(send.disabled).toBe(true);
+  expect(purchases.querySelector('[role="alert"]')).toBe(unavailable);
+  lookup.resolve();
+  await waitForUi(() => expect(addItem).toHaveBeenCalledOnce());
+  expect(purchases.querySelector('[role="alert"]')).toBe(unavailable);
+  rejection.reject({ code: "service_exception" });
   await waitForUi(() => expect(purchases.textContent).toContain("Failed: 1"));
+  expect(purchases.textContent).not.toContain("unavailable");
   expect(send.disabled).toBe(false);
   expect(choices[0].checked).toBe(true);
   expect(choices[0].disabled).toBe(false);
   expect(purchases.querySelector(".shopping-verification")).toBeNull();
+
+  const write = Promise.withResolvers<void>();
+  addItem.mockReturnValueOnce(write.promise);
   send.click();
+  await waitForUi(() => expect(addItem).toHaveBeenCalledTimes(2));
+  expect(purchases.querySelector(".batch-actions > ha-button")).toBe(send);
+  expect(send.disabled).toBe(true);
+  expect(purchases.querySelector('[role="alert"]')?.textContent).toContain("Added: 0. Failed: 1");
+  write.resolve();
   await waitForUi(() => expect(purchases.querySelector(".batch-actions > ha-button")).toBeNull());
+  expect(purchases.querySelector('[role="alert"]')).toBeNull();
+  expect(purchases.querySelector('[role="status"]')?.textContent).toContain("1");
+  expect(beforeRegistry).toHaveBeenCalledTimes(3);
   expect(addItem.mock.calls).toEqual([["Pale Ale — 5 kg"], ["Pale Ale — 5 kg"]]);
 });
 
@@ -1083,3 +1110,106 @@ it("corrects a system Back during a shopping submission and allows Back after it
   await waitForUi(() => expect(root.querySelector(".recipes ha-list-item-button")).toBeTruthy());
   expect(go).toHaveBeenCalledOnce();
 });
+
+it("blocks immediately and delays shopping loading through a held write and a tab round trip", async () => {
+  const { root, openBatch, addItem } = mountShopping();
+  const purchases = await openBatch();
+  const first = Promise.withResolvers<void>();
+  const second = Promise.withResolvers<void>();
+  addItem.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+  const primary = () => purchases.querySelector<HTMLButtonElement>(".batch-actions > ha-button")!;
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    primary().click();
+    primary().click();
+    await vi.advanceTimersByTimeAsync(499);
+    expect(addItem).toHaveBeenCalledOnce();
+    expect(primary().disabled).toBe(true);
+    expect(primary().getAttribute("aria-busy")).toBe("true");
+    expect(primary()).toHaveProperty("loading", false);
+    await vi.advanceTimersByTimeAsync(2);
+    expect(primary()).toHaveProperty("loading", true);
+    const label = primary().textContent;
+    first.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(addItem).toHaveBeenCalledTimes(2);
+    expect(primary().textContent).toBe(label);
+
+    root.getElementById("batch-tab-overview")!.click();
+    await nextTick();
+    expect(primary()).toBeNull();
+    await vi.advanceTimersByTimeAsync(501);
+    root.getElementById("batch-tab-ingredients")!.click();
+    await nextTick();
+    expect(primary()).toHaveProperty("loading", false);
+    expect(primary().getAttribute("aria-busy")).toBe("true");
+    second.resolve();
+    await vi.advanceTimersByTimeAsync(501);
+    expect(primary()).toBeNull();
+    expect(addItem).toHaveBeenCalledTimes(3);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it.each(["success", "rejection", "unknown"] as const)(
+  "clears a quick shopping %s and isolates the next send from its old deadline",
+  async (outcome) => {
+    const { openBatch, addItem, beforeRegistry } = mountShopping();
+    const purchases = await openBatch();
+    const [, remaining, excluded] = purchases.querySelectorAll<HaCheckbox>("ha-checkbox");
+    remaining.click();
+    excluded.click();
+    await nextTick();
+    const button = () => purchases.querySelector<HTMLButtonElement>(".batch-actions > ha-button");
+    const initial = button()!;
+    const first = Promise.withResolvers<void>();
+    const second = Promise.withResolvers<void>();
+    addItem.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      initial.click();
+      await vi.advanceTimersByTimeAsync(100);
+      expect(initial).toHaveProperty("loading", false);
+      expect(initial.getAttribute("aria-busy")).toBe("true");
+      if (outcome === "success") first.resolve();
+      else first.reject({ code: outcome === "rejection" ? "service_exception" : 3 });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(Boolean(button())).toBe(outcome === "rejection");
+      expect(purchases.querySelector('ha-button[aria-busy="true"]')).toBeNull();
+      if (outcome === "rejection") {
+        expect(button()).toHaveProperty("loading", false);
+        expect(purchases.textContent).toContain("Failed: 1");
+      } else {
+        expect(Boolean(purchases.querySelector(".shopping-verification"))).toBe(
+          outcome === "unknown",
+        );
+        remaining.click();
+        await nextTick();
+      }
+
+      await vi.advanceTimersByTimeAsync(200);
+      const retry = button()!;
+      retry.click();
+      await vi.advanceTimersByTimeAsync(201);
+      expect(retry).toHaveProperty("loading", false);
+      expect(retry.getAttribute("aria-busy")).toBe("true");
+      second.reject({ code: "service_exception" });
+      await vi.advanceTimersByTimeAsync(501);
+      expect(button()).toBe(retry);
+      expect(retry).toHaveProperty("loading", false);
+      expect(retry.getAttribute("aria-busy")).toBe("false");
+      expect(retry.disabled).toBe(false);
+      expect(beforeRegistry).toHaveBeenCalledTimes(2);
+      expect(addItem.mock.calls).toEqual([
+        ["Pale Ale — 5 kg"],
+        [outcome === "rejection" ? "Pale Ale — 5 kg" : "Hops: Cascade — 20 g"],
+      ]);
+      expect(Boolean(purchases.querySelector(".shopping-verification"))).toBe(
+        outcome === "unknown",
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);

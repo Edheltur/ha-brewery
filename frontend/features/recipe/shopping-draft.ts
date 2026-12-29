@@ -18,7 +18,7 @@ export function createShoppingDraft() {
     }[];
     sending: boolean;
     destination?: ShoppingDestination;
-    result?: { added: number; failed: number };
+    result?: { added: number; failed: number; unavailable: boolean };
   }>();
 }
 

@@ -47,6 +47,8 @@ Add **Brewery** for the catalog. **Brewery — Current brew** gives quick access
 
 [Import a recipe](docs/user/en/recipes.md), [plan a batch](docs/user/en/planning.md), then [start brewing](docs/user/en/brew-day.md). Record each transfer and yeast pitch before finishing. [Review the report](docs/user/en/reports.md) to plan your next brew. Use [gravity correction](docs/user/en/measurements.md#gravity-correction) to estimate a water or extract dose, and see [wort preparation](docs/user/en/planning.md#extract) for extract and mead modes.
 
+When sending shopping items or preparation tasks, the pressed button shows a spinner after 500 ms. A shopping retry keeps the previous error visible while awaiting the result.
+
 <a name="ограничения"></a>
 
 Prepare recipes in an external editor. Supported mash steps are `infusion`, `temperature` and `sparge`. See [scope and limitations](docs/user/en/README.md#scope).

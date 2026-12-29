@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, onScopeDispose, ref, watch } from "vue";
+import { computed, nextTick, onScopeDispose, ref, watch } from "vue";
 import { createQuantityFormatter } from "../../../shared/formatting/quantity-format";
 import { callBreweryWS, wsErrorCode } from "../../../websocket/home-assistant";
 import type { Commands } from "../../../websocket/models.jsonschema";
 import HaDestination from "../../../shared/ha/ha-destination.vue";
+import { useDelayedPending } from "../../../shared/components/use-delayed-pending";
 import { useRecipeScreenUi } from "../../../shared/components/recipe-screen-ui";
 
 import type { PreparationOutcome, PreparationSession } from "./preparation-draft";
@@ -19,6 +20,7 @@ const props = defineProps<{
   recipeRevision: number;
   suggestions: Suggestion[];
   disabled: boolean;
+  visible: boolean;
 }>();
 const emit = defineEmits<{ sending: [boolean]; stale: [] }>();
 const { hass, i18n, onlineContext } = useRecipeScreenUi();
@@ -36,7 +38,8 @@ function newRow(task: Suggestion) {
   return { task, selected: outcome === "" || outcome === "failed", outcome };
 }
 const rows = ref(props.suggestions.map(newRow));
-const sending = ref(false);
+const action = ref<"add" | "retry">();
+const loading = useDelayedPending(() => (props.visible ? action.value : undefined));
 function sameTask(a: Suggestion, b: Suggestion) {
   return (
     a.kind === b.kind &&
@@ -59,8 +62,8 @@ watch(
   [() => props.batchId, () => hass.value?.user?.id, () => props.session],
   () => {
     inFlight = undefined;
-    if (sending.value) {
-      sending.value = false;
+    if (action.value) {
+      action.value = undefined;
       emit("sending", false);
     }
     entityId.value = savedDraft()?.entityId;
@@ -112,7 +115,7 @@ const blocked = computed(
     !hass.value?.user ||
     props.disabled ||
     stale.value ||
-    sending.value,
+    Boolean(action.value),
 );
 const quantity = computed(() =>
   createQuantityFormatter(
@@ -129,10 +132,15 @@ function dueDate(date: string) {
   }).format(new Date(date + "T00:00:00Z"));
 }
 
-async function send(submitted: typeof rows.value) {
+async function send(kind: "add" | "retry", event: MouseEvent) {
+  const submitted = kind === "add" ? newSelection.value : retrySelection.value;
   const client = hass.value;
   if (!client || blocked.value || !submitted.length) return;
 
+  const trigger = event.currentTarget as HTMLElement;
+  const panel = trigger.closest<HTMLElement>('[role="tabpanel"]');
+  const root = trigger.getRootNode() as ShadowRoot | Document;
+  const focused = root.activeElement === trigger;
   const { revision, recipeRevision } = props;
   const plan = rows.value;
   let draft = savedDraft();
@@ -150,7 +158,7 @@ async function send(submitted: typeof rows.value) {
   // Persist the uncertainty fence before dispatch. The live form still shows progress.
   submitted.forEach((row) => remember(row, "unconfirmed"));
   inFlight = submitted;
-  sending.value = true;
+  action.value = kind;
   emit("sending", true);
   try {
     const result = await callBreweryWS(client, {
@@ -193,8 +201,18 @@ async function send(submitted: typeof rows.value) {
   } finally {
     if (inFlight === submitted) {
       inFlight = undefined;
-      sending.value = false;
+      action.value = undefined;
       emit("sending", false);
+      if (focused && panel) {
+        await nextTick();
+        if (
+          props.visible &&
+          panel.isConnected &&
+          !trigger.isConnected &&
+          (!root.activeElement || root.activeElement === panel.ownerDocument.body)
+        )
+          panel.focus({ preventScroll: true });
+      }
     }
   }
 }
@@ -242,7 +260,9 @@ async function send(submitted: typeof rows.value) {
         type="button"
         appearance="plain"
         :disabled.prop="blocked || !newSelection.length"
-        @click="send(newSelection)"
+        :aria-busy="action === 'add'"
+        :loading.prop="loading && action === 'add'"
+        @click="send('add', $event)"
       >
         <ha-icon slot="start" icon="mdi:plus" aria-hidden="true" />
         {{ i18n.t("tasks.actions.add_preparation", { count: newSelection.length }) }}
@@ -253,7 +273,9 @@ async function send(submitted: typeof rows.value) {
         type="button"
         appearance="plain"
         :disabled.prop="blocked || !retrySelection.length"
-        @click="send(retrySelection)"
+        :aria-busy="action === 'retry'"
+        :loading.prop="loading && action === 'retry'"
+        @click="send('retry', $event)"
       >
         <ha-icon slot="start" icon="mdi:refresh" aria-hidden="true" />
         {{ i18n.t("tasks.actions.retry_failed", { count: retrySelection.length }) }}
@@ -275,7 +297,6 @@ async function send(submitted: typeof rows.value) {
         {{ i18n.t("tasks.actions.check_todo") }}
       </HaDestination>
     </div>
-    <p v-if="sending" role="status">{{ i18n.t("tasks.results.sending") }}</p>
     <p role="status" :class="{ 'visually-hidden': !failed && !unconfirmed }">
       {{ added ? i18n.t("tasks.results.added_count", { count: added }) : "" }}
     </p>
