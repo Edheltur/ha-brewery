@@ -199,6 +199,7 @@ module.exports = {
       };
     }, precision);
     await card.locator(".batches ha-list-item-button").first().click();
+    await card.locator("#batch-tab-carbonation").click();
     const editor = card.locator("fieldset.carbonation");
     const label = (key) => page.evaluate((name) => fixture.message(`carbonation.${name}`), key);
     await editor.getByRole("button", { name: await label("new"), exact: true }).click();

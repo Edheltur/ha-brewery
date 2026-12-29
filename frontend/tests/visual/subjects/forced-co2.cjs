@@ -110,6 +110,7 @@ module.exports = {
         node.style.setProperty("--ha-font-size-m", "20px");
       });
     await card.locator(".batches ha-list-item-button").first().click();
+    await card.locator("#batch-tab-carbonation").click();
     const editor = card.locator("fieldset.carbonation");
     const label = (name) => page.evaluate((name) => fixture.message("carbonation." + name), name);
     const click = async (key) =>

@@ -23,15 +23,19 @@ type Trace = { name: string; data: Point[]; type: "line" | "scatter" };
 type RegulatorInterval = NonNullable<
   Commands["brewery/carbonation/get"]["result"]["regulator_intervals"]
 >[string][number];
-const props = defineProps<{
-  session: Session;
-  sourceLabel?: (id: string) => string;
-  regulator: RegulatorInterval[];
-  fermentationId?: string;
-  fermentations?: ReturnType<typeof useFermentationLookup>["data"]["value"]["batches"];
-  recorder?: boolean;
-  recheckFermentation?: ReturnType<typeof useFermentationLookup>["recheck"];
-}>();
+const props = withDefaults(
+  defineProps<{
+    session: Session;
+    visible?: boolean;
+    sourceLabel?: (id: string) => string;
+    regulator: RegulatorInterval[];
+    fermentationId?: string;
+    fermentations?: ReturnType<typeof useFermentationLookup>["data"]["value"]["batches"];
+    recorder?: boolean;
+    recheckFermentation?: ReturnType<typeof useFermentationLookup>["recheck"];
+  }>(),
+  { visible: true },
+);
 const { hass, i18n, language, numberFormat, dark } = useRecipeScreenUi();
 const t = (key: string) => i18n.value.translateDynamic(`carbonation.${key}`) ?? key;
 const pressureHost = useTemplateRef<HTMLElement>("pressureHost");
@@ -43,17 +47,46 @@ const sgSource = computed(() =>
 );
 const timeZone = computed(() => hass.value?.config?.time_zone ?? "UTC");
 const reconnect = shallowRef(0);
+const online = shallowRef(true);
 watch(
   () => hass.value?.connection,
   (connection, _, cleanup) => {
+    online.value = connection?.connected !== false;
+    const disconnected = () => {
+      online.value = false;
+      reconnect.value++;
+    };
     const ready = () => {
+      online.value = true;
       reconnect.value++;
     };
     connection?.addEventListener("ready", ready);
-    cleanup(() => connection?.removeEventListener("ready", ready));
+    connection?.addEventListener("disconnected", disconnected);
+    cleanup(() => {
+      connection?.removeEventListener("ready", ready);
+      connection?.removeEventListener("disconnected", disconnected);
+    });
   },
   { immediate: true, flush: "sync" },
 );
+const visible = computed(() => props.visible !== false);
+
+function whenVisible(run: () => void, cleanup: (stop: () => void) => void) {
+  if (visible.value) {
+    run();
+  } else {
+    cleanup(
+      watch(
+        visible,
+        (shown) => {
+          if (shown) run();
+        },
+        { once: true },
+      ),
+    );
+  }
+}
+
 const gravity = shallowRef<Awaited<ReturnType<typeof recordedGravity>>>();
 const gravitySeries = computed<Trace[]>(() =>
   [
@@ -95,25 +128,18 @@ watch(
     gravity.value = undefined;
     const source = sgSource.value;
     const client = hass.value;
-    const connection = client?.connection;
     const recheck = props.recheckFermentation;
-    if (
-      !props.recorder ||
-      !source ||
-      !recheck ||
-      !client?.states?.[source.entity] ||
-      connection?.connected === false
-    )
+    if (!props.recorder || !source || !recheck || !client?.states?.[source.entity] || !online.value)
       return;
     const id = source.entity;
     const batch = source.batch;
     let current = true;
     let busy = false;
-    let dirty = false;
+    let dirty = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const authorized = async () => {
-      if (!current) return false;
-      const response = await recheck(() => current);
+      if (!current || !visible.value) return false;
+      const response = await recheck(() => current && visible.value);
       const resolved = exactFermentation(response?.batches ?? [], batch.id, "sg");
       return (
         current &&
@@ -126,19 +152,25 @@ watch(
     };
     const refresh = async () => {
       timer = undefined;
+      const owner = hass.value;
+      if (!visible.value || !owner) return;
       const window = gravityWindow(props.session, batch, Date.now());
       if (!window) return;
       busy = true;
       dirty = false;
-      const points = await recordedGravity(client, id, window, authorized, () => current);
+      const points = await recordedGravity(owner, id, window, authorized, () => current);
       busy = false;
       if (!current) return;
+      if (!visible.value) {
+        dirty = true;
+        return;
+      }
       gravity.value = points;
       if (dirty) schedule();
     };
     const schedule = () => {
       dirty = true;
-      if (!busy && timer === undefined) timer = setTimeout(refresh, 30_000);
+      if (visible.value && !busy && timer === undefined) timer = setTimeout(refresh, 30_000);
     };
     const stop = watch(
       () => hass.value?.states?.[id]?.last_updated,
@@ -152,13 +184,20 @@ watch(
       gravity.value = undefined;
       clearTimeout(timer);
     };
-    connection?.addEventListener("disconnected", disconnect);
+    const stopVisibility = watch(visible, (shown) => {
+      if (!shown) {
+        clearTimeout(timer);
+        timer = undefined;
+      } else if (dirty && !busy) {
+        void refresh();
+      }
+    });
     cleanup(() => {
       disconnect();
+      stopVisibility();
       stop();
-      connection?.removeEventListener("disconnected", disconnect);
     });
-    void refresh();
+    if (visible.value) void refresh();
   },
   { immediate: true, flush: "sync" },
 );
@@ -197,6 +236,7 @@ const temperatureSeries = computed<Trace[]>(() =>
     finalTrace("temperature_c", "final_temperature"),
   ].filter((trace): trace is Trace => trace.data.length > 0),
 );
+const temperaturePending = shallowRef(false);
 const recommendations = shallowRef<Point[]>([]);
 watch(
   [
@@ -204,15 +244,27 @@ watch(
     () => props.session.target_vols,
     () => Boolean(hass.value),
     () => props.session.method,
+    () => hass.value?.connection,
+    () => hass.value?.user?.id,
+    () => hass.value?.user?.is_admin,
+    () => reconnect.value,
+    () => temperaturePending.value,
   ],
   ([points, target, connected, method], _previous, cleanup) => {
     recommendations.value = [];
-    if (!connected || !hass.value || target === undefined || method === "priming") return;
+    if (
+      !connected ||
+      !online.value ||
+      !hass.value ||
+      temperaturePending.value ||
+      target === undefined ||
+      method === "priming"
+    )
+      return;
     const sorted = points
       .filter((point): point is { x: number; y: number } => point.y !== null)
       .sort((a, b) => a.x - b.x);
     if (!sorted.length) return;
-    const client = hass.value;
     let active = true;
     cleanup(() => {
       active = false;
@@ -222,20 +274,24 @@ watch(
     const picked = sorted.filter(
       (_point, index) => index % every === 0 || index === sorted.length - 1,
     );
-    void callBreweryWS(client, {
-      type: "brewery/carbonation/calculate",
-      target_vols: target,
-      temperatures_c: picked.map(({ y }) => y),
-    }).then(
-      (result) => {
-        if (active && result.pressure_series_bar)
-          recommendations.value = picked.map(({ x }, index) => ({
-            x,
-            y: result.pressure_series_bar?.[index] ?? null,
-          }));
-      },
-      () => {},
-    );
+    whenVisible(() => {
+      const client = hass.value;
+      if (!client) return;
+      void callBreweryWS(client, {
+        type: "brewery/carbonation/calculate",
+        target_vols: target,
+        temperatures_c: picked.map(({ y }) => y),
+      }).then(
+        (result) => {
+          if (active && result.pressure_series_bar)
+            recommendations.value = picked.map(({ x }, index) => ({
+              x,
+              y: result.pressure_series_bar?.[index] ?? null,
+            }));
+        },
+        () => {},
+      );
+    }, cleanup);
   },
   { immediate: true },
 );
@@ -295,49 +351,92 @@ const pressure = computed<Trace[]>(() => {
     { name: t("recommendation"), type: "scatter", data: recommendations.value },
   ].filter((series): series is Trace => series.data.some((point) => point.y !== null));
 });
+const assignmentIntervals = computed(() =>
+  JSON.stringify(
+    (props.session.temperature_assignments ?? []).map(({ id, source_id, started_at, ended_at }) => [
+      id,
+      source_id,
+      started_at,
+      ended_at,
+    ]),
+  ),
+);
+const temperatureSourceState = computed(() =>
+  JSON.stringify(
+    props.session.ended_at
+      ? []
+      : (props.session.temperature_assignments ?? [])
+          .filter(({ ended_at }) => !ended_at)
+          .map(({ source_id }) => {
+            const state = hass.value?.states?.[source_id];
+            return [
+              source_id,
+              state?.state,
+              state?.last_updated,
+              state?.attributes?.unit_of_measurement,
+            ];
+          }),
+  ),
+);
+let requestedTemperatureState: string | undefined;
+const hiddenTemperatureChanges = shallowRef(0);
+watch(
+  [temperatureSourceState, visible],
+  ([state, shown]) => {
+    if (!shown && state !== requestedTemperatureState) hiddenTemperatureChanges.value++;
+  },
+  { flush: "sync" },
+);
+
 watch(
   [
     () => props.session.id,
     () => props.session.method,
-    () => props.session.temperature_assignments,
+    assignmentIntervals,
     () => props.session.ended_at,
     () => Boolean(hass.value),
+    () => hass.value?.connection,
+    () => hass.value?.user?.id,
+    () => hass.value?.user?.is_admin,
+    () => reconnect.value,
+    () => hiddenTemperatureChanges.value,
   ],
-  ([, method, assignments, end], _previous, cleanup) => {
+  (_, _previous, cleanup) => {
+    const { method, temperature_assignments: assignments, ended_at: end } = props.session;
     if (temperatures.value.length) temperatures.value = [];
-    if (method === "priming" || !hass.value || !assignments?.length) return;
+    temperaturePending.value = Boolean(method !== "priming" && hass.value && assignments?.length);
+    if (!hass.value || !assignments?.length || method === "priming" || !online.value) return;
     let current = true;
     cleanup(() => {
       current = false;
     });
-    const owner = hass.value;
-    void Promise.all(
-      assignments.map(async (assignment) => {
-        const { raw, hourly } = await assignedTemperature(owner, assignment, end);
-        return [
-          {
-            source: assignment.source_id,
-            kind: "recorder_detail",
-            data: raw,
-          } as const,
-          {
-            source: assignment.source_id,
-            kind: "recorder_hourly",
-            data: hourly,
-          } as const,
-        ];
-      }),
-    ).then((rows) => {
-      if (current)
+    whenVisible(() => {
+      const owner = hass.value;
+      if (!owner) return;
+      requestedTemperatureState = temperatureSourceState.value;
+      const now = Date.now();
+      void Promise.all(
+        assignments.map(async (assignment) => {
+          const { raw, hourly } = await assignedTemperature(owner, assignment, end, now);
+          return [
+            { source: assignment.source_id, kind: "recorder_detail", data: raw } as const,
+            { source: assignment.source_id, kind: "recorder_hourly", data: hourly } as const,
+          ];
+        }),
+      ).then((rows) => {
+        if (!current) return;
         temperatures.value = rows
           .flat()
           .filter((trace) => trace.data.some((point) => point.y !== null));
-    });
+        temperaturePending.value = false;
+      });
+    }, cleanup);
   },
-  { immediate: true },
+  { immediate: true, flush: "sync" },
 );
 
 const chartContext = computed(() => ({
+  visible: visible.value,
   language: language.value,
   dark: dark.value,
   zone: timeZone.value,
@@ -382,7 +481,7 @@ function renderTrace(
     [host, series, marks, timeRange, chartContext],
     ([node, data, annotations, range, context], _previous, cleanup) => {
       const { language: lang, dark, zone, numberFormat: regionalFormat, localization } = context;
-      if (!node || !data.length) return;
+      if (!context.visible || !node || !data.length) return;
       let current = true;
       let chart: ApexCharts | undefined;
       const plot = document.createElement("div");

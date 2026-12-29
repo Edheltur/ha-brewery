@@ -91,6 +91,7 @@ async function checkReportReturn(page, url, width, language) {
 }
 
 module.exports = async function batchNavigation(page, url, width, language) {
+  await page.route("**/*", (route) => route.continue());
   const params = new URLSearchParams({
     batch: "planned",
     blockers: "",
@@ -112,6 +113,7 @@ module.exports = async function batchNavigation(page, url, width, language) {
     "overview",
     "ingredients",
     "technology",
+    "carbonation",
   ]);
   await visibleSelection(page, overview, width);
   assert.ok(await primary.isHidden());
@@ -155,3 +157,5 @@ module.exports = async function batchNavigation(page, url, width, language) {
   await visibleSelection(page, brewing, width);
   await checkReportReturn(page, url, width, language);
 };
+
+module.exports.visibleSelection = visibleSelection;

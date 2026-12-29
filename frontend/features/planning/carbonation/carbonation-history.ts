@@ -27,9 +27,11 @@ export async function assignedTemperature(
   hass: HomeAssistant,
   assignment: Interval,
   sessionEnd: string | undefined,
+  now = Date.now(),
 ) {
   const start = Date.parse(assignment.started_at);
-  const end = Date.parse(assignment.ended_at ?? sessionEnd ?? new Date().toISOString());
+  const cutoff = assignment.ended_at ?? sessionEnd;
+  const end = cutoff === undefined ? now : Date.parse(cutoff);
   if (end <= start) return { raw: [], hourly: [] };
   const id = assignment.source_id;
   const window = { start_time: assignment.started_at, end_time: new Date(end).toISOString() };

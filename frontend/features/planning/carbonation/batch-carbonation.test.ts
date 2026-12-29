@@ -72,6 +72,8 @@ const coldResult: ForcedSnapshot["calculation"] = {
 
 const carbonationTags = [
   "ha-button",
+  "ha-dropdown",
+  "ha-dropdown-item",
   "ha-list-base",
   "ha-list-item-base",
   "ha-list-item-button",
@@ -121,6 +123,7 @@ function mount(
     ],
   };
   const viewId = shallowRef("A");
+  const visible = shallowRef(true);
   const listedSessions = shallowRef<Row[]>();
   const rows = new Map<string, Row[]>([
     ["A", structuredClone(records)],
@@ -240,7 +243,7 @@ function mount(
       return () =>
         h(BatchCarbonation, {
           batchId: viewId.value,
-          visible: true,
+          visible: visible.value,
           sessions: listedSessions.value ?? rows.get(viewId.value),
         });
     },
@@ -316,6 +319,7 @@ function mount(
     input,
     field,
     viewId,
+    visible,
     listedSessions,
     client,
     fermentation,
@@ -509,6 +513,19 @@ it.each([true, false])(
     };
     setSensor("5");
     await ui.click(/ · A · /);
+    const calculations = () =>
+      ui.callWS.mock.calls.filter(([{ type }]) => type === "brewery/carbonation/calculate");
+    expect(calculations()).toHaveLength(1);
+    ui.visible.value = false;
+    await nextTick();
+    setSensor("6");
+    await nextTick();
+    expect(calculations()).toHaveLength(1);
+    setSensor("5");
+    ui.visible.value = true;
+    await nextTick();
+    expect(calculations()).toHaveLength(1);
+
     await ui.click(/^Pressure reading$/);
     expect(ui.field(/^Beer temperature/).value).toBe("5");
     expect(ui.root.querySelector("form")?.textContent).toContain("sensor.beer");
@@ -1051,7 +1068,15 @@ it("records a historical portion with a valve, seconds and an explicit zero", as
       spunding_assignments: [{ id: "assignment", source_id: "valve", started_at: started }],
     },
   ]);
-  await ui.click(/^Record a completed session$/);
+  await vi.waitFor(() => {
+    expect(ui.root.querySelector("ha-dropdown-item")?.textContent?.trim()).toBe(
+      "Record a completed session",
+    );
+  });
+  ui.root
+    .querySelector("ha-dropdown")!
+    .dispatchEvent(new CustomEvent("wa-select", { detail: { item: { value: "historical" } } }));
+  await nextTick();
   ui.input(/^Started/, "2026-12-25T18:01:23");
   ui.input(/^Ended/, "2026-12-25T20:04:56");
   ui.input(/^Portion or vessel$/, "Cornelius B");
@@ -1117,7 +1142,7 @@ it("keeps otherwise identical portions addressable in the list, header and mass 
     expect(headlines()).toEqual(reversed);
   });
   await ui.click(/#portion-b/);
-  expect(ui.root.querySelector("h4")?.textContent).toBe(originalOrder[1]);
+  await vi.waitFor(() => expect(ui.root.querySelector("h4")?.textContent).toBe(originalOrder[1]));
   await ui.click(/^Record added mass$/);
   expect(ui.root.querySelector("h4")?.textContent).toContain("#portion-b");
   expect(ui.root.querySelector("form")?.textContent).not.toContain("#portion-b");
@@ -1238,6 +1263,208 @@ it.each([
     expect(ui.writes()).toHaveLength(1 + 2 * readings.length);
   },
 );
+
+it("refreshes the authoritative list once after reconnecting on the same connection", async () => {
+  const ui = mount();
+  const connection = Object.assign(new EventTarget(), {
+    connected: true,
+    subscribeMessage: async () => async () => {},
+  });
+  const reads = () =>
+    ui.callWS.mock.calls.filter(([{ type }]) => type === "brewery/carbonation/get");
+  await vi.waitFor(() => expect(reads()).toHaveLength(1));
+  ui.client.value = { ...ui.client.value, connection };
+  await vi.waitFor(() => expect(reads()).toHaveLength(2));
+  await ui.callWS.mock.results.at(-1)?.value;
+  await nextTick();
+  ui.visible.value = false;
+  await nextTick();
+  ui.visible.value = true;
+  await nextTick();
+  expect(reads()).toHaveLength(2);
+
+  const old = Promise.withResolvers<void>();
+  const implementation = ui.callWS.getMockImplementation()!;
+  ui.callWS.mockImplementationOnce(async (request) => {
+    const response = await implementation(request);
+    await old.promise;
+    return response;
+  });
+  const ended = "2026-12-27T18:00:00Z";
+  ui.setConcurrent({ ended_at: ended });
+  ui.listedSessions.value = structuredClone(ui.rows.get("A")!);
+  await vi.waitFor(() => expect(reads()).toHaveLength(3));
+  ui.visible.value = false;
+  await nextTick();
+  connection.connected = false;
+  connection.dispatchEvent(new Event("disconnected"));
+  ui.rows.get("A")!.push({ ...row, id: "created-remotely", destination: "Remote keg" });
+  connection.connected = true;
+  connection.dispatchEvent(new Event("ready"));
+  ui.listedSessions.value = structuredClone(ui.rows.get("A")!);
+  await nextTick();
+  expect(reads()).toHaveLength(3);
+
+  ui.visible.value = true;
+  await vi.waitFor(() => expect(ui.button(/Remote keg/)).toBeTruthy());
+  expect(reads()).toHaveLength(4);
+  expect(ui.root.textContent).toContain("Completed");
+  old.resolve();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(ui.button(/Remote keg/)).toBeTruthy();
+  expect(reads()).toHaveLength(4);
+  await ui.click(/Remote keg/);
+  expect(ui.root.querySelector("h4")?.textContent).toContain("Remote keg");
+  expect(reads()).toHaveLength(4);
+});
+
+it.each(["return", "new", "historical"])(
+  "retries a failed deferred list refresh on %s without using the previous snapshot",
+  async (entry) => {
+    const ui = mount();
+    const reads = () =>
+      ui.callWS.mock.calls.filter(([{ type }]) => type === "brewery/carbonation/get");
+    await vi.waitFor(() => expect(reads()).toHaveLength(1));
+    await ui.callWS.mock.results.at(-1)?.value;
+    ui.visible.value = false;
+    await nextTick();
+    ui.rows.get("A")!.push({ ...row, id: "remote", destination: "Fresh portion" });
+    ui.listedSessions.value = structuredClone(ui.rows.get("A")!);
+    ui.callWS.mockRejectedValueOnce({ code: "connection_lost" });
+    ui.visible.value = true;
+    await vi.waitFor(() => expect(ui.root.querySelector('[role="alert"]')).toBeTruthy());
+    expect(reads()).toHaveLength(2);
+    expect(ui.button(/Fresh portion/)).toBeUndefined();
+
+    async function enter() {
+      if (entry === "new") await ui.click(/^New session$/);
+      else {
+        ui.root
+          .querySelector("ha-dropdown")!
+          .dispatchEvent(
+            new CustomEvent("wa-select", { detail: { item: { value: "historical" } } }),
+          );
+        await nextTick();
+      }
+    }
+
+    if (entry === "return") {
+      ui.visible.value = false;
+      await nextTick();
+      ui.visible.value = true;
+      await vi.waitFor(() => expect(ui.button(/Fresh portion/)).toBeTruthy());
+      ui.visible.value = false;
+      await nextTick();
+      ui.visible.value = true;
+      await nextTick();
+      expect(reads()).toHaveLength(3);
+    } else {
+      ui.callWS.mockRejectedValueOnce({ code: "connection_lost" });
+      await enter();
+      await ui.callWS.mock.results.at(-1)?.value.catch(() => undefined);
+      await nextTick();
+      expect(reads()).toHaveLength(3);
+      expect(ui.root.querySelector("form")).toBeNull();
+      await enter();
+      await vi.waitFor(() => expect(ui.root.querySelector("form")).toBeTruthy());
+      expect(reads()).toHaveLength(4);
+      await ui.click(/^Cancel$/);
+      expect(ui.button(/Fresh portion/)).toBeTruthy();
+    }
+    expect(ui.root.querySelector('[role="alert"]')).toBeNull();
+    expect(ui.writes()).toHaveLength(0);
+  },
+);
+
+it("discards the previous party's held priming preview in the new party's form", async () => {
+  const ui = mount([]);
+  const old = Promise.withResolvers<unknown>();
+  ui.preview.mockReturnValueOnce(old.promise);
+  await ui.click(/^New session$/);
+  await selectPriming(ui, "method", "priming");
+  await vi.waitFor(() => expect(ui.preview).toHaveBeenCalledTimes(1));
+
+  ui.viewId.value = "B";
+  await nextTick();
+  await ui.click(/^New session$/);
+  await selectPriming(ui, "method", "priming");
+  ui.input(/^Portion or vessel$/, "New party's keg");
+  await vi.waitFor(() => expect(ui.preview).toHaveBeenCalledTimes(2));
+  old.resolve({ model: "priming-v1", mass_g: 123 });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(ui.root.textContent).not.toContain("123 g");
+  expect(ui.field(/^Portion or vessel$/).value).toBe("New party's keg");
+  expect(ui.callWS.mock.calls.map(([{ type, batch_id }]) => [type, batch_id])).toEqual([
+    ["brewery/carbonation/get", "A"],
+    ["brewery/carbonation/priming_preview", undefined],
+    ["brewery/carbonation/get", "B"],
+    ["brewery/carbonation/priming_preview", undefined],
+  ]);
+});
+
+it("ignores a held priming preview across tab and method changes and reconciles a hidden save", async () => {
+  const ui = mount([]);
+  const connection = Object.assign(new EventTarget(), {
+    connected: true,
+    subscribeMessage: async () => async () => {},
+  });
+  ui.client.value = { ...ui.client.value, connection };
+  await ui.click(/^New session$/);
+  await vi.waitFor(() => expect(ui.root.querySelector("ha-dropdown")).toBeNull());
+  const latePreview = Promise.withResolvers<unknown>();
+  ui.preview.mockReturnValueOnce(latePreview.promise);
+  await selectPriming(ui, "method", "priming");
+  ui.input(/^Portion or vessel$/, "Kept across tabs");
+  ui.input(/^Volume$/, "15");
+  await vi.waitFor(() =>
+    expect(ui.preview).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "brewery/carbonation/priming_preview", volume_l: 15 }),
+    ),
+  );
+  const reads = () =>
+    ui.callWS.mock.calls.filter(([{ type }]) => type === "brewery/carbonation/get");
+  const calculationCalls = () =>
+    ui.callWS.mock.calls.filter(([{ type }]) => type === "brewery/carbonation/calculate");
+  const readCount = reads().length;
+  ui.visible.value = false;
+  await nextTick();
+  expect(ui.field(/^Portion or vessel$/).value).toBe("Kept across tabs");
+  expect(calculationCalls()).toHaveLength(0);
+  ui.visible.value = true;
+  await nextTick();
+  await selectPriming(ui, "method", "forced");
+  latePreview.resolve({ model: "priming-v1", mass_g: 123 });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(ui.root.textContent).not.toContain("123 g");
+  expect(reads()).toHaveLength(readCount);
+
+  const lost = Promise.withResolvers<never>();
+  ui.loseNext(() => lost.promise);
+  await ui.click(/^Start$/);
+  ui.visible.value = false;
+  await nextTick();
+  lost.reject({ code: "connection_lost" });
+  await vi.waitFor(() => expect(ui.button(/^Read saved session$/)).toBeTruthy());
+  expect(ui.root.querySelector("ha-dropdown")).toBeNull();
+  expect(reads()).toHaveLength(readCount);
+  expect(calculationCalls()).toHaveLength(0);
+
+  connection.connected = false;
+  connection.dispatchEvent(new Event("disconnected"));
+  ui.listedSessions.value = structuredClone(ui.rows.get("A")!);
+  connection.connected = true;
+  connection.dispatchEvent(new Event("ready"));
+  ui.visible.value = true;
+  await nextTick();
+  expect(ui.field(/^Portion or vessel$/).value).toBe("Kept across tabs");
+  await ui.click(/^Read saved session$/);
+  await vi.waitFor(() => expect(ui.root.querySelector("form")).toBeNull());
+  expect(ui.writes()).toHaveLength(1);
+  expect(reads()).toHaveLength(readCount + 1);
+  expect(ui.rows.get("A")?.[0]?.destination).toBe("Kept across tabs");
+  await ui.click(/^All sessions$/);
+  expect(ui.root.querySelector("ha-dropdown")).toBeTruthy();
+});
 
 it("calculates spunding pressure independently and keeps cooling and manual SG in the session", async () => {
   const ui = mount([]);

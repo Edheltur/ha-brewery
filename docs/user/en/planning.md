@@ -2,7 +2,7 @@
 
 # Batch planning
 
-The batch opens on **Overview**, where you can open a recipe created from the batch. The Overview menu shows available actions for BeerJSON export, recipe creation, rescheduling and deletion. **Ingredients** contains the batch composition. Use **Brewing** for preparation tasks, readiness checks and starting or reopening the brew.
+The batch opens on **Overview**, where you can open a recipe created from the batch. The Overview menu shows available actions for BeerJSON export, recipe creation, rescheduling and deletion. **Ingredients** contains the batch composition. Use **Brewing** for preparation tasks, readiness checks and starting or reopening the brew. Open the **Carbonation** tab for sessions in a completed batch. On a phone, scroll the tab strip to the right.
 
 ![Batch navigation with Brewing selected](images/batch-tabs.png)
 

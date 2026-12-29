@@ -110,6 +110,7 @@ const carbonationWrites = [];
 const carbonationBatches = createBatches(primingPrecision);
 const carbonationSnapshot = (id) => sessionSnapshot(id, carbonationBatches, recipe);
 let holdCarbonationAck;
+let heldPrimingPreview;
 let carbonationAckCount = 0;
 const recipe = {
   id: "stout",
@@ -631,6 +632,14 @@ window.fixture = {
   carbonationWrites,
   get carbonationAckCount() {
     return carbonationAckCount;
+  },
+  holdPrimingPreview() {
+    heldPrimingPreview = { ...Promise.withResolvers(), claimed: false };
+  },
+  releasePrimingPreview(result) {
+    const held = heldPrimingPreview;
+    heldPrimingPreview = undefined;
+    held.resolve(result);
   },
   holdCarbonationSave() {
     holdCarbonationAck = Promise.withResolvers();
@@ -1547,6 +1556,10 @@ const callWS = async (msg) => {
         : {};
     case "brewery/carbonation/priming_preview":
       if (!primingVisual) throw Error(msg.type);
+      if (heldPrimingPreview && !heldPrimingPreview.claimed) {
+        heldPrimingPreview.claimed = true;
+        return heldPrimingPreview.promise;
+      }
       if (primingPrecision)
         return matchesPrecisionPriming(msg)
           ? precisionPrimingResult

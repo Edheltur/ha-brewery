@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { useDelayedPending } from "../../../shared/components/use-delayed-pending";
+import MoreActions from "../../../shared/components/more-actions.vue";
+import BatchActionRow from "../batch-action-row.vue";
 import SectionPending from "../../../shared/components/section-pending.vue";
 import {
   computed,
@@ -15,7 +17,11 @@ import BreweryForm from "../../../shared/forms/brewery-form.vue";
 import type { FormDefinition, FormValues } from "../../../shared/forms/models.jsonschema";
 import { parseDecimal } from "../../../shared/forms/form-values";
 import DecimalInput from "../../../shared/forms/decimal-input.vue";
-import { confirmDeletion, restoreDeletionFocus } from "../../../shared/ha/ha-confirm-deletion";
+import {
+  actionFocusAvailable,
+  confirmDeletion,
+  restoreDeletionFocus,
+} from "../../../shared/ha/ha-confirm-deletion";
 import { useHaComponents, type HaSelectorConfig } from "../../../shared/ha/ha-components";
 import { useRecipeScreenUi } from "../../../shared/components/recipe-screen-ui";
 import {
@@ -66,7 +72,12 @@ type Fields = {
   note: string;
 };
 
-const props = defineProps<{ batchId: string; visible: boolean; sessions?: Session[] }>();
+const props = defineProps<{
+  batchId: string;
+  visible: boolean;
+  batchStale?: boolean;
+  sessions?: Session[];
+}>();
 const { hass, i18n, language, numberFormat } = useRecipeScreenUi();
 const quantities = computed(() =>
   createQuantityFormatter(i18n.value, language.value, numberFormat.value),
@@ -81,7 +92,17 @@ const form = ref<
 const newForm = computed(() => form.value === "new" || form.value === "historical");
 const registrationHost = useTemplateRef<HTMLElement>("registrationHost");
 const { state: components } = useHaComponents(
-  () => ["buttons", "lists", "dialog", "expansion", "textInputs", "checkbox", "picker", "selector"],
+  () => [
+    "buttons",
+    "dropdown",
+    "lists",
+    "dialog",
+    "expansion",
+    "textInputs",
+    "checkbox",
+    "picker",
+    "selector",
+  ],
   () => hass.value,
   () => registrationHost.value,
 );
@@ -117,10 +138,14 @@ const {
   data: fermentationData,
   recorder: fermentationRecorder,
   recheck: recheckFermentation,
-} = useFermentationLookup(() => {
-  const link = newFermentation.value ?? (spunding.value ? selectedFermentation.value : undefined);
-  return props.visible && link ? [link] : [];
-}, true);
+} = useFermentationLookup(
+  () => {
+    const link = newFermentation.value ?? (spunding.value ? selectedFermentation.value : undefined);
+    return link ? [link] : [];
+  },
+  true,
+  () => props.visible,
+);
 const explicitTemperature = ref(false);
 const temperatureProposal = computed(() => {
   const link = newFermentation.value;
@@ -135,7 +160,7 @@ const temperatureProposal = computed(() => {
 watch(
   temperatureProposal,
   (entity) => {
-    if (form.value === "new" && fields.value && !explicitTemperature.value)
+    if (props.visible && form.value === "new" && fields.value && !explicitTemperature.value)
       fields.value.sensor = entity ?? currentSensor.value?.source_id ?? "";
   },
   { flush: "sync" },
@@ -283,15 +308,13 @@ watch(
   () => valveState(live.value ? valveDevice.value : undefined, hass.value?.states),
   (next, previous) => {
     if (
-      props.visible &&
-      !pending.value &&
-      !fact.value &&
-      !form.value &&
-      next[0] !== undefined &&
-      next[0] === previous[0] &&
-      next.some((state, index) => state !== previous[index])
+      next[0] === undefined ||
+      next[0] !== previous[0] ||
+      !next.some((state, index) => state !== previous[index])
     )
-      void read("refresh");
+      return;
+    if (!props.visible || props.batchStale) invalidateList();
+    else if (!pending.value && !fact.value && !form.value) void read("refresh");
   },
 );
 const thermostat = {
@@ -679,28 +702,39 @@ const previewRequest = computed<
     return undefined;
   }
 });
-watch(previewRequest, (request, _, onCleanup) => {
-  const owner = hass.value;
-  primingPreview.value = undefined;
-  primingPreviewFailed.value = false;
-  if (!request || !owner) return;
-  let current = true;
-  const timer = setTimeout(async () => {
-    try {
-      const result = await callBreweryWS(owner, {
-        type: "brewery/carbonation/priming_preview",
-        ...request,
-      });
-      if (current) primingPreview.value = result;
-    } catch {
-      if (current) primingPreviewFailed.value = true;
+watch(
+  [previewRequest, () => props.visible, () => hass.value?.connection, () => hass.value?.user?.id],
+  (
+    [request, visible, connection, user],
+    [previousRequest, , previousConnection, previousUser],
+    onCleanup,
+  ) => {
+    const owner = hass.value;
+    if (request !== previousRequest || connection !== previousConnection || user !== previousUser) {
+      primingPreview.value = undefined;
+      primingPreviewFailed.value = false;
     }
-  }, 200);
-  onCleanup(() => {
-    current = false;
-    clearTimeout(timer);
-  });
-});
+    if (!visible || !request || !owner || primingPreview.value || primingPreviewFailed.value)
+      return;
+    let current = true;
+    const timer = setTimeout(async () => {
+      try {
+        const result = await callBreweryWS(owner, {
+          type: "brewery/carbonation/priming_preview",
+          ...request,
+        });
+        if (current) primingPreview.value = result;
+      } catch {
+        if (current) primingPreviewFailed.value = true;
+      }
+    }, 200);
+    onCleanup(() => {
+      current = false;
+      clearTimeout(timer);
+    });
+  },
+  { flush: "sync" },
+);
 
 function formatNumber(value: number, unit: "l" | "vols" | "C" | "bar" | "sg" | "hr" | "g") {
   return quantities.value.number(value, unit, "carbonation");
@@ -849,6 +883,7 @@ function stableJson(value: unknown): string {
 }
 
 let readSequence = 0;
+let entrySequence = 0;
 function valveAssignmentKey(row?: Session) {
   const assignment = activeValve(row);
   return assignment && JSON.stringify([assignment.id, assignment.source_id, assignment.started_at]);
@@ -866,20 +901,46 @@ function listReadIsStale(id: string, receipt: NonNullable<typeof listRead>) {
   const current = valveState(device, hass.value?.states);
   return valveState(device, receipt.states).some((value, index) => value !== current[index]);
 }
+const listInvalidation = shallowRef<symbol | undefined>(Symbol());
+const connectionOnline = ref(true);
+
+function invalidateList(scopeChanged = false) {
+  listInvalidation.value = Symbol();
+  listRead = undefined;
+  // Parent snapshots can invalidate background reads without replacing an explicit readback.
+  if (scopeChanged || explicitRead.value === undefined) ++readSequence;
+  if (scopeChanged) {
+    ++entrySequence;
+    explicitRead.value = undefined;
+  }
+}
 let regularRead: { sequence: number; connection: unknown; promise: Promise<void> } | undefined;
 const explicitRead = shallowRef<number>();
 const showReadRetry = useDelayedPending(() => explicitRead.value !== undefined);
 watch(
-  [
-    () => props.batchId,
-    () => props.visible,
-    () => hass.value?.connection,
-    () => hass.value?.user?.id,
-  ],
-  () => {
-    listRead = undefined;
-    ++readSequence;
-    explicitRead.value = undefined;
+  [() => props.batchId, () => hass.value?.connection, () => hass.value?.user?.id],
+  ([, connection], _, cleanup) => {
+    function reset(online: boolean) {
+      connectionOnline.value = online;
+      invalidateList(true);
+    }
+    const disconnected = () => reset(false);
+    const ready = () => reset(true);
+    connection?.addEventListener("disconnected", disconnected);
+    connection?.addEventListener("ready", ready);
+    cleanup(() => {
+      connection?.removeEventListener("disconnected", disconnected);
+      connection?.removeEventListener("ready", ready);
+    });
+    reset(connection?.connected !== false);
+  },
+  { immediate: true, flush: "sync" },
+);
+watch(
+  () => stableJson(props.sessions ?? []),
+  (received) => {
+    if (!snapshot.value || received !== stableJson(snapshot.value.batch.carbonations ?? []))
+      invalidateList();
   },
   { flush: "sync" },
 );
@@ -888,6 +949,7 @@ function read(mode: "regular" | "refresh" | "reconcile" = "regular") {
   const owner = hass.value;
   if (
     !owner ||
+    !connectionOnline.value ||
     explicitRead.value !== undefined ||
     (clearDraft && (!props.visible || pending.value))
   )
@@ -899,7 +961,10 @@ function read(mode: "regular" | "refresh" | "reconcile" = "regular") {
   )
     return regularRead.promise;
   const sequence = ++readSequence;
-  if (clearDraft) explicitRead.value = sequence;
+  if (clearDraft) {
+    explicitRead.value = sequence;
+    listInvalidation.value = undefined;
+  }
   const promise = readSnapshot(owner, sequence, clearDraft);
   if (!clearDraft) regularRead = { sequence, connection: owner.connection, promise };
   return promise;
@@ -919,6 +984,10 @@ async function readSnapshot(
     });
     if (sequence !== readSequence) return;
     snapshot.value = result;
+    if (!clearDraft && listInvalidation.value) {
+      listInvalidation.value = undefined;
+      if (error.value === "failed" && !uncertain.value) error.value = undefined;
+    }
     listRead = selected.value ? undefined : receipt;
     if (clearDraft) {
       const expected = unconfirmed;
@@ -944,61 +1013,127 @@ async function readSnapshot(
   }
 }
 watch(
+  () => props.batchId,
+  () => {
+    ++readSequence;
+    ++viewEpoch;
+    pending.value = false;
+    error.value = undefined;
+    dateDefinition.value = undefined;
+    draftRevision.value = undefined;
+    confirmDelete.value = false;
+    factToDelete.value = undefined;
+    reviewedConflict.value = false;
+    snapshot.value = undefined;
+    listRead = undefined;
+    selected.value = undefined;
+    unconfirmed = undefined;
+    uncertain.value = false;
+    form.value = undefined;
+    fields.value = undefined;
+    fact.value = undefined;
+  },
+);
+watch(
   [
-    () => props.batchId,
     () => props.visible,
-    () => hass.value?.connection,
-    () => hass.value?.user?.id,
+    () => props.batchStale,
+    connectionOnline,
+    () => listInvalidation.value,
+    blocked,
+    draftRevision,
   ],
-  ([id, visible], previous) => {
-    if (id !== previous?.[0]) {
-      ++readSequence;
-      ++viewEpoch;
-      pending.value = false;
-      error.value = undefined;
-      dateDefinition.value = undefined;
-      draftRevision.value = undefined;
-      confirmDelete.value = false;
-      factToDelete.value = undefined;
-      reviewedConflict.value = false;
-      snapshot.value = undefined;
-      listRead = undefined;
-      selected.value = undefined;
-      unconfirmed = undefined;
-      uncertain.value = false;
-      form.value = undefined;
-      fields.value = undefined;
-      fact.value = undefined;
-    }
+  ([visible, batchStale, online, dirty, busy, revision]) => {
     if (
       visible &&
-      (snapshot.value || props.sessions?.length) &&
-      !pending.value &&
-      draftRevision.value === undefined
+      !batchStale &&
+      online &&
+      dirty &&
+      !busy &&
+      revision === undefined &&
+      (snapshot.value || props.sessions?.length)
     )
       void read();
   },
   { immediate: true },
 );
 
+const heading = useTemplateRef<HTMLElement>("heading");
+const listActions = useTemplateRef<InstanceType<typeof BatchActionRow>>("listActions");
+let listTrigger = "ha-button";
+watch(
+  () => props.visible,
+  () => ++entrySequence,
+  { flush: "sync" },
+);
+watch(
+  [selected, form],
+  ([id, mode], [previousId, previousMode]) => {
+    if (!props.visible) return;
+    if (!id && !mode && (previousId || previousMode)) {
+      const trigger = listActions.value?.$el.querySelector(listTrigger) as HTMLElement | undefined;
+      const attempt = entrySequence;
+      if (trigger)
+        void restoreDeletionFocus(
+          trigger,
+          () =>
+            props.visible &&
+            attempt === entrySequence &&
+            !selected.value &&
+            !form.value &&
+            actionFocusAvailable(trigger),
+        );
+    } else if (
+      (!previousId && id) ||
+      (!previousMode && (mode === "new" || mode === "historical"))
+    ) {
+      heading.value?.focus({ preventScroll: true });
+    }
+  },
+  { flush: "post" },
+);
+
 async function openSession(id: string) {
+  listTrigger = "ha-button";
   if (pending.value || uncertain.value) return;
   const epoch = viewEpoch;
+  const attempt = ++entrySequence;
   if (!listRead) await read();
-  while (epoch === viewEpoch && props.visible && listRead && listReadIsStale(id, listRead)) {
+  while (
+    epoch === viewEpoch &&
+    attempt === entrySequence &&
+    props.visible &&
+    listRead &&
+    listReadIsStale(id, listRead)
+  ) {
     listRead = undefined;
     await read();
   }
-  if (epoch === viewEpoch && props.visible && sessions.value.some((row) => row.id === id)) {
+  if (
+    epoch === viewEpoch &&
+    attempt === entrySequence &&
+    props.visible &&
+    !listInvalidation.value &&
+    sessions.value.some((row) => row.id === id)
+  ) {
     listRead = undefined;
     selected.value = id;
   }
 }
 async function createSession(mode: "new" | "historical") {
+  listTrigger = mode === "historical" ? "ha-icon-button" : "ha-button";
   if (pending.value || uncertain.value) return;
   const epoch = viewEpoch;
-  if (!snapshot.value) await read();
-  if (epoch === viewEpoch && snapshot.value) enter(mode);
+  const attempt = ++entrySequence;
+  if (!snapshot.value || listInvalidation.value || regularRead) await read();
+  if (
+    epoch === viewEpoch &&
+    attempt === entrySequence &&
+    props.visible &&
+    !listInvalidation.value &&
+    snapshot.value
+  )
+    enter(mode);
 }
 function enter(mode: NonNullable<typeof form.value>) {
   if (!snapshot.value || pending.value || uncertain.value) return;
@@ -1154,7 +1289,7 @@ async function mutate(id: string, candidate?: Session, inputs?: ForcedInputs) {
   error.value = undefined;
   const batchId = props.batchId;
   const epoch = viewEpoch;
-  ++readSequence;
+  const writeSequence = ++readSequence;
   unconfirmed = { id, candidate };
   try {
     const result = await callBreweryWS(hass.value, {
@@ -1167,6 +1302,7 @@ async function mutate(id: string, candidate?: Session, inputs?: ForcedInputs) {
     });
     if (epoch !== viewEpoch) return;
     snapshot.value = result;
+    if (writeSequence === readSequence) listInvalidation.value = undefined;
     listRead = undefined;
     unconfirmed = undefined;
     selected.value = candidate === undefined ? undefined : id;
@@ -1542,13 +1678,16 @@ watch(
   [
     recommendationInputs,
     measuredInputs,
+    () => props.visible,
     () => hass.value?.connection,
     () => hass.value?.user?.id,
     () => props.batchId,
     selected,
   ],
-  ([recommendation, measured, ...scope], previous) => {
-    const sameOwner = scope.every((value, index) => value === previous[index + 2]);
+  ([recommendation, measured, visible, ...scope], previous) => {
+    const sameOwner = scope.every((value, index) => value === previous[index + 3]);
+    if (!sameOwner) calculations.value = new Map();
+    if (!visible) return;
     const owner = hass.value;
     const next = new Map<string, Ref<CalculationState | undefined>>();
     for (const key of [recommendation, measured]) {
@@ -1669,7 +1808,7 @@ const showForcedPreview = useDelayedPending(
     </ha-button>
   </div>
   <fieldset v-if="components === 'ready'" class="carbonation" :disabled="blocked">
-    <h3>{{ t("heading") }}</h3>
+    <h3 ref="heading" tabindex="-1">{{ t("heading") }}</h3>
     <template v-if="!session && !form">
       <ha-list-base v-if="sessions.length" :aria-label="t('heading')">
         <ha-list-item-button
@@ -1695,17 +1834,26 @@ const showForcedPreview = useDelayedPending(
           <ha-icon slot="end" icon="mdi:chevron-right" aria-hidden="true" />
         </ha-list-item-button>
       </ha-list-base>
-      <div class="actions">
-        <ha-button variant="brand" @click="createSession('new')" :disabled.prop="blocked">{{
-          t("new")
-        }}</ha-button>
-        <ha-button
-          appearance="outlined"
-          @click="createSession('historical')"
-          :disabled.prop="blocked"
-          >{{ t("historical") }}</ha-button
-        >
-      </div>
+      <p v-else>{{ t("empty") }}</p>
+      <BatchActionRow ref="listActions">
+        <template #primary>
+          <ha-button
+            class="brewery-button-wrap brewery-button-wrap-roomy"
+            appearance="filled"
+            variant="brand"
+            :disabled.prop="blocked"
+            @click="createSession('new')"
+            >{{ t("new") }}</ha-button
+          >
+        </template>
+        <template #more>
+          <MoreActions :disabled="blocked" @select="createSession('historical')">
+            <ha-dropdown-item value="historical" :disabled="blocked">
+              {{ t("historical") }}
+            </ha-dropdown-item>
+          </MoreActions>
+        </template>
+      </BatchActionRow>
     </template>
     <template v-if="session">
       <ha-button
@@ -2518,7 +2666,8 @@ const showForcedPreview = useDelayedPending(
         </div>
       </form>
       <CarbonationTraces
-        v-if="visible && snapshot"
+        v-if="snapshot"
+        :visible="visible"
         :session="session"
         :source-label="sourceLabel"
         :fermentation-id="selectedFermentation?.fermentation_batch_id"

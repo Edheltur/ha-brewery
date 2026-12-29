@@ -1003,6 +1003,8 @@
         "recorder_hourly",
         "volume_source",
         "heading",
+        "empty",
+        "unavailable",
         "new",
         "historical",
         "forced",
@@ -1072,7 +1074,7 @@
         "before",
         "after"
       ],
-      "maxProperties": 174
+      "maxProperties": 176
     },
     "batch": {
       "type": "object",
@@ -1317,9 +1319,10 @@
               "properties": {
                 "overview": {"type": "string"},
                 "technology": {"type": "string"},
-                "ingredients": {"type": "string"}
+                "ingredients": {"type": "string"},
+                "carbonation": {"type": "string"}
               },
-              "required": ["overview", "technology", "ingredients"],
+              "required": ["overview", "technology", "ingredients", "carbonation"],
               "additionalProperties": false
             },
             "batch_states": {

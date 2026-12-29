@@ -1498,6 +1498,8 @@
     "recorder_detail": "Recorded states",
     "recorder_hourly": "Hourly mean",
     "volume_source": "From the transfer. Check the portion volume.",
+    "empty": "No carbonation sessions yet.",
+    "unavailable": "Carbonation is available after brewing is completed.",
     "heading": "Carbonation",
     "new": "New session",
     "historical": "Record a completed session",
@@ -2029,6 +2031,7 @@
       "process_confirmation_required": "Confirm the preparation mode before starting.",
       "tabs": {
         "overview": "Overview",
+        "carbonation": "Carbonation",
         "technology": "Brewing",
         "ingredients": "Ingredients"
       },

@@ -27,7 +27,7 @@ import MoreActions from "../../shared/components/more-actions.vue";
 import { vDescribe } from "../../shared/ha/ha-button-description";
 import BatchOverviewActions from "./overview/batch-overview-actions.vue";
 import BatchOverview from "./overview/batch-overview.vue";
-import BatchCarbonation from "./overview/batch-carbonation.vue";
+import BatchCarbonation from "./carbonation/batch-carbonation.vue";
 import BatchCreationForm from "./creation/batch-creation-form.vue";
 import type { HopWriteReceipt, HopWriteRef } from "./technology/hops/hop-write-receipt";
 import BatchHopPlan from "./technology/hops/batch-hop-plan.vue";
@@ -410,6 +410,29 @@ const tab = computed({
   },
 });
 const tablist = useTemplateRef<HTMLElement>("tablist");
+
+// HA keeps the active tab on reattach, but Chromium can reset its strip's scroll position.
+watch(
+  [attached, tablist],
+  async ([active, group], _, cleanup) => {
+    if (!active || !group) return;
+    let current = true;
+    cleanup(() => {
+      current = false;
+    });
+    await customElements.whenDefined("ha-tab-group");
+    await (group as HTMLElement & { updateComplete?: Promise<unknown> }).updateComplete;
+    if (!current || !group.isConnected) return;
+    const strip = group.shadowRoot?.querySelector<HTMLElement>(".nav");
+    const selected = group.querySelector<HTMLElement>(`[panel="${tab.value}"]`);
+    if (!strip || !selected) return;
+    const band = strip.getBoundingClientRect();
+    const bounds = selected.getBoundingClientRect();
+    if (bounds.left < band.left) strip.scrollLeft += bounds.left - band.left;
+    else if (bounds.right > band.right) strip.scrollLeft += bounds.right - band.right;
+  },
+  { flush: "post" },
+);
 
 function selectTab(name: string) {
   const item = tabs.find((entry) => entry === name);
@@ -891,6 +914,7 @@ watch(technologyEditable, (editable) => {
       <ha-tab-group
         ref="tablist"
         class="batch-tabs"
+        :without-scroll-controls="true"
         role="group"
         :aria-label="i18n.t('batch.title')"
         :active="tab"
@@ -965,12 +989,6 @@ watch(technologyEditable, (editable) => {
           :confirm-disabled="reloadRequired"
           @confirm="submit"
           @cancel="cancelForm"
-        />
-        <BatchCarbonation
-          v-if="batchState === 'completed'"
-          :batch-id="batch.batch.id"
-          :sessions="batch.batch.carbonations"
-          :visible="tab === 'overview'"
         />
         <BatchOverviewActions
           :batch="batch"
@@ -1315,6 +1333,24 @@ watch(technologyEditable, (editable) => {
           Boolean(entry)
         "
       />
+      <div
+        v-if="batch"
+        v-show="tab === 'carbonation'"
+        id="batch-panel-carbonation"
+        role="tabpanel"
+        aria-labelledby="batch-tab-carbonation"
+        tabindex="0"
+      >
+        <BatchCarbonation
+          v-if="batchState === 'completed'"
+          :key="batch.batch.id"
+          :batch-id="batch.batch.id"
+          :sessions="batch.batch.carbonations"
+          :batch-stale="reloadRequired"
+          :visible="tab === 'carbonation'"
+        />
+        <p v-else>{{ i18n.t("carbonation.unavailable") }}</p>
+      </div>
     </template>
     <template #after-status>
       <ha-button

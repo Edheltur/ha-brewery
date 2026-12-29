@@ -54,7 +54,9 @@ HA restores both values independently of Recorder. Recorder can show their histo
 
 ## Record forced carbonation
 
-Open **Carbonation** in the overview of a completed batch. Choose **New session**, fill in the form, and select **Start**. For historical data, use **Record a completed session**. Adjust the recipe target and check the volume if you are carbonating one portion. A manual volume or an explicitly cleared volume stays in the draft when you switch methods. Priming requires an explicit portion volume for its estimate. You can use forced carbonation with a manual beer temperature and no selected equipment.
+Open the **Carbonation** tab of a completed batch. Choose **New session**, fill in the form, and select **Start**. For historical data, open **More actions** and choose **Record a completed session**. Adjust the recipe target and check the volume if you are carbonating one portion. A manual volume or an explicitly cleared volume stays in the draft when you switch methods. Priming requires an explicit portion volume for its estimate. You can use forced carbonation with a manual beer temperature and no selected equipment.
+
+![Carbonation tab with an active session and a completed session](images/carbonation-sessions.png)
 
 Select a row to open the corresponding session. Expand the calculation basis, history or equipment assignments where available. To delete a session or fact, check the selected record in the Home Assistant confirmation dialog.
 
@@ -76,7 +78,7 @@ Calculate and explicitly save the estimate to retain its inputs and result. Save
 
 ## Record spunding
 
-In the completed batch overview, open **Carbonation** and start a **Spunding** session. Enter the carbonation target and beer temperature or explicitly select its sensor. The equilibrium gauge pressure is available without a valve or fermentation integration. It is a model estimate for the stated temperature. Observe the vessel's working pressure and use independent overpressure protection.
+In a completed batch, open the **Carbonation** tab and start a **Spunding** session. Enter the carbonation target and beer temperature or explicitly select its sensor. The equilibrium gauge pressure is available without a valve or fermentation integration. It is a model estimate for the stated temperature. Observe the vessel's working pressure and use independent overpressure protection.
 
 For gravity context, select the linked fermentation of this portion explicitly. The current ha-fermentation SG feed cannot establish when the Pill physically took a sample, even if HA has reported a fresh timestamp. The card shows the linked SG with its source and a freshness warning. The value is read-only. Record a manual SG 20/20 and its measurement time when a suitable reading is unavailable. Use an already normalized value. The editor performs no optical correction and gives no SG or FG threshold for closing the valve.
 
