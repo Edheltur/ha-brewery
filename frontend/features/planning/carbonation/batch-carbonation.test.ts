@@ -1142,7 +1142,7 @@ it("keeps otherwise identical portions addressable in the list, header and mass 
     expect(headlines()).toEqual(reversed);
   });
   await ui.click(/#portion-b/);
-  expect(ui.root.querySelector("h4")?.textContent).toBe(originalOrder[1]);
+  await vi.waitFor(() => expect(ui.root.querySelector("h4")?.textContent).toBe(originalOrder[1]));
   await ui.click(/^Record added mass$/);
   expect(ui.root.querySelector("h4")?.textContent).toContain("#portion-b");
   expect(ui.root.querySelector("form")?.textContent).not.toContain("#portion-b");
@@ -1264,8 +1264,93 @@ it.each([
   },
 );
 
+it("refreshes the authoritative list once after reconnecting on the same connection", async () => {
+  const ui = mount();
+  const connection = Object.assign(new EventTarget(), {
+    connected: true,
+    subscribeMessage: async () => async () => {},
+  });
+  const reads = () =>
+    ui.callWS.mock.calls.filter(([{ type }]) => type === "brewery/carbonation/get");
+  await vi.waitFor(() => expect(reads()).toHaveLength(1));
+  ui.client.value = { ...ui.client.value, connection };
+  await vi.waitFor(() => expect(reads()).toHaveLength(2));
+  await ui.callWS.mock.results.at(-1)?.value;
+  await nextTick();
+  ui.visible.value = false;
+  await nextTick();
+  ui.visible.value = true;
+  await nextTick();
+  expect(reads()).toHaveLength(2);
+
+  const old = Promise.withResolvers<void>();
+  const implementation = ui.callWS.getMockImplementation()!;
+  ui.callWS.mockImplementationOnce(async (request) => {
+    const response = await implementation(request);
+    await old.promise;
+    return response;
+  });
+  const ended = "2026-12-27T18:00:00Z";
+  ui.setConcurrent({ ended_at: ended });
+  ui.listedSessions.value = structuredClone(ui.rows.get("A")!);
+  await vi.waitFor(() => expect(reads()).toHaveLength(3));
+  ui.visible.value = false;
+  await nextTick();
+  connection.connected = false;
+  connection.dispatchEvent(new Event("disconnected"));
+  ui.rows.get("A")!.push({ ...row, id: "created-remotely", destination: "Remote keg" });
+  connection.connected = true;
+  connection.dispatchEvent(new Event("ready"));
+  ui.listedSessions.value = structuredClone(ui.rows.get("A")!);
+  await nextTick();
+  expect(reads()).toHaveLength(3);
+
+  ui.visible.value = true;
+  await vi.waitFor(() => expect(ui.button(/Remote keg/)).toBeTruthy());
+  expect(reads()).toHaveLength(4);
+  expect(ui.root.textContent).toContain("Completed");
+  old.resolve();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(ui.button(/Remote keg/)).toBeTruthy();
+  expect(reads()).toHaveLength(4);
+  await ui.click(/Remote keg/);
+  expect(ui.root.querySelector("h4")?.textContent).toContain("Remote keg");
+  expect(reads()).toHaveLength(4);
+});
+
+it("discards the previous party's held priming preview in the new party's form", async () => {
+  const ui = mount([]);
+  const old = Promise.withResolvers<unknown>();
+  ui.preview.mockReturnValueOnce(old.promise);
+  await ui.click(/^New session$/);
+  await selectPriming(ui, "method", "priming");
+  await vi.waitFor(() => expect(ui.preview).toHaveBeenCalledTimes(1));
+
+  ui.viewId.value = "B";
+  await nextTick();
+  await ui.click(/^New session$/);
+  await selectPriming(ui, "method", "priming");
+  ui.input(/^Portion or vessel$/, "New party's keg");
+  await vi.waitFor(() => expect(ui.preview).toHaveBeenCalledTimes(2));
+  old.resolve({ model: "priming-v1", mass_g: 123 });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(ui.root.textContent).not.toContain("123 g");
+  expect(ui.field(/^Portion or vessel$/).value).toBe("New party's keg");
+  expect(ui.callWS.mock.calls.map(([{ type, batch_id }]) => [type, batch_id])).toEqual([
+    ["brewery/carbonation/get", "A"],
+    ["brewery/carbonation/priming_preview", undefined],
+    ["brewery/carbonation/get", "B"],
+    ["brewery/carbonation/priming_preview", undefined],
+  ]);
+});
+
 it("ignores a held priming preview across tab and method changes and reconciles a hidden save", async () => {
   const ui = mount([]);
+  const connection = Object.assign(new EventTarget(), {
+    connected: true,
+    subscribeMessage: async () => async () => {},
+  });
+  ui.client.value = { ...ui.client.value, connection };
   await ui.click(/^New session$/);
   await vi.waitFor(() => expect(ui.root.querySelector("ha-dropdown")).toBeNull());
   const latePreview = Promise.withResolvers<unknown>();
@@ -1285,14 +1370,13 @@ it("ignores a held priming preview across tab and method changes and reconciles 
   const readCount = reads().length;
   ui.visible.value = false;
   await nextTick();
-  latePreview.resolve({ model: "priming-v1", mass_g: 123 });
-  await nextTick();
-  expect(ui.root.textContent).not.toContain("123 g");
   expect(ui.field(/^Portion or vessel$/).value).toBe("Kept across tabs");
   expect(calculationCalls()).toHaveLength(0);
   ui.visible.value = true;
   await nextTick();
   await selectPriming(ui, "method", "forced");
+  latePreview.resolve({ model: "priming-v1", mass_g: 123 });
+  await new Promise((resolve) => setTimeout(resolve, 0));
   expect(ui.root.textContent).not.toContain("123 g");
   expect(reads()).toHaveLength(readCount);
 
@@ -1307,13 +1391,11 @@ it("ignores a held priming preview across tab and method changes and reconciles 
   expect(reads()).toHaveLength(readCount);
   expect(calculationCalls()).toHaveLength(0);
 
-  ui.client.value = {
-    ...ui.client.value,
-    connection: Object.assign(new EventTarget(), {
-      connected: true,
-      subscribeMessage: async () => async () => {},
-    }),
-  };
+  connection.connected = false;
+  connection.dispatchEvent(new Event("disconnected"));
+  ui.listedSessions.value = structuredClone(ui.rows.get("A")!);
+  connection.connected = true;
+  connection.dispatchEvent(new Event("ready"));
   ui.visible.value = true;
   await nextTick();
   expect(ui.field(/^Portion or vessel$/).value).toBe("Kept across tabs");

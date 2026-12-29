@@ -72,7 +72,12 @@ type Fields = {
   note: string;
 };
 
-const props = defineProps<{ batchId: string; visible: boolean; sessions?: Session[] }>();
+const props = defineProps<{
+  batchId: string;
+  visible: boolean;
+  batchStale?: boolean;
+  sessions?: Session[];
+}>();
 const { hass, i18n, language, numberFormat } = useRecipeScreenUi();
 const quantities = computed(() =>
   createQuantityFormatter(i18n.value, language.value, numberFormat.value),
@@ -299,23 +304,19 @@ function activeValve(row?: Session) {
   if (!row?.started_at || row.ended_at || row.method === "priming") return undefined;
   return row.spunding_assignments?.find((assignment) => !assignment.ended_at);
 }
-const valveChangedWhileHidden = ref(false);
 watch(
   () => valveState(live.value ? valveDevice.value : undefined, hass.value?.states),
   (next, previous) => {
-    if (next[0] !== previous[0]) {
-      valveChangedWhileHidden.value = false;
-    } else if (next[0] !== undefined && next.some((state, index) => state !== previous[index])) {
-      if (!props.visible) valveChangedWhileHidden.value = true;
-      else if (!pending.value && !fact.value && !form.value) void read("refresh");
-    }
+    if (
+      next[0] === undefined ||
+      next[0] !== previous[0] ||
+      !next.some((state, index) => state !== previous[index])
+    )
+      return;
+    if (!props.visible || props.batchStale) invalidateList();
+    else if (!pending.value && !fact.value && !form.value) void read("refresh");
   },
 );
-watch([() => props.visible, blocked, fact, form], ([visible, busy, entry, mode]) => {
-  if (!visible || busy || entry || mode || !valveChangedWhileHidden.value) return;
-  valveChangedWhileHidden.value = false;
-  void read("refresh");
-});
 const thermostat = {
   entity: { filter: { domain: "sensor", device_class: "temperature" } },
 } as const;
@@ -899,17 +900,43 @@ function listReadIsStale(id: string, receipt: NonNullable<typeof listRead>) {
   const current = valveState(device, hass.value?.states);
   return valveState(device, receipt.states).some((value, index) => value !== current[index]);
 }
-let needsListRead = true;
+const needsListRead = ref(true);
+const connectionOnline = ref(true);
+
+function invalidateList(scopeChanged = false) {
+  needsListRead.value = true;
+  listRead = undefined;
+  // Parent snapshots can invalidate background reads without replacing an explicit readback.
+  if (scopeChanged || explicitRead.value === undefined) ++readSequence;
+  if (scopeChanged) explicitRead.value = undefined;
+}
 let regularRead: { sequence: number; connection: unknown; promise: Promise<void> } | undefined;
 const explicitRead = shallowRef<number>();
 const showReadRetry = useDelayedPending(() => explicitRead.value !== undefined);
 watch(
   [() => props.batchId, () => hass.value?.connection, () => hass.value?.user?.id],
-  () => {
-    needsListRead = true;
-    listRead = undefined;
-    ++readSequence;
-    explicitRead.value = undefined;
+  ([, connection], _, cleanup) => {
+    function reset(online: boolean) {
+      connectionOnline.value = online;
+      invalidateList(true);
+    }
+    const disconnected = () => reset(false);
+    const ready = () => reset(true);
+    connection?.addEventListener("disconnected", disconnected);
+    connection?.addEventListener("ready", ready);
+    cleanup(() => {
+      connection?.removeEventListener("disconnected", disconnected);
+      connection?.removeEventListener("ready", ready);
+    });
+    reset(connection?.connected !== false);
+  },
+  { immediate: true, flush: "sync" },
+);
+watch(
+  () => stableJson(props.sessions ?? []),
+  (received) => {
+    if (!snapshot.value || received !== stableJson(snapshot.value.batch.carbonations ?? []))
+      invalidateList();
   },
   { flush: "sync" },
 );
@@ -918,6 +945,7 @@ function read(mode: "regular" | "refresh" | "reconcile" = "regular") {
   const owner = hass.value;
   if (
     !owner ||
+    !connectionOnline.value ||
     explicitRead.value !== undefined ||
     (clearDraft && (!props.visible || pending.value))
   )
@@ -930,6 +958,7 @@ function read(mode: "regular" | "refresh" | "reconcile" = "regular") {
     return regularRead.promise;
   const sequence = ++readSequence;
   if (clearDraft) explicitRead.value = sequence;
+  needsListRead.value = false;
   const promise = readSnapshot(owner, sequence, clearDraft);
   if (!clearDraft) regularRead = { sequence, connection: owner.connection, promise };
   return promise;
@@ -949,7 +978,6 @@ async function readSnapshot(
     });
     if (sequence !== readSequence) return;
     snapshot.value = result;
-    needsListRead = false;
     listRead = selected.value ? undefined : receipt;
     if (clearDraft) {
       const expected = unconfirmed;
@@ -975,38 +1003,45 @@ async function readSnapshot(
   }
 }
 watch(
+  () => props.batchId,
+  () => {
+    ++readSequence;
+    ++viewEpoch;
+    pending.value = false;
+    error.value = undefined;
+    dateDefinition.value = undefined;
+    draftRevision.value = undefined;
+    confirmDelete.value = false;
+    factToDelete.value = undefined;
+    reviewedConflict.value = false;
+    snapshot.value = undefined;
+    listRead = undefined;
+    selected.value = undefined;
+    unconfirmed = undefined;
+    uncertain.value = false;
+    form.value = undefined;
+    fields.value = undefined;
+    fact.value = undefined;
+  },
+);
+watch(
   [
-    () => props.batchId,
     () => props.visible,
-    () => hass.value?.connection,
-    () => hass.value?.user?.id,
+    () => props.batchStale,
+    connectionOnline,
+    needsListRead,
+    blocked,
+    draftRevision,
   ],
-  ([id, visible], previous) => {
-    if (id !== previous?.[0]) {
-      ++readSequence;
-      ++viewEpoch;
-      pending.value = false;
-      error.value = undefined;
-      dateDefinition.value = undefined;
-      draftRevision.value = undefined;
-      confirmDelete.value = false;
-      factToDelete.value = undefined;
-      reviewedConflict.value = false;
-      snapshot.value = undefined;
-      listRead = undefined;
-      selected.value = undefined;
-      unconfirmed = undefined;
-      uncertain.value = false;
-      form.value = undefined;
-      fields.value = undefined;
-      fact.value = undefined;
-    }
+  ([visible, batchStale, online, dirty, busy, revision]) => {
     if (
       visible &&
-      needsListRead &&
-      (snapshot.value || props.sessions?.length) &&
-      !pending.value &&
-      draftRevision.value === undefined
+      !batchStale &&
+      online &&
+      dirty &&
+      !busy &&
+      revision === undefined &&
+      (snapshot.value || props.sessions?.length)
     )
       void read();
   },
@@ -1080,7 +1115,7 @@ async function createSession(mode: "new" | "historical") {
   if (pending.value || uncertain.value) return;
   const epoch = viewEpoch;
   const attempt = ++entrySequence;
-  if (!snapshot.value) await read();
+  if (!snapshot.value || needsListRead.value || regularRead) await read();
   if (epoch === viewEpoch && attempt === entrySequence && props.visible && snapshot.value)
     enter(mode);
 }
@@ -1238,7 +1273,7 @@ async function mutate(id: string, candidate?: Session, inputs?: ForcedInputs) {
   error.value = undefined;
   const batchId = props.batchId;
   const epoch = viewEpoch;
-  ++readSequence;
+  const writeSequence = ++readSequence;
   unconfirmed = { id, candidate };
   try {
     const result = await callBreweryWS(hass.value, {
@@ -1251,7 +1286,7 @@ async function mutate(id: string, candidate?: Session, inputs?: ForcedInputs) {
     });
     if (epoch !== viewEpoch) return;
     snapshot.value = result;
-    needsListRead = false;
+    if (writeSequence === readSequence) needsListRead.value = false;
     listRead = undefined;
     unconfirmed = undefined;
     selected.value = candidate === undefined ? undefined : id;

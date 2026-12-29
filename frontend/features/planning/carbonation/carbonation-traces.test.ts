@@ -740,3 +740,142 @@ it("takes a shared current-time snapshot on display redraws and late calculation
   await check(ended);
   expect(callWS).toHaveBeenCalledTimes(calls);
 });
+
+it.each(["reconnect", "replacement"])(
+  "refreshes forced temperature traces on return after %s and drops old history",
+  async (change) => {
+    draw.mockClear();
+    const sensor = "sensor.forced_temperature";
+    const started = Date.parse("2026-12-26T14:00:00Z");
+    const step = 600_000;
+    let clock = started + step;
+    const now = vi.spyOn(Date, "now").mockImplementation(() => clock);
+    onTestFinished(() => now.mockRestore());
+    const held = Promise.withResolvers<unknown>();
+    const connection = () =>
+      Object.assign(new EventTarget(), {
+        connected: true,
+        subscribeMessage: async () => async () => {},
+      });
+    const first = connection();
+    let temperature = 6;
+    let hold = false;
+    type Request = { type: string; end_time?: string; temperatures_c?: number[] };
+    const callWS = vi.fn(async ({ type, temperatures_c }: Request) => {
+      if (type === history) {
+        if (hold) return held.promise;
+        return { [sensor]: [{ lu: (clock - 1000) / 1000, s: String(temperature) }] };
+      }
+      if (type === stats) return {};
+      return { pressure_series_bar: temperatures_c?.map((value) => value / 10) };
+    });
+    const client = shallowRef<HomeAssistant>({
+      language: "en",
+      connection: first,
+      user: { id: "first", is_admin: false },
+      callWS: callWS as HomeAssistant["callWS"],
+    });
+    function publish(value: number) {
+      temperature = value;
+      client.value = {
+        ...client.value,
+        states: {
+          [sensor]: {
+            state: String(value),
+            last_updated: new Date(clock - 1000).toISOString(),
+            attributes: { unit_of_measurement: "°C" },
+          },
+        },
+      };
+    }
+    publish(6);
+    const visible = shallowRef(true);
+    const session: Session = {
+      id: "forced",
+      method: "forced",
+      started_at: new Date(started).toISOString(),
+      target_vols: 2.4,
+      temperature_assignments: [
+        { id: "probe", source_id: sensor, started_at: new Date(started).toISOString() },
+      ],
+    };
+    const root = document.body.appendChild(document.createElement("main"));
+    const app = createApp({
+      setup() {
+        provideRecipeScreenUi(() => client.value);
+        return () => h(CarbonationTraces, { session, visible: visible.value, regulator: [] });
+      },
+    });
+    app.mount(root);
+    onTestFinished(() => {
+      app.unmount();
+      root.remove();
+    });
+    const requests = (type: string) =>
+      callWS.mock.calls.map(([request]) => request).filter((request) => request.type === type);
+    const calculate = "brewery/carbonation/calculate";
+    await vi.waitFor(() => expect(requests(calculate)).toHaveLength(1));
+    expect(requests(history)).toHaveLength(1);
+
+    visible.value = false;
+    await nextTick();
+    clock += step;
+    visible.value = true;
+    await settleChart();
+    expect(callWS.mock.calls).toHaveLength(3);
+
+    visible.value = false;
+    await nextTick();
+    clock += step;
+    hold = true;
+    publish(7);
+    await settleChart();
+    expect(callWS.mock.calls).toHaveLength(3);
+    visible.value = true;
+    await vi.waitFor(() => expect(requests(history)).toHaveLength(2));
+    expect(requests(history).at(-1)?.end_time).toBe(new Date(clock).toISOString());
+    expect(requests(calculate)).toHaveLength(1);
+
+    visible.value = false;
+    await nextTick();
+    clock += step;
+    if (change === "reconnect") {
+      first.connected = false;
+      first.dispatchEvent(new Event("disconnected"));
+      first.connected = true;
+      first.dispatchEvent(new Event("ready"));
+    } else {
+      client.value = {
+        ...client.value,
+        connection: connection(),
+        user: { id: "new", is_admin: false },
+      };
+    }
+    publish(8);
+    hold = false;
+    await settleChart();
+    expect(callWS.mock.calls).toHaveLength(5);
+
+    visible.value = true;
+    const point = { x: clock - 1000, y: 8 };
+    await vi.waitFor(() => expect(requests(calculate)).toHaveLength(2));
+    expect(requests(history).at(-1)?.end_time).toBe(new Date(clock).toISOString());
+    expect(requests(calculate).at(-1)?.temperatures_c).toEqual([8]);
+    held.resolve({ [sensor]: [{ lu: (started + step) / 1000, s: "7" }] });
+    await settleChart();
+    const charts = draw.mock.calls.map(([chart]) => chart);
+    const last = (unit: string) =>
+      charts.findLast(({ yaxis }) => !Array.isArray(yaxis) && yaxis?.title?.text === unit);
+    expect(last("°C")).toMatchObject({
+      xaxis: { min: started, max: clock },
+      series: [expect.objectContaining({ data: [point] })],
+    });
+    expect(last("bar")).toMatchObject({
+      xaxis: { min: started, max: clock },
+      series: [expect.objectContaining({ data: [{ ...point, y: 0.8 }] })],
+    });
+    expect(requests(history)).toHaveLength(3);
+    expect(requests(stats)).toHaveLength(3);
+    expect(requests(calculate)).toHaveLength(2);
+  },
+);

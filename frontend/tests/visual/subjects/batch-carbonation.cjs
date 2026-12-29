@@ -38,6 +38,7 @@ module.exports = async function batchCarbonation(page, url, width, language) {
 
   await open("completed");
   await panel.getByText(await label("carbonation.empty"), { exact: true }).waitFor();
+  const history = await page.evaluate(() => window.history.length);
   const primary = await button("carbonation.new");
   const more = await button("brew.messages.more_actions");
   assert.deepEqual(await commands(), []);
@@ -62,13 +63,52 @@ module.exports = async function batchCarbonation(page, url, width, language) {
   });
   await destination.fill("KEG A");
   const before = await commands();
-  const history = await page.evaluate(() => window.history.length);
   await overview.click();
   await panel.waitFor({ state: "hidden" });
   await tab.click();
   assert.equal(await destination.inputValue(), "KEG A");
   assert.deepEqual(await commands(), before);
   assert.equal(await page.evaluate(() => window.history.length), history);
+  await page.evaluate(() => registerPrimingControls());
+  async function chooseMethod(value) {
+    const control = panel.locator(".fields > ha-selector").first().locator("ha-select");
+    await control.locator("ha-picker-field").getByRole("button").click();
+    const option = await control.evaluate(
+      (node, value) => node.options.find((item) => item.value === value).label,
+      value,
+    );
+    await control.getByRole("menuitem", { name: option, exact: true }).click();
+  }
+  await page.evaluate(() => fixture.holdPrimingPreview());
+  await chooseMethod("priming");
+  await page.waitForFunction(() =>
+    calls.some(({ type }) => type === "brewery/carbonation/priming_preview"),
+  );
+  assert.deepEqual(
+    (await commands()).map(({ type }) => type),
+    ["brewery/carbonation/get", "brewery/carbonation/priming_preview"],
+  );
+  await chooseMethod("forced");
+  await chooseMethod("priming");
+  const missing = panel.getByText(await label("carbonation.priming_missing_inputs"), {
+    exact: true,
+  });
+  await missing.waitFor();
+  await page.evaluate(async () => {
+    fixture.releasePrimingPreview({ model: "priming-v1", mass_g: 123, residual_vols: 0.8 });
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
+  assert.equal(await destination.inputValue(), "KEG A");
+  assert.ok(await missing.isVisible());
+  assert.doesNotMatch(await panel.innerText(), /123\s*(?:g|г)(?=$|[\s·])/u);
+  assert.deepEqual(
+    (await commands()).map(({ type }) => type),
+    [
+      "brewery/carbonation/get",
+      "brewery/carbonation/priming_preview",
+      "brewery/carbonation/priming_preview",
+    ],
+  );
   await cancel.press("Enter");
   await panel.locator(".batch-actions ha-button:focus").waitFor();
 
@@ -92,5 +132,60 @@ module.exports = async function batchCarbonation(page, url, width, language) {
   await primary.waitFor({ state: "detached" });
   await (await button("carbonation.back")).click();
   await primary.waitFor();
+  const strip = card.locator(".batch-tabs .nav");
+  const restoredHistory = await page.evaluate(() => window.history.length);
+  const scrollLeft = () => strip.evaluate((node) => node.scrollLeft);
+  await card.evaluate((node) => {
+    const parent = node.parentElement;
+    node.remove();
+    parent.append(node);
+  });
+  await panel.waitFor();
+  await visibleSelection(page, tab, width);
+  await page.reload();
+  await styleCard(card);
+  await panel.waitFor();
+  await visibleSelection(page, tab, width);
+  assert.equal(await tab.evaluate((node) => node.tabIndex), 0);
+  assert.equal(await card.locator(".batch-tabs [part~=scroll-button]").count(), 0);
+  assert.equal(await page.evaluate(() => window.history.length), restoredHistory);
+  await rows.first().waitFor();
+  const beforeTouch = await commands();
+
+  await strip.scrollIntoViewIfNeeded();
+  const box = await strip.boundingBox();
+  const cdp = await page.context().newCDPSession(page);
+  async function swipe(towardStart) {
+    const origin = box.x + box.width * (towardStart ? 0.2 : 0.8);
+    const y = box.y + box.height / 2;
+    const send = (type, x) =>
+      cdp.send("Input.dispatchTouchEvent", {
+        type,
+        touchPoints: type === "touchEnd" ? [] : [{ x, y }],
+      });
+    await send("touchStart", origin);
+    for (let distance = 20; distance <= box.width * 0.6; distance += 20) {
+      await send("touchMove", origin + (towardStart ? distance : -distance));
+      await page.waitForTimeout(20);
+    }
+    await send("touchEnd");
+  }
+  try {
+    const before = await scrollLeft();
+    assert.ok(before > 0);
+    await swipe(true);
+    await page.waitForFunction(({ node, before }) => node.scrollLeft < before - 30, {
+      node: await strip.elementHandle(),
+      before,
+    });
+    assert.equal(await tab.getAttribute("aria-selected"), "true");
+    assert.ok(await panel.isVisible());
+    await swipe(false);
+    await visibleSelection(page, tab, width);
+  } finally {
+    await cdp.detach();
+  }
+  assert.equal(await page.evaluate(() => window.history.length), restoredHistory);
+  assert.deepEqual(await commands(), beforeTouch);
   console.log("batch-carbonation", width, language, "28px passed");
 };

@@ -47,14 +47,25 @@ const sgSource = computed(() =>
 );
 const timeZone = computed(() => hass.value?.config?.time_zone ?? "UTC");
 const reconnect = shallowRef(0);
+const online = shallowRef(true);
 watch(
   () => hass.value?.connection,
   (connection, _, cleanup) => {
+    online.value = connection?.connected !== false;
+    const disconnected = () => {
+      online.value = false;
+      reconnect.value++;
+    };
     const ready = () => {
+      online.value = true;
       reconnect.value++;
     };
     connection?.addEventListener("ready", ready);
-    cleanup(() => connection?.removeEventListener("ready", ready));
+    connection?.addEventListener("disconnected", disconnected);
+    cleanup(() => {
+      connection?.removeEventListener("ready", ready);
+      connection?.removeEventListener("disconnected", disconnected);
+    });
   },
   { immediate: true, flush: "sync" },
 );
@@ -117,15 +128,8 @@ watch(
     gravity.value = undefined;
     const source = sgSource.value;
     const client = hass.value;
-    const connection = client?.connection;
     const recheck = props.recheckFermentation;
-    if (
-      !props.recorder ||
-      !source ||
-      !recheck ||
-      !client?.states?.[source.entity] ||
-      connection?.connected === false
-    )
+    if (!props.recorder || !source || !recheck || !client?.states?.[source.entity] || !online.value)
       return;
     const id = source.entity;
     const batch = source.batch;
@@ -179,7 +183,6 @@ watch(
       gravity.value = undefined;
       clearTimeout(timer);
     };
-    connection?.addEventListener("disconnected", disconnect);
     const stopVisibility = watch(visible, (shown) => {
       if (!shown) {
         clearTimeout(timer);
@@ -192,7 +195,6 @@ watch(
       disconnect();
       stopVisibility();
       stop();
-      connection?.removeEventListener("disconnected", disconnect);
     });
     if (visible.value) void refresh();
   },
@@ -233,6 +235,7 @@ const temperatureSeries = computed<Trace[]>(() =>
     finalTrace("temperature_c", "final_temperature"),
   ].filter((trace): trace is Trace => trace.data.length > 0),
 );
+const temperaturePending = shallowRef(false);
 const recommendations = shallowRef<Point[]>([]);
 watch(
   [
@@ -240,10 +243,23 @@ watch(
     () => props.session.target_vols,
     () => Boolean(hass.value),
     () => props.session.method,
+    () => hass.value?.connection,
+    () => hass.value?.user?.id,
+    () => hass.value?.user?.is_admin,
+    () => reconnect.value,
+    () => temperaturePending.value,
   ],
   ([points, target, connected, method], _previous, cleanup) => {
     recommendations.value = [];
-    if (!connected || !hass.value || target === undefined || method === "priming") return;
+    if (
+      !connected ||
+      !online.value ||
+      !hass.value ||
+      temperaturePending.value ||
+      target === undefined ||
+      method === "priming"
+    )
+      return;
     const sorted = points
       .filter((point): point is { x: number; y: number } => point.y !== null)
       .sort((a, b) => a.x - b.x);
@@ -333,48 +349,83 @@ const pressure = computed<Trace[]>(() => {
     { name: t("recommendation"), type: "scatter", data: recommendations.value },
   ].filter((series): series is Trace => series.data.some((point) => point.y !== null));
 });
+const assignmentIntervals = computed(() =>
+  JSON.stringify(
+    (props.session.temperature_assignments ?? []).map(({ id, source_id, started_at, ended_at }) => [
+      id,
+      source_id,
+      started_at,
+      ended_at,
+    ]),
+  ),
+);
+const hiddenTemperatureChanges = shallowRef(0);
+watch(
+  () =>
+    JSON.stringify(
+      props.session.ended_at
+        ? []
+        : (props.session.temperature_assignments ?? [])
+            .filter(({ ended_at }) => !ended_at)
+            .map(({ source_id }) => {
+              const state = hass.value?.states?.[source_id];
+              return [
+                source_id,
+                state?.state,
+                state?.last_updated,
+                state?.attributes?.unit_of_measurement,
+              ];
+            }),
+    ),
+  () => {
+    if (!visible.value) hiddenTemperatureChanges.value++;
+  },
+  { flush: "sync" },
+);
+
 watch(
   [
     () => props.session.id,
     () => props.session.method,
-    () => props.session.temperature_assignments,
+    assignmentIntervals,
     () => props.session.ended_at,
     () => Boolean(hass.value),
+    () => hass.value?.connection,
+    () => hass.value?.user?.id,
+    () => hass.value?.user?.is_admin,
+    () => reconnect.value,
+    () => hiddenTemperatureChanges.value,
   ],
-  ([, method, assignments, end], _previous, cleanup) => {
+  (_, _previous, cleanup) => {
+    const owner = hass.value;
+    const { method, temperature_assignments: assignments, ended_at: end } = props.session;
     if (temperatures.value.length) temperatures.value = [];
-    if (method === "priming" || !hass.value || !assignments?.length) return;
+    temperaturePending.value = Boolean(method !== "priming" && owner && assignments?.length);
+    if (!owner || !assignments?.length || method === "priming" || !online.value) return;
     let current = true;
     cleanup(() => {
       current = false;
     });
-    const owner = hass.value;
     whenVisible(() => {
+      const now = Date.now();
       void Promise.all(
         assignments.map(async (assignment) => {
-          const { raw, hourly } = await assignedTemperature(owner, assignment, end);
+          const { raw, hourly } = await assignedTemperature(owner, assignment, end, now);
           return [
-            {
-              source: assignment.source_id,
-              kind: "recorder_detail",
-              data: raw,
-            } as const,
-            {
-              source: assignment.source_id,
-              kind: "recorder_hourly",
-              data: hourly,
-            } as const,
+            { source: assignment.source_id, kind: "recorder_detail", data: raw } as const,
+            { source: assignment.source_id, kind: "recorder_hourly", data: hourly } as const,
           ];
         }),
       ).then((rows) => {
-        if (current)
-          temperatures.value = rows
-            .flat()
-            .filter((trace) => trace.data.some((point) => point.y !== null));
+        if (!current) return;
+        temperatures.value = rows
+          .flat()
+          .filter((trace) => trace.data.some((point) => point.y !== null));
+        temperaturePending.value = false;
       });
     }, cleanup);
   },
-  { immediate: true },
+  { immediate: true, flush: "sync" },
 );
 
 const chartContext = computed(() => ({

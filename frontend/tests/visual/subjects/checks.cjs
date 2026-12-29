@@ -10,7 +10,7 @@ module.exports = async function runSubject(name, scenarios, url, withPage) {
     for (const width of [320, 360]) {
       for (const language of ["en", "ru"]) {
         await withPage(
-          { viewport: { width: width + 24, height: 900 } },
+          { viewport: { width: width + 24, height: 900 }, hasTouch: name === "batch-carbonation" },
           (page) => scenario(page, url, width, language),
           language,
         );
