@@ -79,6 +79,35 @@ const calculate = "brewery/brews/calculate_hop_refinement";
 const apply = "brewery/brews/apply_hop_refinement";
 const reset = "brewery/brews/reset_hop_refinement";
 
+it("explains a calculation timeout and retries only on request", async () => {
+  let attempts = 0;
+  const fixture = brewFixture(heating, (request) => {
+    if (request.type !== calculate) throw new Error(String(request.type));
+    if (++attempts === 1) throw { code: "hop_calculation_timeout" };
+    return proposal;
+  });
+  const status = () => fixture.root.querySelector('.refinement [role="status"]');
+  await fixture.open();
+  await fixture.click("Refine hop doses");
+  expect(status()?.textContent?.trim()).toBe("Calculation timed out. Run it again.");
+  expect(fixture.button("Refine hop doses")).toHaveProperty("disabled", false);
+  expect(fixture.button("Apply")).toBeUndefined();
+
+  vi.useFakeTimers();
+  try {
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(attempts).toBe(1);
+  } finally {
+    vi.useRealTimers();
+  }
+
+  await fixture.click("Refine hop doses");
+  expect(attempts).toBe(2);
+  expect(status()).toBeNull();
+  expect(fixture.button("Apply")).toHaveProperty("disabled", false);
+  expect(fixture.root.querySelector(".refinement tbody")?.textContent).toContain("35");
+});
+
 it("shows pH-only context and discards an offer locally without blocking boil", async () => {
   const fixture = brewFixture(heating, (request) => {
     if (request.type === calculate) return proposal;

@@ -691,6 +691,7 @@
         "unconfirmed": "The search could not confirm a dose.",
         "budget": "The calculation reached its work limit.",
         "hop_calculation_busy": "A hop calculation is already running.",
+        "hop_calculation_timeout": "Calculation timed out. Run it again.",
         "hop_calculation_stale": "The proposal is no longer current. Run the search again.",
         "hop_refinement_closed": "The hop dose refinement window has closed.",
         "revision_conflict": "The brew changed. Check the current doses.",
