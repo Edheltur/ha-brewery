@@ -20,6 +20,7 @@ const tokens = {
   "--disabled-text-color": ["text"],
   "--primary-color": ["accent"],
   "--error-color": ["status", "#c62828"],
+  "--ha-color-on-warning-quiet": ["status", "inherit"],
   "--warning-color": ["status", "#b85f00", "inherit"],
   "--success-color": ["status", "#388e3c"],
   "--divider-color": ["divider", "currentColor", "#888"],

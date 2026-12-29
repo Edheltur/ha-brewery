@@ -794,6 +794,11 @@ window.fixture = {
             break;
           }
         case "measure_end_sample":
+          if (scenario === "sampleVariantAvailable") {
+            command.form.schema = [numberField];
+            command.hints = [{ key: "total_mass", args: { mass: { value: 3.8, unit: "kg" } } }];
+            break;
+          }
         case "measure_sample":
           command.parameters.unavailable_reason = "no_sample_instruments";
           break;

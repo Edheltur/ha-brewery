@@ -118,7 +118,7 @@ async function explainedAction(
   label,
   expected,
   dark,
-  { disabled = false, warning = false } = {},
+  { disabled = false, warning = false, blockingCode } = {},
 ) {
   const button = actionRow(card, label);
   const native = button.getByRole("button", { name: label, exact: true });
@@ -178,6 +178,66 @@ async function explainedAction(
       dark ? ["rgb(238, 238, 238)", "rgb(255, 190, 75)"] : ["rgb(34, 34, 34)", "rgb(165, 86, 0)"],
     );
   }
+  const reason = button.locator(".command-blocking-reason");
+  assert.equal(await reason.count(), Number(Boolean(blockingCode)));
+  if (blockingCode) {
+    assert.equal(await reason.getAttribute("data-code"), blockingCode);
+    assert.equal((await reason.textContent()).trim(), expected);
+    assert.equal(await button.locator(".command-details ha-icon").count(), 0);
+    const metrics = await reason.evaluate((node) => {
+      const host = node.closest("ha-button");
+      const base = host.shadowRoot.querySelector('button[part~="base"]');
+      const label = host.shadowRoot.querySelector('[part="label"]').getBoundingClientRect();
+      const bounds = base.getBoundingClientRect();
+      const range = new Range();
+      range.selectNodeContents(node);
+      const lines = [...range.getClientRects()];
+      const color = getComputedStyle(node).color;
+      const background = getComputedStyle(node).getPropertyValue("--card-background-color");
+      const pixel = document.createElement("canvas").getContext("2d");
+      function luminance(css) {
+        pixel.fillStyle = css;
+        pixel.fillRect(0, 0, 1, 1);
+        return [...pixel.getImageData(0, 0, 1, 1).data]
+          .slice(0, 3)
+          .reduce((sum, channel, index) => {
+            const value = channel / 255;
+            return (
+              sum +
+              [0.2126, 0.7152, 0.0722][index] *
+                (value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4)
+            );
+          }, 0);
+      }
+      const levels = [luminance(color), luminance(background)].sort((a, b) => b - a);
+      return {
+        color,
+        font: parseFloat(getComputedStyle(node).fontSize),
+        lines: lines.length,
+        contrast: (levels[0] + 0.05) / (levels[1] + 0.05),
+        fits:
+          bounds.left >= 0 &&
+          bounds.right <= innerWidth &&
+          lines.every(
+            (line) =>
+              Math.abs(line.left - label.left) <= 1 &&
+              line.right <= label.right + 1 &&
+              line.top >= bounds.top - 1 &&
+              line.bottom <= bounds.bottom + 1,
+          ),
+      };
+    });
+    assert.ok(
+      metrics.fits && metrics.lines > 0 && metrics.contrast >= 4.5,
+      JSON.stringify(metrics),
+    );
+    const enlarged = new URL(card.page().url()).searchParams.has("large");
+    if (enlarged) {
+      assert.ok(metrics.font >= 20, JSON.stringify(metrics));
+      if (blockingCode === "no_sample_instruments")
+        assert.ok(metrics.lines > 1, JSON.stringify(metrics));
+    }
+  }
   return { button, native };
 }
 
@@ -221,11 +281,11 @@ async function checkActionDetails(page, card, lang, dark) {
   await page.evaluate(() => window.fixture.setActionDetails("lautering"));
   const gravity = await explainedAction(card, preBoilGravity, unavailable, dark, {
     disabled: true,
-    warning: true,
+    blockingCode: "no_sample_instruments",
   });
   assert.equal(
     await gravity.native.getAttribute("aria-description"),
-    `${warningLabel} · ${unavailable} · ${gravityHint}`,
+    `${warningLabel} · ${unavailable}`,
   );
   await gravity.native.evaluate((element) => element.click());
   const volume = await explainedAction(
@@ -234,13 +294,15 @@ async function checkActionDetails(page, card, lang, dark) {
     await brewMessage("pre_boil_volume_hint"),
     dark,
   );
-  assert.equal(await gravity.button.locator(".command-detail").count(), 2);
+  assert.equal(await gravity.button.locator(".command-detail").count(), 1);
   assert.equal(await volume.button.locator(".command-detail").count(), 1);
-  const method = gravity.button.locator(".command-detail").nth(1);
-  assert.equal((await method.textContent()).trim(), gravityHint);
-  assert.equal(await method.locator(".message, [role]").count(), 0);
+  assert.equal(await gravity.button.getByText(gravityHint, { exact: true }).count(), 0);
   assert.equal(await card.locator(".commands hr").count(), 0);
   assert.equal(await card.locator("form").count(), 0);
+
+  await page.evaluate(() => window.fixture.setActionDetails("lautering", "sampleAvailable"));
+  const restored = await explainedAction(card, preBoilGravity, gravityHint, dark);
+  assert.equal(await restored.native.getAttribute("aria-description"), gravityHint);
 
   const topUpLabel = await label("boil", "add_top_up_water");
   const missing = await brewMessage("missing_dilution_inputs");
@@ -289,6 +351,26 @@ async function checkActionDetails(page, card, lang, dark) {
     }
   }
 
+  await page.evaluate(() => window.fixture.setActionDetails("boil", "invalidDensity"));
+  const diagnostic = await message("ui.density.temperature_outside_correction_short");
+  const idleTopUp = await explainedAction(card, topUpLabel, diagnostic, dark, { warning: true });
+  const topUpDescription = await idleTopUp.native.getAttribute("aria-description");
+  const plainPending = actionRow(card, await label("boil", "record_boil_conditions"));
+  await plainPending.getByRole("button").press("Enter");
+  await plainPending.locator("ha-spinner").waitFor();
+  const pendingTopUp = await explainedAction(card, topUpLabel, diagnostic, dark, {
+    warning: true,
+    disabled: true,
+  });
+  assert.equal(await pendingTopUp.native.getAttribute("aria-description"), topUpDescription);
+  assert.equal(await plainPending.locator(".command-details").count(), 0);
+  assert.equal(await plainPending.getByRole("button").getAttribute("aria-description"), null);
+  await page.evaluate(() => window.fixture.settle());
+  await plainPending.locator("ha-spinner").waitFor({ state: "detached" });
+  const settledTopUp = await explainedAction(card, topUpLabel, diagnostic, dark, { warning: true });
+  assert.equal(await settledTopUp.native.getAttribute("aria-description"), topUpDescription);
+
+  await page.evaluate(() => window.fixture.setActionDetails("boil", "belowTarget"));
   const raise = card.locator(".gravity-raise");
   await raise.getByRole("button", { name: await message("brew.gravity_raise.title") }).click();
   const extract = raise.locator("ha-input input");
@@ -310,7 +392,7 @@ async function checkActionDetails(page, card, lang, dark) {
     dark,
     {
       disabled: true,
-      warning: true,
+      blockingCode: "no_sample_instruments",
     },
   );
   assert.equal(await sample.button.locator(".command-detail").count(), 1);
@@ -319,6 +401,23 @@ async function checkActionDetails(page, card, lang, dark) {
     `${warningLabel} · ${unavailable}`,
   );
   await sample.native.evaluate((element) => element.click());
+  await page.evaluate(() => window.fixture.setActionDetails("boil", "sampleVariantAvailable"));
+  const mixed = await explainedAction(
+    card,
+    ru ? "Измерить пробу" : "Measure sample",
+    unavailable,
+    dark,
+    {
+      warning: true,
+    },
+  );
+  assert.equal(await mixed.button.locator(".command-detail").count(), 2);
+  assert.match(await mixed.native.getAttribute("aria-description"), /3[.,]8/);
+  await mixed.native.press("Enter");
+  await cancelForm();
+  await checkFocus(mixed.native);
+  await page.evaluate(() => window.fixture.setActionDetails("boil", "belowTarget"));
+
   const plain = actionRow(card, await label("boil", "record_boil_conditions"));
   assert.equal(await plain.locator(".command-details").count(), 0);
   assert.equal(await plain.getByRole("button").getAttribute("aria-description"), null);
@@ -361,7 +460,7 @@ async function checkActionDetails(page, card, lang, dark) {
     dark,
     {
       disabled: true,
-      warning: true,
+      blockingCode: "no_density_instruments",
     },
   );
   assert.equal(
@@ -379,8 +478,8 @@ async function checkActionDetails(page, card, lang, dark) {
   const instruction = card.locator(`.operations .hint:text-is(${JSON.stringify(preparationHint)})`);
   await instruction.waitFor();
   assert.ok(await instruction.evaluate((element) => !element.closest("button, ha-button")));
-  assert.equal(await writes(), baseline);
-  console.log("PASS explained actions", lang, dark ? "dark" : "light");
+  assert.equal(await writes(), baseline + 1);
+  console.log("PASS explained actions", page.viewportSize().width, lang, dark ? "dark" : "light");
 }
 
 const triggerSelector = 'ha-icon-button[slot="trigger"]';
@@ -528,15 +627,15 @@ async function checkMenu(page, menu, mode, language, dark, width) {
   }
 }
 
-async function openSurface(page, mode, options = {}) {
+async function openSurface(page, mode, options = {}, fixtureUrl = url) {
   const params = new URLSearchParams(options);
   if (mode === "brew") params.set("brew", "");
   else if (mode !== "recipe") params.set("batch", mode);
-  await page.goto(`${url}?${params}`);
+  await page.goto(`${fixtureUrl}?${params}`);
   const card = page.locator("brewery-card");
   await card
     .locator(mode === "recipe" ? ".recipes .recipe-row" : ".batches ha-list-item-button")
-    .click();
+    .click({ timeout: 30_000 });
   if (mode === "brew") {
     await card.locator("#batch-tab-technology").click();
     await card
@@ -1205,6 +1304,32 @@ async function exportDates(page) {
   }
 }
 
+async function actionDetailsMatrix(fixtureUrl, withPage) {
+  for (const width of [320, 360]) {
+    for (const lang of ["en", "ru"]) {
+      for (const dark of [false, true]) {
+        await withPage(
+          { viewport: { width, height: 900 }, hasTouch: true },
+          async (page) => {
+            const { card } = await openSurface(
+              page,
+              "brew",
+              {
+                lang,
+                large: "",
+                ...(dark && { dark: "" }),
+              },
+              fixtureUrl,
+            );
+            await checkActionDetails(page, card, lang, dark);
+          },
+          lang,
+        );
+      }
+    }
+  }
+}
+
 async function main() {
   let browser;
   let context;
@@ -1236,20 +1361,13 @@ async function main() {
       return;
     }
     if (process.argv.includes("--diagnostics")) {
-      for (const lang of ["en", "ru"]) {
+      await actionDetailsMatrix(url, async ({ viewport }, run) => {
         await resetBrowser();
-        for (const dark of [false, true]) {
-          const page = await newPage();
-          await page.setViewportSize({ width: 320, height: 900 });
-          const { card } = await openSurface(page, "brew", {
-            lang,
-            large: "",
-            ...(dark && { dark: "" }),
-          });
-          await checkActionDetails(page, card, lang, dark);
-          await page.close();
-        }
-      }
+        const page = await newPage();
+        await page.setViewportSize(viewport);
+        await run(page);
+        await page.close();
+      });
       assert.deepEqual(errors, []);
       return;
     }
@@ -1416,7 +1534,10 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  console.error(error);
-  process.exitCode = 1;
-});
+module.exports = actionDetailsMatrix;
+if (require.main === module) {
+  main().catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  });
+}
