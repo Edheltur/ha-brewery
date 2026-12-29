@@ -48,17 +48,47 @@ async function styleCard(card) {
 async function checkReportReturn(page, url, width, language) {
   await page.setViewportSize({ width: width + 24, height: 540 });
   await page.goto(
-    new URL("?" + new URLSearchParams({ batch: "completed", hopReport: "", lang: language }), url)
-      .href,
+    new URL(
+      "?" +
+        new URLSearchParams({
+          batch: "completed",
+          hopReport: "",
+          fermentationPortion: "",
+          lang: language,
+        }),
+      url,
+    ).href,
   );
   const card = page.locator("brewery-card");
   await styleCard(card);
+  const name = language === "ru" ? "Ферментер с длинным названием" : "Fermenter with a long name";
   await card.locator(".batches ha-list-item-button").first().click();
   const brewing = card.locator("#batch-tab-technology");
   const overview = card.locator("#batch-tab-overview");
   const brewingPanel = card.locator("#batch-panel-technology");
   const openReport = brewingPanel.locator(".batch-actions > ha-button").getByRole("button");
   const report = card.locator(".report");
+  const fermentation = card.locator("#batch-tab-fermentation");
+  await fermentation.click();
+  await visibleSelection(page, fermentation, width);
+  const portion = card.locator("#batch-panel-fermentation .fermentation-row");
+  await portion.waitFor();
+  assert.ok((await portion.innerText()).includes(name));
+  await portion.evaluate((row) => {
+    const label = row.querySelector("strong");
+    const readings = row.querySelector(".portion-readings");
+    const range = document.createRange();
+    range.selectNodeContents(label);
+    const card = row.getRootNode().host;
+    const bounds = card.getBoundingClientRect();
+    for (const rect of [...range.getClientRects(), readings.getBoundingClientRect()]) {
+      if (rect.left < bounds.left || rect.right > bounds.right || rect.width <= 0) {
+        throw new Error("Fermentation portion is clipped");
+      }
+    }
+    if (getComputedStyle(label).fontSize !== "28px")
+      throw new Error("Fermenter label is not enlarged");
+  });
   await brewing.click();
   await openReport.scrollIntoViewIfNeeded();
   await page.waitForFunction(() => window.scrollY > 0);
@@ -113,6 +143,7 @@ module.exports = async function batchNavigation(page, url, width, language) {
     "overview",
     "ingredients",
     "technology",
+    "fermentation",
     "carbonation",
   ]);
   await visibleSelection(page, overview, width);
@@ -155,6 +186,49 @@ module.exports = async function batchNavigation(page, url, width, language) {
   await primary.waitFor();
   await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
   await visibleSelection(page, brewing, width);
+  const fermentation = tabs.nth(3);
+  const carbonation = tabs.nth(4);
+  await brewing.click();
+  await page.keyboard.press("ArrowRight");
+  await visibleSelection(page, fermentation, width, true);
+  await card.locator("#batch-panel-fermentation p").waitFor();
+  await page.keyboard.press("ArrowRight");
+  await visibleSelection(page, carbonation, width, true);
+  const stripScroll = (node) => node.parentElement.shadowRoot.querySelector(".nav").scrollLeft;
+  assert.ok((await carbonation.evaluate(stripScroll)) > 0);
+  await carbonation.evaluate((node) => {
+    node.parentElement.shadowRoot.querySelector(".nav").scrollLeft = 0;
+    const card = node.getRootNode().host;
+    const parent = card.parentElement;
+    card.remove();
+    parent.append(card);
+  });
+  await visibleSelection(page, carbonation, width);
+  assert.ok((await carbonation.evaluate(stripScroll)) > 0);
+  await overview.click();
+  await visibleSelection(page, overview, width);
+  const strip = card.locator(".batch-tabs .nav");
+  const beforeScroll = await carbonation.evaluate(stripScroll);
+  const scrollHistory = await page.evaluate(() => [history.length, history.state]);
+  await strip.hover();
+  await page.mouse.wheel(1200, 0);
+  await page.waitForFunction(
+    ({ node, before }) => {
+      const strip = node.parentElement.shadowRoot.querySelector(".nav");
+      const band = strip.getBoundingClientRect();
+      const bounds = node.getBoundingClientRect();
+      return (
+        strip.scrollLeft > before && bounds.left >= band.left - 1 && bounds.right <= band.right + 1
+      );
+    },
+    { node: await carbonation.elementHandle(), before: beforeScroll },
+  );
+  assert.equal(await overview.getAttribute("aria-selected"), "true");
+  assert.deepEqual(await page.evaluate(() => [history.length, history.state]), scrollHistory);
+  const target = await carbonation.boundingBox();
+  assert.ok(target);
+  await page.mouse.click(target.x + target.width / 2, target.y + target.height / 2);
+  await visibleSelection(page, carbonation, width);
   await checkReportReturn(page, url, width, language);
 };
 

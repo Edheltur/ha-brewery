@@ -20,7 +20,11 @@ import HaDestination from "../../shared/ha/ha-destination.vue";
 import MoreActions from "../../shared/components/more-actions.vue";
 import { useRecipeScreenUi } from "../../shared/components/recipe-screen-ui";
 
-const props = defineProps<{ batchId: string; link: TransferLink; data: FermentationData }>();
+const props = withDefaults(
+  defineProps<{ batchId: string; link: TransferLink; data: FermentationData; visible?: boolean }>(),
+  { visible: true },
+);
+const emit = defineEmits<{ linked: [] }>();
 const { hass, admin, i18n, onlineContext } = useRecipeScreenUi();
 const linked = computed(() => hasFermentation(props.link));
 const device = computed(() => resolveFermentation(props.data, props.link)?.device);
@@ -88,6 +92,15 @@ onUpdated(async () => {
   (control ?? target).focus({ preventScroll: true });
 });
 const canReopen = ref(false);
+let refreshOnShow = false;
+watch(
+  () => props.visible,
+  (visible) => {
+    if (!visible || !refreshOnShow) return;
+    if (status.value === "linked") refreshOnShow = false;
+    else void refresh();
+  },
+);
 let readGeneration = 0;
 let actionGeneration = 0;
 
@@ -101,6 +114,11 @@ function requestStatus(client: NonNullable<typeof hass.value>) {
 }
 
 async function refresh() {
+  if (props.visible === false) {
+    refreshOnShow = true;
+    return;
+  }
+  refreshOnShow = false;
   const client = hass.value;
   const generation = ++readGeneration;
   if (
@@ -117,8 +135,10 @@ async function refresh() {
   try {
     const result = await requestStatus(client);
     if (generation === readGeneration) {
+      const confirmed = result.status === "linked" && status.value !== "linked";
       flow.value = result;
       readFailed.value = false;
+      if (confirmed) emit("linked");
       if (result.status !== "unconfirmed") canReopen.value = false;
     }
   } catch {
@@ -174,10 +194,22 @@ watch(
   { immediate: true, flush: "sync" },
 );
 
+// Keep the event owner across views on the same connection. Start it again
+// after reconnect only when one of those views is visible.
+const observeFlow = computed<boolean>(
+  (observed) => online.value && (props.visible || observed === true),
+);
 watch(
-  [() => hass.value?.connection, admin, linked, () => Boolean(props.link.name), onlineContext],
-  ([connection, authorized, saved, named, attached], _, onCleanup) => {
-    if (!attached || !connection || !authorized || saved || !named) return;
+  [
+    () => hass.value?.connection,
+    admin,
+    linked,
+    () => Boolean(props.link.name),
+    onlineContext,
+    observeFlow,
+  ],
+  ([connection, authorized, saved, named, attached, observing], _, onCleanup) => {
+    if (!attached || !connection || !authorized || saved || !named || !observing) return;
     let disposed = false;
     const stops: (() => Promise<void>)[] = [];
     function track(subscription: Promise<() => Promise<void>>) {
@@ -195,7 +227,7 @@ watch(
             void refresh();
         },
         { type: "config_entries/subscribe" },
-        { resubscribe: true },
+        { resubscribe: false },
       ),
     );
     track(
@@ -208,7 +240,7 @@ watch(
             void refresh();
         },
         { type: "config_entries/flow/subscribe" },
-        { resubscribe: true },
+        { resubscribe: false },
       ),
     );
     onCleanup(() => {
@@ -216,7 +248,7 @@ watch(
       for (const stop of stops) void stop().catch(() => undefined);
     });
   },
-  { immediate: true },
+  { immediate: true, flush: "sync" },
 );
 
 watch([() => props.link.name, () => props.link.fermentation_batch_id, linked], refresh);
@@ -284,7 +316,7 @@ async function act(action: Action) {
     await client.callApi(action === "cancel" ? "DELETE" : "GET", flowPath);
     if (generation !== actionGeneration) return;
     if (action === "cancel") canReopen.value = true;
-    if (action === "open" && window.location.href === origin) {
+    if (action === "open" && props.visible !== false && window.location.href === origin) {
       const search = new URLSearchParams(step.request_code ? { search: step.request_code } : {});
       history.pushState(null, "", `/config/integrations/integration/fermentation?${search}`);
       window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));

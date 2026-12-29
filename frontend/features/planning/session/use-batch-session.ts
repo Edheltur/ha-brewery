@@ -5,6 +5,8 @@ import {
   wsErrorCode,
   type HomeAssistant,
 } from "../../../websocket/home-assistant";
+import { hasFermentation } from "../../fermentation/fermentation-data";
+import { fermentationPortions } from "../../fermentation/fermentation-portions";
 import type { Commands } from "../../../websocket/models.jsonschema";
 import type { CatalogFailure } from "../../../shared/components/recipe-screen-ui";
 
@@ -64,6 +66,12 @@ export function useBatchSession({
   let disposed = false;
   let connectionEpoch = 0;
   let refreshOnIdle = false;
+  const confirmedFermentation = new Set<string>();
+  watch(
+    [() => hass.value?.user?.id, () => hass.value?.user?.is_admin],
+    () => confirmedFermentation.clear(),
+    { flush: "sync" },
+  );
   let refreshToken: symbol | undefined;
   onScopeDispose(() => {
     disposed = true;
@@ -173,12 +181,38 @@ export function useBatchSession({
         running.value = false;
         refreshing.value = false;
         refreshingShopping.value = false;
-        if (refreshOnIdle && !disposed) {
-          refreshOnIdle = false;
-          void run(refresh, true);
-        }
+        refreshIfIdle();
       }
     }
+  }
+
+  function refreshIfIdle() {
+    if (
+      disposed ||
+      running.value ||
+      !onlineContext.value ||
+      hass.value?.connection?.connected === false
+    )
+      return;
+    if (!refreshOnIdle && !confirmedFermentation.size) return;
+    const brew = batch.value?.batch.brew;
+    if (confirmedFermentation.size && brew && "journal" in brew) {
+      for (const link of fermentationPortions(brew.journal)) {
+        if (hasFermentation(link)) confirmedFermentation.delete(link.id);
+      }
+    }
+    const linkedSnapshotRequired = confirmedFermentation.size > 0;
+    const needed = refreshOnIdle || linkedSnapshotRequired;
+    // Keep the existing Retry available if this read fails or is rejected by the write guard.
+    if (linkedSnapshotRequired) reloadRequired.value = true;
+    refreshOnIdle = false;
+    confirmedFermentation.clear();
+    if (needed) void run(refresh, true);
+  }
+
+  function refreshFermentation(ids: readonly string[]) {
+    for (const id of ids) confirmedFermentation.add(id);
+    refreshIfIdle();
   }
 
   function retryReload() {
@@ -247,6 +281,7 @@ export function useBatchSession({
     read,
     run,
     retryReload,
+    refreshFermentation,
     refresh,
     refreshWhenIdle() {
       refreshOnIdle = true;

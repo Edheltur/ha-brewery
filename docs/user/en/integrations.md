@@ -23,7 +23,7 @@ If only some items failed, retry just those rows. If the response was lost, chec
 
 You need [Fermentation](https://github.com/Edheltur/ha-fermentation) installed, a RAPT Pill with its SG sensor enabled and HA administrator permissions. You can finish brewing without a link and create it later.
 
-1. On a saved [transfer or direct preparation](brew-day.md#transfer), select **Create fermentation**. For an older unnamed transfer, enter a name in the log first. Brewery opens the Fermentation page in HA with a prepared request.
+1. In the batch, open [**Fermentation**](planning.md#fermentation) and select **Create fermentation** for the saved [transfer or direct preparation](brew-day.md#transfer). For an older unnamed transfer, enter a name in the log first. Brewery opens the Fermentation page in HA with a prepared request.
 2. Select **Add** on that request. Check the suggested name, any initial readings and the delay before observation starts. The default is 10 minutes after creation. You can adjust the delay.
 3. Select the RAPT Pill and confirm setup. For several fermenters, repeat these steps for each fermenter.
 
@@ -35,7 +35,7 @@ If the form is open, select **Continue setup**. If the outcome is unknown or the
 
 **The link is permanent.** Each saved transfer or direct preparation can create one device. You cannot select an existing device, unlink it, replace it or create it again for the same fermenter record. A representative final sample can supply the same initial gravity to several fermenters filled from one kettle if the wort composition stayed the same. Brewery leaves initial gravity blank if it cannot establish that the sample represents the fermenter. Recovering a request keeps the original proposal. If you explicitly cancel the open form and start it again, Brewery uses the current applicable sample. Later log corrections do not change data already saved in Fermentation.
 
-The report reads HA entity states as Fermentation and its sources update them. You can open the device if authorized. An unavailable reading or device leaves the value missing. **No data** does not mean zero or remove the link.
+The **Fermentation** tab and the brew report read HA entity states as Fermentation and its sources update them. You can open the device if authorized. An unavailable reading or device leaves the value missing. **No data** does not mean zero or remove the link.
 
 [Gas Management](https://github.com/Edheltur/ha-gas-management) tracks CO₂ independently. Brewery can read the latest permitted CO₂ balance for comparison. Gas Management receives no updates or deductions from Brewery.
 

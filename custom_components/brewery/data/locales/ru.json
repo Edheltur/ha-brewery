@@ -698,6 +698,7 @@
       "unavailable": "Интеграция Fermentation недоступна",
       "checking": "Проверяем статус ферментации…",
       "offline": "Связь с Home Assistant потеряна",
+      "empty": "Ферментеры ещё не записаны.",
       "status_failed": "Не удалось проверить статус ферментации",
       "working": "Обновляем запрос ферментации…",
       "recover": "Восстановить связь",
@@ -2039,6 +2040,7 @@
       "process_confirmation_required": "Перед стартом подтвердите режим приготовления.",
       "tabs": {
         "overview": "Обзор",
+        "fermentation": "Ферментация",
         "carbonation": "Карбонизация",
         "technology": "Варка",
         "ingredients": "Состав"

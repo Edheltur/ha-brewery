@@ -32,6 +32,11 @@ import {
 import type { BrewState, Commands, RecipeResult } from "../websocket/models.jsonschema";
 import { recipeCatalog } from "../features/catalog/recipe-catalog-api";
 import type { ReportSnapshot } from "../features/report/use-brew-report";
+import FermentationPortionList from "../features/fermentation/fermentation-portion-list.vue";
+import {
+  fermentationOutletKey,
+  type FermentationOutlet,
+} from "../features/fermentation/fermentation-portions";
 import BrewReportScreen from "../features/report/brew-report-screen.vue";
 import { createBrewNotePosition } from "../features/brew/brew-note-reading";
 import BrewScreen from "../features/brew/brew-screen.vue";
@@ -84,6 +89,39 @@ const { i18n, opening: indicator } = provideRecipeScreenUi(
 );
 const missingBatch = ref(false);
 const screen = computed(() => current.value.screen);
+const fermentationBatch = computed(() =>
+  screen.value.name === "planning" || screen.value.name === "report"
+    ? screen.value.batchId
+    : undefined,
+);
+const fermentationOutlet = shallowRef<FermentationOutlet>();
+// Keep the action and lookup mounted across outlets of the same batch.
+const fermentationOwner = shallowRef<Omit<FermentationOutlet, "target">>();
+provide(fermentationOutletKey, (outlet) => {
+  fermentationOutlet.value = outlet;
+  fermentationOwner.value = {
+    batchId: outlet.batchId,
+    anchors: outlet.anchors,
+    report: outlet.report,
+  };
+  return () => {
+    if (fermentationOutlet.value === outlet) fermentationOutlet.value = undefined;
+  };
+});
+watch(
+  fermentationBatch,
+  () => {
+    fermentationOwner.value = undefined;
+    fermentationOutlet.value = undefined;
+  },
+  { flush: "sync" },
+);
+const activeFermentationOutlet = computed(() =>
+  fermentationOutlet.value?.batchId === fermentationBatch.value
+    ? fermentationOutlet.value
+    : undefined,
+);
+
 const notePosition = shallowRef(createBrewNotePosition());
 watch(
   screen,
@@ -645,6 +683,22 @@ provide(missingBatchRoute, leaveMissingBatch);
         @open-batch="openReportBatch"
       />
     </div>
+    <Teleport
+      v-if="fermentationOwner && fermentationOwner.batchId === fermentationBatch"
+      :key="fermentationOwner.batchId"
+      :to="activeFermentationOutlet?.target"
+      :disabled="!activeFermentationOutlet"
+    >
+      <div v-show="activeFermentationOutlet">
+        <FermentationPortionList
+          :batch-id="fermentationOwner.batchId"
+          :anchors="fermentationOwner.anchors"
+          :report="fermentationOwner.report"
+          :visible="Boolean(activeFermentationOutlet)"
+          :on-linked="activeFermentationOutlet?.onLinked"
+        />
+      </div>
+    </Teleport>
     <div v-if="reportExportFailure || opening?.failure" class="screen-errors">
       <ha-alert v-if="reportExportFailure" alert-type="error" role="alert">
         {{ i18n.t("ui.export.completed_batch") }}

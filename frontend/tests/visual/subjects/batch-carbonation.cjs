@@ -29,6 +29,8 @@ module.exports = async function batchCarbonation(page, url, width, language) {
     const brewing = card.locator("#batch-tab-technology");
     await brewing.click();
     await page.keyboard.press("ArrowRight");
+    await visibleSelection(page, card.locator("#batch-tab-fermentation"), width, true);
+    await page.keyboard.press("ArrowRight");
     await visibleSelection(page, tab, width, true);
     await panel.waitFor();
   }
