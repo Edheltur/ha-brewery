@@ -6,12 +6,14 @@ import { restoreDeletionFocus } from "../../shared/ha/ha-confirm-deletion";
 import { useHaComponents } from "../../shared/ha/ha-components";
 import { decimalFormatter } from "../../shared/forms/form-values";
 import { useDelayedPending } from "../../shared/components/use-delayed-pending";
+import ContextMessage from "../../shared/components/context-message.vue";
 import { pencilIcon } from "../../shared/components/pencil-icon";
 import HopPassportEditor from "./hop-passport-editor.vue";
 import {
   samePassportValue,
   passportDisplayKey,
   type PassportNumbers,
+  PassportReadTimeout,
   passportTimeoutMs,
   readPassportDeadline,
   type HopFacts,
@@ -105,7 +107,34 @@ const focusReturn = shallowRef<HTMLElement>();
 const deleting = shallowRef<HTMLElement>();
 const loading = ref(false);
 const failure = ref<"refused" | "uncertain" | "conflict" | "review_create">();
-const failedRead = ref<number>();
+const listReadErrors = {
+  hop_packages_unavailable: "hop_passport.list_storage_unavailable",
+  invalid_storage: "hop_passport.list_invalid_storage",
+  unauthorized: "hop_passport.list_unauthorized",
+  connection_lost: "hop_passport.list_connection_lost",
+  local_timeout: "hop_passport.list_timeout",
+  unknown_error: "hop_passport.list_unknown",
+} as const;
+type ListReadCode = keyof typeof listReadErrors;
+const failedRead = shallowRef<{ version: number; code: ListReadCode }>();
+
+function listReadCode(error: unknown): ListReadCode {
+  if (error instanceof PassportReadTimeout) return "local_timeout";
+  const code = wsErrorCode(error);
+  if (code === "hop_packages_unavailable" || code === "invalid_storage" || code === "unauthorized")
+    return code;
+  // Home Assistant's WebSocket client can reject with a local error result.
+  const nested = error && typeof error === "object" && "error" in error ? error.error : undefined;
+  if (
+    code === "connection_lost" ||
+    code === "disconnected" ||
+    error === 3 ||
+    code === 3 ||
+    wsErrorCode(nested) === 3
+  )
+    return "connection_lost";
+  return "unknown_error";
+}
 const listCurrent = ref(false);
 const retrying = ref(false);
 const showRetry = useDelayedPending(() => retrying.value);
@@ -158,8 +187,7 @@ watch(
     }
     const ready = () => {
       connected.value = true;
-      if (!attempt.value && (!editor.value || (!editor.value.passport && !listCurrent.value)))
-        void load();
+      if (!attempt.value && (!editor.value || !listCurrent.value)) void load();
     };
     const disconnected = () => {
       invalidateRead();
@@ -199,10 +227,11 @@ async function load(explicit = false) {
     failedRead.value = undefined;
     passports.value = current;
     if (unknown && unknown === attempt.value) reconcile(unknown, current);
-  } catch {
+  } catch (error) {
     if (live && version === readVersion) {
       listCurrent.value = false;
-      failedRead.value = version;
+      if (!(error instanceof DOMException && error.name === "AbortError"))
+        failedRead.value = { version, code: listReadCode(error) };
     }
   } finally {
     if (live && version === readVersion) {
@@ -267,13 +296,7 @@ function replace(row: HopPassport) {
   passports.value = index < 0 ? [...passports.value, row] : passports.value.with(index, row);
 }
 async function write(change: Change) {
-  if (
-    blocked.value ||
-    !connected.value ||
-    !canWrite.value ||
-    (change.kind === "create" && !listCurrent.value) ||
-    (change.kind === "delete" && !canDelete.value)
-  )
+  if (listBlocked.value || !canWrite.value || (change.kind === "delete" && !canDelete.value))
     return;
   const version = writeVersion;
   const isCurrent = () => live && attempt.value === change && version === writeVersion;
@@ -344,7 +367,7 @@ function back() {
   if (attempt.value) return;
   if (confirmation.value) closeConfirmation();
   else if (editor.value) closeEditor();
-  else if (!loading.value) emit("close");
+  else emit("close");
 }
 
 defineExpose({ back });
@@ -365,7 +388,7 @@ function closeEditor() {
   });
 }
 function askDelete(event: Event, passport: HopPassport) {
-  if (!canDelete.value || blocked.value) return;
+  if (!canDelete.value || listBlocked.value) return;
   deleting.value = event.currentTarget as HTMLElement;
   confirmation.value = passport;
   failure.value = undefined;
@@ -408,11 +431,14 @@ function save(facts: HopFacts, selection: HopSelection) {
       {{ locale.t("ui.states.component_unavailable") }}
     </p>
     <p v-if="failure" role="alert">{{ locale.t(`hop_passport.${failure}`) }}</p>
-    <p v-if="failedRead !== undefined" :key="`passport-list-failure-${failedRead}`" role="alert">
-      {{ locale.t("hop_passport.refused") }}
-    </p>
+    <ContextMessage v-if="failedRead" :key="failedRead.version" severity="error" class="list-error">
+      {{ locale.t(listReadErrors[failedRead.code]) }}
+      {{ locale.t("hop_passport.list_diagnostic_code") }} <code>{{ failedRead.code }}</code>
+    </ContextMessage>
     <ha-button
-      v-if="(attempt && !pending) || failedRead !== undefined"
+      v-if="
+        (attempt && !pending) || failedRead || retrying || (connected && !listCurrent && !loading)
+      "
       type="button"
       appearance="outlined"
       :disabled.prop="!connected || pending || loading"
@@ -429,7 +455,7 @@ function save(facts: HopFacts, selection: HopSelection) {
         :passport="editor.passport"
         :cancel-disabled="Boolean(attempt)"
         :saving="showWriteIndicator"
-        :save-disabled="!editor.passport && !listCurrent"
+        :save-disabled="!listCurrent"
         :disabled="
           !canWrite ||
           !connected ||
@@ -445,7 +471,7 @@ function save(facts: HopFacts, selection: HopSelection) {
           type="button"
           appearance="plain"
           variant="danger"
-          :disabled.prop="blocked || !connected || failure === 'conflict'"
+          :disabled.prop="listBlocked || failure === 'conflict'"
           @click="askDelete($event, editor.passport)"
           >{{ locale.t("ui.deletion.delete") }}</ha-button
         >
@@ -523,7 +549,7 @@ function save(facts: HopFacts, selection: HopSelection) {
         <ha-button
           type="button"
           appearance="plain"
-          :disabled.prop="blocked || Boolean(confirmation)"
+          :disabled.prop="Boolean(attempt) || Boolean(confirmation)"
           @click="emit('close')"
         >
           {{ locale.t("ui.actions.cancel") }}
@@ -555,7 +581,7 @@ function save(facts: HopFacts, selection: HopSelection) {
         <ha-button
           type="button"
           variant="danger"
-          :disabled.prop="blocked || !connected || !canDelete"
+          :disabled.prop="listBlocked || !canDelete"
           :loading.prop="showWriteIndicator"
           @click="write({ kind: 'delete', previous: confirmation })"
         >
@@ -605,6 +631,10 @@ ha-list-item-button::part(supporting-text) {
   display: flex;
   flex-wrap: wrap;
   gap: var(--ha-space-2, 8px);
+}
+.list-error code {
+  user-select: text;
+  -webkit-user-select: text;
 }
 h3,
 p {

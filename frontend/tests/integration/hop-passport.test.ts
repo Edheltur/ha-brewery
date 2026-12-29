@@ -766,7 +766,7 @@ it("retains a new draft across a replaced list read and starts creation with cur
   replacement.reject({ code: "unauthorized" });
   obsolete.resolve([passport("obsolete")]);
   await flush();
-  expect(ui.host.textContent).toContain("The server rejected the request.");
+  expect(ui.host.textContent).toContain("Access to hop passports was denied.");
   expect(save()).toHaveProperty("disabled", true);
   expect(ui.host.querySelector<HTMLInputElement>(".passport-editor > label ha-input")?.value).toBe(
     "Retained draft",
@@ -840,4 +840,79 @@ it("allows cancelling an unverified draft and confirms an empty list after retry
   expect(button()).toBeUndefined();
   expect(ui.host.textContent).toContain("No saved packages");
   expect(ui.host.querySelector(".passport-choice")).toBeNull();
+});
+
+it("reports safe list diagnostics and recovers the Magnum picker through a read-only retry", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const held = Promise.withResolvers<HopPassport[]>();
+  const row = passport("magnum");
+  row.package.facts.name = "Magnum";
+  const privateDetails = "/private/brewery.db: passport notes and traceback";
+  const replies = [
+    () => {
+      throw { code: "invalid_storage", message: privateDetails };
+    },
+    () => {
+      throw { code: "hop_packages_unavailable", message: privateDetails };
+    },
+    () => held.promise,
+    () => {
+      throw { code: privateDetails, message: privateDetails };
+    },
+    () => {
+      throw { type: "result", success: false, error: { code: 3, message: privateDetails } };
+    },
+    () => {
+      throw new DOMException(privateDetails, "AbortError");
+    },
+    () => [row],
+  ];
+  const ui = await mount((request) => {
+    expect(request.type).toBe(list);
+    return replies.shift()!();
+  }, true);
+  const retry = () => ui.click("Read current passports");
+  const alert = () => ui.host.querySelector(".list-error[role=alert]");
+  function expectDiagnostic(message: string, code: string) {
+    expect(alert()?.textContent).toContain(message);
+    expect(alert()?.querySelector("code")?.textContent).toBe(code);
+    expect(ui.host.textContent).not.toContain(privateDetails);
+    expect(ui.host.textContent).not.toContain("No saved packages");
+    expect(ui.host.querySelector(".passport-choice")).toBeNull();
+    expect(
+      [...ui.host.querySelectorAll("ha-button")].find((item) =>
+        ["New passport", "Новый паспорт"].includes(item.textContent?.trim() ?? ""),
+      ),
+    ).toHaveProperty("disabled", true);
+  }
+
+  expectDiagnostic("Saved hop passport data is invalid.", "invalid_storage");
+  await retry();
+  expectDiagnostic("Hop passport storage is unavailable.", "hop_packages_unavailable");
+  await retry();
+  await vi.advanceTimersByTimeAsync(14_999);
+  expectDiagnostic("Hop passport storage is unavailable.", "hop_packages_unavailable");
+  await vi.advanceTimersByTimeAsync(1);
+  expectDiagnostic("Reading hop passports timed out.", "local_timeout");
+  await retry();
+  held.resolve([passport("obsolete")]);
+  await flush();
+  expectDiagnostic("Could not read hop passports.", "unknown_error");
+  ui.client.value = { ...ui.client.value, language: "ru" };
+  await flush();
+  expectDiagnostic("Не удалось прочитать паспорта хмеля.", "unknown_error");
+  ui.client.value = { ...ui.client.value, language: "en" };
+  await flush();
+  await retry();
+  expectDiagnostic("Connection to Home Assistant was lost.", "connection_lost");
+  const priorAlert = alert();
+  await retry();
+  expect(alert()).toBe(priorAlert);
+  await retry();
+  expect(alert()).toBeNull();
+  const choice = ui.host.querySelector<HTMLElement>(".passport-choice")!;
+  expect(choice.textContent).toContain("Magnum");
+  choice.click();
+  expect(ui.picked).toHaveBeenCalledExactlyOnceWith(row);
+  expect(ui.request.mock.calls).toEqual(Array.from({ length: 7 }, () => [{ type: list }]));
 });
