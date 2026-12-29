@@ -28,6 +28,7 @@ type BrewScreen = {
 
 export type Screen =
   | { name: "catalog" }
+  | { name: "passport-editor" }
   | { name: "import"; target?: ReimportTarget }
   | { name: "recipe"; id: string }
   | Planning

@@ -69,7 +69,7 @@ export class HaCheckbox extends HTMLElement {
 const cards = new Set<CardElement>();
 
 export function createBreweryCard(
-  tag: "brewery-card" | "brewery-current-brew-card" = "brewery-card",
+  tag: "brewery-card" | "brewery-current-brew-card" | "brewery-hop-packages-card" = "brewery-card",
 ) {
   const card = document.createElement(tag) as CardElement;
   cards.add(card);

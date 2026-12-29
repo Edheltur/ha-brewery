@@ -11,3 +11,9 @@ views:
     icon: mdi:pot-steam-outline
     cards:
       - type: custom:brewery-current-brew-card
+  - type: panel
+    title: Hop packages
+    path: hop-packages
+    icon: mdi:hops
+    cards:
+      - type: custom:brewery-hop-packages-card

@@ -34,7 +34,7 @@ Requires **Home Assistant 2026.11.0 or later** and an administrator for setup. O
 
 ## Dashboard
 
-Add **Brewery** for the catalog and optionally **Brewery — Current brew** for quick access on brew day. See [setup, Panel example and YAML resources](docs/user/en/installation.md#cards).
+Add **Brewery** for the catalog. **Brewery — Current brew** gives quick access on brew day, and **Brewery — Hop packages** manages hop passports independently. See [setup, Panel example and YAML resources](docs/user/en/installation.md#cards).
 
 <a name="первая-варка"></a>
 

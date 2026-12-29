@@ -215,6 +215,27 @@ export function openNavigationSession(view: Window, key: string) {
           if (owned()) drafts.save(...args);
         },
       },
+      passportWrite(scope: string) {
+        const marker = `${key}:passport-write:${scope}`;
+        return {
+          interrupted: () => {
+            try {
+              return owned() && storage.getItem(marker) === "1";
+            } catch {
+              return false;
+            }
+          },
+          mark(interrupted: boolean) {
+            if (!owned()) return;
+            try {
+              if (interrupted) storage.setItem(marker, "1");
+              else storage.removeItem(marker);
+            } catch {
+              // The live runtime still guards the attempt in memory.
+            }
+          },
+        };
+      },
       shopping,
       preparation,
       start,

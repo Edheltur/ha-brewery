@@ -18,10 +18,11 @@ HA users with access to the cards share the catalog. They can plan and run brews
 
 ## Lovelace cards
 
-In the dashboard editor, select **Add card**. We recommend a separate Panel view for each card. The [shared YAML example](../examples/dashboard.yaml) contains both views. If you already have a `views` list, append the entries to it.
+In the dashboard editor, select **Add card**. We recommend a separate Panel view for each card. The [shared YAML example](../examples/dashboard.yaml) contains three views. If you already have a `views` list, append the entries to it.
 
 - **Brewery** (`custom:brewery-card`) covers recipes, batches, brew day and reports.
 - **Brewery — Current brew** (`custom:brewery-current-brew-card`) opens a single active brew, offers a choice when several are active and shows an empty list when none are running. The report stays open when you finish. You can return to the list even with one active brew.
+- **Brewery — Hop packages** (`custom:brewery-hop-packages-card`) opens the hop passport list without opening a recipe or a batch.
 
 <a name="updates"></a>
 
@@ -46,7 +47,7 @@ Session recovery also restores the batch creation and water editing forms, inclu
 
 ## Lovelace resources and upgrades
 
-Both cards use one module. In Lovelace storage mode, Brewery registers the resource and updates its URL automatically. If YAML manages your resources, add an entry under `lovelace.resources` with `type: module` and URL `/brewery/frontend/brewery-card.js?v=<version>`. Substitute your installed version, encoding `+` as `%2B`. Update `v` manually after each upgrade.
+All cards use one module. In Lovelace storage mode, Brewery registers the resource and updates its URL automatically. If YAML manages your resources, add an entry under `lovelace.resources` with `type: module` and URL `/brewery/frontend/brewery-card.js?v=<version>`. Substitute your installed version, encoding `+` as `%2B`. Update `v` manually after each upgrade.
 
 Save your work before updating. Restart HA after an integration update. When the card detects a newer version, it may [reload the page](../../adr/T15_01-frontend.md#7-поставка-карточки) (technical details in Russian). Unsaved input can be lost.
 
