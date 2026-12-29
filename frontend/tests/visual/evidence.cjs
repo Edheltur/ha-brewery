@@ -68,7 +68,8 @@ function observeResponses(page, url, build, common, locale) {
     for (const file of [
       "index.html",
       "fixture.js",
-      "carbonation.js",
+      "connection.js",
+      ...Object.keys(common).filter((file) => file.startsWith("data/")),
       "process.json",
       `locales/${locale}.json`,
     ])
