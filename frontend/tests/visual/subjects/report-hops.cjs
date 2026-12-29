@@ -1,5 +1,16 @@
 const assert = require("node:assert/strict");
 
+async function openReport(page, card) {
+  const reportButton = card.getByRole("button", {
+    name: await page.evaluate(() => fixture.message("brew.report.title")),
+    exact: true,
+  });
+  const brewingReport = card.locator("#batch-panel-technology .batch-actions > ha-button");
+  await card.locator(".batch-actions > ha-button").first().waitFor({ state: "attached" });
+  if (await brewingReport.count()) await card.locator("#batch-tab-technology").click();
+  await reportButton.click();
+}
+
 async function open(
   page,
   url,
@@ -13,6 +24,7 @@ async function open(
   if (enlarged) params.set("precisionSummary", "");
   if (dark) params.set("dark", "");
   if (calendar) params.set("hopCalendar", "");
+  if (calendar === "regional") params.set("regionalHopClock", "");
   if (refinement) params.set("hopRefinementReport", "");
   await page.goto(new URL("?" + params, url).href);
   const card = page.locator("brewery-card");
@@ -25,14 +37,7 @@ async function open(
       typeof enlarged === "number" ? enlarged + "px" : "20px",
     );
   await card.locator(".batches ha-list-item-button").first().click();
-  const reportButton = card.getByRole("button", {
-    name: await page.evaluate(() => fixture.message("brew.report.title")),
-    exact: true,
-  });
-  const brewingReport = card.locator("#batch-panel-technology .batch-actions > ha-button");
-  await card.locator(".batch-actions > ha-button").first().waitFor({ state: "attached" });
-  if (await brewingReport.count()) await card.locator("#batch-tab-technology").click();
-  await reportButton.click();
+  await openReport(page, card);
   const section = card.locator(".report-hops");
   const button = section.locator("ha-button").getByRole("button");
   const details = section.locator("ha-expansion-panel #summary");
@@ -69,7 +74,7 @@ async function open(
       assert.ok(await section.evaluate((node) => node.scrollWidth <= node.clientWidth + 1));
     }
     await forecasts.first().waitFor();
-    return { card, check };
+    return { card, section, check };
   }
   await button.waitFor();
   async function check() {
@@ -223,12 +228,7 @@ async function behavior(page, state) {
   await state.card.locator(".navigation ha-button").first().click();
   await state.card.locator(".navigation ha-button").first().click();
   await state.card.locator(".batches ha-list-item-button").nth(1).click();
-  await state.card
-    .getByRole("button", {
-      name: await page.evaluate(() => fixture.message("brew.report.title")),
-      exact: true,
-    })
-    .click();
+  await openReport(page, state.card);
   await details.click();
   await forecasts.getByText("Other fermenter", { exact: true }).waitFor();
   assert.deepEqual(await forecasts.locator("strong").allTextContents(), ["Other fermenter"]);

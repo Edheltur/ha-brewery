@@ -8,6 +8,7 @@ import {
   massInGrams,
   quantityUnitLabel,
 } from "../../shared/formatting/quantity-format";
+import { resolveHourCycle } from "../../shared/formatting/date-time-format";
 import { journalDisplay } from "../brew/brew-display";
 import { useRecipeScreenUi } from "../../shared/components/recipe-screen-ui";
 import type { Commands } from "../../websocket/models.jsonschema";
@@ -56,12 +57,7 @@ const observation = computed(() =>
     timeZone: props.snapshot.state.time_zone,
     dateStyle: "medium",
     timeStyle: "short",
-    hour12:
-      formatting.value.timeFormat === "12"
-        ? true
-        : formatting.value.timeFormat === "24"
-          ? false
-          : undefined,
+    hourCycle: resolveHourCycle(formatting.value.timeFormat),
   }).format(new Date(props.snapshot.report.observed_at)),
 );
 const projection = computed(() => props.snapshot.report.factual_ibu);

@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, expect, it, vi } from "vitest";
 import { createApp, h, nextTick, shallowRef } from "vue";
+import PassportSelect from "../../features/hops/passport-select.vue";
 import HopPassportPicker from "../../features/hops/hop-passport-picker.vue";
 import type { HopPassport } from "../../features/hops/hop-passport";
 import type { HomeAssistant } from "../../websocket/home-assistant";
@@ -292,6 +293,7 @@ it.each([
 ])(
   "reconciles %s on a replacement ready connection with old ACK %s the read",
   async (command, ack) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const row = passport("first");
     const readyConnection = (): NonNullable<HomeAssistant["connection"]> => ({
       connected: true,
@@ -519,6 +521,7 @@ it("records the selected variety and only confirmed growing locations", async ()
     match("england", ["Royaume-Uni"]),
     match("several", ["Royaume-Uni", "France"]),
     match("unknown", ["Author's region"]),
+    match("known-and-unknown", ["Royaume-Uni", "Author's region"]),
   ];
   const ui = await mount((message) => {
     if (message.type === list) return [];
@@ -546,6 +549,14 @@ it("records the selected variety and only confirmed growing locations", async ()
   };
   const originSelector = 'ha-input[accessible-label="Growing location"]';
   const origin = () => ui.host.querySelector<HTMLInputElement>(originSelector)?.value;
+  await search();
+  await choose(3);
+  expect(ui.host.querySelector(".selected-card")?.textContent).toContain(
+    "United Kingdom, Author's region",
+  );
+  expect(ui.host.textContent).not.toContain("Use growing location");
+  expect(origin()).toBe("");
+  expect(ui.request.mock.calls.some(([message]) => message.type === create)).toBe(false);
   await search();
   await choose(1);
   expect(ui.host.textContent).not.toContain("Use growing location");
@@ -584,7 +595,14 @@ it("records the selected variety and only confirmed growing locations", async ()
   await choose(0);
   await ui.input(originSelector, "Kent");
   await search();
-  await choose(1);
+  await choose(3);
+  ui.client.value = { ...ui.client.value, language: "ru" };
+  await flush();
+  expect(ui.host.querySelector(".selected-card")?.textContent).toContain(
+    "Великобритания, Author's region",
+  );
+  ui.client.value = { ...ui.client.value, language: "en" };
+  await flush();
   expect(origin()).toBe("Kent");
   await ui.click("Save");
   expect(ui.request).toHaveBeenLastCalledWith({
@@ -594,7 +612,7 @@ it("records the selected variety and only confirmed growing locations", async ()
       observed_on: expect.any(String),
       growing_origin: { source: "reported", place: "Kent" },
     },
-    selection: matches[1].key,
+    selection: matches[3].key,
   });
 });
 
@@ -969,4 +987,93 @@ it("reports a socket close during a list read and refreshes once on ready", asyn
   ui.host.querySelector<HTMLElement>(".passport-choice")!.click();
   expect(ui.picked).toHaveBeenCalledExactlyOnceWith(passport("current"));
   expect(ui.request.mock.calls).toEqual([[{ type: list }], [{ type: list }], [{ type: list }]]);
+});
+
+it("disables the native picker and notes during a passport write", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const reply = Promise.withResolvers<HopPassport>();
+  const row = passport("pending");
+  const ui = await mount((message) => {
+    if (message.type === list) return [row];
+    expect(message.type).toBe(update);
+    return reply.promise;
+  }, true);
+  await ui.edit();
+  const picker = ui.host.querySelector<HTMLSelectElement>(".passport-editor select")!;
+  const notes = ui.host.querySelector<HTMLTextAreaElement>(".passport-editor textarea")!;
+  expect(picker.disabled).toBe(false);
+  expect(notes.disabled).toBe(false);
+  picker.value = "cone";
+  picker.dispatchEvent(new Event("change"));
+  await ui.input("textarea", "First line\nSecond line");
+  await ui.click("Save");
+  expect(picker.disabled).toBe(true);
+  expect(notes.disabled).toBe(true);
+  expect(picker.value).toBe("cone");
+  expect(notes.value).toBe("First line\nSecond line");
+  const writes = ui.request.mock.calls.filter(([message]) => message.type === update);
+  expect(writes).toHaveLength(1);
+  expect(writes[0][0].facts).toMatchObject({
+    form: { kind: "cone", source: "reported" },
+    notes: "First line\nSecond line",
+  });
+  reply.resolve({
+    ...row,
+    revision: 2,
+    package: { ...row.package, facts: writes[0][0].facts as HopPassport["package"]["facts"] },
+  });
+  await flush();
+  await ui.edit();
+  expect(ui.host.querySelector<HTMLSelectElement>(".passport-editor select")?.value).toBe("cone");
+  expect(ui.host.querySelector<HTMLTextAreaElement>(".passport-editor textarea")?.value).toBe(
+    "First line\nSecond line",
+  );
+});
+
+it("keeps the cold picker focused and carries its value into the registered HA picker", async () => {
+  const host = document.createElement("div");
+  document.body.append(host);
+  const value = shallowRef("");
+  const change = vi.fn((next: string) => {
+    value.value = next;
+  });
+  const app = createApp(() =>
+    h(PassportSelect, {
+      hass: { language: "en", callWS: vi.fn() },
+      label: "Amount",
+      value: value.value,
+      options: [
+        { value: "", label: "Unspecified" },
+        { value: "0", label: "Zero" },
+      ],
+      onChange: change,
+    }),
+  );
+  app.mount(host);
+  cleanups.push(() => {
+    app.unmount();
+    host.remove();
+  });
+  await flush();
+  const native = host.querySelector("select")!;
+  expect(native.selectedOptions[0].textContent).toBe("Unspecified");
+  native.focus();
+  native.value = "0";
+  native.dispatchEvent(new Event("change"));
+  await flush();
+  expect(change).toHaveBeenLastCalledWith("0");
+
+  customElements.define("ha-select", class extends HTMLElement {});
+  await flush();
+  expect(document.activeElement).toBe(native);
+  expect(host.querySelector("select")).toBe(native);
+  native.blur();
+  await flush();
+  const picker = host.querySelector<HTMLElement & { value: string }>("ha-select")!;
+  expect(picker.value).toBe("0");
+  picker.dispatchEvent(
+    new CustomEvent("selected", { detail: { value: "__brewery_unspecified__" } }),
+  );
+  await flush();
+  expect(change.mock.calls).toEqual([["0"], [""]]);
 });
