@@ -21,6 +21,7 @@ import type { useBatchSession } from "../../session/use-batch-session";
 import { useMineralizationPreview } from "./use-mineralization-preview";
 import { processPresentation } from "../process-presentation";
 import { useScalingPreview } from "./use-scaling-preview";
+import { canonicalWaterValue } from "./use-water-planning";
 import { volumes, waterVolumes } from "./water-volumes";
 
 type WaterField = "mash_water_volume" | "sparge_water_volume";
@@ -170,17 +171,21 @@ export function useWaterVolumeEditor({
     const changedVolume = editableVolumes.some(
       (name) => scaledDraft.value[name] !== confirmed[name],
     );
+    const values = view.values();
     const invalidVolume = editableVolumes.some(
-      (name) => scaledDraft.value[name] === undefined && view.hasNumberText(name),
+      (name) => values[name] === undefined && view.hasNumberText(name),
     );
     const changedScale =
       hasScaleField.value &&
-      (scaledDraft.value.scale_recipe === true) !== (confirmed.scale_recipe === true);
+      ((scaledDraft.value.scale_recipe === true) !== (confirmed.scale_recipe === true) ||
+        (scaledDraft.value.scale_recipe === true &&
+          scaling.value !== undefined &&
+          (scaling.value.recipe_scale ?? 1) !== (batch.value?.batch.recipe_scale ?? 1)));
     const editor = mineralization.value;
     return (
       invalidVolume ||
-      (waterTouched.value && (changedVolume || changedScale)) ||
-      !!quote.value ||
+      ((waterTouched.value || scaling.value !== undefined) && (changedVolume || changedScale)) ||
+      changedWaterPlan.value ||
       removeLegacySalts.value ||
       (!!editor &&
         JSON.stringify(editor.forms) !== JSON.stringify(initialMineralization.value?.forms))
@@ -312,8 +317,12 @@ export function useWaterVolumeEditor({
       mineralizationFailure.value = undefined;
       mineralizationStale.value = false;
       const previous = restored.value?.form;
-      waterTouched.value = Boolean(previous && Object.keys(previous.edits ?? {}).length);
-      initialMineralization.value = mineralizationDraft(hasPotassiumTarget.value, previous);
+      waterTouched.value = Boolean(
+        (previous && Object.keys(previous.edits ?? {}).length) ||
+        restored.value?.restoreVolumes ||
+        restored.value?.scalePreview,
+      );
+      initialMineralization.value = mineralizationDraft(hasPotassiumTarget.value);
       if (formView.value && planningVolumes.value) restoreLegacySaltRemoval();
       else selectedRemovalContext.value = undefined;
       const editResidualIndependently =
@@ -326,7 +335,7 @@ export function useWaterVolumeEditor({
             ? normalizeMineralizationDraft(savedMineralization, hasPotassiumTarget.value)
             : editResidualIndependently
               ? undefined
-              : initialMineralization.value
+              : mineralizationDraft(hasPotassiumTarget.value, previous)
           : undefined;
       const savedPreview = restored.value?.scalePreview;
       scaleRequired.value = Boolean(
@@ -402,6 +411,13 @@ export function useWaterVolumeEditor({
   }
 
   const displayVolumes = computed(() => batch.value?.batch.water_plan);
+  const changedWaterPlan = computed(() => {
+    const proposed = currentQuote.value?.preview.expected_water_plan;
+    return (
+      proposed !== undefined &&
+      canonicalWaterValue(proposed) !== canonicalWaterValue(displayVolumes.value)
+    );
+  });
   const savedDoses = computed(() =>
     (["mash", "sparge"] as const).flatMap((vessel) =>
       Object.entries(displayVolumes.value?.salt_additions ?? {}).flatMap(([salt, amounts]) => {

@@ -11,7 +11,7 @@ import { waterVolumes } from "./water-volumes";
 type Quote = ReturnType<typeof useMineralizationPreview>;
 type WaterPlan = Commands["brewery/batches/get"]["result"]["batch"]["water_plan"];
 
-function canonicalWaterValue(value: unknown) {
+export function canonicalWaterValue(value: unknown) {
   return JSON.stringify(value, (_key, item) =>
     item && typeof item === "object" && !Array.isArray(item)
       ? Object.fromEntries(
