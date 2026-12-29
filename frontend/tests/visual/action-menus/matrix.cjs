@@ -54,6 +54,8 @@ async function geometry(button, expected) {
         rect.right <= innerWidth &&
         lines.every(
           (line) =>
+            line.width > 0 &&
+            line.height > 0 &&
             line.left >= labelRect.left - 1 &&
             line.right <= labelRect.right + 1 &&
             line.top >= rect.top - 1 &&
@@ -379,6 +381,16 @@ async function checkActionDetails(page, card, lang, dark) {
   await oldVolume.waitFor();
   assert.equal(await oldVolume.locator(".command-detail").count(), 0);
 
+  const oldSample = actionRow(card, preBoilGravity);
+  const oldSampleButton = oldSample.getByRole("button", { name: preBoilGravity, exact: true });
+  assert.equal(await oldSample.locator(".command-detail").count(), 0);
+  assert.equal(await oldSampleButton.getAttribute("aria-description"), null);
+  await oldSampleButton.press("Enter");
+  await reading.waitFor();
+  assert.ok(await reading.isEditable());
+  await cancelForm();
+  await checkFocus(oldSampleButton);
+
   const topUpLabel = await label("boil", "add_top_up_water");
   const missing = await brewMessage("missing_dilution_inputs");
   const notNeeded = await brewMessage("dilution_not_needed");
@@ -407,6 +419,17 @@ async function checkActionDetails(page, card, lang, dark) {
         description.includes((await brewMessage("density_correction_volume")).split("{amount}")[0]),
       );
       assert.ok(description.includes(await brewMessage("density_correction_close")));
+    } else if (scenario === "atTarget" || scenario === "outOfRange") {
+      const target = ru ? "1,050 SG" : "1.050 SG";
+      const outside = ru ? "1,005 SG" : "1.005 SG";
+      const values = await card.locator(".kettle dd").allTextContents();
+      assert.deepEqual(
+        values.map((value) => value.trim().replace(/\s/g, " ")),
+        [scenario === "atTarget" ? target : outside, target, ru ? "20 л" : "20 L", "—"],
+      );
+      assert.equal(await card.locator(".kettle s").count(), 0);
+      const close = await brewMessage("density_correction_close");
+      assert.equal(description, scenario === "atTarget" ? `${expected} · ${close}` : expected);
     } else if (scenario === "invalidDensity")
       assert.equal(
         description,
@@ -465,7 +488,24 @@ async function checkActionDetails(page, card, lang, dark) {
   await trigger.press("Enter");
   await checkFocus(trigger);
   assert.equal(await trigger.getAttribute("aria-expanded"), "true");
-  await geometry(raise.locator("ha-button").first(), raiseTitle);
+  await trigger.scrollIntoViewIfNeeded();
+  const raiseGeometry = await geometry(raise.locator("ha-button").first(), raiseTitle);
+  assert.equal(raiseGeometry.font, 28);
+  assert.equal(
+    await trigger.evaluate((button) => {
+      const { top, bottom, left, right, width, height } = button.getBoundingClientRect();
+      return (
+        width > 0 &&
+        height > 0 &&
+        left >= 0 &&
+        right <= innerWidth &&
+        top >= 0 &&
+        bottom <= innerHeight &&
+        parseFloat(getComputedStyle(button).fontSize) === 28
+      );
+    }),
+    true,
+  );
   const extract = raise.locator("form input");
   await extract.fill(ru ? "82,0" : "82");
   await raise.getByRole("button", { name: await message("brew.gravity_raise.calculate") }).click();

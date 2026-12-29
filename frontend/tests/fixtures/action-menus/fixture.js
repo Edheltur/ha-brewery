@@ -381,7 +381,8 @@ const kettleProjections = {
   stale: { density_stale: true },
   invalidDensity: { density_sg: null },
   noTarget: { target_sg: null, volume_l: null, density_sg: null },
-  atTarget: { density_sg: 1.05, volume_l: null },
+  atTarget: { density_sg: 1.05, volume_l: 20 },
+  outOfRange: { density_sg: 1.005, volume_l: 20 },
   belowStep: { volume_l: 20, density_sg: 1.05012 },
   belowTarget: { density_sg: 1.045 },
   newerGravity: { density_sg: 1.047 },
@@ -863,7 +864,7 @@ window.fixture = {
           break;
         case "measure_pre_boil_sample":
           if (scenario === "legacyHints") command.hints = [];
-          if (scenario === "sampleAvailable") {
+          if (scenario === "sampleAvailable" || scenario === "legacyHints") {
             command.form.schema = [
               {
                 name: "refractometer",
@@ -939,6 +940,7 @@ window.fixture = {
               close_to_target: true,
               correction_final_volume_l: 20.048276390811,
             }),
+            ...(scenario === "atTarget" && { close_to_target: true }),
             reason: {
               missing: "missing_dilution_inputs",
               estimated: "missing_dilution_inputs",

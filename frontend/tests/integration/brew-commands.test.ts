@@ -1517,8 +1517,16 @@ it("previews gravity raise without writing and clears input across portion and r
     close_to_target: false,
   };
   const late = Promise.withResolvers<typeof reply>();
+  const previousOwner = Promise.withResolvers<typeof reply>();
+  const currentOwner = Promise.withResolvers<typeof reply>();
+  let currentAttempts = 0;
   const fixture = brewFixture(snapshot, (request) => {
     expect(request.type).toBe("brewery/brews/preview_gravity_raise");
+    if (request.extract_percent === 81) return previousOwner.promise;
+    if (request.extract_percent === 85) {
+      currentAttempts++;
+      return currentAttempts === 1 ? currentOwner.promise : { ...reply, dose_g: 0.49 };
+    }
     return request.portion_id === "a" ? reply : late.promise;
   });
   await fixture.open();
@@ -1617,6 +1625,53 @@ it("previews gravity raise without writing and clears input across portion and r
     expected_revision: snapshot.revision + 1,
     portion_id: "a",
   });
+
+  enter("81");
+  await fixture.click("Calculate addition");
+  expect(fixture.button("Calculate addition")).toHaveProperty("disabled", true);
+  const oldRequest = previewsAndWrites().at(-1);
+  expect(oldRequest).toMatchObject({ extract_percent: 81, portion_id: "a" });
+
+  fixture.disconnect();
+  await fixture.readyWithoutSnapshot();
+  fixture.push({ ...snapshot, revision: snapshot.revision + 1 });
+  await waitForUi(() => {
+    expect(fixture.button("Raise gravity")).toHaveProperty("disabled", false);
+    expect(fixture.root.querySelector(".gravity-raise form")).toBeNull();
+  });
+  await fixture.click("Raise gravity");
+  expect(previewsAndWrites()).toHaveLength(4);
+  select("b");
+  await nextTick();
+  enter("85");
+  await fixture.click("Calculate addition");
+  const currentRequest = {
+    type: "brewery/brews/preview_gravity_raise",
+    batch_id: snapshot.batch_id,
+    expected_revision: snapshot.revision + 1,
+    portion_id: "b",
+    extract_percent: 85,
+  };
+  expect(previewsAndWrites().slice(4)).toEqual([currentRequest]);
+  const callsWhileHeld = fixture.callWS.mock.calls.length;
+
+  const status = () => fixture.root.querySelector(".gravity-raise form [role=status]")!.textContent;
+  previousOwner.resolve(reply);
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  expect(fixture.button("Calculate addition")).toHaveProperty("disabled", true);
+  expect(status()?.trim()).toBe("");
+  expect(previewsAndWrites().slice(4)).toEqual([currentRequest]);
+
+  currentOwner.reject(new Error("Transport failure"));
+  await waitForUi(() =>
+    expect(status()?.trim()).toBe("Could not complete the request. Try again."),
+  );
+  expect(fixture.button("Calculate addition")).toHaveProperty("disabled", false);
+  expect(fixture.callWS).toHaveBeenCalledTimes(callsWhileHeld);
+  expect(previewsAndWrites().slice(4)).toEqual([currentRequest]);
+  await fixture.click("Calculate addition");
+  await waitForUi(() => expect(status()).toMatch(/<\s*1\s*g\b/));
+  expect(previewsAndWrites().slice(4)).toEqual([currentRequest, currentRequest]);
 });
 
 it("offers an empty manual ingredient form without a gravity recommendation", async () => {

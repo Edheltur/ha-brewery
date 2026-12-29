@@ -1023,15 +1023,18 @@ module.exports = {
       );
       assert.equal(await extract.isDisabled(), true);
       const longOption = option(1);
-      const longLabel = await longOption.evaluate((element) => {
-        const range = document.createRange();
-        range.selectNodeContents(element);
-        const box = element.closest(".gravity-raise").getBoundingClientRect();
-        return Array.from(range.getClientRects()).every(
-          ({ left, right }) => left >= box.left - 1 && right <= box.right + 1,
+      const label = longOption.locator('[part~="label"]');
+      await label.waitFor();
+      const { box } = await visibleGeometry(label);
+      const { painted } = await visibleGeometry(longOption, { kind: "text" });
+      for (const { left, right, top, bottom } of painted)
+        assert.ok(
+          left >= box.left - 1 &&
+            right <= box.right + 1 &&
+            top >= box.top - 1 &&
+            bottom <= box.bottom + 1,
         );
-      });
-      assert.equal(longLabel, true);
+      assert.equal(await label.evaluate((node) => parseFloat(getComputedStyle(node).fontSize)), 20);
       await portion("c");
       assert.equal(await extract.isDisabled(), true);
       assert.equal(await preview.evaluate((button) => button.disabled), true);
@@ -1039,7 +1042,10 @@ module.exports = {
       await extract.fill("0");
       await preview.press("Enter");
       const status = editor.locator("form [role=status]");
-      await status.locator("p").waitFor();
+      const unreachable = await page.evaluate(() =>
+        window.fixture.message("brew.gravity_raise.unreachable"),
+      );
+      await status.getByText(unreachable, { exact: true }).waitFor();
       await extract.fill("");
       assert.equal(await preview.evaluate((button) => button.disabled), true);
       async function holdPreview() {

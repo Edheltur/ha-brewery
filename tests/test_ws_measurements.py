@@ -1614,7 +1614,22 @@ class MeasurementWebSocketTest(WebSocketTestCase):
                     **{**hydro, "hydrometer": sg, "hydrometer_temperature": 20},
                 )
             )
-            self.assertEqual(offer["parameters"]["reason"], reason)
+            parameters = offer["parameters"]
+            self.assertEqual(parameters["reason"], reason)
+            self.assertEqual(
+                parameters["kettle"],
+                {
+                    "density_sg": sg,
+                    "target_sg": 1.05,
+                    "volume_l": 20,
+                    "volume_estimated": False,
+                    "density_stale": False,
+                },
+            )
+            if sg == 1.05:
+                self.assertIs(parameters["close_to_target"], True)
+            else:
+                self.assertNotIn("close_to_target", parameters)
             self.assertNotIn("recommended_top_up_volume", offer["parameters"])
             self.assertNotIn("can_raise_gravity", offer["parameters"])
 
