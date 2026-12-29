@@ -525,6 +525,7 @@ let presentedKey: string | undefined;
 let expiry: ReturnType<typeof setTimeout> | undefined;
 let previewTimer: ReturnType<typeof setTimeout> | undefined;
 let generation = 0;
+let writeGeneration = 0;
 let disposed = false;
 watch(
   [calculationKey, () => hass.value?.connection, () => base.value],
@@ -580,6 +581,7 @@ async function calculate(search: boolean, range = false) {
   if (!search && !range && presentedKey === key) return;
   presentedKey = key;
   const editorGeneration = generation;
+  const writeAtRequest = writeGeneration;
   const epoch = props.session.connectionEpoch;
   const current = () =>
     !disposed &&
@@ -607,6 +609,7 @@ async function calculate(search: boolean, range = false) {
     );
     if (
       !current() ||
+      writeAtRequest !== writeGeneration ||
       !response ||
       response.batch_id !== request.batch_id ||
       response.batch_revision !== request.expected_revision ||
@@ -623,7 +626,7 @@ async function calculate(search: boolean, range = false) {
       calculationError.value = "expired";
     }, 15_000);
   } catch (error) {
-    if (!current()) return;
+    if (!current() || writeAtRequest !== writeGeneration) return;
     const code = wsErrorCode(error);
     if (code === "planning_conflict") {
       requireReadback();
@@ -915,13 +918,13 @@ function acceptBatchRead(snapshot: Batch, client: HomeAssistant): boolean {
     root?.activeElement === button || (restoreRecoveryFocus && !root?.activeElement);
   restoreRecoveryFocus = false;
   recheckFailed.value = false;
+  readConflict.value = false;
   if (before) {
     const confirmed = reconcile(snapshot, before);
     if (!editing.value && busyOperation.value !== "save") {
       recoveryOutcome.value = confirmed ? "editor_save_verified" : "editor_save_conflict";
     }
   } else {
-    readConflict.value = false;
     status.value = editing.value ? "conflict" : undefined;
   }
   if (restoreFocus) {
@@ -1034,6 +1037,7 @@ function submit(preview: boolean) {
     busyOperation.value = preview ? "refresh" : "save";
     status.value = "busy";
     if (!preview) {
+      writeGeneration++;
       // The form already carries the canonical calendar date in HA's zone.
       const plannedAt = snapshot.edit_form?.data.planned_at;
       const plannedDay = typeof plannedAt === "string" ? plannedAt.slice(0, 10) : undefined;
@@ -1183,9 +1187,25 @@ function rawMaterialDetails(passport: HopPassport["package"]) {
     .join(" · ");
 }
 const packageNumbers = shallowRef<PassportNumbers>(new Map());
-function packageNumber(passport: HopPassport["package"]) {
+const pinnedGroups = computed(() => {
+  const groups = new Map<string, string[]>();
+  for (const { passport } of Object.values(reviewedPackages.value ?? {})) {
+    const key = passportDisplayKey(passport.facts);
+    const group = groups.get(key) ?? [];
+    group.push(passport.id);
+    groups.set(key, group);
+  }
+  for (const group of groups.values()) group.sort();
+  return groups;
+});
+function packageLabel(passport: HopPassport["package"]) {
+  const key = passportDisplayKey(passport.facts);
   const entry = packageNumbers.value.get(passport.id);
-  if (entry?.key === passportDisplayKey(passport.facts)) return entry.number;
+  if (entry?.key === key) return `№${entry.number}`;
+  const group = pinnedGroups.value.get(key);
+  if (!group || group.length < 2) return;
+  const index = group.indexOf(passport.id);
+  if (index >= 0) return t("hop_plan.editor_local_package", { number: index + 1 });
 }
 function pinFacts(snapshot: PackageSnapshot) {
   const { passport } = snapshot;
@@ -1386,8 +1406,8 @@ function invalidGrams(row: Row) {
                   </strong>
                   <small>
                     {{ assignedAA(row) }}
-                    <template v-if="packageNumber(row.passport)">
-                      · №{{ packageNumber(row.passport) }}
+                    <template v-if="packageLabel(row.passport)">
+                      · {{ packageLabel(row.passport) }}
                     </template>
                     <template v-if="row.passport.facts.purchased">
                       · {{ t("hop_passport.purchase") }}
@@ -1746,8 +1766,8 @@ function invalidGrams(row: Row) {
             <p v-for="{ row, snapshot } in estimatedRows" :key="row.dose.recipe_addition_index">
               <strong
                 >{{ row.dose.variety
-                }}<template v-if="packageNumber(snapshot.passport)">
-                  · №{{ packageNumber(snapshot.passport) }}</template
+                }}<template v-if="packageLabel(snapshot.passport)">
+                  · {{ packageLabel(snapshot.passport) }}</template
                 ></strong
               >
               · {{ timing(row.source.original) }} ·

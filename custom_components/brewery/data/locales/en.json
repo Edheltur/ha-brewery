@@ -1882,6 +1882,7 @@
     "confirm_pin": "Confirm pinned passport",
     "passport_changed": "The selected passport has changed. Open the package list and confirm the current passport again.",
     "choose_package": "Choose package",
+    "editor_local_package": "Package {number} in this plan",
     "editor_replace_package": "Replace package",
     "editor_no_package": "No package",
     "editor_recheck_failed": "Could not read the batch. Try checking again.",
