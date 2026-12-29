@@ -25,6 +25,7 @@ type RegulatorInterval = NonNullable<
 >[string][number];
 const props = defineProps<{
   session: Session;
+  sourceLabel?: (id: string) => string;
   regulator: RegulatorInterval[];
   fermentationId?: string;
   fermentations?: ReturnType<typeof useFermentationLookup>["data"]["value"]["batches"];
@@ -189,7 +190,7 @@ const temperatureSeries = computed<Trace[]>(() =>
   [
     { name: t("manual_temperature_trace"), data: manualTemperatures.value, type: "scatter" },
     ...temperatures.value.map(({ source, kind, data }) => ({
-      name: `${source} · ${t(kind)}`,
+      name: `${props.sourceLabel?.(source) ?? source} · ${t(kind)}`,
       data,
       type: "scatter" as const,
     })),

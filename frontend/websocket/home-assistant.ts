@@ -12,7 +12,7 @@ export interface HomeAssistant {
       {
         state: string;
         last_updated?: string;
-        attributes?: { unit_of_measurement?: string; state_class?: string };
+        attributes?: { unit_of_measurement?: string; state_class?: string; friendly_name?: string };
       }
     >
   >;

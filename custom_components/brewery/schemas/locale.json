@@ -987,6 +987,9 @@
         "reopen_conflict",
         "current_measurement",
         "manual_temperature",
+        "ha_updated",
+        "sensor_waiting",
+        "sensor_unavailable",
         "sensor_temperature_unavailable",
         "status_active",
         "status_finished",
@@ -1069,7 +1072,7 @@
         "before",
         "after"
       ],
-      "maxProperties": 171
+      "maxProperties": 174
     },
     "batch": {
       "type": "object",
