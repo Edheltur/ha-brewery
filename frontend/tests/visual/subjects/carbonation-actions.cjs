@@ -434,6 +434,23 @@ module.exports = {
         pressure_after_bar: 0,
       });
       assert.equal(new Date(correction.facts.at(-1).at).toISOString(), "2026-10-24T02:30:24.000Z");
+      await click("co2_added");
+      await (await pressureField("pressure_before")).fill("0,8");
+      await (await pressureField("pressure_after")).fill("1,2");
+      await save(gasWrite.expected_revision + 2, "co2_added");
+      const times = line.locator("time");
+      assert.equal(await times.count(), 2);
+      assert.equal(new Set(await times.allTextContents()).size, 2);
+      assert.ok(
+        await line.first().evaluate((entry) => {
+          const bounds = entry.closest("fieldset").getBoundingClientRect();
+          const text = document.createRange();
+          text.selectNodeContents(entry);
+          return [...text.getClientRects()]
+            .filter((rect) => rect.width > 0)
+            .every((rect) => rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1);
+        }),
+      );
     }
     return { card, check };
   },

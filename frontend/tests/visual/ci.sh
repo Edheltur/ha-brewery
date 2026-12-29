@@ -72,5 +72,5 @@ if (( ${#args[@]} )); then
   fi
   node "$fixture/compare.cjs" "$BASE" "$HEAD" "${args[@]}" --output "$output/candidate"
 elif $all || (( ${#checks[@]} )); then
-  node "$fixture/behavior.cjs" "$HEAD" "${checks[@]}"
+  node "$fixture/behavior.cjs" "$HEAD" "${checks[@]}" 2>&1 | tee "$output/behavior.log"
 fi
