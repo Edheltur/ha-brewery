@@ -148,11 +148,11 @@ def main():
             "const params = new URLSearchParams(location.search);\n"
             'const cold = params.has("coldCarbonation") || params.has("coldPassport");\n'
             'const deferredPicker = params.has("coldPassportPicker");\n'
-            'for (const chunk of await Promise.all(chunks.map(name => {\n'
+            "for (const chunk of await Promise.all(chunks.map(name => {\n"
             '  const deferred = (cold && name.startsWith("85840.")) ||\n'
             '    (deferredPicker && name.startsWith("68338."));\n'
             '  return import("./ha/" + name + (deferred ? "?factories" : ""));\n'
-            '}))) {\n'
+            "}))) {\n"
             "  for (const [id, factory] of Object.entries(chunk.__webpack_modules__ ?? {})) load.m[id] ??= factory;\n"
             "}\n"
             f"for (const id of {json.dumps(_COMPONENTS)}) load(id);\n"
