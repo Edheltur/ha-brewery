@@ -9,7 +9,7 @@ from uuid import uuid4
 
 from ..documents.fingerprint import json_fingerprint
 from ..documents.hop_projection import start_plan
-from ..documents.hop_refinement import refine_pre_boil_hops, require_refinement_window
+from ..documents.hop_refinement import refine_pre_boil_hops
 from ..domain.calculations.kettle_volume import planned_post_boil_l
 from ..domain.calculations.smph_forecast import BatchForecast
 from ..domain.calculations.smph_search import SearchUnavailable
@@ -17,6 +17,7 @@ from ..domain.density import gravity_sg
 from ..domain.efsm import CommandUnavailable
 from ..domain.efsm.addition_timing import boil_addition_remaining, duration_seconds
 from ..domain.efsm.brew_report import extract_phase
+from ..domain.efsm.hop_refinement import require_refinement_window
 from ..domain.efsm.pre_boil_context import KettlePlan, build_pre_boil_context
 from ..domain.efsm.report_measurements import journal_order
 from ..domain.efsm.smph_sugar import (
@@ -237,18 +238,14 @@ def _basis(context: PreBoilContext) -> HopRefinementBasis:
 
 
 def project_refinement(
-    batch: Batch, brew: StartedBrew, observed_at: datetime
-) -> dict[str, object] | None:
-    """Resolve the control basis without running the hot profile or search."""
-    try:
-        deadline = require_refinement_window(brew, observed_at)
-    except CommandUnavailable:
-        return None
+    batch: Batch, brew: StartedBrew, observed_at: datetime, deadline: str | None
+) -> dict[str, object]:
+    """Resolve the offered command's control basis without running the search."""
     plan = start_plan(batch)
     if plan is None or "forecast" not in plan:
         return {
             "reason": "no_accepted_forecast",
-            **({"deadline": deadline.isoformat()} if deadline is not None else {}),
+            **({"deadline": deadline} if deadline is not None else {}),
         }
     context = _context(brew, plan, observed_at)
     correction = batch.get("hop_correction")
@@ -257,7 +254,7 @@ def project_refinement(
     hops = brew["recipe"]["beerjson"]["ingredients"].get("hop_additions", [])
     result: dict[str, object] = {
         "basis": _basis(context),
-        **({"deadline": deadline.isoformat()} if deadline is not None else {}),
+        **({"deadline": deadline} if deadline is not None else {}),
         "target_ibu_42": plan["forecast"]["baseline_ibu"],
         "rows": [
             {

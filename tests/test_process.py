@@ -233,6 +233,33 @@ class ProcessTest(unittest.TestCase):
         action["on_stage_exit"] = "unknown"
         self.assertFalse(validator.is_valid(process))
 
+    def test_hop_refinement_is_optional_and_unique_per_stage(self) -> None:
+        validator = self.validators["process.json"]
+        process = deepcopy(self.process)
+        stage = next(stage for stage in process["stages"] if stage["name"] == "boil")
+        action = {
+            "name": "refine_hop_weights",
+            "type": "hop_refinement",
+            "on_stage_exit": "allow",
+        }
+        stage["commands"] = [
+            command
+            for command in stage["commands"]
+            if command.get("type") != "hop_refinement"
+        ]
+        stage["commands"].append(action)
+        self.assertTrue(validator.is_valid(process))
+        self.assertEqual(list(check_process_links(process)), [])
+        for policy in ("warn", "block"):
+            with self.subTest(policy=policy):
+                action["on_stage_exit"] = policy
+                self.assertFalse(validator.is_valid(process))
+        action["on_stage_exit"] = "allow"
+        stage["commands"].append({**action, "name": "second_refinement"})
+        self.assertIn(
+            "process.json: boil: duplicate hop refinement", check_process_links(process)
+        )
+
     def test_common_commands(self) -> None:
         self.assertEqual(list(check_process_links(self.process)), [])
         common = self.process["common_commands"]

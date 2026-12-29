@@ -17,6 +17,7 @@ from ..domain.efsm import (
 )
 from ..domain.efsm.addition_timing import recipe_dose
 from ..domain.efsm.boil_conditions import BoilConditionsHandler
+from ..domain.efsm.hop_refinement import HopRefinementHandler, require_refinement_window
 from ..domain.efsm.ingredient_addition import AcidAdditionHandler, RecipeAdditionHandler
 from ..domain.efsm.journal import confirmed_operations, restore_stage
 from ..domain.efsm.journal_corrections import (
@@ -53,7 +54,6 @@ from ..domain.storage.sqlite import RevisionConflictError, StoredDocument
 from .catalog_projection import batch_summary
 from .factual_ibu import calculate_factual_ibu, completed_ibu_update
 from .hop_projection import project_brew, project_started_batch
-from .hop_refinement import require_refinement_window
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping
@@ -100,6 +100,7 @@ class BrewJournal:
             "clarify_steeping": NonGrainOperationHandler(),
             "record_steeping": NonGrainOperationHandler(),
             "boil_conditions": BoilConditionsHandler(),
+            "hop_refinement": HopRefinementHandler(),
             "recipe_addition": RecipeAdditionHandler(),
             "measurement": MeasurementHandler(),
             "note": NoteHandler(),

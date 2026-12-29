@@ -167,6 +167,14 @@ class ProcessExecutor[Context, Payload, Result]:
             name = command["name"]
             if name in indexed:
                 raise InvalidProcess(f"Duplicate command {name!r} in {location}")
+            if not _is_transition(command) and command["type"] == "hop_refinement":
+                if location == "common_commands" or any(
+                    not _is_transition(item) and item["type"] == "hop_refinement"
+                    for item in indexed.values()
+                ):
+                    raise InvalidProcess(
+                        f"Invalid hop refinement declaration in {location}"
+                    )
             if _is_transition(command):
                 if command["to"] not in stage_names:
                     raise InvalidProcess(
@@ -372,7 +380,9 @@ class ProcessExecutor[Context, Payload, Result]:
         return tuple(
             action
             for action in self._stage_commands(state).values()
-            if not _is_transition(action) and self._applies(action, facts)
+            if not _is_transition(action)
+            and action["type"] != "hop_refinement"
+            and self._applies(action, facts)
         )
 
     def historical_action(
@@ -384,7 +394,12 @@ class ProcessExecutor[Context, Payload, Result]:
     ) -> Action:
         """Resolve an applicable internal action without live availability rules."""
         action = self._stage_commands(state).get(name)
-        if action is None or _is_transition(action) or not self._applies(action, facts):
+        if (
+            action is None
+            or _is_transition(action)
+            or action["type"] == "hop_refinement"
+            or not self._applies(action, facts)
+        ):
             raise CommandUnavailable(f"Action {name!r} unavailable in {state.stage!r}")
         return action
 

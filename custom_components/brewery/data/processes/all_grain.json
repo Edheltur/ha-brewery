@@ -173,6 +173,11 @@
           "on_stage_exit": "allow"
         },
         {
+          "name": "refine_hop_weights",
+          "type": "hop_refinement",
+          "on_stage_exit": "allow"
+        },
+        {
           "name": "start_boil",
           "to": "boil"
         }
@@ -266,6 +271,11 @@
             "temperature_input": true
           },
           "on_stage_exit": "warn"
+        },
+        {
+          "name": "refine_hop_weights",
+          "type": "hop_refinement",
+          "on_stage_exit": "allow"
         },
         {
           "name": "finish_boil",

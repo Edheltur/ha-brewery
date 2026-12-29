@@ -36,10 +36,20 @@ const context = {
     { index: 3, name: "Unknown", grams: null, timing: { use: "add_to_boil" } },
   ],
 } satisfies NonNullable<BrewState["hop_refinement"]>;
+const refinementAction = {
+  kind: "action",
+  name: "refine_hop_weights",
+  action_type: "hop_refinement",
+  parameters: {},
+  form: { schema: [], data: {} },
+  hints: [],
+  timing: [],
+} satisfies BrewState["commands"][number];
 const heating = brewSnapshot({
   stage: "pre_boil",
   hop_refinement: context,
   commands: [
+    refinementAction,
     {
       kind: "transition",
       name: "start_boil",
@@ -315,19 +325,22 @@ it.each(["apply", "reset"] as const)(
 );
 
 it.each([
-  ["apply", "same"],
-  ["reset", "same"],
-  ["apply", "match"],
-  ["reset", "match"],
-  ["apply", "conflict"],
-  ["reset", "conflict"],
-] as const)("reconciles a pending %s at the local deadline with a %s read", async (kind, read) => {
+  ["apply", "same", "deadline"],
+  ["reset", "same", "deadline"],
+  ["apply", "match", "deadline"],
+  ["reset", "match", "deadline"],
+  ["apply", "conflict", "deadline"],
+  ["reset", "conflict", "deadline"],
+  ["apply", "same", "projected"],
+  ["reset", "same", "projected"],
+] as const)("reconciles pending %s with %s (%s)", async (kind, read, closure) => {
   const resetting = kind === "reset";
   const command = resetting ? reset : apply;
   const initial = brewSnapshot({
     ...(resetting ? corrected : heating),
     stage: "boil",
     commands: [
+      refinementAction,
       {
         kind: "transition",
         name: "finish_boil",
@@ -337,7 +350,11 @@ it.each([
       },
     ],
   });
-  const closed = { ...initial, hop_refinement: undefined };
+  const closed = {
+    ...initial,
+    commands: initial.commands.filter((command) => command.kind === "transition"),
+    hop_refinement: undefined,
+  };
   const accepted = {
     ...closed,
     revision: initial.revision + 1,
@@ -376,7 +393,8 @@ it.each([
     expect(panel()?.getAttribute("aria-busy")).toBe("true");
     expect(fixture.button(check)).toBeUndefined();
     expect(transition()).toHaveProperty("disabled", false);
-    await vi.advanceTimersByTimeAsync(1);
+    if (closure === "projected") fixture.push(closed);
+    await vi.advanceTimersByTimeAsync(closure === "deadline" ? 1 : 0);
     expect(panel()?.getAttribute("aria-busy")).toBe("false");
     expect(fixture.button(check)).toHaveProperty("disabled", false);
   } finally {

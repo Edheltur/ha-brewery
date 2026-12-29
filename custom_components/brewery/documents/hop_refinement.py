@@ -14,18 +14,11 @@ from ..domain.calculations.hot_wort_profile import CoolingMethod, build_hot_prof
 from ..domain.calculations.smph_forecast import ForecastUnavailable
 from ..domain.calculations.smph_kinetics import prepare_hot_kinetics
 from ..domain.calculations.smph_search import SearchUnavailable
-from ..domain.efsm import CommandUnavailable
-from ..domain.efsm.addition_timing import build_action_time_plan
-from ..domain.efsm.journal import restore_stage
-from ..domain.efsm.non_grain import is_non_grain
 
 if TYPE_CHECKING:
-    from datetime import datetime
-
     from ..domain.calculations.hop_recommendation import Masses
     from ..domain.calculations.smph_forecast import HopPortion
     from ..domain.efsm.pre_boil_context import PreBoilContext
-    from ..models.generated.brew import StartedBrew
 
 
 def refine_pre_boil_hops(
@@ -116,36 +109,3 @@ def refine_pre_boil_hops(
         budget=budget,
         cell_budget=cells,
     )
-
-
-def require_refinement_window(
-    brew: StartedBrew, observed_at: datetime
-) -> datetime | None:
-    """Admit changes only during heating or before the first due boil addition."""
-    stage = restore_stage(brew)
-    if (
-        is_non_grain(brew)
-        or stage.stage not in {"pre_boil", "boil"}
-        or any(
-            entry["type"] == "ingredient_added" and entry["ingredient_kind"] == "hop"
-            for entry in brew["journal"]
-        )
-    ):
-        raise CommandUnavailable("hop_refinement_closed")
-    exited = {
-        entry["stage"] for entry in brew["journal"] if entry["type"] == "transition"
-    }
-    deadline = None
-    for row in build_action_time_plan(brew):
-        if row.addition is None or row.addition.kind != "hop":
-            continue
-        if row.stage in exited and row.stage != stage.stage:
-            raise CommandUnavailable("hop_refinement_closed")
-        if (
-            row.stage == stage.stage
-            and (due := row.due_at(stage.entered_at)) is not None
-        ):
-            if observed_at > due:
-                raise CommandUnavailable("hop_refinement_closed")
-            deadline = due if deadline is None else min(deadline, due)
-    return deadline

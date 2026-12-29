@@ -382,6 +382,19 @@
           }
         },
         {
+          "title": "ActionHopRefinement",
+          "properties": {
+            "type": {"const": "hop_refinement"},
+            "on_stage_exit": {"const": "allow"}
+          },
+          "dependentSchemas": {
+            "parameters": false,
+            "applicable_when": false,
+            "prerequisites": false,
+            "timing": false
+          }
+        },
+        {
           "title": "ActionBoilConditions",
           "properties": {
             "type": {

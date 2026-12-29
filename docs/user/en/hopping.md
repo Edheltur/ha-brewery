@@ -49,6 +49,8 @@ If a package is missing, select one for each affected addition. When aging is un
 
 ## Before the first hop addition
 
+Refinement is available on all-grain brews whose process included the action at brew start. Older brews without the action continue normally and keep any accepted doses.
+
 After lautering, while heating the wort or early in the boil, enter the volume, gravity and pH measured before the boil, if available. With a starting forecast and usable readings, select **Refine hop doses** before the first hop addition and before its scheduled time passes. The target is now the forecast from the plan accepted at brew start.
 
 Check grams and IBU. You can apply the proposal after a pause while the readings are current and the first addition is still ahead. Choose **Apply** or **Keep current doses**. Measurements alone leave the doses unchanged. Until the same cutoff, use **Restore start-plan doses** to undo an accepted adjustment. You can skip refinement. After brewing, compare the plan with the [estimate based on the log](reports.md#ibu).

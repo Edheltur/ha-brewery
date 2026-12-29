@@ -269,6 +269,140 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
             },
         )
 
+    async def test_pinned_refinement_is_optional_and_has_no_generic_fact(self):
+        storage, batch_id, revision = await self._started_refinement(hop_minutes=30)
+
+        async def command(name, **fields):
+            return await self._command(
+                name, namespace="brews", batch_id=batch_id, **fields
+            )
+
+        async def read():
+            return await storage.async_run(lambda store: store.read("batch", batch_id))
+
+        before = await read()
+        stage = "pre_boil"
+        action = "refine_hop_weights"
+        state = (await command("get"))["result"]
+        names = [row["name"] for row in state["commands"]]
+        self.assertEqual(names.count(action), 1)
+        self.assertLess(names.index("observe_wort"), names.index(action))
+        self.assertIn("hop_refinement", state)
+
+        time = state["stage_started_at"]
+        historical = await command("historical_actions", stage=stage, occurred_at=time)
+        self.assertTrue(historical["success"], historical)
+        historical_names = {row["name"] for row in historical["result"]["actions"]}
+        self.assertIn("observe_wort", historical_names)
+        self.assertNotIn(action, historical_names)
+        for name, fields in (
+            ("execute", {"confirm_skips": False}),
+            ("add_historical", {"stage": stage, "occurred_at": time}),
+        ):
+            refused = await command(
+                name, action=action, expected_revision=revision, values={}, **fields
+            )
+            self.assertEqual(
+                refused["error"]["code"], "brew_action_unavailable", refused
+            )
+            self.assertEqual(await read(), before)
+
+        def omit_command(store):
+            batch = deepcopy(before.payload)
+            pinned = next(
+                row
+                for row in batch["brew"]["process"]["stages"]
+                if row["name"] == stage
+            )
+            pinned["commands"] = [
+                row for row in pinned["commands"] if row["name"] != action
+            ]
+            return self._write_refinement_fixture(store, before, batch)
+
+        # Apply through the normal entry point before simulating a previously saved snapshot.
+        with patch.object(
+            websocket.hop_refinement,
+            "calculate_refinement",
+            side_effect=self._refinement_proposal,
+        ):
+            proposal = await command(
+                "calculate_hop_refinement", expected_revision=revision
+            )
+            applied = await command(
+                "apply_hop_refinement",
+                expected_revision=revision,
+                proposal_id=proposal["result"]["proposal_id"],
+            )
+            self.assertEqual(applied["result"]["outcome"], "applied")
+        before = await read()
+        revision = await storage.async_run(omit_command)
+        legacy = await read()
+        state = (await command("get"))["result"]
+        self.assertNotIn("hop_refinement", state)
+        self.assertNotIn(action, {row["name"] for row in state["commands"]})
+        self.assertEqual(state["hop_correction"], before.payload["hop_correction"])
+        for name, fields in (
+            ("calculate_hop_refinement", {}),
+            ("apply_hop_refinement", {"proposal_id": "explicit-result"}),
+            ("reset_hop_refinement", {}),
+        ):
+            refused = await command(name, expected_revision=revision, **fields)
+            self.assertFalse(refused["success"], refused)
+            self.assertEqual(await read(), legacy)
+
+        outcome = await self._execute_brew(
+            batch_id,
+            "start_boil",
+            expected_revision=revision,
+            confirm_skips=False,
+            values={},
+        )
+        self.assertEqual(outcome["result"]["outcome"], "applied", outcome)
+        state = outcome["result"]["state"]
+        names = [row["name"] for row in state["commands"]]
+        self.assertEqual(names.count(action), 1)
+        self.assertLess(names.index("measure_end_volume"), names.index(action))
+        self.assertIn("hop_refinement", state)
+        after = await read()
+        self.assertEqual(
+            after.payload["brew"]["process"], legacy.payload["brew"]["process"]
+        )
+        self.assertEqual(
+            after.payload["hop_correction"], legacy.payload["hop_correction"]
+        )
+
+    async def test_non_grain_boil_cannot_open_refinement(self):
+        storage, batch_id, _ = await self._started_refinement(hop_minutes=30)
+
+        def arrange(store):
+            before = store.read("batch", batch_id)
+            batch = deepcopy(before.payload)
+            directory = (
+                Path(websocket.__file__).resolve().parents[1] / "data" / "processes"
+            )
+            process = json.loads((directory / "boil.json").read_text())
+            process["initial_stage"] = "boil"
+            batch["brew"]["recipe"]["beerjson"]["type"] = "extract"
+            batch["brew"]["process"] = process
+            return self._write_refinement_fixture(store, before, batch)
+
+        revision = await storage.async_run(arrange)
+        response = await self._command("get", namespace="brews", batch_id=batch_id)
+        self.assertTrue(response["success"], response)
+        state = response["result"]
+        self.assertEqual(state["stage"], "boil")
+        self.assertNotIn("hop_refinement", state)
+        self.assertNotIn(
+            "hop_refinement", {row.get("action_type") for row in state["commands"]}
+        )
+        refused = await self._command(
+            "calculate_hop_refinement",
+            namespace="brews",
+            batch_id=batch_id,
+            expected_revision=revision,
+        )
+        self.assertEqual(refused["error"]["message"], "hop_refinement_closed")
+
     async def test_poststart_proposal_uses_one_revision_and_reset_preserves_start(self):
         start_range = {"coverage": "0/9", "reason": "budget"}
         storage, batch_id, revision = await self._started_refinement(

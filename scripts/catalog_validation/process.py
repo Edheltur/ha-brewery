@@ -30,6 +30,8 @@ def check_stage_commands(stage, names, commands):
     command_names = [command["name"] for command in commands]
     if len(set(command_names)) != len(command_names):
         yield f"{location}: duplicate command name"
+    if sum(action["type"] == "hop_refinement" for action in actions) > 1:
+        yield f"{location}: duplicate hop refinement"
     if actions and not transitions:
         yield f"{location}: terminal stage has actions"
     dependencies = {}
@@ -58,6 +60,10 @@ def check_stage_commands(stage, names, commands):
 
 def check_process_links(process):
     """Check names, references, reachability and terminal paths."""
+    if any(
+        c.get("type") == "hop_refinement" for c in process.get("common_commands", [])
+    ):
+        yield "process.json: hop refinement must be declared in a stage"
     stages = process["stages"]
     names = {stage["name"] for stage in stages}
     if len(names) != len(stages):

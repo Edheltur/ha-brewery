@@ -338,10 +338,18 @@ def project(
         if stage.stage == "cooling"
         else []
     )
-    refinement = (
-        project_refinement(batch, brew, observed_at)
-        if stage.stage in {"pre_boil", "boil"}
-        else None
+    refinement = next(
+        (
+            project_refinement(
+                batch,
+                brew,
+                observed_at,
+                cast("dict[str, str]", command["parameters"]).get("deadline"),
+            )
+            for command in commands
+            if command.get("action_type") == "hop_refinement"
+        ),
+        None,
     )
     kettle_cooling = stage.stage == "cooling" and batch.get("clarifications", {}).get(
         "chiller_type"
