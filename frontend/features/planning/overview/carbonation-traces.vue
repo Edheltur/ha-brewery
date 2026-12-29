@@ -166,17 +166,6 @@ const temperatureHost = useTemplateRef<HTMLElement>("temperatureHost");
 const temperatures = shallowRef<
   { source: string; kind: "recorder_detail" | "recorder_hourly"; data: Point[] }[]
 >([]);
-const now = shallowRef(0);
-watch(
-  [() => props.session, () => props.regulator, temperatures, gravity],
-  () => {
-    now.value = Date.now();
-  },
-  { immediate: true },
-);
-const sessionEnd = computed(() =>
-  props.session.ended_at ? Date.parse(props.session.ended_at) : now.value,
-);
 const manualTemperatures = computed(() =>
   (props.session.facts ?? []).flatMap((fact) =>
     fact.temperature_c === undefined
@@ -347,6 +336,20 @@ watch(
   { immediate: true },
 );
 
+const chartContext = computed(() => ({
+  language: language.value,
+  dark: dark.value,
+  zone: timeZone.value,
+  numberFormat: numberFormat.value,
+  localization: i18n.value,
+  end: props.session.ended_at ? Date.parse(props.session.ended_at) : Date.now(),
+  // Each redraw trigger participates in the same snapshot, including chart host
+  // changes and a calculation resolving after the measurements were drawn.
+  data: [props.session, props.regulator, temperatures.value, gravity.value, recommendations.value],
+  hosts: [pressureHost.value, temperatureHost.value, gravityHost.value],
+}));
+const sessionEnd = computed(() => chartContext.value.end);
+
 const timeRange = computed(() => {
   const end = sessionEnd.value;
   // With no recorded start, show the earliest available evidence on every chart.
@@ -375,8 +378,9 @@ function renderTrace(
   marks = () => [] as typeof additions.value,
 ) {
   watch(
-    [host, series, dark, marks, language, numberFormat, timeRange, timeZone],
-    ([node, data, dark, annotations, lang, regionalFormat, range, zone], _previous, cleanup) => {
+    [host, series, marks, timeRange, chartContext],
+    ([node, data, annotations, range, context], _previous, cleanup) => {
+      const { language: lang, dark, zone, numberFormat: regionalFormat, localization } = context;
       if (!node || !data.length) return;
       let current = true;
       let chart: ApexCharts | undefined;
@@ -390,7 +394,7 @@ function renderTrace(
       void loadApex()
         .then(async ({ default: Apex }) => {
           if (!current) return;
-          const quantities = createQuantityFormatter(i18n.value, lang, regionalFormat);
+          const quantities = createQuantityFormatter(localization, lang, regionalFormat);
           const formatY = (value: number) => quantities.number(value, unit, "carbonation");
           const clock = new Intl.DateTimeFormat(lang, {
             timeZone: zone,
@@ -399,12 +403,38 @@ function renderTrace(
             hour: "2-digit",
             minute: "2-digit",
           });
-          const shortClock = new Intl.DateTimeFormat(
-            lang,
-            range.max - range.min >= 86_400_000
-              ? { timeZone: zone, day: "numeric", month: "short" }
-              : { timeZone: zone, hour: "2-digit", minute: "2-digit" },
-          );
+          const duration = range.max - range.min;
+          const date = new Intl.DateTimeFormat(lang, {
+            timeZone: zone,
+            month: "short",
+            day: "numeric",
+            ...(duration >= 365 * 86_400_000 && { year: "2-digit" }),
+          });
+          const ticks = [range.min, (range.min + range.max) / 2, range.max];
+          const dates = new Set(ticks.map((tick) => date.format(tick)));
+          const time = new Intl.DateTimeFormat(lang, {
+            timeZone: zone,
+            hourCycle: "h23",
+            hour: "2-digit",
+            minute: "2-digit",
+            ...(duration < 120_000 && { second: "2-digit" }),
+            ...(duration < 2_000 && { fractionalSecondDigits: 3 }),
+          });
+          const ambiguous =
+            new Set(ticks.map((tick) => `${date.format(tick)} ${time.format(tick)}`)).size <
+            ticks.length;
+          const tickTime = ambiguous
+            ? new Intl.DateTimeFormat(lang, {
+                ...time.resolvedOptions(),
+                timeZoneName: "shortOffset",
+              })
+            : time;
+          const label = (value: string | number) => {
+            const tick = Number(value);
+            if (dates.size === ticks.length) return date.format(tick);
+            const clock = tickTime.format(tick);
+            return dates.size > 1 ? [date.format(tick), clock] : clock;
+          };
           let min = Infinity;
           let max = -Infinity;
           for (const trace of data) {
@@ -436,7 +466,7 @@ function renderTrace(
               type: "numeric",
               ...range,
               tickAmount: 2,
-              labels: { formatter: (label) => shortClock.format(Number(label)) },
+              labels: { formatter: label },
             },
             yaxis: {
               title: { text: { bar: "bar", C: "°C", sg: "SG" }[unit] },

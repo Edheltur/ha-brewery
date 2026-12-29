@@ -641,3 +641,78 @@ it("shares the session interval and plots edited finals independently of late hi
     max: expect.closeTo(1.016),
   });
 });
+
+it("takes a shared current-time snapshot on display redraws and late calculations", async () => {
+  draw.mockClear();
+  const started = Date.parse("2026-12-26T14:15:00Z");
+  const halfHour = 30 * 60_000;
+  let clock = started + halfHour;
+  const now = vi.spyOn(Date, "now").mockImplementation(() => clock);
+  onTestFinished(() => now.mockRestore());
+  const pending = Promise.withResolvers<unknown>();
+  const callWS = vi.fn(() => pending.promise);
+  const hass = shallowRef<HomeAssistant>({
+    language: "en",
+    config: { time_zone: "UTC" },
+    callWS: callWS as HomeAssistant["callWS"],
+  });
+  const session = shallowRef<Session>({
+    id: "active",
+    method: "spunding",
+    started_at: new Date(started).toISOString(),
+    target_vols: 2.4,
+    facts: [
+      {
+        id: "t",
+        kind: "temperature_reading",
+        at: new Date(started).toISOString(),
+        temperature_c: 20,
+      },
+      { id: "p", kind: "pressure_reading", at: new Date(started).toISOString(), pressure_bar: 0.8 },
+      { id: "sg", kind: "gravity_reading", at: new Date(started).toISOString(), sg_20_20: 1.02 },
+    ],
+  });
+  const regulator: never[] = [];
+  const root = document.body.appendChild(document.createElement("main"));
+  const app = createApp({
+    setup() {
+      provideRecipeScreenUi(() => hass.value);
+      return () => h(CarbonationTraces, { session: session.value, regulator });
+    },
+  });
+  app.mount(root);
+  onTestFinished(() => {
+    app.unmount();
+    root.remove();
+  });
+  async function check(end: number) {
+    await vi.waitFor(() => {
+      const axes = draw.mock.calls.slice(-3).map(([chart]) => chart.xaxis);
+      expect(axes).toHaveLength(3);
+      for (const axis of axes) expect(axis).toMatchObject({ min: started, max: end });
+    });
+  }
+  await check(clock);
+  for (const update of [
+    { language: "ru" },
+    { themes: { darkMode: true } },
+    { config: { time_zone: "Asia/Yekaterinburg" } },
+  ]) {
+    clock += halfHour;
+    hass.value = { ...hass.value, ...update };
+    await check(clock);
+    expect(callWS).toHaveBeenCalledTimes(1);
+  }
+  clock += halfHour;
+  pending.resolve({ pressure_series_bar: [1.4] });
+  await check(clock);
+  expect(callWS).toHaveBeenCalledTimes(1);
+
+  const ended = clock;
+  session.value = { ...session.value, ended_at: new Date(ended).toISOString() };
+  await check(ended);
+  draw.mockClear();
+  clock += halfHour;
+  hass.value = { ...hass.value, themes: { darkMode: false } };
+  await check(ended);
+});

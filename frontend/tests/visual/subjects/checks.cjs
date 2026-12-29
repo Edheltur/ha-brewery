@@ -1,6 +1,20 @@
 const assert = require("node:assert/strict");
 
 module.exports = async function runSubject(name, scenarios, url, withPage) {
+  if (name === "carbonation-timeline") {
+    const timeline = require("./carbonation-timeline.cjs");
+    for (const width of [320, 360]) {
+      for (const language of ["en", "ru"]) {
+        await withPage(
+          { viewport: { width: width + 24, height: 600 }, hasTouch: true },
+          (page) => timeline(page, url, width, language),
+          language,
+        );
+      }
+    }
+    return true;
+  }
+
   if (name === "waiting-feedback") {
     const { cooling, passports } = require("./waiting-feedback.cjs");
     const viewport = { width: 344, height: 900 };
