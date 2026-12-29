@@ -9,6 +9,31 @@ module.exports = {
       carbonationActions: "",
     });
     if (dark) query.set("dark", "");
+    await page.addInitScript((language) => {
+      const define = customElements.define.bind(customElements);
+      customElements.define = (name, component, options) => {
+        if (name === "brewery-card") {
+          const hass = Object.getOwnPropertyDescriptor(component.prototype, "hass");
+          Object.defineProperty(component.prototype, "hass", {
+            ...hass,
+            set(client) {
+              hass.set.call(
+                this,
+                client && {
+                  ...client,
+                  locale: {
+                    ...client.locale,
+                    number_format: language === "en" ? "decimal_comma" : "comma_decimal",
+                    time_format: language === "en" ? "24" : "12",
+                  },
+                },
+              );
+            },
+          });
+        }
+        define(name, component, options);
+      };
+    }, language);
     await page.goto(new URL("?" + query, url).href);
     const card = page.locator("brewery-card");
     await card.waitFor();
@@ -18,19 +43,6 @@ module.exports = {
         node.style.setProperty("--ha-font-size-m", `${size}px`);
       }, fontSize);
     }
-    await page.waitForFunction(() => document.querySelector("brewery-card")?.hass?.locale);
-    const setLocale = () =>
-      card.evaluate((node, language) => {
-        node.hass = {
-          ...node.hass,
-          locale: {
-            ...node.hass.locale,
-            number_format: language === "en" ? "decimal_comma" : "comma_decimal",
-            time_format: language === "en" ? "24" : "12",
-          },
-        };
-      }, language);
-    await setLocale();
     const editor = card.locator("fieldset.carbonation");
     const label = (key) => page.evaluate((key) => fixture.message(`carbonation.${key}`), key);
     const action = async (key, root = editor) =>
@@ -373,7 +385,6 @@ module.exports = {
       await click("cancel", form);
       await card.locator(".navigation ha-button").first().click();
       await card.locator(".batches ha-list-item-button").filter({ hasText: "Dry stout" }).click();
-      await setLocale();
       await checkLabel(await action("new"));
       await click("new");
       await checkLabel(await action("start", form));
