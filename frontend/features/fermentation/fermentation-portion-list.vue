@@ -29,6 +29,7 @@ const quantity = computed(() =>
   createQuantityFormatter(i18n.value, formatting.value.language, formatting.value.numberFormat),
 );
 function temperature(link: FermentationAnchor) {
+  if (!hasFermentation(link)) return;
   const batch = resolveFermentation(data.value, link);
   const role = exactFermentation(data.value.batches, batch?.id, "temperature");
   const reading = role && data.value.states?.[role.entity];

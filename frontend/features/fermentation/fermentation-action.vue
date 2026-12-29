@@ -192,10 +192,22 @@ watch(
   { immediate: true, flush: "sync" },
 );
 
+// Keep the event owner across views on the same connection. Start it again
+// after reconnect only when one of those views is visible.
+const observeFlow = computed<boolean>(
+  (observed) => online.value && (props.visible || observed === true),
+);
 watch(
-  [() => hass.value?.connection, admin, linked, () => Boolean(props.link.name), onlineContext],
-  ([connection, authorized, saved, named, attached], _, onCleanup) => {
-    if (!attached || !connection || !authorized || saved || !named) return;
+  [
+    () => hass.value?.connection,
+    admin,
+    linked,
+    () => Boolean(props.link.name),
+    onlineContext,
+    observeFlow,
+  ],
+  ([connection, authorized, saved, named, attached, observing], _, onCleanup) => {
+    if (!attached || !connection || !authorized || saved || !named || !observing) return;
     let disposed = false;
     const stops: (() => Promise<void>)[] = [];
     function track(subscription: Promise<() => Promise<void>>) {
@@ -213,7 +225,7 @@ watch(
             void refresh();
         },
         { type: "config_entries/subscribe" },
-        { resubscribe: true },
+        { resubscribe: false },
       ),
     );
     track(
@@ -226,7 +238,7 @@ watch(
             void refresh();
         },
         { type: "config_entries/flow/subscribe" },
-        { resubscribe: true },
+        { resubscribe: false },
       ),
     );
     onCleanup(() => {
@@ -234,7 +246,7 @@ watch(
       for (const stop of stops) void stop().catch(() => undefined);
     });
   },
-  { immediate: true },
+  { immediate: true, flush: "sync" },
 );
 
 watch([() => props.link.name, () => props.link.fermentation_batch_id, linked], refresh);

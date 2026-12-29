@@ -205,6 +205,30 @@ module.exports = async function batchNavigation(page, url, width, language) {
   });
   await visibleSelection(page, carbonation, width);
   assert.ok((await carbonation.evaluate(stripScroll)) > 0);
+  await overview.click();
+  await visibleSelection(page, overview, width);
+  const strip = card.locator(".batch-tabs .nav");
+  const beforeScroll = await carbonation.evaluate(stripScroll);
+  const scrollHistory = await page.evaluate(() => [history.length, history.state]);
+  await strip.hover();
+  await page.mouse.wheel(1200, 0);
+  await page.waitForFunction(
+    ({ node, before }) => {
+      const strip = node.parentElement.shadowRoot.querySelector(".nav");
+      const band = strip.getBoundingClientRect();
+      const bounds = node.getBoundingClientRect();
+      return (
+        strip.scrollLeft > before && bounds.left >= band.left - 1 && bounds.right <= band.right + 1
+      );
+    },
+    { node: await carbonation.elementHandle(), before: beforeScroll },
+  );
+  assert.equal(await overview.getAttribute("aria-selected"), "true");
+  assert.deepEqual(await page.evaluate(() => [history.length, history.state]), scrollHistory);
+  const target = await carbonation.boundingBox();
+  assert.ok(target);
+  await page.mouse.click(target.x + target.width / 2, target.y + target.height / 2);
+  await visibleSelection(page, carbonation, width);
   await checkReportReturn(page, url, width, language);
 };
 
