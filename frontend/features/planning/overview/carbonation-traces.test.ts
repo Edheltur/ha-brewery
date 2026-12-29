@@ -545,7 +545,7 @@ it("shares the session interval and plots edited finals independently of late hi
   await vi.waitFor(() => expect(chart("°C")?.xaxis).toMatchObject(range(ended)));
   expect(chart("bar")).toMatchObject({
     chart: { zoom: { enabled: false }, selection: { enabled: false } },
-    xaxis: range(ended),
+    xaxis: { ...range(ended), type: "numeric", tickAmount: 2 },
     annotations: { xaxis: [expect.objectContaining({ x: Date.parse(gas) })] },
     series: [trace(reading, 0.8), trace(ended, 0.6)],
   });
@@ -616,9 +616,7 @@ it("shares the session interval and plots edited finals independently of late hi
     }),
   );
 
-  const now = Date.parse("2026-12-29T15:00:00Z");
-  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
-  onTestFinished(() => clock.mockRestore());
+  const opened = Date.now();
   session.value = {
     id: "undated",
     method: "spunding",
@@ -627,10 +625,11 @@ it("shares the session interval and plots edited finals independently of late hi
       { id: "sg", kind: "gravity_reading", at: reading, sg_20_20: 1.015 },
     ],
   };
-  await vi.waitFor(() =>
-    expect(chart("SG")?.xaxis).toMatchObject({ min: Date.parse(started), max: now }),
-  );
-  expect(chart("°C")?.xaxis).toMatchObject({ min: Date.parse(started), max: now });
+  await vi.waitFor(() => expect(chart("SG")?.xaxis).toMatchObject({ min: Date.parse(started) }));
+  const end = chart("SG")?.xaxis?.max ?? 0;
+  expect(end).toBeGreaterThanOrEqual(opened);
+  expect(end).toBeLessThanOrEqual(Date.now());
+  expect(chart("°C")?.xaxis).toMatchObject({ min: Date.parse(started), max: end });
   expect(chart("SG")?.yaxis).toMatchObject({
     min: expect.closeTo(1.014),
     max: expect.closeTo(1.016),

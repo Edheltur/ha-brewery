@@ -423,12 +423,12 @@ function renderTrace(
             series: data,
             annotations: { xaxis: annotations },
             xaxis: {
-              type: "datetime",
+              // Use epoch milliseconds with explicit ticks. The datetime scale can
+              // omit every label when no calendar tick fits inside a short session.
+              type: "numeric",
               ...range,
-              labels: {
-                formatter: (label, timestamp) =>
-                  timestamp === undefined ? String(label) : shortClock.format(timestamp),
-              },
+              tickAmount: 2,
+              labels: { formatter: (label) => shortClock.format(Number(label)) },
             },
             yaxis: {
               title: { text: { bar: "bar", C: "°C", sg: "SG" }[unit] },
