@@ -159,4 +159,3 @@ module.exports = async function batchNavigation(page, url, width, language) {
 };
 
 module.exports.visibleSelection = visibleSelection;
-module.exports.styleCard = styleCard;
