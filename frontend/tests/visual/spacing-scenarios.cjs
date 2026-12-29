@@ -1025,6 +1025,7 @@ module.exports = {
       const longOption = option(1);
       const label = longOption.locator('[part~="label"]');
       await label.waitFor();
+      await editor.locator(".expandable-section.moving").waitFor({ state: "detached" });
       const { box } = await visibleGeometry(label);
       const { painted } = await visibleGeometry(longOption, { kind: "text" });
       for (const { left, right, top, bottom } of painted)
