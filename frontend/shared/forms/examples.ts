@@ -101,7 +101,7 @@ export const gravitySample: FormDefinition = {
   schema: [
     {
       name: "scale",
-      label_key: "ui.fields.unit",
+      label_key: "brew.journal.fields.value_unit",
       selector: {
         select: {
           options: [
@@ -181,7 +181,7 @@ export const gravitySample: FormDefinition = {
     },
     {
       name: "date",
-      label_key: "ui.fields.date",
+      label_key: "brew.fields.planned_at",
       selector: { date: {} },
     },
     {

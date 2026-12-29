@@ -27,10 +27,6 @@
     "title_map": {
       "type": "object",
       "additionalProperties": { "$ref": "#/$defs/title" }
-    },
-    "single_title_map": {
-      "$ref": "#/$defs/title_map",
-      "maxProperties": 1
     }
   },
   "propertyNames": { "$ref": "name.json" },
@@ -161,12 +157,6 @@
           "propertyNames": { "$ref": "name.json" },
           "additionalProperties": { "$ref": "#/$defs/message" }
         },
-        "operation_states": {
-          "description": "Состояния однократной операции.",
-          "$ref": "#/$defs/title_map",
-          "required": ["not_applicable", "blocked", "available", "completed"],
-          "maxProperties": 4
-        },
         "timing": {
           "description": "Относительный тайминг технологических действий и внесений; абсолютное время форматируется отдельно.",
           "type": "object",
@@ -212,44 +202,23 @@
           "$ref": "#/$defs/message_map",
           "required": ["title", "warning", "confirm"],
           "maxProperties": 3
-        },
-        "recipe_addition": {
-          "description": "Подписи отдельных рецептурных внесений.",
-          "type": "object",
-          "properties": {
-            "numbered": {
-              "$ref": "#/$defs/message",
-              "description": "Параметры command, number, name, amount — подпись команды, номер позиции, оригинальное название и отформатированное количество."
-            },
-            "unnumbered": {
-              "$ref": "#/$defs/message",
-              "description": "Параметры command, name, amount — подпись команды, оригинальное название и отформатированное количество."
-            }
-          },
-          "required": ["numbered", "unnumbered"],
-          "additionalProperties": false
         }
       },
       "required": [
         "stages",
         "common_commands",
         "hints",
-        "operation_states",
         "timing",
-        "stage_exit",
-        "recipe_addition"
+        "stage_exit"
       ],
       "additionalProperties": false
     },
     "salts": {
-      "description": "Названия форм солей. Описание требуется только для явно объявленных исключений.",
+      "description": "Названия форм солей.",
       "type": "object",
       "minProperties": 1,
       "propertyNames": { "$ref": "name.json" },
-      "additionalProperties": { "$ref": "#/$defs/title" },
-      "properties": {
-        "calcium_carbonate": { "$ref": "#/$defs/described_title" }
-      }
+      "additionalProperties": { "$ref": "#/$defs/title" }
     },
     "water_profiles": {
       "description": "Названия поставляемых профилей воды.",
@@ -299,7 +268,7 @@
     "brew": {
       "type": "object",
       "properties": {
-        "gravity_raise": {"$ref": "#/$defs/message_map", "required": ["title", "choose_portion", "extract_percent", "calculate", "estimate", "model_note", "invalid_extract", "unreachable", "unavailable"], "maxProperties": 9},
+        "gravity_raise": {"$ref": "#/$defs/message_map", "required": ["title", "extract_percent", "calculate", "estimate", "model_note", "invalid_extract", "unreachable", "unavailable"], "maxProperties": 8},
         "hop_refinement": {
           "type": "object",
           "properties": {
@@ -587,11 +556,6 @@
           "additionalProperties": false
         },
         "title": { "$ref": "#/$defs/message" },
-        "states": {
-          "description": "Состояние до запуска EFSM; остальные состояния берутся из process.stages.",
-          "$ref": "#/$defs/single_title_map",
-          "required": ["planned"]
-        },
         "measurements": {
           "description": "Виды замеров из brew.json.",
           "$ref": "#/$defs/title_map",
@@ -617,12 +581,6 @@
           "$ref": "#/$defs/title_map",
           "required": ["start", "end", "intermediate"],
           "maxProperties": 3
-        },
-        "ingredient_kinds": {
-          "description": "Виды ингредиентов из журнала.",
-          "$ref": "#/$defs/title_map",
-          "required": ["hop", "malt", "fermentable", "miscellaneous", "acid"],
-          "maxProperties": 5
         },
         "acids": {
           "description": "Формы кислоты из brew.json.",
@@ -699,17 +657,15 @@
               "maxProperties": 33
             },
             "actions": {
-              "description": "Операции добавления задним числом и исправления.",
+              "description": "Исправление и удаление записей журнала.",
               "$ref": "#/$defs/message_map",
-              "required": ["add_entry", "edit_entry", "save_entry", "delete_entry", "choose_action"],
-              "maxProperties": 5
+              "required": ["edit_entry", "save_entry", "delete_entry"],
+              "maxProperties": 3
             },
             "title": { "$ref": "#/$defs/message" },
-            "empty": { "$ref": "#/$defs/message" },
-            "delete_question": { "$ref": "#/$defs/message" },
-            "no_actions": { "$ref": "#/$defs/message" }
+            "delete_question": { "$ref": "#/$defs/message" }
           },
-          "required": ["types", "fields", "actions", "title", "empty", "delete_question", "no_actions"],
+          "required": ["types", "fields", "actions", "title", "delete_question"],
           "additionalProperties": false
         },
         "fields": {
@@ -719,32 +675,22 @@
             "planned_at",
             "started_at",
             "stage",
-            "stage_started_at",
             "planned_duration",
             "elapsed_duration",
-            "planned_time",
-            "actual_time",
-            "progress",
             "sparge_water_volume",
             "sparge_water_added",
             "sparge_water_remaining",
-            "next_portion",
-            "boil_start_volume",
-            "boil_end_volume",
-            "recommended_top_up_volume",
-            "transfer_volume",
             "total_transfer_volume",
             "residual_volume",
-            "cooling_duration",
             "cooling_rate"
           ],
-          "maxProperties": 21
+          "maxProperties": 11
         },
         "actions": {
           "description": "Действия на экране варки.",
           "$ref": "#/$defs/message_map",
-          "required": ["start_brew", "open", "reload", "add_sparge_water", "add_sparge_portion", "other_sparge_portion", "back", "open_report", "open_journal"],
-          "maxProperties": 9
+          "required": ["open", "reload", "add_sparge_water", "add_sparge_portion", "other_sparge_portion", "back", "open_report", "open_journal"],
+          "maxProperties": 8
         },
         "messages": {
           "description": "Сообщения для описанных сценариев варки; не контракт кодов ошибок WebSocket.",
@@ -853,10 +799,10 @@
           "maxProperties": 30
         },
         "actions": {
-          "description": "Импорт, повторный импорт, создание рецепта из снимка и печать.",
+          "description": "Повторный импорт рецепта.",
           "$ref": "#/$defs/message_map",
-          "required": ["import_recipe", "reimport_recipe", "select_recipe", "create_from_brew", "print_recipe"],
-          "maxProperties": 5
+          "required": ["reimport_recipe"],
+          "maxProperties": 1
         },
         "author_water_treatment": {
           "description": "Справочный раздел с добавками для воды из исходного рецепта.",
@@ -932,11 +878,6 @@
         "messages": {
           "type": "object",
           "properties": {
-            "invalid_format": {
-              "$ref": "#/$defs/message",
-              "description": "Параметр path — путь ошибки в BeerJSON; необработанный текст исключения не подставляется."
-            },
-            "incomplete_recipe": { "$ref": "#/$defs/message" },
             "bjcp_outside_range": { "$ref": "#/$defs/message" },
             "bjcp_style_with_original": {
               "$ref": "#/$defs/message",
@@ -944,8 +885,6 @@
             }
           },
           "required": [
-            "invalid_format",
-            "incomplete_recipe",
             "bjcp_outside_range",
             "bjcp_style_with_original"
           ],
@@ -1155,68 +1094,24 @@
           "maxProperties": 4
         },
         "actions": {
-          "description": "Планирование и подготовка.",
+          "description": "Подтверждение выбора зерна для помола.",
           "$ref": "#/$defs/message_map",
-          "required": ["plan_brew", "reschedule_brew", "select_milling_grain", "confirm_milling_selection"],
-          "maxProperties": 4
+          "required": ["confirm_milling_selection"],
+          "maxProperties": 1
         },
         "messages": {
-          "description": "Предупреждения перед стартом.",
+          "description": "Предупреждение о выборе зерна перед стартом.",
           "$ref": "#/$defs/message_map",
-          "required": ["milling_selection_outdated", "water_plan_outdated", "water_plan_required"],
-          "maxProperties": 3
-        },
-        "history": {
-          "type": "object",
-          "properties": {
-            "title": { "$ref": "#/$defs/message" },
-            "sections": {
-              "description": "Разделы истории партии; детали будущих анкет не определяются.",
-              "$ref": "#/$defs/title_map",
-              "required": [
-                "brew",
-                "fermentation",
-                "packagings",
-                "carbonations",
-                "conditioning",
-                "labelings",
-                "tastings"
-              ],
-              "maxProperties": 7
-            },
-            "fields": {
-              "description": "Подписи уже определённых полей истории партии.",
-              "$ref": "#/$defs/message_map",
-              "required": [
-                "planned_at",
-                "started_at",
-                "ended_at",
-                "occurred_at",
-                "tasted_at",
-                "method",
-                "photos",
-                "notes"
-              ],
-              "maxProperties": 8
-            },
-            "carbonation_methods": {
-              "description": "Способы карбонизации из batch.json.",
-              "$ref": "#/$defs/title_map",
-              "required": ["priming", "forced"],
-              "maxProperties": 2
-            }
-          },
-          "required": ["title", "sections", "fields", "carbonation_methods"],
-          "additionalProperties": false
+          "required": ["milling_selection_outdated"],
+          "maxProperties": 1
         }
       },
-      "required": ["title", "fields", "chiller_types", "actions", "messages", "history"],
+      "required": ["title", "fields", "chiller_types", "actions", "messages"],
       "additionalProperties": false
     },
     "water": {
       "type": "object",
       "properties": {
-        "title": { "$ref": "#/$defs/message" },
         "profiles": {
           "$ref": "#/$defs/message_map",
           "required": ["author", "catalog", "select", "functional", "historical", "total", "alkalinity", "alkalinity_unit", "pale", "amber", "dark", "malty", "balanced", "hoppy", "custom", "custom_composition", "target_composition", "not_set", "deviations", "edit", "collapse"],
@@ -1239,12 +1134,6 @@
           "required": ["mash", "sparge"],
           "maxProperties": 2
         },
-        "modes": {
-          "description": "Прямой и обратный расчёт.",
-          "$ref": "#/$defs/title_map",
-          "required": ["direct", "inverse"],
-          "maxProperties": 2
-        },
         "fields": {
           "description": "Поля калькулятора водоподготовки.",
           "$ref": "#/$defs/message_map",
@@ -1252,30 +1141,18 @@
             "profile",
             "concentration_unit",
             "target",
-            "actual",
-            "deviation",
-            "dosage",
-            "mass",
-            "volume",
-            "source_water",
-            "mash_water_volume",
-            "sparge_water_volume",
-            "sparge_water_reserve_volume"
+            "actual"
           ],
-          "maxProperties": 12
+          "maxProperties": 4
         },
         "actions": {
-          "description": "Применение профиля и принятие расчёта.",
+          "description": "Действия при выборе профиля воды.",
           "$ref": "#/$defs/message_map",
           "required": [
             "use_profile",
-            "fix_concentrations",
-            "calculate",
-            "calculate_dosages",
-            "accept_salt_additions",
-            "clear_target"
+            "fix_concentrations"
           ],
-          "maxProperties": 6
+          "maxProperties": 2
         },
         "messages": {
           "description": "Состояния расчёта, определённые предметными требованиями.",
@@ -1284,13 +1161,12 @@
           "maxProperties": 14
         }
       },
-      "required": ["title", "profiles", "ions", "concentration_labels", "vessels", "modes", "fields", "actions", "messages"],
+      "required": ["profiles", "ions", "concentration_labels", "vessels", "fields", "actions", "messages"],
       "additionalProperties": false
     },
     "tasks": {
       "type": "object",
       "properties": {
-        "list_title": { "$ref": "#/$defs/message" },
         "title": { "$ref": "#/$defs/message" },
         "preparation": {
           "description": "Общие задачи подготовки. Использовать простые именованные поля, совместимые с Python и ICU.",
@@ -1307,16 +1183,6 @@
           "required": ["freeze_prechiller_ice", "collect_ro_water"],
           "maxProperties": 2
         },
-        "shopping": {
-          "description": "Позиции Shopping list, простые шаблоны для Python и ICU.",
-          "type": "object",
-          "additionalProperties": {
-            "$ref": "#/$defs/message",
-            "description": "Параметры name, amount — оригинальное имя ингредиента и отформатированное количество."
-          },
-          "required": ["malt", "hop", "yeast"],
-          "maxProperties": 3
-        },
         "actions": {
           "description": "Отправка выбранных задач.",
           "$ref": "#/$defs/message_map",
@@ -1324,17 +1190,16 @@
             "add_preparation",
             "check_todo",
             "open_preparation_list",
-            "add_shopping",
             "open_shopping_list",
             "retry_failed"
           ],
-          "maxProperties": 6
+          "maxProperties": 5
         },
         "fields": {
-          "description": "Поля подготовки и покупок.",
+          "description": "Срок выполнения задачи.",
           "$ref": "#/$defs/message_map",
-          "required": ["due_date", "required_amount", "purchase_amount"],
-          "maxProperties": 3
+          "required": ["due_date"],
+          "maxProperties": 1
         },
         "results": {
           "type": "object",
@@ -1349,7 +1214,7 @@
           "additionalProperties": { "$ref": "#/$defs/message" }
         }
       },
-      "required": ["list_title", "title", "preparation", "preparation_labels", "shopping", "actions", "fields", "results"],
+      "required": ["title", "preparation", "preparation_labels", "actions", "fields", "results"],
       "additionalProperties": false
     },
     "hop_plan": {"$ref": "#/$defs/message_map", "required": ["summary_forecast", "summary_target", "refinement_target", "start_forecast", "summary_recipe", "summary_manual", "summary_outdated", "summary_recipe_dose", "unknown_stage", "unknown_timing", "reference_details", "saved_range", "saved_range_unavailable", "saved_range_basis", "range_mark_forecast", "range_mark_target", "range_mark_outside", "coverage_known", "coverage_unknown", "pin_changed", "confirm_pin", "passport_changed", "choose_package", "title", "edit", "reference", "estimated_on", "recipe_dose", "variety", "grams", "correction", "correction_hint", "changed", "reopen", "review", "search", "searching", "expired", "timeout", "failed", "range_action", "range_pending", "range_result", "range_unavailable", "range_partial", "range_label_result", "range_explanation", "original_comparison", "current_comparison", "label", "aged", "conditional", "real_forecast", "neutral", "basis", "current_range_unavailable", "editor_bitterness", "editor_smph", "target", "author", "day_42", "kettle_volume", "evaporation", "unknown_factor", "saved_forecast", "confirmed", "unreachable", "unconfirmed", "missing_input", "outside_model", "unsupported_addition", "ambiguous_gravity", "budget", "capped_improvement", "beer_age_assumption", "residual_unknown", "residual_included", "one_pass_cooling", "pellet_assumption", "dose_limit", "missing_original_gravity", "missing_boil", "missing_pre_boil_volume", "missing_chiller", "missing_extract_contribution", "missing_cooling_sugar_distribution", "dry_sugar_basis", "addition", "aging_decrease", "aging_increase", "aging_unknown", "apply_aged", "apply_label", "compare_doses", "compare_forecasts", "current_dose", "no_correction_group", "missing_package", "preview_invalid", "preview_initial", "preview_updating", "outside_group", "doses_already_match", "alternatives_unavailable", "search_status", "fallback_dose", "editor_replace_package", "editor_recheck_failed", "editor_not_evaluated", "editor_nonmass", "editor_variety_error", "editor_dose_error", "editor_aging_days", "editor_dates_differ", "editor_read_conflict", "editor_check_batch", "editor_save_uncertain", "editor_check_save", "editor_save_verified", "editor_save_conflict", "editor_local_package"], "maxProperties": 121},
@@ -1763,47 +1628,40 @@
             "hops": { "$ref": "#/$defs/message" },
             "cultures": { "$ref": "#/$defs/message" },
             "miscellaneous": { "$ref": "#/$defs/message" },
-            "water": { "$ref": "#/$defs/message" },
             "empty": { "$ref": "#/$defs/message" },
-            "back": { "$ref": "#/$defs/message" },
             "packages": { "$ref": "#/$defs/message" },
             "pieces": { "$ref": "#/$defs/message" }
           },
-          "required": ["reimport_target", "reimport_snapshot", "reimport_effect", "reimport_conflict", "import_uncertain", "empty_file", "title", "batches", "batches_empty", "batches_empty_description", "recipes_empty", "recipes_empty_description", "subscription_failed", "list_stale", "color_unknown", "color_value", "color_unsupported", "batches_failed", "batch_planned", "batch_completed", "batch_cancelled", "import_short", "import_recipe", "choose_recipe", "choose_file", "remove_file", "drop_file", "recipes", "recipe_stale", "request_failed", "fermentables", "hops", "cultures", "miscellaneous", "water", "empty", "back", "packages", "pieces"],
+          "required": ["reimport_target", "reimport_snapshot", "reimport_effect", "reimport_conflict", "import_uncertain", "empty_file", "title", "batches", "batches_empty", "batches_empty_description", "recipes_empty", "recipes_empty_description", "subscription_failed", "list_stale", "color_unknown", "color_value", "color_unsupported", "batches_failed", "batch_planned", "batch_completed", "batch_cancelled", "import_short", "import_recipe", "choose_recipe", "choose_file", "remove_file", "drop_file", "recipes", "recipe_stale", "request_failed", "fermentables", "hops", "cultures", "miscellaneous", "empty", "packages", "pieces"],
           "additionalProperties": false
         },
         "card": {
           "type": "object",
           "properties": {
-            "title": { "$ref": "#/$defs/message" },
             "current_brew_title": { "$ref": "#/$defs/message" },
             "no_active_brews": { "$ref": "#/$defs/message" },
-            "no_active_brews_description": { "$ref": "#/$defs/message" },
-            "recipe_count": {
-              "$ref": "#/$defs/message",
-              "description": "Параметр count — количество рецептов; ICU plural."
-            }
+            "no_active_brews_description": { "$ref": "#/$defs/message" }
           },
-          "required": ["title", "current_brew_title", "no_active_brews", "no_active_brews_description", "recipe_count"],
+          "required": ["current_brew_title", "no_active_brews", "no_active_brews_description"],
           "additionalProperties": false
         },
         "actions": {
           "description": "Общие элементы форм и диалогов.",
           "$ref": "#/$defs/message_map",
-          "required": ["save", "cancel", "confirm", "close", "select", "retry", "refresh"],
-          "maxProperties": 7
+          "required": ["save", "cancel", "confirm", "select", "retry", "refresh"],
+          "maxProperties": 6
         },
         "states": {
           "description": "Общие состояния представления.",
           "$ref": "#/$defs/message_map",
-          "required": ["loading", "no_data", "unknown", "unavailable", "not_set", "component_unavailable"],
-          "maxProperties": 6
+          "required": ["loading", "no_data", "unknown", "unavailable", "component_unavailable"],
+          "maxProperties": 5
         },
         "fields": {
           "description": "Общие подписи полей.",
           "$ref": "#/$defs/message_map",
-          "required": ["name", "amount", "unit", "date", "time", "duration", "temperature", "notes"],
-          "maxProperties": 8
+          "required": ["amount"],
+          "maxProperties": 1
         }
       },
       "required": ["recipe_notes", "density", "actions", "states", "fields", "card", "catalog", "form", "shopping", "planning", "deletion", "export", "navigation"],

@@ -142,7 +142,7 @@ describe("dependent fields", () => {
   });
 
   it("rejects alternatives that change select cardinality", () => {
-    const options = [{ value: "x", label_key: "ui.fields.unit" }];
+    const options = [{ value: "x", label_key: "brew.journal.fields.value_unit" }];
     expect(
       validFormDefinition(
         withAlternatives({ select: { options } }, { select: { options, multiple: true } }),
@@ -168,7 +168,7 @@ describe("dependent fields", () => {
       ...schema,
       {
         name: "extra",
-        label_key: "ui.fields.unit",
+        label_key: "brew.journal.fields.value_unit",
         visible: { field: "gravity", value: "obsolete" },
         selector: { text: {} },
       },
