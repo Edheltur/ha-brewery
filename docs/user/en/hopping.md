@@ -13,6 +13,8 @@ The **Hopping** summary on **Technology** groups effective doses by stage and st
 3. Check the **Dose** for each addition. Volume-based doses keep their recipe units. Select **Include in dose adjustment** for eligible additions you want to scale by the same factor. Select **Find hop doses**. Compare recipe and current doses, **By label** and **With aging** options, the target and the day-42 forecast.
 4. Select **Apply label doses** or **Apply aged doses** when that option is available. The action copies the entire set of doses into the draft. Check the forecast again and select **Save**. If the batch changed while calculating, use **Check batch state** before reviewing the draft. If saving could not be confirmed, use **Check save** to read back the plan before you try to save again.
 
+If the list fails to open, follow the message and select **Read current passports** to retry. If the error persists, press and hold the diagnostic code to select and copy it.
+
 An assigned package shows its label AA, remaining AA when available, and purchase month. Open **Calculation basis** for assessment dates and storage assumptions even when bitterness is unavailable. Use **Refresh aging estimate** in the raw material section to recalculate using the pinned facts.
 
 ![Hop plan editor with manual entry and an assigned package](images/hop-plan-editor.png)

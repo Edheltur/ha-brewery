@@ -2046,6 +2046,13 @@
     "uncertain": "The outcome is unknown. Read the current passports before trying again.",
     "reload": "Read current passports",
     "conflict": "The passport changed. Reopen it from the updated list before editing.",
+    "list_storage_unavailable": "Hop passport storage is unavailable. Read the list again.",
+    "list_invalid_storage": "Saved hop passport data is invalid. Share the diagnostic code with your Home Assistant administrator.",
+    "list_unauthorized": "Access to hop passports was denied. Check your Home Assistant account permissions and read the list again.",
+    "list_connection_lost": "Connection to Home Assistant was lost. Reconnect and read the list again if needed.",
+    "list_timeout": "Reading hop passports timed out. Read the list again.",
+    "list_unknown": "Could not read hop passports. Try again and share the diagnostic code if the error recurs.",
+    "list_diagnostic_code": "Diagnostic code:",
     "review_create": "A matching passport appeared. Check its ID in the list before creating another.",
     "aging_estimate": "Garetz estimate on observation date",
     "remaining_aa": "Remaining AA"
