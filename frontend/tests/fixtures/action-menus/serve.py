@@ -152,6 +152,7 @@ def main():
             "  for (const [id, factory] of Object.entries(chunk.__webpack_modules__ ?? {})) load.m[id] ??= factory;\n"
             "}\n"
             f"for (const id of {json.dumps(_COMPONENTS)}) load(id);\n"
+            "export const registerCard = () => load(76387);\n"
             f"const loadEditors = () => {{ for (const id of {json.dumps(extra_components)}) load(id); }};\n"
             'if (params.has("coldDestination")) window.registerMeasurementControls = loadEditors;\n'
             'else if (params.has("coldPassport")) load(7108);\n'

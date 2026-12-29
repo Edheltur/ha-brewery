@@ -118,7 +118,7 @@ async function explainedAction(
   label,
   expected,
   dark,
-  { disabled = false, warning = false, blockingCode } = {},
+  { disabled = false, warning = false, blockingCode, cardBackground } = {},
 ) {
   const button = actionRow(card, label);
   const native = button.getByRole("button", { name: label, exact: true });
@@ -193,7 +193,14 @@ async function explainedAction(
       range.selectNodeContents(node);
       const lines = [...range.getClientRects()];
       const color = getComputedStyle(node).color;
-      const background = getComputedStyle(node).getPropertyValue("--card-background-color");
+      // Follow the rendered slot/shadow ancestry to the first painted background.
+      let surface = node;
+      let background = getComputedStyle(surface).backgroundColor;
+      while (background === "rgba(0, 0, 0, 0)") {
+        surface = surface.assignedSlot ?? surface.parentElement ?? surface.getRootNode().host;
+        if (!surface) throw new Error("Missing painted background for the blocking reason");
+        background = getComputedStyle(surface).backgroundColor;
+      }
       const pixel = document.createElement("canvas").getContext("2d");
       function luminance(css) {
         pixel.fillStyle = css;
@@ -212,6 +219,9 @@ async function explainedAction(
       const levels = [luminance(color), luminance(background)].sort((a, b) => b - a);
       return {
         color,
+        background,
+        surface: surface.localName,
+        baseBackground: getComputedStyle(base).backgroundColor,
         font: parseFloat(getComputedStyle(node).fontSize),
         lines: lines.length,
         contrast: (levels[0] + 0.05) / (levels[1] + 0.05),
@@ -231,6 +241,13 @@ async function explainedAction(
       metrics.fits && metrics.lines > 0 && metrics.contrast >= 4.5,
       JSON.stringify(metrics),
     );
+    assert.equal(metrics.color, dark ? "rgb(255, 147, 66)" : "rgb(201, 78, 0)");
+    assert.equal(metrics.baseBackground, "rgba(0, 0, 0, 0)");
+    assert.equal(metrics.surface, "ha-card");
+    assert.equal(
+      metrics.background,
+      cardBackground ?? (dark ? "rgb(32, 32, 32)" : "rgb(255, 255, 255)"),
+    );
     const enlarged = new URL(card.page().url()).searchParams.has("large");
     if (enlarged) {
       assert.ok(metrics.font >= 20, JSON.stringify(metrics));
@@ -242,6 +259,10 @@ async function explainedAction(
 }
 
 async function checkActionDetails(page, card, lang, dark) {
+  await page.evaluate(async () => {
+    const { registerCard } = await import("/modules.js");
+    registerCard();
+  });
   const ru = lang === "ru";
   const label = (stage, action) =>
     page.evaluate(([stage, action]) => window.fixture.label(stage, action), [stage, action]);
@@ -287,6 +308,46 @@ async function checkActionDetails(page, card, lang, dark) {
     await gravity.native.getAttribute("aria-description"),
     `${warningLabel} · ${unavailable}`,
   );
+  if (!dark && !ru && page.viewportSize().width === 320) {
+    const surface = card.locator("ha-card.card:has(.command-blocking-reason)");
+    const previousStyle = await surface.getAttribute("style");
+    await surface.evaluate((element) =>
+      element.style.setProperty("--ha-card-background", "#fefefe"),
+    );
+    try {
+      await explainedAction(card, preBoilGravity, unavailable, dark, {
+        disabled: true,
+        blockingCode: "no_sample_instruments",
+        cardBackground: "rgb(254, 254, 254)",
+      });
+    } finally {
+      await surface.evaluate((element, style) => {
+        if (style === null) element.removeAttribute("style");
+        else element.setAttribute("style", style);
+      }, previousStyle);
+    }
+
+    const fallback = await gravity.button
+      .locator(".command-blocking-reason")
+      .evaluate((element) => {
+        const token = "--ha-color-on-warning-quiet";
+        const previousStyle = element.getAttribute("style");
+        // A guaranteed-invalid custom property makes var() use its fallback here.
+        element.style.setProperty(token, "initial");
+        try {
+          return {
+            token: getComputedStyle(element).getPropertyValue(token),
+            color: getComputedStyle(element).color,
+            inherited: getComputedStyle(element.parentElement).color,
+          };
+        } finally {
+          if (previousStyle === null) element.removeAttribute("style");
+          else element.setAttribute("style", previousStyle);
+        }
+      });
+    assert.equal(fallback.token, "");
+    assert.equal(fallback.color, fallback.inherited);
+  }
   await gravity.native.evaluate((element) => element.click());
   const volume = await explainedAction(
     card,
