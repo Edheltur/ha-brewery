@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" xml:space="preserve" width="1120" height="3190" viewBox="0 0 1120 3190" role="img" aria-labelledby="title desc"><title id="title">Охмеление: композиция ключевых экранов</title><desc id="desc">Тринадцать состояний и фрагментов шириной 360 CSS px: сводка партии, выбор упаковки, паспорт, выбор карточки сорта, полный редактор с успешным результатом, уточнение, отчёт, отсутствие входов, неизвестный F, улучшение на пределе, ручной ввод и немассовая доза, неполные оценки и ошибки полей, конфликты чтения/записи и восстановление в открытом и закрытом редакторе. Все числа условные.</desc><style>text{font-family:Roboto,Noto Sans,DejaVu Sans,sans-serif;font-size:13px;fill:#222}.h{font-size:17px;font-weight:700}.b{font-weight:600}.m{font-size:12px;fill:#666}.action{fill:#fff;font-weight:600}</style><rect width="1120" height="3190" fill="#f5f5f5"/><g transform="translate(10 24)">
+<svg xmlns="http://www.w3.org/2000/svg" xml:space="preserve" width="1120" height="3190" viewBox="0 0 1120 3190" role="img" aria-labelledby="title desc"><title id="title">Охмеление: композиция ключевых экранов</title><desc id="desc">Четырнадцать состояний и фрагментов шириной 360 CSS px: сводка партии, выбор упаковки, паспорт, выбор карточки сорта, полный редактор с успешным результатом, уточнение, отчёт, отсутствие входов, неизвестный F, улучшение на пределе, ручной ввод и немассовая доза, неполные оценки и ошибки полей, конфликты чтения/записи и восстановление в открытом и закрытом редакторе. Все числа условные.</desc><style>text{font-family:Roboto,Noto Sans,DejaVu Sans,sans-serif;font-size:13px;fill:#222}.h{font-size:17px;font-weight:700}.b{font-weight:600}.m{font-size:12px;fill:#666}.action{fill:#fff;font-weight:600}</style><rect width="1120" height="3190" fill="#f5f5f5"/><g transform="translate(10 24)">
 <rect width="360" height="470" rx="12" fill="#fff" stroke="#ddd"/>
 <text x="16" y="28" class="h">Партия · Технология</text>
 <text x="16" y="52">Обзор               Технология               Состав</text>
@@ -149,7 +149,43 @@
 <text x="16" y="312" class="m">Коэффициент F</text><text x="344" y="312" text-anchor="end">0,9781</text>
 <text x="16" y="333" class="m">Урожай · Германия</text><text x="344" y="333" text-anchor="end">2025</text>
 <text x="16" y="354" class="m">Перефасовка / покупка</text><text x="344" y="354" text-anchor="end">11.2026 / 12.2026</text></g>
-<g transform="translate(380 1716)"><rect width="360" height="520" rx="12" fill="#fff" stroke="#ddd"/><text x="16" y="28" class="h">Горечь</text><text x="16" y="54" class="m">Расчётная цель</text><text x="192" y="54" class="m">Текущий прогноз</text><text x="16" y="78" class="h">25,4 IBU</text><text x="192" y="78" class="h">—</text><text x="16" y="102" class="m">Авторская оценка · 28 IBU</text><text x="16" y="130" class="m">Неизвестен F выбранной упаковки</text><text x="16" y="148" class="m">Реальный прогноз недоступен</text><path d="M16 163H344" stroke="#ddd"/><text x="16" y="187" class="b">Сравнение прогнозов</text><text x="16" y="232" class="m">По этикетке · условный F=1</text><text x="344" y="232" class="b" text-anchor="end">25,4 IBU</text><text x="16" y="252" class="m">Условный диапазон: 24,9–26,1 IBU · 9/9</text><text x="16" y="297" class="m">Со старением: подбор недоступен</text><path d="M16 309H344" stroke="#ddd"/><text x="16" y="332" class="b">Сравнение навесок</text><text x="16" y="355" class="b">Northern Brewer · 60 мин</text><text x="16" y="375" class="m">Рецепт</text><text x="148" y="375" text-anchor="end">25 г</text><text x="192" y="375" class="m">По этикетке</text><text x="344" y="375" text-anchor="end">27,1 г</text><text x="192" y="394" class="m">Текущая</text><text x="344" y="394" class="b" text-anchor="end">25 г</text><text x="16" y="422" class="b">East Kent Goldings · 10 мин</text><text x="16" y="442" class="m">Рецепт</text><text x="148" y="442" text-anchor="end">15 г</text><text x="192" y="442" class="m">По этикетке</text><text x="344" y="442" text-anchor="end">15 г</text><text x="192" y="461" class="m">Текущая</text><text x="344" y="461" class="b" text-anchor="end">15 г</text><rect x="16" y="470" width="328" height="32" rx="16" fill="#fff" stroke="#007c9e"/><text x="180" y="491" style="fill:#007c9e" text-anchor="middle">Применить по этикетке</text></g>
+<g transform="translate(380 1716)">
+<rect width="360" height="510" rx="12" fill="#fff" stroke="#ddd"/>
+<text x="16" y="28" class="h">Горечь · частичный результат</text>
+<text x="16" y="54" class="m">Расчётная цель</text><text x="192" y="54" class="m">Текущий прогноз</text>
+<text x="16" y="78" class="h">25,4 IBU</text><text x="192" y="78" class="h">—</text>
+<text x="16" y="102" class="m">Авторская оценка · 28 IBU</text>
+<text x="16" y="130" class="m">Нужен год урожая или дата упаковки</text>
+<text x="16" y="151" class="m">Диапазон IBU недоступен</text>
+<path d="M16 166H344" stroke="#ddd"/>
+<text x="16" y="188" class="b">По этикетке</text>
+<text x="16" y="210" class="m">Условный прогноз (F=1)</text><text x="344" y="210" text-anchor="end">25,4 IBU</text>
+<text x="16" y="232" class="m">Условный диапазон: 24,9–26,1 IBU · 9/9</text>
+<path d="M16 247H344" stroke="#ddd"/>
+<text x="16" y="270" class="b">Сравнение навесок</text>
+<text x="16" y="294" class="b">Northern Brewer · 60 мин</text>
+<text x="16" y="315" class="m">По рецепту</text><text x="344" y="315" text-anchor="end">25 г</text>
+<text x="16" y="335" class="m">По этикетке</text><text x="344" y="335" text-anchor="end">27,1 г</text>
+<text x="16" y="355" class="m">Текущая</text><text x="344" y="355" text-anchor="end">25 г</text>
+<text x="16" y="382" class="b">East Kent Golding · 10 мин</text>
+<text x="16" y="402" class="m">Вне группы коррекции</text>
+<text x="16" y="423" class="m">По рецепту</text><text x="344" y="423" text-anchor="end">15 г</text>
+<text x="16" y="443" class="m">По этикетке</text><text x="344" y="443" text-anchor="end">15 г</text>
+<text x="16" y="463" class="m">Текущая</text><text x="344" y="463" text-anchor="end">15 г</text>
+<text x="16" y="490" class="b">Основания расчёта</text>
+</g>
+<g transform="translate(380 2910)">
+<rect width="360" height="241" rx="12" fill="#fff" stroke="#ddd"/>
+<text x="16" y="28" class="h">Горечь · QA-01-R3</text>
+<text x="16" y="54" class="m">Расчётная цель</text><text x="192" y="54" class="m">Текущий прогноз</text>
+<text x="16" y="78" class="h">15,8 IBU</text><text x="192" y="78" class="h">—</text>
+<text x="16" y="102" class="m">Авторская оценка · 28 IBU</text>
+<text x="16" y="127" class="m">Выберите пачки для внесений</text>
+<text x="16" y="148" class="m">Диапазон IBU недоступен</text>
+<text x="16" y="169" class="m">Альтернативные навески недоступны</text>
+<text x="16" y="196" class="b">Основания расчёта</text>
+<text x="16" y="220" class="m">Охват · 0/? · проверено / всего</text>
+</g>
 <g transform="translate(750 1716)">
 <rect width="360" height="580" rx="12" fill="#fff" stroke="#ddd"/>
 <text x="16" y="28" class="h">Горечь</text>
