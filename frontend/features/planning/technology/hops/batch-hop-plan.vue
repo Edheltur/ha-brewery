@@ -175,13 +175,12 @@ function back() {
   return true;
 }
 function focusRecoveryOwner() {
-  const target = unresolved.value
+  const recovery = unresolved.value
     ? canRecheck.value
       ? recoveryButton.value
       : recoveryNotice.value
-    : editing.value
-      ? editHeading.value
-      : undefined;
+    : undefined;
+  const target = recovery ?? (editing.value ? editHeading.value : undefined);
   target?.focus();
   return Boolean(target);
 }

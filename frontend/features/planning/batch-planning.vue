@@ -313,6 +313,7 @@ const {
     ),
   leaveAfterMissing: () => leaveAfterMissing(),
 });
+const waterPlan = useTemplateRef<InstanceType<typeof BatchWaterPlan>>("waterPlan");
 const hopEditor = useTemplateRef<InstanceType<typeof BatchHopPlan>>("hopEditor");
 const hopRecoverySlot = useTemplateRef<HTMLElement>("hopRecoverySlot");
 function focusBatchTab() {
@@ -325,10 +326,8 @@ function recoverTechnology() {
   void nextTick(() => {
     if (tab.value !== "technology") return;
     if (hopEditor.value?.focusRecoveryOwner()) return;
-    const owner = waterDirty.value
-      ? (formView.value?.$el as HTMLElement | undefined)
-      : grainHeading.value;
-    if (owner instanceof HTMLElement && owner.isConnected) owner.focus();
+    if (waterDirty.value && waterPlan.value?.focusRecoveryOwner()) return;
+    if (grainHeading.value) grainHeading.value.focus();
     else focusBatchTab();
   });
 }
@@ -420,7 +419,7 @@ function selectTab(name: string) {
 }
 
 function restoreStartTab() {
-  if (entry.value === "start" && tab.value !== "technology") tab.value = "technology";
+  if (entry.value === "start" && props.tab !== "technology") tab.value = "technology";
 }
 onMounted(restoreStartTab);
 watch(attached, (active) => {
@@ -1101,6 +1100,7 @@ watch(technologyEditable, (editable) => {
           </ha-button>
         </section>
         <BatchWaterPlan
+          ref="waterPlan"
           :batch="batch"
           :id="id"
           :editor="waterEditor"

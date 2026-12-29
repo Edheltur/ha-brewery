@@ -3437,7 +3437,9 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   expect(root.getElementById("batch-panel-technology")!.style.display).toBe("none");
   await click("Finish the technology settings");
   await nextTick();
-  expect(root.activeElement).toBe(savedEditor);
+  expect(root.activeElement).toBe(
+    savedEditor?.closest("section")?.querySelector(".editor-heading h3"),
+  );
   expect(input("mash_water_volume").closest("form")).toBe(savedEditor);
   expect(input("sparge_water_reserve_volume").value).toBe("2,5");
   expect(callWS.mock.calls).toHaveLength(callsBeforeTabs);
