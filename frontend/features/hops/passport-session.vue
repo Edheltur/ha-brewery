@@ -69,6 +69,10 @@ function displayDate(fact: HopFacts["retail_repacked"]) {
   return formatter.format(new Date(`${fact.value}-01T00:00:00Z`));
 }
 
+const pickNumbers = computed(() =>
+  passportNameNumbers(passports.value.map(({ package: pack }) => pack)),
+);
+
 const rows = computed(() => {
   const groups = new Map<string, string[]>();
   const entries = passports.value.map((row) => {
@@ -85,21 +89,31 @@ const rows = computed(() => {
       .join(" · ");
     const retail = displayDate(facts.retail_repacked);
     const purchase = displayDate(facts.purchased);
-    const key = passportDisplayKey(facts);
-    const group = groups.get(key) ?? [];
-    group.push(id);
-    groups.set(key, group);
-    return { row, id, name, details, retail, purchase, group };
+    const key = managing.value ? passportDisplayKey(facts) : undefined;
+    if (key !== undefined) {
+      const group = groups.get(key) ?? [];
+      group.push(id);
+      groups.set(key, group);
+    }
+    return { row, id, name, details, retail, purchase, key };
   });
   for (const group of groups.values()) group.sort();
   return entries.map((entry) => {
-    const number = entry.group.length > 1 ? entry.group.indexOf(entry.id) + 1 : undefined;
+    const group = entry.key === undefined ? undefined : groups.get(entry.key);
+    const number =
+      entry.key === undefined
+        ? pickNumbers.value.get(entry.id)?.number
+        : group && group.length > 1
+          ? group.indexOf(entry.id) + 1
+          : undefined;
     return { ...entry, number, displayName: number ? `${entry.name} · №${number}` : entry.name };
   });
 });
 watch(
   passports,
-  (current) => emit("numbers", passportNameNumbers(current.map(({ package: pack }) => pack))),
+  () => {
+    if (!managing.value) emit("numbers", pickNumbers.value);
+  },
   { flush: "sync" },
 );
 const editor = shallowRef<{ passport?: HopPassport }>();

@@ -231,13 +231,13 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
     ...passport,
     id: `${digit}474fa11-a72c-4a94-8b2a-0a4864da7a11`,
   }));
-  const distinctPassports = ["2027-01", "2027-02"].map((purchase, index) => {
+  const mixedNamePassports = ["2027-01", "2027-02", "2027-02"].map((purchase, index) => {
     const pack = identicalPassports[index]!;
     return {
       ...pack,
       facts: {
         ...pack.facts,
-        harvest_year: { value: 2024 + index, source: "reported" },
+        harvest_year: { value: 2025, source: "reported" },
         purchased: { precision: "month", value: purchase, source: "reported" },
       },
     };
@@ -403,7 +403,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
             ...(collisions
               ? identicalPassports.map((pack) => ({ package: pack, revision: 1 }))
               : sameNamePackages
-                ? distinctPassports.map((pack) => ({ package: pack, revision: 1 }))
+                ? mixedNamePassports.map((pack) => ({ package: pack, revision: 1 }))
                 : [{ package: livePassport, revision: newPinRevision }]),
             ...(stateChurn ? [{ package: ekgPin.passport, revision: 1 }] : []),
           ];
@@ -414,7 +414,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
         case "brewery/batches/search_hop_calculation":
         case "brewery/batches/range_hop_calculation": {
           if (sameNamePackages) {
-            const selected = distinctPassports.find(
+            const selected = mixedNamePassports.find(
               ({ id }) => id === request.additions?.[0]?.package_id,
             );
             const missing = { status: "missing_input" };
@@ -1118,31 +1118,36 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
     grams()!.value = "0,000";
     grams()!.dispatchEvent(new Event("input", { bubbles: true }));
     const openPicker = () => row().querySelector<HTMLElement>(".assignment ha-button")!.click();
-    for (const [index, pack] of distinctPassports.entries()) {
+    const choices = () => [...hops()!.querySelectorAll<HTMLElement>(".passport-choice")];
+    const numbers = () => choices().map((choice) => choice.textContent?.match(/№\d+/)?.[0]);
+    for (const [index, pack] of mixedNamePassports.entries()) {
       openPicker();
-      await waitForUi(() => expect(hops()!.querySelectorAll(".passport-choice")).toHaveLength(2));
-      const choice = hops()!.querySelectorAll<HTMLElement>(".passport-choice")[index]!;
-      expect(choice.textContent).not.toContain("№");
-      choice.click();
+      await waitForUi(() => expect(numbers()).toEqual(["№1", "№2", "№3"]));
+      if (index > 0) expect(choices()[index - 1]?.getAttribute("aria-current")).toBe("true");
+      const number = numbers()[index];
+      choices()[index]!.click();
       await waitForUi(() => {
-        expect(row().querySelector(".package")?.textContent).toMatch(
-          new RegExp(`Label AA 9 %\\s+· №${index + 1}`),
-        );
+        expect(row().querySelector(".package")?.textContent?.match(/№\d+/)?.[0]).toBe(number);
+        expect(row().querySelector(".package")?.textContent).toContain("Label AA 9 %");
         expect(hops()!.querySelector(".addition-basis ul")?.textContent).toContain("12/10/2026");
       });
       const label = row().querySelector(".package")!.textContent;
       expect(label).not.toContain(pack.id);
-      expect(label).not.toMatch(/2027|2024|2025|12\/10\/2026/);
+      expect(label).not.toMatch(/2027|2025|12\/10\/2026/);
       expect(grams()?.value).toBe("0,000");
     }
     openPicker();
-    await waitForUi(() => expect(button("No package")).toBeTruthy());
+    await waitForUi(() => {
+      expect(numbers()).toEqual(["№1", "№2", "№3"]);
+      expect(choices()[2]?.getAttribute("aria-current")).toBe("true");
+      expect(button("No package")).toBeTruthy();
+    });
     button("No package")!.click();
     await waitForUi(() => expect(row().querySelector(".package")).toBeNull());
     expect(row().querySelector(".variety-field ha-input")).toHaveProperty("value", original.name);
     expect(grams()?.value).toBe("0,000");
     expect(callWS.mock.calls.filter(([r]) => r.type === "brewery/hop_packages/list")).toHaveLength(
-      3,
+      4,
     );
     expect(
       callWS.mock.calls.filter(([r]) => /search_hop|range_hop|save_hop/.test(r.type)),
