@@ -181,6 +181,9 @@
           "observe_wort": {
             "title": "Измерить сусло"
           },
+          "refine_hop_weights": {
+            "title": "Уточнить навески хмеля"
+          },
           "start_boil": {
             "title": "Начать кипячение"
           }
@@ -236,6 +239,9 @@
           },
           "measure_end_volume": {
             "title": "Записать объём конца кипа"
+          },
+          "refine_hop_weights": {
+            "title": "Уточнить навески хмеля"
           },
           "finish_boil": {
             "title": "Закончить кипячение"

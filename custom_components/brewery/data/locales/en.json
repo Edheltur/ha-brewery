@@ -181,6 +181,9 @@
           "observe_wort": {
             "title": "Measure wort"
           },
+          "refine_hop_weights": {
+            "title": "Refine hop doses"
+          },
           "start_boil": {
             "title": "Start boil"
           }
@@ -236,6 +239,9 @@
           },
           "measure_end_volume": {
             "title": "Record post-boil volume"
+          },
+          "refine_hop_weights": {
+            "title": "Refine hop doses"
           },
           "finish_boil": {
             "title": "Finish boil"

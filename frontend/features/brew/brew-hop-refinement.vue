@@ -19,6 +19,7 @@ const props = defineProps<{
   live: boolean;
   disabled: boolean;
   hidden: boolean;
+  offered: boolean;
   stageFocus: () => HTMLElement | null;
   mutate: (request: BrewRequest, isCurrent?: () => boolean) => Promise<BrewMutation>;
   readSnapshot: (isCurrent?: () => boolean) => Promise<BrewState>;
@@ -44,7 +45,9 @@ watch(
   },
   { immediate: true },
 );
-const context = computed(() => (expired.value ? undefined : props.state.hop_refinement));
+const context = computed(() =>
+  props.offered && !expired.value ? props.state.hop_refinement : undefined,
+);
 const enabled = computed(() => props.live && !props.disabled && !props.hidden && canBrew.value);
 const result = shallowRef<Result>();
 const action = shallowRef<"calculate" | "save">();
@@ -96,10 +99,10 @@ function detachWrite() {
 }
 
 watch(
-  expired,
-  (closed) => {
-    // Keep the unresolved attempt available for readback after the deadline.
-    if (closed) detachWrite();
+  () => Boolean(context.value),
+  (open) => {
+    // Keep the unresolved attempt available when the server or the deadline closes the window.
+    if (!open) detachWrite();
   },
   { flush: "sync" },
 );

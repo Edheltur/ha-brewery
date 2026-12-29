@@ -41,6 +41,29 @@ module.exports = {
       assert.deepEqual(await counts(), before);
     };
     const search = await button("brew.hop_refinement.search");
+    const beforeOrder = await counts();
+    const originalOrder = await page.evaluate(() => fixture.hopSnapshot().commands);
+    const order = () =>
+      card.locator(".commands").evaluate((container) => {
+        const sample = container.querySelector('ha-button[id$="-measurement:sample"]');
+        const refinement = container.querySelector("#brew-hop-refinement-search");
+        return refinement.compareDocumentPosition(sample);
+      });
+    assert.equal(await search.count(), 1);
+    assert.ok((await order()) & 2, "Pinned refinement follows the measurement");
+    await page.evaluate((commands) => {
+      const row = commands.find(({ action_type }) => action_type === "hop_refinement");
+      fixture.hopContext({ commands: [row, ...commands.filter((item) => item !== row)] });
+    }, originalOrder);
+    assert.ok(
+      (await order()) & 4,
+      "An earlier pinned command moves the refinement before the measurement",
+    );
+    assert.equal(await search.count(), 1);
+    assert.equal(await search.isEnabled(), true);
+    await page.evaluate((commands) => fixture.hopContext({ commands }), originalOrder);
+    assert.ok((await order()) & 2);
+    assert.deepEqual(await counts(), beforeOrder);
     const leave = await button("brew.hop_refinement.leave");
     const apply = await button("brew.hop_refinement.apply");
     const transition = card.locator(".transition").getByRole("button");
@@ -116,7 +139,11 @@ module.exports = {
     await leave.press("Enter");
     await search.waitFor();
     assert.equal(await active(search), true, "Leaving must return focus to Search");
-    assert.ok(Math.abs((await page.evaluate(() => window.scrollY)) - scroll) <= 35);
+    const afterLeave = await page.evaluate(() => window.scrollY);
+    assert.ok(
+      Math.abs(afterLeave - scroll) <= 35,
+      `Leaving changed scroll from ${scroll} to ${afterLeave}`,
+    );
     await search.press("Enter");
     await apply.waitFor();
     return {

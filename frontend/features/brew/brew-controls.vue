@@ -140,6 +140,21 @@ const commandRows = computed(() => {
   });
 });
 
+const orderedRows = computed(() => {
+  const rows = commandRows.value.map<{
+    key: string;
+    row?: (typeof commandRows.value)[number];
+    refinement?: true;
+  }>((row) =>
+    row.actions[0].action_type === "hop_refinement"
+      ? { key: "hop-refinement", refinement: true }
+      : { key: `command:${row.key}`, row },
+  );
+  // Keep the owner mounted after the command disappears so an unresolved write can be checked.
+  if (!rows.some(({ key }) => key === "hop-refinement")) rows.push({ key: "hop-refinement" });
+  return rows;
+});
+
 function availableAction(command: BrewAction) {
   return !command.parameters.unavailable_reason;
 }
@@ -1447,41 +1462,45 @@ const showCommand = useDelayedPending(() => inFlight.value);
           {{ i18n.t("brew.messages.revision_conflict") }}
         </p>
       </template>
-      <div v-if="!draft && commandRows.length" class="commands">
-        <BrewActionRow
-          v-for="row in commandRows"
-          :key="row.key"
-          :id="commandRowId(row.key)"
-          :label="rowTitle(row)"
-          :accessible-label="
-            row.portion
-              ? i18n.t('brew.messages.volume_at_reference', {
-                  volume: rowTitle(row) ?? '',
-                  temperature: display.quantity(row.portion.temperature) ?? '',
-                })
-              : undefined
-          "
-          :icon="actionIcon(row.actions[0])"
-          :details="rowDetails(row)"
-          :temperature="row.portion && display.quantity(row.portion.temperature)"
-          :sparge="row.sparge"
-          :can-brew="canBrew"
-          :disabled="disabled || !row.actions.some(availableAction)"
-          :pending="row.actions.some(({ name }) => name === inFlight)"
-          :indicator="!row.actions[0].form.schema.length"
-          @activate="openRow(row, $event.currentTarget)"
-        />
+      <div class="commands">
+        <template v-for="{ key, row, refinement } in orderedRows" :key="key">
+          <BrewActionRow
+            v-if="row && !draft"
+            :id="commandRowId(row.key)"
+            :label="rowTitle(row)"
+            :accessible-label="
+              row.portion
+                ? i18n.t('brew.messages.volume_at_reference', {
+                    volume: rowTitle(row) ?? '',
+                    temperature: display.quantity(row.portion.temperature) ?? '',
+                  })
+                : undefined
+            "
+            :icon="actionIcon(row.actions[0])"
+            :details="rowDetails(row)"
+            :temperature="row.portion && display.quantity(row.portion.temperature)"
+            :sparge="row.sparge"
+            :can-brew="canBrew"
+            :disabled="disabled || !row.actions.some(availableAction)"
+            :pending="row.actions.some(({ name }) => name === inFlight)"
+            :indicator="!row.actions[0].form.schema.length"
+            @activate="openRow(row, $event.currentTarget)"
+          />
+          <BrewHopRefinement
+            v-else-if="!row"
+            class="refinement-command"
+            :offered="Boolean(refinement)"
+            :hidden="Boolean(draft)"
+            :state="state"
+            :live="live"
+            :disabled="disabled"
+            :mutate="mutate"
+            :read-snapshot="readSnapshot"
+            :stage-focus="() => stageHeading"
+          />
+        </template>
       </div>
     </ExpandableSection>
-    <BrewHopRefinement
-      :hidden="Boolean(draft)"
-      :state="state"
-      :live="live"
-      :disabled="disabled"
-      :mutate="mutate"
-      :read-snapshot="readSnapshot"
-      :stage-focus="() => stageHeading"
-    />
     <ha-alert
       v-if="failure && !failure.fieldMessageKey && !confirmation"
       alert-type="error"
@@ -1564,6 +1583,9 @@ const showCommand = useDelayedPending(() => inFlight.value);
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
   gap: var(--ha-space-2, 8px);
+}
+.refinement-command {
+  grid-column: 1 / -1;
 }
 .brew-controls,
 .operations,
