@@ -39,7 +39,6 @@ async function openPreparation(
   };
   let revision = 4;
   let prechiller = !initiallyWaterOnly;
-  let dueDate = "2026-12-03";
   let volume = 26.125;
   const connection = Object.assign(new EventTarget(), {
     connected: true,
@@ -66,9 +65,8 @@ async function openPreparation(
           recipe_name: stout.recipe.beerjson.name,
           revision,
           recipe_revision: 2,
-          suggest_ice: prechiller,
           preparation_tasks: [
-            ...(prechiller ? [{ kind: ice, recipe_name: "Porter {A}", due_date: dueDate }] : []),
+            ...(prechiller ? [{ kind: ice, recipe_name: "Porter {A}" }] : []),
             { kind: water, recipe_name: "Porter {A}", water_l: volume },
           ],
         };
@@ -111,9 +109,9 @@ async function openPreparation(
     request,
     ice,
     water,
-    async refresh(next?: { prechiller?: boolean; dueDate?: string; volume?: number }) {
+    async refresh(next?: { prechiller?: boolean; plannedAt?: string; volume?: number }) {
       prechiller = next?.prechiller ?? prechiller;
-      dueDate = next?.dueDate ?? dueDate;
+      if (next?.plannedAt) planned.brew.planned_at = next.plannedAt;
       volume = next?.volume ?? volume;
       const reads = callWS.mock.calls.filter(([{ type }]) => type === "brewery/batches/get").length;
       revision++;
@@ -335,9 +333,8 @@ it("sends selected preparation from a saved plan and retries only failed rows", 
   const [iceBox, waterBox] = panel.querySelectorAll<HaCheckbox>("ha-checkbox");
   expect(iceBox.checked).toBe(true);
   expect(waterBox.checked).toBe(true);
-  expect(panel.querySelector("time")?.dateTime).toBe("2026-12-03");
   expect(panel.textContent).not.toContain("Porter {A}");
-  expect(root.textContent).toContain("Freeze ice for the pre-chiller 3–4 days");
+  expect(root.textContent).not.toContain("3–4 days");
 
   iceBox.click();
   waterBox.click();
@@ -382,7 +379,7 @@ it("adds new preparation tasks without repeating stable confirmations and isolat
     .mockResolvedValueOnce({ added: ["collect_ro_water"], failed: [], uncertain: [] })
     .mockReturnValueOnce(late.promise)
     .mockResolvedValueOnce({
-      added: ["freeze_prechiller_ice"],
+      added: [],
       entity_id: "todo.brewery",
       failed: ["collect_ro_water"],
       uncertain: [],
@@ -401,15 +398,17 @@ it("adds new preparation tasks without repeating stable confirmations and isolat
   await waitForUi(() =>
     expect(calls.mock.calls[1]).toEqual([{ ...request, expected_revision: 6, selected: [ice] }]),
   );
-  await refresh({ dueDate: "2026-12-04", volume: 31 });
+  await refresh({ volume: 31 });
   late.resolve({ added: [ice], failed: [], uncertain: [] });
   await waitForUi(() => expect(send()?.disabled).toBe(false));
-  expect(rows().map((row) => row.querySelector<HaCheckbox>("ha-checkbox")?.checked)).toEqual([
-    true,
-    true,
-  ]);
+  expect(rows()[0].querySelector("ha-checkbox")).toBeNull();
+  expect(rows()[0].textContent).toContain("Added");
+  expect(rows()[1].querySelector<HaCheckbox>("ha-checkbox")?.checked).toBe(true);
   send().click();
   await waitForUi(() => expect(panel.textContent).toContain("Some items"));
+  expect(calls.mock.calls[2]).toEqual([
+    { ...request, expected_revision: 7, selected: ["collect_ro_water"] },
+  ]);
   await refresh({ volume: 32 });
   expect(rows()[0].querySelector("ha-checkbox")).toBeNull();
   await waitForUi(() =>
@@ -580,16 +579,36 @@ it("applies a late result while only a neighboring preparation proposal changes"
   const calls = vi.fn().mockReturnValueOnce(write.promise);
   const { panel, refresh, request, ice, water } = await openPreparation(calls);
   panel.querySelector("ha-button")!.click();
-  await refresh({ dueDate: "2026-12-04" });
+  await refresh({ volume: 31 });
   write.resolve({ entity_id: "todo.brewery", added: [ice, water], failed: [], uncertain: [] });
   const [iceRow, waterRow] = panel.querySelectorAll("li");
-  await waitForUi(() => expect(waterRow.textContent).toContain("Added"));
-  expect(iceRow.querySelector("time")?.dateTime).toBe("2026-12-04");
-  expect(iceRow.querySelector<HaCheckbox>("ha-checkbox")?.checked).toBe(true);
-  expect(iceRow.textContent).not.toContain("Added");
+  await waitForUi(() => expect(iceRow.textContent).toContain("Added"));
+  expect(waterRow.querySelector<HaCheckbox>("ha-checkbox")?.checked).toBe(true);
+  expect(waterRow.textContent).not.toContain("Added");
   expectDestination(panel, "/todo?entity_id=todo.brewery");
   expect(calls.mock.calls).toEqual([[{ ...request, selected: [ice, water] }]]);
 });
+
+it.each(["Added", "Outcome unconfirmed"])(
+  "preserves ice outcome %s when only the brew date changes",
+  async (outcome) => {
+    const calls = vi.fn().mockResolvedValue({
+      added: outcome === "Added" ? ["freeze_prechiller_ice"] : [],
+      uncertain: outcome === "Added" ? [] : ["freeze_prechiller_ice"],
+      failed: [],
+    });
+    const { panel, refresh, request, ice } = await openPreparation(calls);
+    const [iceRow, waterRow] = panel.querySelectorAll("li");
+    waterRow.querySelector<HaCheckbox>("ha-checkbox")!.click();
+    panel.querySelector("ha-button")!.click();
+    await waitForUi(() => expect(iceRow.textContent).toContain(outcome));
+    await refresh({ plannedAt: "2026-12-10T10:00:00+05:00" });
+    expect(panel.querySelectorAll("li")[0]).toBe(iceRow);
+    expect(iceRow.textContent).toContain(outcome);
+    expect(iceRow.querySelector("ha-checkbox")).toBeNull();
+    expect(calls.mock.calls).toEqual([[{ ...request, selected: [ice] }]]);
+  },
+);
 
 it("requires a fresh plan after a preparation revision conflict before retrying", async () => {
   const calls = vi

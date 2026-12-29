@@ -1156,12 +1156,6 @@ watch(technologyEditable, (editable) => {
           />
         </template>
         <template #actions>
-          <ContextMessage
-            v-if="batchState === 'planned' && batch.suggest_ice"
-            severity="info"
-            icon="mdi:snowflake"
-            >{{ i18n.t("ui.planning.prepare_ice") }}</ContextMessage
-          >
           <BatchPreparation
             v-if="mountedPreparationPlan"
             v-show="preparationPlan && !entry && hass?.user"

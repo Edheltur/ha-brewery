@@ -187,7 +187,8 @@ class BatchPlanningTest(unittest.TestCase):
             with self.assertRaises(RecipeScalingError):
                 preview(16, 0)
             self.assertTrue(
-                self.planning.scaling_outdated(batch.payload, recipe.payload)
+                self.planning.checked_effective_recipe(batch.payload, recipe.payload)
+                is None
             )
             self.planning.create(recipe_id, _PLANNED_AT, **_VOLUMES)
 
@@ -1022,7 +1023,9 @@ class BatchPlanningTest(unittest.TestCase):
             0,
             expected_revision=recipe.revision,
         )
-        self.assertTrue(self.planning.scaling_outdated(scaled.payload, changed.payload))
+        self.assertIsNone(
+            self.planning.checked_effective_recipe(scaled.payload, changed.payload)
+        )
         updated_residual = self.planning.update_water_volumes(
             batch_id,
             expected_revision=scaled.revision,
@@ -1032,7 +1035,10 @@ class BatchPlanningTest(unittest.TestCase):
             **water,
         )
         self.assertTrue(
-            self.planning.scaling_outdated(updated_residual.payload, changed.payload)
+            self.planning.checked_effective_recipe(
+                updated_residual.payload, changed.payload
+            )
+            is None
         )
         self.assertEqual(
             updated_residual.payload["water_plan"], scaled.payload["water_plan"]

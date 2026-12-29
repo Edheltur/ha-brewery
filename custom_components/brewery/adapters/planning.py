@@ -11,6 +11,8 @@ from ..documents.batch_planning import (
     InverseWaterCalculation,
     WaterPlanAcceptance,
     default_mash_ph_target,
+    juice_base_status,
+    parse_planned_at,
     validate_milling_selection,
 )
 from ..documents.beerjson_export import is_completed_brew
@@ -30,11 +32,14 @@ from ..domain.calculations.hop_recommendation import first_correction_group
 from ..domain.calculations.kettle_volume import planned_post_boil_l
 from ..domain.calculations.preparation import preparation_tasks, suggests_ice
 from ..domain.calculations.recipe_scaling import RecipeScalingError
-from ..domain.calculations.recipe_style import bjcp_family, resolve_bjcp_style
+from ..domain.calculations.recipe_style import (
+    bjcp_family,
+    recipe_style_ranges,
+    resolve_bjcp_style,
+)
 from ..domain.calculations.water_volumes import (
     WaterVolumeDefaults,
     extract_main_water_required,
-    has_juice_base,
     liters,
     uses_total_water,
     water_volume_defaults,
@@ -204,12 +209,6 @@ def _result(document: StoredDocument[Batch]) -> BatchResult:
     return {"batch": document.payload, "revision": document.revision}
 
 
-def _parse_planned_at(timestamp: str) -> datetime:
-    if timestamp.endswith("z"):
-        timestamp = timestamp[:-1] + "Z"
-    return datetime.fromisoformat(timestamp)
-
-
 def active_brews(store: DocumentStore) -> list[ActiveBrewEntry]:
     """Read active membership and pinned recipe labels from projections."""
     entries: list[ActiveBrewEntry] = [
@@ -225,7 +224,7 @@ def active_brews(store: DocumentStore) -> list[ActiveBrewEntry]:
     return sorted(
         entries,
         key=lambda entry: (
-            _parse_planned_at(entry["started_at"]),
+            parse_planned_at(entry["started_at"]),
             entry["batch_id"],
         ),
     )
@@ -257,7 +256,7 @@ def _list(store: DocumentStore) -> list[BatchListEntry]:
     epoch = datetime(1970, 1, 1, tzinfo=UTC)
 
     def order(entry: BatchListEntry) -> tuple[int, timedelta, str]:
-        instant = _parse_planned_at(entry["planned_at"])
+        instant = parse_planned_at(entry["planned_at"])
         elapsed = instant - epoch
         if entry["status"] == "planned" and instant >= now:
             return 0, elapsed, entry["batch_id"]
@@ -272,6 +271,7 @@ def _project_process_and_diagnostics(
     original: Recipe,
     recipe_revision: int,
     style: Style | None,
+    original_volumes: WaterVolumeDefaults | ValueError | OverflowError,
 ) -> None:
     selected = select_process(
         loader,
@@ -292,17 +292,10 @@ def _project_process_and_diagnostics(
         )
         if extract_main_water_required(original, main_l):
             result["extract_main_water_required"] = True
-        if original["beerjson"]["type"] == "mead" and main_l == 0:
-            confirmation = result["batch"].get("clarifications", {}).get("process")
-            if not has_juice_base(original):
-                result["juice_base_status"] = "missing"
-            elif not (
-                confirmation
-                and confirmation.get("liquid_base_confirmed")
-                and confirmation["recipe_revision"] == recipe_revision
-                and confirmation["recipe_id"] == original["id"]
-            ):
-                result["juice_base_status"] = "confirmation_required"
+        if status := juice_base_status(
+            result["batch"], original, recipe_revision, main_l
+        ):
+            result["juice_base_status"] = status
     if selected.selection["status"] == "ready":
         result["start_form"] = {
             "schema": [
@@ -333,10 +326,11 @@ def _project_process_and_diagnostics(
         process,
         mode=selected.selection.get("mode"),
         original=original,
+        original_volumes=original_volumes,
         saved_volumes=("mash_water_volume" in plan, "sparge_water_volume" in plan),
     )
     result["diagnostics"] = diagnostics + style_diagnostics(
-        effective["beerjson"], style
+        recipe_style_ranges(effective["beerjson"], style)
     )
 
 
@@ -400,7 +394,7 @@ def _get(
     if recipe is None and (snapshot := brew.get("recipe")) is not None:
         historical_match = match if "bjcp_style" in result else None
         result["diagnostics"] = style_diagnostics(
-            snapshot["beerjson"], historical_match
+            recipe_style_ranges(snapshot["beerjson"], historical_match)
         )
         result["grain_snapshot"] = _grain_view(
             snapshot, batch.get("clarifications", {})
@@ -420,24 +414,29 @@ def _get(
         mash = plan.get("mash_water_volume")
         sparge = plan.get("sparge_water_volume")
         reserve = plan.get("sparge_water_reserve_volume")
-        planned_at = _parse_planned_at(brew["planned_at"]).astimezone(
+        planned_at = parse_planned_at(brew["planned_at"]).astimezone(
             ZoneInfo(time_zone)
         )
         result["recipe_name"] = recipe.payload["beerjson"]["name"]
         result["recipe_revision"] = recipe.revision
         result["author_mash_ph"] = _author_mash_ph(recipe.payload)
         result["water_targets"] = recipe_targets_mg_l(recipe.payload)
+        water_error: ValueError | OverflowError | None = None
         try:
-            original_mash, original_sparge, _ = water_volume_defaults(recipe.payload)
-        except ValueError, OverflowError:
-            original_mash = original_sparge = None
+            original_volumes = water_volume_defaults(recipe.payload)
+        except (ValueError, OverflowError) as error:
+            water_error = error
+            original_volumes = WaterVolumeDefaults(None, None)
+        original_mash, original_sparge, _ = original_volumes
         result["original_water_volumes"] = {
             "mash": original_mash,
             "sparge": original_sparge,
         }
-        result["scaling_outdated"] = planning.scaling_outdated(batch, recipe.payload)
-        if not result["scaling_outdated"]:
-            scaled = planning.effective_recipe(batch, recipe.payload)
+        scaled = planning.checked_effective_recipe(
+            batch, recipe.payload, original_volumes=original_volumes
+        )
+        result["scaling_outdated"] = scaled is None
+        if scaled is not None:
             _project_hops(result, batch, recipe.payload, scaled, status=hop_status)
             _project_kettle_volumes(result, batch, scaled)
             result["hop_editor_rows"] = _hop_editor_rows(
@@ -447,20 +446,20 @@ def _get(
                 batch.get("hop_plan"),
             )
         _project_process_and_diagnostics(
-            loader, result, recipe.payload, recipe.revision, match
+            loader,
+            result,
+            recipe.payload,
+            recipe.revision,
+            match,
+            water_error or original_volumes,
         )
         cooling = supports_planned_cooling(result["process_selection"])
-        result["suggest_ice"] = cooling and suggests_ice(
-            batch.get("clarifications", {})
-        )
         rows: list[PreparationTask] = []
         for task in preparation_tasks(batch, recipe.payload, cooling=cooling):
             row: PreparationTask = {
                 "kind": task.kind,
                 "recipe_name": task.recipe_name,
             }
-            if task.due_date is not None:
-                row["due_date"] = task.due_date
             if task.water_l is not None:
                 row["water_l"] = task.water_l
             rows.append(row)

@@ -50,6 +50,8 @@ if (params.has("technologyInline")) {
 }
 const buttonStyles = params.has("buttonStyles");
 const batchShopping = params.has("batchShopping");
+let preparationIce = batchShopping;
+let preparationRevision = 5;
 const numericEditors = params.has("numericEditors");
 if (numericEditors) {
   await Promise.all(
@@ -723,6 +725,11 @@ window.fixture = {
   switchCarbonationUser(id) {
     this.updateCarbonationPortion("Portion B under second user");
     el.hass = { ...client, user: { id, is_admin: true } };
+  },
+  changePreparationIce(enabled) {
+    preparationIce = enabled;
+    preparationRevision++;
+    this.reconnect();
   },
   disconnect() {
     connection.connected = false;
@@ -1797,7 +1804,13 @@ const callWS = async (msg) => {
                       : [],
                 },
         },
-        revision: extractPlanning || meadPlanning ? extractRevision : savedRangePlan ? 6 : 5,
+        revision: batchShopping
+          ? preparationRevision
+          : extractPlanning || meadPlanning
+            ? extractRevision
+            : savedRangePlan
+              ? 6
+              : 5,
         ...((extractPlanning || meadPlanning) && {
           effective_recipe: {
             ...recipe,
@@ -1876,6 +1889,9 @@ const callWS = async (msg) => {
             recipe_revision: 1,
             water_plan_status: "manual",
             preparation_tasks: [
+              ...(preparationIce
+                ? [{ kind: "freeze_prechiller_ice", recipe_name: "Dry stout" }]
+                : []),
               { kind: "collect_ro_water", recipe_name: "Dry stout", water_l: 26.125 },
             ],
           }),

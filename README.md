@@ -49,7 +49,7 @@ Add **Brewery** for the catalog. **Brewery — Current brew** gives quick access
 
 If dry sugar inputs change, confirm the hop plan again or choose recipe hops at brew start.
 
-When sending shopping items or preparation tasks, the pressed button shows a spinner after 500 ms. A shopping retry keeps the previous error visible while awaiting the result.
+The preparation checklist includes ice for an enabled pre-chiller on a plan with cooling. When sending shopping items or preparation tasks, the pressed button shows a spinner after 500 ms. A shopping retry keeps the previous error visible while awaiting the result.
 
 <a name="ограничения"></a>
 

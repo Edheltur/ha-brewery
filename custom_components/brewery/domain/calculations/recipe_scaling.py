@@ -4,7 +4,7 @@ from copy import deepcopy
 from math import fsum, isclose, isfinite
 from typing import TYPE_CHECKING, Literal, NamedTuple
 
-from ..quantities import Mass, Volume  # noqa: TID252
+from ..quantities import Mass, Volume, is_mass  # noqa: TID252
 from .water_volumes import liters, uses_total_water, water_volume_defaults
 
 if TYPE_CHECKING:
@@ -31,6 +31,8 @@ if TYPE_CHECKING:
     from custom_components.brewery.models.generated.vendor.beerjson.water import (
         WaterAdditionType,
     )
+
+    from .water_volumes import WaterVolumeDefaults
 
 type WaterAnchor = Literal["mash", "sparge"]
 
@@ -95,21 +97,31 @@ def scale_water_volumes(
 def scale_total_water(recipe: Recipe, mash: float, sparge: float) -> float:
     """Scale by the sum of the two independently entered water portions."""
     original, _ = scaling_basis(*water_volume_defaults(recipe)[:2])
+    return _total_water_scale(original, mash, sparge)
+
+
+def _total_water_scale(original: float, mash: float, sparge: float) -> float:
     scale = fsum((liters(mash)["value"], liters(sparge)["value"])) / original
     _validate_scale(scale)
     return scale
 
 
 def validate_scaled_water_volumes(
-    recipe: Recipe, scale: float, mash: float, sparge: float
+    recipe: Recipe,
+    scale: float,
+    mash: float,
+    sparge: float,
+    *,
+    original_volumes: WaterVolumeDefaults | None = None,
 ) -> None:
     """Check that the saved volumes still match the current original recipe."""
     _validate_scale(scale)
+    originals = scaling_basis(*(original_volumes or water_volume_defaults(recipe))[:2])
     if uses_total_water(recipe):
-        if not isclose(scale_total_water(recipe, mash, sparge), scale, rel_tol=1e-14):
+        implied_scale = _total_water_scale(originals[0], mash, sparge)
+        if not isclose(implied_scale, scale, rel_tol=1e-14):
             raise RecipeScalingError("Water volumes no longer match the recipe scale")
         return
-    originals = scaling_basis(*water_volume_defaults(recipe)[:2])
     for original, actual in zip(originals, (mash, sparge), strict=True):
         expected = _scaled_volume(original, scale)
         if not isclose(expected, actual, rel_tol=1e-14):
@@ -124,13 +136,14 @@ def scaled_amount(
         value = amount["value"]
         if isinstance(value, bool) or not isfinite(value) or value < 0:
             raise ValueError("Expected a finite nonnegative amount")
-        match amount["unit"]:
-            case "mg" | "g" | "kg" | "lb" | "oz":
-                result = (Mass(amount) * scale).to_dict()["value"]
-            case "1" | "unit" | "each" | "dimensionless" | "pkg":
-                result = value * scale
-            case _:
-                result = (Volume(amount) * scale).to_dict()["value"]
+        if is_mass(amount):
+            result = (Mass(amount) * scale).to_dict()["value"]
+        else:
+            match amount["unit"]:
+                case "1" | "unit" | "each" | "dimensionless" | "pkg":
+                    result = value * scale
+                case _:
+                    result = (Volume(amount) * scale).to_dict()["value"]
         if not isfinite(result) or (value > 0 and result == 0):
             raise ValueError("Scaled amount is outside the numeric range")
     except (TypeError, ValueError, OverflowError) as error:

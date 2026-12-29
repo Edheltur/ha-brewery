@@ -78,6 +78,33 @@ async function preparation(page, card) {
   const tab = card.locator("#batch-panel-technology");
   const tasks = tab.locator("ha-expansion-panel:has(ul.tasks)");
   await tasks.getByRole("button").first().click();
+  const iceLabel = await page.evaluate(() =>
+    fixture.message("tasks.preparation_labels.freeze_prechiller_ice"),
+  );
+  const ice = tasks.locator("ul.tasks li").filter({ hasText: iceLabel });
+  const tabs = card.locator(".batch-tabs");
+  const headerGeometry = () =>
+    tabs.evaluate((element) => {
+      const calendar = element.previousElementSibling;
+      const rect = element.getBoundingClientRect();
+      return [
+        rect.y + window.scrollY,
+        rect.height,
+        rect.top - calendar.getBoundingClientRect().bottom,
+      ];
+    });
+  await ice.waitFor();
+  assert.equal(await ice.count(), 1);
+  assert.equal(await ice.locator(".task-details").count(), 0);
+  assert.equal(await card.getByText(iceLabel, { exact: true }).count(), 1);
+  const initial = await headerGeometry();
+  assert.ok(initial[2] >= 0 && initial[2] <= 24, "no blank row before tabs");
+  for (const enabled of [false, true, false]) {
+    await page.evaluate((value) => fixture.changePreparationIce(value), enabled);
+    await ice.waitFor({ state: enabled ? "visible" : "detached" });
+    assert.equal(await ice.count(), Number(enabled));
+    assert.deepEqual(await headerGeometry(), initial);
+  }
   const action = tasks.locator(".actions > ha-button");
   const label = async (key) =>
     page.evaluate((name) => fixture.message(name).replace("{count}", "1"), key);

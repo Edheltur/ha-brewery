@@ -7,7 +7,7 @@ from enum import StrEnum
 from functools import cached_property
 from math import isfinite
 from pathlib import Path
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, Literal, NamedTuple
 from uuid import uuid4
 
 from ..domain.calculations.brew_context import (
@@ -86,6 +86,32 @@ if TYPE_CHECKING:
 
 _BATCH = "batch"
 _DATA = Path(__file__).resolve().parents[1] / "data"
+
+
+def parse_planned_at(timestamp: str) -> datetime:
+    """Parse saved planning timestamps while preserving their offset."""
+    if timestamp.endswith("z"):
+        timestamp = timestamp[:-1] + "Z"
+    return datetime.fromisoformat(timestamp)
+
+
+def juice_base_status(
+    batch: Batch, recipe: Recipe, recipe_revision: int, main_l: float | None
+) -> Literal["missing", "confirmation_required"] | None:
+    """Identify what blocks a mead plan with an explicit zero main charge."""
+    if recipe["beerjson"]["type"] != "mead" or main_l != 0:
+        return None
+    if not has_juice_base(recipe):
+        return "missing"
+    confirmation = batch.get("clarifications", {}).get("process")
+    if not (
+        confirmation
+        and confirmation.get("liquid_base_confirmed")
+        and confirmation["recipe_revision"] == recipe_revision
+        and confirmation["recipe_id"] == recipe["id"]
+    ):
+        return "confirmation_required"
+    return None
 
 
 def default_mash_ph_target() -> MashPhTarget:
@@ -531,11 +557,7 @@ class BatchPlanning:
                 plan["author_ibu"] = recipe["beerjson"]["ibu_estimate"]
             saved = batch.get("hop_plan")
             pinned = saved["packages"] if saved is not None else {}
-            planned_at = datetime.fromisoformat(
-                brew["planned_at"].removesuffix("z") + "Z"
-                if brew["planned_at"].endswith("z")
-                else brew["planned_at"]
-            )
+            planned_at = parse_planned_at(brew["planned_at"])
             evaluated_on = (
                 planned_at.astimezone(time_zone)
                 if time_zone is not None
@@ -813,7 +835,7 @@ class BatchPlanning:
             batch["hop_plan_at_start"] = (
                 "plan" if hop_status is HopPlanStatus.CURRENT else "recipe"
             )
-            water_volume_defaults(original)
+            original_volumes = water_volume_defaults(original)
             plan = batch.get("water_plan", {})
             volumes = _volumes(plan)
             scale = batch.get("recipe_scale", 1)
@@ -821,18 +843,16 @@ class BatchPlanning:
             total_water = uses_total_water(original)
             if extract_main_water_required(original, volumes[0]):
                 raise ExtractMainWaterRequiredError(batch_id)
-            if total_water and volumes[0] == 0:
-                clarification = batch.get("clarifications", {}).get("process")
-                if not (
-                    clarification
-                    and clarification.get("liquid_base_confirmed")
-                    and clarification["recipe_revision"] == expected_recipe_revision
-                    and clarification["recipe_id"] == original["id"]
-                    and has_juice_base(original)
-                ):
-                    raise LiquidBaseRequiredError(batch_id)
+            if juice_base_status(batch, original, expected_recipe_revision, volumes[0]):
+                raise LiquidBaseRequiredError(batch_id)
             if scale != 1 or (total_water and "recipe_scale" in batch):
-                validate_scaled_water_volumes(original, scale, volumes[0], volumes[1])
+                validate_scaled_water_volumes(
+                    original,
+                    scale,
+                    volumes[0],
+                    volumes[1],
+                    original_volumes=original_volumes,
+                )
                 recipe = scale_recipe(original, scale)
             require_yeast(recipe["beerjson"], "$.beerjson")
             status = self._water_plan_status(recipe, plan, volumes)
@@ -879,20 +899,28 @@ class BatchPlanning:
             batch["brew"] = started
             return self._update(batch, expected_revision)
 
-    def scaling_outdated(self, batch: Batch, original: Recipe) -> bool:
-        """Tell the planner when reimport requires reconfirming the saved scale."""
+    def checked_effective_recipe(
+        self,
+        batch: Batch,
+        original: Recipe,
+        *,
+        original_volumes: WaterVolumeDefaults | None = None,
+    ) -> Recipe | None:
+        """Return the effective recipe, or None when the scale needs reconfirmation."""
         scale = batch.get("recipe_scale", 1)
         if scale == 1 and (
             not uses_total_water(original) or "recipe_scale" not in batch
         ):
-            return False
+            return original
         try:
             mash, sparge, _ = _volumes(batch.get("water_plan", {}))
-            validate_scaled_water_volumes(original, scale, mash, sparge)
-            scale_recipe(original, scale)
+            validate_scaled_water_volumes(
+                original, scale, mash, sparge, original_volumes=original_volumes
+            )
+            scaled = scale_recipe(original, scale)
+            return scaled if scale != 1 else original
         except ValueError, OverflowError:
-            return True
-        return False
+            return None
 
     def water_plan_status(
         self, batch: Batch, *, original: Recipe | None = None

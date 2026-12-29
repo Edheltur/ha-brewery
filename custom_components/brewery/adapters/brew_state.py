@@ -28,7 +28,7 @@ from ..domain.efsm.journal_corrections import (
     stage_intervals,
 )
 from ..domain.efsm.portions import portion_labels, uses_portion_ids
-from ..domain.efsm.report_measurements import observed_density
+from ..domain.efsm.report_measurements import journal_order, observed_density
 from ..domain.efsm.sparge import sparge_progress
 from ..domain.efsm.transfer import (
     current_residual_l,
@@ -264,10 +264,7 @@ def project(
     durations = boil_addition_durations(brew, observed_at=observed_at)
     entries: dict[str, list[dict[str, object]]] = {name: [] for name in intervals}
     checkpoint_options: dict[tuple[str, str], tuple[str | None, ...]] = {}
-    for entry in sorted(
-        brew["journal"],
-        key=lambda item: datetime.fromisoformat(item["occurred_at"].upper()),
-    ):
+    for _, _, entry in journal_order(brew):
         name = entry["to"] if entry["type"] == "transition" else entry["stage"]
         checkpoints: tuple[str | None, ...] = ()
         metric = "sample" if entry["type"] == "sample" else entry.get("metric")

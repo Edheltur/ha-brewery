@@ -148,8 +148,6 @@ async def async_send_preparation(
             "entity_id": entity_id,
             "item": templates[task.kind].format_map({"recipe_name": task.recipe_name}),
         }
-        if task.due_date is not None:
-            service_data["due_date"] = task.due_date
         if task.water_l is not None:
             with localcontext(rounding=ROUND_HALF_UP):
                 amount = (

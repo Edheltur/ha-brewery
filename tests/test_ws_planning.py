@@ -20,6 +20,10 @@ from custom_components.brewery.documents.schema_loader import DocumentLoader
 from custom_components.brewery.domain.calculations.brew_context import (
     build_brew_context,
 )
+from custom_components.brewery.domain.calculations.recipe_scaling import scale_recipe
+from custom_components.brewery.domain.calculations.water_volumes import (
+    water_volume_defaults,
+)
 from custom_components.brewery.domain.storage.sqlite import (
     DocumentStore,
     StoredDocument,
@@ -586,7 +590,7 @@ class PlanningWebSocketTest(WebSocketTestCase):
             self.assertEqual(
                 plan["preparation_tasks"],
                 [
-                    {"kind": ice, "recipe_name": name, "due_date": "2026-12-03"},
+                    {"kind": ice, "recipe_name": name},
                     {"kind": water, "recipe_name": name, "water_l": 26.125},
                 ],
             )
@@ -654,7 +658,6 @@ class PlanningWebSocketTest(WebSocketTestCase):
                         {
                             "entity_id": entity_id,
                             "item": ice_item,
-                            "due_date": "2026-12-03",
                         },
                     ),
                     (
@@ -762,7 +765,9 @@ class PlanningWebSocketTest(WebSocketTestCase):
             )
             self.assertEqual(stale["error"]["code"], "planning_conflict")
             read = (await self._batch_command("get", batch_id=batch_id))["result"]
-            self.assertEqual(read["preparation_tasks"][0]["due_date"], "2026-12-06")
+            self.assertEqual(
+                read["preparation_tasks"][0], {"kind": ice, "recipe_name": name}
+            )
             recipe = {
                 key: value for key, value in self.original.items() if key != "mash"
             }
@@ -1145,14 +1150,43 @@ class PlanningWebSocketTest(WebSocketTestCase):
 
         created = (await self._batch_command("create", **fields))["result"]
         batch_id = created["batch"]["id"]
-        current = (await self._batch_command("get", batch_id=batch_id))["result"]
+        with (
+            patch(
+                "custom_components.brewery.documents.batch_planning.scale_recipe",
+                wraps=scale_recipe,
+            ) as scale_call,
+            patch(
+                "custom_components.brewery.adapters.planning.water_volume_defaults",
+                wraps=water_volume_defaults,
+            ) as water_call,
+            patch(
+                "custom_components.brewery.domain.calculations.recipe_scaling.water_volume_defaults",
+                wraps=water_volume_defaults,
+            ) as scaling_defaults,
+            patch(
+                "custom_components.brewery.adapters.recipe_diagnostics.water_volume_defaults",
+                wraps=water_volume_defaults,
+            ) as diagnostic_defaults,
+        ):
+            current = (await self._batch_command("get", batch_id=batch_id))["result"]
+            scale_call.assert_called_once()
+            water_call.assert_called_once()
+            scaling_defaults.assert_not_called()
+            diagnostic_defaults.assert_not_called()
         self.assertEqual(current["effective_recipe"], preview["effective"])
         self.assertEqual(current["edit_form"]["data"]["sparge_water_volume"], sparge)
         self.assertTrue(current["edit_form"]["data"]["scale_recipe"])
         self.assertFalse(current["scaling_outdated"])
         style = {"edition": 2021, "code": "18A", "name": "Blonde Ale"}
         self.assertEqual(current["bjcp_style"], style)
-        exported = (await self._batch_command("export", batch_id=batch_id))["result"]
+        with patch(
+            "custom_components.brewery.documents.batch_planning.scale_recipe",
+            wraps=scale_recipe,
+        ) as scale_call:
+            exported = (await self._batch_command("export", batch_id=batch_id))[
+                "result"
+            ]
+            scale_call.assert_called_once()
         [beerjson] = json.loads(exported["document"])["beerjson"]["recipes"]
         self.assertEqual(beerjson["batch_size"], {"value": 28 * scale, "unit": "l"})
 
@@ -1975,7 +2009,12 @@ class PlanningWebSocketTest(WebSocketTestCase):
                 "mash_ph_target": {"lower": 5.2, "upper": 5.6},
             },
         )
-        self.assertTrue(loaded["suggest_ice"])
+        self.assertEqual(
+            [task["kind"] for task in loaded["preparation_tasks"]].count(
+                "freeze_prechiller_ice"
+            ),
+            1,
+        )
 
         async def save(revision: int, **fields: object) -> dict:
             return await self._batch_command(
@@ -1998,7 +2037,12 @@ class PlanningWebSocketTest(WebSocketTestCase):
                 "mash_ph_target": {"lower": 5.2, "upper": 5.6},
             },
         )
-        self.assertFalse(no_chiller["suggest_ice"])
+        self.assertEqual(
+            [task["kind"] for task in no_chiller["preparation_tasks"]].count(
+                "freeze_prechiller_ice"
+            ),
+            0,
+        )
         stale = await save(1, chiller_type="plate", use_prechiller=True)
         self.assertEqual(stale["error"]["code"], "planning_conflict")
         self.assertEqual(await read(), no_chiller)
@@ -2013,13 +2057,23 @@ class PlanningWebSocketTest(WebSocketTestCase):
                 "mash_ph_target": {"lower": 5.2, "upper": 5.6},
             },
         )
-        self.assertFalse(unspecified["suggest_ice"])
+        self.assertEqual(
+            [task["kind"] for task in unspecified["preparation_tasks"]].count(
+                "freeze_prechiller_ice"
+            ),
+            0,
+        )
 
         self.assertTrue(
             (await save(3, chiller_type="immersion", use_prechiller=True))["success"]
         )
         before_start = await read()
-        self.assertTrue(before_start["suggest_ice"])
+        self.assertEqual(
+            [task["kind"] for task in before_start["preparation_tasks"]].count(
+                "freeze_prechiller_ice"
+            ),
+            1,
+        )
         self.assertEqual(before_start["water_plan_status"], "accepted")
         self.assertEqual(before_start["batch"]["water_plan"], plan)
         started = (

@@ -1724,9 +1724,6 @@
       "open_shopping_list": "Open shopping list",
       "retry_failed": "Retry ({count})"
     },
-    "fields": {
-      "due_date": "Due date"
-    },
     "results": {
       "added_count": "{count, plural, one {# item added} other {# items added}}",
       "list_unavailable": "The brewing to-do list is unavailable. An administrator can create it by sending preparation tasks. Check that you have access to the list.",
@@ -2067,7 +2064,6 @@
       "edit_cooling": "Edit cooling",
       "chiller_unspecified": "Unspecified",
       "prechiller_not_applicable": "Not applicable",
-      "prepare_ice": "Freeze ice for the pre-chiller 3–4 days before brewing",
       "grain_preparation": "Grain preparation",
       "grain_preview_error": "Could not calculate grain preparation",
       "water_preparation": "Water preparation",
