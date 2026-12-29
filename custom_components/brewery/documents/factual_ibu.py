@@ -23,7 +23,7 @@ from ..domain.efsm.addition_timing import duration_seconds
 from ..domain.efsm.journal import restore_stage
 from ..domain.efsm.non_grain import is_non_grain
 from ..domain.efsm.pre_boil_context import KettlePlan
-from ..domain.efsm.smph_sugar import planned_sugar
+from ..domain.efsm.smph_sugar import planned_sugar, wort_withdrawals
 from ..domain.efsm.transfer import transfers
 from ..domain.quantities import Volume
 from .actual_smph_context import (
@@ -101,6 +101,13 @@ def _context(
             chiller=batch.get("clarifications", {}).get("chiller_type"),
         ),
         pinned_plan=effective_plan(batch, brew["recipe"]),
+        losses_l=wort_withdrawals(
+            [
+                entry
+                for entry in brew["journal"]
+                if entry["type"] != "fermenter_preparation"
+            ]
+        ),
         prepare_profile=prepare_profile,
     )
 

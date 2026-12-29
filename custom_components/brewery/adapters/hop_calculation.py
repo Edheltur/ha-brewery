@@ -449,7 +449,7 @@ def calculate_hop_draft(
         return _unavailable_calculation(result, effective, range_requested)
     result["post_boil_l"] = volume
     result["evaporation_l"] = evaporation
-    if terminal or sugar.boil_additions or sugar.hot_extract_kg:
+    if terminal or sugar.boil_additions or sugar.boil_extract_kg:
         result["dry_sugar_basis"] = True
     context = PlanningForecast(
         profile,

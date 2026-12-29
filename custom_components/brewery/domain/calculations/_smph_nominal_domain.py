@@ -22,6 +22,7 @@ from .smph_forecast import (
     _forecast_factors,
     _portion_inputs,
     _portion_terms,
+    hop_event_volume,
     kettle_inputs,
 )
 from .smph_kinetics import HotKinetics
@@ -162,11 +163,7 @@ class NominalDomain:
             while step is not None and step.end <= minute:
                 dissolved *= step.transition.a
                 step = next(intervals, None)
-            current_l = (
-                post_boil_l
-                if minute == boil
-                else self.profile.spans[0].volume_l(minute)
-            )
+            current_l = hop_event_volume(self.profile, minute, boil, post_boil_l)
             previous = dissolved / current_l
             if previous.low >= SATURATION_LIMIT or previous.high < 0:
                 return EnclosureFailure.OUTSIDE_MODEL

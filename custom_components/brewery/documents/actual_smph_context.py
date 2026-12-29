@@ -18,7 +18,6 @@ from ..domain.calculations.smph_forecast import HopForm, HopPortion, HopUse
 from ..domain.density import NormalizedDensity, density_profiles
 from ..domain.efsm.addition_timing import (
     is_cooling_addition,
-    supports_fermentable_additions,
 )
 from ..domain.efsm.brew_report import extract_phase
 from ..domain.efsm.pre_boil_context import (
@@ -36,7 +35,12 @@ from ..domain.efsm.report_measurements import (
     observed_density,
     transfer_observation,
 )
-from ..domain.efsm.smph_sugar import SugarDose, dry_sugar, malt_gravity
+from ..domain.efsm.smph_sugar import (
+    SugarDose,
+    dry_sugar,
+    malt_gravity,
+    retained_pre_boil_sugar,
+)
 from ..domain.efsm.transfer import transfer_pair
 from ..domain.quantities import Mass, is_mass, temperature_c
 from ..domain.tempered_volumes import MAX_TEMPERATURE_C
@@ -174,7 +178,9 @@ def _changes(
             if volume != 0:
                 changes.append(_WortChange(position, volume, True, True))
         elif entry["type"] == "sparge_water_added" or (
-            entry["type"] == "transfer" and entry["stage"] != "transfer"
+            entry["type"] == "transfer"
+            and entry["stage"] != "transfer"
+            and entry["id"] not in losses
         ):
             changes.append(_WortChange(position, None, True, False))
         elif entry["type"] == "gravity_ingredient_added":
@@ -338,11 +344,10 @@ def unconfirmed_extract(brew: StartedBrew, phases: set[str | None]) -> bool:
         and entry["ingredient_kind"] == "fermentable"
     }
     ingredients = brew["recipe"]["beerjson"]["ingredients"]["fermentable_additions"]
-    supports_extract = supports_fermentable_additions(brew["process"])
     return any(
         index not in confirmed
         and ingredient["type"] != "grain"
-        and (supports_extract or ingredient["amount"]["value"] != 0)
+        and ingredient["amount"]["value"] != 0
         and extract_phase(ingredient.get("timing", {})) in phases
         for index, ingredient in enumerate(ingredients)
     )
@@ -707,32 +712,30 @@ def build_actual_smph_context(
     minutes = _minutes(times[boil], times[cooling])
     volume = _post_volume(entries, boil, cooling, changes)
     gravity, ph = _end_controls(brew, entries, boil, cooling, changes)
-    hot_sugars = [
-        change
-        for change in changes
-        if change.sugar is not None and change.position < cooling
-    ]
+    retained = retained_pre_boil_sugar(
+        brew,
+        entries[:control_end],
+        losses_l or {},
+        before[1] if before else None,
+        before[2] if before else None,
+    )
     malt_sg = gravity.value
-    if hot_sugars and gravity.value is not None and volume.value is not None:
-        first_sugar = hot_sugars[0].position
-        lost_sugar = any(
-            first_sugar <= change.position < cooling and not change.changes_composition
-            for change in changes
-        )
+    if gravity.value is not None and volume.value is not None:
         malt_sg = (
-            None
-            if lost_sugar
-            else malt_gravity(
+            malt_gravity(
                 volume.value,
                 gravity.value,
-                fsum(
+                retained
+                + fsum(
                     change.sugar.extract_kg
-                    for change in hot_sugars
-                    if change.sugar is not None
+                    for change in changes
+                    if change.sugar is not None and boil < change.position < cooling
                 ),
             )
+            if retained is not None
+            else None
         )
-        if malt_sg is None:
+        if malt_sg is None and retained is not None:
             gravity = ActualInput(
                 gravity.value, gravity.source, gravity.fact_ids, Issue.GRAVITY
             )
@@ -785,7 +788,10 @@ def build_actual_smph_context(
     ):
         profile = None
         profile_issue = Issue.UNSUPPORTED_VOLUME_HISTORY
-    if malt_sg is None and gravity.value is not None:
+    if retained is None:
+        profile = None
+        profile_issue = Issue.UNSUPPORTED_VOLUME_HISTORY
+    elif malt_sg is None and gravity.value is not None:
         profile = None
         profile_issue = Issue.GRAVITY
     return ActualSmphContext(

@@ -20,7 +20,14 @@ from ..domain.efsm.addition_timing import boil_addition_remaining, duration_seco
 from ..domain.efsm.brew_report import extract_phase
 from ..domain.efsm.pre_boil_context import KettlePlan, build_pre_boil_context
 from ..domain.efsm.report_measurements import journal_order
-from ..domain.efsm.smph_sugar import dry_sugar, hot_gravity, malt_gravity, planned_sugar
+from ..domain.efsm.smph_sugar import (
+    dry_sugar,
+    hot_gravity,
+    malt_gravity,
+    planned_sugar,
+    retained_pre_boil_sugar,
+    wort_withdrawals,
+)
 from ..domain.quantities import Volume
 from .hop_calculation import _chemistry, _forecast, _recipe_portion
 
@@ -83,7 +90,12 @@ def _context(
     actual_boil_minutes: dict[int, float] = {}
     boil_start = None
     duplicate_sugar = False
-    for time, _, entry in journal_order(brew):
+    ordered = tuple(journal_order(brew))
+    entries = [
+        entry for _, _, entry in ordered if entry["type"] != "fermenter_preparation"
+    ]
+    withdrawals = wort_withdrawals(entries)
+    for time, _, entry in ordered:
         if entry["type"] == "transition" and entry["to"] == "boil":
             boil_start = time
         if (
@@ -115,6 +127,7 @@ def _context(
         post_boil_sg=sg,
         evaporation_l=evaporation,
         actual_extract_volume_l=actual_volumes,
+        withdrawals_l=withdrawals,
         planned_extract_volume_l={
             index: dose.liters
             for index, ingredient in enumerate(ingredients)
@@ -173,7 +186,18 @@ def _context(
         or context.post_boil_volume.source != "balance"
     ):
         return replace(context, smph_extract_unavailable=True)
-    malt_sg = malt_gravity(volume, total_sg, projected.hot_extract_kg)
+    retained = retained_pre_boil_sugar(
+        brew,
+        entries,
+        withdrawals,
+        context.volume_id,
+        context.pre_boil_volume_l,
+    )
+    malt_sg = (
+        malt_gravity(volume, total_sg, retained + projected.boil_extract_kg)
+        if retained is not None
+        else None
+    )
     return replace(
         context,
         smph_malt_sg=malt_sg,

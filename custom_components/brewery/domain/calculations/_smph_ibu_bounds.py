@@ -23,6 +23,7 @@ from .smph_forecast import (
     HopPortion,
     HopUse,
     _end_ph,
+    hop_event_volume,
     kettle_inputs,
 )
 from .smph_kinetic_bounds import HotKineticBounds
@@ -414,10 +415,9 @@ def prepare_forecast_bounds(
                 tuple(members),
                 P(inputs.post_boil_l)
                 + P(inputs.evaporation_l_hour) / P(60) * (boil - P(minute))
-                - rational_bounds(future),
-                nominal_volume
-                if minute == nominal_boil
-                else profile.spans[0].volume_l(minute),
+                - rational_bounds(future)
+                + P(inputs.cooling_start_addition_l if minute == nominal_boil else 0),
+                hop_event_volume(profile, minute, nominal_boil, nominal_volume),
                 survival,
                 suffix.transition.b + suffix.transition.withdrawn_from_aa,
                 gravity_bounds(suffix.effective_minutes, gravity),

@@ -183,6 +183,54 @@ class PreBoilContextTest(TestCase):
         self.assert_extract(canceled, 31)
         self.assertEqual(canceled.smph_malt_sg, canceled.post_boil_density.value)
 
+    def test_refinement_accounts_for_withdrawal_after_the_control_pair(self):
+        ingredient = _lactose()
+        ingredient["yield"] = {"fine_grind": quantity(100, "%")}
+        index = self.add_lactose(ingredient)
+        recipe = self.brew["recipe"]["beerjson"]
+        recipe["batch_size"] = quantity(25, "l")
+        recipe["original_gravity"] = quantity(1.060, "sg")
+        recipe["boil"] = {
+            "pre_boil_size": quantity(29, "l"),
+            "boil_time": quantity(60, "min"),
+        }
+        loss = journal_entry(
+            71,
+            "pre_boil",
+            "transfer",
+            id="withdrawal",
+            volume=tempered_volume_at(3, 20),
+        )
+        self.brew["journal"] = [
+            _addition(index, minute=68, grams=1000, stage="pre_boil"),
+            _volume(liters=30),
+            _sample(minute=70),
+            loss,
+            journal_entry(72, "pre_boil", "transition", id="boil", to="boil"),
+        ]
+        plan = {"basis": {"conditions": {"chiller_type": "plate"}}}
+        context = refinement_context(self.brew, plan)
+        self.assertFalse(context.smph_extract_unavailable)
+        self.assertAlmostEqual(context.post_boil_volume.value, 22.37)
+        self.assert_extract(context, 27)
+
+        def extract(sg):
+            return (
+                context.post_boil_volume.value
+                * sg
+                * WATER_DENSITY_AT_20_C
+                * extract_from_sg(sg)
+                / 100
+            )
+
+        self.assertAlmostEqual(
+            extract(context.post_boil_density.value) - extract(context.smph_malt_sg),
+            0.9,
+        )
+        del loss["volume"]
+        unknown = refinement_context(self.brew, plan)
+        self.assertIsNone(unknown.smph_malt_sg)
+
     def test_control_pair_corrects_volume_and_total_extract(self):
         context = self.context(_volume(), _sample())
         self.assertAlmostEqual(context.post_boil_volume.value, 27)

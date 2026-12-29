@@ -15,6 +15,7 @@ from .smph_forecast import (
     HopPortion,
     _dissolved_growth,
     forecast_batch,
+    hop_event_volume,
     kettle_inputs,
 )
 
@@ -123,11 +124,10 @@ def _portion(
 
 
 def _event_volumes(profile: HotProfile) -> tuple[float, Callable[[float], float]]:
-    first = profile.spans[0]
     boil, post_boil = kettle_inputs(profile)
 
     def at_event(minute: float) -> float:
-        return post_boil if minute == boil else first.volume_l(minute)
+        return hop_event_volume(profile, minute, boil, post_boil)
 
     return post_boil, at_event
 

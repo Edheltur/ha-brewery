@@ -22,7 +22,12 @@ from .addition_timing import (
     process_boil_time,
 )
 from .brew_report import extract_phase
-from .extract_yield import extract_potential_kg, wort_extract_kg, wort_sg
+from .extract_yield import (
+    extract_after_changes,
+    extract_potential_kg,
+    wort_extract_kg,
+    wort_sg,
+)
 from .report_measurements import (
     journal_order,
     observed_density,
@@ -90,6 +95,7 @@ class KettlePlan:
     remaining_water: tuple[TemperedVolumeType, ...] = ()
     actual_extract_volume_l: Mapping[str, float] | None = None
     planned_extract_volume_l: Mapping[int, float] | None = None
+    withdrawals_l: Mapping[str, float | None] | None = None
 
 
 class ContextIssue(StrEnum):
@@ -186,6 +192,7 @@ class _Change:
     # the volume of wort collected from the grain bed.
     runoff: bool = False
     matches_mash_plan: bool = False
+    withdrawal: bool = False
 
     @property
     def changes_wort(self) -> bool:
@@ -288,9 +295,22 @@ def _actual_changes(
             if _liters(entry["volume"]) != 0:
                 actual.append(_Change(position, None, None, runoff=True))
         if entry["type"] == "transfer" and stage in {"lautering", "pre_boil", "boil"}:
-            pair = transfer_pair(entry)
-            if pair is None or _liters(pair) != 0:
-                actual.append(_Change(position, None, None))
+            withdrawals = plan.withdrawals_l or {}
+            if entry["id"] in withdrawals and stage == "pre_boil":
+                loss = withdrawals[entry["id"]]
+                if loss != 0:
+                    actual.append(
+                        _Change(
+                            position,
+                            -loss if loss is not None else None,
+                            0.0,
+                            withdrawal=True,
+                        )
+                    )
+            else:
+                pair = transfer_pair(entry)
+                if pair is None or _liters(pair) != 0:
+                    actual.append(_Change(position, None, None))
     return actual, confirmed
 
 
@@ -422,9 +442,13 @@ def _end_density(
     if volume_l is not None and controls.volume is not None:
         low, high = sorted((position, controls.volume[0]))
         if any(
-            low < change.position <= high and change.changes_wort for change in actual
+            low < change.position <= high
+            and change.changes_wort
+            and not change.withdrawal
+            for change in actual
         ):
             return Estimate(None, None, ContextIssue.DIFFERENT_COMPOSITION)
+        position = controls.volume[0]
     else:
         if not _plan_comparable(plan, controls, actual):
             return Estimate(None, None, ContextIssue.DIFFERENT_COMPOSITION)
@@ -435,16 +459,22 @@ def _end_density(
     if end_volume.value is None:
         return Estimate(None, None, end_volume.issue or ContextIssue.MISSING_PLAN)
 
-    base = wort_extract_kg(
+    base: float | None = wort_extract_kg(
         volume_l, density.sg, extract_from_sg(density.sg) if density.sg != 1 else 0.0
     )
-    mass = _sum(
-        [
+    after = [change for change in actual if change.position > position]
+    if base is not None and any(change.withdrawal for change in after):
+        # The control volume anchors the concentration before any later withdrawal.
+        base = extract_after_changes(
+            volume_l,
             base,
-            *(change.extract_kg for change in actual if change.position > position),
-            *(change.extract_kg for change in pending),
-        ]
-    )
+            [
+                (change.volume_l, change.extract_kg, change.withdrawal)
+                for change in after
+            ],
+        )
+        after = []
+    mass = _sum([base, *(change.extract_kg for change in (*after, *pending))])
     if mass is None:
         return Estimate(None, None, ContextIssue.UNKNOWN_EXTRACT_CHANGE)
     value = wort_sg(end_volume.value, mass)
