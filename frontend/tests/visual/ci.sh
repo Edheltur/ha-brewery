@@ -37,6 +37,10 @@ if ! $controls && (( ${#args[@]} + ${#checks[@]} == 0 )); then
   echo 'No visual checks requested' | tee "$output/plan.txt"
   exit 0
 fi
+if [[ ${1:-} == --plan ]]; then
+  echo 'run=true' >> "$GITHUB_OUTPUT"
+  exit 0
+fi
 if [[ ${1:-} == --setup ]]; then
   python -m pip install "$BREW_HA_PACKAGE" &
   ha_pid=$!

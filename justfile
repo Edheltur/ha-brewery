@@ -3,6 +3,7 @@ default:
     @just --list
 
 # Install locked Python and Node.js dependencies.
+[parallel]
 setup: setup-backend setup-frontend
 
 # Install locked Python development dependencies.
