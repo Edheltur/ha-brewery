@@ -187,11 +187,14 @@ watch(
     }
     const ready = () => {
       connected.value = true;
-      if (!attempt.value && (!editor.value || !listCurrent.value)) void load();
+      if (!attempt.value && !listCurrent.value) void load();
     };
     const disconnected = () => {
+      const interruptedRead = loading.value;
       invalidateRead();
       connected.value = false;
+      // HA dispatches disconnected before the rejected list promise reaches its catch.
+      if (interruptedRead) failedRead.value = { version: readVersion, code: "connection_lost" };
       setUncertain();
     };
     connection?.addEventListener("ready", ready);

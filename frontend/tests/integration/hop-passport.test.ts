@@ -916,3 +916,57 @@ it("reports safe list diagnostics and recovers the Magnum picker through a read-
   expect(ui.picked).toHaveBeenCalledExactlyOnceWith(row);
   expect(ui.request.mock.calls).toEqual(Array.from({ length: 7 }, () => [{ type: list }]));
 });
+
+it("reports a socket close during a list read and refreshes once on ready", async () => {
+  const obsolete = Promise.withResolvers<HopPassport[]>();
+  const interrupted = Promise.withResolvers<HopPassport[]>();
+  const recovered = Promise.withResolvers<HopPassport[]>();
+  const reads = [obsolete, interrupted, recovered];
+  const ui = await mount((request) => {
+    expect(request.type).toBe(list);
+    return reads.shift()!.promise;
+  });
+  const listeners = new EventTarget();
+  const socket = {
+    connected: true,
+    addEventListener: listeners.addEventListener.bind(listeners),
+    removeEventListener: listeners.removeEventListener.bind(listeners),
+    subscribeMessage: async () => async () => {},
+  } as NonNullable<HomeAssistant["connection"]>;
+  const code = () => ui.host.querySelector(".list-error code")?.textContent;
+  ui.client.value = { ...ui.client.value, connection: socket };
+  await flush();
+  expect(ui.request).toHaveBeenCalledTimes(2);
+  expect(code()).toBeUndefined();
+
+  // The rejection and event are synchronous with one another in HA 9.8.0.
+  socket.connected = false;
+  interrupted.reject({ type: "result", success: false, error: { code: 3 } });
+  listeners.dispatchEvent(new Event("disconnected"));
+  await flush();
+  expect(code()).toBe("connection_lost");
+  expect(ui.host.textContent).not.toContain("No saved packages");
+  await ui.click("New passport");
+  await ui.click("Read current passports");
+  expect(ui.host.querySelector(".passport-editor")).toBeNull();
+  expect(ui.request).toHaveBeenCalledTimes(2);
+
+  socket.connected = true;
+  listeners.dispatchEvent(new Event("ready"));
+  listeners.dispatchEvent(new Event("ready"));
+  obsolete.resolve([passport("obsolete")]);
+  await flush();
+  expect(code()).toBe("connection_lost");
+  expect(ui.host.querySelector(".passport-choice")).toBeNull();
+  expect(ui.host.textContent).not.toContain("No saved packages");
+
+  recovered.resolve([passport("current")]);
+  await flush();
+  listeners.dispatchEvent(new Event("ready"));
+  await flush();
+  expect(code()).toBeUndefined();
+  expect(ui.host.querySelectorAll(".passport-choice")).toHaveLength(1);
+  ui.host.querySelector<HTMLElement>(".passport-choice")!.click();
+  expect(ui.picked).toHaveBeenCalledExactlyOnceWith(passport("current"));
+  expect(ui.request.mock.calls).toEqual([[{ type: list }], [{ type: list }], [{ type: list }]]);
+});
