@@ -168,7 +168,7 @@ class PlanningWebSocketTest(WebSocketTestCase):
         self.assertEqual(planned["process_selection"], unconfirmed)
         await assert_start_rejected(planned)
 
-    async def test_manual_hop_plan_round_trip_and_explicit_aging(self) -> None:
+    async def test_manual_hop_plan_round_trip_and_planned_day_aging(self) -> None:
         def hop(name, value, unit, use, minutes):
             return {
                 "name": name,
@@ -238,6 +238,7 @@ class PlanningWebSocketTest(WebSocketTestCase):
             "variety": "B",
             "grams": 31.5,
         }
+        additions[2] = {**additions[2], "package_id": package_id, "variety": "B"}
         args = {
             "batch_id": batch_id,
             "expected_revision": before["revision"],
@@ -246,12 +247,13 @@ class PlanningWebSocketTest(WebSocketTestCase):
             "package_revisions": {package_id: passport["result"]["revision"]},
         }
 
-        preview = await self._batch_command("preview_hop_aging", **args)
+        preview = await self._batch_command("preview_hop_calculation", **args)
         self.assertTrue(preview["success"], preview)
         self.assertEqual(
-            preview["result"]["packages"][package_id]["evaluated_on"], "2026-07-13"
+            preview["result"]["draft"]["packages"][package_id]["evaluated_on"],
+            "2026-07-13",
         )
-        self.assertIn("aging", preview["result"]["packages"][package_id])
+        self.assertIn("aging", preview["result"]["draft"]["packages"][package_id])
         self.assertNotIn("hop_plan", (await read())["batch"])
 
         async def change_passport(revision, name, aa):
@@ -272,20 +274,17 @@ class PlanningWebSocketTest(WebSocketTestCase):
         package_revision = await change_passport(
             passport["result"]["revision"], "C", 12
         )
-        stale_preview = await self._batch_command("preview_hop_aging", **args)
+        stale_preview = await self._batch_command("preview_hop_calculation", **args)
         self.assertEqual(stale_preview["error"]["code"], "hop_plan_passport_conflict")
-        stale_save = await self._batch_command(
-            "save_hop_plan", **args, refresh_aging=True
-        )
+        stale_save = await self._batch_command("save_hop_plan", **args)
         self.assertEqual(stale_save["error"]["code"], "hop_plan_passport_conflict")
         args["package_revisions"][package_id] = package_revision
-        wrong_variety = await self._batch_command(
-            "save_hop_plan", **args, refresh_aging=False
-        )
+        wrong_variety = await self._batch_command("save_hop_plan", **args)
         self.assertEqual(wrong_variety["error"]["code"], "hop_plan_passport_conflict")
         self.assertEqual(await read(), before)
         additions[0]["variety"] = "C"
-        saved = await self._batch_command("save_hop_plan", **args, refresh_aging=False)
+        additions[2]["variety"] = "C"
+        saved = await self._batch_command("save_hop_plan", **args)
         self.assertTrue(saved["success"], saved)
         initial_package = saved["result"]["batch"]["hop_plan"]["packages"][package_id]
         self.assertEqual(initial_package["evaluated_on"], "2026-07-13")
@@ -299,18 +298,15 @@ class PlanningWebSocketTest(WebSocketTestCase):
             "expected_revision": saved["result"]["revision"],
             "package_revisions": {package_id: passport["result"]["revision"]},
         }
-        for command, options in (
-            ("preview_hop_aging", {}),
-            ("save_hop_plan", {"refresh_aging": False}),
-        ):
-            refused = await self._batch_command(command, **collision, **options)
+        for command in ("preview_hop_calculation", "save_hop_plan"):
+            refused = await self._batch_command(command, **collision)
             self.assertEqual(refused["error"]["code"], "hop_plan_passport_conflict")
             self.assertEqual(
                 refused["error"]["translation_placeholders"]["package_id"], package_id
             )
         self.assertEqual((await read())["revision"], saved["result"]["revision"])
         args["package_revisions"] = {}
-        retry = await self._batch_command("save_hop_plan", **args, refresh_aging=False)
+        retry = await self._batch_command("save_hop_plan", **args)
         self.assertEqual(retry["error"]["code"], "planning_conflict")
         ready = await read()
         projected = ready["effective_recipe"]["beerjson"]["ingredients"][
@@ -331,22 +327,25 @@ class PlanningWebSocketTest(WebSocketTestCase):
             moved["result"]["batch"]["hop_plan"], ready["batch"]["hop_plan"]
         )
         args["expected_revision"] = moved["result"]["revision"]
-        preview = await self._batch_command("preview_hop_aging", **args)
+        preview = await self._batch_command("preview_hop_calculation", **args)
         self.assertTrue(preview["success"], preview)
         self.assertEqual(
-            preview["result"]["packages"][package_id]["evaluated_on"], "2026-07-21"
+            preview["result"]["draft"]["packages"][package_id]["evaluated_on"],
+            "2026-07-21",
         )
-        self.assertEqual(preview["result"]["additions"], additions)
+        self.assertEqual(preview["result"]["draft"]["additions"], additions)
         self.assertLess(
-            preview["result"]["packages"][package_id]["aging"]["factor"],
+            preview["result"]["draft"]["packages"][package_id]["aging"]["factor"],
             ready["batch"]["hop_plan"]["packages"][package_id]["aging"]["factor"],
         )
         self.assertEqual(
             (await read())["batch"]["hop_plan"], ready["batch"]["hop_plan"]
         )
-        saved = await self._batch_command("save_hop_plan", **args, refresh_aging=True)
+        saved = await self._batch_command("save_hop_plan", **args)
         self.assertTrue(saved["success"], saved)
-        self.assertEqual(saved["result"]["batch"]["hop_plan"], preview["result"])
+        self.assertEqual(
+            saved["result"]["batch"]["hop_plan"], preview["result"]["draft"]
+        )
         self.assertEqual((await read())["hop_editor_rows"][0]["original"]["name"], "A")
 
         async def export_hop():
@@ -407,9 +406,7 @@ class PlanningWebSocketTest(WebSocketTestCase):
                 }
             ],
         }
-        accepted = await self._batch_command(
-            "save_hop_plan", **args, refresh_aging=False
-        )
+        accepted = await self._batch_command("save_hop_plan", **args)
         self.assertTrue(accepted["success"], accepted)
         batch = accepted["result"]
         args["expected_revision"] = batch["revision"]
@@ -428,9 +425,7 @@ class PlanningWebSocketTest(WebSocketTestCase):
             return accept(planning, draft)
 
         with patch.object(BatchPlanning, "accept_hop_plan", reimport_before_write):
-            conflict = await self._batch_command(
-                "save_hop_plan", **args, refresh_aging=False
-            )
+            conflict = await self._batch_command("save_hop_plan", **args)
         self.assertEqual(conflict["error"]["code"], "planning_conflict")
         after = (await self._batch_command("get", batch_id=batch_id))["result"]
         self.assertEqual(after["recipe_revision"], 2)

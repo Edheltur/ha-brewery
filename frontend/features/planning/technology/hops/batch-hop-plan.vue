@@ -34,7 +34,7 @@ type Batch = Commands["brewery/batches/get"]["result"];
 type Calculation = Commands["brewery/batches/preview_hop_calculation"]["result"];
 type ScenarioRange = NonNullable<Calculation["scenario_ranges"]>["current"];
 type Column = NonNullable<Calculation["label"]>;
-type Plan = Commands["brewery/batches/preview_hop_aging"]["result"];
+type Plan = Calculation["draft"];
 type Dose = Plan["additions"][number];
 type PackageSnapshot = Plan["packages"][string];
 type EditorRow = NonNullable<Batch["hop_editor_rows"]>[number];
@@ -111,13 +111,12 @@ const canRecheck = computed(
     hass.value?.connection?.connected !== false,
 );
 const restoreEditFocus = ref(false);
-const aging = shallowRef<Plan>();
 const base = shallowRef<Batch>();
 const status = ref<"busy" | "uncertain" | "rejected" | "conflict">();
 const readConflict = ref(false);
 const recheckFailed = ref(false);
 const recoveryOutcome = ref<"editor_save_verified" | "editor_save_conflict">();
-const busyOperation = ref<"refresh" | "save" | "recheck">();
+const busyOperation = ref<"save" | "recheck">();
 const showOperation = useDelayedPending(() => busyOperation.value);
 const attempted = props.hopWrite.receipt;
 const writable = computed(() => props.editable && Boolean(hass.value?.user));
@@ -352,9 +351,6 @@ function close(focus = true) {
   basisPresented.value = false;
   conflictedPackage.value = undefined;
   picker.value = undefined;
-  aging.value = undefined;
-  refreshAging.value = false;
-  refreshError.value = false;
   calculationError.value = undefined;
   calculationStale.value = false;
   base.value = undefined;
@@ -409,7 +405,6 @@ function assignPassport(
     assigned.dose.variety = passport.facts.name;
   }
   if (conflictedPackage.value === packageId) conflictedPackage.value = undefined;
-  aging.value = undefined;
 }
 
 function confirmPin(row: Row) {
@@ -435,13 +430,18 @@ function selectPackage(passport: HopPassport | null) {
       closePicker();
       return;
     }
+    const revision = pinned ? undefined : passport.revision;
+    if (
+      conflictedPackage.value !== packageId &&
+      previousId === packageId &&
+      row.passportRevision === revision &&
+      samePassportValue(row.passport, pinned?.passport ?? passport.package)
+    ) {
+      closePicker();
+      return;
+    }
     row.dose.package_id = packageId;
-    assignPassport(
-      packageId,
-      pinned?.passport ?? passport.package,
-      pinned,
-      pinned ? undefined : passport.revision,
-    );
+    assignPassport(packageId, pinned?.passport ?? passport.package, pinned, revision);
   } else {
     delete row.dose.package_id;
     row.passport = undefined;
@@ -454,7 +454,6 @@ function selectPackage(passport: HopPassport | null) {
     !rows.value?.some((assigned) => assigned.dose.package_id === previousId)
   )
     conflictedPackage.value = undefined;
-  aging.value = undefined;
   closePicker();
 }
 
@@ -494,8 +493,6 @@ const comparisonActions = useTemplateRef<HTMLElement>("comparisonActions");
 const previewScheduled = ref(false);
 const saveButton = useTemplateRef<HTMLElement>("saveButton");
 const calculationPending = ref<"preview" | "search" | "range">();
-const refreshAging = ref(false);
-const refreshError = ref(false);
 const calculationRequest = computed(() => {
   const snapshot = base.value;
   if (
@@ -515,7 +512,6 @@ const calculationRequest = computed(() => {
     expected_revision: snapshot.revision,
     expected_recipe_revision: snapshot.recipe_revision,
     additions: additions.value,
-    refresh_aging: refreshAging.value,
     package_revisions: Object.fromEntries(
       (rows.value ?? []).flatMap(({ passport, passportRevision }) =>
         passport && passportRevision !== undefined ? [[passport.id, passportRevision]] : [],
@@ -630,7 +626,6 @@ async function calculate(search: boolean, range = false) {
     calculationStale.value = false;
     calculation.value = response;
     if (!range) searchResult.value = search;
-    aging.value = response.draft;
   } catch (error) {
     if (!current() || writeAtRequest !== writeGeneration) return;
     const code = wsErrorCode(error);
@@ -692,7 +687,7 @@ const agingDirection = computed(() => {
   return direction === "increase" || direction === "decrease" ? direction : "unknown";
 });
 
-const authorIbu = computed(() => (calculation.value?.draft ?? aging.value)?.author_ibu?.value);
+const authorIbu = computed(() => calculation.value?.draft.author_ibu?.value);
 const conditions = computed(() => calculation.value?.draft.basis?.conditions);
 const usesPelletAssumption = computed(() => {
   const result = calculation.value;
@@ -949,16 +944,10 @@ function reconcile(snapshot: Batch, before: NonNullable<typeof attempted.value>)
             plan?.target_ibu === before.calculation.target.ibu_42 &&
             samePassportValue(plan?.basis, before.calculation.draft.basis)
           : !plan?.forecast) &&
-        // The same passport and date alone cannot establish the evaluated snapshot.
-        before.packages.every(({ id, evaluatedOn, snapshot: expected }) => {
-          const actual = plan?.packages[id];
-          return (
-            expected !== undefined &&
-            evaluatedOn !== undefined &&
-            actual?.evaluated_on === evaluatedOn &&
-            samePassportValue(actual, expected)
-          );
-        }));
+        (before.basis === undefined || samePassportValue(plan?.basis, before.basis)) &&
+        (before.packages === undefined
+          ? before.additions.every((addition) => !addition.package_id)
+          : samePassportValue(plan?.packages, before.packages)));
   attempted.value = undefined;
   status.value = undefined;
   if (confirmed) close();
@@ -1049,7 +1038,6 @@ function recheck() {
 function reviewChanges() {
   if (blocked.value || !canReview.value) return;
   base.value = props.batch;
-  aging.value = undefined;
   status.value = undefined;
 }
 const canReview = computed(
@@ -1071,32 +1059,17 @@ const refused = new Set([
   "recipe_not_found",
 ]);
 
-function submit(preview: boolean) {
-  const draft = additions.value;
-  const snapshot = base.value;
-  const confirmed = calculation.value?.confirmation_id ? calculation.value : undefined;
-  if (
-    blocked.value ||
-    Boolean(!preview && confirmed && calculationPending.value) ||
-    conflictedPackage.value ||
-    assignmentChanged.value ||
-    basisChanged.value ||
-    !draft ||
-    snapshot?.recipe_revision === undefined
-  )
-    return;
-  const selected = (rows.value ?? []).flatMap(({ passport, passportRevision }) =>
-    passport && passportRevision !== undefined ? [{ passport, passportRevision }] : [],
-  );
-  const request = {
-    package_revisions: Object.fromEntries(
-      selected.map(({ passport, passportRevision }) => [passport.id, passportRevision]),
-    ),
-    batch_id: snapshot.batch.id,
-    expected_revision: snapshot.revision,
-    expected_recipe_revision: snapshot.recipe_revision,
-    additions: draft,
-  };
+const saveWaitingForPreview = computed(
+  () =>
+    (previewUpdating.value && rows.value?.some((row) => row.dose.package_id)) ||
+    Boolean(calculationPending.value && calculation.value?.confirmation_id),
+);
+
+function submit() {
+  const request = calculationRequest.value;
+  const result = calculation.value;
+  const confirmed = result?.confirmation_id ? result : undefined;
+  if (blocked.value || !request || saveWaitingForPreview.value) return;
   void props.session.run(async (client) => {
     const epoch = props.session.connectionEpoch;
     const user = client.user?.id;
@@ -1105,58 +1078,27 @@ function submit(preview: boolean) {
       onlineContext.value &&
       epoch === props.session.connectionEpoch &&
       hass.value?.user?.id === user;
-    busyOperation.value = preview ? "refresh" : "save";
+    busyOperation.value = "save";
     status.value = "busy";
-    if (!preview) {
-      writeGeneration++;
-      // The form already carries the canonical calendar date in HA's zone.
-      const plannedAt = snapshot.edit_form?.data.planned_at;
-      const plannedDay = typeof plannedAt === "string" ? plannedAt.slice(0, 10) : undefined;
-      attempted.value = {
-        inFlight: true,
-        additions: draft,
-        batchId: snapshot.batch.id,
-        calculation: confirmed,
-        revision: snapshot.revision,
-        packages: (rows.value ?? []).flatMap((row) => {
-          const id = row.dose.package_id;
-          if (!id) return [];
-          const expected = confirmed?.draft.packages[id] ?? aging.value?.packages[id] ?? row.pinned;
-          return [
-            {
-              id,
-              evaluatedOn: row.pinned ? expected?.evaluated_on : plannedDay,
-              snapshot: expected,
-            },
-          ];
-        }),
-      };
-    }
-    const receipt = preview ? undefined : attempted.value;
+    writeGeneration++;
+    const receipt = (attempted.value = {
+      inFlight: true,
+      additions: request.additions,
+      batchId: request.batch_id,
+      calculation: confirmed,
+      revision: request.expected_revision,
+      basis: result?.draft.basis,
+      packages: result?.draft.packages,
+    });
     try {
-      if (preview) {
-        const response = await readPassportDeadline(
-          callBreweryWS(client, {
-            type: "brewery/batches/preview_hop_aging",
-            ...request,
-          }),
-        );
-        if (current() && writable.value && base.value === snapshot) {
-          aging.value = response;
-          refreshError.value = false;
-          refreshAging.value = true;
-        }
-        return;
-      }
       const ack = await readPassportDeadline(
         callBreweryWS(client, {
           type: "brewery/batches/save_hop_plan",
           ...request,
-          refresh_aging: refreshAging.value,
           ...(confirmed && { confirmation_id: confirmed.confirmation_id }),
         }),
       );
-      if (!receipt || attempted.value !== receipt) return;
+      if (attempted.value !== receipt) return;
       attempted.value = {
         ...receipt,
         acknowledged: { revision: ack.revision, plan: ack.batch.hop_plan },
@@ -1178,21 +1120,17 @@ function submit(preview: boolean) {
         typeof packageId === "string"
       ) {
         attempted.value = undefined;
-        aging.value = undefined;
         status.value = undefined;
         conflictedPackage.value = packageId;
       } else if (!attempted.value?.acknowledged && typeof code === "string" && refused.has(code)) {
         attempted.value = undefined;
         status.value = "rejected";
-      } else if (preview) {
-        if (code === "planning_conflict") requireReadback();
-        else refreshError.value = true;
       }
     } finally {
       busyOperation.value = undefined;
       if (status.value === "busy") status.value = attempted.value ? "uncertain" : undefined;
       const pendingReceipt = attempted.value;
-      if (receipt && pendingReceipt?.additions === receipt.additions) {
+      if (pendingReceipt?.additions === receipt.additions) {
         attempted.value = { ...pendingReceipt, inFlight: false };
         props.session.reloadRequired.value = true;
       }
@@ -1240,7 +1178,7 @@ function labelAA(passport?: HopPassport["package"]) {
 function estimate(row: Row) {
   const id = row.dose.package_id;
   if (!id) return;
-  return aging.value?.packages[id] ?? row.pinned;
+  return calculation.value?.draft.packages[id] ?? row.pinned;
 }
 function unavailableAging(row: Row) {
   const reason = hopAgingReason(estimate(row)?.unavailable_reason);
@@ -1595,24 +1533,6 @@ const showCalculation = useDelayedPending(() => calculationPending.value);
             </div>
           </div>
           <div v-if="rows.some((row) => row.passport)" class="actions">
-            <ha-button
-              type="button"
-              appearance="plain"
-              :disabled.prop="
-                blocked ||
-                Boolean(conflictedPackage) ||
-                assignmentChanged ||
-                !additions ||
-                Boolean(basisChanged) ||
-                !rows.some((row) => row.passport)
-              "
-              :loading.prop="showOperation && busyOperation === 'refresh'"
-              @click="submit(true)"
-              >{{ t("hop_plan.refresh") }}</ha-button
-            >
-            <small v-if="refreshError" role="alert">{{
-              t("hop_plan.editor_refresh_failed")
-            }}</small>
             <small v-if="evaluationDates.size > 1">{{ t("hop_plan.editor_dates_differ") }}</small>
             <small v-else-if="commonEvaluationDate">
               {{ t("hop_plan.estimated_on", { date: civilDate(commonEvaluationDate) }) }}
@@ -1665,6 +1585,15 @@ const showCalculation = useDelayedPending(() => calculationPending.value);
               {{ rangeText(calculation.scenario_ranges.current) }}
             </small>
           </div>
+          <p
+            v-if="
+              calculation &&
+              saved?.forecast &&
+              calculation.current.ibu_42 !== saved.forecast.baseline_ibu
+            "
+          >
+            {{ t("hop_plan.saved_forecast") }} · {{ ibuText(saved.forecast.baseline_ibu) }}
+          </p>
           <p v-if="authorIbu?.value !== undefined">
             {{ t("hop_plan.author") }} · {{ quantity(authorIbu) }}
           </p>
@@ -1950,14 +1879,14 @@ const showCalculation = useDelayedPending(() => calculationPending.value);
             variant="brand"
             :disabled.prop="
               blocked ||
-              Boolean(calculationPending && calculation?.confirmation_id) ||
+              saveWaitingForPreview ||
               Boolean(conflictedPackage) ||
               assignmentChanged ||
               !additions ||
               Boolean(basisChanged)
             "
             :loading.prop="showOperation && busyOperation === 'save'"
-            @click="submit(false)"
+            @click="submit"
             >{{ t("ui.actions.save") }}</ha-button
           >
           <ha-button

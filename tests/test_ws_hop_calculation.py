@@ -156,7 +156,6 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
             "batch_id": batch_id,
             "expected_revision": updated["result"]["revision"],
             "expected_recipe_revision": 1,
-            "refresh_aging": False,
             "package_revisions": {package_id: package["revision"]},
             "additions": [
                 {
@@ -1557,7 +1556,6 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
             "batch_id": batch_id,
             "expected_revision": 1,
             "expected_recipe_revision": 1,
-            "refresh_aging": False,
             "package_revisions": {},
             "additions": [
                 {

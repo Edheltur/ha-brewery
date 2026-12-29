@@ -137,7 +137,6 @@ class _Setup:
             "batch_id": batch_id,
             "expected_revision": batch["revision"],
             "expected_recipe_revision": recipe["revision"],
-            "refresh_aging": False,
             "package_revisions": revisions,
             "additions": additions,
         }
