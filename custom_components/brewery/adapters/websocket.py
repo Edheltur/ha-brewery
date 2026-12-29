@@ -1002,7 +1002,7 @@ def _cache_hop_confirmation(
     if previous := connection.subscriptions.pop(_HOP_CONFIRMATION_SESSION, None):
         previous()
     if result["current"]["status"] != "available" and not (
-        "label" in result or "aged" in result
+        draft.plan["packages"] or "label" in result or "aged" in result
     ):
         return
     user = connection.user
@@ -1021,7 +1021,7 @@ def _cache_hop_confirmation(
 
     ticket = HopConfirmation(str(uuid4()), draft, result, session_current)
     connection.subscriptions[_HOP_CONFIRMATION_SESSION] = ticket
-    if result["current"]["status"] == "available":
+    if result["current"]["status"] == "available" or draft.plan["packages"]:
         result["confirmation_id"] = ticket.id
     if "label" in result or "aged" in result:
         result["comparison_id"] = ticket.id

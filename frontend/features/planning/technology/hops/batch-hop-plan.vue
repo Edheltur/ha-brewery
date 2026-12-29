@@ -523,7 +523,7 @@ const calculationKey = computed(() => {
   if (!calculationRequest.value) return undefined;
   return JSON.stringify([calculationRequest.value, hass.value?.user?.id]);
 });
-let presentedKey: string | undefined;
+const requestedKey = ref<string>();
 let previewTimer: ReturnType<typeof setTimeout> | undefined;
 let generation = 0;
 let writeGeneration = 0;
@@ -532,7 +532,7 @@ watch(
   [calculationKey, () => hass.value?.connection, () => base.value],
   () => {
     generation++;
-    presentedKey = undefined;
+    requestedKey.value = undefined;
     calculation.value = undefined;
     searchResult.value = false;
     calculationError.value = undefined;
@@ -561,7 +561,7 @@ function schedulePreview() {
     disposed ||
     blocked.value ||
     !calculationKey.value ||
-    presentedKey === calculationKey.value ||
+    requestedKey.value === calculationKey.value ||
     attempted.value
   )
     return;
@@ -585,8 +585,8 @@ async function calculate(search: boolean, range = false) {
   const key = calculationKey.value;
   if (!client || !request || !key || calculationPending.value || attempted.value || blocked.value)
     return;
-  if (!search && !range && presentedKey === key) return;
-  presentedKey = key;
+  if (!search && !range && requestedKey.value === key) return;
+  requestedKey.value = key;
   const editorGeneration = generation;
   const writeAtRequest = writeGeneration;
   const epoch = props.session.connectionEpoch;
@@ -931,23 +931,21 @@ function reconcile(snapshot: Batch, before: NonNullable<typeof attempted.value>)
   const ack = before?.acknowledged;
   const confirmed =
     snapshot.revision > before.revision &&
-    (ack
-      ? samePassportValue(plan, ack.plan)
-      : samePassportValue(plan?.additions, before.additions) &&
-        (before.calculation
-          ? plan?.forecast?.baseline_ibu === before.calculation.current.ibu_42 &&
-            plan?.forecast?.model_version === before.calculation.model &&
-            samePassportValue(
-              plan?.forecast?.range,
-              acceptedRange(before.calculation.scenario_ranges?.current),
-            ) &&
-            plan?.target_ibu === before.calculation.target.ibu_42 &&
-            samePassportValue(plan?.basis, before.calculation.draft.basis)
-          : !plan?.forecast) &&
-        (before.basis === undefined || samePassportValue(plan?.basis, before.basis)) &&
-        (before.packages === undefined
-          ? before.additions.every((addition) => !addition.package_id)
-          : samePassportValue(plan?.packages, before.packages)));
+    (!ack || samePassportValue(plan, ack.plan)) &&
+    samePassportValue(plan?.additions, before.additions) &&
+    (before.calculation
+      ? plan?.forecast?.baseline_ibu === before.calculation.current.ibu_42 &&
+        plan?.forecast?.model_version === before.calculation.model &&
+        samePassportValue(
+          plan?.forecast?.range,
+          acceptedRange(before.calculation.scenario_ranges?.current),
+        ) &&
+        plan?.target_ibu === before.calculation.target.ibu_42
+      : !plan?.forecast) &&
+    (before.basis === undefined || samePassportValue(plan?.basis, before.basis)) &&
+    (before.packages === undefined
+      ? Boolean(ack) || before.additions.every((addition) => !addition.package_id)
+      : samePassportValue(plan?.packages, before.packages));
   attempted.value = undefined;
   status.value = undefined;
   if (confirmed) close();
@@ -1059,16 +1057,18 @@ const refused = new Set([
   "recipe_not_found",
 ]);
 
+// A previous request can still occupy the calculation slot after the draft changes.
 const saveWaitingForPreview = computed(
   () =>
-    (previewUpdating.value && rows.value?.some((row) => row.dose.package_id)) ||
+    (rows.value?.some((row) => row.dose.package_id) &&
+      (requestedKey.value !== calculationKey.value || Boolean(calculationPending.value))) ||
     Boolean(calculationPending.value && calculation.value?.confirmation_id),
 );
 
 function submit() {
   const request = calculationRequest.value;
   const result = calculation.value;
-  const confirmed = result?.confirmation_id ? result : undefined;
+  const confirmationId = result?.confirmation_id;
   if (blocked.value || !request || saveWaitingForPreview.value) return;
   void props.session.run(async (client) => {
     const epoch = props.session.connectionEpoch;
@@ -1085,7 +1085,7 @@ function submit() {
       inFlight: true,
       additions: request.additions,
       batchId: request.batch_id,
-      calculation: confirmed,
+      calculation: confirmationId && result?.current.status === "available" ? result : undefined,
       revision: request.expected_revision,
       basis: result?.draft.basis,
       packages: result?.draft.packages,
@@ -1095,7 +1095,7 @@ function submit() {
         callBreweryWS(client, {
           type: "brewery/batches/save_hop_plan",
           ...request,
-          ...(confirmed && { confirmation_id: confirmed.confirmation_id }),
+          ...(confirmationId && { confirmation_id: confirmationId }),
         }),
       );
       if (attempted.value !== receipt) return;
@@ -1114,6 +1114,11 @@ function submit() {
         attempted.value = undefined;
         invalidateCalculation();
         status.value = undefined;
+        if (confirmationId && result?.current.status !== "available") {
+          // A new aging snapshot needs a fresh preview and a separate Save.
+          requestedKey.value = undefined;
+          schedulePreview();
+        }
       } else if (
         !attempted.value?.acknowledged &&
         code === "hop_plan_passport_conflict" &&
@@ -1178,7 +1183,7 @@ function labelAA(passport?: HopPassport["package"]) {
 function estimate(row: Row) {
   const id = row.dose.package_id;
   if (!id) return;
-  return calculation.value?.draft.packages[id] ?? row.pinned;
+  return calculation.value?.draft.packages[id];
 }
 function unavailableAging(row: Row) {
   const reason = hopAgingReason(estimate(row)?.unavailable_reason);

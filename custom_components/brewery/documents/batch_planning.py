@@ -621,7 +621,7 @@ class BatchPlanning:
         draft: HopPlanDraft,
         *,
         confirm: Callable[
-            [HopPlanDraft], tuple[float, str, float | None, HopPlanRange | None]
+            [HopPlanDraft], tuple[float, str, float | None, HopPlanRange | None] | None
         ]
         | None = None,
     ) -> StoredDocument[Batch]:
@@ -637,8 +637,8 @@ class BatchPlanning:
                     "Only manual hop plans with an explicit reason can be accepted"
                 )
             plan = draft.plan.copy()
-            if confirm is not None:
-                ibu, model, target, scenario_range = confirm(draft)
+            if confirm is not None and (forecast := confirm(draft)) is not None:
+                ibu, model, target, scenario_range = forecast
                 plan.pop("unavailable_reason", None)
                 plan["forecast"] = {
                     "baseline_ibu": ibu,
