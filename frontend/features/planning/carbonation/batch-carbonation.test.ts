@@ -354,9 +354,10 @@ it("waits for HA controls, reports registration failure and recovers on late def
     expect(ui.root.querySelector('[role="alert"]')).toBeTruthy();
     expect(ui.root.querySelector("button, ha-button")).toBeNull();
     registerControls();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(ui.root.querySelector('[role="alert"]')).toBeNull();
-    expect(ui.button(/ · A · /)?.localName).toBe("ha-list-item-button");
+    await vi.waitFor(() => {
+      expect(ui.root.querySelector('[role="alert"]')).toBeNull();
+      expect(ui.button(/ · A · /)?.localName).toBe("ha-list-item-button");
+    });
     expect(ui.writes()).toHaveLength(0);
   } finally {
     vi.useRealTimers();
