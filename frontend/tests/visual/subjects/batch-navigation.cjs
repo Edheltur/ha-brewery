@@ -91,6 +91,7 @@ async function checkReportReturn(page, url, width, language) {
 }
 
 module.exports = async function batchNavigation(page, url, width, language) {
+  await page.route("**/*", (route) => route.continue());
   const params = new URLSearchParams({
     batch: "planned",
     blockers: "",

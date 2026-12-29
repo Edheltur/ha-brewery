@@ -513,6 +513,19 @@ it.each([true, false])(
     };
     setSensor("5");
     await ui.click(/ · A · /);
+    const calculations = () =>
+      ui.callWS.mock.calls.filter(([{ type }]) => type === "brewery/carbonation/calculate");
+    expect(calculations()).toHaveLength(1);
+    ui.visible.value = false;
+    await nextTick();
+    setSensor("6");
+    await nextTick();
+    expect(calculations()).toHaveLength(1);
+    setSensor("5");
+    ui.visible.value = true;
+    await nextTick();
+    expect(calculations()).toHaveLength(1);
+
     await ui.click(/^Pressure reading$/);
     expect(ui.field(/^Beer temperature/).value).toBe("5");
     expect(ui.root.querySelector("form")?.textContent).toContain("sensor.beer");
