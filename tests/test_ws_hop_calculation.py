@@ -10,6 +10,7 @@ from threading import Event
 from unittest.mock import patch
 from uuid import uuid4
 
+from brew_fixtures import boil_and_cooling_sugar
 from homeassistant.auth.models import User
 from homeassistant.components import websocket_api
 from homeassistant.components.websocket_api.commands import handle_ping
@@ -54,12 +55,13 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
         *,
         scaled=False,
         pre_boil_l=28,
+        batch_l=25,
         hop_minutes=60,
         known_aging=True,
         extra_hop=False,
     ):
         scale = 2 if scaled else 1
-        self.original["batch_size"] = {"unit": "l", "value": 25 / scale}
+        self.original["batch_size"] = {"unit": "l", "value": batch_l / scale}
         self.original["original_gravity"] = {"unit": "sg", "value": 1.05}
         self.original["boil"] = {
             "boil_time": {"unit": "min", "value": 60},
@@ -1567,6 +1569,42 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
             stored.revision, request["expected_revision"] + (change is None)
         )
         self.assertEqual("hop_plan" in stored.payload, change is None)
+
+    async def test_planned_hot_balance_requires_immersion_for_cooling_sugar(self):
+        self.original["ingredients"]["fermentable_additions"].extend(
+            boil_and_cooling_sugar()
+        )
+        request, _ = await self._draft(pre_boil_l=33, batch_l=30, hop_minutes=10)
+
+        profile_path = (
+            "custom_components.brewery.adapters.hop_calculation.build_hot_profile"
+        )
+        with patch(profile_path, wraps=build_hot_profile) as profile:
+            plate = await self._batch_command("preview_hop_calculation", **request)
+            self.assertTrue(plate["success"], plate)
+            self.assertEqual(plate["result"]["current"]["status"], "missing_input")
+            self.assertEqual(
+                plate["result"]["missing_inputs"], ["cooling_sugar_distribution"]
+            )
+            profile.assert_not_called()
+
+            changed = await self._batch_command(
+                "patch_cooling",
+                batch_id=request["batch_id"],
+                expected_revision=request["expected_revision"],
+                changes={"chiller_type": "immersion"},
+            )
+            self.assertTrue(changed["success"], changed)
+            request["expected_revision"] = changed["result"]["revision"]
+            preview = await self._batch_command("preview_hop_calculation", **request)
+        self.assertTrue(preview["success"], preview)
+        result = preview["result"]
+        self.assertEqual(result["current"]["status"], "available")
+        self.assertAlmostEqual(result["post_boil_l"], 29.37)
+        self.assertAlmostEqual(result["evaporation_l"], 4.26)
+        profile.assert_called_once()
+        self.assertEqual(profile.call_args.kwargs["boil_additions"], ((50, 0.63),))
+        self.assertEqual(profile.call_args.kwargs["cooling_start_addition_l"], 0.63)
 
     async def test_late_lactose_keeps_scaled_plan_forecast_range_and_confirmation(self):
         fermentables = self.original["ingredients"]["fermentable_additions"]

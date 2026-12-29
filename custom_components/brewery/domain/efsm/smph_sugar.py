@@ -3,7 +3,6 @@
 # ruff: noqa: TID252
 
 from dataclasses import dataclass, field
-from decimal import Decimal
 from math import fsum, isfinite
 from typing import TYPE_CHECKING
 
@@ -45,13 +44,7 @@ def dry_sugar(ingredient: FermentableAdditionType) -> SugarDose | None:
         return SugarDose(0.0, 0.0)
     if ingredient["type"] != "sugar" or not is_mass(amount):
         return None
-    match amount["unit"]:
-        case "mg":
-            kilograms = float(Decimal(str(amount["value"])).scaleb(-6))
-        case "g":
-            kilograms = float(Decimal(str(amount["value"])).scaleb(-3))
-        case _:
-            kilograms = Mass(amount).magnitude_in("kg")
+    kilograms = float(Mass(amount).decimal_magnitude_in("kg"))
     extract = extract_potential_kg(
         {**ingredient, "amount": {"unit": "kg", "value": kilograms}}
     )

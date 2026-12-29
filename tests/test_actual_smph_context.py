@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest import TestCase
 
 from brew_fixtures import (
+    boil_and_cooling_sugar,
     completed_brew_batch,
     journal_entry,
     quantity,
@@ -124,6 +125,66 @@ class ActualSmphContextTest(TestCase):
                     late_extract.post_boil_volume, context.post_boil_volume
                 )
                 self.assertIsNone(late_extract.evaporation.value)
+
+    def test_factual_evaporation_prefers_observations_over_hot_plan_fallback(self):
+        end = _volume(131, "boil", 29.37)
+        brew = _brew(end)
+        recipe = brew["recipe"]["beerjson"]
+        recipe["batch_size"] = quantity(30, "l")
+        recipe["boil"] = {
+            "pre_boil_size": quantity(33, "l"),
+            "boil_time": quantity(60, "min"),
+        }
+        ingredients = recipe["ingredients"]["fermentable_additions"]
+        ingredients.extend(boil_and_cooling_sugar())
+        boil = _entry(
+            122,
+            "boil",
+            "ingredient_added",
+            "boil-dose",
+            ingredient_kind="fermentable",
+            recipe_addition_index=len(ingredients) - 2,
+            amount=quantity(1, "kg"),
+        )
+        cooling = _entry(
+            132,
+            "cooling",
+            "ingredient_added",
+            "cooling-dose",
+            ingredient_kind="fermentable",
+            recipe_addition_index=len(ingredients) - 1,
+            amount=quantity(1, "kg"),
+        )
+        brew["journal"].extend((boil, cooling))
+        batch = {"brew": brew, "clarifications": {"chiller_type": "immersion"}}
+        fallback = _context(batch, brew)
+        self.assertEqual(fallback.evaporation.source, Source.PLAN)
+        self.assertAlmostEqual(fallback.evaporation.value, 4.26)
+        self.assertAlmostEqual(fallback.post_boil_volume.value, 29.37)
+        assert fallback.profile is not None
+        boil_span, first_cooling_span, *_ = fallback.profile.spans
+        self.assertAlmostEqual(boil_span.volume_l(60), 29.37)
+        self.assertAlmostEqual(first_cooling_span.volume_l(60), 30)
+        self.assertEqual(fallback.volume_changes_l, (0.63,))
+
+        brew["journal"].append(_volume(72, "boil", 34, checkpoint="start"))
+        actual = _context(batch, brew)
+        self.assertEqual(actual.evaporation.source, Source.BALANCE)
+        self.assertAlmostEqual(actual.evaporation.value, 5.26)
+
+        brew["journal"].remove(cooling)
+        unknown_cooling = _context(batch, brew)
+        self.assertEqual(unknown_cooling.evaporation, actual.evaporation)
+        self.assertIsNone(unknown_cooling.profile)
+        self.assertEqual(
+            unknown_cooling.profile_issue, Issue.UNSUPPORTED_VOLUME_HISTORY
+        )
+
+        brew["journal"].remove(boil)
+        unknown_boil = _context(batch, brew)
+        self.assertIsNone(unknown_boil.evaporation.value)
+        self.assertEqual(unknown_boil.post_boil_volume, actual.post_boil_volume)
+        self.assertIsNone(unknown_boil.profile)
 
     def test_strict_volume_priority_and_sources(self):
         for residual, expected, source in (

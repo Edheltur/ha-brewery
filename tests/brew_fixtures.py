@@ -28,6 +28,27 @@ def quantity(value: float, unit: str) -> dict[str, object]:
     return {"value": value, "unit": unit}
 
 
+def boil_and_cooling_sugar():
+    """Two one-kilogram sugar doses at boil minute 50 and cooling start."""
+    return [
+        {
+            "name": name,
+            "type": "sugar",
+            "color": quantity(0, "EBC"),
+            "amount": quantity(1, "kg"),
+            "yield": {"fine_grind": quantity(80, "%")},
+            "timing": {"use": "add_to_boil", **timing},
+        }
+        for name, timing in (
+            ("Boil sugar", {"time": quantity(10, "min")}),
+            (
+                "Cooling sugar",
+                {"time": quantity(0, "min"), "duration": quantity(3, "min")},
+            ),
+        )
+    ]
+
+
 def tempered_volume_at(liters_at_20: float, temperature: float) -> dict[str, object]:
     return {
         "volume": quantity(recalculate_volume_l(liters_at_20, 20, temperature), "l"),
