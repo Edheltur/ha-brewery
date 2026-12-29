@@ -891,7 +891,7 @@ watch(technologyEditable, (editable) => {
       <ha-tab-group
         ref="tablist"
         class="batch-tabs"
-        without-scroll-controls
+        :without-scroll-controls="true"
         role="group"
         :aria-label="i18n.t('batch.title')"
         :active="tab"

@@ -50,7 +50,7 @@ declare module "vue" {
     }>;
     "ha-tab-group": Element<{
       active: string;
-      "without-scroll-controls"?: boolean;
+      withoutScrollControls?: boolean;
       onWaTabShow?: (event: CustomEvent<{ name: string }>) => void;
     }>;
     "ha-tab-group-tab": Element<{ panel: string; disabled?: boolean }>;
