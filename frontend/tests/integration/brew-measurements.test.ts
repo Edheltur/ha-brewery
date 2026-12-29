@@ -680,7 +680,9 @@ it("explains an unavailable gravity reading without opening a form", async () =>
   await fixture.open();
   const button = () => fixture.button("Record end-of-boil gravity");
   await waitForUi(() => expect(button()).toHaveProperty("disabled", true));
-  expect(fixture.root.textContent).toContain("No density instruments were selected at brew start");
+  const reason = button()!.querySelector('[data-code="no_density_instruments"]');
+  expect(reason?.textContent?.trim()).toBe("No gravity instruments");
+  expect(reason?.querySelector("ha-icon")).toBeNull();
   button()!.click();
   await nextTick();
   expect(fixture.root.querySelector("form")).toBeNull();

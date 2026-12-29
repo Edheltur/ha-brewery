@@ -49,12 +49,19 @@ const showPending = useDelayedPending(() => props.pending);
         <span class="command-label">{{ label }}</span>
         <span v-if="details.length" class="command-details">
           <span
-            v-for="({ text, due, diagnostic }, index) in details"
+            v-for="({ text, due, diagnostic, blockingReason }, index) in details"
             :key="index"
             class="command-detail"
           >
+            <span
+              v-if="blockingReason && diagnostic"
+              class="command-blocking-reason"
+              v-bind="{ 'data-code': diagnostic.code }"
+              aria-hidden="true"
+              >{{ text }}</span
+            >
             <ContextMessage
-              v-if="diagnostic"
+              v-else-if="diagnostic"
               inline
               quiet
               severity="warning"
@@ -130,6 +137,9 @@ ha-button::part(label) {
   color: var(--secondary-text-color);
   font-size: var(--ha-font-size-s, 12px);
   overflow-wrap: anywhere;
+}
+.command-blocking-reason {
+  color: var(--ha-color-on-warning-quiet, inherit);
 }
 .command-indicator {
   display: grid;

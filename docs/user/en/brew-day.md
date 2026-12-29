@@ -4,6 +4,8 @@
 
 Start the brew from the [reviewed plan](planning.md). The card shows the current stage, recorded events and available actions. Confirm each operation after carrying it out. Complete the required steps and review any warnings about missing measurements before moving on.
 
+An unavailable action shows its known reason below the action name in place of the usual hint. For example, a pre-boil sample is unavailable if no sample instruments were selected at brew start. If any option in a group is available, the usual hints stay visible. A warning about an unavailable density estimate can still accompany an available manual top-up.
+
 ## From preparation to cooling
 
 1. **Preparation.** Check manual additions, weigh ingredients, and condition and mill the grain as planned. Mark the grain, brewery and instruments ready. If using salts, weigh them separately for each vessel and confirm **Add water salts** once all water is ready.

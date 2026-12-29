@@ -411,17 +411,26 @@ function densityDetail(code: string, context?: string): BrewActionDetail {
 function rowDetails(row: (typeof commandRows.value)[number]) {
   const details: BrewActionDetail[] = [];
   const seenReasons = new Set<string>();
+  const rowUnavailable = canBrew.value && !row.actions.some(availableAction);
+  const hasBlockingReason =
+    rowUnavailable &&
+    row.actions.some(
+      ({ parameters: { unavailable_reason } }) =>
+        unavailable_reason === "no_sample_instruments" ||
+        unavailable_reason === "no_density_instruments",
+    );
   const { t } = i18n.value;
   for (const command of row.actions) {
     const { unavailable_reason, density_unavailable } = command.parameters;
     if (typeof unavailable_reason === "string" && !seenReasons.has(unavailable_reason)) {
       seenReasons.add(unavailable_reason);
       if (unavailable_reason === "no_density_instruments")
-        details.push(densityDetail(unavailable_reason));
+        details.push({ ...densityDetail(unavailable_reason), blockingReason: rowUnavailable });
       if (unavailable_reason === "no_sample_instruments") {
         const text = t("brew.sample.no_instruments") ?? "";
         details.push({
           text,
+          blockingReason: rowUnavailable,
           diagnostic: {
             code: unavailable_reason,
             text,
@@ -432,12 +441,14 @@ function rowDetails(row: (typeof commandRows.value)[number]) {
     }
 
     const instructions: BrewActionDetail[] = [];
-    if (props.state.stage === "lautering" && command.name === "measure_pre_boil_sample")
-      instructions.push({ text: t("brew.messages.pre_boil_gravity_hint") });
-    if (props.state.stage === "lautering" && command.name === "measure_start_volume")
-      instructions.push({ text: t("brew.messages.pre_boil_volume_hint") });
-    for (const { key, args } of command.hints)
-      instructions.push({ text: display.value.hint(key, args) });
+    if (!hasBlockingReason) {
+      if (props.state.stage === "lautering" && command.name === "measure_pre_boil_sample")
+        instructions.push({ text: t("brew.messages.pre_boil_gravity_hint") });
+      if (props.state.stage === "lautering" && command.name === "measure_start_volume")
+        instructions.push({ text: t("brew.messages.pre_boil_volume_hint") });
+      for (const { key, args } of command.hints)
+        instructions.push({ text: display.value.hint(key, args) });
+    }
 
     if (command.action_type === "top_up_water") {
       const offers = command.parameters.portion_offers;

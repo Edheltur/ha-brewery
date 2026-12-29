@@ -20,6 +20,7 @@ export type BrewActionDetail = {
   text?: string;
   due?: { datetime: string; label: string };
   diagnostic?: ReturnType<typeof densityDiagnostic>;
+  blockingReason?: boolean;
 };
 
 export function warningDescription(i18n: BreweryLocalization, message: string) {
