@@ -79,6 +79,8 @@ class ParallelTestsTest(unittest.TestCase):
         self.assertEqual(set(expected), {"test_top", "nested.test_child"})
         parallel = run("scripts.parallel_tests")
         self.assertEqual(parallel.returncode, 0, parallel.stderr)
+        for name in expected:
+            self.assertIn(f"{name}\n", parallel.stderr)
         self.assertEqual(traces(), expected)
 
         failed = run("scripts.parallel_tests", fail="nested.test_child")

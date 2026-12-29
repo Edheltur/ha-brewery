@@ -109,7 +109,7 @@ test-backend-parallel: generate
 
 _ci-backend: lint-backend typecheck-backend test-backend-parallel contracts
 
-_ci-frontend: lint-frontend typecheck-frontend (_frontend-tests "--maxWorkers=3") build-frontend
+_ci-frontend: lint-frontend typecheck-frontend (_frontend-tests "--maxWorkers=2") build-frontend
 
 [parallel]
 _ci-check: _ci-backend _ci-frontend
