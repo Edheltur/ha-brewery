@@ -81,7 +81,10 @@ async function checkReportReturn(page, url, width, language) {
     range.selectNodeContents(label);
     const card = row.getRootNode().host;
     const bounds = card.getBoundingClientRect();
-    for (const rect of [...range.getClientRects(), readings.getBoundingClientRect()]) {
+    for (const rect of [
+      ...range.getClientRects(),
+      ...(readings ? [readings.getBoundingClientRect()] : []),
+    ]) {
       if (rect.left < bounds.left || rect.right > bounds.right || rect.width <= 0) {
         throw new Error("Fermentation portion is clipped");
       }

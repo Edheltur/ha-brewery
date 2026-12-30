@@ -60,19 +60,22 @@ function temperature(link: FermentationAnchor) {
   if (!Number.isFinite(value) || (unit !== "°C" && unit !== "°F")) return;
   return { value, unit: unit === "°C" ? "C" : "F" };
 }
-const readings = computed(() =>
+function label(link: FermentationAnchor, index: number) {
+  const name = link.name ?? `${i18n.value.t("brew.journal.types.transfer.title")} ${index + 1}`;
+  if (props.report) return name;
+  const volume = quantity.value.quantity(
+    link.type === "transfer" && link.volume ? link.volume.volume : link.measured_volume,
+    "brewReport",
+  );
+  return volume ? `${name} · ${volume}` : name;
+}
+const temperatures = computed(() =>
   props.report
-    ? new Map<string, string[]>()
+    ? new Map<string, string | undefined>()
     : new Map(
         props.anchors.map((link) => [
           link.id,
-          [
-            quantity.value.quantity(
-              link.type === "transfer" && link.volume ? link.volume.volume : link.measured_volume,
-              "brewReport",
-            ),
-            quantity.value.quantity(temperature(link), "brewReport"),
-          ].filter((value): value is string => value !== undefined),
+          quantity.value.quantity(temperature(link), "brewReport"),
         ]),
       ),
 );
@@ -81,15 +84,7 @@ const readings = computed(() =>
 <template>
   <p v-if="!report && !anchors.length">{{ i18n.t("brew.fermentation.empty") }}</p>
   <div v-for="(link, index) in anchors" :key="link.id" class="fermentation-row">
-    <FermentationSummary
-      v-if="!report && !hasFermentation(link)"
-      :link="link"
-      :label="link.name ?? `${i18n.t('brew.journal.types.transfer.title')} ${index + 1}`"
-      :data="data"
-    />
-    <strong v-else-if="!hasFermentation(link)">{{
-      link.name ?? `${i18n.t("brew.journal.types.transfer.title")} ${index + 1}`
-    }}</strong>
+    <strong v-if="!hasFermentation(link)">{{ label(link, index) }}</strong>
     <FermentationAction
       :batch-id="batchId"
       :link="link"
@@ -98,16 +93,11 @@ const readings = computed(() =>
       @linked="rememberLink(link.id)"
     >
       <template #linked>
-        <FermentationSummary
-          :link="link"
-          :label="link.name ?? `${i18n.t('brew.journal.types.transfer.title')} ${index + 1}`"
-          :data="data"
-          anchor
-        />
+        <FermentationSummary :link="link" :label="label(link, index)" :data="data" anchor />
       </template>
     </FermentationAction>
-    <div v-if="readings.get(link.id)?.length" class="portion-readings">
-      <span v-for="reading in readings.get(link.id)" :key="reading">{{ reading }}</span>
+    <div v-if="temperatures.get(link.id)" class="portion-readings">
+      {{ temperatures.get(link.id) }}
     </div>
   </div>
 </template>
@@ -120,10 +110,5 @@ const readings = computed(() =>
   border-block-start: 1px solid var(--divider-color);
   margin-block-start: var(--ha-space-2, 8px);
   padding-block-start: var(--ha-space-2, 8px);
-}
-.portion-readings {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--ha-space-2, 8px);
 }
 </style>

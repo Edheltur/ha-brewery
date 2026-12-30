@@ -45,6 +45,7 @@ const { hass, i18n, onlineContext } = useRecipeScreenUi();
 const {
   t,
   format,
+  editableGrams,
   quantities,
   summaryDose,
   passportBasis,
@@ -507,16 +508,13 @@ function rangeText(range: ScenarioRange, labelOnly = false) {
   const value = bounds
     ? quantities.value.hopForecastRange(bounds.lower_ibu, bounds.upper_ibu)
     : (t("hop_plan.range_unavailable") ?? "");
+  const [covered, total] = coverage?.split("/") ?? [];
+  const full = bounds && covered !== undefined && covered === total && Number(total) > 0;
   const label = t(labelOnly ? "hop_plan.range_label_result" : "hop_plan.range_result", {
     value,
-    coverage: coverage ?? "0/?",
+    coverage: full ? "" : ` · ${coverage ?? "0/?"}`,
   });
-  const [covered, total] = coverage?.split("/") ?? [];
-  return [
-    label,
-    (coverage === undefined || covered !== total) && t("hop_plan.range_partial"),
-    reason && t(`hop_plan.${reason}`),
-  ]
+  return [label, !full && t("hop_plan.range_partial"), reason && t(`hop_plan.${reason}`)]
     .filter(Boolean)
     .join(" · ");
 }
@@ -630,6 +628,16 @@ function assignedAA(row: Row) {
     ? label
     : `${label} → ${quantities.value.number(remaining * 100, "%", "hopRemainingAlpha")} %`;
 }
+function displayedGrams(row: Row) {
+  const grams = parseDecimal(row.grams);
+  return row.editedGrams || grams === undefined ? row.grams : editableGrams.value(grams);
+}
+
+function editGrams(row: Row, value: string) {
+  row.editedGrams = true;
+  row.grams = value;
+}
+
 function invalidGrams(row: Row) {
   const value = parseDecimal(row.grams);
   return value === undefined || value < 0;
@@ -714,14 +722,14 @@ const showCalculation = useDelayedPending(() => calculationPending.value);
                 </div>
                 <DecimalInput
                   v-if="!row.dose.unsupported_amount"
-                  :value="row.grams"
+                  :value="displayedGrams(row)"
                   :label="t('hop_plan.grams')"
                   :unit="quantityUnitLabel(i18n, 'g')"
                   :disabled="draftLocked"
                   :error="invalidGrams(row) ? t('hop_plan.editor_dose_error') : undefined"
                   appearance="material"
                   upgrade-ha-input
-                  @input="row.grams = $event"
+                  @input="editGrams(row, $event)"
                 />
                 <div v-else>
                   <strong>{{ quantity(row.dose.unsupported_amount) }}</strong>
@@ -1262,7 +1270,7 @@ section {
 }
 .dose-fields {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11em), 1fr));
   gap: var(--ha-space-2, 8px);
   align-items: start;
 }
@@ -1277,11 +1285,6 @@ section {
   }
   .dose > :not(.original, .dose-fields) {
     grid-column: 1 / -1;
-  }
-}
-@container (min-width: 17rem) {
-  .dose-fields {
-    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
   }
 }
 .actions {

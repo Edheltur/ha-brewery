@@ -13,6 +13,7 @@ export type Row = {
   source: EditorRow;
   dose: Dose;
   grams: string;
+  editedGrams?: boolean;
   passport?: HopPassport["package"];
   passportRevision?: number;
   pinned?: PackageSnapshot;
@@ -150,7 +151,10 @@ export function useHopDraft() {
   ) {
     for (const [index, row] of (rows.value ?? []).entries()) {
       const proposed = grams[index];
-      if (proposed != null && !row.dose.unsupported_amount) row.grams = format(proposed);
+      if (proposed != null && !row.dose.unsupported_amount) {
+        row.grams = format(proposed);
+        row.editedGrams = false;
+      }
     }
   }
 

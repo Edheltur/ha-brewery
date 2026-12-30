@@ -308,9 +308,9 @@ function batchFermentations(batch: Batch) {
 }
 
 function fermentationLine(batch: Batch) {
-  const statuses = batchFermentations(batch).map((link) =>
-    fermentationStatus(fermentationData.value, link, Date.now() / 1000),
-  );
+  const statuses = batchFermentations(batch)
+    .map((link) => fermentationStatus(fermentationData.value, link, Date.now() / 1000))
+    .filter(({ status }) => status !== "unlinked");
   const t = i18n.value.t;
   if (statuses.length === 1) {
     const [value] = statuses;
@@ -479,7 +479,7 @@ function fermentationLine(batch: Batch) {
                 :time-zone="batchDateZone"
                 :now="batchDateNow"
               >
-                <div v-if="batchFermentations(batch).length" class="fermentation-line">
+                <div v-if="fermentationLine(batch)" class="fermentation-line">
                   {{ fermentationLine(batch) }}
                 </div>
               </BatchCalendar>

@@ -231,3 +231,130 @@ it.each(["late device", "no rights", "outside focus"] as const)(
     ]);
   },
 );
+
+it.each([
+  "success",
+  "cancel",
+  "linked",
+  "other identity",
+  "other actor",
+  "read error",
+  "write error",
+])("checks a returned native form once with %s", async (outcome) => {
+  const origin = window.location.href;
+  const returned = Promise.withResolvers<object>();
+  const subscribed = new Map<string, (updates: never) => void>();
+  let visited = false;
+  let returnedReads = 0;
+  let writes = 0;
+  const changes: Record<string, unknown>[] = [];
+  const linked = vi.fn();
+  const client = shallowRef<HomeAssistant>({
+    language: "en",
+    user: { id: "brewer", is_admin: true },
+    connection: {
+      connected: true,
+      addEventListener() {},
+      removeEventListener() {},
+      async subscribeMessage(listener, { type }) {
+        subscribed.set(type, listener);
+        return async () => {
+          subscribed.delete(type);
+        };
+      },
+    },
+    callApi: async <T>() => ({}) as T,
+    async callWS<T>(request: Record<string, unknown>) {
+      changes.push(request);
+      if (request.entry_id === "second") return { status: "new" } as T;
+      if (request.action === "open")
+        return { status: "form", flow_id: "native", fermentation_batch_id: "uuid-first" } as T;
+      if (request.action === "recover") {
+        writes++;
+        if (outcome === "write error" && writes === 1) throw Error("WS failed");
+        return { status: "linked" } as T;
+      }
+      if (writes && !(outcome === "write error" && writes === 1)) return { status: "linked" } as T;
+      if (visited && window.location.href === origin && returnedReads++ === 0)
+        return (await returned.promise) as T;
+      return { status: visited ? "entry_exists" : "new", fermentation_batch_id: "uuid-first" } as T;
+    },
+  });
+  const root = document.createElement("div");
+  document.body.append(root);
+  const app = createApp({
+    setup() {
+      provideRecipeScreenUi(() => client.value);
+      return () =>
+        h(
+          "div",
+          ["first", "second"].map((id) =>
+            h(FermentationAction, {
+              batchId: "brew",
+              link: { id, name: id },
+              data: { batches: [], states: undefined },
+              onLinked: linked,
+            }),
+          ),
+        );
+    },
+  });
+  app.mount(root);
+  dispose = () => {
+    history.replaceState(null, "", origin);
+    app.unmount();
+    root.remove();
+  };
+  const first = () => root.querySelector<HTMLElement>(".fermentation-action ha-button");
+  await vi.waitFor(() => expect(first()?.textContent?.trim()).toBe("Create fermentation"));
+  first()!.click();
+  await vi.waitFor(() => expect(window.location.pathname).toContain("/config/integrations/"));
+  await vi.waitFor(() => expect(first()?.getAttribute("aria-disabled")).toBe("false"));
+  visited = true;
+  history.replaceState(null, "", origin);
+  window.dispatchEvent(new PopStateEvent("popstate"));
+  window.dispatchEvent(new Event("location-changed"));
+  window.dispatchEvent(new Event("focus"));
+  expect(returnedReads).toBe(1);
+
+  if (outcome === "other actor") {
+    client.value = { ...client.value, user: { id: "other", is_admin: true } };
+    await nextTick();
+  }
+  if (outcome === "read error") returned.reject(Error("Read failed"));
+  else
+    returned.resolve({
+      status:
+        outcome === "cancel" ? "unconfirmed" : outcome === "linked" ? "linked" : "entry_exists",
+      fermentation_batch_id: outcome === "other identity" ? "unrelated" : "uuid-first",
+    });
+
+  if (outcome === "read error") {
+    await vi.waitFor(() => expect(first()?.textContent?.trim()).toBe("Retry"));
+    first()!.click();
+    await vi.waitFor(() => expect(first()?.textContent?.trim()).toBe("Recover link"));
+  }
+  if (outcome === "write error") {
+    await vi.waitFor(() =>
+      expect(root.textContent).toContain("Could not open, cancel or recover fermentation"),
+    );
+    expect(writes).toBe(1);
+    expect(first()?.textContent?.trim()).toBe("Recover link");
+    first()!.click();
+  }
+  if (["linked", "success", "write error"].includes(outcome))
+    await vi.waitFor(() => expect(linked).toHaveBeenCalledTimes(1));
+  else await vi.waitFor(() => expect(first()?.getAttribute("aria-disabled")).toBe("false"));
+
+  window.dispatchEvent(new Event("location-changed"));
+  window.dispatchEvent(new Event("focus"));
+  expect(writes).toBe(outcome === "success" ? 1 : outcome === "write error" ? 2 : 0);
+  if (writes)
+    expect(changes.filter(({ action }) => action === "recover")[0]).toMatchObject({
+      entry_id: "first",
+      expected_identity: "uuid-first",
+    });
+  expect(root.querySelector(".fermentation-action:last-child")?.textContent).toContain(
+    "Create fermentation",
+  );
+});

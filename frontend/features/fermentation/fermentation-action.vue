@@ -1,8 +1,15 @@
+<script lang="ts">
+let returnIntent:
+  | { origin: string; actor: string; batch: string; portion: string; identity: string }
+  | undefined;
+</script>
+
 <script setup lang="ts">
 import { useDelayedPending } from "../../shared/components/use-delayed-pending";
 import {
   computed,
   onBeforeUpdate,
+  onMounted,
   onScopeDispose,
   onUpdated,
   ref,
@@ -96,12 +103,13 @@ let refreshOnShow = false;
 watch(
   () => props.visible,
   (visible) => {
-    if (!visible || !refreshOnShow) return;
+    if (!visible || (!refreshOnShow && returnIntent?.origin !== window.location.href)) return;
     if (status.value === "linked") refreshOnShow = false;
     else void refresh();
   },
 );
 let readGeneration = 0;
+let returnReadGeneration: number | undefined;
 let actionGeneration = 0;
 
 function requestStatus(client: NonNullable<typeof hass.value>) {
@@ -119,6 +127,7 @@ async function refresh() {
     return;
   }
   refreshOnShow = false;
+  if (returnReadGeneration === readGeneration) return;
   const client = hass.value;
   const generation = ++readGeneration;
   if (
@@ -131,6 +140,18 @@ async function refresh() {
     pending.value
   )
     return;
+  if (returnIntent && returnIntent.actor !== client.user?.id) returnIntent = undefined;
+  const intent = returnIntent;
+  const returning =
+    intent &&
+    intent.origin === window.location.href &&
+    intent.batch === props.batchId &&
+    intent.portion === props.link.id;
+  if (returning) {
+    returnIntent = undefined;
+    returnReadGeneration = generation;
+  }
+  let recoverIdentity: string | undefined;
   reading.value = true;
   try {
     const result = await requestStatus(client);
@@ -139,13 +160,25 @@ async function refresh() {
       flow.value = result;
       readFailed.value = false;
       if (confirmed) emit("linked");
+      if (
+        returning &&
+        props.visible &&
+        window.location.href === intent.origin &&
+        result.status === "entry_exists" &&
+        result.fermentation_batch_id === intent.identity &&
+        (!props.link.fermentation_batch_id || props.link.fermentation_batch_id === intent.identity)
+      ) {
+        recoverIdentity = intent.identity;
+      }
       if (result.status !== "unconfirmed") canReopen.value = false;
     }
   } catch {
     if (generation === readGeneration) readFailed.value = true;
   } finally {
+    if (returnReadGeneration === generation) returnReadGeneration = undefined;
     if (generation === readGeneration) reading.value = false;
   }
+  if (recoverIdentity) void act("recover", recoverIdentity);
 }
 
 function invalidate() {
@@ -163,7 +196,16 @@ function disconnect() {
 
 watch(
   [() => hass.value?.user?.id, admin, () => props.batchId, () => props.link.id],
-  () => {
+  (_, previous) => {
+    if (
+      returnIntent &&
+      (returnIntent.actor !== hass.value?.user?.id ||
+        !admin.value ||
+        (returnIntent.batch === previous[2] &&
+          returnIntent.portion === previous[3] &&
+          (returnIntent.batch !== props.batchId || returnIntent.portion !== props.link.id)))
+    )
+      returnIntent = undefined;
     flow.value = undefined;
     readFailed.value = false;
     failed.value = false;
@@ -252,7 +294,28 @@ watch(
 );
 
 watch([() => props.link.name, () => props.link.fermentation_batch_id, linked], refresh);
-onScopeDispose(invalidate);
+function checkReturn() {
+  const intent = returnIntent;
+  if (
+    intent?.origin === window.location.href &&
+    intent.batch === props.batchId &&
+    intent.portion === props.link.id
+  ) {
+    void refresh();
+  }
+}
+onMounted(() => {
+  window.addEventListener("focus", checkReturn);
+  window.addEventListener("popstate", checkReturn);
+  window.addEventListener("location-changed", checkReturn);
+});
+onScopeDispose(() => {
+  invalidate();
+  actionGeneration++;
+  window.removeEventListener("focus", checkReturn);
+  window.removeEventListener("popstate", checkReturn);
+  window.removeEventListener("location-changed", checkReturn);
+});
 
 const feedback = computed(() => {
   if (!online.value) return "offline";
@@ -280,7 +343,7 @@ function selectMoreAction(value: string) {
   if (value === "open" && status.value === "unconfirmed" && canReopen.value) void act("open");
 }
 
-async function act(action: Action) {
+async function act(action: Action, expectedIdentity?: string) {
   const client = hass.value;
   const origin = window.location.href;
   if (!onlineContext.value || !client || blocked.value || !admin.value || linked.value) return;
@@ -304,6 +367,8 @@ async function act(action: Action) {
             batch_id: props.batchId,
             entry_id: props.link.id,
             action,
+            ...(action === "open" && { language: client.language }),
+            ...(expectedIdentity && { expected_identity: expectedIdentity }),
           });
     if (generation !== actionGeneration) return;
     if (step.status === "linked") return;
@@ -316,7 +381,16 @@ async function act(action: Action) {
     await client.callApi(action === "cancel" ? "DELETE" : "GET", flowPath);
     if (generation !== actionGeneration) return;
     if (action === "cancel") canReopen.value = true;
-    if (action === "open" && props.visible !== false && window.location.href === origin) {
+    if (action === "open" && props.visible && window.location.href === origin) {
+      if (client.user?.id && step.fermentation_batch_id) {
+        returnIntent = {
+          origin,
+          actor: client.user.id,
+          batch: props.batchId,
+          portion: props.link.id,
+          identity: step.fermentation_batch_id,
+        };
+      }
       const search = new URLSearchParams(step.request_code ? { search: step.request_code } : {});
       history.pushState(null, "", `/config/integrations/integration/fermentation?${search}`);
       window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));

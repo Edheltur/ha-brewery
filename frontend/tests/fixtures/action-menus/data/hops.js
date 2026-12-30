@@ -91,7 +91,7 @@ export const hopEditorQa = params.has("hopEditorQa") || noHopPackages;
 const rangeRows = [
   [
     hopEditorQa ? "Magnum" : "Magnum · Northern growing region with a long package description",
-    noHopPackages ? 16 : hopEditorQa ? 20 : 31.5,
+    noHopPackages ? 16 : hopEditorQa ? 32.06521739130434 : 31.5,
     "e2f765c2-8732-44c8-be52-70738d619bb1",
     "month",
     "2026-11",

@@ -103,7 +103,8 @@ function secondaryText(
         !timing.specific_gravity &&
         !timing.pH
       ) {
-        const relative = timing.use === "add_to_boil" ? "before_step_end" : "after_step_start";
+        const relative =
+          timing.use === "add_to_boil" ? "hop_summary_before_end" : "after_step_start";
         parts.push(t(`recipe.composition.${relative}`, { value }));
       } else {
         parts.push(t(`recipe.composition.${key}`, { value }));

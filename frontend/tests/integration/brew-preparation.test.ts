@@ -559,31 +559,53 @@ it("shows only the current server transition blockers and never sends a blocked 
     Array.from(fixture.root.querySelectorAll(".transition [data-code]"), (node) =>
       node.getAttribute("data-code"),
     );
-  expect(reasons()).toEqual(["record_transfer", "record_transfer_yeast"]);
+  expect(reasons()).toEqual(["record_transfer"]);
   const action = fixture.root.querySelector<HaButton>(".transition ha-button")!;
   expect(action.disabled).toBe(true);
-  const baseline = fixture.callWS.mock.calls.length;
+  const writes = () =>
+    fixture.callWS.mock.calls.filter(([request]) => request.type === "brewery/brews/execute");
   action.click();
 
-  fixture.push({
-    ...initial,
-    revision: initial.revision + 1,
-    commands: [{ ...transition, blocking_actions: ["record_transfer_yeast"] }],
-  });
-  await nextTick();
-  expect(reasons()).toEqual(["record_transfer_yeast"]);
-  expect(action.disabled).toBe(true);
-  action.click();
-
-  fixture.push({
-    ...initial,
-    revision: initial.revision + 2,
-    commands: [{ ...transition, blocking_actions: [] }],
-  });
-  await nextTick();
-  expect(reasons()).toEqual([]);
-  expect(action.disabled).toBe(false);
-  expect(fixture.callWS.mock.calls).toHaveLength(baseline);
+  const first = {
+    id: "first",
+    stage: "transfer",
+    type: "transfer",
+    occurred_at: initial.started_at,
+    name: "First",
+    yeast_index: null,
+  } as const;
+  const second = { ...first, id: "second", name: "Second" };
+  const pitched = (entry: typeof first | typeof second) => ({ ...entry, yeast_index: 0 });
+  for (const [index, entries] of [
+    [first],
+    [pitched(first)],
+    [pitched(first), second],
+    [pitched(first), pitched(second)],
+  ].entries()) {
+    const missingYeast = index % 2 === 0;
+    fixture.push({
+      ...initial,
+      revision: initial.revision + index + 1,
+      journal: [
+        {
+          stage: "transfer",
+          entries: entries.map((entry) => ({
+            entry,
+            form: { schema: [], data: {} },
+            can_delete: false,
+          })),
+        },
+      ],
+      commands: [
+        { ...transition, blocking_actions: missingYeast ? ["record_transfer_yeast"] : [] },
+      ],
+    });
+    await nextTick();
+    expect(reasons()).toEqual(missingYeast ? ["record_transfer_yeast"] : []);
+    expect(action.disabled).toBe(missingYeast);
+    if (missingYeast) action.click();
+  }
+  expect(writes()).toHaveLength(0);
 });
 
 it("retains all preparation blocker descriptions while collapsed groups show readiness", async () => {

@@ -91,7 +91,7 @@ it("keeps recipe rows, author timing and the original volume across mode changes
   expect(values()).toEqual(["< 0.01 g/L", "0 g/L"]);
   const secondary = labels();
   expect(secondary.slice(0, 2)).toEqual(["Mash", "Mash · Step 0"]);
-  expect(secondary).toContain("13.96 % AA · Boil · 40 min before step end");
+  expect(secondary).toContain("13.96 % AA · Boil · 40 min before the end");
   expect(secondary).toContain("14.04 % AA · Fermentation · At pH 4.2");
   control.dispatchEvent(new CustomEvent("value-changed", { detail: { value: "original" } }));
   await nextTick();

@@ -1613,7 +1613,7 @@ it("reports pinned label AA and the original target independently of hop contrib
   fixture.card.hass = client;
   await waitForUi(() => expect(factors()).toEqual(["0.9773", "0.9804", "—"]));
   expect(values()).toContainEqual(["Original SMPH target", expect.stringContaining("25.4")]);
-  expect(values()).toContainEqual(["Start plan · day 42", expect.stringMatching(/26\.1.*smph-1/)]);
+  expect(values()).toContainEqual(["Start plan · day 42", "26.1 IBU"]);
   expect(values().some(([, value]) => value?.startsWith("24 "))).toBe(true);
   expect(section.querySelector("dd")?.textContent).toContain("25.3");
   expect(section.querySelector(".portion")?.textContent).not.toContain("Remaining AA");
@@ -1656,7 +1656,7 @@ it("reports pinned label AA and the original target independently of hop contrib
     "—",
   ]);
   expect(values()).toContainEqual(["Recipe dose", "20 g"]);
-  expect(values()).toContainEqual(["Start plan · day 42", expect.stringMatching(/26.1.*smph-1/)]);
+  expect(values()).toContainEqual(["Start plan · day 42", "26.1 IBU"]);
   expect(section.querySelector("dd")?.textContent).toContain("26.2");
 
   report = brewReport(state.revision + 2, {
@@ -2070,7 +2070,7 @@ async function checkFermentationOwner(
     expect(rows()[0]?.textContent).toContain("4.1");
     expect(rows()[0]?.textContent).not.toContain("26");
     expect(rows()[1]?.textContent).toContain("Tank");
-    expect(rows()[1]?.querySelector(".portion-readings")?.textContent?.trim()).toMatch(/^7\b/);
+    expect(rows()[1]?.querySelector("strong")?.textContent?.trim()).toMatch(/ · 7 L$/);
     expect(rows()[1]?.textContent).not.toContain("31");
     expect(rows()[1]?.textContent).toContain("Continue setup");
   });
@@ -2084,9 +2084,7 @@ async function checkFermentationOwner(
       },
     },
   } as HomeAssistant;
-  await waitForUi(() =>
-    expect(rows()[0]?.querySelector(".portion-readings")?.children).toHaveLength(1),
-  );
+  await waitForUi(() => expect(rows()[0]?.querySelector(".portion-readings")).toBeNull());
   fixture.card.hass = client as HomeAssistant;
   const pendingAction = rows()[1]?.querySelector(".fermentation-action");
   await waitForUi(() => expect(active.size).toBe(2));
@@ -2152,7 +2150,7 @@ async function checkFermentationOwner(
           "Could not complete the request",
         );
         expect(fixture.button("Retry")).toBeTruthy();
-        expect(rows()[1]?.querySelector(".portion-readings")?.textContent?.trim()).toBe("7 L");
+        expect(rows()[1]?.querySelector("strong")?.textContent?.trim()).toMatch(/ · 7 L$/);
       });
       if (lateOutcome === "retry then leave") {
         await back();
@@ -2176,8 +2174,8 @@ async function checkFermentationOwner(
     }
     if (lateOutcome === "fresh" || lateOutcome === "stale" || failedRefresh) {
       await waitForUi(() => {
-        expect(rows()[0]?.querySelector(".portion-readings")?.textContent).toMatch(/12.*18/);
-        expect(rows()[1]?.querySelector(".portion-readings")?.textContent).toMatch(/7.*31/);
+        expect(rows()[0]?.textContent).toMatch(/ · 12 L.*18/);
+        expect(rows()[1]?.textContent).toMatch(/ · 7 L.*31/);
         expect(rows()[1]?.querySelector(".ha-destination")).toBeTruthy();
       });
     } else {
@@ -2354,8 +2352,8 @@ async function checkFermentationOwner(
     expect(calls("brewery/batches/get")).toHaveLength(before);
     await select("fermentation");
     await waitForUi(() => {
-      expect(rows()[0]?.querySelector(".portion-readings")?.textContent).toMatch(/12.*18/);
-      expect(rows()[1]?.querySelector(".portion-readings")?.textContent).toMatch(/7.*31/);
+      expect(rows()[0]?.textContent).toMatch(/ · 12 L.*18/);
+      expect(rows()[1]?.textContent).toMatch(/ · 7 L.*31/);
       expect(rows()[1]?.querySelector(".ha-destination")).toBeTruthy();
     });
     expect(calls("brewery/batches/get")).toHaveLength(before + 1);
