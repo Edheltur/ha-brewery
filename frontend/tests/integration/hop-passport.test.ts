@@ -670,6 +670,9 @@ it("prefills Magnum once and keeps only applicable origin facts", async () => {
   await select(1);
   expect(country().value).toBe("DE");
   expect(hemisphere()).toBeUndefined();
+  await choose("US");
+  expect(country().value).toBe("US");
+  expect(hemisphere()).toBeUndefined();
   await choose("AU");
   expect(hemisphere()).toBeUndefined();
   await choose("BR");

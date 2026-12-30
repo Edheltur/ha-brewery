@@ -889,8 +889,10 @@ class HopPlanTest(unittest.TestCase):
             "report": lambda: brew("report"),
             "export": self._export_hops,
         }
+        control = self.store.read("batch", self.batch_id)
         for read in operations.values():
             self.assertIsNotNone(read())
+        self.assertEqual(self.store.read("batch", self.batch_id), control)
 
         revision = started.revision
         for changes in (
@@ -1230,6 +1232,7 @@ class HopPlanTest(unittest.TestCase):
             ({"country_code": "AU"}, 168),
             ({"country_code": "CL"}, 168),
             ({"country_code": "ES"}, 349),
+            ({"country_code": "US"}, 349),
             ({"country_code": "DE"}, 349),
             ({"hemisphere": "north"}, 349),
         ):

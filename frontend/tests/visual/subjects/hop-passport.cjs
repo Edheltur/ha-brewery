@@ -517,15 +517,52 @@ async function checkNewPassport(page, card) {
   await spinner.waitFor({ state: "detached" });
   assert.match(await estimate.innerText(), /0[.,]94/);
   assert.match(await storageText.innerText(), /Дома.*4 °C.*Воздух/u);
+  const unchanged = await measure();
+  const unchangedBasis = await storageText.innerText();
+  await page.evaluate(() => fixture.holdPassportPreview());
+  await notes.fill("Проверка геометрии");
+  await spinner.waitFor();
+  assert.deepEqual(await measure(), unchanged);
+  await page.evaluate(() => fixture.finishPassportPreview(0.94));
+  await spinner.waitFor({ state: "detached" });
+  assert.match(await estimate.innerText(), /0[.,]94/);
+  assert.equal(await storageText.innerText(), unchangedBasis);
+  assert.deepEqual(await measure(), unchanged);
+  assert.equal(await basis.getAttribute("aria-expanded"), "true");
+
   await page.evaluate(() => fixture.holdPassportPreview());
   await choose("Дома", "-18 °C");
   await spinner.waitFor();
   await page.evaluate(() => fixture.finishPassportPreview("refuse"));
   await spinner.waitFor({ state: "detached" });
   assert.equal(await basis.count(), 0);
+  await editor
+    .getByRole("status")
+    .filter({ hasText: /оценка.*недоступна/iu })
+    .waitFor();
+  const watchSpinner = await editor.evaluateHandle((node) => {
+    const row = node.querySelector(".estimate-row");
+    const seen = { added: false };
+    const observer = new MutationObserver((records) => {
+      seen.added ||= records.some((record) =>
+        [...record.addedNodes].some((added) => added.localName === "ha-spinner"),
+      );
+    });
+    observer.observe(row, { childList: true });
+    return { seen, observer };
+  });
   await choose("Дома", "4 °C");
   await waitForSave(page, "Сохранить");
   assert.match(await estimate.innerText(), /0[.,]96/);
+  await page.waitForTimeout(500);
+  assert.equal(
+    await watchSpinner.evaluate(({ seen, observer }) => {
+      observer.disconnect();
+      return seen.added;
+    }),
+    false,
+  );
+  await watchSpinner.dispose();
   assert.equal(await spinner.count(), 0);
   assert.equal(await basis.getAttribute("aria-expanded"), "false");
   await notes.fill("Ароматная партия\nВторая строка");

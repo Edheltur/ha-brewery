@@ -34,7 +34,9 @@ def main(picker: str, geometry: str) -> None:
     allowed = sorted(set(re.findall(r'"([A-Z]{2})"', country_array.split("]", 1)[0])))
     bounds = defaultdict(list)
     for feature in json.loads(pinned(geometry, MAP_SHA))["features"]:
-        code = feature["properties"]["ISO_A2_EH"]
+        properties = feature["properties"]
+        # Map Units assigns UMI the US fallback despite its separate ISO code UM.
+        code = "UM" if properties["ADM0_A3"] == "UMI" else properties["ISO_A2_EH"]
         if code in allowed:
             values = list(latitudes(feature["geometry"]["coordinates"]))
             bounds[code].extend((min(values), max(values)))

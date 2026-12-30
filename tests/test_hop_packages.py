@@ -262,6 +262,7 @@ class HopPackageWebSocketTest(WebSocketTestCase):
             {"form": {"kind": "unsupported", "source": "label"}},
             {"growing_origin": {"country_code": "DE", "hemisphere": "south"}},
             {"growing_origin": {"country_code": "ZZ"}},
+            {"growing_origin": {"country_code": "US", "hemisphere": "south"}},
             {"growing_origin": {"country_code": "CL", "hemisphere": "north"}},
             {
                 "growing_origin": {
