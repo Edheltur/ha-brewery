@@ -8,16 +8,27 @@ async function observe(browser, base, scenario) {
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("Network.enable");
   await cdp.send("Network.setCacheDisabled", { cacheDisabled: true });
-  const errors = [];
+  const consoleMessages = [];
+  const pageErrors = [];
+  const requestFailed = [];
+  const expectedWsDiagnostics = [];
   const responses = [];
   const sockets = [];
   page.on("websocket", (socket) => sockets.push(socket.url()));
-  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("pageerror", (error) => pageErrors.push(error.message));
   page.on("console", (log) => {
-    if (log.type() === "error" || log.type() === "warning") errors.push(log.text());
+    const message = { level: log.type(), text: log.text() };
+    if (
+      scenario === "failure" &&
+      message.text === "Brewery WebSocket request failed {code: unauthorized}"
+    ) {
+      expectedWsDiagnostics.push(message);
+    } else if (message.level === "error" || message.level === "warning") {
+      consoleMessages.push(message);
+    }
   });
   page.on("requestfailed", (request) =>
-    errors.push(request.url() + " " + request.failure().errorText),
+    requestFailed.push({ url: request.url(), error: request.failure().errorText }),
   );
   page.on("response", (response) => responses.push([response.status(), response.url()]));
   try {
@@ -26,7 +37,12 @@ async function observe(browser, base, scenario) {
     const priorUrl = new URL("process.json", url).href;
     const card = page.locator("brewery-card");
     const detail = card.getByText("Pale malt", { exact: true });
-    const readCalls = () => page.evaluate(() => calls.map(({ type }) => type));
+    const readCalls = () =>
+      page.evaluate(() =>
+        calls.map(({ type, recipe_id }) => ({ type, ...(recipe_id && { recipe_id }) })),
+      );
+    const observations = {};
+    const recipeRead = (recipe_id) => ({ type: "brewery/recipes/get", recipe_id });
     if (scenario === "selector") {
       url.search = "hopPassport&managePassports&lang=en";
     } else if (scenario === "measurement") {
@@ -73,7 +89,9 @@ async function observe(browser, base, scenario) {
     if (scenario === "recipe") {
       await page.goto(priorUrl);
       responses.length = 0;
-      errors.length = 0;
+      consoleMessages.length = 0;
+      pageErrors.length = 0;
+      requestFailed.length = 0;
     }
     await page.goto(url.href, { waitUntil: "domcontentloaded" });
     if (scenario === "selector") {
@@ -88,11 +106,25 @@ async function observe(browser, base, scenario) {
         await picker.evaluate((node) => node.constructor === customElements.get("ha-select")),
         true,
       );
+      observations.selector = "Home packaging → Unspecified (registered ha-select)";
     } else if (scenario === "measurement") {
       await card.locator(".batches ha-list-item-button").click();
       await card.locator("#batch-tab-technology").click();
       await card.getByText("Open brew", { exact: true }).click();
-      await card.locator(".brew-controls").waitFor();
+      const stage = card.locator(".stage h3");
+      await stage.getByText("Boiling", { exact: true }).waitFor();
+      await card.getByRole("button", { name: "Measure wort", exact: true }).click();
+      await card.getByRole("radio", { name: "Record post-boil volume" }).click();
+      const temperature = card
+        .locator("form")
+        .getByRole("textbox", { name: "Temperature", exact: true });
+      await temperature.waitFor();
+      const value = await temperature.inputValue();
+      assert.equal(value, "100");
+      observations.measurement = {
+        stage: await stage.innerText(),
+        postBoilTemperatureC: Number(value),
+      };
       assert.ok(
         responses.some(
           ([status, href]) => status === 200 && href.endsWith("/measurement-states.json"),
@@ -114,14 +146,43 @@ async function observe(browser, base, scenario) {
         });
         assert.equal(await card.getByText("Stale recipe", { exact: true }).count(), 0);
         assert.equal(
-          (await readCalls()).filter((type) => type === "brewery/recipes/get").length,
-          2,
+          await card.getByRole("heading", { name: "Dry stout", exact: true }).isVisible(),
+          true,
         );
+        assert.equal(await detail.isVisible(), true);
+        const reads = await readCalls();
+        assert.deepEqual(reads, [recipeRead("stout"), recipeRead("stout")]);
+        observations.afterStaleRelease = {
+          heading: "Dry stout",
+          recipeId: reads[1].recipe_id,
+          ingredient: "Pale malt",
+        };
       }
       if (scenario === "missing") await card.locator(".recipes").waitFor();
       else if (scenario === "failure") await card.locator("ha-alert[alert-type=error]").waitFor();
       else await detail.waitFor();
-      assert.ok((await readCalls()).includes("brewery/recipes/get"));
+      const calls = await readCalls();
+      if (scenario === "recipe" || scenario === "failure") {
+        assert.deepEqual(calls, [recipeRead("stout")]);
+        if (scenario === "recipe") {
+          await card.getByRole("heading", { name: "Dry stout", exact: true }).waitFor();
+          observations.recipe = {
+            heading: "Dry stout",
+            recipeId: "stout",
+            ingredient: "Pale malt",
+          };
+        } else {
+          assert.equal(expectedWsDiagnostics.length, 1);
+          observations.failure = "visible error alert";
+        }
+      } else if (scenario === "missing") {
+        assert.deepEqual(calls, [
+          recipeRead("preview-poc-missing"),
+          { type: "brewery/recipes/list" },
+          { type: "brewery/batches/list" },
+        ]);
+        observations.missing = "catalog";
+      }
     }
     const scenarioReadyMs = await page.evaluate(() => Math.round(performance.now()));
     await page.waitForLoadState("networkidle");
@@ -131,9 +192,9 @@ async function observe(browser, base, scenario) {
         ...performance.getEntriesByType("resource"),
       ];
       return {
-        requests: entries.length,
-        transferBytes: entries.reduce((sum, item) => sum + item.transferSize, 0),
-        bodyBytes: entries.reduce((sum, item) => sum + item.encodedBodySize, 0),
+        timingEntries: entries.length,
+        transferSize: entries.reduce((sum, item) => sum + item.transferSize, 0),
+        encodedBodySize: entries.reduce((sum, item) => sum + item.encodedBodySize, 0),
         timingMs: Math.round(performance.now()),
       };
     });
@@ -142,7 +203,11 @@ async function observe(browser, base, scenario) {
       scenario,
       ...network,
       scenarioReadyMs,
-      errors,
+      observations,
+      consoleMessages: consoleMessages.slice(),
+      pageErrors: pageErrors.slice(),
+      requestFailed: requestFailed.slice(),
+      expectedWsDiagnostics: expectedWsDiagnostics.slice(),
       failedResponses: responses.filter(([status]) => status >= 400),
       outsidePrefix: responses.filter(([, href]) => !href.startsWith(base)),
       calls: await readCalls(),
@@ -171,13 +236,27 @@ async function observe(browser, base, scenario) {
       result.organicBrowserBackForward = true;
     }
     assert.deepEqual(sockets, [], "the fixture uses in-page WS handlers");
+    if (!process.env.BREW_POC_RAW) {
+      for (const key of [
+        "failedResponses",
+        "outsidePrefix",
+        "requestFailed",
+        "consoleMessages",
+        "pageErrors",
+      ]) {
+        assert.deepEqual(result[key], [], key);
+      }
+    }
     console.log(JSON.stringify(result));
   } catch (error) {
     console.error(
       JSON.stringify({
         base,
         scenario,
-        errors,
+        consoleMessages,
+        pageErrors,
+        requestFailed,
+        expectedWsDiagnostics,
         failures: responses.filter(([status]) => status >= 400),
       }),
     );
