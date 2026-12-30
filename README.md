@@ -36,6 +36,8 @@ The cards follow your Home Assistant profile language (English or Russian). [Che
 
 Requires **Home Assistant 2026.11.0 or later** and an administrator for setup. Open the badge or go to **Settings → Marketplace → Add from link** and enter `Edheltur/ha-brewery`. Connect GitHub if prompted. Select **Brewery → Install** and complete [integration setup](docs/user/en/installation.md). Restart if prompted.
 
+**Upgrading from an early 2.0.0 RC?** An old hop passport pinned in a batch can prevent the entire batch from opening, including its brew log, report and export. Back up or export the data you need before upgrading and use a clean database for the new version. [Details](docs/user/en/hopping.md#upgrading-from-an-early-rc).
+
 <a name="дашборд"></a>
 
 ## Dashboard
