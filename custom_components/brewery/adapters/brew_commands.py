@@ -31,6 +31,7 @@ if TYPE_CHECKING:
     from ..documents.schema_loader import DocumentLoader
     from ..domain.storage.sqlite import DocumentStore, StoredDocument
     from ..models.generated.batch import Batch, HopCorrection
+    from .hop_refinement import CurrentForecast
 
 
 def _instant(value: str) -> datetime:
@@ -48,13 +49,20 @@ def run_brew_command(
     *,
     correction: HopCorrection | None = None,
     verify_correction: Callable[[], None] | None = None,
+    prepare_current: Callable[[CurrentForecast | None], None],
 ) -> dict[str, object]:
     """Apply one command at the supplied revision or return the current view."""
     prepared: dict[str, object] = {}
 
+    def project_state(
+        document: StoredDocument[Batch], moment: datetime
+    ) -> dict[str, object]:
+        prepare_current(None)
+        return project(journal, document, moment, zone, prepare_current=prepare_current)
+
     def prepare_result(document: StoredDocument[Batch]) -> None:
         # A failed derivation must leave the journal and revision untouched.
-        prepared.update(project(journal, document, now, zone))
+        prepared.update(project_state(document, now))
 
     journal = BrewJournal(store, loader, {}, prepare_result=prepare_result)
     batch_id = msg["batch_id"]
@@ -64,7 +72,7 @@ def run_brew_command(
         current = journal.read(batch_id)
         now = datetime.now(UTC)
         if command in {"get", "subscribe"}:
-            return project(journal, current, now, zone)
+            return project_state(current, now)
         if command == "report":
             return report_result(current, now)
         return historical_view(
@@ -98,16 +106,11 @@ def run_brew_command(
             if current.revision != msg["expected_revision"]:
                 return {
                     "outcome": "revision_conflict",
-                    "state": project(journal, current, now, zone),
+                    "state": project_state(current, now),
                 }
             if command in {"apply_hop_refinement", "reset_hop_refinement"}:
-                if command == "apply_hop_refinement" and correction is None:
-                    raise CommandUnavailable("hop_refinement_stale")
-                journal.set_hop_correction(
-                    batch_id,
-                    expected_revision=current.revision,
-                    correction=correction,
-                    verify=verify_correction,
+                _change_hop_correction(
+                    journal, current, command, correction, verify_correction
                 )
             else:
                 _mutate(journal, current, msg, now, zone)
@@ -115,7 +118,7 @@ def run_brew_command(
         current = journal.read(batch_id)
         return {
             "outcome": "revision_conflict",
-            "state": project(journal, current, datetime.now(UTC), zone),
+            "state": project_state(current, datetime.now(UTC)),
         }
     except CommandUnavailable as error:
         if command == "calculate_factual_ibu":
@@ -125,10 +128,27 @@ def run_brew_command(
         return {
             "outcome": "confirmation_required",
             "skipped_actions": list(error.actions),
-            "state": project(journal, current, now, zone),
+            "state": project_state(current, now),
         }
 
     return {"outcome": "applied", "state": prepared}
+
+
+def _change_hop_correction(
+    journal: BrewJournal,
+    current: StoredDocument[Batch],
+    command: str,
+    correction: HopCorrection | None,
+    verify: Callable[[], None] | None,
+) -> None:
+    if command == "apply_hop_refinement" and correction is None:
+        raise CommandUnavailable("hop_refinement_stale")
+    journal.set_hop_correction(
+        current.payload["id"],
+        expected_revision=current.revision,
+        correction=correction,
+        verify=verify,
+    )
 
 
 def _mutate(

@@ -7,6 +7,7 @@ from math import inf, isfinite, nextafter
 from typing import TYPE_CHECKING, Literal
 
 from ._smph_interval import Interval
+from ._smph_model import WorkBudget
 from .smph_forecast import (
     BatchForecast,
     ForecastUnavailable,
@@ -18,7 +19,8 @@ from .smph_forecast import (
 from .smph_search import Root, SearchUnavailable, find_closest_hop_scale
 
 if TYPE_CHECKING:
-    from ._smph_model import WorkBudget
+    from collections.abc import Callable
+
     from .hop_aging import AgingEstimate
     from .hot_wort_profile import HotProfile
     from .smph_forecast import Flocculation, HopForm
@@ -254,6 +256,7 @@ class _Scale:
     low: Fraction
     high: Fraction
     bracket: Interval | None = None
+    root: Root | None = None
 
     @classmethod
     def point(cls, factor: Fraction) -> _Scale:
@@ -267,6 +270,7 @@ class _Scale:
             Fraction(root.bracket.low),
             Fraction(root.bracket.high),
             root.bracket,
+            root,
         )
 
 
@@ -307,14 +311,26 @@ class _Comparison:
     dosing: _Dosing
     target: float
     upper: Fraction
-    budget: int | WorkBudget
-    cell_budget: int | WorkBudget
+    budget: WorkBudget
+    cell_budget: WorkBudget
     kinetic_bounds: dict[int, HotKineticBounds | BoundsFailure] = field(
         default_factory=dict
     )
 
+    def accepts(self, root: Root) -> bool:
+        return (
+            Fraction(root.bracket.high) <= self.upper
+            and self.dosing.localized(root) is not None
+        )
+
     def column(
-        self, rows: tuple[HopPortion, ...], anchor: _Scale, fallback: Dose
+        self,
+        rows: tuple[HopPortion, ...],
+        anchor: _Scale,
+        fallback: Dose,
+        *,
+        narrow_anchor: Callable[[int], Interval | None] | None = None,
+        accepts_choice: Callable[[Root], bool] | None = None,
     ) -> tuple[Column, _Scale | None]:
         baseline = (
             fallback.forecast
@@ -344,6 +360,9 @@ class _Comparison:
             cell_budget=self.cell_budget,
             kinetics=self.context.kinetics,
             kinetic_bounds=self.kinetic_bounds,
+            accepts=self.accepts,
+            narrow_anchor=narrow_anchor,
+            accepts_choice=accepts_choice,
             refine_cells_per_minute=self.context.refine_cells_per_minute,
             post_boil_ph=self.context.post_boil_ph,
             flocculation=self.context.flocculation,
@@ -422,8 +441,8 @@ def recommend_hop_doses(
         _Dosing(recipe, selection, limit),
         target.ibu_42,
         limit / weight,
-        budget,
-        cell_budget,
+        WorkBudget(budget) if isinstance(budget, int) else budget,
+        WorkBudget(cell_budget) if isinstance(cell_budget, int) else cell_budget,
     )
     label_rows = _package_rows(recipe, packages, as_labeled=True)
     recipe_anchor = _Scale.point(Fraction(1))
@@ -446,8 +465,35 @@ def recommend_hop_doses(
         return result
     if actual == label_rows:
         return replace(result, aged=label, direction=AgingDirection.NEUTRAL)
-    aged, scale = comparison.column(actual, anchor, label.dose)
-    direction = _direction(anchor, scale) if scale is not None else None
+
+    label_anchor = anchor
+
+    def narrow_anchor(density: int) -> Interval | None:
+        nonlocal label_anchor
+        root = label_anchor.root
+        if root is None or root.bracket.low == root.bracket.high:
+            return None
+        narrowed = root.narrow() if root.narrow is not None else None
+        if narrowed is not None:
+            narrowed = replace(narrowed, regrid=root.regrid)
+        elif root.regrid is not None:
+            narrowed = root.regrid(root, density)
+        if narrowed is None:
+            return None
+        label_anchor = _Scale.from_root(narrowed)
+        return narrowed.bracket
+
+    def accepts_choice(root: Root) -> bool:
+        return _direction(label_anchor, _Scale.from_root(root)) is not None
+
+    aged, scale = comparison.column(
+        actual,
+        anchor,
+        label.dose,
+        narrow_anchor=narrow_anchor if anchor.root is not None else None,
+        accepts_choice=accepts_choice,
+    )
+    direction = _direction(label_anchor, scale) if scale is not None else None
     if scale is not None and direction is None:
         aged = Column(
             None, label.dose, label.dose.forecast, SearchUnavailable.UNCONFIRMED
@@ -463,6 +509,13 @@ class Refinement:
     proposed: Dose | None = None
     root: Root | None = None
     reason: SearchUnavailable | ForecastUnavailable | None = None
+
+
+def forecast_hop_dose(
+    context: PlanningForecast, accepted: tuple[HopPortion, ...], current_grams: Masses
+) -> Dose:
+    """Forecast the effective dose without setting up an inverse search."""
+    return context._dose(accepted, current_grams)
 
 
 def refine_hop_doses(
@@ -482,7 +535,7 @@ def refine_hop_doses(
             accepted, selected, current_grams, strict=True
         )
     )
-    current = context._dose(accepted, current_grams)
+    current = forecast_hop_dose(context, accepted, current_grams)
     if isinstance(current.forecast, ForecastUnavailable):
         return Refinement(current, reason=current.forecast)
     if target_ibu_42 is None:
@@ -494,6 +547,7 @@ def refine_hop_doses(
         for row in accepted
     ):
         return Refinement(current, reason=SearchUnavailable.OUTSIDE_MODEL)
+    dosing = _Dosing(accepted, selected)
     found = find_closest_hop_scale(
         context.profile,
         accepted,
@@ -506,6 +560,7 @@ def refine_hop_doses(
         budget=budget,
         cell_budget=cell_budget,
         kinetics=context.kinetics,
+        accepts=lambda root: dosing.localized(root) is not None,
         refine_cells_per_minute=context.refine_cells_per_minute,
         post_boil_ph=context.post_boil_ph,
         flocculation=context.flocculation,
@@ -513,7 +568,7 @@ def refine_hop_doses(
     )
     if isinstance(found, SearchUnavailable):
         return Refinement(current, reason=found)
-    grams = _Dosing(accepted, selected).localized(found)
+    grams = dosing.localized(found)
     if grams is None:
         return Refinement(current, reason=SearchUnavailable.UNCONFIRMED)
     proposed = context._dose(accepted, grams)

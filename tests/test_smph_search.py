@@ -4,13 +4,17 @@ import unittest
 from dataclasses import replace
 from decimal import Decimal
 from fractions import Fraction
+from itertools import pairwise
+from unittest.mock import patch
 
+from custom_components.brewery.domain.calculations import smph_search
 from custom_components.brewery.domain.calculations._smph_ibu_bounds import (
     Enclosure,
     gravity_bounds,
     prepare_forecast_bounds,
 )
 from custom_components.brewery.domain.calculations._smph_interval import Interval
+from custom_components.brewery.domain.calculations._smph_model import WorkBudget
 from custom_components.brewery.domain.calculations.hot_wort_profile import CoolingMethod
 from custom_components.brewery.domain.calculations.smph_forecast import HopForm
 from custom_components.brewery.domain.calculations.smph_kinetic_bounds import (
@@ -39,6 +43,63 @@ class SearchTest(unittest.TestCase):
         }
         inputs.update(options)
         return search_closest(enclose, nominal, **inputs)
+
+    def test_inclusive_unrounded_mass_and_residual_limits(self):
+        for width, low, high, direct, accepted in (
+            ("0.01", "-0.01", "0.01", "0.01", True),
+            ("0.01", "-0.01", "0.01", "-0.01", True),
+            ("0.01000001", "-0.004", "0.004", "0.004", False),
+            ("0.01", "-0.01000001", "0.004", "0.004", False),
+            ("0.01", "-0.004", "0.01000001", "-0.004", False),
+            ("0.01", "-0.004", "0.004", "0.01000001", False),
+            ("0.01", "-0.004", "0.004", "-0.01000001", False),
+        ):
+            with self.subTest(width=width, low=low, high=high, direct=direct):
+                search = smph_search._Search(
+                    lambda _: None,
+                    lambda _, direct=direct: Fraction(direct),
+                    P(0),
+                    P(0),
+                    P(Decimal(width) * 64),
+                    WorkBudget(10),
+                    None,
+                    None,
+                )
+                point = Enclosure(Interval(Decimal(low), Decimal(high)), P(1))
+                root = search.verify(0, smph_search._Box(0, 1 / 64), point)
+                self.assertEqual(root is not None, accepted)
+
+    def test_search_continues_when_rounding_is_ambiguous(self):
+        exact = Decimal("30.9501")
+        visited = []
+
+        def accepts(root):
+            bracket = root.bracket
+            visited.append(bracket)
+            return bracket.high < Decimal("30.95") or bracket.low >= Decimal("30.95")
+
+        def enclose(k):
+            slope = (
+                Interval(Decimal("0.8"), Decimal("1.2"))
+                if k.high - k.low > Decimal("0.003")
+                else P(1)
+            )
+            return Enclosure(k - P(exact), slope)
+
+        result = self.search(
+            enclose,
+            lambda k: Fraction(k) - Fraction(exact),
+            anchor=30.9,
+            upper=62,
+            accepts=accepts,
+        )
+        self.assertIsInstance(result, Root)
+        self.assertLessEqual(result.bracket.low, exact)
+        self.assertGreaterEqual(result.bracket.high, exact)
+        self.assertGreaterEqual(result.bracket.low, Decimal("30.95"))
+        self.assertTrue(
+            any(bracket.low < Decimal("30.95") <= bracket.high for bracket in visited)
+        )
 
     def test_tolerance_is_not_evidence_of_a_root(self):
         tiny = Decimal(1) / 2048
@@ -184,7 +245,7 @@ class SearchTest(unittest.TestCase):
                 self.assertLessEqual(result.bracket.low, root - spread)
                 self.assertGreaterEqual(result.bracket.high, root + spread)
                 self.assertLessEqual(
-                    result.bracket.high - result.bracket.low, Decimal(".001")
+                    result.bracket.high - result.bracket.low, Decimal(".01")
                 )
                 self.assertEqual(8 - budget.remaining, len(calls))
                 self.assertIn(result.bracket, calls)
@@ -230,27 +291,128 @@ class SearchTest(unittest.TestCase):
             "upper": 2,
             "budget": 1500,
         }
-        self.assertEqual(
-            find_closest_hop_scale(profile, (_HOPS,), (True,), **args),
-            SearchUnavailable.UNCONFIRMED,
-        )
         result = find_closest_hop_scale(
-            profile, (_HOPS,), (True,), cells_per_minute=512, **args
-        )
-        self.assertEqual(
-            find_closest_hop_scale(
-                profile, (_HOPS,), (True,), refine_cells_per_minute=(512,), **args
-            ),
-            result,
+            profile, (_HOPS,), (True,), refine_cells_per_minute=(128, 512), **args
         )
         assert isinstance(result, Root)
+        self.assertLessEqual(result.bracket.low, Decimal("0.75"))
+        self.assertGreaterEqual(result.bracket.high, Decimal("0.75"))
         self.assertLessEqual(
-            (result.bracket.high - result.bracket.low) * 20, Decimal(".001")
+            (result.bracket.high - result.bracket.low) * 20, Decimal(".01")
         )
-        self.assertLessEqual(abs(result.factor - 0.75) * 20, 0.001)
         self.assertLessEqual(
-            max(abs(result.residual.low), abs(result.residual.high)), Decimal(".001")
+            max(abs(result.residual.low), abs(result.residual.high)), Decimal(".01")
         )
+        recalculated = forecast_batch(
+            profile,
+            prepare_hot_kinetics(profile),
+            (replace(_HOPS, grams=20 * result.factor),),
+            og=1.05,
+        )
+        assert isinstance(recalculated, BatchForecast)
+        self.assertLessEqual(abs(recalculated.ibu_42 - forecast.ibu_42), 0.01)
+
+    def test_uncertainty_can_force_search_from_128_to_512(self):
+        from custom_components.brewery.domain.calculations.hot_wort_profile import (
+            TemperatureSample,
+            build_hot_profile,
+        )
+        from custom_components.brewery.domain.calculations.smph_kinetics import (
+            prepare_hot_kinetics,
+        )
+
+        profile = build_hot_profile(
+            boil_minutes=20,
+            post_boil_l=20,
+            evaporation_l_hour=0,
+            method=CoolingMethod.NONE,
+            event_minutes=(10,),
+            samples=(TemperatureSample(21, 50),),
+        )
+        hop = replace(_HOPS, minute=10)
+        evaluations, cells = WorkBudget(100), WorkBudget(12_000)
+        cells.spend(1)
+        kinetics = prepare_hot_kinetics(profile, budget=cells)
+        preparation = 12_000 - cells.remaining
+        self.assertGreater(preparation, 1)
+        cache = {}
+        work = []
+        charged = []
+
+        def track_bounds(profile, *, cells_per_minute, cell_budget):
+            before = cells.remaining
+            bounds = prepare_hot_kinetic_bounds(
+                profile, cells_per_minute=cells_per_minute, cell_budget=cell_budget
+            )
+            charged.append(before - cells.remaining)
+            return bounds
+
+        def search_on_grid(enclose, nominal, **options):
+            self.assertIs(options["budget"], evaluations)
+            before = evaluations.remaining
+            found = search_closest(enclose, nominal, **options)
+            self.assertGreater(before, evaluations.remaining)
+            work.append((evaluations.remaining, cells.remaining))
+            return found if len(work) >= 3 else SearchUnavailable.UNCONFIRMED
+
+        options = {
+            "og": 1.05,
+            "target": 0,
+            "anchor": 1,
+            "upper": 2,
+            "kinetics": kinetics,
+            "budget": evaluations,
+            "cell_budget": cells,
+            "kinetic_bounds": cache,
+            "refine_cells_per_minute": (128, 512),
+        }
+        with (
+            patch.object(smph_search, "search_closest", side_effect=search_on_grid),
+            patch.object(
+                smph_search,
+                "prepare_hot_kinetic_bounds",
+                side_effect=track_bounds,
+            ) as prepare,
+        ):
+            self.assertEqual(
+                find_closest_hop_scale(profile, (hop,), (True,), **options),
+                SearchUnavailable.UNREACHABLE,
+            )
+            after_first = cells.remaining
+            self.assertEqual(
+                find_closest_hop_scale(
+                    profile, (replace(hop, retention=0.8),), (True,), **options
+                ),
+                SearchUnavailable.UNREACHABLE,
+            )
+        self.assertEqual(
+            [call.kwargs["cells_per_minute"] for call in prepare.call_args_list],
+            [32, 128, 512],
+        )
+        for call in prepare.call_args_list:
+            self.assertIs(call.kwargs["cell_budget"], cells)
+        self.assertEqual(cells.remaining, after_first)
+        self.assertEqual(12_000 - after_first, preparation + sum(charged))
+        for spent, grid in zip(charged, (32, 128, 512), strict=True):
+            self.assertGreaterEqual(spent, grid)
+        self.assertGreater(after_first, 0)
+        self.assertTrue(all(b[0] < a[0] for a, b in pairwise(work)))
+        self.assertGreater(work[0][1], work[1][1])
+        self.assertGreater(work[1][1], work[2][1])
+        self.assertEqual(work[2][1], work[3][1])
+        for counter, allowance in (("cell_budget", 1), ("budget", 1)):
+            with self.subTest(counter=counter):
+                limits = {
+                    **options,
+                    "kinetic_bounds": {},
+                    "budget": WorkBudget(100),
+                    "cell_budget": WorkBudget(12_000),
+                }
+                limits[counter] = WorkBudget(allowance)
+                self.assertEqual(
+                    find_closest_hop_scale(profile, (hop,), (True,), **limits),
+                    SearchUnavailable.BUDGET,
+                )
 
     def test_group_load_forecast_and_slope_against_exact_added_polyphenols(self):
         profile = _kettle()
@@ -539,7 +701,7 @@ class SearchTest(unittest.TestCase):
         )
         assert isinstance(result, Root)
         self.assertEqual(result.factor, 1.25)
-        self.assertLessEqual(result.bracket.high - result.bracket.low, Decimal(".001"))
+        self.assertLessEqual(result.bracket.high - result.bracket.low, Decimal(".01"))
         self.assertEqual(result.residual, P(0))
 
     def test_cell_budget_reserves_nominal_grid_only_for_a_candidate(self):

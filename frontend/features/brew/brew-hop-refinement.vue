@@ -364,9 +364,17 @@ const rowDetails = computed<BrewActionDetail[]>(() => {
     const text = reason(code) ?? code;
     return [{ text, blockingReason: true, diagnostic: { code, text, description: text } }];
   }
-  return target.value === undefined || result.value !== undefined
-    ? []
-    : [{ text: `${i18n.value.t("brew.hop_refinement.target")} · ${ibu(target.value)}` }];
+  if (target.value === undefined || result.value !== undefined) return [];
+  const details = [
+    { text: `${i18n.value.t("brew.hop_refinement.target")} · ${ibu(target.value)}` },
+  ];
+  const current = context.value?.current;
+  if (current?.status === "available") {
+    details.push({
+      text: `${i18n.value.t("brew.hop_refinement.current_forecast")} · ${ibu(current.ibu_42)}`,
+    });
+  }
+  return details;
 });
 const visible = computed(() =>
   Boolean(context.value || uncertain.value || notice.value || abandoned.value),

@@ -8,6 +8,7 @@ from ..domain.calculations.hop_recommendation import (
     Dose,
     PlanningForecast,
     Refinement,
+    forecast_hop_dose,
     refine_hop_doses,
 )
 from ..domain.calculations.hot_wort_profile import CoolingMethod, build_hot_profile
@@ -16,6 +17,8 @@ from ..domain.calculations.smph_kinetics import prepare_hot_kinetics
 from ..domain.calculations.smph_search import SearchUnavailable
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from ..domain.calculations.hop_recommendation import Masses
     from ..domain.calculations.smph_forecast import HopPortion
     from ..domain.efsm.pre_boil_context import PreBoilContext
@@ -28,8 +31,10 @@ def refine_pre_boil_hops(
     current_grams: Masses,
     *,
     target_ibu_42: float | None,
-    budget: int = 100,
+    budget: int | WorkBudget = 100,
     kinetic_budget: int = 12_000,
+    forecast_only: bool = False,
+    checkpoint: Callable[[], None] | None = None,
 ) -> Refinement:
     """Build one profile from projected kettle inputs and compare both doses."""
     current_grams = tuple(
@@ -62,7 +67,7 @@ def refine_pre_boil_hops(
         missing = ForecastUnavailable.MISSING_INPUT
         return Refinement(Dose(current_grams, missing), reason=missing)
 
-    cells = WorkBudget(kinetic_budget)
+    cells = WorkBudget(kinetic_budget, checkpoint=checkpoint)
     try:
         cells.spend(len(accepted) + len(context.smph_boil_additions))
         profile = build_hot_profile(
@@ -93,15 +98,18 @@ def refine_pre_boil_hops(
         or context.post_boil_density.source == "balance"
         or context.post_boil_ph.source == "sample"
     )
+    forecast = PlanningForecast(
+        profile,
+        kinetics,
+        sg,
+        refine_cells_per_minute=(128, 512),
+        post_boil_ph=ph,
+        volume_changes_l=context.smph_terminal_volumes,
+    )
+    if forecast_only:
+        return Refinement(forecast_hop_dose(forecast, accepted, current_grams))
     return refine_hop_doses(
-        PlanningForecast(
-            profile,
-            kinetics,
-            sg,
-            refine_cells_per_minute=(128, 512),
-            post_boil_ph=ph,
-            volume_changes_l=context.smph_terminal_volumes,
-        ),
+        forecast,
         accepted,
         selected,
         current_grams,

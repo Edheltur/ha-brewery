@@ -1,6 +1,11 @@
 """Model constants and triangular composition shared by both SMPH solvers."""
 
+from typing import TYPE_CHECKING
+
 from ._smph_interval import Interval
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 AA_ARRHENIUS = (790_000_000_000, 11858)
 IAA_ARRHENIUS = (4_100_000_000_000, 12994)
@@ -38,13 +43,18 @@ class BudgetExhausted(Exception):
 class WorkBudget:
     """A remaining allowance shared by successive passes."""
 
-    def __init__(self, remaining: int) -> None:
+    def __init__(
+        self, remaining: int, *, checkpoint: Callable[[], None] | None = None
+    ) -> None:
         if remaining < 0:
             raise ValueError("Negative SMPH budget")
         self.remaining = remaining
+        self.checkpoint = checkpoint
 
     def spend(self, count: int = 1) -> None:
         """Reserve work before performing it."""
+        if self.checkpoint is not None:
+            self.checkpoint()
         if count > self.remaining:
             raise BudgetExhausted
         self.remaining -= count

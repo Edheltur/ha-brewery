@@ -8,15 +8,23 @@ from itertools import pairwise
 from math import ceil
 
 from ._smph_cell_bounds import (
+    ImmersionNode,
     TransitionBounds,
     cell_bounds,
     contact_weight_bounds,
+    immersion_cell_bounds,
     isothermal_bounds,
     rate_bounds,
     survival_bounds,
 )
 from ._smph_interval import Interval
-from ._smph_model import BudgetExhausted, WorkBudget
+from ._smph_model import (
+    AA_ARRHENIUS,
+    CONTACT_ARRHENIUS,
+    IAA_ARRHENIUS,
+    BudgetExhausted,
+    WorkBudget,
+)
 from ._smph_profile_bounds import (
     FLOW,
     ONE,
@@ -164,10 +172,20 @@ def _integrate_piece(
             cells = min(cells, grid)
         step = duration / P(cells)
         left = first
+        node = (
+            ImmersionNode.at(law.at(first))
+            if law.immersion_exponential and not flow.high
+            else None
+        )
         for index in range(cells):
             budget.spend()
             right = last if index + 1 == cells else first + step * P(index + 1)
-            temperature = law.range(left, right)
+            next_node = ImmersionNode.at(law.at(right)) if node is not None else None
+            temperature = (
+                Interval(next_node.temperature.low, node.temperature.high)
+                if node is not None and next_node is not None
+                else law.range(left, right)
+            )
             loss = flow
             if evaporation.high and not law.boiling:
                 loss += _evaporation_rate(temperature, evaporation)
@@ -198,11 +216,31 @@ def _integrate_piece(
                 )
             if not law.boiling and remaining.low <= 0 and not at_depletion:
                 raise _CannotEnclose(BoundsFailure.UNCONFIRMED)
-            survival = survival_bounds(step, flow, volume, remaining)
-            transition = transition.then(
-                cell_bounds(step, *rate_bounds(temperature), survival)
-            )
-            elapsed += step * contact_weight_bounds(temperature)
+            kelvin = temperature + P("273.15")
+            if (
+                node is not None
+                and next_node is not None
+                and 0
+                < kelvin.low
+                <= kelvin.high
+                < min(AA_ARRHENIUS[1], IAA_ARRHENIUS[1]) / 2
+            ):
+                midpoint = ImmersionNode.at(law.at(left + step / P(2)))
+                cell, contact = immersion_cell_bounds(
+                    step,
+                    node,
+                    midpoint,
+                    next_node,
+                    weight_convex=temperature.high <= THETA.low
+                    and kelvin.high < CONTACT_ARRHENIUS[1] / 2,
+                )
+            else:
+                survival = survival_bounds(step, flow, volume, remaining)
+                cell = cell_bounds(step, *rate_bounds(temperature), survival)
+                contact = step * contact_weight_bounds(temperature)
+            transition = transition.then(cell)
+            elapsed += contact
+            node = next_node
             volume, left = remaining, right
     return _Piece(transition, elapsed, volume, stop)
 

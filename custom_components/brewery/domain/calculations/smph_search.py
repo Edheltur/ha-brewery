@@ -1,14 +1,20 @@
 """Budgeted closest-root search using outward SMPH forecast enclosures."""
 
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from decimal import Decimal, DecimalException
 from enum import StrEnum
 from fractions import Fraction
+from functools import partial
 from heapq import heappop, heappush
 from math import inf, isfinite, nextafter
 
-from ._smph_ibu_bounds import Enclosure, EnclosureFailure, prepare_forecast_bounds
+from ._smph_ibu_bounds import (
+    Enclosure,
+    EnclosureFailure,
+    ForecastBounds,
+    prepare_forecast_bounds,
+)
 from ._smph_interval import Interval
 from ._smph_model import BudgetExhausted, WorkBudget
 from ._smph_nominal_domain import NominalDomain
@@ -22,7 +28,7 @@ from .smph_kinetic_bounds import (
 from .smph_kinetics import HotKinetics, prepare_hot_kinetics
 
 P = Interval.point
-_LIMIT = Decimal("0.001")
+_LIMIT = Decimal("0.01")
 
 
 class SearchUnavailable(StrEnum):
@@ -42,6 +48,13 @@ class Root:
     factor: float
     bracket: Interval
     residual: Interval
+    narrow: Callable[[], Root | None] | None = field(
+        default=None, compare=False, repr=False
+    )
+
+    regrid: Callable[[Root, int], Root | None] | None = field(
+        default=None, compare=False, repr=False
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,6 +94,9 @@ def search_closest(
     expand: bool = False,
     applicable: Callable[[Interval], bool | EnclosureFailure] | None = None,
     anchor_bounds: Interval | None = None,
+    accepts: Callable[[Root], bool] | None = None,
+    narrow_anchor: Callable[[], Interval | None] | None = None,
+    accepts_choice: Callable[[Root], bool] | None = None,
 ) -> Root | SearchUnavailable:
     """Search [0, upper] for a root nearest throughout the anchor bounds."""
     if not (
@@ -106,6 +122,7 @@ def search_closest(
         scaled_grams,
         allowance,
         applicable,
+        accepts,
     )
     try:
         if anchors.low == anchors.high:
@@ -113,14 +130,45 @@ def search_closest(
             at_anchor = search.evaluate(anchor_box)
             if isinstance(at_anchor, Enclosure) and _sign(at_anchor.ibu) == 0:
                 return (
-                    search.verify(anchor, anchor_box, at_anchor)
-                    or SearchUnavailable.UNCONFIRMED
+                    root
+                    if (root := search.verify(anchor, anchor_box, at_anchor))
+                    is not None
+                    and (accepts_choice is None or accepts_choice(root))
+                    else SearchUnavailable.UNCONFIRMED
                 )
         if search.visit(upper, expand):
             return SearchUnavailable.OUTSIDE_MODEL
+        prefer_candidates = False
+        while True:
+            result = search.finish(expand)
+            rejected = (
+                isinstance(result, Root)
+                and accepts_choice is not None
+                and not accepts_choice(result)
+            )
+            if result != SearchUnavailable.UNCONFIRMED and not rejected:
+                return result
+            if prefer_candidates and search.narrow_candidates():
+                continue
+            if (
+                narrow_anchor is not None
+                and search.roots
+                and (narrowed := narrow_anchor()) is not None
+            ):
+                if (
+                    search.anchor.low
+                    <= narrowed.low
+                    <= narrowed.high
+                    <= search.anchor.high
+                    and narrowed != search.anchor
+                ):
+                    search.anchor = narrowed
+                    prefer_candidates = True
+                    continue
+            if prefer_candidates or not search.narrow_candidates():
+                return SearchUnavailable.UNCONFIRMED
     except BudgetExhausted:
         return SearchUnavailable.BUDGET
-    return search.finish(expand)
 
 
 def _shells(upper: float, expand: bool) -> Iterator[_Box]:
@@ -144,6 +192,7 @@ class _Search:
         scaled_grams: Interval,
         budget: WorkBudget,
         applicable: Callable[[Interval], bool | EnclosureFailure] | None,
+        accepts: Callable[[Root], bool] | None,
     ) -> None:
         self.enclosure = enclosure
         self.nominal = nominal
@@ -152,6 +201,7 @@ class _Search:
         self.scaled_grams = scaled_grams
         self.budget = budget
         self.applicable = applicable
+        self.accepts = accepts
         self.points: dict[float, Enclosure | EnclosureFailure | None] = {}
         self.roots: dict[_Box, Root] = {}
         self.unresolved: list[_Box] = []
@@ -183,6 +233,9 @@ class _Search:
         width = P(box.high) - P(box.low)
         if (width * self.scaled_grams).high > _LIMIT:
             return None
+        root = Root(factor, box.interval, point.ibu)
+        if self.accepts is not None and not self.accepts(root):
+            return None
         if box.low != box.high and self.certify_applicability(box) is not True:
             return None
         self.budget.spend()
@@ -193,7 +246,7 @@ class _Search:
             or abs(Fraction(nominal)) > Fraction(_LIMIT)
         ):
             return None
-        return Root(factor, box.interval, point.ibu)
+        return root
 
     def point_root(self, factor: float, exact: Enclosure) -> None:
         point = _Box(factor, factor)
@@ -277,6 +330,55 @@ class _Search:
                 return True
         return False
 
+    def _localized(self, root: Root, slope: Interval) -> Root:
+        if root.bracket.low == root.bracket.high:
+            return root
+        return replace(root, narrow=lambda: self.narrow_root(root, slope))
+
+    def narrow_root(self, root: Root, slope: Interval) -> Root | None:
+        # The root remains in the prior bracket and the strict slope enclosure
+        # applies throughout it. No endpoint sign is inferred by intersection.
+        bound = P(root.factor) - root.residual / slope
+        low = max(float(root.bracket.low), nextafter(float(bound.low), -inf))
+        high = min(float(root.bracket.high), nextafter(float(bound.high), inf))
+        prior = _Box(float(root.bracket.low), float(root.bracket.high))
+        if low > high:
+            return None
+        box = _Box(low, high)
+        if box == prior:
+            point = self.evaluate(_Box(root.factor, root.factor))
+            if isinstance(point, Enclosure) and _sign(point.ibu) == 0:
+                return self.verify(root.factor, _Box(root.factor, root.factor), point)
+            box = self.contract(prior, root.factor, point, -1 if slope.low > 0 else 1)
+            if box == prior:
+                return None
+        low, high = box.low, box.high
+        mid = low + (high - low) / 2
+        candidate = self.verify(mid, box, self.evaluate(_Box(mid, mid)))
+        return self._localized(candidate, slope) if candidate is not None else None
+
+    def narrow_on_grid(self, root: Root) -> Root | None:
+        """Contract an already-proven localization with finer enclosures."""
+        box = _Box(float(root.bracket.low), float(root.bracket.high))
+        whole = self.evaluate(box)
+        if not isinstance(whole, Enclosure) or whole.slope.low <= 0 <= whole.slope.high:
+            return None
+        point = self.evaluate(_Box(root.factor, root.factor))
+        if not isinstance(point, Enclosure):
+            return None
+        return self.narrow_root(replace(root, residual=point.ibu), whole.slope)
+
+    def narrow_candidates(self) -> bool:
+        progressed = False
+        for box, root in tuple(self.roots.items()):
+            if root.narrow is not None and (narrowed := root.narrow()) is not None:
+                del self.roots[box]
+                self.roots[
+                    _Box(float(narrowed.bracket.low), float(narrowed.bracket.high))
+                ] = narrowed
+                progressed = True
+        return progressed
+
     def bisect(
         self, box: _Box, mid: float, left_sign: int, slope: Interval
     ) -> bool | _Box:
@@ -286,22 +388,14 @@ class _Search:
             self.point_root(mid, point)
             return True
         if root := self.verify(mid, box, point):
-            self.roots[box] = root
+            self.roots[box] = self._localized(root, slope)
             return True
         if isinstance(point, Enclosure):
-            # Opposite endpoint signs ensure existence. The mean-value
-            # theorem encloses the unique zero using the whole slope.
-            bound = P(mid) - point.ibu / slope
-            low = max(box.low, nextafter(float(bound.low), -inf))
-            high = min(box.high, nextafter(float(bound.high), inf))
-            if low <= high and ((P(high) - P(low)) * self.scaled_grams).high <= _LIMIT:
-                contracted = _Box(low, high)
-                candidate = low + (high - low) / 2
-                if root := self.verify(
-                    candidate, contracted, self.evaluate(_Box(candidate, candidate))
-                ):
-                    self.roots[contracted] = root
-                    return True
+            tentative = Root(mid, box.interval, point.ibu)
+            if root := self.narrow_root(tentative, slope):
+                bracket = _Box(float(root.bracket.low), float(root.bracket.high))
+                self.roots[bracket] = root
+                return True
         narrower = self.contract(box, mid, point, left_sign)
         if narrower == box:
             self.unresolved.append(box)
@@ -472,6 +566,83 @@ def _nominal_callbacks(
     return nominal, applicable
 
 
+@dataclass(slots=True)
+class _Anchor:
+    factor: float
+    bounds: Interval | None
+    narrow: Callable[[int], Interval | None] | None
+
+    def refine(self, densities: tuple[int, ...], current: int) -> Interval | None:
+        if self.narrow is None:
+            return None
+        # The aged root search stays on its current model while the already
+        # proved label root is refined. Only the label enclosures need more
+        # precision to resolve an overlap of distances.
+        for density in densities:
+            if density >= current and (narrowed := self.narrow(density)) is not None:
+                self.bounds = narrowed
+                self.factor = float(narrowed.low + (narrowed.high - narrowed.low) / 2)
+                return narrowed
+        return None
+
+
+def _model_on_grid(
+    domain: NominalDomain,
+    cells: WorkBudget,
+    cache: dict[int, HotKineticBounds | BoundsFailure] | None,
+    density: int,
+) -> ForecastBounds | BoundsFailure | None:
+    bounded = None if cache is None else cache.get(density)
+    if bounded is None:
+        bounded = prepare_hot_kinetic_bounds(
+            domain.profile, cells_per_minute=density, cell_budget=cells
+        )
+        if cache is not None:
+            cache[density] = bounded
+    if bounded == BoundsFailure.BUDGET:
+        raise BudgetExhausted
+    if isinstance(bounded, BoundsFailure):
+        return bounded
+    return prepare_forecast_bounds(
+        domain.profile,
+        bounded,
+        domain.portions,
+        domain.adjustable,
+        og=domain.og,
+        post_boil_ph=domain.post_boil_ph,
+        pre_boil_ph=domain.pre_boil_ph,
+        flocculation=domain.flocculation,
+        volume_changes_l=domain.volume_changes_l,
+    )
+
+
+@dataclass(slots=True)
+class _GridContinuation:
+    """Reuse the proof of existence when advancing a column's support grid."""
+
+    source_density: int
+    prepare_model: Callable[[int], ForecastBounds | BoundsFailure | None]
+    create_search: Callable[[ForecastBounds], _Search]
+    searches: dict[int, _Search] = field(default_factory=dict)
+    stalled: set[tuple[int, Interval]] = field(default_factory=set)
+
+    def __call__(self, root: Root, density: int) -> Root | None:
+        if density <= self.source_density or (density, root.bracket) in self.stalled:
+            return None
+        if (search := self.searches.get(density)) is None:
+            model = self.prepare_model(density)
+            if model is None or isinstance(model, BoundsFailure):
+                return None
+            search = self.create_search(model)
+            self.searches[density] = search
+        narrowed = search.narrow_on_grid(root)
+        if narrowed is None:
+            self.stalled.add((density, root.bracket))
+            return None
+        self.source_density = density
+        return replace(narrowed, regrid=self)
+
+
 def find_closest_hop_scale(
     profile: HotProfile | None,
     portions: tuple[HopPortion, ...],
@@ -493,6 +664,9 @@ def find_closest_hop_scale(
     volume_changes_l: tuple[float, ...] = (),
     kinetics: HotKinetics | None = None,
     kinetic_bounds: dict[int, HotKineticBounds | BoundsFailure] | None = None,
+    accepts: Callable[[Root], bool] | None = None,
+    narrow_anchor: Callable[[int], Interval | None] | None = None,
+    accepts_choice: Callable[[Root], bool] | None = None,
 ) -> Root | SearchUnavailable:
     """Find a common scale for selected portions using one prepared hot profile.
 
@@ -546,7 +720,11 @@ def find_closest_hop_scale(
         ),
         P(0),
     )
-    densities = (cells_per_minute, *refine_cells_per_minute)
+
+    support = _Anchor(anchor, anchor_bounds, narrow_anchor)
+
+    support_densities = (cells_per_minute, *refine_cells_per_minute)
+    densities = support_densities
     if kinetic_bounds:
         # Reuse the tightest completed pass first for the next chemistry.
         densities = tuple(
@@ -558,48 +736,53 @@ def find_closest_hop_scale(
                 ),
             )
         )
+    prepare_model = partial(_model_on_grid, domain, cells, kinetic_bounds)
+
+    def create_search(model: ForecastBounds) -> _Search:
+        return _Search(
+            model.enclose,
+            nominal,
+            P(target),
+            P(anchor),
+            scaled_grams,
+            evaluations,
+            applicable,
+            accepts,
+        )
+
     try:
         for density in densities:
             if evaluations.remaining == 0:
                 return SearchUnavailable.BUDGET
-            bounded = None if kinetic_bounds is None else kinetic_bounds.get(density)
-            if bounded is None:
-                bounded = prepare_hot_kinetic_bounds(
-                    profile, cells_per_minute=density, cell_budget=cells
-                )
-                if kinetic_bounds is not None:
-                    kinetic_bounds[density] = bounded
-            if bounded == BoundsFailure.BUDGET:
-                return SearchUnavailable.BUDGET
-            if isinstance(bounded, BoundsFailure):
+            model = prepare_model(density)
+            if isinstance(model, BoundsFailure):
                 continue
-            model = prepare_forecast_bounds(
-                profile,
-                bounded,
-                portions,
-                adjustable,
-                og=og,
-                post_boil_ph=post_boil_ph,
-                pre_boil_ph=pre_boil_ph,
-                flocculation=flocculation,
-                volume_changes_l=volume_changes_l,
-            )
             if model is None:
                 return SearchUnavailable.OUTSIDE_MODEL
             result = search_closest(
                 model.enclose,
                 nominal,
                 target=target,
-                anchor=anchor,
-                anchor_bounds=anchor_bounds,
+                anchor=support.factor,
+                anchor_bounds=support.bounds,
                 upper=upper,
                 scaled_grams=scaled_grams,
                 budget=evaluations,
                 expand=expand,
                 applicable=applicable,
+                accepts=accepts,
+                narrow_anchor=partial(support.refine, support_densities, density),
+                accepts_choice=accepts_choice,
             )
+            if isinstance(result, Root):
+                return replace(
+                    result,
+                    regrid=_GridContinuation(density, prepare_model, create_search),
+                )
             if result != SearchUnavailable.UNCONFIRMED:
                 return result
+    except BudgetExhausted:
+        return SearchUnavailable.BUDGET
     except DecimalException, ZeroDivisionError, OverflowError:
         return SearchUnavailable.UNCONFIRMED
     return SearchUnavailable.UNCONFIRMED

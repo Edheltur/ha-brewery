@@ -299,6 +299,65 @@ class HopRefinementTest(TestCase):
         self.assertEqual(result.current.grams, (8, 15, 2))
         self.assertEqual(result.proposed.grams, (6, 9, 2))
 
+    def test_refinement_continues_across_rounding_boundary_or_keeps_current(self):
+        point = Interval.point
+        root_factor = Decimal("1.012501")
+        boundary = Decimal("1.0125")
+        current = _direct(4, 25, 1.06, 5.26)
+
+        def run(exhaust_after_crossing):
+            crossed = []
+
+            def bridge(_profile, rows, selected, **options):
+                self.assertEqual(selected, (True, False))
+                self.assertEqual(rows[1].grams, 2)
+                budget = options["budget"]
+                self.assertIsInstance(budget, WorkBudget)
+
+                def enclose(k):
+                    slope = (
+                        Interval(Decimal("0.8"), Decimal("1.2"))
+                        if k.high - k.low > Decimal("0.000001")
+                        else point(1)
+                    )
+                    return Enclosure(k - point(root_factor), slope)
+
+                def accepts(root):
+                    decision = options["accepts"](root)
+                    if root.bracket.low < boundary <= root.bracket.high:
+                        crossed.append(root.bracket)
+                        self.assertFalse(decision)
+                        if exhaust_after_crossing:
+                            budget.spend(budget.remaining)
+                    return decision
+
+                return search_closest(
+                    enclose,
+                    lambda k: k - float(root_factor),
+                    target=0,
+                    anchor=options["anchor"],
+                    upper=options["upper"],
+                    expand=options["expand"],
+                    scaled_grams=point(4),
+                    budget=budget,
+                    accepts=accepts,
+                )
+
+            with patch(f"{_MODULE}.find_closest_hop_scale", side_effect=bridge):
+                result = _refine(self.ph_only, self.target, budget=WorkBudget(100))
+            self.assertTrue(crossed)
+            self.assertEqual(result.current.forecast, current)
+            return result
+
+        accepted = run(False)
+        self.assertIsNone(accepted.reason)
+        self.assertEqual(accepted.proposed.grams, (4.1, 2))
+        self.assertLessEqual(accepted.root.bracket.low, root_factor)
+        self.assertGreaterEqual(accepted.root.bracket.high, root_factor)
+        rejected = run(True)
+        self.assertEqual(rejected.reason, SearchUnavailable.BUDGET)
+        self.assertIsNone(rejected.proposed)
+
     def test_equal_roots_choose_lower_and_uncertain_rounding_is_withheld(self):
         point = Interval.point
 

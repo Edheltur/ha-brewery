@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 from functools import cache, partial
 from pathlib import Path
 from sys import float_info
+from time import monotonic
 from typing import TYPE_CHECKING, Any, Literal, cast
 from uuid import uuid4
 from zoneinfo import ZoneInfo
@@ -1283,6 +1284,50 @@ def _brew_signal(batch_id: str) -> str:
     return f"brewery_brew_committed_{batch_id}"
 
 
+async def _async_brew_state(
+    hass: HomeAssistant,
+    storage: BreweryStorage,
+    run: Callable[
+        [DocumentStore, Callable[[hop_refinement.CurrentForecast | None], None]],
+        dict[str, object],
+    ],
+) -> dict[str, object]:
+    calculate: hop_refinement.CurrentForecast | None = None
+
+    def prepare(value: hop_refinement.CurrentForecast | None) -> None:
+        nonlocal calculate
+        calculate = value
+
+    result = await storage.async_run(lambda store: run(store, prepare))
+    if calculate is None:
+        return result
+    calculate_current = calculate
+    deadline = monotonic() + _HOP_CALCULATION_TIMEOUT
+
+    def checkpoint() -> None:
+        if monotonic() >= deadline:
+            raise TimeoutError
+
+    def forecast() -> dict[str, object]:
+        checkpoint()
+        value = calculate_current(checkpoint)
+        checkpoint()
+        return value
+
+    try:
+        async with asyncio.timeout(_HOP_CALCULATION_TIMEOUT):
+            current = await hass.async_add_executor_job(forecast)
+            checkpoint()
+    except TimeoutError:
+        return result
+    except Exception:
+        _LOGGER.exception("Could not forecast the current hop doses")
+        return result
+    state = cast("dict[str, object]", result.get("state", result))
+    cast("dict[str, object]", state["hop_refinement"])["current"] = current
+    return result
+
+
 def _notify_brew_commit(
     hass: HomeAssistant, signal: str, command: str, state: dict[str, Any]
 ) -> None:
@@ -1430,7 +1475,10 @@ async def _async_mutate_hop_refinement(
         ):
             raise HopCalculationStaleError
 
-    def run(store: DocumentStore) -> dict[str, object]:
+    def run(
+        store: DocumentStore,
+        prepare: Callable[[hop_refinement.CurrentForecast | None], None],
+    ) -> dict[str, object]:
         check()
         correction = (
             proposal.correction
@@ -1444,11 +1492,12 @@ async def _async_mutate_hop_refinement(
             ZoneInfo(zone),
             correction=correction,
             verify_correction=check,
+            prepare_current=prepare,
         )
 
     connection.subscriptions[key] = disconnect
     try:
-        result = await storage.async_run(run)
+        result = await _async_brew_state(hass, storage, run)
     except HopCalculationStaleError:
         if active:
             connection.send_error(
@@ -1524,10 +1573,16 @@ async def _async_brew(
 
     try:
         time_zone = hass.config.time_zone
-        result = await storage.async_run(
-            lambda store: run_brew_command(
-                store, packaged_loader(), msg, ZoneInfo(time_zone)
-            )
+        result = await _async_brew_state(
+            hass,
+            storage,
+            lambda store, prepare: run_brew_command(
+                store,
+                packaged_loader(),
+                msg,
+                ZoneInfo(time_zone),
+                prepare_current=prepare,
+            ),
         )
     except BrewNotStartedError:
         unsubscribe()
@@ -1604,13 +1659,16 @@ async def _async_fermentation(
     if msg["action"] == "status":
         connection.send_result(msg["id"], result)
         return
-    state = await storage.async_run(
-        lambda store: run_brew_command(
+    state = await _async_brew_state(
+        hass,
+        storage,
+        lambda store, prepare: run_brew_command(
             store,
             packaged_loader(),
             {"type": "brewery/brews/get", "batch_id": msg["batch_id"]},
             ZoneInfo(hass.config.time_zone),
-        )
+            prepare_current=prepare,
+        ),
     )
     _notify_brew_commit(hass, _brew_signal(msg["batch_id"]), msg["type"], state)
     connection.send_result(msg["id"], result)

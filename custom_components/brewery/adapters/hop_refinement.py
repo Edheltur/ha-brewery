@@ -1,6 +1,7 @@
 """Calculate an explicit post-start proposal using the brew's pinned inputs."""
 
 # ruff: noqa: TID252
+import logging
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 from math import isfinite
@@ -33,6 +34,10 @@ from ..domain.quantities import Volume
 from .hop_calculation import _chemistry, _forecast, _recipe_portion
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from ..domain.calculations.hop_recommendation import Masses
+    from ..domain.calculations.smph_forecast import HopPortion
     from ..domain.efsm.pre_boil_context import PreBoilContext
     from ..domain.storage.sqlite import StoredDocument
     from ..models.generated.batch import Batch, HopCorrection, HopRefinementBasis
@@ -40,6 +45,12 @@ if TYPE_CHECKING:
     from ..models.generated.hop_plan import HopPlan
     from ..models.generated.vendor.beerjson.fermentable import FermentableAdditionType
     from ..models.generated.websocket import HopRefinementResult
+
+
+_LOGGER = logging.getLogger(__name__)
+
+
+type CurrentForecast = Callable[[Callable[[], None]], dict[str, object]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -238,7 +249,11 @@ def _basis(context: PreBoilContext) -> HopRefinementBasis:
 
 
 def project_refinement(
-    batch: Batch, brew: StartedBrew, observed_at: datetime, deadline: str | None
+    batch: Batch,
+    brew: StartedBrew,
+    observed_at: datetime,
+    deadline: str | None,
+    prepare_current: Callable[[CurrentForecast], None] | None = None,
 ) -> dict[str, object]:
     """Resolve the offered command's control basis without running the search."""
     plan = start_plan(batch)
@@ -293,16 +308,38 @@ def project_refinement(
         or context.post_boil_ph.source == "sample"
     ):
         result["reason"] = "no_control"
+    if prepare_current is not None and "reason" not in result:
+        try:
+            portions, selected, current = _dose_inputs(batch, brew, plan)
+        except Exception:
+            _LOGGER.exception("Could not prepare the current hop doses")
+            return result
+
+        def forecast_current(checkpoint: Callable[[], None]) -> dict[str, object]:
+            dose = refine_pre_boil_hops(
+                context,
+                portions,
+                selected,
+                current,
+                target_ibu_42=None,
+                forecast_only=True,
+                checkpoint=checkpoint,
+            ).current
+            return (
+                {"status": "budget"}
+                if dose.forecast is SearchUnavailable.BUDGET
+                else dict(_forecast(dose.forecast))
+            )
+
+        prepare_current(forecast_current)
     return result
 
 
-def calculate_refinement(
-    snapshot: HopRefinementSnapshot,
-) -> tuple[HopRefinementResult, HopCorrection | None]:
-    """Run the bounded search once and prepare a server-owned correction."""
-    document, brew, plan = snapshot.document, snapshot.brew, snapshot.plan
+def _dose_inputs(
+    batch: Batch, brew: StartedBrew, plan: HopPlan
+) -> tuple[tuple[HopPortion, ...], tuple[bool, ...], Masses]:
+
     beer = brew["recipe"]["beerjson"]
-    context = _context(brew, plan, snapshot.observed_at)
     boil = beer.get("boil")
     minutes = duration_seconds(boil["boil_time"]) / 60 if boil else 0
     source = beer["ingredients"].get("hop_additions", [])
@@ -317,12 +354,23 @@ def calculate_refinement(
         for row in rows
     )
     selected = tuple(row["in_correction_group"] for row in rows)
-    correction = document.payload.get("hop_correction")
+    correction = batch.get("hop_correction")
     previous = correction["grams"] if correction is not None else {}
     current = tuple(
         previous.get(str(row["recipe_addition_index"]), row.get("grams"))
         for row in rows
     )
+    return portions, selected, current
+
+
+def calculate_refinement(
+    snapshot: HopRefinementSnapshot,
+) -> tuple[HopRefinementResult, HopCorrection | None]:
+    """Run the bounded search once and prepare a server-owned correction."""
+    document, brew, plan = snapshot.document, snapshot.brew, snapshot.plan
+    context = _context(brew, plan, snapshot.observed_at)
+    portions, selected, current = _dose_inputs(document.payload, brew, plan)
+    rows = plan["additions"]
     target = plan["forecast"]["baseline_ibu"]
     basis = _basis(context)
     result = refine_pre_boil_hops(

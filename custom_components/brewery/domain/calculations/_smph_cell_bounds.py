@@ -125,3 +125,47 @@ def cell_bounds(
         _fraction(removed * prefix_b),
         _fraction(removed * prefix_d),
     )
+
+
+@dataclass(frozen=True, slots=True)
+class ImmersionNode:
+    """Enclosed temperature, rates, and contact weight at one grid node."""
+
+    temperature: Interval
+    k1: Interval
+    k2: Interval
+    weight: Interval
+
+    @classmethod
+    def at(cls, temperature: Interval) -> ImmersionNode:
+        return cls(
+            temperature, *rate_bounds(temperature), contact_weight_bounds(temperature)
+        )
+
+
+def immersion_cell_bounds(
+    duration: Interval,
+    left: ImmersionNode,
+    middle: ImmersionNode,
+    right: ImmersionNode,
+    *,
+    weight_convex: bool,
+) -> tuple[TransitionBounds, Interval]:
+    """Integrate convex Arrhenius rates on a no-withdrawal immersion cell."""
+    two = Interval.point(2)
+
+    def integral(first: Interval, mid: Interval, last: Interval) -> Interval:
+        return duration * Interval(mid.low, ((first + last) / two).high)
+
+    a = (_ZERO - integral(left.k1, middle.k1, right.k1)).exp()
+    d = (_ZERO - integral(left.k2, middle.k2, right.k2)).exp()
+    k1 = Interval(right.k1.low, left.k1.high)
+    k2 = Interval(right.k2.low, left.k2.high)
+    decay = duration * duration / two * k1 * k2 * Interval((a * d).low, _ONE.high)
+    b = _fraction(_ONE - a - decay)
+    elapsed = (
+        integral(left.weight, middle.weight, right.weight)
+        if weight_convex
+        else duration * Interval(right.weight.low, left.weight.high)
+    )
+    return TransitionBounds(a, b, d), elapsed

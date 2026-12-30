@@ -42,11 +42,11 @@ from ..domain.quantities import Volume
 from ..domain.tempered_volumes import REFERENCE_TEMPERATURE_C, TemperedVolume
 from .brew_forms import action_form, add_time, edit_form
 from .brew_preparation import addition_rows, manual_addition_rows, stage_program
-from .hop_refinement import project_refinement
+from .hop_refinement import CurrentForecast, project_refinement
 from .instruments import density_projection, reason_key
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping
     from zoneinfo import ZoneInfo
 
     from ..documents.brew_journal import BrewJournal
@@ -232,6 +232,8 @@ def project(
     current: StoredDocument[Batch],
     observed_at: datetime,
     zone: ZoneInfo,
+    *,
+    prepare_current: Callable[[CurrentForecast], None] | None = None,
 ) -> dict[str, object]:
     """Return state, actions, and ordered journal from one authoritative revision."""
     batch = current.payload
@@ -344,6 +346,7 @@ def project(
                 brew,
                 observed_at,
                 cast("dict[str, str]", command["parameters"]).get("deadline"),
+                prepare_current,
             )
             for command in commands
             if command.get("action_type") == "hop_refinement"
