@@ -948,7 +948,9 @@ watch(technologyEditable, (editable) => {
           :id="`batch-tab-${item}`"
           slot="nav"
           :panel="item"
-          :disabled.prop="item !== tab && Boolean(carbonation?.navigationBlocked)"
+          :active.prop="tab === item"
+          :tabindex="tab === item ? 0 : -1"
+          v-bind="item !== tab && carbonation?.navigationBlocked ? { disabled: true } : {}"
           :aria-controls="`batch-panel-${item}`"
         >
           {{ i18n.t(`ui.planning.tabs.${item}`) }}

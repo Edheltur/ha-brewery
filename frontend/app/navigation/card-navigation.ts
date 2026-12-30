@@ -321,9 +321,14 @@ export function createCardNavigation(
     },
     markCarbonation(batchId: string, pending: boolean) {
       const marker = { kind: "batch-carbonation", id: batchId } as const;
-      if (!pending && blocked(marker)) acknowledge(marker);
-      else markWrite(marker, pending);
+      if (pending) markWrite(marker, true);
+      else
+        whenAttached(() => {
+          if (blocked(marker)) acknowledge(marker);
+          else markWrite(marker, false);
+        });
     },
+    whenAttached,
     markTechnology(batchId: string, state: "pending" | "confirmed" | "uncertain") {
       const marker = { kind: "batch-technology", id: batchId } as const;
       if (state === "pending") markWrite(marker, true);

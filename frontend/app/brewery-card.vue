@@ -163,12 +163,14 @@ const carbonationRoute = computed<CarbonationNavigation | undefined>(() => {
     back: () => props.back(),
     list: () => props.back(originKey),
     confirmed(sessionId) {
-      const currentPage = carbonationScreen(navigation.state.get().screen);
-      if (!currentPage || currentPage.planningKey !== originKey) return;
-      if (!sessionId) props.back(originKey);
-      else if (!currentPage.carbonation.sessionId) {
-        navigation.replace({ ...currentPage, carbonation: { sessionId } }, undefined, true);
-      } else if (currentPage.carbonation.editor) props.back();
+      navigation.whenAttached(() => {
+        const currentPage = carbonationScreen(navigation.state.get().screen);
+        if (!currentPage || currentPage.planningKey !== originKey) return;
+        if (!sessionId) props.back(originKey);
+        else if (!currentPage.carbonation.sessionId) {
+          navigation.replace({ ...currentPage, carbonation: { sessionId } }, undefined, true);
+        } else if (currentPage.carbonation.editor) props.back();
+      });
     },
   };
 });

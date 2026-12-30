@@ -327,13 +327,18 @@ module.exports.carbonation = async (page, url, language, historyEnabled) => {
     }, key);
   const historyLength = () => page.evaluate(() => history.length);
 
+  const viewport = page.viewportSize();
+  if (historyEnabled) await page.setViewportSize({ width: viewport.width, height: 540 });
   const initialLength = await historyLength();
   await card.locator(".batches ha-list-item-button").first().click();
   await tab.click();
   await rows.nth(1).waitFor();
   const list = await marker();
-  await rows.nth(1).scrollIntoViewIfNeeded();
-  const listScroll = await page.evaluate(() => window.scrollY);
+  const listScroll = await rows.nth(1).evaluate((row) => {
+    row.scrollIntoView({ block: "center", behavior: "instant" });
+    return window.scrollY;
+  });
+  if (historyEnabled) assert.ok(listScroll > 0);
   await rows.nth(1).click();
   await panel.locator("h4").first().waitFor();
   if (!historyEnabled) {
@@ -355,6 +360,7 @@ module.exports.carbonation = async (page, url, language, historyEnabled) => {
   await page.evaluate(() => history.forward());
   await waitKey(session.key);
   await panel.locator("h4").first().waitFor();
+  await page.setViewportSize(viewport);
   const length = await historyLength();
   await overview.click();
   await waitKey(list.key);
@@ -460,6 +466,25 @@ module.exports.carbonation = async (page, url, language, historyEnabled) => {
     await waitKey(stable.key);
     await page.locator("brewery-delete-dialog").waitFor({ state: "detached" });
     await page.waitForFunction((node) => node.matches(":focus"), await remove.elementHandle());
+
+    await (await button("edit")).click();
+    await form.waitFor();
+    await destination.fill("Saved while detached");
+    const detachedEditor = await marker();
+    await page.evaluate(() => fixture.holdCarbonationSave());
+    await (await button("save", form)).click();
+    await page.waitForFunction(() => fixture.carbonationWrites.length === 2);
+    await card.evaluate((node) => {
+      const parent = node.parentElement;
+      node.remove();
+      window.reattachCarbonation = () => parent.append(node);
+      fixture.releaseCarbonationSave();
+    });
+    await page.waitForFunction(() => fixture.carbonationAckCount === 2);
+    assert.deepEqual(await marker(), detachedEditor);
+    await page.evaluate(() => window.reattachCarbonation());
+    await waitKey(stable.key);
+    await panel.getByRole("heading", { name: /Saved while detached/ }).waitFor();
 
     await (await button("edit")).click();
     await form.waitFor();
