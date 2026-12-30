@@ -11,6 +11,7 @@ const journal = computed(() => journalDisplay(i18n.value, formatting.value, prop
 const currentEntries = computed(
   () => props.state.journal.findLast(({ stage }) => stage === props.state.stage)?.entries ?? [],
 );
+const cards = computed(() => ["transfer", "prepare_in_fermenter"].includes(props.state.stage));
 const latestMeasurements = computed(() => {
   const references =
     props.state.stage === "pre_boil"
@@ -26,14 +27,18 @@ const latestMeasurements = computed(() => {
   const latest = new Map<string, (typeof currentEntries.value)[number]>();
   const candidates = [...references, ...currentEntries.value];
   for (const row of candidates) {
+    // A historical label cannot identify a portion with a duplicate name.
+    const portion = cards.value
+      ? (row.entry.portion_id ?? (row.entry.portion ? row.entry.id : ""))
+      : "";
     if (row.entry.type === "sample") {
       const checkpoint = row.entry.checkpoint ?? "";
       if (
         (row.entry.hydrometer || row.entry.refractometer) &&
         (props.state.stage !== "boil" || checkpoint)
       )
-        latest.set(`sample:density:${checkpoint}`, row);
-      if (row.entry.ph) latest.set(`sample:ph:${checkpoint}`, row);
+        latest.set(`sample:density:${checkpoint}:${portion}`, row);
+      if (row.entry.ph) latest.set(`sample:ph:${checkpoint}:${portion}`, row);
       continue;
     }
     if (row.entry.type !== "measurement") continue;
@@ -50,7 +55,7 @@ const latestMeasurements = computed(() => {
       continue;
     if (props.state.stage === "boil" && row.entry.metric === "volume" && !row.entry.checkpoint)
       continue;
-    const key = `${row.entry.metric}:${"checkpoint" in row.entry ? (row.entry.checkpoint ?? "") : ""}`;
+    const key = `${row.entry.metric}:${"checkpoint" in row.entry ? (row.entry.checkpoint ?? "") : ""}:${portion}`;
     latest.set(key, row);
   }
   const selected = new Set(latest.values());
@@ -59,7 +64,7 @@ const latestMeasurements = computed(() => {
 </script>
 
 <template>
-  <ul v-if="latestMeasurements.length" class="measurements">
+  <ul v-if="latestMeasurements.length" class="measurements" :class="{ cards }">
     <li v-for="row in latestMeasurements" :key="row.entry.id">
       <header>
         <strong>{{ journal.label(row) }}</strong>
@@ -67,7 +72,7 @@ const latestMeasurements = computed(() => {
           journal.eventTime(row.entry.occurred_at)
         }}</time>
       </header>
-      <BrewMeasurementDetail :row="row" :display="journal" />
+      <BrewMeasurementDetail :row="row" :display="journal" :cards="cards" />
     </li>
   </ul>
 </template>
@@ -84,6 +89,11 @@ const latestMeasurements = computed(() => {
   min-width: 0;
   padding-block: var(--ha-space-2, 8px);
   border-block-end: 1px solid var(--divider-color);
+}
+.measurements.cards li {
+  padding: var(--ha-space-2, 8px);
+  border: 1px solid var(--divider-color);
+  border-radius: var(--ha-border-radius-md, 8px);
 }
 header {
   display: flex;

@@ -1,9 +1,15 @@
 <script setup lang="ts">
+import MetricCard from "../../shared/components/metric-card.vue";
+import MetricGrid from "../../shared/components/metric-grid.vue";
 import ContextMessage from "../../shared/components/context-message.vue";
 import { computed } from "vue";
 import type { JournalEntry, journalDisplay } from "./brew-display";
 
-const props = defineProps<{ row: JournalEntry; display: ReturnType<typeof journalDisplay> }>();
+const props = defineProps<{
+  row: JournalEntry;
+  display: ReturnType<typeof journalDisplay>;
+  cards?: boolean;
+}>();
 const isSample = computed(() => props.row.entry.type === "sample");
 const detail = computed(() => props.display.measurementDetail(props.row));
 
@@ -15,7 +21,13 @@ function readingParts(amount: string | undefined) {
 
 <template>
   <div class="measurement-detail" :class="{ sample: isSample }">
-    <dl v-if="isSample && (detail.plato || detail.ph)" class="results sample-results">
+    <MetricGrid v-if="cards && isSample && (detail.plato || detail.ph)" class="sample-cards">
+      <MetricCard v-if="detail.plato" :label="display.sampleLabels.density" :value="detail.plato">
+        <template v-if="detail.sg" #hint>{{ detail.sg }}</template>
+      </MetricCard>
+      <MetricCard v-if="detail.ph" :label="display.sampleLabels.acidity" :value="detail.ph" />
+    </MetricGrid>
+    <dl v-else-if="isSample && (detail.plato || detail.ph)" class="results sample-results">
       <div v-if="detail.plato" class="density">
         <dt>{{ display.sampleLabels.density }}</dt>
         <dd>
@@ -124,6 +136,9 @@ function readingParts(amount: string | undefined) {
 }
 .readings dd > span {
   white-space: nowrap;
+}
+.sample-cards {
+  margin: 0;
 }
 .sample {
   gap: calc(var(--ha-space-1, 4px) * 0.75);

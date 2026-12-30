@@ -1283,3 +1283,64 @@ it("keeps an open scaled brew note through measurement ACK, event, reconnect, an
   await nextTick();
   expect(fixture.root.querySelector(".note p")).toBeNull();
 });
+
+it("keeps transfer sample cards scoped to the portion and checkpoint", async () => {
+  const reading = (
+    id: string,
+    portion_id: string,
+    value: number,
+  ): BrewState["journal"][number]["entries"][number] => ({
+    entry: {
+      id,
+      stage: "transfer",
+      occurred_at: brewStart,
+      type: "sample",
+      portion_id,
+      checkpoint: "end",
+      hydrometer: {
+        instrument: "hydrometer_sg_20c",
+        value: { value, unit: "sg" },
+        temperature: { value: 20, unit: "C" },
+      },
+    },
+    portion_label: portion_id,
+    density: { sg: value },
+    form: { schema: [], data: {} },
+    can_delete: true,
+  });
+  const first = reading("first", "Tank A", 1.052);
+  const old = reading("old", "Tank B", 1.062);
+  const latest = reading("latest", "Tank B", 1.065);
+  if (latest.entry.type !== "sample") throw new Error("Expected sample");
+  latest.entry.ph = { instrument: "ph818", value: { value: 5.32, unit: "pH" } };
+  const initial = brewSnapshot({
+    stage: "transfer",
+    journal: [
+      {
+        stage: "transfer",
+        entered_at: brewStart,
+        duration_seconds: null,
+        entries: [first, old, latest],
+      },
+    ],
+  });
+  const fixture = brewFixture(initial, () => undefined);
+  await fixture.open();
+  const observations = () => [...fixture.root.querySelectorAll(".measurements > li")];
+  await waitForUi(() => expect(observations()).toHaveLength(2));
+  expect(observations()[0]?.textContent).toContain("Tank A");
+  expect(observations()[0]?.querySelectorAll(".metric-card")).toHaveLength(1);
+  expect(observations()[0]?.textContent).not.toContain("5.32");
+  expect(observations()[1]?.querySelectorAll(".metric-card")).toHaveLength(2);
+  expect(observations()[1]?.textContent).toContain("5.32");
+  expect(observations()[1]?.textContent).not.toContain("1.062");
+
+  latest.density = { reason_key: "ui.density.temperature_outside_correction" };
+  fixture.push({ ...initial, revision: 2 });
+  await waitForUi(() => {
+    const card = observations()[1];
+    expect(card?.querySelectorAll(".metric-card")).toHaveLength(1);
+    expect(card?.textContent).toContain("1.065");
+    expect(card?.textContent).toContain("Temp. outside correction range");
+  });
+});

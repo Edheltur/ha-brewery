@@ -38,7 +38,9 @@ For mead, confirm honey and juice doses against their recipe positions. Check th
 
 ## Transfer to fermenters
 
-1. Select **Measure OG sample** if you have a representative sample. Use **Record transfer** for each fermenter. Give it a name and enter volume and temperature if measured.
+The transfer screen shows total transferred volume, plan and kettle residue at 20 °C. The total is unknown until every transfer has both a volume and a temperature. A new transfer clears the current residue from the summary until it is measured again. Each transfer has its own card with the original readings, yeast and optional Fermentation action. Sample cards show OG and pH when available, along with instrument readings and diagnostics. Correct saved records in the log.
+
+1. Select **Measure OG sample** if you have a representative sample. Use **Add transfer** for each fermenter. Give it a name and enter volume and temperature if measured.
 2. Select the yeast actually pitched when recording the transfer or use **Record yeast** on that transfer later. Each transfer takes one yeast entry from the recipe. Check the pitch time. Record kettle residue after the final transfer if known.
 3. **Finish brew day** requires at least one transfer and a yeast pitch for every transfer. [Linking Fermentation](integrations.md#fermentation) is optional. Finishing opens the [report](reports.md).
 

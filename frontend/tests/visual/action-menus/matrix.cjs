@@ -1438,7 +1438,9 @@ async function checkBlockerTransitions(page, dark) {
 
   const { card } = await openSurface(page, "brew", options);
   const transition = card.locator(primarySelector).first();
-  const transitionRows = card.locator(".transition .message.warning");
+  const transitionRows = card.locator(
+    ".transition .message.warning, .transfer-operation .message.warning",
+  );
   const checkTransition = (messages, disabled) =>
     checkBlocker(transition, messages, disabled, transitionRows);
   const begin = (codes, deliver) =>
@@ -1447,26 +1449,27 @@ async function checkBlockerTransitions(page, dark) {
   const descriptions = await Promise.all(
     codes.map((code) => message(`brew.blocking.transfer_${code}`)),
   );
+  const missingTransfer = descriptions.slice(0, 1);
   const before = (await requests()).length;
   await begin(codes);
-  const blockedTransition = await checkTransition(descriptions, true);
-  await blockerGeometry(transitionRows);
+  const blockedTransition = await checkTransition(missingTransfer, true);
   await blockedTransition.evaluate((control) => control.click());
   await begin(codes.slice(-1));
   await checkTransition(descriptions.slice(-1), true);
+  await blockerGeometry(transitionRows);
   await begin([]);
   await checkTransition([], false);
   await begin(codes);
-  await checkTransition(descriptions, true);
+  await checkTransition(missingTransfer, true);
   await admin(false);
   await transition.waitFor({ state: "detached" });
   await admin(true);
-  await checkTransition(descriptions, true);
+  await checkTransition(missingTransfer, true);
   const revision = await begin([], false);
   await page.evaluate(() => fixture.reconnect({ fail: true }));
   const reload = card.getByRole("button", { name: "Reload", exact: true });
   await reload.waitFor();
-  await checkTransition(descriptions, true);
+  await checkTransition(missingTransfer, true);
   await reload.click();
   await checkTransition([], false);
   await admin(false);
@@ -1492,6 +1495,104 @@ async function checkBlockerTransitions(page, dark) {
     },
   ]);
   console.log("PASS start and transition blockers, simulated WS", dark ? "dark" : "light");
+}
+
+async function transferCards(page, width, lang, dark, fixtureUrl = url) {
+  await page.setViewportSize({ width, height: 900 });
+  const { card } = await openSurface(
+    page,
+    "brew",
+    {
+      lang,
+      blockers: "",
+      ...(dark && { dark: "" }),
+    },
+    fixtureUrl,
+  );
+  const phase = (value) => page.evaluate((value) => fixture.setTransferCards(value), value);
+  const summary = card.locator(".transfer-summary");
+  const values = summary.locator(".metric-card dd:first-of-type");
+  const rows = card.locator(".transfer-operation");
+  const transition = card.locator(primarySelector).first();
+  const reason = (code) =>
+    page.evaluate((code) => fixture.message(`brew.blocking.transfer_${code}`), code);
+
+  await phase("empty");
+  await checkBlocker(
+    transition,
+    [await reason("record_transfer")],
+    true,
+    card.locator(".transition .message.warning"),
+  );
+  assert.equal(await rows.count(), 0);
+  assert.deepEqual(await values.allTextContents(), ["—", "—"]);
+  const addLabel = lang === "ru" ? "Добавить перелив" : "Add transfer";
+  const add = card.locator("ha-button").filter({ hasText: addLabel });
+  await add.locator('button[part~="base"]').waitFor();
+  await add.scrollIntoViewIfNeeded();
+  assert.equal((await geometry(add, addLabel)).font, 28);
+
+  await phase("one");
+  await rows.first().waitFor();
+  assert.equal(await rows.count(), 1);
+  assert.match(await values.nth(1).innerText(), /^0\D/);
+  assert.match(
+    await rows.first().locator(".fermentation-action").innerText(),
+    lang === "ru" ? /нет данных/i : /no data/i,
+  );
+  assert.equal(await card.locator(".measurements .metric-card").count(), 1);
+  const pitch = rows.first().locator("ha-checkbox");
+  assert.equal(await pitch.getByRole("checkbox").isChecked(), true);
+  await pitch.scrollIntoViewIfNeeded();
+  assert.ok((await additionGeometry(pitch)).fits);
+
+  await phase("partial");
+  await rows.nth(1).waitFor();
+  assert.deepEqual(await values.allTextContents(), ["—", "—"]);
+  assert.equal(await rows.nth(1).locator(".metric-card dd").last().innerText(), "—");
+  const warnings = rows.locator('[data-code="record_transfer_yeast"]');
+  await checkBlocker(transition, [await reason("record_transfer_yeast")], true, warnings);
+  assert.equal(await rows.first().locator('[data-code="record_transfer_yeast"]').count(), 0);
+  assert.match(await card.locator(".measurements .readings").innerText(), /1[.,]055/);
+  assert.ok(await card.locator(".measurements .warning").count());
+
+  await phase("two");
+  await card.locator(".measurements .sample-cards .metric-card").nth(1).waitFor();
+  assert.match(await values.first().innerText(), /^20[.,]3/);
+  assert.equal(await values.last().innerText(), "—");
+  const subjects = card.locator(
+    ".transfer-summary .metric-card dd:first-of-type, .transfer-operation header strong, .transfer-operation .metric-card dd, .measurements .sample-cards .metric-card dd:first-of-type",
+  );
+  for (const text of await subjects.all()) {
+    await text.scrollIntoViewIfNeeded();
+    const geometry = await text.evaluate((element) => {
+      const area = element.getBoundingClientRect();
+      const range = new Range();
+      range.selectNodeContents(element);
+      const lines = [...range.getClientRects()];
+      const clipping = element.closest(".metric-card")?.getBoundingClientRect() ?? area;
+      return {
+        label: element.textContent.trim(),
+        font: getComputedStyle(element).fontSize,
+        fits:
+          lines.length > 0 &&
+          lines.every(
+            (line) =>
+              line.width > 0 &&
+              line.height > 0 &&
+              line.left >= Math.max(0, clipping.left) - 1 &&
+              line.right <= Math.min(innerWidth, clipping.right) + 1 &&
+              line.top >= area.top - 2 &&
+              line.bottom <= area.bottom + 2,
+          ),
+      };
+    });
+    assert.ok(
+      geometry.label && geometry.fits && geometry.font === "28px",
+      JSON.stringify(geometry),
+    );
+  }
+  console.log("PASS transfer cards", width, lang, dark ? "dark" : "light");
 }
 
 async function exportDates(page) {
@@ -1585,6 +1686,16 @@ async function main() {
     return page;
   }
   try {
+    if (process.argv.includes("--transfer")) {
+      for (const width of [320, 360])
+        for (const lang of ["en", "ru"])
+          for (const dark of [false, true]) {
+            await resetBrowser();
+            await transferCards(await newPage(), width, lang, dark);
+          }
+      assert.deepEqual(errors, []);
+      return;
+    }
     if (process.argv.includes("--blockers")) {
       await resetBrowser();
       for (const dark of [false, true]) {
@@ -1771,6 +1882,16 @@ async function main() {
 }
 
 module.exports = actionDetailsMatrix;
+module.exports.transferCards = async (fixtureUrl, withPage) => {
+  for (const width of [320, 360])
+    for (const lang of ["en", "ru"])
+      for (const dark of [false, true])
+        await withPage(
+          { viewport: { width, height: 900 } },
+          (page) => transferCards(page, width, lang, dark, fixtureUrl),
+          lang,
+        );
+};
 if (require.main === module) {
   main().catch((error) => {
     console.error(error);

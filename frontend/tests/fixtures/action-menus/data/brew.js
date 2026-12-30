@@ -366,9 +366,87 @@ export const brewControls = {
     state = { ...state, revision: state.revision + 1 };
     publish(state);
   },
+  setTransferCards(phase) {
+    const next = snapshot("transfer");
+    const first = {
+      entry: {
+        id: "transfer-main",
+        type: "transfer",
+        occurred_at: date,
+        name: "Cornelius — Ферментер с длинным названием",
+        volume: { volume: { value: 14.25, unit: "l" }, temperature: { value: 20, unit: "C" } },
+        yeast_index: 0,
+        yeast_occurred_at: afterStart(420),
+        fermentation_batch_id: "missing-batch",
+        fermentation_entry_id: "missing-entry",
+      },
+      yeast_name: "US-05",
+      can_delete: true,
+    };
+    const second = {
+      entry: {
+        id: "transfer-split",
+        type: "transfer",
+        occurred_at: afterStart(120),
+        name: "Split",
+        measured_volume: { value: 6, unit: "l" },
+        ...(phase === "two" && { temperature: { value: 20, unit: "C" } }),
+        yeast_index: null,
+      },
+      can_delete: true,
+    };
+    const sample = {
+      entry: {
+        id: "og-sample",
+        type: "sample",
+        occurred_at: afterStart(90),
+        checkpoint: "end",
+        hydrometer: {
+          instrument: "hydrometer_sg_20c",
+          value: { value: 1.055, unit: "sg" },
+          temperature: { value: phase === "partial" ? 30 : 20, unit: "C" },
+        },
+        ...(phase !== "one" && { ph: { instrument: "ph818", value: { value: 5.32, unit: "pH" } } }),
+      },
+      density:
+        phase === "partial"
+          ? { reason_key: "ui.density.temperature_outside_correction" }
+          : { sg: 1.055 },
+      can_delete: true,
+    };
+    const entries = phase === "empty" ? [] : [first, sample];
+    if (phase === "partial" || phase === "two") entries.push(second);
+    next.journal = [{ stage: "transfer", entries }];
+    next.planned_transfer_l = 20;
+    next.transferred_l = phase === "one" ? 14.25 : phase === "two" ? 20.25 : null;
+    next.residual_l = phase === "one" ? 0 : null;
+    next.commands.find(({ name }) => name === "finish_brew").blocking_actions =
+      phase === "empty"
+        ? ["record_transfer", "record_transfer_yeast"]
+        : phase === "one"
+          ? []
+          : ["record_transfer_yeast"];
+    state = { ...next, revision: state.revision + 1 };
+    publish(state);
+  },
   setBlockers(blocking_actions, deliver = true) {
     const next = snapshot("transfer");
     next.commands.find(({ name }) => name === "finish_brew").blocking_actions = blocking_actions;
+    if (
+      blocking_actions.includes("record_transfer_yeast") &&
+      !blocking_actions.includes("record_transfer")
+    )
+      next.journal = [
+        {
+          stage: "transfer",
+          entries: [
+            {
+              entry: { id: "transfer-1", type: "transfer", occurred_at: date, yeast_index: null },
+              can_delete: true,
+            },
+          ],
+        },
+      ];
     state = { ...next, revision: state.revision + 1 };
     if (deliver) publish(state);
     return state.revision;
