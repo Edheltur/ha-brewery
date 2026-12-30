@@ -5,6 +5,7 @@ const nonGrainWater = waterPlanning === "mead";
 let chillerType = params.has("waitingFeedback") ? "none" : "immersion";
 let usePrechiller = chillerType !== "none";
 let coolingReply;
+let hopCoolingBasis = { chillerType, usePrechiller };
 let waterTargets = waterPlanning === "target" ? { sulfate: 50 } : {};
 const salt = "calcium_chloride_dihydrate";
 const liters = {
@@ -70,7 +71,9 @@ export function waterBatch() {
     recipe_name: recipe.beerjson.name,
     recipe_revision: 1,
     ...(params.has("waitingFeedback") && {
-      hop_plan_outdated: chillerType !== "none" || usePrechiller,
+      hop_plan_outdated:
+        chillerType !== hopCoolingBasis.chillerType ||
+        usePrechiller !== hopCoolingBasis.usePrechiller,
       preparation_tasks: usePrechiller
         ? [{ kind: "freeze_prechiller_ice", recipe_name: recipe.beerjson.name }]
         : [],
@@ -199,7 +202,14 @@ export function installCoolingControls() {
     window.fixture.holdCooling = () => {
       coolingReply = Promise.withResolvers();
     };
-    window.fixture.finishCooling = () => coolingReply.resolve();
+    window.fixture.finishCooling = (holdNext = false) => {
+      const completed = coolingReply;
+      if (holdNext) window.fixture.holdCooling();
+      completed.resolve();
+    };
+    window.fixture.confirmHopCoolingBasis = () => {
+      hopCoolingBasis = { chillerType, usePrechiller };
+    };
   }
 }
 
