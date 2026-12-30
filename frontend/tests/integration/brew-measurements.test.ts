@@ -1283,3 +1283,78 @@ it("keeps an open scaled brew note through measurement ACK, event, reconnect, an
   await nextTick();
   expect(fixture.root.querySelector(".note p")).toBeNull();
 });
+
+it("keeps the latest transfer readings per portion, checkpoint and measurement type", async () => {
+  type Row = BrewState["journal"][number]["entries"][number];
+  const a = "a0000000-0000-4000-8000-000000000001";
+  const b = "b0000000-0000-4000-8000-000000000002";
+  const reading = (minute: number, portion_id: string, value: number, checkpoint?: "end"): Row => ({
+    entry: {
+      id: `sample-${minute}`,
+      stage: "transfer",
+      occurred_at: `2026-10-25T00:0${minute}:00Z`,
+      type: "sample",
+      portion_id,
+      checkpoint,
+      hydrometer: {
+        instrument: "hydrometer_sg_20c",
+        value: { value, unit: "sg" },
+        temperature: { value: 20, unit: "C" },
+      },
+    },
+    portion_label: "Cornelius",
+    density: { sg: value },
+    form: { schema: [], data: {} },
+    can_delete: true,
+  });
+  const acid = reading(1, a, 1.041, "end");
+  if (acid.entry.type !== "sample") throw new Error("Expected sample");
+  delete acid.entry.hydrometer;
+  delete acid.density;
+  acid.entry.ph = { instrument: "ph818", value: { value: 5.32, unit: "pH" } };
+  const old = reading(2, a, 1.052, "end");
+  const otherPortion = reading(3, b, 1.062, "end");
+  const intermediate = reading(4, a, 1.045);
+  const recent = reading(5, a, 1.055, "end");
+  const unusable = reading(6, a, 1.068, "end");
+  if (unusable.entry.type !== "sample") throw new Error("Expected sample");
+  unusable.entry.hydrometer!.temperature = { value: 37, unit: "C" };
+  unusable.density = { reason_key: "ui.density.temperature_outside_correction" };
+  const entries = [acid, old, otherPortion, intermediate, recent];
+  const stage = { stage: "transfer", entered_at: brewStart, duration_seconds: null, entries };
+  const initial = brewSnapshot({ stage: "transfer", journal: [stage] });
+  const fixture = brewFixture(initial, () => undefined);
+  await fixture.open();
+  const observations = () => [...fixture.root.querySelectorAll(".measurements > li")];
+  const times = () => observations().map((row) => row.querySelector("time")?.dateTime);
+  const expectTimes = (...minutes: number[]) =>
+    expect(times()).toEqual(minutes.map((minute) => `2026-10-25T00:0${minute}:00Z`));
+
+  await waitForUi(() => expectTimes(1, 3, 4, 5));
+  const [ph, other, middle, og] = observations();
+  expect(ph?.querySelector(".metric-card dd")?.textContent).toContain("5.32");
+  expect(ph?.querySelectorAll(".readings dt")).toHaveLength(1);
+  expect(other?.querySelector(".metric-card .hint")?.textContent).toContain("1.062");
+  expect(middle?.querySelector(".metric-card .hint")?.textContent).toContain("1.045");
+  expect(og?.querySelector(".metric-card dd")?.textContent).toContain("°P");
+  expect(og?.querySelector(".metric-card .hint")?.textContent).toContain("1.055");
+  expect(og?.textContent).not.toContain("5.32");
+
+  fixture.push({
+    ...initial,
+    revision: 2,
+    journal: [{ ...stage, entries: [...entries, unusable] }],
+  });
+  await waitForUi(() => expectTimes(1, 3, 4, 6));
+  expect(observations().slice(0, 3)).toEqual([ph, other, middle]);
+  const newest = observations()[3];
+  expect(newest?.querySelector(".metric-card")).toBeNull();
+  expect(newest?.querySelector(".readings dt")?.textContent).toBe("Vinoferm 013.007.0");
+  expect(newest?.querySelector(".readings dd")?.textContent).toMatch(/1\.068.*37/s);
+  expect(newest?.textContent).toContain("Temp. outside correction range");
+  expect(newest?.textContent).toContain("Normalized gravity unavailable");
+  expect(newest?.textContent).not.toContain("5.32");
+  expect(
+    fixture.callWS.mock.calls.some(([request]) => request.type === "brewery/brews/execute"),
+  ).toBe(false);
+});

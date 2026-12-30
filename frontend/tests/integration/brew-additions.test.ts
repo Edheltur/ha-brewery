@@ -561,6 +561,9 @@ it.each([{ choices: ["US-05"] }, { choices: ["US-05", "S-04"] }])(
       );
     await fixture.open();
     expect(yeastButton("Not pitched")).toBeNull();
+    expect(fixture.root.querySelectorAll(".transfer-operation")).toHaveLength(1);
+    expect(fixture.root.querySelector(".transfer-summary dd")?.textContent).toBe("—");
+    expect(fixture.root.querySelector(".transfer-summary .hint")?.textContent).toContain("20");
     await fixture.click("Add transfer");
     await waitForUi(() => expect(fixture.input("temperature")?.value).toBe("18"));
     expect(fixture.input("volume")?.value).toBe("");
@@ -571,8 +574,12 @@ it.each([{ choices: ["US-05"] }, { choices: ["US-05", "S-04"] }])(
       fixture.callWS.mock.calls.map(([request]) => request).filter(({ action }) => action);
     await waitForUi(() => expect(yeastButton("Not pitched")).toBeTruthy());
     expect(fixture.button("Finish brew day")).toHaveProperty("disabled", true);
+    expect(fixture.root.querySelectorAll(".transfer-operation")).toHaveLength(2);
+    expect(fixture.root.querySelectorAll('[data-code="record_transfer_yeast"]')).toHaveLength(1);
     expect(
-      fixture.root.querySelector('.transition [data-code="record_transfer_yeast"]')?.textContent,
+      fixture.root.querySelector(
+        '.transfer-operation:nth-child(2) [data-code="record_transfer_yeast"]',
+      )?.textContent,
     ).toContain("Yeast addition not confirmed");
     fixture.button("Finish brew day")!.click();
     expect(writes()).toHaveLength(1);
@@ -705,3 +712,82 @@ it.each([
     ).toBe(false);
   },
 );
+
+it("records direct fermenter preparation without a physical transfer", async () => {
+  const stage = "prepare_in_fermenter";
+  const name = "Record fermenter preparation";
+  const initial = brewSnapshot({
+    stage,
+    commands: [
+      {
+        kind: "action",
+        name: "record_fermenter_preparation",
+        action_type: "fermenter_preparation",
+        form: {
+          schema: [
+            {
+              name: "name",
+              label_key: "brew.journal.fields.fermenter_name",
+              required: true,
+              selector: { text: {} },
+            },
+          ],
+          data: {},
+        },
+        parameters: {},
+        timing: [],
+        hints: [],
+      },
+    ],
+  });
+  const result = brewSnapshot({
+    ...initial,
+    revision: 2,
+    journal: [
+      {
+        stage,
+        entered_at: brewStart,
+        duration_seconds: null,
+        entries: [
+          {
+            entry: {
+              type: "fermenter_preparation",
+              id: "prepared",
+              stage,
+              name: "Direct",
+              occurred_at: brewObserved,
+              measured_volume: { value: 12, unit: "l" },
+              yeast_index: 0,
+            },
+            yeast_name: "US-05",
+            can_delete: true,
+            form: { schema: [], data: {} },
+          },
+        ],
+      },
+    ],
+  });
+  const fixture = brewFixture(initial, () => ({ outcome: "applied", state: result }));
+  await fixture.open();
+  await fixture.click(name);
+  await waitForUi(() => expect(fixture.root.querySelector("form ha-selector")).toBeTruthy());
+  fixture.root
+    .querySelector("form ha-selector")!
+    .dispatchEvent(new CustomEvent("value-changed", { detail: { value: "Direct" } }));
+  await nextTick();
+  fixture.root.querySelector("form")!.requestSubmit();
+  await waitForUi(() => {
+    expect(fixture.root.querySelector(".transfer-operation header")?.textContent).toContain(
+      "Direct",
+    );
+  });
+  expect(fixture.root.querySelector(".transfer-summary")).toBeNull();
+  expect(fixture.button("Add transfer")).toBeUndefined();
+  expect(
+    fixture.callWS.mock.calls.find(([request]) => request.type === "brewery/brews/execute")?.[0],
+  ).toMatchObject({
+    action: "record_fermenter_preparation",
+    expected_revision: 1,
+    values: { name: "Direct" },
+  });
+});

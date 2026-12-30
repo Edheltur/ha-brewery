@@ -556,8 +556,9 @@ it("shows only the current server transition blockers and never sends a blocked 
   });
   await fixture.open();
   const reasons = () =>
-    Array.from(fixture.root.querySelectorAll(".transition [data-code]"), (node) =>
-      node.getAttribute("data-code"),
+    Array.from(
+      fixture.root.querySelectorAll(".transition [data-code], .transfer-operation [data-code]"),
+      (node) => node.getAttribute("data-code"),
     );
   expect(reasons()).toEqual(["record_transfer"]);
   const action = fixture.root.querySelector<HaButton>(".transition ha-button")!;

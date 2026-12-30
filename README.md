@@ -46,7 +46,7 @@ Add **Brewery** for the catalog. **Brewery — Current brew** gives quick access
 
 ## First brew
 
-[Import a recipe](docs/user/en/recipes.md), [plan a batch](docs/user/en/planning.md), then [start brewing](docs/user/en/brew-day.md). Temperature readings during kettle cooling improve the bitterness forecast and are optional. The cooling screen shows the latest point and the average rate between points. Record each transfer and yeast pitch before finishing. [Review the report](docs/user/en/reports.md) to plan your next brew. Use [gravity correction](docs/user/en/measurements.md#gravity-correction) for boil-down and dilution guidance in all-grain brewing, or to estimate an extract dose in extract brewing and mead, and see [wort preparation](docs/user/en/planning.md#extract) for extract and mead modes.
+[Import a recipe](docs/user/en/recipes.md), [plan a batch](docs/user/en/planning.md), then [start brewing](docs/user/en/brew-day.md). Temperature readings during kettle cooling improve the bitterness forecast and are optional. The cooling screen shows the latest point and the average rate between points. Transfer and sample cards show the measured values and yeast pitch for each transfer. Record each transfer and yeast pitch before finishing. [Review the report](docs/user/en/reports.md) to plan your next brew. Use [gravity correction](docs/user/en/measurements.md#gravity-correction) for boil-down and dilution guidance in all-grain brewing, or to estimate an extract dose in extract brewing and mead, and see [wort preparation](docs/user/en/planning.md#extract) for extract and mead modes.
 
 If dry sugar inputs change, confirm the hop plan again or choose recipe hops at brew start.
 

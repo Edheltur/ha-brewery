@@ -41,6 +41,10 @@ async function behavior(browser, { url, manifest }, inputs, names = []) {
       await require("./action-menus/matrix.cjs")(url, withPage);
       continue;
     }
+    if (name === "transfer-cards") {
+      await require("./action-menus/matrix.cjs").transferCards(url, withPage);
+      continue;
+    }
     if (name === "buttons") {
       await require("./action-menus/button-styles.cjs")(
         url,

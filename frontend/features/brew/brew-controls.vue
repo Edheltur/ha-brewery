@@ -17,6 +17,8 @@ import BrewActionRow from "./brew-action-row.vue";
 import BrewAdditionRow from "./brew-addition-row.vue";
 import BrewAdditions from "./brew-additions.vue";
 import BrewClock from "./brew-clock.vue";
+import MetricCard from "../../shared/components/metric-card.vue";
+import MetricGrid from "../../shared/components/metric-grid.vue";
 import MoreActions from "../../shared/components/more-actions.vue";
 import BrewFormContext from "./brew-form-context.vue";
 import BrewGravityRaise from "./brew-gravity-raise.vue";
@@ -86,13 +88,18 @@ const primaryTransitions = computed(() =>
   ),
 );
 function transitionReasons(command: Transition) {
-  const missingTransfer = props.state.stage === "transfer" && !anchors.value.length;
+  const missingTransfer =
+    ["transfer", "prepare_in_fermenter"].includes(props.state.stage) && !anchors.value.length;
   return [...new Set(command.blocking_actions)]
     .filter((code) => !missingTransfer || code !== "record_transfer_yeast")
     .map((code) => ({
       code,
       text:
-        i18n.value.translateOptional(`brew.blocking.${props.state.stage}_${code}`) ??
+        i18n.value.translateOptional(
+          code === "record_transfer_yeast"
+            ? "brew.blocking.transfer_record_transfer_yeast"
+            : `brew.blocking.${props.state.stage}_${code}`,
+        ) ??
         display.value.command(props.state.stage, code) ??
         code,
     }));
@@ -315,7 +322,9 @@ const visibleReadiness = computed(() => {
 
 function visibleTransitionReasons(command: Transition) {
   return transitionReasons(command).filter(
-    ({ code }) => !visibleReadiness.value.some(({ name, fact }) => name === code && !fact),
+    ({ code }) =>
+      (code !== "record_transfer_yeast" || !anchors.value.length) &&
+      !visibleReadiness.value.some(({ name, fact }) => name === code && !fact),
   );
 }
 
@@ -1021,6 +1030,12 @@ const anchors = computed(
       ) ?? [],
 );
 const fermentationData = useFermentations(() => anchors.value.map(({ entry }) => entry));
+const transferYeastBlocker = computed(
+  () =>
+    primaryTransitions.value
+      .flatMap(transitionReasons)
+      .find(({ code }) => code === "record_transfer_yeast")?.text,
+);
 const yeastCommand = computed(() =>
   props.state.commands.find(
     (command): command is BrewAction =>
@@ -1260,63 +1275,74 @@ const showCommand = useDelayedPending(() => inFlight.value);
     >
       {{ i18n.t("brew.messages.boil_down_hops") }}
     </ContextMessage>
-    <template v-if="state.stage === 'transfer'">
-      <dl class="kettle">
-        <dt>{{ i18n.t("brew.fields.total_transfer_volume") }}</dt>
-        <dd>
-          {{ state.transferred_l === null ? "—" : display.volumeAtReference(state.transferred_l) }}
-        </dd>
-        <template v-if="state.planned_transfer_l !== undefined">
-          <dt>{{ i18n.t("brew.report.plan") }}</dt>
-          <dd>{{ display.volumeAtReference(state.planned_transfer_l) }}</dd>
+    <MetricGrid v-if="state.stage === 'transfer'" class="transfer-summary">
+      <MetricCard
+        :label="i18n.t('brew.fields.total_transfer_volume')"
+        :value="state.transferred_l === null ? '—' : display.volumeAtReference(state.transferred_l)"
+      >
+        <template v-if="state.planned_transfer_l !== undefined" #hint>
+          {{ i18n.t("brew.report.plan") }} ·
+          {{ display.volumeAtReference(state.planned_transfer_l) }}
         </template>
-        <dt>{{ i18n.t("brew.fields.residual_volume") }}</dt>
-        <dd>{{ state.residual_l === null ? "—" : display.volumeAtReference(state.residual_l) }}</dd>
-      </dl>
-    </template>
-    <template v-if="anchors.length">
-      <ol class="operations">
-        <li v-for="(row, index) in anchors" :key="row.entry.id" class="transfer-operation">
-          <span>
-            {{ row.portion_label ?? row.entry.name ?? transferLabel(index) }} ·
-            {{ display.eventTime(row.entry.occurred_at) }} ·
-            {{
+      </MetricCard>
+      <MetricCard
+        :label="i18n.t('brew.fields.residual_volume')"
+        :value="state.residual_l === null ? '—' : display.volumeAtReference(state.residual_l)"
+      />
+    </MetricGrid>
+    <ol v-if="anchors.length" class="operations transfer-operations">
+      <li v-for="(row, index) in anchors" :key="row.entry.id" class="transfer-operation">
+        <header>
+          <strong>{{ row.portion_label ?? row.entry.name ?? transferLabel(index) }}</strong>
+          <time :datetime="row.entry.occurred_at">{{
+            display.eventTime(row.entry.occurred_at)
+          }}</time>
+        </header>
+        <MetricGrid>
+          <MetricCard
+            :label="i18n.t('brew.measurements.volume.title')"
+            :value="
               display.measurement(
-                (row.entry.type === "transfer" ? row.entry.volume?.volume : undefined) ??
+                (row.entry.type === 'transfer' ? row.entry.volume?.volume : undefined) ??
                   row.entry.measured_volume,
               )
-            }}
-            ·
-            {{
+            "
+          />
+          <MetricCard
+            :label="i18n.t('brew.measurements.temperature.title')"
+            :value="
               display.measurement(
-                (row.entry.type === "transfer" ? row.entry.volume?.temperature : undefined) ??
+                (row.entry.type === 'transfer' ? row.entry.volume?.temperature : undefined) ??
                   row.entry.temperature,
               )
-            }}
-          </span>
-          <BrewAdditionRow
-            v-if="row.entry.yeast_index !== undefined"
-            kind="culture"
-            :label="row.yeast_name ?? (i18n.t('brew.journal.fields.yeast_unpitched') || '')"
-            :detail="
-              row.entry.yeast_occurred_at
-                ? display.eventTime(row.entry.yeast_occurred_at)
-                : undefined
             "
-            :pressed="row.entry.yeast_index !== null"
-            :accessible-label="`${yeastAnchorLabel(row, index)} · ${row.yeast_name ?? i18n.t('brew.journal.fields.yeast_unpitched')}`"
-            :pending="inFlight === row.entry.id"
-            :disabled="disabled || !yeastCommand"
-            @toggle="toggleYeast(row, yeastAnchorLabel(row, index))"
           />
-          <FermentationAction
-            :batch-id="state.batch_id"
-            :link="row.entry"
-            :data="fermentationData"
-          />
-        </li>
-      </ol>
-    </template>
+        </MetricGrid>
+        <BrewAdditionRow
+          v-if="row.entry.yeast_index !== undefined"
+          kind="culture"
+          :label="row.yeast_name ?? (i18n.t('brew.journal.fields.yeast_unpitched') || '')"
+          :detail="
+            row.entry.yeast_occurred_at ? display.eventTime(row.entry.yeast_occurred_at) : undefined
+          "
+          :pressed="row.entry.yeast_index !== null"
+          :accessible-label="`${yeastAnchorLabel(row, index)} · ${row.yeast_name ?? i18n.t('brew.journal.fields.yeast_unpitched')}`"
+          :pending="inFlight === row.entry.id"
+          :disabled="disabled || !yeastCommand"
+          @toggle="toggleYeast(row, yeastAnchorLabel(row, index))"
+        />
+        <FermentationAction :batch-id="state.batch_id" :link="row.entry" :data="fermentationData" />
+        <ContextMessage
+          v-if="row.entry.yeast_index == null && transferYeastBlocker"
+          code="record_transfer_yeast"
+          severity="warning"
+          inline
+          quiet
+          :description="warningDescription(i18n, transferYeastBlocker)"
+          >{{ transferYeastBlocker }}</ContextMessage
+        >
+      </li>
+    </ol>
 
     <div v-if="!draft && state.stage === 'preparation' && state.stage_program" class="operations">
       <p class="readiness-count" role="status">
@@ -1641,9 +1667,34 @@ const showCommand = useDelayedPending(() => inFlight.value);
   display: grid;
   gap: var(--ha-space-2, 8px);
 }
+.transfer-operations {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.transfer-summary,
+.transfer-operation :deep(.metric-grid) {
+  margin: 0;
+}
 .transfer-operation {
+  display: grid;
+  gap: var(--ha-space-2, 8px);
   min-width: 0;
+  padding: var(--ha-space-2, 8px);
+  border: 1px solid var(--divider-color);
+  border-radius: var(--ha-border-radius-md, 8px);
   overflow-wrap: anywhere;
+}
+.transfer-operation header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--ha-space-1, 4px) var(--ha-space-3, 12px);
+}
+.transfer-operation time {
+  color: var(--secondary-text-color);
+  font-variant-numeric: tabular-nums;
 }
 .stage {
   display: flex;
