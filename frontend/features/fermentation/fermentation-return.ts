@@ -1,16 +1,16 @@
 import { watch } from "vue";
 
 // The HA route can unmount the Brewery card while its native form is open.
-export const fermentationReturn: {
-  intent?: {
-    origin: string;
-    navigationIdentity?: string;
-    actor: string;
-    batch: string;
-    portion: string;
-    identity: string;
-  };
-} = {};
+type ReturnIntent = {
+  origin: string;
+  navigationIdentity?: string;
+  actor: string;
+  batch: string;
+  portion: string;
+  identity: string;
+};
+
+export const fermentationReturn: { intent?: ReturnIntent; claim?: ReturnIntent } = {};
 // Called only for a confirmed batch on the active Brewery card.
 export function reconcileActiveFermentationBatch(
   actor: string,
@@ -18,17 +18,19 @@ export function reconcileActiveFermentationBatch(
   navigationIdentity?: string,
   explicit = false,
 ) {
-  const intent = fermentationReturn.intent;
-  if (
-    !explicit &&
-    intent &&
-    new URL(intent.origin).pathname === window.location.pathname &&
-    intent.navigationIdentity !== navigationIdentity &&
-    intent.actor === actor
-  )
-    return;
-  if (intent && (intent.actor !== actor || intent.batch !== batch)) {
-    fermentationReturn.intent = undefined;
+  for (const slot of ["intent", "claim"] as const) {
+    const intent = fermentationReturn[slot];
+    if (
+      !explicit &&
+      intent &&
+      new URL(intent.origin).pathname === window.location.pathname &&
+      intent.navigationIdentity !== navigationIdentity &&
+      intent.actor === actor
+    )
+      continue;
+    if (intent && (intent.actor !== actor || intent.batch !== batch)) {
+      fermentationReturn[slot] = undefined;
+    }
   }
 }
 

@@ -133,8 +133,10 @@ class CardRuntime {
     this.#registration?.group.add(this);
     if (conflict && context.key && this.#registration) {
       for (const runtime of this.#registration.group) runtime.#ambiguousNavigationIdentity = true;
-      if (fermentationReturn.intent?.navigationIdentity === context.key)
-        fermentationReturn.intent = undefined;
+      for (const slot of ["intent", "claim"] as const) {
+        if (fermentationReturn[slot]?.navigationIdentity === context.key)
+          fermentationReturn[slot] = undefined;
+      }
     }
   }
 

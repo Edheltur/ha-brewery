@@ -250,6 +250,7 @@ it.each([
   "other dashboard",
   "passive sibling",
   "explicit sibling",
+  "explicit sibling during status",
   "failed sibling",
   "ambiguous owner",
   "target switch",
@@ -258,10 +259,12 @@ it.each([
   "read error",
   "write error",
 ])("checks a returned native form once with %s", async (outcome) => {
-  const sibling = ["passive sibling", "explicit sibling", "failed sibling"].includes(outcome);
-  const manual = ["reconnect", "other dashboard", "explicit sibling", "ambiguous owner"].includes(
-    outcome,
-  );
+  const explicit = outcome === "explicit sibling" || outcome === "explicit sibling during status";
+  const held = outcome === "explicit sibling during status";
+  const sibling = explicit || ["passive sibling", "failed sibling"].includes(outcome);
+  const manual =
+    held ||
+    ["reconnect", "other dashboard", "explicit sibling", "ambiguous owner"].includes(outcome);
   const origin = window.location.href;
   const returned = Promise.withResolvers<object>();
   const subscribed = new Map<string, (updates: never) => void>();
@@ -407,16 +410,18 @@ it.each([
   first()!.click();
   await vi.waitFor(() => expect(window.location.pathname).toContain("/config/integrations/"));
   await vi.waitFor(() => expect(first()?.getAttribute("aria-disabled")).toBe("false"));
-  const remount = [
-    "success",
-    "ambiguous owner",
-    "other batch",
-    "other dashboard",
-    "passive sibling",
-    "explicit sibling",
-    "failed sibling",
-    "already saved",
-  ].includes(outcome);
+  const remount =
+    held ||
+    [
+      "success",
+      "ambiguous owner",
+      "other batch",
+      "other dashboard",
+      "passive sibling",
+      "explicit sibling",
+      "failed sibling",
+      "already saved",
+    ].includes(outcome);
   if (remount) {
     target.value = undefined;
     await nextTick();
@@ -425,6 +430,11 @@ it.each([
   visited = true;
   history.replaceState(null, "", outcome === "other dashboard" ? "/dashboard-b/brews" : origin);
   if (sibling) {
+    if (held) {
+      target.value = "brew";
+      await vi.waitFor(() => expect(returnedReads).toBe(1));
+      expect(fermentationReturn.intent).toBeUndefined();
+    }
     const navigation = createCardNavigation();
     const attached = ref(false);
     const inView = ref(false);
@@ -460,7 +470,7 @@ it.each([
             ),
           ).toBe(true),
         );
-        if (outcome === "explicit sibling")
+        if (explicit)
           await vi.waitFor(() => expect(navigation.state.get().screen.name).toBe("planning"));
         else {
           await vi.waitFor(() =>
@@ -473,7 +483,7 @@ it.each([
           expect(siblingRoot.querySelector(".fermentation-row")).not.toBeNull(),
         );
       }
-      expect(Boolean(fermentationReturn.intent)).toBe(outcome !== "explicit sibling");
+      expect(Boolean(fermentationReturn.intent)).toBe(!explicit);
     } finally {
       siblingApp.unmount();
       siblingRoot.remove();

@@ -160,6 +160,7 @@ async function refresh() {
     fermentationReturn.intent = undefined;
   if (intent) {
     fermentationReturn.intent = undefined;
+    fermentationReturn.claim = intent;
     returnReadGeneration = generation;
   }
   let recoverIdentity: string | undefined;
@@ -189,7 +190,10 @@ async function refresh() {
     if (returnReadGeneration === generation) returnReadGeneration = undefined;
     if (generation === readGeneration) reading.value = false;
   }
-  if (recoverIdentity && ownsNavigationIdentity()) void act("recover", recoverIdentity);
+  if (intent && fermentationReturn.claim === intent) {
+    fermentationReturn.claim = undefined;
+    if (recoverIdentity && ownsNavigationIdentity()) void act("recover", recoverIdentity);
+  }
 }
 
 function invalidate() {
@@ -389,6 +393,7 @@ async function act(action: Action, expectedIdentity?: string) {
     if (action === "cancel") canReopen.value = true;
     if (action === "open" && props.visible && window.location.href === origin) {
       fermentationReturn.intent = undefined;
+      fermentationReturn.claim = undefined;
       if (
         navigationIdentity &&
         ownsNavigationIdentity() &&
