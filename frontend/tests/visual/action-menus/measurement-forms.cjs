@@ -181,6 +181,8 @@ async function scenario(page, width) {
   const beforeAck = await stableBlocks();
   await confirm.click();
   await card.locator('form[aria-busy="true"]').waitFor();
+  const saveButton = await form.locator("ha-button.confirm").elementHandle();
+  await page.waitForFunction((button) => button.loading === true, saveButton);
   assert.deepEqual(await stableBlocks(), beforeAck);
   assert.equal(
     await cooling.locator(".metric-card dd:first-of-type").first().innerText(),
@@ -266,6 +268,88 @@ async function scenario(page, width) {
   console.log(`PASS measurement forms through the card at ${width} CSS px`);
 }
 
+async function heatCooling(page) {
+  await page.goto(`${url}?brew&measurements&heatMeasurements&visualEvidence`);
+  const card = page.locator("brewery-card");
+  await card.locator(".batches ha-list-item-button").click();
+  await card.locator("#batch-tab-technology").click();
+  await card.getByText("Open brew", { exact: true }).click();
+  await card.getByRole("button", { name: "Continue to transfer", exact: true }).waitFor();
+
+  const cooling = card.locator(".cooling-metrics");
+  const series = card.locator(".cooling-series");
+  const form = card.locator("form");
+  const wort = card.getByRole("button", { name: "Measure wort", exact: true });
+  const sample = card.getByRole("button", { name: "Measure sample", exact: true });
+  const addition = (name) => card.getByRole("checkbox", { name: new RegExp(name) });
+  const spice = addition("Cooling spice");
+  await wort.waitFor();
+  assert.equal(await cooling.count(), 0);
+  assert.equal(await series.count(), 0);
+  await wort.click();
+  const temperature = form.getByRole("textbox", { name: "Temperature", exact: true });
+  assert.equal(await temperature.inputValue(), "");
+  await form.getByText("Main · #1", { exact: true }).last().click();
+  await temperature.fill("42");
+  await form.getByRole("button", { name: "Confirm", exact: true }).click();
+  await form.waitFor({ state: "hidden" });
+  assert.ok(await focused(wort));
+
+  async function checkPoint() {
+    await cooling.getByText("42 °C", { exact: true }).waitFor();
+    assert.equal(await cooling.locator(".metric-card dd:first-of-type").last().innerText(), "—");
+    assert.equal(await series.locator("figure").count(), 0);
+    const history = series.locator("ha-expansion-panel");
+    await history.locator("#summary").press("Enter");
+    await series.locator("ha-expansion-panel[expanded]").waitFor();
+    assert.deepEqual(await history.locator("tbody tr td:last-child").allInnerTexts(), ["42 °C"]);
+    await history.locator("#summary").press("Enter");
+    await series.locator("ha-expansion-panel[expanded]").waitFor({ state: "detached" });
+  }
+  await checkPoint();
+  for (const action of [
+    addition("Cooling extract"),
+    addition("Cooling hops"),
+    spice,
+    sample,
+    addition("Fermenter ready"),
+    card.getByRole("button", { name: "Top up with water", exact: true }),
+    card.getByRole("button", { name: /Add dilution water/ }),
+    card.getByRole("button", { name: "Confirm readiness for final OG", exact: true }),
+  ]) {
+    await action.waitFor();
+    assert.ok(await action.isEnabled(), await action.getAttribute("aria-label"));
+  }
+  for (const name of ["Continue to transfer", "Continue in the same fermenter"]) {
+    await card.getByRole("button", { name, exact: true }).waitFor();
+  }
+
+  await spice.press("Enter");
+  await spice.and(card.getByRole("checkbox", { checked: true })).waitFor();
+  const subscriptions = () =>
+    page.evaluate(
+      () => window.calls.filter(({ type }) => type === "brewery/brews/subscribe").length,
+    );
+  await page.evaluate(() => fixture.reconnect({ fail: true }));
+  const reload = card.getByRole("button", { name: "Reload", exact: true });
+  await reload.waitFor();
+  const beforeReadback = await subscriptions();
+  await reload.click();
+  await reload.waitFor({ state: "hidden" });
+  assert.equal(await subscriptions(), beforeReadback + 1);
+  await spice.and(card.getByRole("checkbox", { checked: true })).waitFor();
+  await checkPoint();
+  assert.deepEqual(
+    await page.evaluate(() =>
+      window.calls
+        .filter(({ type }) => type === "brewery/brews/execute")
+        .map(({ action }) => action),
+    ),
+    ["observe_wort", "add_spice"],
+  );
+  console.log("PASS pinned heat cooling without default at 320 CSS px");
+}
+
 async function main() {
   const browser = await launch(["--no-sandbox", "--disable-dev-shm-usage"]);
   const errors = [];
@@ -275,6 +359,7 @@ async function main() {
       page.setDefaultTimeout(10000);
       page.on("pageerror", (error) => errors.push(error.message));
       await scenario(page, width);
+      if (width === 320) await heatCooling(page);
       await page.close();
     }
     assert.deepEqual(errors, []);
