@@ -772,6 +772,20 @@ module.exports = {
             color,
           );
           await within(plot);
+          const copy = await page.evaluate(() => fixture.message("brew.hop_refinement.cooling"));
+          const advice = card.getByText(copy, { exact: true });
+          assert.equal(await advice.count(), 0, "Cooling outside the kettle");
+          await page.evaluate(() => fixture.setCooling({ kettle: true, readings: false }));
+          await advice.waitFor();
+          await card.locator(".report-chart .apexcharts-line").first().waitFor({ state: "hidden" });
+          const bounds = await advice.evaluate((node) => {
+            const { left, right, height } = node.getBoundingClientRect();
+            return { left, right, height, viewport: window.innerWidth };
+          });
+          assert.ok(bounds.left >= 0 && bounds.right <= bounds.viewport && bounds.height > 0);
+          const transition = card.locator(".transition").getByRole("button");
+          assert.equal(await transition.count(), 1);
+          assert.equal(await transition.isEnabled(), true, "Transfer without cooling readings");
         },
       };
     },

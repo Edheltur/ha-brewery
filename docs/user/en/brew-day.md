@@ -12,7 +12,7 @@ An unavailable action shows its known reason below the action name in place of t
 2. **Heating mash water → Mashing.** Check the actual water volume, mash in and follow the rest schedule. Record samples and any acid additions.
 3. **Lautering and sparging → Pre-boil.** Record the water portions actually added. Once the wort is collected, enter [pre-boil readings](measurements.md#checkpoints). [Refine hop doses](hopping.md#refine) if needed.
 4. **Boiling.** Confirm each addition separately. Record any top-up water. Take end-of-boil readings after the final top-up and thorough mixing.
-5. **Cooling.** Record additions and wort temperatures. If chilling the entire batch in the kettle, it helps to record when the wort reaches 90, 80, 70, 60 and 50 °C. Leave missed readings blank. Confirm the fermenter is ready.
+5. **Cooling.** Record additions and wort temperatures. When chilling the entire batch in the kettle, readings near 90, 80, 70, 60 and 50 °C improve the bitterness forecast. You can proceed to transfer with any number of readings, including zero. Confirm the fermenter is ready.
 
 ## What to confirm
 

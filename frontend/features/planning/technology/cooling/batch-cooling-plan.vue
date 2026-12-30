@@ -21,6 +21,7 @@ const {
   savedCooling,
   prechillerSummary,
   coolingForm,
+  hidePrechiller,
   changeCooling,
   coolingEditorVersion,
 } = props.editor;
@@ -29,11 +30,13 @@ const {
 <template>
   <section v-if="batch" :aria-label="i18n.t('ui.planning.cooling')">
     <h3>{{ i18n.t("ui.planning.cooling") }}</h3>
+    <!-- Keep the HA switch registered and rendered before revealing its row. -->
     <BreweryForm
       v-if="technologyEditable && coolingForm && hass"
       :key="coolingEditorVersion"
       ref="coolingFormView"
       inline
+      :hidden-fields="hidePrechiller ? ['use_prechiller'] : undefined"
       :definition="coolingForm"
       :hass="hass"
       :i18n="i18n"

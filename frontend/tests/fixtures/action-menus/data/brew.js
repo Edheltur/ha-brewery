@@ -376,15 +376,18 @@ export const brewControls = {
     state = measurementStates[stage];
     publish(state);
   },
-  setCooling() {
+  setCooling({ kettle = false, readings = true } = {}) {
     state = {
       ...snapshot("cooling"),
       revision: state.revision + 1,
       observed_at: afterStart(300),
-      cooling: [92, 75, 58, 44, 32].map((temperature_c, index) => ({
-        occurred_at: afterStart(index * 60),
-        temperature_c,
-      })),
+      ...(kettle && { kettle_cooling: true }),
+      cooling: readings
+        ? [92, 75, 58, 44, 32].map((temperature_c, index) => ({
+            occurred_at: afterStart(index * 60),
+            temperature_c,
+          }))
+        : [],
     };
     publish(state);
   },

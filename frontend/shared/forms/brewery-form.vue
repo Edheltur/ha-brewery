@@ -50,6 +50,7 @@ const props = defineProps<{
   shortPair?: boolean;
   pairError?: string;
   inline?: boolean;
+  hiddenFields?: readonly string[];
   stackedActions?: boolean;
   wrapActions?: boolean;
   visuallyHiddenDateLabel?: string;
@@ -341,6 +342,7 @@ function acceptsInput(row: FormRow, event: Event) {
   const control = event.currentTarget as HTMLElement;
   return (
     !props.pending &&
+    !props.hiddenFields?.includes(row.field.name) &&
     control.isConnected &&
     row.revision === revision(row.field.name) &&
     fields.value.includes(row.field)
@@ -562,6 +564,7 @@ function confirm() {
         <div
           v-for="row in group.fields"
           :key="`${row.field.name}:${row.revision}`"
+          v-show="!hiddenFields?.includes(row.field.name)"
           v-bind="{ 'data-form-field': row.field.name }"
           :inert="pending ?? false"
           :style="{ flexBasis: group.sizing?.flexBasis }"
