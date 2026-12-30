@@ -90,3 +90,28 @@ B 5672 23 78090 0 1302 20824064 158701 1950830592
 ~~~
 
 Последние три строки — отдельный обход B. uv выдал Failed to hardlink files; falling back to full copy. B с прогретыми кэшами — 19,890 с.
+
+## 1. mypy — GO для текущего SQLite
+
+В 2.4.1 options.py задаёт sqlite_cache = True, на диске cache.0.db … cache.15.db.
+Дополнительный параметр в pyproject.toml и изменение actions/cache не нужны.
+В обоих режимах проверены 161 исходный файл без ошибок, инкрементальность сохранена.
+
+~~~sh
+(cd A && just generate && for i in 1 2; do time .venv/bin/mypy; done &&
+ for i in 1 2; do time .venv/bin/mypy --no-sqlite-cache --cache-dir=../filecache; done)
+python count.py filecache A/.mypy_cache
+~~~
+
+~~~text
+# cache dirs symlinks files multi added bytes total total_bytes
+filecache 297 0 6615 0 6912 62210048 6912 62210048
+A/.mypy_cache 2 0 18 0 20 43569152 6932 105779200
+# cold/warm wall seconds
+SQLite 46.776 0.820
+files  69.832 11.076
+~~~
+
+Снимки после завершения процессов. Временные WAL и SHM в пике не учитываются.
+После генерации в A дополнительно .ruff_cache 6 inode / 24 576 байт,
+.venv вырос до 73 845 inode / 834 076 672 байт с учётом локального байткода.
