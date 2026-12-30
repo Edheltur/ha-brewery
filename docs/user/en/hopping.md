@@ -55,8 +55,10 @@ After lautering, while heating the wort or early in the boil, enter the volume, 
 
 Check grams and IBU. You can apply the proposal after a pause while the readings are current and the first addition is still ahead. Choose **Apply** or **Keep current doses**. Measurements alone leave the doses unchanged. Until the same cutoff, use **Restore start-plan doses** to undo an accepted adjustment. You can skip refinement. After brewing, compare the plan with the [estimate based on the log](reports.md#ibu).
 
-Open **Calculation inputs** for the volume, gravity, pH and their sources. The action appears below the measurements and shows the reason when unavailable. Both forecasts in a proposal use the same inputs and a beer age of 42 days. **Hop doses refined** shows the accepted forecast separately. A new measurement clears the proposal and preserves accepted doses. You can restore the start-plan doses without a usable measurement while the window is open.
+Open **Calculation inputs** for the volume, gravity, pH and their sources. The row below the measurements shows the day-42 target and, when available, the current forecast for the effective doses, including any applied adjustment. A new measurement refreshes the forecast. Select **Refine hop doses** to run the search. The row shows the reason when the action is unavailable. Both forecasts in a proposal use the same inputs and a beer age of 42 days. **Hop doses refined** shows the accepted forecast separately. A new measurement clears the proposal and preserves accepted doses. You can restore the start-plan doses without a usable measurement while the window is open.
 
 If Home Assistant does not confirm a change, choose **Check saved doses**, even after the window closes. After successfully reading the same revision, you can stop waiting with the previous outcome still unconfirmed. Reconnecting requires a fresh check.
+
+![Target and current forecast before searching](images/brew-hop-current.png)
 
 ![Inline comparison of current and proposed hop doses](images/brew-hop-refinement.png)

@@ -724,6 +724,7 @@
             "deadline": {"type": "string"},
             "basis": {"$ref": "batch.json#/$defs/HopRefinementBasis"},
             "target_ibu_42": {"type": "number"},
+            "current": {"$ref": "#/$defs/HopCalculationForecast"},
             "rows": {
               "type": "array",
               "items": {

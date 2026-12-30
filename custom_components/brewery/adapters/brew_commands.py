@@ -1,8 +1,9 @@
 """Run card commands in the storage worker and return committed projections."""
 
 # ruff: noqa: TID252
+import logging
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from ..documents.brew_journal import BrewJournal
 from ..domain.density import density_profiles
@@ -33,11 +34,31 @@ if TYPE_CHECKING:
     from ..models.generated.batch import Batch, HopCorrection
 
 
+_LOGGER = logging.getLogger(__name__)
+
+
 def _instant(value: str) -> datetime:
     timestamp = datetime.fromisoformat(value.upper())
     if timestamp.utcoffset() is None or value[10:11].upper() != "T":
         raise ValueError("An ISO 8601 timestamp with an explicit offset is required")
     return timestamp
+
+
+class _CurrentHopForecast:
+    calculate: Callable[[], dict[str, object]] | None = None
+
+    def prepare(self, calculate: Callable[[], dict[str, object]]) -> None:
+        self.calculate = calculate
+
+    def complete(self, state: dict[str, object]) -> dict[str, object]:
+        if self.calculate is not None:
+            try:
+                current = self.calculate()
+            except Exception:
+                _LOGGER.exception("Could not forecast the current hop doses")
+            else:
+                cast("dict[str, object]", state["hop_refinement"])["current"] = current
+        return state
 
 
 def run_brew_command(
@@ -51,10 +72,19 @@ def run_brew_command(
 ) -> dict[str, object]:
     """Apply one command at the supplied revision or return the current view."""
     prepared: dict[str, object] = {}
+    forecast = _CurrentHopForecast()
+
+    def project_state(
+        document: StoredDocument[Batch], moment: datetime
+    ) -> dict[str, object]:
+        forecast.calculate = None
+        return project(
+            journal, document, moment, zone, prepare_current=forecast.prepare
+        )
 
     def prepare_result(document: StoredDocument[Batch]) -> None:
         # A failed derivation must leave the journal and revision untouched.
-        prepared.update(project(journal, document, now, zone))
+        prepared.update(project_state(document, now))
 
     journal = BrewJournal(store, loader, {}, prepare_result=prepare_result)
     batch_id = msg["batch_id"]
@@ -64,7 +94,7 @@ def run_brew_command(
         current = journal.read(batch_id)
         now = datetime.now(UTC)
         if command in {"get", "subscribe"}:
-            return project(journal, current, now, zone)
+            return forecast.complete(project_state(current, now))
         if command == "report":
             return report_result(current, now)
         return historical_view(
@@ -98,16 +128,11 @@ def run_brew_command(
             if current.revision != msg["expected_revision"]:
                 return {
                     "outcome": "revision_conflict",
-                    "state": project(journal, current, now, zone),
+                    "state": forecast.complete(project_state(current, now)),
                 }
             if command in {"apply_hop_refinement", "reset_hop_refinement"}:
-                if command == "apply_hop_refinement" and correction is None:
-                    raise CommandUnavailable("hop_refinement_stale")
-                journal.set_hop_correction(
-                    batch_id,
-                    expected_revision=current.revision,
-                    correction=correction,
-                    verify=verify_correction,
+                _change_hop_correction(
+                    journal, current, command, correction, verify_correction
                 )
             else:
                 _mutate(journal, current, msg, now, zone)
@@ -115,7 +140,7 @@ def run_brew_command(
         current = journal.read(batch_id)
         return {
             "outcome": "revision_conflict",
-            "state": project(journal, current, datetime.now(UTC), zone),
+            "state": forecast.complete(project_state(current, datetime.now(UTC))),
         }
     except CommandUnavailable as error:
         if command == "calculate_factual_ibu":
@@ -125,10 +150,27 @@ def run_brew_command(
         return {
             "outcome": "confirmation_required",
             "skipped_actions": list(error.actions),
-            "state": project(journal, current, now, zone),
+            "state": forecast.complete(project_state(current, now)),
         }
 
-    return {"outcome": "applied", "state": prepared}
+    return {"outcome": "applied", "state": forecast.complete(prepared)}
+
+
+def _change_hop_correction(
+    journal: BrewJournal,
+    current: StoredDocument[Batch],
+    command: str,
+    correction: HopCorrection | None,
+    verify: Callable[[], None] | None,
+) -> None:
+    if command == "apply_hop_refinement" and correction is None:
+        raise CommandUnavailable("hop_refinement_stale")
+    journal.set_hop_correction(
+        current.payload["id"],
+        expected_revision=current.revision,
+        correction=correction,
+        verify=verify,
+    )
 
 
 def _mutate(

@@ -258,6 +258,7 @@ if (brewHopRefinement) {
     hop_refinement: {
       basis: brewHopBasis,
       target_ibu_42: 26.1,
+      current: { status: "available", ibu_42: 25.3 },
       rows: [
         {
           index: 0,
@@ -678,6 +679,7 @@ function writeRefinement(msg) {
       if (!conflict) {
         state.hop_refinement = {
           ...state.hop_refinement,
+          current: { status: "available", ibu_42: apply ? 24.9 : 25.3 },
           rows: state.hop_refinement.rows.map((row) =>
             row.index === 0 ? { ...row, grams: apply ? 35 : 31.5 } : row,
           ),

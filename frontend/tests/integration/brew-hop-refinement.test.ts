@@ -106,6 +106,40 @@ it("shows a start-plan forecast blocker in the standard action without calculati
   expect(fixture.callWS.mock.calls.some(([request]) => request.type === calculate)).toBe(false);
 });
 
+it("updates the current forecast from the accepted state without searching", async () => {
+  const fixture = brewFixture(heating, () => {
+    throw new Error("Unexpected request");
+  });
+  const detail = () =>
+    fixture.root.querySelector("#brew-hop-refinement-search .command-details")?.textContent ?? "";
+  await fixture.open();
+  expect(detail()).not.toContain("Current IBU at 42 days");
+
+  fixture.push({
+    ...heating,
+    revision: 2,
+    hop_refinement: { ...context, current: { status: "available", ibu_42: 0 } },
+  });
+  await waitForUi(() => expect(detail()).toContain("Current IBU at 42 days · 0"));
+  fixture.push({
+    ...corrected,
+    revision: 3,
+    hop_refinement: { ...context, current: { status: "available", ibu_42: 24.9 } },
+  });
+  await waitForUi(() => expect(detail()).toContain("Current IBU at 42 days · 24.9"));
+  expect(fixture.root.querySelector(".refinement-focus > p")?.textContent).toContain("26.1");
+
+  fixture.push({
+    ...corrected,
+    revision: 4,
+    hop_refinement: { ...context, current: { status: "budget" } },
+  });
+  await waitForUi(() => expect(detail()).not.toContain("Current IBU at 42 days"));
+  expect(detail()).toContain("26.1");
+  expect(fixture.button("Refine hop doses")).toHaveProperty("disabled", false);
+  expect(fixture.callWS.mock.calls.some(([request]) => request.type === calculate)).toBe(false);
+});
+
 it("explains a calculation timeout and retries only on request", async () => {
   let attempts = 0;
   const fixture = brewFixture(heating, (request) => {

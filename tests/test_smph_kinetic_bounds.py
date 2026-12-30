@@ -127,6 +127,92 @@ class TestHotKineticBounds(unittest.TestCase):
                     tuple(x.start for x in fine.boundaries), profile.boundaries
                 )
 
+    def test_immersion_cell_and_fractional_suffix_enclose_direct_decimal_integrals(
+        self,
+    ):
+        from custom_components.brewery.domain.calculations._smph_cell_bounds import (
+            ImmersionNode,
+            immersion_cell_bounds,
+        )
+
+        profile = build_hot_profile(
+            boil_minutes=30,
+            post_boil_l=25,
+            evaporation_l_hour=0,
+            method=CoolingMethod.IMMERSION,
+            event_minutes=(30.125,),
+        )
+        result = prepare_hot_kinetic_bounds(profile)
+        assert isinstance(result, HotKineticBounds)
+        suffix = next(bound for bound in result.boundaries if bound.start == 30.125)
+        with localcontext() as context:
+            context.prec = 65
+            rate = Decimal("0.6075") * (-Decimal("0.0704") * 25).exp()
+            stop = (Decimal(80) / 30).ln() / rate
+
+            def temperature(t):
+                return 20 + 80 * (-rate * t).exp()
+
+            def k1(t):
+                return (
+                    Decimal("7.9e11")
+                    * (-11858 / (temperature(t) + Decimal("273.15"))).exp()
+                )
+
+            def k2(t):
+                return (
+                    Decimal("4.1e12")
+                    * (-12994 / (temperature(t) + Decimal("273.15"))).exp()
+                )
+
+            def weight(t):
+                return (
+                    Decimal("2.39e11")
+                    * (-9773 / (temperature(t) + Decimal("273.15"))).exp()
+                )
+
+            def integrate(function, start, end, panels=64):
+                step = (end - start) / panels
+                total = function(start) + function(end)
+                total += sum(
+                    (4 if index % 2 else 2) * function(start + step * index)
+                    for index in range(1, panels)
+                )
+                return total * step / 3
+
+            start, end = Decimal("0.125"), Decimal("0.15625")
+            point = Interval.point
+
+            def node(time):
+                t = temperature(time)
+                error = Decimal("1e-58")
+                return ImmersionNode.at(Interval(t - error, t + error))
+
+            cell, effective = immersion_cell_bounds(
+                point(end - start),
+                node(start),
+                node((start + end) / 2),
+                node(end),
+                weight_convex=True,
+            )
+            for lo, hi, bounds, minutes in (
+                (start, end, cell, effective),
+                (start, stop, suffix.transition, suffix.effective_minutes),
+            ):
+                survival_aa = (-integrate(k1, lo, hi)).exp()
+                survival_iaa = (-integrate(k2, lo, hi)).exp()
+                formation = integrate(
+                    lambda t, lo=lo, hi=hi: (
+                        k1(t) * (-integrate(k1, lo, t) - integrate(k2, t, hi)).exp()
+                    ),
+                    lo,
+                    hi,
+                )
+                self.contains(bounds.a, survival_aa)
+                self.contains(bounds.b, formation)
+                self.contains(bounds.d, survival_iaa)
+                self.contains(minutes, integrate(weight, lo, hi))
+
     def test_pchip_cutoff_and_reheating_preserve_off_grid_events(self) -> None:
         profile = build_hot_profile(
             boil_minutes=10,

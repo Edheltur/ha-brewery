@@ -43,6 +43,7 @@ from custom_components.brewery.domain.calculations.smph_kinetics import (
 from custom_components.brewery.domain.calculations.smph_search import (
     Root,
     SearchUnavailable,
+    _Search,
     search_closest,
 )
 from tests.test_smph_forecast import _HOPS
@@ -76,6 +77,71 @@ class HopRecommendationTest(unittest.TestCase):
             budget=200,
             **options,
         )
+
+    def test_magnum_with_fixed_late_addition(self):
+        for grams, alpha, expected in (
+            (32.065217391304344, 0.131, None),
+            (64.13, 0.131, None),
+            (32.065217391304344, 0.01, SearchUnavailable.UNREACHABLE),
+        ):
+            with self.subTest(grams=grams, alpha=alpha):
+                rows = (
+                    replace(
+                        _HOPS,
+                        grams=grams,
+                        minute=0,
+                        alpha=0.131,
+                        beta=0.0475,
+                        reference_loss=0.25,
+                    ),
+                    replace(
+                        _HOPS,
+                        grams=4,
+                        minute=45,
+                        alpha=0.10,
+                        beta=0.0475,
+                        reference_loss=0.35,
+                    ),
+                )
+                profile = build_hot_profile(
+                    boil_minutes=60,
+                    post_boil_l=30.173913043478258,
+                    evaporation_l_hour=4.448695652173917,
+                    method=CoolingMethod.IMMERSION,
+                    boil_additions=((50, 0.38347826086956516),),
+                    event_minutes=(0, 45),
+                )
+                budget, cells = WorkBudget(100), WorkBudget(12_000)
+                cells.spend(3)
+                planning = PlanningForecast(
+                    profile,
+                    prepare_hot_kinetics(profile, budget=cells),
+                    1.0643015073172122,
+                    refine_cells_per_minute=(128, 512),
+                    post_boil_ph=5.25,
+                )
+                result = recommend_hop_doses(
+                    planning,
+                    rows,
+                    (
+                        PackageChemistry(
+                            alpha, 0.05, 0.15, 0.9918086788310664, _HOPS.form
+                        ),
+                        _PACKAGE,
+                    ),
+                    budget=budget,
+                    cell_budget=cells,
+                )
+                self.assertEqual(result.selected, (True, False))
+                self.assertIsNotNone(result.label)
+                self.assertEqual(result.label.reason, expected)
+                self.assertEqual(result.label.dose.grams[1], 4)
+                if expected is None:
+                    self.assertIsNotNone(result.aged)
+                    self.assertIsNone(result.aged.reason)
+                    self.assertEqual(result.aged.dose.grams[1], 4)
+                self.assertGreater(budget.remaining, 0)
+                self.assertGreater(cells.remaining, 0)
 
     def test_both_columns_fit_shared_budget_with_full_strength_magnum(self):
         recipe = replace(_HOPS, grams=29.5 * 27.2 / 25, alpha=0.131)
@@ -232,32 +298,75 @@ class HopRecommendationTest(unittest.TestCase):
         fixed_package = replace(_PACKAGE, retention=0.9)
         left = Interval.point(0.98046875)
 
-        for right, expected in (
-            (1.0244140625, SearchUnavailable.UNCONFIRMED),
-            (1.02490234375, None),
-        ):
-            with self.subTest(right=right):
-                upper_root = Interval.point(right)
+        right = Interval.point(1.0244140625)
+        midpoint = 1.00244140625
+        label_bracket = Interval(
+            Interval.point(1.00243).low, Interval.point(1.00245).high
+        )
 
-                def enclose(k, upper_root=upper_root):
-                    return Enclosure(
-                        (k - left) * (k - upper_root),
-                        Interval.point(2) * k - left - upper_root,
-                    )
+        def enclose(k):
+            return Enclosure(
+                (k - left) * (k - right),
+                Interval.point(2) * k - left - right,
+            )
 
-                def nominal(k, right=right):
-                    return (k - float(left.low)) * (k - right)
+        def nominal(k):
+            return (k - float(left.low)) * (k - float(right.high))
 
-                def bridge(_profile, rows, selected, **options):
+        for outcome in ("narrowed", "no_progress", "budget"):
+            with self.subTest(outcome=outcome):
+                counters = []
+
+                def bridge(
+                    _profile,
+                    rows,
+                    selected,
+                    *,
+                    outcome=outcome,
+                    counters=counters,
+                    **options,
+                ):
                     self.assertEqual(selected, (True, False))
                     self.assertEqual(rows[1].grams, 4)
                     self.assertEqual(options["upper"], 2.25)
-                    self.assertEqual(options["budget"], 200)
+                    evaluations, cells = options["budget"], options["cell_budget"]
+                    counters.append((evaluations, cells))
                     if rows[0].retention == 1:
-                        return _root(
-                            1.00244140625, (Decimal("1.00243"), Decimal("1.00245"))
+                        evaluations.spend()
+                        cells.spend()
+                        exact_label = Interval.point(1.002447)
+                        if outcome == "no_progress":
+                            exact_label = label_bracket
+                        label_search = _Search(
+                            lambda k: Enclosure(k - exact_label, Interval.point(1)),
+                            lambda k: k - float(exact_label.low),
+                            Interval.point(0),
+                            Interval.point(1),
+                            Interval.point(20),
+                            evaluations,
+                            None,
+                            options["accepts"],
                         )
+                        bracket = Root(
+                            midpoint,
+                            label_bracket,
+                            Interval.point(midpoint) - exact_label,
+                        )
+                        if outcome == "budget":
+
+                            def narrow():
+                                evaluations.spend(evaluations.remaining + 1)
+                                return label_search.narrow_root(
+                                    bracket, Interval.point(1)
+                                )
+
+                            return replace(bracket, narrow=narrow)
+                        return label_search._localized(bracket, Interval.point(1))
                     self.assertEqual(rows[1].retention, 0.9)
+                    self.assertIs(evaluations, counters[0][0])
+                    self.assertIs(cells, counters[0][1])
+                    self.assertEqual(evaluations.remaining, 199)
+                    self.assertEqual(cells.remaining, 99_999)
                     return search_closest(
                         enclose,
                         nominal,
@@ -265,7 +374,15 @@ class HopRecommendationTest(unittest.TestCase):
                         scaled_grams=Interval.point(20),
                         **{
                             name: options[name]
-                            for name in ("anchor", "anchor_bounds", "upper", "budget")
+                            for name in (
+                                "anchor",
+                                "anchor_bounds",
+                                "upper",
+                                "budget",
+                                "accepts",
+                                "narrow_anchor",
+                                "accepts_choice",
+                            )
                         },
                     )
 
@@ -275,10 +392,18 @@ class HopRecommendationTest(unittest.TestCase):
                         (replace(_PACKAGE, alpha=0.09, retention=0.8), fixed_package),
                     )
                 self.assertEqual(result.label.dose.grams, (20, 4))
-                self.assertEqual(result.aged.reason, expected)
-                self.assertEqual(
-                    result.suggested.grams, (20, 4) if expected else (19.6, 4)
-                )
+                self.assertLess(counters[0][0].remaining, 199)
+                if outcome == "narrowed":
+                    self.assertIsNone(result.aged.reason)
+                    self.assertEqual(result.suggested.grams, (20.5, 4))
+                else:
+                    self.assertEqual(
+                        result.aged.reason,
+                        SearchUnavailable.BUDGET
+                        if outcome == "budget"
+                        else SearchUnavailable.UNCONFIRMED,
+                    )
+                    self.assertEqual(result.suggested.grams, (20, 4))
 
     def test_exact_binary64_rounding_point_and_crossing_bracket(self):
         dosing = _Dosing((_HOPS,), (True,), Fraction(45))

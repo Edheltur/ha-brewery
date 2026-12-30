@@ -41,6 +41,27 @@ module.exports = {
       assert.deepEqual(await counts(), before);
     };
     const search = await button("brew.hop_refinement.search");
+    const forecast = await translate("brew.hop_refinement.current_forecast");
+    const fresh = panel.locator("#brew-hop-refinement-search .command-detail").filter({
+      hasText: forecast,
+    });
+    await fresh.waitFor();
+    assert.match(await fresh.innerText(), /25[,.]3/);
+    const bounds = await fresh.evaluate((node) => {
+      const row = node.closest("#brew-hop-refinement-search").getBoundingClientRect();
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      return Array.from(range.getClientRects()).every(
+        (rect) =>
+          rect.width > 0 &&
+          rect.height > 0 &&
+          rect.left >= row.left - 1 &&
+          rect.right <= row.right + 1 &&
+          rect.top >= row.top - 1 &&
+          rect.bottom <= row.bottom + 1,
+      );
+    });
+    assert.ok(bounds, "Current forecast fits within the search row");
     const beforeOrder = await counts();
     const originalOrder = await page.evaluate(() => fixture.hopSnapshot().commands);
     const order = () =>
@@ -132,6 +153,11 @@ module.exports = {
       const root = document.querySelector("brewery-card").shadowRoot;
       return root.activeElement === root.querySelector(".refinement .actions ha-button");
     });
+    await fresh.waitFor({ state: "detached" });
+    assert.equal(
+      await panel.locator("dl.forecasts dt").getByText(forecast, { exact: true }).count(),
+      1,
+    );
     await verifyFormRoundTrip();
     await apply.waitFor();
     await card.locator(".expandable-section.moving").waitFor({ state: "detached" });
@@ -267,7 +293,7 @@ module.exports = {
           (await panel.locator("tbody td").allTextContents()).map((value) =>
             value.replace(",", "."),
           ),
-          ["31.5", "35", "12.34", "12.34"],
+          ["31.5", "35", "12.3", "12.3"],
         );
         const bounds = await panel.evaluate((node) => {
           const card = node.getRootNode().host;

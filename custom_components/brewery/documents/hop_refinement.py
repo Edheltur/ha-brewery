@@ -8,6 +8,7 @@ from ..domain.calculations.hop_recommendation import (
     Dose,
     PlanningForecast,
     Refinement,
+    forecast_hop_dose,
     refine_hop_doses,
 )
 from ..domain.calculations.hot_wort_profile import CoolingMethod, build_hot_profile
@@ -30,6 +31,7 @@ def refine_pre_boil_hops(
     target_ibu_42: float | None,
     budget: int = 100,
     kinetic_budget: int = 12_000,
+    forecast_only: bool = False,
 ) -> Refinement:
     """Build one profile from projected kettle inputs and compare both doses."""
     current_grams = tuple(
@@ -93,15 +95,18 @@ def refine_pre_boil_hops(
         or context.post_boil_density.source == "balance"
         or context.post_boil_ph.source == "sample"
     )
+    forecast = PlanningForecast(
+        profile,
+        kinetics,
+        sg,
+        refine_cells_per_minute=(128, 512),
+        post_boil_ph=ph,
+        volume_changes_l=context.smph_terminal_volumes,
+    )
+    if forecast_only:
+        return Refinement(forecast_hop_dose(forecast, accepted, current_grams))
     return refine_hop_doses(
-        PlanningForecast(
-            profile,
-            kinetics,
-            sg,
-            refine_cells_per_minute=(128, 512),
-            post_boil_ph=ph,
-            volume_changes_l=context.smph_terminal_volumes,
-        ),
+        forecast,
         accepted,
         selected,
         current_grams,

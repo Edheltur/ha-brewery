@@ -1,7 +1,7 @@
 """Exact-law temperature enclosures from the normalized hot profile inputs."""
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fractions import Fraction
 from itertools import pairwise
 
@@ -35,6 +35,7 @@ class ExactTemperature:
     at: Callable[[Interval], Interval]
     boiling: bool = False
     stop_exact: Fraction | None = None
+    immersion_exponential: bool = False
 
     def range(self, first: Interval, last: Interval) -> Interval:
         """Bound a monotone segment by the temperatures at its ends."""
@@ -158,5 +159,6 @@ def exact_temperatures(inputs: HotProfileInputs) -> tuple[ExactTemperature, ...]
         if last_time > inputs.boil_minutes and first > last_c:
             ratio = (P(first) - P(20)) / (P(last_c) - P(20))
             rate = ratio.ln() / (P(last_time) - boil)
-        laws.append(_exponential(P(last_time), P(last_c), P(20), rate))
+        law = _exponential(P(last_time), P(last_c), P(20), rate)
+        laws.append(replace(law, immersion_exponential=rate.low > 0))
     return tuple(laws)
