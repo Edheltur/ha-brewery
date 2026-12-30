@@ -221,3 +221,82 @@ node_modules конкретного checkout, междеревного разд�
 [Yarn PnP](https://yarnpkg.com/features/pnp) убирает дерево, но требует loader и проверки
 прямых путей node_modules в tsconfig и visual-tools. Для обеих альтернатив оценка
 архитектурная, преимущества для проекта не измерены.
+
+## 3. uv — GO на общем томе для доверенных окружений
+
+Уже есть uv sync --locked, package=false и группа dev. Установщик, uv.lock и группы
+не меняются. Переключаем расположение кэша и явно выбираем hardlink только
+для новой команды. Без общего тома Linux и так пытался создать ссылки, но переходил на копии.
+Команда не задаёт глобальных настроек и не меняет CI. Отдельная проба mktemp -d
+в /workspace и ln из него в checkout дала 65040:1201587 nlink 2 с обеих сторон.
+Данные эксперимента хранились отдельно в собственной лаборатории.
+
+~~~sh
+for d in D E; do cp "$src/justfile" "$d/"; done
+(cd D && export UV_CACHE_DIR="$lab/shared" UV_LINK_MODE=hardlink &&
+ { time just setup-backend; time just setup-backend; })
+(cd D && time just setup-shared "$lab/shared") & a=$!
+(cd E && time just setup-shared "$lab/shared") & b=$!
+wait "$a" && wait "$b"
+python count.py shared npmcache D/.venv D/node_modules D E/.venv E/node_modules E
+f=.venv/lib/python3.14/site-packages/homeassistant/core.py
+stat -c '%d:%i %h' D/$f E/$f
+find shared -samefile D/$f -exec stat -c '%d:%i %h' {} +
+for d in A D E; do uv pip freeze --python "$d/.venv/bin/python" | sha256sum; done
+(cd D && time just ci) & a=$!
+(cd E && time just lint-backend contracts) & b=$!
+wait "$a" && wait "$b"
+~~~
+
+~~~text
+path dirs symlinks regular multi_link_regular added_unique added_bytes cumulative_unique cumulative_bytes
+shared 5028 145 69140 68277 74313 830615552 74313 830615552
+npmcache 388 0 222 0 610 93999104 74923 924614656
+D/.venv 4649 4 68758 68277 5134 27709440 80057 952324096
+D/node_modules 910 19 8143 0 9072 204636160 89129 1156960256
+D 5672 23 78090 68277 1302 20828160 90431 1177788416
+E/.venv 4649 4 68758 68277 5134 27709440 95565 1205497856
+E/node_modules 910 19 8143 0 9072 204636160 104637 1410134016
+E 5672 23 78090 68277 1302 20828160 105939 1430962176
+homeassistant/core.py D E shared/archive-v0/vLrdgAMs-76TCbaG: 65040:540990 nlink=3
+freeze A D E F G: 279f384e3c8527bb70ef104edef2bbedb21a216d555846347fc76f86c7404e41
+D E setup-shared wall: 19.256 19.941 s
+F G setup-backend wall: 1.761 1.781 s
+~~~
+
+В D Python уже установлен, в E чистый. Для двух новых .venv одновременно
+повторить пару фоновых команд в чистых F и G с export UV_CACHE_DIR="$lab/shared"
+UV_LINK_MODE=hardlink и just setup-backend. Проверка в одноразовых копиях:
+
+~~~sh
+export UV_CACHE_DIR="$lab/shared" UV_LINK_MODE=hardlink
+uv pip install --no-deps --python G/.venv/bin/python idna==3.10
+for d in F G; do "$d/.venv/bin/python" -c 'import idna; print(idna.__version__)'; done
+(cd G && just setup-backend)
+uv pip freeze --python G/.venv/bin/python | sha256sum
+# После удаления только своей временной G
+F/.venv/bin/python -c 'import homeassistant.core,idna; print(idna.__version__)'
+~~~
+
+Получены 3.20 и 3.10, затем исходный SHA256, F импортирует HA и 3.20.
+В отдельной пробе с пустым приватным UV_CACHE_DIR и uv venv --python 3.14 probe
+выполнены uv pip install --link-mode=hardlink --python probe/bin/python idna==3.20
+и uv cache clean **только для этой пробы**. У idna/core.py сохранился
+65040:756193, nlink 2 → 1, idna.encode("test") вернул b'test'.
+
+<a id="maintenance"></a>
+
+### Гретчину
+
+- Один приватный каталог uv на пользователя, том и группу доверия вне удаляемых checkout.
+  Одинаковая версия uv сокращает дублирование поколений кэша. На разных ФС
+  предупреждение о копировании означает, что экономии может не быть.
+- Отдельные .venv, node_modules, .mypy_cache и результаты сборки в каждом checkout.
+  Установленные файлы считаем неизменяемыми. Запись на месте, включая chmod, видна
+  соседям. Для недоверенного кода или правок внутри site-packages использовать
+  отдельный кэш и UV_LINK_MODE=copy с новой .venv.
+- При уборке завершённых задач не удалять общий кэш. В согласованное окно без установок
+  для известного каталога достаточно uv cache prune с явно заданным UV_CACHE_DIR.
+  Не удалять вручную части хранилища. Очистка последней ссылки на файл освобождает
+  блоки. Удаление ссылки из кэша раньше окружений приводит к повторной загрузке
+  и возможному росту расхода при следующей установке. [Документация uv](https://docs.astral.sh/uv/concepts/cache/).

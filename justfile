@@ -6,6 +6,10 @@ default:
 [parallel]
 setup: setup-backend setup-frontend
 
+# Install with a trusted, same-filesystem uv cache shared by local checkouts.
+setup-shared cache:
+    UV_CACHE_DIR={{quote(cache)}} UV_LINK_MODE=hardlink just setup
+
 # Install locked Python development dependencies.
 setup-backend:
     uv sync --locked --no-progress
