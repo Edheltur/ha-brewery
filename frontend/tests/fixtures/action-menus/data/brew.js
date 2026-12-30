@@ -366,6 +366,9 @@ export const brewControls = {
     state = { ...state, revision: state.revision + 1 };
     publish(state);
   },
+  readTransferCards() {
+    return state;
+  },
   setTransferCards(phase) {
     const next = snapshot("transfer");
     const first = {
@@ -403,9 +406,15 @@ export const brewControls = {
         checkpoint: "end",
         hydrometer: {
           instrument: "hydrometer_sg_20c",
-          value: { value: 1.055, unit: "sg" },
-          temperature: { value: phase === "partial" ? 30 : 20, unit: "C" },
+          value: { value: 1.055123456789, unit: "sg" },
+          temperature: { value: phase === "partial" ? 30.125 : 20, unit: "C" },
         },
+        ...(phase !== "one" && {
+          refractometer: {
+            instrument: "kegland_kl25072",
+            value: { value: 18.1234567890123, unit: "brix" },
+          },
+        }),
         ...(phase !== "one" && { ph: { instrument: "ph818", value: { value: 5.32, unit: "pH" } } }),
       },
       density:
@@ -426,6 +435,39 @@ export const brewControls = {
         : phase === "one"
           ? []
           : ["record_transfer_yeast"];
+    if (params.has("transferWrites")) {
+      delete first.yeast_name;
+      delete first.entry.yeast_occurred_at;
+      first.entry.yeast_index = null;
+      next.journal[0].entries = [first];
+      next.commands.find(({ name }) => name === "record_transfer").form = {
+        schema: [
+          {
+            name: "name",
+            label_key: "brew.journal.fields.name",
+            required: true,
+            selector: { text: {} },
+          },
+          volumeField,
+          temperatureField,
+          {
+            name: "yeast_index",
+            label_key: "brew.journal.fields.yeast_index",
+            selector: {
+              select: {
+                options: [
+                  { value: "none", label_key: "brew.journal.fields.yeast_unpitched" },
+                  { value: "0", label: "US-05" },
+                ],
+              },
+            },
+          },
+        ],
+        data: { yeast_index: "none" },
+        rows: [["volume", "temperature"]],
+      };
+      updateTransferCommands(next);
+    }
     state = { ...next, revision: state.revision + 1 };
     publish(state);
   },
@@ -772,6 +814,76 @@ function writeRefinement(msg) {
     };
   });
 }
+function updateTransferCommands(snapshot) {
+  const transfers = snapshot.journal[0].entries;
+  const yeast = snapshot.commands.find(({ name }) => name === "record_transfer_yeast");
+  yeast.parameters = {
+    yeast_choices: ["US-05"],
+    transfer_ids: transfers.map(({ entry }) => entry.id),
+  };
+  const finish = snapshot.commands.find(({ name }) => name === "finish_brew");
+  finish.blocking_actions = transfers.some(({ entry }) => entry.yeast_index === null)
+    ? ["record_transfer_yeast"]
+    : [];
+  finish.skipped_actions = [
+    ...(snapshot.transferred_l === null ? ["measure_transfer_readings"] : []),
+    "measure_og_sample",
+    "measure_residual",
+  ];
+}
+
+function writeTransfer(msg) {
+  if (msg.expected_revision !== state.revision) throw Error("Unexpected transfer revision");
+  const next = structuredClone(state);
+  next.revision++;
+  const entries = next.journal[0].entries;
+  const { name, volume, temperature, yeast_index, entry_id } = msg.values;
+  function accept() {
+    updateTransferCommands(next);
+    state = next;
+    publish(state);
+    return { outcome: "applied", state };
+  }
+  if (msg.action === "record_transfer") {
+    if (!name || volume !== 6 || temperature !== undefined || yeast_index !== "none")
+      throw Error("Unexpected second transfer values");
+    entries.push({
+      entry: {
+        id: "transfer-split",
+        stage: "transfer",
+        type: "transfer",
+        name,
+        occurred_at: afterStart(120),
+        measured_volume: { value: volume, unit: "l" },
+        yeast_index: null,
+      },
+      can_delete: true,
+    });
+    next.transferred_l = next.residual_l = null;
+    return accept();
+  }
+  const transfer = entries.find(({ entry }) => entry.id === entry_id);
+  if (!transfer || !["none", "0"].includes(yeast_index)) throw Error("Unexpected yeast values");
+  if (yeast_index === "0") {
+    transfer.entry.yeast_index = 0;
+    transfer.entry.yeast_occurred_at = afterStart(480);
+    transfer.yeast_name = "US-05";
+  } else {
+    transfer.entry.yeast_index = null;
+    delete transfer.entry.yeast_occurred_at;
+    delete transfer.yeast_name;
+  }
+  const queuedAt = performance.now();
+  return new Promise((resolve, reject) => {
+    window.fixture.finishTransferYeast = (accepted) => {
+      delete window.fixture.finishTransferYeast;
+      if (accepted) resolve(accept());
+      else reject({ code: "unauthorized" });
+      return performance.now() - queuedAt;
+    };
+  });
+}
+
 function deferredMutation(msg) {
   return new Promise((resolve, reject) => {
     window.fixture.refuse = () => reject({ code: "unauthorized" });
@@ -1135,6 +1247,11 @@ export const brewHandlers = {
         };
       });
     }
+    if (
+      params.has("transferWrites") &&
+      ["record_transfer", "record_transfer_yeast"].includes(msg.action)
+    )
+      return writeTransfer(msg);
     if (blockerScenario && msg.action === "finish_brew") {
       return {
         outcome: "confirmation_required",
