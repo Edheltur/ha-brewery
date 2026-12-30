@@ -35,8 +35,10 @@ _START_MASH = (
 )
 
 
-async def receive(queue: asyncio.Queue[bytes | str | dict]) -> dict[str, Any]:
-    message = await asyncio.wait_for(queue.get(), timeout=5)
+async def receive(
+    queue: asyncio.Queue[bytes | str | dict], *, reply_timeout: float = 5
+) -> dict[str, Any]:
+    message = await asyncio.wait_for(queue.get(), timeout=reply_timeout)
     return message if isinstance(message, dict) else json.loads(message)
 
 
@@ -101,13 +103,18 @@ class WebSocketTestCase(IsolatedAsyncioTestCase):
         )
 
     async def _command(
-        self, command: str, *, namespace: str = "recipes", **fields: object
+        self,
+        command: str,
+        *,
+        namespace: str = "recipes",
+        reply_timeout: float = 5,
+        **fields: object,
     ) -> dict:
         msg_id = self.client.last_id + 1
         self.client.async_handle(
             {"id": msg_id, "type": f"brewery/{namespace}/{command}", **fields}
         )
-        response = await receive(self.replies)
+        response = await receive(self.replies, reply_timeout=reply_timeout)
         self.assertEqual(response["id"], msg_id)
         return response
 

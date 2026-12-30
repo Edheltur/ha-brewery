@@ -587,6 +587,8 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
                 "calculate_hop_refinement",
                 namespace="brews",
                 batch_id=batch_id,
+                # Give the server time to return its own deadline outcome.
+                reply_timeout=websocket._HOP_CALCULATION_TIMEOUT + 5,
                 expected_revision=rev,
             )
             self.assertTrue(response["success"], response)
