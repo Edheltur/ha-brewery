@@ -58,6 +58,25 @@ just build check-package
 
 При открытии или обновлении PR и при push в `master` **Build brewery** и **Hassfest** пропускаются, если весь diff состоит из файлов корневого каталога `docs/` любого типа (включая SVG-макеты) и/или файлов `.md` в любых каталогах. Любой файл вне `docs/`, кроме `.md`, сохраняет запуск обеих проверок; отдельный коммит документации в PR с изменениями кода не отменяет их. При новом запуске Build, Hassfest или Chromium для того же PR GitHub отменяет предыдущий прогон этого же workflow. Прогоны на `master`, ручные запуски и проверки при выпуске друг друга не отменяют.
 
+### Автономный браузерный стенд
+
+После `just setup` выполните `just build-preview` и `just serve-preview`.
+Откройте [стенд](http://127.0.0.1:4182/ha-brewery/preview/?batchNavigation)
+или [сценарий измерений](http://127.0.0.1:4182/ha-brewery/preview/?brew&measurements&measurementStage=boil).
+`just serve-preview 4183` меняет порт. Сборка заменяет предыдущую копию в
+`dist/preview/ha-brewery/preview/` после подготовки ресурсов. Любой обычный
+HTTP-сервер может раздавать `dist/preview/` как корень сайта. При просмотре
+используются локальные сценарные данные и настоящий UI карточки и HA.
+
+Версия Home Assistant Frontend общая со сравнением Chromium и закреплена в
+[ha-frontend.txt](frontend/tests/fixtures/action-menus/ha-frontend.txt).
+При смене пина проверьте ID фабрик, динамические импорты, URL ресурсов и
+прохождение локального и статического стендов. Пересчитайте список файлов
+предзагрузки командой `python frontend/tests/fixtures/action-menus/serve.py /path/to/hass_frontend --print-ha-graph`
+и сохраните результат в `ha-chunks.json` рядом с `serve.py`. Статическая сборка
+и Chromium CI проверяют список по установленному пакету. Команды Chromium и методика
+замеров приведены в [BREW-0362](docs/tasks/BREW-0362.md).
+
 ### Карточка Lovelace
 
 Исходники карточки на Vue 3 находятся в [frontend/](frontend/). `just build-frontend` собирает ES-модуль, CSS для Shadow DOM и отдельные модули локалей в `dist/card/`. HACS ZIP включает эти файлы.

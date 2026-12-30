@@ -42,7 +42,7 @@ if [[ ${1:-} == --plan ]]; then
   exit 0
 fi
 if [[ ${1:-} == --setup ]]; then
-  python -m pip install "$BREW_HA_PACKAGE" &
+  python -m pip install -r frontend/tests/fixtures/action-menus/ha-frontend.txt &
   ha_pid=$!
   npm ci --ignore-scripts &
   npm_pid=$!
@@ -60,6 +60,7 @@ if [[ ${1:-} == --setup ]]; then
 fi
 export BREW_VISUAL_NODE_MODULES="$PWD/node_modules"
 if $controls; then
+  python frontend/tests/fixtures/action-menus/serve.py "$BREW_HA_FRONTEND" --check-ha-graph
   # Reject a bad candidate plan before building even the control revisions.
   node -e 'require("./" + process.argv[1]).validateChecks(process.argv.slice(2))' "$fixture/behavior.cjs" "${checks[@]}"
   export HEAD BREW_VISUAL_CACHE
