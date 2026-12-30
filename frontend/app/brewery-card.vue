@@ -32,7 +32,7 @@ import {
 import type { BrewState, Commands, RecipeResult } from "../websocket/models.jsonschema";
 import { recipeCatalog } from "../features/catalog/recipe-catalog-api";
 import type { ReportSnapshot } from "../features/report/use-brew-report";
-import { reconcileActiveFermentationBatch } from "../features/fermentation/fermentation-return";
+import { watchActiveFermentationBatch } from "../features/fermentation/fermentation-return";
 import FermentationPortionList from "../features/fermentation/fermentation-portion-list.vue";
 import {
   fermentationOutletKey,
@@ -54,6 +54,7 @@ const props = defineProps<{
   client?: Ref<HomeAssistant | undefined>;
   attached?: Ref<boolean>;
   navigation: CardNavigation;
+  navigationIdentity?: string;
   back: () => void;
   currentBrew?: boolean;
   inView?: () => boolean;
@@ -87,6 +88,7 @@ const { i18n, opening: indicator } = provideRecipeScreenUi(
     if (previous === "catalog" && props.currentBrew) return "active_brews";
     return previous;
   },
+  props.navigationIdentity,
 );
 const missingBatch = ref(false);
 const screen = computed(() => current.value.screen);
@@ -95,14 +97,11 @@ const fermentationBatch = computed(() =>
     ? screen.value.batchId
     : undefined,
 );
-watch(
-  [fermentationBatch, () => hass.value?.user?.id, attached],
-  ([batch, actor, online]) => {
-    if (batch && actor && online && (props.inView?.() ?? true)) {
-      reconcileActiveFermentationBatch(actor, batch);
-    }
-  },
-  { immediate: true, flush: "sync" },
+watchActiveFermentationBatch(
+  () => fermentationBatch.value,
+  () => hass.value?.user?.id,
+  () => attached() && (props.inView?.() ?? true),
+  props.navigationIdentity,
 );
 const fermentationOutlet = shallowRef<FermentationOutlet>();
 // Keep the action and lookup mounted across outlets of the same batch.

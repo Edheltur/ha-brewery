@@ -4,10 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { createApp, h, nextTick, ref, shallowRef } from "vue";
 import type { HomeAssistant } from "../../websocket/home-assistant";
 import FermentationAction from "./fermentation-action.vue";
-import {
-  reconcileActiveFermentationBatch,
-  reconcileFermentationReturn,
-} from "./fermentation-return";
+import { watchActiveFermentationBatch, reconcileFermentationReturn } from "./fermentation-return";
 import { provideRecipeScreenUi } from "../../shared/components/recipe-screen-ui";
 
 let dispose: (() => void) | undefined;
@@ -244,6 +241,7 @@ it.each([
   "other actor",
   "other batch",
   "other dashboard",
+  "passive sibling",
   "target switch",
   "already saved",
   "reconnect",
@@ -302,17 +300,24 @@ it.each([
   });
   const root = document.createElement("div");
   document.body.append(root);
-  const app = createApp({
-    setup() {
-      provideRecipeScreenUi(() => client.value);
+  const Card = {
+    props: { session: String },
+    setup({ session }: { session?: string }) {
+      provideRecipeScreenUi(() => client.value, undefined, undefined, session);
+      if (outcome === "other dashboard" || outcome === "passive sibling") {
+        watchActiveFermentationBatch(
+          () => target.value,
+          () => client.value.user?.id,
+          () => true,
+          session,
+        );
+      }
       return () => {
         if (!target.value) return null;
-        if (outcome === "other dashboard") {
-          reconcileActiveFermentationBatch(client.value.user!.id!, target.value);
-        }
         reconcileFermentationReturn(
           client.value.user?.id,
           target.value,
+          session,
           (id) => !saved.value || id !== "first",
         );
         return h(
@@ -332,6 +337,18 @@ it.each([
         );
       };
     },
+  };
+  const app = createApp({
+    render: () =>
+      target.value
+        ? h(Card, {
+            key: "card",
+            session:
+              target.value === "another" && ["other dashboard", "passive sibling"].includes(outcome)
+                ? "B"
+                : "A",
+          })
+        : null,
   });
   app.mount(root);
   dispose = () => {
@@ -344,7 +361,13 @@ it.each([
   first()!.click();
   await vi.waitFor(() => expect(window.location.pathname).toContain("/config/integrations/"));
   await vi.waitFor(() => expect(first()?.getAttribute("aria-disabled")).toBe("false"));
-  const remount = ["success", "other batch", "other dashboard", "already saved"].includes(outcome);
+  const remount = [
+    "success",
+    "other batch",
+    "other dashboard",
+    "passive sibling",
+    "already saved",
+  ].includes(outcome);
   if (remount) {
     target.value = undefined;
     await nextTick();
@@ -353,11 +376,13 @@ it.each([
   visited = true;
   history.replaceState(null, "", outcome === "other dashboard" ? "/dashboard-b/brews" : origin);
   if (remount) {
-    target.value = ["other batch", "other dashboard"].includes(outcome) ? "another" : "brew";
+    target.value = ["other batch", "other dashboard", "passive sibling"].includes(outcome)
+      ? "another"
+      : "brew";
     saved.value = outcome === "already saved";
     await nextTick();
   }
-  if (["other batch", "other dashboard", "already saved"].includes(outcome)) {
+  if (["other batch", "other dashboard", "passive sibling", "already saved"].includes(outcome)) {
     expect(returnedReads).toBe(0);
     target.value = undefined;
     await nextTick();
@@ -407,7 +432,7 @@ it.each([
     expect(first()?.textContent?.trim()).toBe("Recover link");
     first()!.click();
   }
-  if (["linked", "success", "write error"].includes(outcome))
+  if (["linked", "success", "passive sibling", "write error"].includes(outcome))
     await vi.waitFor(() => expect(linked).toHaveBeenCalledTimes(1));
   else await vi.waitFor(() => expect(first()?.getAttribute("aria-disabled")).toBe("false"));
 
@@ -425,7 +450,7 @@ it.each([
   expect(writes).toBe(
     ["reconnect", "other dashboard"].includes(outcome)
       ? 1
-      : outcome === "success"
+      : ["success", "passive sibling"].includes(outcome)
         ? 1
         : outcome === "write error"
           ? 2

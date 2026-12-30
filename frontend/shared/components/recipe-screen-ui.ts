@@ -19,6 +19,7 @@ export function provideRecipeScreenUi(
   hass: () => HomeAssistant | undefined,
   attached = () => true,
   backDestination: () => BackDestination | undefined = () => undefined,
+  navigationIdentity?: string,
 ) {
   const opening = shallowRef<{
     name: "planning" | "recipe" | "brew" | "journal" | "report";
@@ -26,6 +27,7 @@ export function provideRecipeScreenUi(
   }>();
   const ui = {
     opening,
+    navigationIdentity,
     ...createScreenUi(hass, attached),
     backDestination: toRef(backDestination),
   };

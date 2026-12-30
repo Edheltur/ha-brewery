@@ -27,7 +27,7 @@ const props = withDefaults(
   { visible: true },
 );
 const emit = defineEmits<{ linked: [] }>();
-const { hass, admin, i18n, onlineContext } = useRecipeScreenUi();
+const { hass, admin, i18n, onlineContext, navigationIdentity } = useRecipeScreenUi();
 const linked = computed(() => hasFermentation(props.link));
 const device = computed(() => resolveFermentation(props.data, props.link)?.device);
 type Action = "open" | "cancel" | "recover";
@@ -121,6 +121,7 @@ function matchingReturn() {
   if (
     intent?.origin === window.location.href &&
     intent.actor === hass.value?.user?.id &&
+    intent.navigationIdentity === navigationIdentity &&
     intent.batch === props.batchId &&
     intent.portion === props.link.id
   )
@@ -148,7 +149,11 @@ async function refresh() {
     pending.value
   )
     return;
-  if (fermentationReturn.intent && fermentationReturn.intent.actor !== client.user?.id)
+  if (
+    fermentationReturn.intent &&
+    fermentationReturn.intent.navigationIdentity === navigationIdentity &&
+    fermentationReturn.intent.actor !== client.user?.id
+  )
     fermentationReturn.intent = undefined;
   if (intent) {
     fermentationReturn.intent = undefined;
@@ -201,6 +206,7 @@ watch(
   [() => hass.value?.user?.id, admin, () => props.batchId, () => props.link.id],
   (_, previous) => {
     if (
+      fermentationReturn.intent?.navigationIdentity === navigationIdentity &&
       fermentationReturn.intent &&
       (fermentationReturn.intent.actor !== hass.value?.user?.id ||
         !admin.value ||
@@ -382,6 +388,7 @@ async function act(action: Action, expectedIdentity?: string) {
       if (client.user?.id && step.fermentation_batch_id) {
         fermentationReturn.intent = {
           origin,
+          navigationIdentity,
           actor: client.user.id,
           batch: props.batchId,
           portion: props.link.id,

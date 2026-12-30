@@ -351,6 +351,7 @@ class CardRuntime {
               preview,
             })
           : h(Card, {
+              navigationIdentity: this.context.key,
               client: this.#hass,
               attached: this.#active,
               navigation: this.#navigation,
