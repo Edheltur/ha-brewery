@@ -790,9 +790,14 @@ textarea {
   grid-column: 2;
 }
 .country-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
+}
+.country-row > :first-child {
+  /* Home Assistant's country picker has a 200px minimum. */
+  flex: 1 1 200px;
+  min-inline-size: 0;
 }
 .selected-card {
   display: flex;
