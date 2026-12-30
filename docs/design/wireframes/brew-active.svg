@@ -9,7 +9,12 @@
 <text x="14" y="26" class="link">←  Партия</text><text x="14" y="61" class="heading">RC10 — Уральский янтарь</text><g transform="translate(328 56)" role="img" aria-label="Примечания рецепта" fill="none" stroke="#5e5e5e" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><rect x="-22" y="-22" width="44" height="44" rx="22" stroke="none"/><path d="M-8 -10H4L9 -5V10H-8Z M4 -10V-5H9M-4 -1H5M-4 3H5M-4 7H2"/></g><circle cx="23" cy="87" r="7" fill="#b18a59"/><text x="40" y="92" class="b">Затирание</text><text x="336" y="92" class="muted" text-anchor="end">0:24</text>
 <text x="22" y="124" font-weight="500">Примечания к затиранию</text><path d="M316 117l6 6 6 -6" fill="none" stroke="#5e5e5e" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
 <g transform="translate(0 48)">
-<rect x="14" y="104" width="157" height="80" rx="8" fill="#fff" stroke="#ddd"/><rect x="179" y="104" width="157" height="80" rx="8" fill="#fff" stroke="#ddd"/><text x="22" y="122" class="muted">Последний pH</text><text x="22" y="146" class="heading">5,42</text><text x="22" y="166" class="muted">1 мин назад</text><text x="187" y="122" class="muted">Целевой pH</text><text x="187" y="146" class="heading">5,20–5,60</text><text x="187" y="166" class="b">В диапазоне</text>
+<rect x="14" y="104" width="157" height="72" rx="8" fill="#fff" stroke="#ddd"/>
+<rect x="179" y="104" width="157" height="72" rx="8" fill="#fff" stroke="#ddd"/>
+<text x="22" y="122">Целевой pH</text><text x="22" y="146" class="heading">5,20–5,60</text>
+<text x="187" y="122">Последний pH</text><text x="187" y="146" class="heading">5,42</text>
+<text x="187" y="166" class="muted">1 мин назад</text>
+<text x="14" y="197" class="b">✓ В диапазоне</text>
 <g transform="translate(0 82)">
 <text x="14" y="131">Осахаривание</text><text x="227" y="131" text-anchor="end">66 °C</text><text x="336" y="131" text-anchor="end">60 мин</text>
 <text x="14" y="158">Мэш-аут</text><g transform="translate(156 153)" role="img" aria-label="Описание шага Мэш-аут" fill="none" stroke="#5e5e5e" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><rect x="-22" y="-22" width="44" height="44" rx="22" stroke="none"/><path d="M-8 -10H4L9 -5V10H-8Z M4 -10V-5H9M-4 -1H5M-4 3H5M-4 7H2"/></g><text x="227" y="158" text-anchor="end">76 °C</text><text x="336" y="158" text-anchor="end">10 мин</text>
