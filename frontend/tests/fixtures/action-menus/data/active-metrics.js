@@ -1,0 +1,106 @@
+// Presentation fields from measurement-states.py. Replay supplies fixed event times.
+export const activeMetrics = {
+  heatActive: {
+    stage: "heating",
+    heat: {
+      duration_seconds: 1200,
+      target_temperature_c: 72,
+    },
+    commands: [
+      {
+        kind: "transition",
+        name: "finish_heating",
+        to: "cooling",
+        skipped_actions: [],
+        blocking_actions: [],
+      },
+      {
+        kind: "transition",
+        name: "cancel_brew",
+        to: "cancelled",
+        skipped_actions: [],
+        blocking_actions: [],
+      },
+    ],
+  },
+  mashHeating: {
+    stage: "mash_water_heating",
+    stage_program: {
+      mash_water: {
+        value: 10.1,
+        unit: "l",
+      },
+      heating_temperature: {
+        unit: "C",
+        value: 72,
+      },
+      initial_grain: {
+        unit: "kg",
+        value: 4.5,
+      },
+      initial_other_additions: [],
+    },
+  },
+  mashEmpty: {
+    stage: "mashing",
+    mash_ph_target: {
+      lower: 5.2,
+      upper: 5.6,
+    },
+  },
+  mashObserved: {
+    stage: "mashing",
+    mash_ph_target: {
+      lower: 5.2,
+      upper: 5.6,
+    },
+    entries: [
+      {
+        can_delete: true,
+        density: {
+          sg: 1.0511729216006658,
+          warning_key: "ui.density.outside_recommended_temperature",
+        },
+        form: {
+          data: {},
+          schema: [],
+        },
+        entry: {
+          type: "sample",
+          hydrometer: {
+            instrument: "as3_0_25",
+            value: {
+              unit: "brix",
+              value: 12.54321,
+            },
+            temperature: {
+              unit: "C",
+              value: 22.125,
+            },
+          },
+          stage: "mashing",
+          id: "mash-card-0",
+        },
+      },
+      {
+        can_delete: true,
+        form: {
+          data: {},
+          schema: [],
+        },
+        entry: {
+          type: "sample",
+          ph: {
+            instrument: "ph818",
+            value: {
+              unit: "pH",
+              value: 5.75,
+            },
+          },
+          stage: "mashing",
+          id: "mash-card-1",
+        },
+      },
+    ],
+  },
+};

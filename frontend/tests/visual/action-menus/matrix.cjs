@@ -398,6 +398,7 @@ async function checkActionDetails(page, card, lang, dark) {
     ["fresh", (await brewMessage("recommended_top_up")).split("{amount}")[0]],
     ["belowStep", (await brewMessage("recommended_top_up")).split("{amount}")[0]],
     ["missing", missing],
+    ["zeroVolume", missing],
     ["estimated", missing],
     ["stale", missing],
     ["invalidDensity", await message("ui.density.temperature_outside_correction_short")],
@@ -412,6 +413,26 @@ async function checkActionDetails(page, card, lang, dark) {
     });
     assert.equal(await topUp.button.locator(".command-detail").count(), 1);
     const description = await topUp.native.getAttribute("aria-description");
+    const kettle = card.locator(".kettle");
+    if (["missing", "zeroVolume", "estimated", "stale"].includes(scenario)) {
+      const fields = kettle.locator("dd");
+      const volume = (await fields.nth(2).innerText()).replace(/\s/g, " ");
+      const unit = ru ? "л" : "L";
+      assert.equal(
+        volume,
+        {
+          missing: "—",
+          zeroVolume: `0 ${unit}`,
+          estimated: `≈ 25 ${unit}`,
+          stale: `25 ${unit}`,
+        }[scenario],
+      );
+      assert.equal(await kettle.locator("s").count(), scenario === "stale" ? 1 : 0);
+      if (scenario === "missing" || scenario === "zeroVolume") {
+        assert.equal(await fields.first().innerText(), "—");
+      }
+      await transferTextBounds(kettle.locator("dt, dd"));
+    }
     if (scenario === "fresh") assert.match(description, /1[.,]3.*20\s*°C/);
     else if (scenario === "belowStep") {
       assert.match(description, /<\s*0[.,]1/);
@@ -1806,6 +1827,7 @@ async function actionDetailsMatrix(fixtureUrl, withPage) {
               {
                 lang,
                 large: "",
+                spacingJournal: "",
                 ...(dark && { dark: "" }),
               },
               fixtureUrl,
@@ -1813,6 +1835,7 @@ async function actionDetailsMatrix(fixtureUrl, withPage) {
             await card.evaluate((element) => {
               document.documentElement.style.fontSize = element.style.fontSize = "28px";
               element.style.setProperty("--ha-font-size-m", "28px");
+              element.style.setProperty("--ha-font-size-s", "28px");
             });
             assert.deepEqual(
               await card.evaluate((element) => [
@@ -1821,6 +1844,75 @@ async function actionDetailsMatrix(fixtureUrl, withPage) {
               ]),
               [width, "28px"],
             );
+            await card.locator(".measurements .sample-cards .metric-card").waitFor();
+            await transferTextBounds(
+              card.locator(
+                ".measurements .sample-cards dd, .measurements time, .measurements .reading-amount",
+              ),
+            );
+            const showMetrics = (name) =>
+              page.evaluate((name) => window.fixture.setActiveMetrics(name), name);
+            await showMetrics("mashHeating");
+            const heating = card.locator(".heating-metrics");
+            await heating.locator("dd").nth(1).waitFor();
+            assert.match(await heating.locator("dd").first().innerText(), /10[.,]1\s[лL]/);
+            assert.match(await heating.locator("dd").last().innerText(), /72\s°C/);
+            await transferTextBounds(heating.locator("dt, dd"));
+            await showMetrics("heatActive");
+            const heat = card.locator(".heat-summary");
+            await heat.locator("dd").nth(1).waitFor();
+            assert.match(await heat.locator("dd").first().innerText(), /0:20/);
+            assert.match(await heat.locator("dd").last().innerText(), /72\s°C/);
+            await transferTextBounds(heat.locator("dt, dd"));
+            await showMetrics("mashEmpty");
+            const ph = card.locator(".mash-ph");
+            await ph.locator(".info").waitFor();
+            assert.equal(await ph.locator(".hint, .warning, .success").count(), 0);
+            await transferTextBounds(
+              ph.locator("dt, .metric-card:first-child dd, .info span[aria-hidden=true]"),
+            );
+            await showMetrics("mashObserved");
+            await ph.locator(".warning").waitFor();
+            assert.match(await ph.locator("dd").nth(0).innerText(), /5[.,]20.*5[.,]60/);
+            assert.match(await ph.locator("dd").nth(1).innerText(), /5[.,]75/);
+            const labels = await page.evaluate(() => ({
+              age: fixture.message("ui.planning.mash_ph_age"),
+              outside: fixture.message("ui.planning.mash_ph_outside"),
+            }));
+            const age = await ph.locator(".hint").innerText();
+            const [agePrefix, ageSuffix] = labels.age.split("{age}");
+            assert.ok(age.startsWith(agePrefix) && age.endsWith(ageSuffix) && /\d/.test(age));
+            assert.equal(await ph.locator(".warning").innerText(), labels.outside);
+            await transferTextBounds(ph.locator("dt, dd, .warning span[aria-hidden=true]"));
+            const samples = card.locator(".measurements");
+            assert.equal(await samples.locator("header time[datetime]").count(), 2);
+            assert.equal(await samples.locator(".warning[data-code]").count(), 1);
+            assert.match(
+              await samples.locator(".sample-cards .density").innerText(),
+              /°P[\s\S]*SG/,
+            );
+            assert.match(await samples.locator(".readings").first().innerText(), /22[.,]125\s°C/);
+            await transferTextBounds(
+              samples.locator(
+                "header strong, header time, .sample-cards dt, .sample-cards dd, .readings dt, .reading-amount, .readings dd > span + span, .warning span[aria-hidden=true]",
+              ),
+            );
+            await page.evaluate(() => window.fixture.setStage("lautering"));
+            await page.evaluate(() => window.fixture.setLastSpargePortion());
+            await card.locator(".sparge-remaining dd").waitFor();
+            await transferTextBounds(
+              card.locator(
+                ".sparge-progress .metric-card dt, .sparge-progress .metric-card dd, .sparge-line h4",
+              ),
+            );
+            assert.match(
+              await card.locator(".sparge-total").innerText(),
+              /17[.,]52\s*\/\s*18[.,]4/,
+            );
+            assert.match(await card.locator(".sparge-remaining dd").innerText(), /0[.,]88/);
+            const portion = card.locator(".commands .sparge-portion");
+            assert.match(await portion.locator(".sparge-secondary").innerText(), /80\s°C/);
+            await transferTextBounds(portion.locator(".sparge-secondary"));
             await checkActionDetails(page, card, lang, dark);
           },
           lang,
@@ -1973,7 +2065,10 @@ async function main() {
                     ? ["17.52/ 18.4 L", "0.88 L", "At 20 °C", "Add 0.9 L"]
                     : ["17,52/ 18,4 л", "0,88 л", "При 20 °C", "Внести 0,9 л"];
                 assert.equal(await progress.locator(".sparge-total").textContent(), expected[0]);
-                assert.equal(await progress.locator("dd").textContent(), expected[1]);
+                assert.equal(
+                  await progress.locator(".sparge-remaining dd").textContent(),
+                  expected[1],
+                );
                 assert.equal(
                   await progress.locator(".sparge-line .sparge-end").first().textContent(),
                   expected[2],
@@ -2008,6 +2103,19 @@ async function main() {
                     batch_id: "batch-1",
                     expected_revision,
                   })),
+                );
+                await page.evaluate(() => window.fixture.setStage("mashing"));
+                await card.locator(".mash-ph .metric-card").nth(1).waitFor();
+                await transferTextBounds(
+                  card.locator(".mash-ph .metric-card dt, .mash-ph .metric-card:first-child dd"),
+                );
+                await page.evaluate(() => window.fixture.setStage("lautering"));
+                await page.evaluate(() => window.fixture.setLastSpargePortion());
+                await card.locator(".sparge-remaining dd").waitFor();
+                await transferTextBounds(
+                  card.locator(
+                    ".sparge-progress .metric-card dt, .sparge-progress .metric-card dd, .sparge-line h4",
+                  ),
                 );
                 await checkActionDetails(page, card, lang, dark);
               } else if (mode === "recipe") {

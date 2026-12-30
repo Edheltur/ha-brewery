@@ -1139,12 +1139,18 @@ const showCommand = useDelayedPending(() => inFlight.value);
         <time v-if="elapsed !== undefined" :aria-label="i18n.t('brew.fields.elapsed_duration')">
           {{ display.timer(elapsed) }}
         </time>
-        <time v-if="state.heat" :aria-label="i18n.t('brew.fields.planned_duration')">
-          {{ display.timer(state.heat.duration_seconds) }}
-        </time>
-        <span v-if="state.heat">{{ state.heat.target_temperature_c }} °C</span>
       </BrewClock>
     </header>
+    <MetricGrid v-if="state.heat" class="heat-summary">
+      <MetricCard
+        :label="i18n.t('brew.fields.planned_duration')"
+        :value="display.timer(state.heat.duration_seconds)"
+      />
+      <MetricCard
+        :label="i18n.t('brew.preparation.heating_temperature')"
+        :value="display.quantity({ value: state.heat.target_temperature_c, unit: 'C' })"
+      />
+    </MetricGrid>
     <section
       v-if="state.recipe_notes && notesId && reading"
       :id="notesId"
@@ -1175,23 +1181,31 @@ const showCommand = useDelayedPending(() => inFlight.value);
       </div>
     </div>
     <div v-if="state.stage === 'mashing'" class="mash-ph">
-      <p>
-        {{ i18n.t("ui.planning.active_mash_ph_target") }} ·
-        {{
-          state.mash_ph_target
-            ? `${phNumber(state.mash_ph_target.lower)}–${phNumber(state.mash_ph_target.upper)}`
-            : i18n.t("ui.planning.unknown")
-        }}
-      </p>
-      <p v-if="latestMashPh">
-        {{ i18n.t("ui.planning.latest_mash_ph") }} · {{ phNumber(latestMashPh.value) }}
-        <BrewClock v-slot="{ elapsed }">
-          · {{ i18n.t("ui.planning.mash_ph_age", { age: mashPhAge(latestMashPh.time, elapsed) }) }}
-        </BrewClock>
-      </p>
-      <ContextMessage v-else severity="info" inline>
-        {{ i18n.t("ui.planning.latest_mash_ph") }} · {{ i18n.t("ui.states.no_data") }}
-      </ContextMessage>
+      <MetricGrid>
+        <MetricCard
+          :label="i18n.t('ui.planning.active_mash_ph_target')"
+          :value="
+            state.mash_ph_target
+              ? `${phNumber(state.mash_ph_target.lower)}–${phNumber(state.mash_ph_target.upper)}`
+              : i18n.t('ui.planning.unknown')
+          "
+        />
+        <MetricCard :label="i18n.t('ui.planning.latest_mash_ph')">
+          <template v-if="latestMashPh">
+            {{ phNumber(latestMashPh.value) }}
+          </template>
+          <ContextMessage v-else severity="info" inline>
+            {{ i18n.t("ui.states.no_data") }}
+          </ContextMessage>
+          <template v-if="latestMashPh" #hint>
+            <BrewClock v-slot="{ elapsed }">
+              {{
+                i18n.t("ui.planning.mash_ph_age", { age: mashPhAge(latestMashPh.time, elapsed) })
+              }}
+            </BrewClock>
+          </template>
+        </MetricCard>
+      </MetricGrid>
       <ContextMessage v-if="mashPhSeverity" :severity="mashPhSeverity" inline>
         {{
           i18n.t(
@@ -1218,10 +1232,19 @@ const showCommand = useDelayedPending(() => inFlight.value);
           }}
         </span>
       </div>
-      <p class="sparge-total">
-        <strong>{{ spargeVolumes.actual }}</strong>
-        <span class="sparge-secondary">/ {{ spargeVolumes.planned }}</span>
-      </p>
+      <MetricGrid>
+        <MetricCard :label="i18n.t('brew.fields.sparge_water_added')">
+          <span class="sparge-total">
+            <strong>{{ spargeVolumes.actual }}</strong
+            ><span class="sparge-secondary">/ {{ spargeVolumes.planned }}</span>
+          </span>
+        </MetricCard>
+        <MetricCard
+          class="sparge-remaining"
+          :label="i18n.t('brew.fields.sparge_water_remaining')"
+          :value="spargeVolumes.remaining"
+        />
+      </MetricGrid>
       <div
         v-if="spargeFill"
         :key="state.batch_id"
@@ -1233,28 +1256,23 @@ const showCommand = useDelayedPending(() => inFlight.value);
       >
         <div class="sparge-fill" :style="{ transform: `scaleX(${spargeFill.fraction})` }"></div>
       </div>
-      <dl class="sparge-line">
-        <dt class="sparge-secondary">{{ i18n.t("brew.fields.sparge_water_remaining") }}</dt>
-        <dd class="sparge-end">{{ spargeVolumes.remaining }}</dd>
-      </dl>
     </section>
     <ContextMessage v-if="state.kettle_cooling" severity="info">
       {{ i18n.t("brew.hop_refinement.cooling") }}
     </ContextMessage>
     <BrewCooling v-if="state.stage === 'cooling'" :state="state" />
-    <dl v-if="kettle" class="kettle">
-      <dt>{{ i18n.t("brew.measurements.density.title") }}</dt>
-      <dd>
+    <MetricGrid v-if="kettle" class="kettle">
+      <MetricCard :label="i18n.t('brew.measurements.density.title')">
         <s v-if="kettle.densityStale">{{ kettle.density }}</s
         ><span v-else>{{ kettle.density }}</span>
-      </dd>
-      <dt>{{ i18n.t("brew.messages.kettle_gravity_target") }}</dt>
-      <dd>{{ kettle.target }}</dd>
-      <dt>{{ i18n.t("brew.messages.kettle_volume") }}</dt>
-      <dd>{{ kettle.estimated ? "≈ " : "" }}{{ kettle.volume }}</dd>
-      <dt>{{ i18n.t("brew.messages.kettle_volume_target") }}</dt>
-      <dd>{{ kettle.planned }}</dd>
-    </dl>
+      </MetricCard>
+      <MetricCard :label="i18n.t('brew.messages.kettle_gravity_target')" :value="kettle.target" />
+      <MetricCard
+        :label="i18n.t('brew.messages.kettle_volume')"
+        :value="(kettle.estimated ? '≈ ' : '') + kettle.volume"
+      />
+      <MetricCard :label="i18n.t('brew.messages.kettle_volume_target')" :value="kettle.planned" />
+    </MetricGrid>
     <ContextMessage
       v-if="boilCorrection?.text"
       class="boil-correction"
@@ -1644,15 +1662,6 @@ const showCommand = useDelayedPending(() => inFlight.value);
 </template>
 
 <style scoped>
-.kettle {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: calc(var(--ha-space-3, 12px) / 2) var(--ha-space-3, 12px);
-}
-.kettle dd {
-  margin: 0;
-  text-align: end;
-}
 .commands {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
@@ -1672,6 +1681,10 @@ const showCommand = useDelayedPending(() => inFlight.value);
   padding: 0;
   list-style: none;
 }
+.heat-summary,
+.kettle,
+.mash-ph :deep(.metric-grid),
+.sparge-progress :deep(.metric-grid),
 .transfer-summary,
 .transfer-operation :deep(.metric-grid) {
   margin: 0;
@@ -1714,7 +1727,6 @@ const showCommand = useDelayedPending(() => inFlight.value);
   display: grid;
   gap: var(--ha-space-1, 4px);
 }
-.mash-ph p,
 .readiness-count {
   margin: 0;
 }
@@ -1772,29 +1784,21 @@ ha-button ha-spinner {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.sparge-line,
-.sparge-total {
+.sparge-line {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
   gap: 0 var(--ha-space-2, 8px);
 }
-.sparge-line,
-.sparge-line h4,
-.sparge-line dd,
-.sparge-total {
+.sparge-line h4 {
   margin: 0;
 }
 .sparge-total strong {
-  font-size: max(var(--ha-font-size-xl, 20px), var(--ha-font-size-m, 14px));
-}
-.sparge-line dd {
-  font-weight: 600;
+  font-size: inherit;
 }
 .sparge-secondary {
   color: var(--secondary-text-color);
 }
-.sparge-line dd,
 .sparge-end {
   margin-inline-start: auto;
   text-align: end;

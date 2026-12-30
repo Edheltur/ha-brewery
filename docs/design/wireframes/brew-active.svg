@@ -9,7 +9,12 @@
 <text x="14" y="26" class="link">←  Партия</text><text x="14" y="61" class="heading">RC10 — Уральский янтарь</text><g transform="translate(328 56)" role="img" aria-label="Примечания рецепта" fill="none" stroke="#5e5e5e" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><rect x="-22" y="-22" width="44" height="44" rx="22" stroke="none"/><path d="M-8 -10H4L9 -5V10H-8Z M4 -10V-5H9M-4 -1H5M-4 3H5M-4 7H2"/></g><circle cx="23" cy="87" r="7" fill="#b18a59"/><text x="40" y="92" class="b">Затирание</text><text x="336" y="92" class="muted" text-anchor="end">0:24</text>
 <text x="22" y="124" font-weight="500">Примечания к затиранию</text><path d="M316 117l6 6 6 -6" fill="none" stroke="#5e5e5e" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
 <g transform="translate(0 48)">
-<rect x="14" y="104" width="157" height="80" rx="8" fill="#fff" stroke="#ddd"/><rect x="179" y="104" width="157" height="80" rx="8" fill="#fff" stroke="#ddd"/><text x="22" y="122" class="muted">Последний pH</text><text x="22" y="146" class="heading">5,42</text><text x="22" y="166" class="muted">1 мин назад</text><text x="187" y="122" class="muted">Целевой pH</text><text x="187" y="146" class="heading">5,20–5,60</text><text x="187" y="166" class="b">В диапазоне</text>
+<rect x="14" y="104" width="157" height="72" rx="8" fill="#fff" stroke="#ddd"/>
+<rect x="179" y="104" width="157" height="72" rx="8" fill="#fff" stroke="#ddd"/>
+<text x="22" y="122">Целевой pH</text><text x="22" y="146" class="heading">5,20–5,60</text>
+<text x="187" y="122">Последний pH</text><text x="187" y="146" class="heading">5,42</text>
+<text x="187" y="166" class="muted">1 мин назад</text>
+<text x="14" y="197" class="b">✓ В диапазоне</text>
 <g transform="translate(0 82)">
 <text x="14" y="131">Осахаривание</text><text x="227" y="131" text-anchor="end">66 °C</text><text x="336" y="131" text-anchor="end">60 мин</text>
 <text x="14" y="158">Мэш-аут</text><g transform="translate(156 153)" role="img" aria-label="Описание шага Мэш-аут" fill="none" stroke="#5e5e5e" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><rect x="-22" y="-22" width="44" height="44" rx="22" stroke="none"/><path d="M-8 -10H4L9 -5V10H-8Z M4 -10V-5H9M-4 -1H5M-4 3H5M-4 7H2"/></g><text x="227" y="158" text-anchor="end">76 °C</text><text x="336" y="158" text-anchor="end">10 мин</text>
@@ -40,13 +45,16 @@
 <text x="22" y="124" font-weight="500">Примечания к затиранию</text><path d="M316 117l6 6 6 -6" fill="none" stroke="#5e5e5e" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
 <text x="22" y="170">Промывка</text><g transform="translate(322 165)" role="img" aria-label="Описание промывки" fill="none" stroke="#5e5e5e" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><rect x="-22" y="-22" width="44" height="44" rx="22" stroke="none"/><path d="M-8 -10H4L9 -5V10H-8Z M4 -10V-5H9M-4 -1H5M-4 3H5M-4 7H2"/></g>
 <g transform="translate(0 96)">
-<rect x="14" y="117" width="322" height="190" rx="8" fill="#fff" stroke="#ddd"/><text x="22" y="138" class="b">Промывочная вода</text>
-<text x="328" y="138" class="muted" text-anchor="end">При 20 °C</text><text x="22" y="170" class="heading">11,68</text><text x="78" y="170" class="muted">/ 12,09 л</text>
-<rect x="22" y="184" width="306" height="6" rx="3" fill="#eee" stroke="#ddd"/>
-<rect x="22" y="184" width="296" height="6" rx="3" fill="#007691" stroke="#ddd"/>
-<text x="22" y="215">Осталось</text><text x="328" y="215" text-anchor="end">0,41 л</text>
-<text x="26" y="253" class="link">Внести 0,42 л</text><text x="328" y="253" class="muted" text-anchor="end">80 °C</text>
-<text x="26" y="292" class="link">Другая порция</text>
+<text x="14" y="138" class="b">Промывочная вода</text>
+<text x="336" y="138" class="muted" text-anchor="end">При 20 °C</text>
+<rect x="14" y="148" width="157" height="64" rx="8" fill="#fff" stroke="#ddd"/>
+<rect x="179" y="148" width="157" height="64" rx="8" fill="#fff" stroke="#ddd"/>
+<text x="22" y="169">Внесено</text><text x="22" y="194" class="heading">11,68</text><text x="78" y="194" class="muted">/ 12,09 л</text>
+<text x="187" y="169">Осталось</text><text x="187" y="194" class="heading">0,41 л</text>
+<rect x="14" y="223" width="322" height="6" rx="3" fill="#eee" stroke="#ddd"/>
+<rect x="14" y="223" width="311" height="6" rx="3" fill="#007691" stroke="#ddd"/>
+<text x="26" y="264" class="link">Внести 0,42 л</text><text x="328" y="264" class="muted" text-anchor="end">80 °C</text>
+<text x="26" y="305" class="link">Другая порция</text>
 <text x="26" y="354" class="link">Измерить плотность</text><text x="26" y="379" class="muted">После стекания и перемешивания сусла</text><text x="26" y="428" class="link">Измерить объём</text><text x="26" y="453" class="muted">После возврата сусла в котёл, до нагрева</text>
 <rect x="14" y="508" width="278" height="44" rx="22" fill="#006d88" stroke="#ddd"/><text x="153" y="534" text-anchor="middle" class="inv">Закончить фильтрацию и промывку  →</text><text x="310" y="534">•••</text>
 </g>
@@ -74,7 +82,14 @@
 <text x="14" y="26" class="link">←  Партия</text><text x="14" y="61" class="heading">RC10 — Уральский янтарь</text><g transform="translate(328 56)" role="img" aria-label="Примечания рецепта" fill="none" stroke="#5e5e5e" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><rect x="-22" y="-22" width="44" height="44" rx="22" stroke="none"/><path d="M-8 -10H4L9 -5V10H-8Z M4 -10V-5H9M-4 -1H5M-4 3H5M-4 7H2"/></g><circle cx="23" cy="87" r="7" fill="#c04470"/><text x="40" y="92" class="b">Кипячение</text><text x="336" y="92" class="muted" text-anchor="end">0:02</text>
 <text x="22" y="124" font-weight="500">Примечания к кипячению</text><path d="M316 117l6 6 6 -6" fill="none" stroke="#5e5e5e" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
 <g transform="translate(0 48)">
-<rect x="14" y="120" width="157" height="108" rx="8" fill="#fff" stroke="#ddd"/><rect x="179" y="120" width="157" height="108" rx="8" fill="#fff" stroke="#ddd"/><text x="22" y="138" class="muted">Плотность</text><text x="22" y="164" class="heading">1,061 SG</text><path d="M22 158H91" stroke="#333"/><text x="22" y="184" class="muted">Цель · 1,052 SG</text><text x="22" y="205" class="muted">Замер устарел</text><text x="187" y="138" class="muted">Объём при 20 °C</text><text x="187" y="164" class="heading">≈ 23,7 л</text><text x="187" y="184" class="muted">Цель объёма · —</text>
+<rect x="14" y="117" width="157" height="55" rx="8" fill="#fff" stroke="#ddd"/>
+<rect x="179" y="117" width="157" height="55" rx="8" fill="#fff" stroke="#ddd"/>
+<rect x="14" y="180" width="157" height="55" rx="8" fill="#fff" stroke="#ddd"/>
+<rect x="179" y="180" width="157" height="55" rx="8" fill="#fff" stroke="#ddd"/>
+<text x="22" y="136">Плотность</text><text x="22" y="159" class="heading">1,061 SG</text><path d="M22 154H91" stroke="#333"/>
+<text x="187" y="136">Целевая плотность</text><text x="187" y="159" class="heading">1,052 SG</text>
+<text x="22" y="199">Объём при 20 °C</text><text x="22" y="222" class="heading">≈ 23,7 л</text>
+<text x="187" y="199">Целевой объём</text><text x="187" y="222" class="heading">—</text>
 <rect x="14" y="245" width="322" height="49" rx="6" fill="#fff" stroke="#ddd"/>
 <text x="22" y="265">Установить погружной чиллер</text>
 <text x="22" y="284" class="muted">За 10 мин до конца этапа · 14:59</text>

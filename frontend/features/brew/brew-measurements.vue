@@ -28,9 +28,7 @@ const latestMeasurements = computed(() => {
   const candidates = [...references, ...currentEntries.value];
   for (const row of candidates) {
     // A historical label cannot identify a portion with a duplicate name.
-    const portion = cards.value
-      ? (row.entry.portion_id ?? (row.entry.portion ? row.entry.id : ""))
-      : "";
+    const portion = row.entry.portion_id ?? (row.entry.portion ? row.entry.id : "");
     if (row.entry.type === "sample") {
       const checkpoint = row.entry.checkpoint ?? "";
       if (
@@ -64,15 +62,23 @@ const latestMeasurements = computed(() => {
 </script>
 
 <template>
-  <ul v-if="latestMeasurements.length" class="measurements" :class="{ cards }">
-    <li v-for="row in latestMeasurements" :key="row.entry.id">
+  <ul v-if="latestMeasurements.length" class="measurements">
+    <li
+      v-for="row in latestMeasurements"
+      :key="row.entry.id"
+      :class="{ cards, 'sample-fact': row.entry.type === 'sample' }"
+    >
       <header>
         <strong>{{ journal.label(row) }}</strong>
         <time :datetime="row.entry.occurred_at">{{
           journal.eventTime(row.entry.occurred_at)
         }}</time>
       </header>
-      <BrewMeasurementDetail :row="row" :display="journal" :cards="cards" />
+      <BrewMeasurementDetail
+        :row="row"
+        :display="journal"
+        :cards="cards || row.entry.type === 'sample'"
+      />
     </li>
   </ul>
 </template>
@@ -90,10 +96,13 @@ const latestMeasurements = computed(() => {
   padding-block: var(--ha-space-2, 8px);
   border-block-end: 1px solid var(--divider-color);
 }
-.measurements.cards li {
+.measurements li.cards {
   padding: var(--ha-space-2, 8px);
   border: 1px solid var(--divider-color);
   border-radius: var(--ha-border-radius-md, 8px);
+}
+.sample-fact :deep(.metric-grid) {
+  margin-block: 0;
 }
 header {
   display: flex;

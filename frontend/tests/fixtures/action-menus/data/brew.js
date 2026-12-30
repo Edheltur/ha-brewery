@@ -17,6 +17,7 @@ import {
   brewHopRefinement,
   blockerScenario,
 } from "./scenario.js";
+import { activeMetrics } from "./active-metrics.js";
 import { recipe } from "./recipes.js";
 import { startHop, startHopPlan } from "./hops.js";
 export let startedHopBatch;
@@ -36,6 +37,7 @@ const temperatureField = {
 const kettleProjections = {
   fresh: { volume_l: 25, density_sg: 1.0525 },
   missing: { volume_l: null, density_sg: null },
+  zeroVolume: { volume_l: 0, density_sg: null },
   estimated: { volume_estimated: true },
   stale: { density_stale: true },
   invalidDensity: { density_sg: null },
@@ -165,8 +167,9 @@ const measurementStates = params.has("measurements")
   ? await fetch("./measurement-states.json").then((response) => response.json())
   : undefined;
 let state =
-  (params.has("heatMeasurements") ? measurementStates?.heatCooling : measurementStates?.boil) ??
-  snapshot("lautering");
+  measurementStates?.[
+    params.get("measurementStage") ?? (params.has("heatMeasurements") ? "heatCooling" : "boil")
+  ] ?? snapshot("lautering");
 if (spargeProgressScenario) state.sparge = sparge(2);
 if (params.has("spacingJournal")) {
   const common = { stage: state.stage, occurred_at: date };
@@ -495,6 +498,29 @@ export const brewControls = {
     return state.revision;
   },
   stages: activeStages.map(({ name }) => name),
+  setActiveMetrics(name) {
+    const metrics = activeMetrics[name];
+    const next = snapshot(metrics.stage === "heating" ? "mash_water_heating" : metrics.stage);
+    const { entries, ...projection } = metrics;
+    state = {
+      ...next,
+      ...projection,
+      revision: state.revision + 1,
+      ...(entries && {
+        journal: [
+          {
+            stage: metrics.stage,
+            entered_at: startedAt,
+            entries: entries.map((row, index) => ({
+              ...row,
+              entry: { ...row.entry, occurred_at: afterStart(-120 + index * 30) },
+            })),
+          },
+        ],
+      }),
+    };
+    publish(state);
+  },
   setMeasurementStage(stage) {
     state = measurementStates[stage];
     publish(state);
@@ -672,6 +698,7 @@ export const brewControls = {
             ...(scenario === "atTarget" && { close_to_target: true }),
             reason: {
               missing: "missing_dilution_inputs",
+              zeroVolume: "missing_dilution_inputs",
               estimated: "missing_dilution_inputs",
               stale: "missing_dilution_inputs",
               invalidDensity: "missing_dilution_inputs",
@@ -1199,6 +1226,47 @@ export const brewHandlers = {
   },
   "brewery/brews/execute"(msg) {
     if (measurementStates) {
+      const activeTransitions = [
+        ["heatActive", "finish_heating", "heatCooling"],
+        ["extractPreBoil", "start_boil", "extractBoil"],
+        ["mixActive", "measure_sample", "mixSampled"],
+        ["mixSampled", "confirm_og_basis", "mixConfirmed"],
+        ["mixConfirmed", "finish_to_fermenter_preparation", "mixFermenter"],
+      ];
+      const next = activeTransitions.find(
+        ([from, action]) => state === measurementStates[from] && msg.action === action,
+      );
+      if (next) {
+        if (msg.expected_revision !== state.revision) throw Error("Unexpected active brew CAS");
+        const command = state.commands.find(({ name }) => name === msg.action);
+        if (command.skipped_actions?.length && !msg.confirm_skips) {
+          return {
+            outcome: "confirmation_required",
+            state,
+            skipped_actions: command.skipped_actions,
+          };
+        }
+        if (next[0] === "mixActive") {
+          return new Promise((resolve, reject) => {
+            window.fixture.releaseMixSample = (accept) => {
+              if (!accept) {
+                reject({ code: "unauthorized" });
+                return;
+              }
+              state = measurementStates[next[2]];
+              resolve({ outcome: "applied", state });
+            };
+          });
+        }
+        if (msg.action === "confirm_og_basis") {
+          if (msg.values?.comparable !== true)
+            throw { code: "invalid_brew_input", translation_domain: "brewery" };
+          const fact = measurementStates[next[2]].journal.at(-1).entries.at(-1).entry;
+          if (msg.values.portion_id !== fact.portion_id) throw Error("Unexpected OG basis portion");
+        }
+        state = measurementStates[next[2]];
+        return { outcome: "applied", state };
+      }
       if (state === measurementStates.boil && msg.action === "measure_end_sample") {
         state = measurementStates.sampleSaved;
       } else if (state === measurementStates.cooling && msg.action === "observe_wort") {

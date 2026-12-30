@@ -25,7 +25,7 @@ async function check(browser, reducedMotion) {
           ratio,
           value: Number(track.getAttribute("aria-valuenow")),
           total: section.querySelector(".sparge-total").textContent,
-          remaining: section.querySelector("dd").textContent,
+          remaining: section.querySelector(".sparge-remaining dd").textContent,
           animations: animations.length,
         };
       });

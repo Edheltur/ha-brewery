@@ -14,6 +14,8 @@ An unavailable action shows its known reason below the action name in place of t
 4. **Boiling.** Confirm each addition separately. Record any top-up water. Take end-of-boil readings after the final top-up and thorough mixing.
 5. **Cooling.** Record additions and wort temperatures. When chilling the entire batch in the kettle, readings near 90, 80, 70, 60 and 50 °C improve the bitterness forecast. You can proceed to transfer with any number of readings, including zero. Confirm the fermenter is ready. The cards show the latest temperature point, its age and the average rate between the first and last points. Waiting after the last point leaves the rate unchanged. Open the history below the graph for the recorded times and temperatures.
 
+The current stage shows measurements and targets together. Mash pH includes the time since the last sample. Sparging shows the added amount, plan and remaining water at 20 °C, while the portion action shows the temperature at addition. The kettle summary crosses out stale gravity and marks estimated volume with ≈. Sample cards preserve the checkpoint, time, original instrument readings and diagnostics.
+
 ## What to confirm
 
 - For a regular addition, confirm the displayed dose after adding it. If only the author's timing is available, track the moment yourself. Correct the actual amount or time in the [log](reports.md).
