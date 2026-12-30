@@ -25,18 +25,13 @@ export function useCoolingEditor(
     return i18n.value.t(saved.use_prechiller ? "brew.report.yes" : "brew.report.no");
   });
 
-  function coolingSchema(base: FormDefinition) {
-    return base.schema.filter(
-      ({ name }) =>
-        coolingNames.has(name) &&
-        (name !== "use_prechiller" || (coolingChoice.value ?? base.data.chiller_type) !== "none"),
-    );
-  }
-
+  const hidePrechiller = computed(
+    () => (coolingChoice.value ?? batch.value?.edit_form?.data.chiller_type) === "none",
+  );
   const coolingForm = computed<FormDefinition | undefined>(() => {
     const base = batch.value?.edit_form;
     if (!base) return undefined;
-    const schema = coolingSchema(base);
+    const schema = base.schema.filter(({ name }) => coolingNames.has(name));
     return schema.length ? { schema, data: base.data } : undefined;
   });
 
@@ -82,6 +77,7 @@ export function useCoolingEditor(
     savedCooling,
     prechillerSummary,
     coolingForm,
+    hidePrechiller,
     changeCooling,
     coolingEditorVersion,
     resetCooling,
