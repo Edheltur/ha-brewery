@@ -528,6 +528,7 @@ it.each([
             density_issue: issue,
             post_boil_ph: ph ? 5.2 : 5.25,
             ph_source: ph ? "sample" : "default",
+            ph_issue: ph ? undefined : "no_control",
           },
         },
       },
@@ -538,6 +539,12 @@ it.each([
     );
     await fixture.open();
     const panel = fixture.root.querySelector(".refinement")!;
+    if (!ph) {
+      const phReading = panel.querySelector(".basis dd:last-child")?.textContent;
+      expect(phReading).toMatch(
+        language === "ru" ? /^5,25\s+· допущение модели$/ : /^5\.25\s+· model default$/,
+      );
+    }
     expect(panel.textContent).toContain(reason);
     expect(panel.textContent).toMatch(/1[.,]047/);
     expect(Boolean((fixture.button(label) as HTMLButtonElement).disabled)).toBe(!ph);

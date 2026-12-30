@@ -589,6 +589,8 @@ it("shows only the current server transition blockers and never sends a blocked 
       journal: [
         {
           stage: "transfer",
+          entered_at: brewStart,
+          duration_seconds: null,
           entries: entries.map((entry) => ({
             entry,
             form: { schema: [], data: {} },

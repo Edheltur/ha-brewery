@@ -1680,6 +1680,43 @@ it("reports pinned label AA and the original target independently of hop contrib
     expect.stringMatching(/Unavailable.*0\/9.*budget/is),
   ]);
   expect(section.textContent).not.toContain("Start plan · day 42");
+
+  report = brewReport(state.revision + 3, {
+    planned_hops: planned(31.5),
+    additions: [addition, tiny, zero],
+    factual_ibu: {
+      ...projection,
+      actual: {
+        ...projection.actual,
+        status: "complete",
+        contributions: [3.8225270499999997, 0, 0.999].map((minute, index) => ({
+          index,
+          minute,
+          ibu: 1,
+          grams: 1,
+          fact_id: [addition, tiny, zero][index]!.id,
+          evaluated_on: "2026-12-30",
+          aa_pct: 9.1,
+          remaining_aa_pct: 8,
+        })),
+      },
+    },
+  });
+  const list = (key: string) =>
+    values()
+      .filter(([label]) => label === key)
+      .map(([, text]) => text?.replace(/\s+/g, " "));
+  fixture.push({ ...state, revision: report.revision, time_zone: "Pacific/Honolulu" });
+  await waitForUi(() =>
+    expect(list("Time since boil started")).toEqual(["3 min 49 sec", "0 sec", "1 min"]),
+  );
+  expect(list("Package assessment date (calculation)")).toEqual(Array(3).fill("12/30/2026"));
+  fixture.card.hass = { ...client, language: "ru" };
+  await waitForUi(() =>
+    expect(list("Время от начала кипячения")).toEqual(["3 мин 49 с", "0 с", "1 мин"]),
+  );
+  expect(list("Дата оценки упаковки в расчёте")).toEqual(Array(3).fill("30.12.2026"));
+  expect(section.textContent).not.toContain("smph-1");
 });
 
 it("reconciles an IBU timeout on the same socket across a mismatched report and a failed read", async () => {
