@@ -18,19 +18,32 @@ const props = defineProps<{
   stale: boolean;
 }>();
 const emit = defineEmits<{ calculate: [] }>();
-const { i18n, formatting, language, numberFormat } = useRecipeScreenUi();
+const { hass, i18n, formatting, language, numberFormat } = useRecipeScreenUi();
 const { value } = useReportFormat();
+const assessmentFormat = computed(() => hass.value?.locale?.date_format);
 const date = computed(
   () =>
-    new Intl.DateTimeFormat(language.value, {
+    new Intl.DateTimeFormat(assessmentFormat.value === "system" ? undefined : language.value, {
       timeZone: "UTC",
       year: "numeric",
       month: "2-digit",
       day: "2-digit",
     }),
 );
+const dateParts = {
+  DMY: ["day", "month", "year"],
+  MDY: ["month", "day", "year"],
+  YMD: ["year", "month", "day"],
+} as const;
 function evaluatedOn(day: string) {
-  return date.value.format(new Date(`${day}T00:00:00Z`));
+  const instant = new Date(`${day}T00:00:00Z`);
+  const order = assessmentFormat.value;
+  if (!order || order === "language" || order === "system") return date.value.format(instant);
+  const parts = date.value.formatToParts(instant);
+  const separator = parts.find(({ type }) => type === "literal")?.value;
+  return dateParts[order]
+    .map((key) => parts.find(({ type }) => type === key)?.value)
+    .join(separator);
 }
 const quantities = computed(() =>
   createQuantityFormatter(i18n.value, language.value, numberFormat.value),

@@ -1716,6 +1716,15 @@ it("reports pinned label AA and the original target independently of hop contrib
     expect(list("Время от начала кипячения")).toEqual(["3 мин 49 с", "0 с", "1 мин"]),
   );
   expect(list("Дата оценки упаковки в расчёте")).toEqual(Array(3).fill("30.12.2026"));
+  fixture.card.hass = {
+    ...client,
+    language: "en",
+    locale: { number_format: "language", date_format: "DMY" },
+  };
+  await waitForUi(() =>
+    expect(list("Package assessment date (calculation)")).toEqual(Array(3).fill("30/12/2026")),
+  );
+  expect(list("Package assessment date (plan)")).toEqual(Array(3).fill("25/10/2026"));
   expect(section.textContent).not.toContain("smph-1");
 });
 
