@@ -256,7 +256,7 @@ class _Scale:
     low: Fraction
     high: Fraction
     bracket: Interval | None = None
-    narrow: Callable[[], Root | None] | None = None
+    root: Root | None = None
 
     @classmethod
     def point(cls, factor: Fraction) -> _Scale:
@@ -270,7 +270,7 @@ class _Scale:
             Fraction(root.bracket.low),
             Fraction(root.bracket.high),
             root.bracket,
-            root.narrow,
+            root,
         )
 
 
@@ -329,7 +329,7 @@ class _Comparison:
         anchor: _Scale,
         fallback: Dose,
         *,
-        narrow_anchor: Callable[[], Interval | None] | None = None,
+        narrow_anchor: Callable[[int], Interval | None] | None = None,
         accepts_choice: Callable[[Root], bool] | None = None,
     ) -> tuple[Column, _Scale | None]:
         baseline = (
@@ -468,15 +468,20 @@ def recommend_hop_doses(
 
     label_anchor = anchor
 
-    def narrow_anchor() -> Interval | None:
+    def narrow_anchor(density: int) -> Interval | None:
         nonlocal label_anchor
-        if (
-            label_anchor.narrow is not None
-            and (narrowed := label_anchor.narrow()) is not None
-        ):
-            label_anchor = _Scale.from_root(narrowed)
-            return narrowed.bracket
-        return None
+        root = label_anchor.root
+        if root is None or root.bracket.low == root.bracket.high:
+            return None
+        narrowed = root.narrow() if root.narrow is not None else None
+        if narrowed is not None:
+            narrowed = replace(narrowed, regrid=root.regrid)
+        elif root.regrid is not None:
+            narrowed = root.regrid(root, density)
+        if narrowed is None:
+            return None
+        label_anchor = _Scale.from_root(narrowed)
+        return narrowed.bracket
 
     def accepts_choice(root: Root) -> bool:
         return _direction(label_anchor, _Scale.from_root(root)) is not None
@@ -485,7 +490,7 @@ def recommend_hop_doses(
         actual,
         anchor,
         label.dose,
-        narrow_anchor=narrow_anchor if anchor.narrow is not None else None,
+        narrow_anchor=narrow_anchor if anchor.root is not None else None,
         accepts_choice=accepts_choice,
     )
     direction = _direction(label_anchor, scale) if scale is not None else None

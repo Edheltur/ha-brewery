@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { waitForUi } from "../wait-for-ui";
 import { expect, it, vi } from "vitest";
+import { nextTick } from "vue";
 import type { BrewState, Commands } from "../../websocket/models.jsonschema";
 import { brewFixture } from "../fixtures/active-brew";
 import { installBreweryCardFixture } from "../fixtures/brewery-card";
@@ -128,6 +129,14 @@ it("updates the current forecast from the accepted state without searching", asy
   });
   await waitForUi(() => expect(detail()).toContain("Current IBU at 42 days · 24.9"));
   expect(fixture.root.querySelector(".refinement-focus > p")?.textContent).toContain("26.1");
+
+  fixture.push({
+    ...heating,
+    revision: 2,
+    hop_refinement: { ...context, current: { status: "available", ibu_42: 0 } },
+  });
+  await nextTick();
+  expect(detail()).toContain("Current IBU at 42 days · 24.9");
 
   fixture.push({
     ...corrected,

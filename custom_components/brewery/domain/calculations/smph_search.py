@@ -5,10 +5,16 @@ from dataclasses import dataclass, field, replace
 from decimal import Decimal, DecimalException
 from enum import StrEnum
 from fractions import Fraction
+from functools import partial
 from heapq import heappop, heappush
 from math import inf, isfinite, nextafter
 
-from ._smph_ibu_bounds import Enclosure, EnclosureFailure, prepare_forecast_bounds
+from ._smph_ibu_bounds import (
+    Enclosure,
+    EnclosureFailure,
+    ForecastBounds,
+    prepare_forecast_bounds,
+)
 from ._smph_interval import Interval
 from ._smph_model import BudgetExhausted, WorkBudget
 from ._smph_nominal_domain import NominalDomain
@@ -43,6 +49,10 @@ class Root:
     bracket: Interval
     residual: Interval
     narrow: Callable[[], Root | None] | None = field(
+        default=None, compare=False, repr=False
+    )
+
+    regrid: Callable[[Root, int], Root | None] | None = field(
         default=None, compare=False, repr=False
     )
 
@@ -128,6 +138,7 @@ def search_closest(
                 )
         if search.visit(upper, expand):
             return SearchUnavailable.OUTSIDE_MODEL
+        prefer_candidates = False
         while True:
             result = search.finish(expand)
             rejected = (
@@ -137,6 +148,8 @@ def search_closest(
             )
             if result != SearchUnavailable.UNCONFIRMED and not rejected:
                 return result
+            if prefer_candidates and search.narrow_candidates():
+                continue
             if (
                 narrow_anchor is not None
                 and search.roots
@@ -150,8 +163,9 @@ def search_closest(
                     and narrowed != search.anchor
                 ):
                     search.anchor = narrowed
+                    prefer_candidates = True
                     continue
-            if not search.narrow_candidates():
+            if prefer_candidates or not search.narrow_candidates():
                 return SearchUnavailable.UNCONFIRMED
     except BudgetExhausted:
         return SearchUnavailable.BUDGET
@@ -342,6 +356,17 @@ class _Search:
         mid = low + (high - low) / 2
         candidate = self.verify(mid, box, self.evaluate(_Box(mid, mid)))
         return self._localized(candidate, slope) if candidate is not None else None
+
+    def narrow_on_grid(self, root: Root) -> Root | None:
+        """Contract an already-proven localization with finer enclosures."""
+        box = _Box(float(root.bracket.low), float(root.bracket.high))
+        whole = self.evaluate(box)
+        if not isinstance(whole, Enclosure) or whole.slope.low <= 0 <= whole.slope.high:
+            return None
+        point = self.evaluate(_Box(root.factor, root.factor))
+        if not isinstance(point, Enclosure):
+            return None
+        return self.narrow_root(replace(root, residual=point.ibu), whole.slope)
 
     def narrow_candidates(self) -> bool:
         progressed = False
@@ -545,14 +570,77 @@ def _nominal_callbacks(
 class _Anchor:
     factor: float
     bounds: Interval | None
-    narrow: Callable[[], Interval | None] | None
+    narrow: Callable[[int], Interval | None] | None
 
-    def refine(self) -> Interval | None:
-        if self.narrow is None or (narrowed := self.narrow()) is None:
+    def refine(self, densities: tuple[int, ...], current: int) -> Interval | None:
+        if self.narrow is None:
             return None
-        self.bounds = narrowed
-        self.factor = float(narrowed.low + (narrowed.high - narrowed.low) / 2)
-        return narrowed
+        # The aged root search stays on its current model while the already
+        # proved label root is refined. Only the label enclosures need more
+        # precision to resolve an overlap of distances.
+        for density in densities:
+            if density >= current and (narrowed := self.narrow(density)) is not None:
+                self.bounds = narrowed
+                self.factor = float(narrowed.low + (narrowed.high - narrowed.low) / 2)
+                return narrowed
+        return None
+
+
+def _model_on_grid(
+    domain: NominalDomain,
+    cells: WorkBudget,
+    cache: dict[int, HotKineticBounds | BoundsFailure] | None,
+    density: int,
+) -> ForecastBounds | BoundsFailure | None:
+    bounded = None if cache is None else cache.get(density)
+    if bounded is None:
+        bounded = prepare_hot_kinetic_bounds(
+            domain.profile, cells_per_minute=density, cell_budget=cells
+        )
+        if cache is not None:
+            cache[density] = bounded
+    if bounded == BoundsFailure.BUDGET:
+        raise BudgetExhausted
+    if isinstance(bounded, BoundsFailure):
+        return bounded
+    return prepare_forecast_bounds(
+        domain.profile,
+        bounded,
+        domain.portions,
+        domain.adjustable,
+        og=domain.og,
+        post_boil_ph=domain.post_boil_ph,
+        pre_boil_ph=domain.pre_boil_ph,
+        flocculation=domain.flocculation,
+        volume_changes_l=domain.volume_changes_l,
+    )
+
+
+@dataclass(slots=True)
+class _GridContinuation:
+    """Reuse the proof of existence when advancing a column's support grid."""
+
+    source_density: int
+    prepare_model: Callable[[int], ForecastBounds | BoundsFailure | None]
+    create_search: Callable[[ForecastBounds], _Search]
+    searches: dict[int, _Search] = field(default_factory=dict)
+    stalled: set[tuple[int, Interval]] = field(default_factory=set)
+
+    def __call__(self, root: Root, density: int) -> Root | None:
+        if density <= self.source_density or (density, root.bracket) in self.stalled:
+            return None
+        if (search := self.searches.get(density)) is None:
+            model = self.prepare_model(density)
+            if model is None or isinstance(model, BoundsFailure):
+                return None
+            search = self.create_search(model)
+            self.searches[density] = search
+        narrowed = search.narrow_on_grid(root)
+        if narrowed is None:
+            self.stalled.add((density, root.bracket))
+            return None
+        self.source_density = density
+        return replace(narrowed, regrid=self)
 
 
 def find_closest_hop_scale(
@@ -577,7 +665,7 @@ def find_closest_hop_scale(
     kinetics: HotKinetics | None = None,
     kinetic_bounds: dict[int, HotKineticBounds | BoundsFailure] | None = None,
     accepts: Callable[[Root], bool] | None = None,
-    narrow_anchor: Callable[[], Interval | None] | None = None,
+    narrow_anchor: Callable[[int], Interval | None] | None = None,
     accepts_choice: Callable[[Root], bool] | None = None,
 ) -> Root | SearchUnavailable:
     """Find a common scale for selected portions using one prepared hot profile.
@@ -635,7 +723,8 @@ def find_closest_hop_scale(
 
     support = _Anchor(anchor, anchor_bounds, narrow_anchor)
 
-    densities = (cells_per_minute, *refine_cells_per_minute)
+    support_densities = (cells_per_minute, *refine_cells_per_minute)
+    densities = support_densities
     if kinetic_bounds:
         # Reuse the tightest completed pass first for the next chemistry.
         densities = tuple(
@@ -647,32 +736,27 @@ def find_closest_hop_scale(
                 ),
             )
         )
+    prepare_model = partial(_model_on_grid, domain, cells, kinetic_bounds)
+
+    def create_search(model: ForecastBounds) -> _Search:
+        return _Search(
+            model.enclose,
+            nominal,
+            P(target),
+            P(anchor),
+            scaled_grams,
+            evaluations,
+            applicable,
+            accepts,
+        )
+
     try:
         for density in densities:
             if evaluations.remaining == 0:
                 return SearchUnavailable.BUDGET
-            bounded = None if kinetic_bounds is None else kinetic_bounds.get(density)
-            if bounded is None:
-                bounded = prepare_hot_kinetic_bounds(
-                    profile, cells_per_minute=density, cell_budget=cells
-                )
-                if kinetic_bounds is not None:
-                    kinetic_bounds[density] = bounded
-            if bounded == BoundsFailure.BUDGET:
-                return SearchUnavailable.BUDGET
-            if isinstance(bounded, BoundsFailure):
+            model = prepare_model(density)
+            if isinstance(model, BoundsFailure):
                 continue
-            model = prepare_forecast_bounds(
-                profile,
-                bounded,
-                portions,
-                adjustable,
-                og=og,
-                post_boil_ph=post_boil_ph,
-                pre_boil_ph=pre_boil_ph,
-                flocculation=flocculation,
-                volume_changes_l=volume_changes_l,
-            )
             if model is None:
                 return SearchUnavailable.OUTSIDE_MODEL
             result = search_closest(
@@ -687,11 +771,18 @@ def find_closest_hop_scale(
                 expand=expand,
                 applicable=applicable,
                 accepts=accepts,
-                narrow_anchor=support.refine,
+                narrow_anchor=partial(support.refine, support_densities, density),
                 accepts_choice=accepts_choice,
             )
+            if isinstance(result, Root):
+                return replace(
+                    result,
+                    regrid=_GridContinuation(density, prepare_model, create_search),
+                )
             if result != SearchUnavailable.UNCONFIRMED:
                 return result
+    except BudgetExhausted:
+        return SearchUnavailable.BUDGET
     except DecimalException, ZeroDivisionError, OverflowError:
         return SearchUnavailable.UNCONFIRMED
     return SearchUnavailable.UNCONFIRMED

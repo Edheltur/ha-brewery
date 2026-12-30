@@ -4,6 +4,7 @@ import unittest
 from dataclasses import replace
 from decimal import Decimal
 from fractions import Fraction
+from itertools import pairwise
 from unittest.mock import patch
 
 from custom_components.brewery.domain.calculations import smph_search
@@ -44,13 +45,16 @@ class SearchTest(unittest.TestCase):
         return search_closest(enclose, nominal, **inputs)
 
     def test_inclusive_unrounded_mass_and_residual_limits(self):
-        for width, residual, direct, accepted in (
-            ("0.01", "0.01", "0.01", True),
-            ("0.01000001", "0.004", "0.004", False),
-            ("0.01", "0.01000001", "0.004", False),
-            ("0.01", "0.004", "0.01000001", False),
+        for width, low, high, direct, accepted in (
+            ("0.01", "-0.01", "0.01", "0.01", True),
+            ("0.01", "-0.01", "0.01", "-0.01", True),
+            ("0.01000001", "-0.004", "0.004", "0.004", False),
+            ("0.01", "-0.01000001", "0.004", "0.004", False),
+            ("0.01", "-0.004", "0.01000001", "-0.004", False),
+            ("0.01", "-0.004", "0.004", "0.01000001", False),
+            ("0.01", "-0.004", "0.004", "-0.01000001", False),
         ):
-            with self.subTest(width=width, residual=residual, direct=direct):
+            with self.subTest(width=width, low=low, high=high, direct=direct):
                 search = smph_search._Search(
                     lambda _: None,
                     lambda _, direct=direct: Fraction(direct),
@@ -61,7 +65,7 @@ class SearchTest(unittest.TestCase):
                     None,
                     None,
                 )
-                point = Enclosure(Interval(-Decimal(residual), Decimal("0.004")), P(1))
+                point = Enclosure(Interval(Decimal(low), Decimal(high)), P(1))
                 root = search.verify(0, smph_search._Box(0, 1 / 64), point)
                 self.assertEqual(root is not None, accepted)
 
@@ -309,9 +313,39 @@ class SearchTest(unittest.TestCase):
         self.assertLessEqual(abs(recalculated.ibu_42 - forecast.ibu_42), 0.01)
 
     def test_uncertainty_can_force_search_from_128_to_512(self):
-        profile = _kettle()
-        evaluations, cells = WorkBudget(100), WorkBudget(100_000)
+        from custom_components.brewery.domain.calculations.hot_wort_profile import (
+            TemperatureSample,
+            build_hot_profile,
+        )
+        from custom_components.brewery.domain.calculations.smph_kinetics import (
+            prepare_hot_kinetics,
+        )
+
+        profile = build_hot_profile(
+            boil_minutes=20,
+            post_boil_l=20,
+            evaporation_l_hour=0,
+            method=CoolingMethod.NONE,
+            event_minutes=(10,),
+            samples=(TemperatureSample(21, 50),),
+        )
+        hop = replace(_HOPS, minute=10)
+        evaluations, cells = WorkBudget(100), WorkBudget(12_000)
+        cells.spend(1)
+        kinetics = prepare_hot_kinetics(profile, budget=cells)
+        preparation = 12_000 - cells.remaining
+        self.assertGreater(preparation, 1)
+        cache = {}
         work = []
+        charged = []
+
+        def track_bounds(profile, *, cells_per_minute, cell_budget):
+            before = cells.remaining
+            bounds = prepare_hot_kinetic_bounds(
+                profile, cells_per_minute=cells_per_minute, cell_budget=cell_budget
+            )
+            charged.append(before - cells.remaining)
+            return bounds
 
         def search_on_grid(enclose, nominal, **options):
             self.assertIs(options["budget"], evaluations)
@@ -319,39 +353,66 @@ class SearchTest(unittest.TestCase):
             found = search_closest(enclose, nominal, **options)
             self.assertGreater(before, evaluations.remaining)
             work.append((evaluations.remaining, cells.remaining))
-            return found if len(work) == 3 else SearchUnavailable.UNCONFIRMED
+            return found if len(work) >= 3 else SearchUnavailable.UNCONFIRMED
 
+        options = {
+            "og": 1.05,
+            "target": 0,
+            "anchor": 1,
+            "upper": 2,
+            "kinetics": kinetics,
+            "budget": evaluations,
+            "cell_budget": cells,
+            "kinetic_bounds": cache,
+            "refine_cells_per_minute": (128, 512),
+        }
         with (
             patch.object(smph_search, "search_closest", side_effect=search_on_grid),
             patch.object(
                 smph_search,
                 "prepare_hot_kinetic_bounds",
-                wraps=prepare_hot_kinetic_bounds,
+                side_effect=track_bounds,
             ) as prepare,
         ):
-            result = find_closest_hop_scale(
-                profile,
-                (_HOPS,),
-                (True,),
-                og=1.05,
-                target=0,
-                anchor=1,
-                upper=2,
-                budget=evaluations,
-                cell_budget=cells,
-                refine_cells_per_minute=(128, 512),
+            self.assertEqual(
+                find_closest_hop_scale(profile, (hop,), (True,), **options),
+                SearchUnavailable.UNREACHABLE,
             )
-        self.assertEqual(result, SearchUnavailable.UNREACHABLE)
+            after_first = cells.remaining
+            self.assertEqual(
+                find_closest_hop_scale(
+                    profile, (replace(hop, retention=0.8),), (True,), **options
+                ),
+                SearchUnavailable.UNREACHABLE,
+            )
         self.assertEqual(
             [call.kwargs["cells_per_minute"] for call in prepare.call_args_list],
             [32, 128, 512],
         )
         for call in prepare.call_args_list:
             self.assertIs(call.kwargs["cell_budget"], cells)
-        self.assertGreater(work[0][0], work[1][0])
-        self.assertGreater(work[1][0], work[2][0])
+        self.assertEqual(cells.remaining, after_first)
+        self.assertEqual(12_000 - after_first, preparation + sum(charged))
+        for spent, grid in zip(charged, (32, 128, 512), strict=True):
+            self.assertGreaterEqual(spent, grid)
+        self.assertGreater(after_first, 0)
+        self.assertTrue(all(b[0] < a[0] for a, b in pairwise(work)))
         self.assertGreater(work[0][1], work[1][1])
         self.assertGreater(work[1][1], work[2][1])
+        self.assertEqual(work[2][1], work[3][1])
+        for counter, allowance in (("cell_budget", 1), ("budget", 1)):
+            with self.subTest(counter=counter):
+                limits = {
+                    **options,
+                    "kinetic_bounds": {},
+                    "budget": WorkBudget(100),
+                    "cell_budget": WorkBudget(12_000),
+                }
+                limits[counter] = WorkBudget(allowance)
+                self.assertEqual(
+                    find_closest_hop_scale(profile, (hop,), (True,), **limits),
+                    SearchUnavailable.BUDGET,
+                )
 
     def test_group_load_forecast_and_slope_against_exact_added_polyphenols(self):
         profile = _kettle()

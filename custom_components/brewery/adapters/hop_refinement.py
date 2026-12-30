@@ -50,6 +50,9 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 
+type CurrentForecast = Callable[[Callable[[], None]], dict[str, object]]
+
+
 @dataclass(frozen=True, slots=True)
 class HopRefinementSnapshot:
     """Detached data for one explicit calculation."""
@@ -250,7 +253,7 @@ def project_refinement(
     brew: StartedBrew,
     observed_at: datetime,
     deadline: str | None,
-    prepare_current: Callable[[Callable[[], dict[str, object]]], None] | None = None,
+    prepare_current: Callable[[CurrentForecast], None] | None = None,
 ) -> dict[str, object]:
     """Resolve the offered command's control basis without running the search."""
     plan = start_plan(batch)
@@ -312,7 +315,7 @@ def project_refinement(
             _LOGGER.exception("Could not prepare the current hop doses")
             return result
 
-        def forecast_current() -> dict[str, object]:
+        def forecast_current(checkpoint: Callable[[], None]) -> dict[str, object]:
             dose = refine_pre_boil_hops(
                 context,
                 portions,
@@ -320,6 +323,7 @@ def project_refinement(
                 current,
                 target_ibu_42=None,
                 forecast_only=True,
+                checkpoint=checkpoint,
             ).current
             return (
                 {"status": "budget"}

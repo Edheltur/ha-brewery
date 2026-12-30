@@ -1044,6 +1044,31 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
         self.assertEqual(state, (await receive(events))["event"])
         self.assertEqual(state["hop_refinement"]["current"]["status"], "available")
 
+        clock = 0.0
+
+        def expire(*args, **kwargs):
+            nonlocal clock
+            self.assertFalse(writing)
+            result = observe(*args, **kwargs)
+            clock += 15
+            return result
+
+        with (
+            patch.object(DocumentStore, "transaction", track),
+            patch.object(websocket, "monotonic", side_effect=lambda: clock),
+            patch.object(
+                websocket.hop_refinement, "refine_pre_boil_hops", side_effect=expire
+            ) as forecast,
+        ):
+            reply = await sample(5.45, state["revision"])
+            forecast.assert_called_once()
+        self.assertTrue(reply["success"], reply)
+        state = reply["result"]["state"]
+        self.assertEqual(state, (await receive(events))["event"])
+        self.assertNotIn("current", state["hop_refinement"])
+        stored = await storage.async_run(lambda store: store.read("batch", batch_id))
+        self.assertEqual(stored.revision, state["revision"])
+
         with (
             patch.object(
                 websocket.hop_refinement,
@@ -1051,7 +1076,7 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
                 side_effect=RuntimeError("optional forecast failed"),
             ) as forecast,
             self.assertLogs(
-                "custom_components.brewery.adapters.brew_commands", level="ERROR"
+                "custom_components.brewery.adapters.websocket", level="ERROR"
             ),
         ):
             reply = await sample(5.4, state["revision"])
@@ -1060,7 +1085,7 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
         failed = reply["result"]["state"]
         self.assertEqual(failed, (await receive(events))["event"])
         self.assertNotIn("current", failed["hop_refinement"])
-        self.assertEqual(failed["revision"], revision + 2)
+        self.assertEqual(failed["revision"], revision + 3)
         stored = await storage.async_run(lambda store: store.read("batch", batch_id))
         self.assertEqual(stored.revision, failed["revision"])
         with (
@@ -1101,6 +1126,104 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
         self.assertEqual(
             subscribed["hop_refinement"]["current"], explicit["result"]["current"]
         )
+        listener.async_handle_close()
+
+    async def test_held_current_forecast_does_not_delay_newer_committed_state(self):
+        storage, batch_id, revision = await self._started_refinement()
+        older_client, older_replies = self.client, self.replies
+        listener = self._connect(admin=False)
+        events = self.replies
+        self.client = self._connect(admin=True)
+        listener.async_handle(
+            {"id": 1, "type": "brewery/brews/subscribe", "batch_id": batch_id}
+        )
+        self.assertTrue((await receive(events))["success"])
+        self.assertEqual((await receive(events))["event"]["revision"], revision)
+        websocket_api.async_register_command(self.hass, handle_ping)
+
+        entered, release = asyncio.Event(), Event()
+        loop = asyncio.get_running_loop()
+        original = websocket.hop_refinement.refine_pre_boil_hops
+        inputs = {}
+        computed = {}
+
+        def observe(context, portions, selected, grams, **options):
+            self.assertTrue(options["forecast_only"])
+            sample = context.ph_id
+            inputs[sample] = (context.post_boil_ph.value, portions, selected, grams)
+            if len(inputs) == 1:
+                loop.call_soon_threadsafe(entered.set)
+                self.assertTrue(release.wait(10))
+                self.assertEqual(
+                    inputs[sample],
+                    (context.post_boil_ph.value, portions, selected, grams),
+                )
+            result = original(context, portions, selected, grams, **options)
+            computed[sample] = result.current.forecast.ibu_42
+            return result
+
+        with (
+            patch.object(
+                websocket.hop_refinement, "refine_pre_boil_hops", side_effect=observe
+            ) as forecast,
+            patch.object(hop_recommendation, "find_closest_hop_scale") as inverse,
+            patch.object(hop_calculation, "_calculate_ranges") as ranges,
+        ):
+            older_id = older_client.last_id + 1
+            older_client.async_handle(
+                {
+                    "id": older_id,
+                    "type": "brewery/brews/execute",
+                    "batch_id": batch_id,
+                    "action": "measure_sample",
+                    "expected_revision": revision,
+                    "confirm_skips": False,
+                    "values": {"ph": 5.5},
+                }
+            )
+            try:
+                await asyncio.wait_for(entered.wait(), 5)
+                stored = await storage.async_run(
+                    lambda store: store.read("batch", batch_id)
+                )
+                self.assertEqual(stored.revision, revision + 1)
+                older_client.async_handle({"id": older_id + 1, "type": "ping"})
+                self.assertEqual(
+                    await receive(older_replies), {"id": older_id + 1, "type": "pong"}
+                )
+                newer = await self._execute_brew(
+                    batch_id,
+                    "measure_sample",
+                    expected_revision=revision + 1,
+                    confirm_skips=False,
+                    values={"ph": 5.7},
+                )
+                self.assertTrue(newer["success"], newer)
+                fresh = newer["result"]["state"]
+                self.assertEqual(fresh["revision"], revision + 2)
+                self.assertEqual(fresh, (await receive(events))["event"])
+                self.assertTrue(older_replies.empty())
+            finally:
+                release.set()
+            older = await receive(older_replies)
+            self.assertTrue(older["success"], older)
+            self.assertEqual(older["id"], older_id)
+            stale = older["result"]["state"]
+            self.assertEqual(stale["revision"], revision + 1)
+            for state in (stale, fresh):
+                refinement = state["hop_refinement"]
+                basis = refinement["basis"]
+                self.assertEqual(basis["post_boil_ph"], inputs[basis["ph_id"]][0])
+                self.assertEqual(
+                    refinement["current"]["ibu_42"], computed[basis["ph_id"]]
+                )
+            self.assertNotEqual(
+                stale["hop_refinement"]["current"], fresh["hop_refinement"]["current"]
+            )
+            self.assertTrue(events.empty())
+            self.assertEqual(forecast.call_count, 2)
+            inverse.assert_not_called()
+            ranges.assert_not_called()
         listener.async_handle_close()
 
     async def test_poststart_context_keeps_pinned_target_and_uses_new_ph(self):

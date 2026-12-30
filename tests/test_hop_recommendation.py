@@ -372,6 +372,7 @@ class HopRecommendationTest(unittest.TestCase):
                         nominal,
                         target=0,
                         scaled_grams=Interval.point(20),
+                        narrow_anchor=lambda: options["narrow_anchor"](32),
                         **{
                             name: options[name]
                             for name in (
@@ -380,7 +381,6 @@ class HopRecommendationTest(unittest.TestCase):
                                 "upper",
                                 "budget",
                                 "accepts",
-                                "narrow_anchor",
                                 "accepts_choice",
                             )
                         },
@@ -404,6 +404,166 @@ class HopRecommendationTest(unittest.TestCase):
                         else SearchUnavailable.UNCONFIRMED,
                     )
                     self.assertEqual(result.suggested.grams, (20, 4))
+
+    def test_age_anchor_can_continue_on_a_finer_grid(self):
+        from types import SimpleNamespace
+
+        from custom_components.brewery.domain.calculations import smph_search
+
+        point = Interval.point
+        left, right = point(0.98046875), point(1.0244140625)
+        midpoint = 1.00244140625
+        bracket = Interval(point(1.00243).low, point(1.00245).high)
+        exact_label = point(1.002447)
+        fixed = replace(_HOPS, grams=4, minute=30)
+        packages = (
+            replace(_PACKAGE, alpha=0.09, retention=0.8),
+            replace(_PACKAGE, retention=0.9),
+        )
+        build_bounds = smph_search.prepare_hot_kinetic_bounds
+
+        def run(first_resolving_grid, exhausted):
+            evaluations, cells = (
+                WorkBudget(300 if first_resolving_grid > 512 else 100),
+                WorkBudget(12_000),
+            )
+            from custom_components.brewery.domain.calculations.hot_wort_profile import (
+                TemperatureSample,
+            )
+
+            profile = build_hot_profile(
+                boil_minutes=60,
+                post_boil_l=25,
+                evaporation_l_hour=0,
+                method=CoolingMethod.NONE,
+                event_minutes=(10, 30),
+                samples=(TemperatureSample(61, 50),),
+            )
+            compact = replace(
+                self.context,
+                profile=profile,
+                kinetics=prepare_hot_kinetics(profile, budget=cells),
+            )
+            built = {}
+            visited = []
+            active = None
+            initial_label = 0
+            aged_passes = []
+
+            def bounds(profile, *, cells_per_minute, cell_budget):
+                self.assertIs(cell_budget, cells)
+                if exhausted == "cells" and cells_per_minute == 128:
+                    return smph_search.BoundsFailure.BUDGET
+                prepared = build_bounds(
+                    profile, cells_per_minute=cells_per_minute, cell_budget=cell_budget
+                )
+                built[id(prepared)] = cells_per_minute
+                return prepared
+
+            def model(_profile, bounded, rows, selected, **options):
+                nonlocal active
+                self.assertEqual(selected, (True, False))
+                self.assertEqual(rows[1].grams, 4)
+                density = built[id(bounded)]
+                label = rows[0].retention == 1
+                active = label, density
+                target = compact.forecast((_HOPS, fixed)).ibu_42
+                self.assertEqual(options["og"], self.context.og)
+
+                def enclose(k):
+                    visited.append((label, density))
+                    if label:
+                        if exhausted == "evaluations" and density == 128:
+                            evaluations.spend(evaluations.remaining + 1)
+                        center = (
+                            exact_label if density >= first_resolving_grid else bracket
+                        )
+                        return Enclosure(point(target) + k - center, point(1))
+                    return Enclosure(
+                        point(target) + (k - left) * (k - right),
+                        point(2) * k - left - right,
+                    )
+
+                return SimpleNamespace(enclose=enclose)
+
+            def nominal(domain, budget, target, kinetics):
+                self.assertIs(budget, cells)
+                self.assertIs(kinetics, compact.kinetics)
+                if domain.portions[0].retention == 1:
+                    return lambda k: k - float(exact_label.low), None
+                return lambda k: (k - float(left.low)) * (k - float(right.high)), None
+
+            def closest(enclose, nominal_residual, **options):
+                nonlocal initial_label
+                self.assertIs(options["budget"], evaluations)
+                if active == (True, 32):
+                    initial_label += 1
+                    target = point(options["target"])
+                    search = _Search(
+                        enclose,
+                        nominal_residual,
+                        target,
+                        point(1),
+                        point(20),
+                        evaluations,
+                        None,
+                        options["accepts"],
+                    )
+                    evaluations.spend()
+                    return search._localized(
+                        Root(midpoint, bracket, point(midpoint) - bracket), point(1)
+                    )
+                aged_passes.append(active)
+                return search_closest(enclose, nominal_residual, **options)
+
+            with (
+                patch.object(
+                    smph_search, "prepare_hot_kinetic_bounds", side_effect=bounds
+                ) as prepare,
+                patch.object(smph_search, "prepare_forecast_bounds", side_effect=model),
+                patch.object(smph_search, "_nominal_callbacks", side_effect=nominal),
+                patch.object(smph_search, "search_closest", side_effect=closest),
+            ):
+                result = recommend_hop_doses(
+                    replace(compact, refine_cells_per_minute=(128, 512)),
+                    (_HOPS, fixed),
+                    packages,
+                    budget=evaluations,
+                    cell_budget=cells,
+                )
+            self.assertEqual(initial_label, 1)
+            self.assertEqual(result.label.dose.grams, (20, 4))
+            densities = [
+                call.kwargs["cells_per_minute"] for call in prepare.call_args_list
+            ]
+            self.assertEqual(densities, sorted(set(densities)))
+            self.assertIn((True, 32), visited)
+            if exhausted is None and first_resolving_grid <= 512:
+                self.assertIn((True, first_resolving_grid), visited)
+                self.assertEqual(aged_passes, [(False, 32)])
+                self.assertEqual(densities[-1], first_resolving_grid)
+                self.assertAlmostEqual(
+                    result.aged.factor, float(right.low), delta=0.00001
+                )
+                self.assertEqual(result.suggested.grams, (20.5, 4))
+            else:
+                self.assertEqual(
+                    result.aged.reason,
+                    SearchUnavailable.BUDGET
+                    if exhausted
+                    else SearchUnavailable.UNCONFIRMED,
+                )
+                self.assertEqual(result.suggested.grams, (20, 4))
+
+        for density, exhausted in (
+            (128, None),
+            (512, None),
+            (1024, None),
+            (128, "cells"),
+            (128, "evaluations"),
+        ):
+            with self.subTest(density=density, exhausted=exhausted):
+                run(density, exhausted)
 
     def test_localization_and_dosing_must_both_be_confirmed(self):
         from custom_components.brewery.domain.calculations.smph_search import _Box

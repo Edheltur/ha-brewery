@@ -42,7 +42,7 @@ from ..domain.quantities import Volume
 from ..domain.tempered_volumes import REFERENCE_TEMPERATURE_C, TemperedVolume
 from .brew_forms import action_form, add_time, edit_form
 from .brew_preparation import addition_rows, manual_addition_rows, stage_program
-from .hop_refinement import project_refinement
+from .hop_refinement import CurrentForecast, project_refinement
 from .instruments import density_projection, reason_key
 
 if TYPE_CHECKING:
@@ -233,7 +233,7 @@ def project(
     observed_at: datetime,
     zone: ZoneInfo,
     *,
-    prepare_current: Callable[[Callable[[], dict[str, object]]], None] | None = None,
+    prepare_current: Callable[[CurrentForecast], None] | None = None,
 ) -> dict[str, object]:
     """Return state, actions, and ordered journal from one authoritative revision."""
     batch = current.payload
