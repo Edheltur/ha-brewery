@@ -115,3 +115,109 @@ files  69.832 11.076
 Снимки после завершения процессов. Временные WAL и SHM в пике не учитываются.
 После генерации в A дополнительно .ruff_cache 6 inode / 24 576 байт,
 .venv вырос до 73 845 inode / 834 076 672 байт с учётом локального байткода.
+
+## 2. pnpm 10.34.10 — NO-GO
+
+В одноразовых P и Q с той же базой (pnpm установлен отдельно).
+Для первого опыта сохранить package-lock.json на время импорта.
+
+~~~sh
+printf 'packages:\n  - frontend/libs/*\n' >pnpm-workspace.yaml
+printf 'store-dir=%s/store\npackage-import-method=hardlink\nignore-scripts=true\n' "$lab" >.npmrc
+time pnpm import
+time pnpm install --frozen-lockfile
+pnpm exec tsc --runExternalCode --noEmit -p frontend/tsconfig.json
+pnpm exec vite build --config frontend/vite.config.ts
+~~~
+
+Импорт 38,694 с, установка 21,628 с. TS2307 nanostores и models.jsonschema,
+Vite не разрешил @ha-brewery/navigation. В чистых P/Q с тем же lock и дополнительным
+node-linker=hoisted две параллельные установки из прогретого store 2,191/2,405 с,
+повторные 43,177/43,285 с (загрузки чужих платформ Rollup, ECONNRESET).
+Lint не нашёл @ha-brewery/ha-css. Статистика этого варианта:
+
+~~~text
+path dirs symlinks regular multi_link_regular added_unique added_bytes cumulative_unique cumulative_bytes
+store 517 2 8378 7893 8897 1084432384 8897 1084432384
+P/node_modules 909 14 8145 8135 933 4042752 9830 1088475136
+Q/node_modules 909 14 8145 8135 933 4042752 10763 1092517888
+~~~
+
+Исправляемая часть: вернуть isolated и явно добавить в корневые devDependencies
+все пять @ha-brewery/* из frontend/libs со значением workspace:*, nanostores 1.5.5 и
+intl-messageformat 12.2.1 из того же графа. Затем:
+
+~~~sh
+pnpm install --offline --lockfile-only --no-frozen-lockfile
+pnpm install --offline --frozen-lockfile
+just _ci-frontend
+pnpm exec vite build --config frontend/vite.config.ts
+# В соседней копии с тем же store и исправленными manifests
+pnpm add -Dw nanostores@1.5.4 --ignore-scripts
+node -p "require('./node_modules/nanostores/package.json').version"
+~~~
+
+В Q 1.5.4, P сохранил 1.5.5. Vue index.js в P, Q и store имеет
+65040:1203841, nlink 3 (проверка stat и find store -samefile P/node_modules/vue/index.js).
+Скрипты установки отключены как в npm ci. Изменение общего файла на месте испортит все ссылки.
+После удаления Q создан чистый QQ с тем же исправленным lock. В store остались файлы
+других экспериментов, его размер не характеризует чистый isolated. Обход после тестов P:
+
+~~~text
+path dirs symlinks regular multi_link_regular added_unique added_bytes cumulative_unique cumulative_bytes
+store 517 3 8383 7893 8903 1084456960 8903 1084456960
+P/node_modules 1205 246 8173 8135 1489 5681152 10392 1090138112
+P/frontend/libs/document-mapper/node_modules 2 2 1 0 5 20480 10397 1090158592
+P/frontend/libs/ha-css/node_modules 1 2 0 0 3 12288 10400 1090170880
+P/frontend/libs/localization/node_modules 1 2 0 0 3 12288 10403 1090183168
+P/frontend/libs/navigation/node_modules 1 1 0 0 2 8192 10405 1090191360
+QQ/node_modules 1201 246 8172 8135 1484 5660672 11889 1095852032
+QQ/frontend/libs/document-mapper/node_modules 2 2 1 0 5 20480 11894 1095872512
+QQ/frontend/libs/ha-css/node_modules 1 2 0 0 3 12288 11897 1095884800
+QQ/frontend/libs/localization/node_modules 1 2 0 0 3 12288 11900 1095897088
+QQ/frontend/libs/navigation/node_modules 1 1 0 0 2 8192 11902 1095905280
+~~~
+
+Итого QQ добавляет 1497 inode. Штатные команды (npm exec для локальных бинарников)
+прошли lint и оба tsc. Vitest при конкуренции с just ci: 914/916,
+brew-report «restores report focus…» (null), batch-water-dirty «compares automatic water previews…» (7 вместо 8).
+Повтор каждого файла через pnpm exec vitest run --config frontend/vite.config.ts с путём файла
+47/47 и 3/3. Причинность по менеджеру не установлена. Vite напрямую за 11,80 с,
+diff -qr dist/card с npm пуст, включая лицензии. Playwright 1.57.0 с отдельным
+@sparticuz/chromium 143.0.4 (системный executable отсутствовал, CDN вернул 403):
+python -m http.server 8898 --bind 127.0.0.1 --directory dist/card,
+открыть корень, выполнить await import('/brewery-card.js') и проверить
+customElements.get('brewery-card'). Карточка зарегистрирована, pageerror пуст и в P, и в D.
+Это smoke без HA, визуальные сравнения ревизий не выполнялись.
+
+**Решающий критерий — время холодной установки в Work.** Исправленный isolated, пустой store,
+frozen 28,488 с, повтор 2,785 с. Контрольные пары на пустых локальных кэшах
+(новое имя store и cache каждый раз, чистые деревья зависимостей):
+
+~~~sh
+time pnpm i --frozen-lockfile --store-dir "$lab/trial$i" --fetch-retries=1
+# в исходном A
+time npm ci --ignore-scripts --cache "$lab/npm$i"
+~~~
+
+| Серия, wall с | pnpm | npm |
+|---|---:|---:|
+| 1 | 36,028 | 17,692 |
+| 3 | 20,942 | 19,598 |
+
+Серию 2 исключил: преждевременно убрал собственный node_modules R во время установки
+(ENOENT), поэтому полностью повторил пару в серии 3. Сеть нестабильна, pnpm
+повторял запросы после ECONNRESET. Разница +104% и +7% не доказывает постоянную
+регрессию самого pnpm, но не подтверждает требуемую стабильность холодного старта.
+При 9072 inode npm экономия второго дерева до 7575 не оправдывает этот риск сейчас.
+При повторном исследовании нужны одинаковые условия сети и полный зелёный прогон.
+Миграция также потребовала бы заменить cache: npm в обоих workflow, установить
+закреплённый менеджер до восстановления кэша, согласовать T16, justfile и сравнение
+старых npm-ревизий в visual/ci.sh и visual-tools (сейчас проверяется package-lock.json).
+GitHub Actions с pnpm не запускались. Экспериментальные манифесты не поставляются.
+
+[npm linked](https://docs.npmjs.com/cli/v11/commands/npm-ci/) размещает .store в
+node_modules конкретного checkout, междеревного разделения этим не обеспечивает.
+[Yarn PnP](https://yarnpkg.com/features/pnp) убирает дерево, но требует loader и проверки
+прямых путей node_modules в tsconfig и visual-tools. Для обеих альтернатив оценка
+архитектурная, преимущества для проекта не измерены.
