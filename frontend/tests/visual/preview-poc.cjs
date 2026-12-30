@@ -239,15 +239,19 @@ async function observe(context, base, scenario, profile, cache) {
       assert.equal(page.url(), priorUrl);
       await page.goForward();
       await detail.waitFor();
+      await page.waitForLoadState("networkidle");
       result.coldBrowserBackForward = "leaves the fixture; Forward restores the same recipe";
       result.cardBackEnabledAfterForward = await back.isEnabled();
       await page.goto(new URL("?batchNavigation&lang=en&organic", url).href);
       await card.locator(".recipes").getByText("Dry stout", { exact: true }).click();
       await detail.waitFor();
+      await page.waitForLoadState("networkidle");
       await page.goBack();
       await card.locator(".recipes").waitFor();
+      await page.waitForLoadState("networkidle");
       await page.goForward();
       await detail.waitFor();
+      await page.waitForLoadState("networkidle");
       result.organicBrowserBackForward = true;
     }
     if (process.env.BREW_PREVIEW_MATRIX && scenario === "selector") {
@@ -274,6 +278,7 @@ async function observe(context, base, scenario, profile, cache) {
         /brewery\/preview_unknown/,
       );
     }
+    await page.waitForLoadState("networkidle");
     assert.deepEqual(sockets, [], "the fixture uses in-page WS handlers");
     if (!process.env.BREW_POC_RAW) {
       assert.deepEqual(
