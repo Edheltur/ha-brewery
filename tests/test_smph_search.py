@@ -120,24 +120,86 @@ class SearchTest(unittest.TestCase):
         self.assertIn(result, (SearchUnavailable.UNCONFIRMED, SearchUnavailable.BUDGET))
 
     def test_unresolved_nearer_interval_blocks_farther_root(self):
-        def enclose(k):
-            if k.low <= 1 <= k.high:
-                return None
-            return Enclosure(k - P(".5"), P(1))
+        calls = []
 
-        result = self.search(enclose, lambda k: k - 0.5)
-        self.assertIn(result, (SearchUnavailable.UNCONFIRMED, SearchUnavailable.BUDGET))
+        def enclose(k):
+            calls.append(k)
+            if k.low < 1 and k.high <= 1:
+                return Enclosure(P(3) * (k - P(".75")), P(3))
+            return Enclosure(P("1.75") - k, P(-1))
+
+        def nominal(k):
+            return 1.75 - k if k >= 1 else None
+
+        # The farther shell has a genuine root when searched on its own.
+        far = self.search(
+            lambda k: enclose(k + P(1)),
+            lambda k: nominal(k + 1),
+            anchor=0,
+            upper=1,
+        )
+        assert isinstance(far, Root)
+        self.assertLessEqual(far.bracket.low, Decimal(".75"))
+        self.assertGreaterEqual(far.bracket.high, Decimal(".75"))
+        calls.clear()
+        result = self.search(enclose, nominal, anchor=0.625, upper=1, expand=True)
+        self.assertEqual(result, SearchUnavailable.UNCONFIRMED)
+        self.assertIn(Interval(Decimal(0), Decimal(1)), calls)
+        self.assertTrue(all(k.high <= 1 for k in calls))
 
     def test_ambiguous_midpoint_preserves_a_monotone_bracket(self):
+        from custom_components.brewery.domain.calculations._smph_model import WorkBudget
+
+        root = Decimal(".75")
         spread = Decimal(1) / 2**20
-        result = self.search(
-            lambda k: Enclosure(k - P(".75") + Interval(-spread, spread), P(1)),
-            lambda k: k - 0.75,
-        )
-        assert isinstance(result, Root)
-        self.assertLessEqual(result.bracket.low, Decimal(".75") - spread)
-        self.assertGreaterEqual(result.bracket.high, Decimal(".75") + spread)
-        self.assertLessEqual(result.bracket.high - result.bracket.low, Decimal(".001"))
+        for direction in (1, -1):
+            with self.subTest(direction=direction):
+                calls = []
+                budget = WorkBudget(8)
+
+                def enclosure(k, calls=calls, direction=direction):
+                    calls.append(k)
+                    return Enclosure(
+                        P(direction) * (k - P(root)) + Interval(-spread, spread),
+                        P(direction),
+                    )
+
+                def nominal(k, calls=calls, direction=direction):
+                    calls.append(k)
+                    return direction * (Decimal(k) - root)
+
+                def applicable(k, calls=calls):
+                    calls.append(k)
+                    return True
+
+                result = self.search(
+                    enclosure,
+                    nominal,
+                    applicable=applicable,
+                    anchor=0,
+                    upper=1.5,
+                    budget=budget,
+                )
+                assert isinstance(result, Root)
+                self.assertLessEqual(result.bracket.low, root - spread)
+                self.assertGreaterEqual(result.bracket.high, root + spread)
+                self.assertLessEqual(
+                    result.bracket.high - result.bracket.low, Decimal(".001")
+                )
+                self.assertEqual(8 - budget.remaining, len(calls))
+                self.assertIn(result.bracket, calls)
+                self.assertIn(result.factor, calls)
+                self.assertEqual(
+                    self.search(
+                        enclosure,
+                        nominal,
+                        applicable=lambda _: False,
+                        anchor=0,
+                        upper=1.5,
+                        budget=100,
+                    ),
+                    SearchUnavailable.UNCONFIRMED,
+                )
 
     def test_proven_anchor_tangency(self):
         result = self.search(

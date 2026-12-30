@@ -47,18 +47,34 @@ class TestHotKineticBounds(unittest.TestCase):
         self.assertEqual(
             prepare_hot_kinetic_bounds(profile, cell_budget=2), BoundsFailure.BUDGET
         )
-        k1 = 7.9e11 * exp(-11858 / 373.15)
-        k2 = 4.1e12 * exp(-12994 / 373.15)
-        for suffix in result.boundaries[:-1]:
-            duration = 60 - suffix.start
-            a, d = exp(-duration * k1), exp(-duration * k2)
-            b = k1 * (d - a) / (k1 - k2)
-            self.assertAlmostEqual(float(suffix.transition.a.low), a, places=14)
-            self.assertAlmostEqual(float(suffix.transition.b.high), b, places=14)
-            self.assertAlmostEqual(float(suffix.transition.d.high), d, places=14)
-            self.assertLess(
-                suffix.transition.b.high - suffix.transition.b.low, Decimal("1e-29")
+        with localcontext() as context:
+            context.prec = 85
+            kelvin = Decimal("373.15")
+            k1 = Decimal("7.9e11") * (-Decimal(11858) / kelvin).exp()
+            k2 = Decimal("4.1e12") * (-Decimal(12994) / kelvin).exp()
+            contact = min(
+                Decimal(1), Decimal("2.39e11") * (-Decimal(9773) / kelvin).exp()
             )
+            for segment in (*result.intervals, *result.boundaries[:-1]):
+                with self.subTest(start=segment.start, end=segment.end):
+                    assert segment.end is not None
+                    duration = Decimal(segment.end) - Decimal(segment.start)
+                    a, d = (-duration * k1).exp(), (-duration * k2).exp()
+                    b = k1 * (d - a) / (k1 - k2)
+                    self.contains(segment.transition.a, a)
+                    self.contains(segment.transition.b, b)
+                    self.contains(segment.transition.d, d)
+                    self.contains(segment.effective_minutes, duration * contact)
+                    self.assertEqual(
+                        segment.transition.withdrawn_from_aa, Interval.point(0)
+                    )
+                    self.assertEqual(
+                        segment.transition.withdrawn_from_iaa, Interval.point(0)
+                    )
+                    self.assertLess(
+                        segment.transition.b.high - segment.transition.b.low,
+                        Decimal("1e-29"),
+                    )
 
     def test_archive_u_30_and_40_and_refinement(self) -> None:
         # Archive 54877f2, independently bounded after changing variables to r*t.

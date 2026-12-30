@@ -5,6 +5,7 @@ import json
 from copy import deepcopy
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 from threading import Event
 from unittest.mock import patch
@@ -16,11 +17,17 @@ from homeassistant.components import websocket_api
 from homeassistant.components.websocket_api.commands import handle_ping
 from ws_support import WebSocketTestCase, receive
 
-from custom_components.brewery.adapters import websocket
+from custom_components.brewery.adapters import hop_calculation, websocket
 from custom_components.brewery.adapters.hop_calculation import calculate_hop_draft
 from custom_components.brewery.adapters.storage import storage_access
+from custom_components.brewery.documents import hop_refinement
 from custom_components.brewery.documents.catalog_projection import batch_summary
 from custom_components.brewery.documents.hop_projection import effective_plan
+from custom_components.brewery.domain.calculations import (
+    hop_recommendation,
+    smph_search,
+)
+from custom_components.brewery.domain.calculations._smph_model import WorkBudget
 from custom_components.brewery.domain.calculations.hot_wort_profile import (
     CoolingMethod,
     build_hot_profile,
@@ -648,30 +655,34 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
             "sparge_water_volume": 17 * (25 / 23),
             "sparge_water_reserve_volume": 3,
         }
-        created = await batch(
-            "create",
-            recipe_id=imported["result"]["recipe"]["id"],
-            planned_at="2026-12-30T04:20:00Z",
-            expected_recipe_revision=1,
-            recipe_scale=25 / 23,
-            **volumes,
-        )
-        batch_id = created["batch"]["id"]
-        water = await batch(
-            "set_water_volumes",
-            batch_id=batch_id,
-            expected_revision=created["revision"],
-            expected_kettle_residual_volume=3,
-            expected_recipe_revision=1,
-            recipe_scale=25 / 23,
-            **volumes,
-        )
-        cooling = await batch(
-            "patch_cooling",
-            batch_id=batch_id,
-            expected_revision=water["revision"],
-            changes={"chiller_type": "immersion", "use_prechiller": True},
-        )
+
+        async def create_plan(planned_at):
+            created = await batch(
+                "create",
+                recipe_id=imported["result"]["recipe"]["id"],
+                planned_at=planned_at,
+                expected_recipe_revision=1,
+                recipe_scale=25 / 23,
+                **volumes,
+            )
+            batch_id = created["batch"]["id"]
+            water = await batch(
+                "set_water_volumes",
+                batch_id=batch_id,
+                expected_revision=created["revision"],
+                expected_kettle_residual_volume=3,
+                expected_recipe_revision=1,
+                recipe_scale=25 / 23,
+                **volumes,
+            )
+            cooling = await batch(
+                "patch_cooling",
+                batch_id=batch_id,
+                expected_revision=water["revision"],
+                changes={"chiller_type": "immersion", "use_prechiller": True},
+            )
+            return batch_id, cooling["revision"]
+
         dates = {
             field: {
                 "value": f"2026-{month}",
@@ -713,31 +724,116 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
         self.assertTrue(response["success"], response)
         package = response["result"]
         package_id = package["package"]["id"]
-        request = {
-            "batch_id": batch_id,
-            "expected_revision": cooling["revision"],
-            "expected_recipe_revision": 1,
-            "package_revisions": {package_id: package["revision"]},
-            "additions": [
-                {
-                    "recipe_addition_index": 0,
-                    "grams": 32.065217391304344,
-                    "variety": "Magnum",
-                    "package_id": package_id,
-                    "in_correction_group": True,
-                }
-            ],
-        }
-        self.client = self._connect(admin=False)
-        first_range = await batch("range_hop_calculation", **request)
-        search = await batch(
-            "search_hop_calculation",
-            reply_timeout=websocket._HOP_CALCULATION_TIMEOUT + 5,
-            **request,
-        )
-        reverse_range = await batch(
-            "range_hop_calculation", comparison_id=search["comparison_id"], **request
-        )
+        calls = []
+        original_search = hop_recommendation.find_closest_hop_scale
+
+        def observe(profile, portions, adjustable, **options):
+            evaluations = options["budget"]
+            if isinstance(evaluations, int):
+                evaluations = options["budget"] = WorkBudget(evaluations)
+            cells = options["cell_budget"]
+            before = evaluations.remaining, cells.remaining
+            found = original_search(profile, portions, adjustable, **options)
+            calls.append(
+                (
+                    options,
+                    before,
+                    (evaluations.remaining, cells.remaining),
+                    found,
+                    profile,
+                    portions,
+                )
+            )
+            return found
+
+        def assert_shared_limits(prepared, bounds, *, columns):
+            self.assertEqual(prepared.call_count, 1)
+            self.assertEqual(len(calls), columns)
+            first, before, _, *_ = calls[0]
+            evaluations, cells = first["budget"], first["cell_budget"]
+            self.assertEqual(before[0], 100)
+            self.assertLess(before[1], 12_000)
+            self.assertIs(prepared.call_args.kwargs["budget"], cells)
+            self.assertGreater(bounds.call_count, 0)
+            densities = []
+            for call in bounds.call_args_list:
+                self.assertIs(call.kwargs["cell_budget"], cells)
+                densities.append(call.kwargs["cells_per_minute"])
+            self.assertEqual(len(densities), len(set(densities)))
+            remaining = calls[-1][2]
+            self.assertGreater(100 - remaining[0], 0)
+            self.assertGreater(12_000 - remaining[1], 0)
+            self.assertGreaterEqual(remaining[0], 0)
+            self.assertGreaterEqual(remaining[1], 0)
+            if columns == 2:
+                aged, aged_before, aged_after, *_ = calls[1]
+                self.assertIs(aged["budget"], evaluations)
+                self.assertIs(aged["cell_budget"], cells)
+                self.assertIs(aged["kinetics"], first["kinetics"])
+                self.assertIs(aged["kinetic_bounds"], first["kinetic_bounds"])
+                self.assertEqual(calls[0][2], aged_before)
+                self.assertLess(aged_after[0], aged_before[0])
+                self.assertEqual(aged_after[1], aged_before[1])
+
+        ranges = []
+        for minute, order in ((20, ("range", "search")), (21, ("search", "range"))):
+            batch_id, revision = await create_plan(f"2026-12-30T04:{minute}:00Z")
+            request = {
+                "batch_id": batch_id,
+                "expected_revision": revision,
+                "expected_recipe_revision": 1,
+                "package_revisions": {package_id: package["revision"]},
+                "additions": [
+                    {
+                        "recipe_addition_index": 0,
+                        "grams": 32.065217391304344,
+                        "variety": "Magnum",
+                        "package_id": package_id,
+                        "in_correction_group": True,
+                    }
+                ],
+            }
+            self.client = self._connect(admin=False)
+            search = None
+            for action in order:
+                if action == "range":
+                    comparison = (
+                        {"comparison_id": search["comparison_id"]} if search else {}
+                    )
+                    expanded = await batch(
+                        "range_hop_calculation", **request, **comparison
+                    )
+                    ranges.append(expanded["scenario_ranges"]["current"])
+                    continue
+                calls.clear()
+                with (
+                    patch.object(hop_recommendation, "find_closest_hop_scale", observe),
+                    patch.object(
+                        hop_calculation,
+                        "prepare_hot_kinetics",
+                        wraps=hop_calculation.prepare_hot_kinetics,
+                    ) as prepared,
+                    patch.object(
+                        smph_search,
+                        "prepare_hot_kinetic_bounds",
+                        wraps=smph_search.prepare_hot_kinetic_bounds,
+                    ) as bounds,
+                    patch.object(
+                        smph_search,
+                        "prepare_hot_kinetics",
+                        wraps=smph_search.prepare_hot_kinetics,
+                    ) as rebuilt,
+                ):
+                    search = await batch(
+                        "search_hop_calculation",
+                        reply_timeout=websocket._HOP_CALCULATION_TIMEOUT + 5,
+                        **request,
+                    )
+                rebuilt.assert_not_called()
+                assert_shared_limits(prepared, bounds, columns=2)
+                self.assertEqual(search["label"]["status"], "confirmed")
+                self.assertEqual(search["aged"]["status"], "confirmed")
+        assert search is not None
         aging = search["draft"]["packages"][package_id]["aging"]
         self.assertAlmostEqual(aging["factor"], 0.9918086788310664, places=12)
         self.assertEqual(aging["start_source"], "industrial_date")
@@ -747,12 +843,11 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
         self.assertEqual(search["aged"]["status"], "confirmed")
         self.assertEqual(search["label"]["grams"], [32.1])
         self.assertEqual(search["aged"]["grams"], [32.3])
-        bounds = first_range["scenario_ranges"]["current"]
-        self.assertEqual(bounds["coverage"], "6/6")
-        self.assertEqual(bounds, reverse_range["scenario_ranges"]["current"])
+        self.assertEqual(ranges[0]["coverage"], "6/6")
+        self.assertEqual(ranges[0], ranges[1])
 
         saved = await batch(
-            "save_hop_plan", confirmation_id=reverse_range["confirmation_id"], **request
+            "save_hop_plan", confirmation_id=expanded["confirmation_id"], **request
         )
         await batch(
             "start",
@@ -799,13 +894,51 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
         )
         self.assertTrue(finished["success"], finished)
         revision = finished["result"]["state"]["revision"]
-        refined = await self._command(
-            "calculate_hop_refinement",
-            namespace="brews",
-            batch_id=batch_id,
-            expected_revision=revision,
-            reply_timeout=websocket._HOP_CALCULATION_TIMEOUT + 5,
+        calls.clear()
+        with (
+            patch.object(hop_recommendation, "find_closest_hop_scale", observe),
+            patch.object(
+                hop_refinement,
+                "prepare_hot_kinetics",
+                wraps=hop_refinement.prepare_hot_kinetics,
+            ) as prepared,
+            patch.object(
+                smph_search,
+                "prepare_hot_kinetic_bounds",
+                wraps=smph_search.prepare_hot_kinetic_bounds,
+            ) as bounds,
+            patch.object(
+                smph_search,
+                "prepare_hot_kinetics",
+                wraps=smph_search.prepare_hot_kinetics,
+            ) as rebuilt,
+        ):
+            refined = await self._command(
+                "calculate_hop_refinement",
+                namespace="brews",
+                batch_id=batch_id,
+                expected_revision=revision,
+                reply_timeout=websocket._HOP_CALCULATION_TIMEOUT + 5,
+            )
+        rebuilt.assert_not_called()
+        assert_shared_limits(prepared, bounds, columns=1)
+        options, _, _, root, profile, portions = calls[0]
+        self.assertIsInstance(root, smph_search.Root)
+        mass = portions[0].grams
+        self.assertLessEqual(
+            (root.bracket.high - root.bracket.low) * Decimal(mass), Decimal(".001")
         )
+        self.assertGreaterEqual(root.residual.low, Decimal("-.001"))
+        self.assertLessEqual(root.residual.high, Decimal(".001"))
+        direct = forecast_batch(
+            profile,
+            options["kinetics"],
+            (replace(portions[0], grams=mass * root.factor),),
+            og=options["og"],
+            post_boil_ph=options["post_boil_ph"],
+            volume_changes_l=options["volume_changes_l"],
+        )
+        self.assertAlmostEqual(direct.ibu_42, options["target"], delta=0.001)
         self.assertTrue(refined["success"], refined)
         result = refined["result"]
         self.assertAlmostEqual(result["basis"]["post_boil_l"], 29.33395915117584)
