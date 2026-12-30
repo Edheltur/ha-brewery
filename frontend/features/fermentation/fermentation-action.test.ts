@@ -4,7 +4,10 @@ import { afterEach, expect, it, vi } from "vitest";
 import { createApp, h, nextTick, ref, shallowRef } from "vue";
 import type { HomeAssistant } from "../../websocket/home-assistant";
 import FermentationAction from "./fermentation-action.vue";
-import { reconcileFermentationReturn } from "./fermentation-return";
+import {
+  reconcileActiveFermentationBatch,
+  reconcileFermentationReturn,
+} from "./fermentation-return";
 import { provideRecipeScreenUi } from "../../shared/components/recipe-screen-ui";
 
 let dispose: (() => void) | undefined;
@@ -240,6 +243,7 @@ it.each([
   "other identity",
   "other actor",
   "other batch",
+  "other dashboard",
   "target switch",
   "already saved",
   "reconnect",
@@ -303,6 +307,9 @@ it.each([
       provideRecipeScreenUi(() => client.value);
       return () => {
         if (!target.value) return null;
+        if (outcome === "other dashboard") {
+          reconcileActiveFermentationBatch(client.value.user!.id!, target.value);
+        }
         reconcileFermentationReturn(
           client.value.user?.id,
           target.value,
@@ -337,23 +344,24 @@ it.each([
   first()!.click();
   await vi.waitFor(() => expect(window.location.pathname).toContain("/config/integrations/"));
   await vi.waitFor(() => expect(first()?.getAttribute("aria-disabled")).toBe("false"));
-  const remount = ["success", "other batch", "already saved"].includes(outcome);
+  const remount = ["success", "other batch", "other dashboard", "already saved"].includes(outcome);
   if (remount) {
     target.value = undefined;
     await nextTick();
     expect(first()).toBeNull();
   }
   visited = true;
-  history.replaceState(null, "", origin);
+  history.replaceState(null, "", outcome === "other dashboard" ? "/dashboard-b/brews" : origin);
   if (remount) {
-    target.value = outcome === "other batch" ? "another" : "brew";
+    target.value = ["other batch", "other dashboard"].includes(outcome) ? "another" : "brew";
     saved.value = outcome === "already saved";
     await nextTick();
   }
-  if (outcome === "other batch" || outcome === "already saved") {
+  if (["other batch", "other dashboard", "already saved"].includes(outcome)) {
     expect(returnedReads).toBe(0);
     target.value = undefined;
     await nextTick();
+    history.replaceState(null, "", origin);
     saved.value = false;
     target.value = "brew";
     await nextTick();
@@ -405,7 +413,7 @@ it.each([
 
   window.dispatchEvent(new Event("location-changed"));
   window.dispatchEvent(new Event("focus"));
-  if (outcome === "reconnect") {
+  if (outcome === "reconnect" || outcome === "other dashboard") {
     expect(writes).toBe(0);
     await vi.waitFor(() => expect(first()?.textContent?.trim()).toBe("Recover link"));
     first()!.click();
@@ -415,9 +423,15 @@ it.each([
     );
   }
   expect(writes).toBe(
-    outcome === "reconnect" ? 1 : outcome === "success" ? 1 : outcome === "write error" ? 2 : 0,
+    ["reconnect", "other dashboard"].includes(outcome)
+      ? 1
+      : outcome === "success"
+        ? 1
+        : outcome === "write error"
+          ? 2
+          : 0,
   );
-  if (writes && outcome !== "reconnect")
+  if (writes && !["reconnect", "other dashboard"].includes(outcome))
     expect(changes.filter(({ action }) => action === "recover")[0]).toMatchObject({
       entry_id: "first",
       expected_identity: "uuid-first",

@@ -2,6 +2,14 @@
 export const fermentationReturn: {
   intent?: { origin: string; actor: string; batch: string; portion: string; identity: string };
 } = {};
+// Called only for a confirmed batch on the active Brewery card.
+export function reconcileActiveFermentationBatch(actor: string, batch: string) {
+  const intent = fermentationReturn.intent;
+  if (intent && (intent.actor !== actor || intent.batch !== batch)) {
+    fermentationReturn.intent = undefined;
+  }
+}
+
 // The list supplies a confirmed batch and all of its portions at once.
 export function reconcileFermentationReturn(
   actor: string | undefined,

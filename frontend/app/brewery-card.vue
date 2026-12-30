@@ -32,7 +32,7 @@ import {
 import type { BrewState, Commands, RecipeResult } from "../websocket/models.jsonschema";
 import { recipeCatalog } from "../features/catalog/recipe-catalog-api";
 import type { ReportSnapshot } from "../features/report/use-brew-report";
-import { reconcileFermentationReturn } from "../features/fermentation/fermentation-return";
+import { reconcileActiveFermentationBatch } from "../features/fermentation/fermentation-return";
 import FermentationPortionList from "../features/fermentation/fermentation-portion-list.vue";
 import {
   fermentationOutletKey,
@@ -98,7 +98,9 @@ const fermentationBatch = computed(() =>
 watch(
   [fermentationBatch, () => hass.value?.user?.id, attached],
   ([batch, actor, online]) => {
-    if (batch && online && hass.value) reconcileFermentationReturn(actor, batch);
+    if (batch && actor && online && (props.inView?.() ?? true)) {
+      reconcileActiveFermentationBatch(actor, batch);
+    }
   },
   { immediate: true, flush: "sync" },
 );
