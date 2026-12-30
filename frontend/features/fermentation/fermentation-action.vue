@@ -1,4 +1,5 @@
 <script lang="ts">
+// The HA route can unmount the Brewery card while its native form is open.
 let returnIntent:
   | { origin: string; actor: string; batch: string; portion: string; identity: string }
   | undefined;
@@ -103,7 +104,7 @@ let refreshOnShow = false;
 watch(
   () => props.visible,
   (visible) => {
-    if (!visible || (!refreshOnShow && returnIntent?.origin !== window.location.href)) return;
+    if (!visible || (!refreshOnShow && !matchingReturn())) return;
     if (status.value === "linked") refreshOnShow = false;
     else void refresh();
   },
@@ -119,6 +120,17 @@ function requestStatus(client: NonNullable<typeof hass.value>) {
     entry_id: props.link.id,
     action: "status",
   });
+}
+
+function matchingReturn() {
+  const intent = returnIntent;
+  if (
+    intent?.origin === window.location.href &&
+    intent.actor === hass.value?.user?.id &&
+    intent.batch === props.batchId &&
+    intent.portion === props.link.id
+  )
+    return intent;
 }
 
 async function refresh() {
@@ -141,13 +153,8 @@ async function refresh() {
   )
     return;
   if (returnIntent && returnIntent.actor !== client.user?.id) returnIntent = undefined;
-  const intent = returnIntent;
-  const returning =
-    intent &&
-    intent.origin === window.location.href &&
-    intent.batch === props.batchId &&
-    intent.portion === props.link.id;
-  if (returning) {
+  const intent = matchingReturn();
+  if (intent) {
     returnIntent = undefined;
     returnReadGeneration = generation;
   }
@@ -161,7 +168,7 @@ async function refresh() {
       readFailed.value = false;
       if (confirmed) emit("linked");
       if (
-        returning &&
+        intent &&
         props.visible &&
         window.location.href === intent.origin &&
         result.status === "entry_exists" &&
@@ -295,14 +302,7 @@ watch(
 
 watch([() => props.link.name, () => props.link.fermentation_batch_id, linked], refresh);
 function checkReturn() {
-  const intent = returnIntent;
-  if (
-    intent?.origin === window.location.href &&
-    intent.batch === props.batchId &&
-    intent.portion === props.link.id
-  ) {
-    void refresh();
-  }
+  if (matchingReturn()) void refresh();
 }
 onMounted(() => {
   window.addEventListener("focus", checkReturn);
