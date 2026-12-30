@@ -200,7 +200,7 @@ class FactualIbuTest(TestCase):
             "custom_components.brewery.documents.hop_packages.uuid4",
             return_value=UUID("3cfa9c09-e396-46cc-8b5f-62f64203926a"),
         ):
-            self._pin_saaz()
+            self._pin_saaz(calendar_archive=True)
         brew = self.batch["brew"]
         stage = next(
             stage for stage in brew["process"]["stages"] if stage["name"] == "transfer"
@@ -234,7 +234,8 @@ class FactualIbuTest(TestCase):
         brew["journal"].insert(-1, second)
         # The archived basis predates the dry sugar fingerprint on hop plans.
         del self.batch["hop_plan"]["basis"]["conditions"]["sugar_inputs"]
-        # Captured via BrewJournal.calculate_factual_ibu with month-precision passport facts.
+        # Archive values from BrewJournal.calculate_factual_ibu. The synthetic
+        # dates above retain its storage durations under the exact-day contract.
         self.batch["factual_ibu"] = json.loads(
             (
                 Path(__file__).parent / "fixtures" / "factual-ibu-smph-1-archive.json"
@@ -705,7 +706,14 @@ class FactualIbuTest(TestCase):
         self.assertEqual(stored.revision, 1)
         self.assertNotIn("factual_ibu", stored.payload)
 
-    def _pin_saaz(self):
+    def _pin_saaz(self, *, calendar_archive=False):
+        # Aug 15 → Aug 29 → Nov 22 keeps the archive's 14 industrial and
+        # 85 home storage days with a valid, synthetic exact purchase day.
+        packed, purchase, evaluated_on = (
+            ("2026-08", "2026-08-29", date(2026, 11, 22))
+            if calendar_archive
+            else ("2026-09", "2026-09-01", date(2026, 12, 9))
+        )
         brew = self.batch["brew"]
         recipe = brew["recipe"]
         recipe["beerjson"]["ingredients"]["hop_additions"] = [
@@ -733,15 +741,15 @@ class FactualIbuTest(TestCase):
             .create(
                 {
                     "name": "Saaz",
-                    "observed_on": "2026-09-01",
+                    "observed_on": purchase,
                     "industrial_packed": {
                         "precision": "month",
-                        "value": "2026-09",
+                        "value": packed,
                         "source": "reported",
                     },
                     "purchased": {
                         "precision": "day",
-                        "value": "2026-09-01",
+                        "value": purchase,
                         "source": "reported",
                     },
                     "declared_aa_pct": 6,
@@ -750,7 +758,7 @@ class FactualIbuTest(TestCase):
             .payload
         )
         package_id = passport["id"]
-        package = snapshot_package(passport, date(2026, 12, 9))
+        package = snapshot_package(passport, evaluated_on)
         original = {
             "baseline_ibu": 18,
             "model_version": "previous",
