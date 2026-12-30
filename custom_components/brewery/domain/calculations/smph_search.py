@@ -6,7 +6,7 @@ from decimal import Decimal, DecimalException
 from enum import StrEnum
 from fractions import Fraction
 from heapq import heappop, heappush
-from math import isfinite
+from math import inf, isfinite, nextafter
 
 from ._smph_ibu_bounds import Enclosure, EnclosureFailure, prepare_forecast_bounds
 from ._smph_interval import Interval
@@ -14,7 +14,11 @@ from ._smph_model import BudgetExhausted, WorkBudget
 from ._smph_nominal_domain import NominalDomain
 from .hot_wort_profile import HotProfile
 from .smph_forecast import Flocculation, ForecastUnavailable, HopPortion, forecast_batch
-from .smph_kinetic_bounds import BoundsFailure, prepare_hot_kinetic_bounds
+from .smph_kinetic_bounds import (
+    BoundsFailure,
+    HotKineticBounds,
+    prepare_hot_kinetic_bounds,
+)
 from .smph_kinetics import HotKinetics, prepare_hot_kinetics
 
 P = Interval.point
@@ -247,7 +251,7 @@ class _Search:
             return self.resolve_zero_edge(box, factor, exact, strict=strict)
         if a is not None and b is not None and a * b == -1:
             if strict:
-                return self.bisect(box, mid, a)
+                return self.bisect(box, mid, a, whole.slope)
             if (
                 self.anchor.low == self.anchor.high
                 and ((P(box.high) - P(box.low)) * self.scaled_grams).high <= _LIMIT
@@ -273,7 +277,9 @@ class _Search:
                 return True
         return False
 
-    def bisect(self, box: _Box, mid: float, left_sign: int) -> bool | _Box:
+    def bisect(
+        self, box: _Box, mid: float, left_sign: int, slope: Interval
+    ) -> bool | _Box:
         """Contract proven signs, then requeue at the contracted distance."""
         point = self.evaluate(_Box(mid, mid))
         if isinstance(point, Enclosure) and _sign(point.ibu) == 0:
@@ -282,6 +288,20 @@ class _Search:
         if root := self.verify(mid, box, point):
             self.roots[box] = root
             return True
+        if isinstance(point, Enclosure):
+            # Opposite endpoint signs ensure existence. The mean-value
+            # theorem encloses the unique zero using the whole slope.
+            bound = P(mid) - point.ibu / slope
+            low = max(box.low, nextafter(float(bound.low), -inf))
+            high = min(box.high, nextafter(float(bound.high), inf))
+            if low <= high and ((P(high) - P(low)) * self.scaled_grams).high <= _LIMIT:
+                contracted = _Box(low, high)
+                candidate = low + (high - low) / 2
+                if root := self.verify(
+                    candidate, contracted, self.evaluate(_Box(candidate, candidate))
+                ):
+                    self.roots[contracted] = root
+                    return True
         narrower = self.contract(box, mid, point, left_sign)
         if narrower == box:
             self.unresolved.append(box)
@@ -334,6 +354,13 @@ class _Search:
                     shell = next(shells, None)
             distance, low, high = heappop(queue)
             if best is not None and distance > best:
+                break
+            # At the anchor nearest an unresolved box, every remaining box
+            # is at least this far away. Further work cannot certify a
+            # strictly closer root there. Let the caller refine the bounds.
+            if not self.roots and any(
+                box.distances(self.anchor)[0] <= distance for box in self.unresolved
+            ):
                 break
             box = _Box(low, high)
             whole = self.evaluate(box)
@@ -409,11 +436,10 @@ def _nominal_callbacks(
     domain: NominalDomain,
     cells: WorkBudget,
     target: float,
+    kinetics: HotKinetics | None,
 ) -> tuple[
     Callable[[float], Fraction | None], Callable[[Interval], bool | EnclosureFailure]
 ]:
-    kinetics: HotKinetics | None = None
-
     def nominal_kinetics() -> HotKinetics:
         nonlocal kinetics
         if kinetics is None:
@@ -465,8 +491,14 @@ def find_closest_hop_scale(
     pre_boil_ph: float | None = None,
     flocculation: Flocculation | None = None,
     volume_changes_l: tuple[float, ...] = (),
+    kinetics: HotKinetics | None = None,
+    kinetic_bounds: dict[int, HotKineticBounds | BoundsFailure] | None = None,
 ) -> Root | SearchUnavailable:
-    """Find a common scale for selected portions using one prepared hot profile."""
+    """Find a common scale for selected portions using one prepared hot profile.
+
+    Optional prepared kinetics and density bounds belong to this same profile
+    and request. They have already been charged to the request's cell budget.
+    """
     if len(portions) != len(adjustable):
         raise ValueError("Adjustability must be specified for every portion")
     if (
@@ -504,7 +536,7 @@ def find_closest_hop_scale(
         volume_changes_l,
     )
 
-    nominal, applicable = _nominal_callbacks(domain, cells, target)
+    nominal, applicable = _nominal_callbacks(domain, cells, target, kinetics)
 
     scaled_grams = sum(
         (
@@ -514,13 +546,29 @@ def find_closest_hop_scale(
         ),
         P(0),
     )
+    densities = (cells_per_minute, *refine_cells_per_minute)
+    if kinetic_bounds:
+        # Reuse the tightest completed pass first for the next chemistry.
+        densities = tuple(
+            sorted(
+                densities,
+                key=lambda density: (
+                    not isinstance(kinetic_bounds.get(density), HotKineticBounds),
+                    -density if density in kinetic_bounds else 0,
+                ),
+            )
+        )
     try:
-        for density in (cells_per_minute, *refine_cells_per_minute):
+        for density in densities:
             if evaluations.remaining == 0:
                 return SearchUnavailable.BUDGET
-            bounded = prepare_hot_kinetic_bounds(
-                profile, cells_per_minute=density, cell_budget=cells
-            )
+            bounded = None if kinetic_bounds is None else kinetic_bounds.get(density)
+            if bounded is None:
+                bounded = prepare_hot_kinetic_bounds(
+                    profile, cells_per_minute=density, cell_budget=cells
+                )
+                if kinetic_bounds is not None:
+                    kinetic_bounds[density] = bounded
             if bounded == BoundsFailure.BUDGET:
                 return SearchUnavailable.BUDGET
             if isinstance(bounded, BoundsFailure):

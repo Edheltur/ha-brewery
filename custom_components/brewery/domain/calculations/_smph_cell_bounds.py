@@ -8,6 +8,7 @@ from ._smph_model import (
     CONTACT_ARRHENIUS,
     IAA_ARRHENIUS,
     Coefficients,
+    WorkBudget,
     compose,
 )
 
@@ -79,6 +80,19 @@ def survival_bounds(
         return Interval(_ZERO.low, upper)
     lower = (_ZERO - exposure / Interval.point(after.low)).exp().low
     return Interval(lower, upper)
+
+
+def isothermal_bounds(
+    duration: Interval, k1: Interval, k2: Interval, budget: WorkBudget
+) -> TransitionBounds | None:
+    """Enclose the analytic transition at constant temperature without withdrawal."""
+    difference = k1 - k2
+    if difference.low <= 0 <= difference.high:
+        return None
+    budget.spend()
+    a = (_ZERO - k1 * duration).exp()
+    d = (_ZERO - k2 * duration).exp()
+    return TransitionBounds(a, _fraction(k1 * (d - a) / difference), d)
 
 
 def cell_bounds(

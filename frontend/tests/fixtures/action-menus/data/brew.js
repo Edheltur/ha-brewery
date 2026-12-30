@@ -164,7 +164,9 @@ const sparge = (added_l) => ({ added_l, planned_l: 8, remaining_l: 8 - added_l }
 const measurementStates = params.has("measurements")
   ? await fetch("./measurement-states.json").then((response) => response.json())
   : undefined;
-let state = measurementStates?.boil ?? snapshot("lautering");
+let state =
+  (params.has("heatMeasurements") ? measurementStates?.heatCooling : measurementStates?.boil) ??
+  snapshot("lautering");
 if (spargeProgressScenario) state.sparge = sparge(2);
 if (params.has("spacingJournal")) {
   const common = { stage: state.stage, occurred_at: date };
@@ -1008,7 +1010,34 @@ export const brewHandlers = {
       if (state === measurementStates.boil && msg.action === "measure_end_sample") {
         state = measurementStates.sampleSaved;
       } else if (state === measurementStates.cooling && msg.action === "observe_wort") {
-        state = measurementStates.coolingSaved;
+        return new Promise((resolve) => {
+          window.fixture.releaseCoolingObservation = () => {
+            state = measurementStates.coolingSaved;
+            resolve({ outcome: "applied", state });
+          };
+        });
+      } else if (
+        state === measurementStates.automaticCooling &&
+        msg.action === "prepare_fermenter"
+      ) {
+        state = measurementStates.automaticReady;
+      } else if (state === measurementStates.automaticReady && msg.action === "finish_cooling") {
+        state = measurementStates.automaticTransfer;
+      } else if (state === measurementStates.heatCooling && msg.action === "observe_wort") {
+        const [portion] = state.commands
+          .find(({ name }) => name === "observe_wort")
+          .form.schema.find(({ name }) => name === "portion_id").selector.select.options;
+        if (
+          msg.expected_revision !== state.revision ||
+          msg.values?.portion_id !== portion.value ||
+          msg.values?.temperature !== 42
+        )
+          throw Error("Unexpected first cooling observation");
+        state = measurementStates.heatMeasured;
+      } else if (state === measurementStates.heatMeasured && msg.action === "add_spice") {
+        if (msg.expected_revision !== state.revision || msg.values?.recipe_addition_index !== "0")
+          throw Error("Unexpected cooling addition");
+        state = measurementStates.heatAdded;
       } else {
         throw Error(`Unexpected measurement command: ${msg.action} in ${state.stage}`);
       }

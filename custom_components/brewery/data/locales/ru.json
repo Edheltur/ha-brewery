@@ -1218,7 +1218,8 @@
       "sparge_water_remaining": "Осталось",
       "total_transfer_volume": "Всего перелито",
       "residual_volume": "Остаток в котле",
-      "cooling_rate": "Скорость охлаждения"
+      "cooling_rate": "Скорость охлаждения",
+      "cooling_rate_basis": "Средняя по точкам"
     },
     "actions": {
       "open_report": "Открыть отчёт",
@@ -1237,7 +1238,7 @@
       "kettle_volume": "Объём в котле при 20 °C",
       "kettle_gravity_target": "Цель плотности",
       "kettle_volume_target": "Плановый объём на конец кипа при 20 °C",
-      "last_wort_reading": "Последний замер: {time}",
+      "cooling_point_age": "{time} назад",
       "checkpoint_skipped": "Остались незавершённые действия. Без некоторых данных расчёты в отчёте будут ограничены.",
       "recommended_top_up": "Рекомендуемый долив: {amount}",
       "remaining_ingredients": "{count, plural, one {Остался # ингредиент} few {Осталось # ингредиента} many {Осталось # ингредиентов} other {Осталось # ингредиента}}",

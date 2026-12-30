@@ -15,6 +15,7 @@ from custom_components.brewery.domain.calculations.hot_wort_profile import (
     build_hot_profile,
 )
 from custom_components.brewery.domain.calculations.smph_forecast import (
+    BatchForecast,
     ForecastUnavailable,
     forecast_batch,
 )
@@ -95,6 +96,48 @@ class HopRefinementTest(TestCase):
             )
         unrounded = _direct(4 * result.root.factor, volume, sg, ph, evaporation)
         self.assertAlmostEqual(unrounded.ibu_42, self.target, delta=0.001)
+
+    def test_full_strength_magnum_refinement_certifies_the_unrounded_target(self):
+        measured = replace(
+            _START,
+            post_boil_volume=Estimate(29.33, "balance"),
+            post_boil_density=Estimate(1.0677, "balance"),
+            evaporation_l=4.26,
+        )
+        accepted = replace(_HOPS, grams=32.07, alpha=0.13)
+        target = 21.9
+        result = refine_pre_boil_hops(
+            measured, (accepted,), (True,), (32.07,), target_ibu_42=target
+        )
+        self.assertIsNone(result.reason)
+        assert result.root is not None
+        assert result.proposed is not None
+        self.assertEqual(result.proposed.grams, (31.5,))
+        profile = build_hot_profile(
+            boil_minutes=60,
+            post_boil_l=29.33,
+            evaporation_l_hour=4.26,
+            method=CoolingMethod.IMMERSION,
+            event_minutes=(0,),
+        )
+        kinetics = prepare_hot_kinetics(profile)
+        for grams, expected in (
+            (32.07, result.current.forecast),
+            (31.5, result.proposed.forecast),
+            (32.07 * result.root.factor, None),
+        ):
+            direct = forecast_batch(
+                profile,
+                kinetics,
+                (replace(accepted, grams=grams),),
+                og=1.0677,
+                post_boil_ph=5.25,
+            )
+            assert isinstance(direct, BatchForecast)
+            if expected is not None:
+                self.assertEqual(direct, expected)
+            else:
+                self.assertAlmostEqual(direct.ibu_42, target, delta=0.001)
 
     def test_new_measurements_and_correction_restart_from_accepted_grams(self):
         measured = replace(

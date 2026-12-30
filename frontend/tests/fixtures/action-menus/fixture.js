@@ -158,6 +158,9 @@ window.fixture = {
   setAdmin(is_admin) {
     el.hass = { ...client, user: { is_admin } };
   },
+  setBrewViewer(viewer) {
+    el.hass = { ...client, user: viewer ? undefined : client.user };
+  },
 };
 
 installCoolingControls();

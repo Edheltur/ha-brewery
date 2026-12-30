@@ -7,6 +7,7 @@ from math import exp, log, nextafter, pi
 from unittest.mock import patch
 
 from custom_components.brewery.domain.calculations._smph_interval import Interval
+from custom_components.brewery.domain.calculations._smph_model import WorkBudget
 from custom_components.brewery.domain.calculations._smph_profile_bounds import (
     _exponential,
     exact_temperatures,
@@ -29,6 +30,51 @@ class TestHotKineticBounds(unittest.TestCase):
         exact = Decimal(value)
         self.assertLessEqual(bounds.low, exact)
         self.assertGreaterEqual(bounds.high, exact)
+
+    def test_isothermal_boil_uses_one_cell_per_event_interval(self) -> None:
+        profile = build_hot_profile(
+            boil_minutes=60,
+            post_boil_l=25,
+            evaporation_l_hour=4,
+            method=CoolingMethod.NONE,
+            event_minutes=(12.5, 40),
+            samples=(TemperatureSample(60, 50),),
+        )
+        budget = WorkBudget(3)
+        result = prepare_hot_kinetic_bounds(profile, cell_budget=budget)
+        assert isinstance(result, HotKineticBounds)
+        self.assertEqual(budget.remaining, 0)
+        self.assertEqual(
+            prepare_hot_kinetic_bounds(profile, cell_budget=2), BoundsFailure.BUDGET
+        )
+        with localcontext() as context:
+            context.prec = 85
+            kelvin = Decimal("373.15")
+            k1 = Decimal("7.9e11") * (-Decimal(11858) / kelvin).exp()
+            k2 = Decimal("4.1e12") * (-Decimal(12994) / kelvin).exp()
+            contact = min(
+                Decimal(1), Decimal("2.39e11") * (-Decimal(9773) / kelvin).exp()
+            )
+            for segment in (*result.intervals, *result.boundaries[:-1]):
+                with self.subTest(start=segment.start, end=segment.end):
+                    assert segment.end is not None
+                    duration = Decimal(segment.end) - Decimal(segment.start)
+                    a, d = (-duration * k1).exp(), (-duration * k2).exp()
+                    b = k1 * (d - a) / (k1 - k2)
+                    self.contains(segment.transition.a, a)
+                    self.contains(segment.transition.b, b)
+                    self.contains(segment.transition.d, d)
+                    self.contains(segment.effective_minutes, duration * contact)
+                    self.assertEqual(
+                        segment.transition.withdrawn_from_aa, Interval.point(0)
+                    )
+                    self.assertEqual(
+                        segment.transition.withdrawn_from_iaa, Interval.point(0)
+                    )
+                    self.assertLess(
+                        segment.transition.b.high - segment.transition.b.low,
+                        Decimal("1e-29"),
+                    )
 
     def test_archive_u_30_and_40_and_refinement(self) -> None:
         # Archive 54877f2, independently bounded after changing variables to r*t.

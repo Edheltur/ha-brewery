@@ -685,9 +685,10 @@
             "sparge_water_remaining",
             "total_transfer_volume",
             "residual_volume",
-            "cooling_rate"
+            "cooling_rate",
+            "cooling_rate_basis"
           ],
-          "maxProperties": 11
+          "maxProperties": 12
         },
         "actions": {
           "description": "Действия на экране варки.",
@@ -717,7 +718,7 @@
             "kettle_volume",
             "kettle_gravity_target",
             "kettle_volume_target",
-            "last_wort_reading",
+            "cooling_point_age",
             "checkpoint_skipped",
             "recommended_top_up",
             "remaining_ingredients",
