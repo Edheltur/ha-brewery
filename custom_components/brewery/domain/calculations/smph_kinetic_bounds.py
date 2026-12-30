@@ -11,6 +11,7 @@ from ._smph_cell_bounds import (
     TransitionBounds,
     cell_bounds,
     contact_weight_bounds,
+    isothermal_bounds,
     rate_bounds,
     survival_bounds,
 )
@@ -142,6 +143,16 @@ def _integrate_piece(
     grid: int,
     budget: WorkBudget,
 ) -> _Piece:
+    if law.boiling and not flow.high:
+        temperature = law.at(start)
+        duration = stop - start
+        if duration.low < 0:
+            raise _CannotEnclose(BoundsFailure.UNCONFIRMED)
+        exact = isothermal_bounds(duration, *rate_bounds(temperature), budget)
+        if exact is not None:
+            return _Piece(
+                exact, duration * contact_weight_bounds(temperature), volume, stop
+            )
     transition = TransitionBounds()
     elapsed = ZERO
     for first, last in pairwise(_integration_times(law, start, stop)):

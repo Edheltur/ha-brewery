@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 from custom_components.brewery.domain.calculations._smph_ibu_bounds import Enclosure
 from custom_components.brewery.domain.calculations._smph_interval import Interval
+from custom_components.brewery.domain.calculations._smph_model import WorkBudget
 from custom_components.brewery.domain.calculations.hop_aging import (
     AgingEstimate,
     CatalogRange,
@@ -75,6 +76,47 @@ class HopRecommendationTest(unittest.TestCase):
             budget=200,
             **options,
         )
+
+    def test_both_columns_fit_shared_budget_with_full_strength_magnum(self):
+        recipe = replace(_HOPS, grams=29.5 * 27.2 / 25, alpha=0.131)
+        package = replace(_PACKAGE, alpha=0.13, retention=0.998)
+        cells, evaluations = WorkBudget(12_000), WorkBudget(100)
+        profile = build_hot_profile(
+            boil_minutes=60,
+            post_boil_l=29.33,
+            evaporation_l_hour=4.26,
+            method=CoolingMethod.IMMERSION,
+            event_minutes=(0,),
+        )
+        cells.spend()
+        context = PlanningForecast(
+            profile,
+            prepare_hot_kinetics(profile, budget=cells),
+            1.072,
+            refine_cells_per_minute=(128, 512),
+        )
+        result = recommend_hop_doses(
+            context, (recipe,), (package,), budget=evaluations, cell_budget=cells
+        )
+        assert isinstance(result.target, BatchForecast)
+        self.assertGreaterEqual(evaluations.remaining, 1)
+        self.assertGreaterEqual(cells.remaining, 1_500)
+        for column, as_labeled in ((result.label, True), (result.aged, False)):
+            assert column is not None
+            assert column.factor is not None
+            self.assertIsNone(column.reason)
+            row = package.portion(recipe, as_labeled=as_labeled)
+            unrounded = context.forecast(
+                (replace(row, grams=recipe.grams * column.factor),)
+            )
+            assert isinstance(unrounded, BatchForecast)
+            self.assertAlmostEqual(unrounded.ibu_42, result.target.ibu_42, delta=0.001)
+            self.assertEqual(
+                column.scenario_forecast,
+                context.forecast((replace(row, grams=column.dose.grams[0]),)),
+            )
+        self.assertEqual(result.label.dose.grams, (32.3,))
+        self.assertEqual(result.aged.dose.grams, (32.4,))
 
     def test_real_recipe_target_and_package_aging(self):
         recipe = (_HOPS, replace(_HOPS, minute=30, grams=4))

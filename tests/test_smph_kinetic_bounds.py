@@ -7,6 +7,7 @@ from math import exp, log, nextafter, pi
 from unittest.mock import patch
 
 from custom_components.brewery.domain.calculations._smph_interval import Interval
+from custom_components.brewery.domain.calculations._smph_model import WorkBudget
 from custom_components.brewery.domain.calculations._smph_profile_bounds import (
     _exponential,
     exact_temperatures,
@@ -29,6 +30,35 @@ class TestHotKineticBounds(unittest.TestCase):
         exact = Decimal(value)
         self.assertLessEqual(bounds.low, exact)
         self.assertGreaterEqual(bounds.high, exact)
+
+    def test_isothermal_boil_uses_one_cell_per_event_interval(self) -> None:
+        profile = build_hot_profile(
+            boil_minutes=60,
+            post_boil_l=25,
+            evaporation_l_hour=4,
+            method=CoolingMethod.NONE,
+            event_minutes=(12.5, 40),
+            samples=(TemperatureSample(60, 50),),
+        )
+        budget = WorkBudget(3)
+        result = prepare_hot_kinetic_bounds(profile, cell_budget=budget)
+        assert isinstance(result, HotKineticBounds)
+        self.assertEqual(budget.remaining, 0)
+        self.assertEqual(
+            prepare_hot_kinetic_bounds(profile, cell_budget=2), BoundsFailure.BUDGET
+        )
+        k1 = 7.9e11 * exp(-11858 / 373.15)
+        k2 = 4.1e12 * exp(-12994 / 373.15)
+        for suffix in result.boundaries[:-1]:
+            duration = 60 - suffix.start
+            a, d = exp(-duration * k1), exp(-duration * k2)
+            b = k1 * (d - a) / (k1 - k2)
+            self.assertAlmostEqual(float(suffix.transition.a.low), a, places=14)
+            self.assertAlmostEqual(float(suffix.transition.b.high), b, places=14)
+            self.assertAlmostEqual(float(suffix.transition.d.high), d, places=14)
+            self.assertLess(
+                suffix.transition.b.high - suffix.transition.b.low, Decimal("1e-29")
+            )
 
     def test_archive_u_30_and_40_and_refinement(self) -> None:
         # Archive 54877f2, independently bounded after changing variables to r*t.
