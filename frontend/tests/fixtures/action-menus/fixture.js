@@ -119,6 +119,15 @@ if (primingVisual) {
     };
   }
 }
+if (params.has("hopPassport")) {
+  const { load } = await import("./runtime.js");
+  const { D5: i18nContext } = load(97403);
+  // The standalone fixture has no HA shell to provide the country picker's locale.
+  document.addEventListener("context-request", (event) => {
+    if (event.context === i18nContext && event.composedPath()[0]?.localName === "ha-country-picker")
+      event.callback({ locale: { language }, localize: () => undefined });
+  });
+}
 let failBrewSubscription = false;
 window.fixture = {
   ...brewControls,
