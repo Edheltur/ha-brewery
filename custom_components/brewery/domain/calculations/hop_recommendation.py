@@ -1,6 +1,6 @@
 """Plan whole-batch SMPH hop doses for a scaled recipe."""
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from fractions import Fraction
 from math import inf, isfinite, nextafter
@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     from .hop_aging import AgingEstimate
     from .hot_wort_profile import HotProfile
     from .smph_forecast import Flocculation, HopForm
+    from .smph_kinetic_bounds import BoundsFailure, HotKineticBounds
     from .smph_kinetics import HotKinetics
 
 type Forecast = BatchForecast | ForecastUnavailable
@@ -308,6 +309,9 @@ class _Comparison:
     upper: Fraction
     budget: int | WorkBudget
     cell_budget: int | WorkBudget
+    kinetic_bounds: dict[int, HotKineticBounds | BoundsFailure] = field(
+        default_factory=dict
+    )
 
     def column(
         self, rows: tuple[HopPortion, ...], anchor: _Scale, fallback: Dose
@@ -338,6 +342,8 @@ class _Comparison:
             upper=upper,
             budget=self.budget,
             cell_budget=self.cell_budget,
+            kinetics=self.context.kinetics,
+            kinetic_bounds=self.kinetic_bounds,
             refine_cells_per_minute=self.context.refine_cells_per_minute,
             post_boil_ph=self.context.post_boil_ph,
             flocculation=self.context.flocculation,
@@ -499,6 +505,7 @@ def refine_hop_doses(
         expand=True,
         budget=budget,
         cell_budget=cell_budget,
+        kinetics=context.kinetics,
         refine_cells_per_minute=context.refine_cells_per_minute,
         post_boil_ph=context.post_boil_ph,
         flocculation=context.flocculation,
