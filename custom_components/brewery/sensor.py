@@ -1,15 +1,21 @@
 """Last manual spunding gauge reading."""
 
-from asyncio import Lock
+from asyncio import Lock, Task
 from typing import Any, override
 
-from homeassistant.components.sensor import RestoreSensor, SensorDeviceClass
+from homeassistant.components.sensor import (
+    RestoreSensor,
+    SensorDeviceClass,
+    SensorEntity,
+)
 from homeassistant.config_entries import ConfigEntry, ConfigSubentry
 from homeassistant.const import UnitOfPressure
-from homeassistant.core import Context, HomeAssistant
+from homeassistant.core import Context, HomeAssistant, callback
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
 
+from .adapters.hop_catalog import SIGNAL as HOP_CATALOG_SIGNAL
 from .adapters.spunding import (
     INITIAL_READING,
     MEASURED_AT,
@@ -29,12 +35,61 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     """Add one gauge reading per configured spunding device."""
+    async_add_entities([HopPackageCount(entry)])
     history = SpundingHistory(entry.runtime_data)
     for subentry in entry.get_subentries_of_type(SPUNDING):
         async_add_entities(
             [SpundingReading(subentry, history=history)],
             config_subentry_id=subentry.subentry_id,
         )
+
+
+class HopPackageCount(SensorEntity):
+    """Count complete, validated hop passports in the current storage."""
+
+    _attr_has_entity_name = True
+    _attr_should_poll = False
+    _attr_translation_key = "hop_packages_count"
+    entity_id = "sensor.brewery_hop_packages_count"
+    _attr_available = False
+
+    def __init__(self, entry: ConfigEntry[BreweryStorage]) -> None:
+        self._attr_unique_id = f"{entry.entry_id}_hop_packages_count"
+        self._storage = entry.runtime_data
+        self._task: Task[None] | None = None
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            async_dispatcher_connect(self.hass, HOP_CATALOG_SIGNAL, self._refresh)
+        )
+        self.async_on_remove(self._cancel_refresh)
+        await self._read_count()
+
+    @callback
+    def _cancel_refresh(self) -> None:
+        if self._task is not None:
+            self._task.cancel()
+
+    @callback
+    def _refresh(self) -> None:
+        self._cancel_refresh()
+        self._task = self.hass.async_create_task(
+            self._update_count(), eager_start=False
+        )
+
+    async def _read_count(self) -> None:
+        snapshot = await self._storage.hop_catalog.snapshot()
+        rows = snapshot.packages
+        self._attr_available = rows is not None
+        self._attr_native_value = None if rows is None else len(rows)
+
+    async def _update_count(self) -> None:
+        previous = self.native_value, self.available
+        await self._read_count()
+        if previous != (self.native_value, self.available):
+            self.async_write_ha_state()
 
 
 class SpundingReading(RestoreSensor):

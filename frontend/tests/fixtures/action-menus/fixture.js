@@ -25,6 +25,7 @@ import {
   assignedRange,
   startHop,
   installPassportControls,
+  subscribePassports,
 } from "./data/hops.js";
 import {
   carbonationHandlers,
@@ -118,6 +119,15 @@ if (primingVisual) {
     };
   }
 }
+if (params.has("hopPassport")) {
+  const { load } = await import("./runtime.js");
+  const { D5: i18nContext } = load(97403);
+  // The standalone fixture has no HA shell to provide the country picker's locale.
+  document.addEventListener("context-request", (event) => {
+    if (event.context === i18nContext && event.composedPath()[0]?.localName === "ha-country-picker")
+      event.callback({ locale: { language }, localize: () => undefined });
+  });
+}
 let failBrewSubscription = false;
 window.fixture = {
   ...brewControls,
@@ -170,6 +180,10 @@ const calls = [];
 window.calls = calls;
 
 connection.subscribeMessage = async (cb, msg) => {
+  if (msg.type === "brewery/hop_packages/subscribe") {
+    calls.push(msg);
+    return subscribePassports(cb);
+  }
   if (msg.type === "brewery/brews/subscribe") {
     if (blockerScenario || params.has("visualEvidence")) calls.push(msg);
     if (failBrewSubscription) {

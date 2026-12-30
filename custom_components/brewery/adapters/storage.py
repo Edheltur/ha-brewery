@@ -17,6 +17,7 @@ from ..domain.storage.sqlite import (  # noqa: TID252
 )
 from ..serialization import strict_json  # noqa: TID252
 from .catalog_events import prepare_catalog_commit
+from .hop_catalog import HopCatalog, read_packages
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping
@@ -149,6 +150,7 @@ class BreweryStorage:
     def __init__(self, hass: HomeAssistant, path: Path) -> None:
         self._hass = hass
         self._path = path
+        self.hop_catalog = HopCatalog(hass, lambda: self.async_run(read_packages))
         self._access = storage_access(hass)
         self._closed = False
 

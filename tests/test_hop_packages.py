@@ -6,9 +6,10 @@ from shutil import copyfile, copytree
 from unittest.mock import patch
 from uuid import UUID
 
-from ws_support import WebSocketTestCase, receive
+from ws_support import DelayedStorageReply, WebSocketTestCase, receive
 
 from custom_components.brewery import async_setup_entry, async_unload_entry
+from custom_components.brewery.adapters.websocket import STORAGE
 from custom_components.brewery.backup import async_post_backup, async_pre_backup
 from custom_components.brewery.documents import hop_catalog
 from custom_components.brewery.documents.hop_catalog import (
@@ -27,6 +28,178 @@ _FACTS = {"name": "Northern Brewer", "observed_on": "2026-12-26"}
 class HopPackageWebSocketTest(WebSocketTestCase):
     async def _package(self, command: str, **fields: object) -> dict:
         return await self._command(command, namespace="hop_packages", **fields)
+
+    async def test_subscribers_follow_confirmed_writes_before_the_writer_ack(
+        self,
+    ) -> None:
+        writer, writer_events = self.client, self.replies
+        other = self._connect(admin=True)
+        other_events = self.replies
+        self.addCleanup(other.async_handle_close)
+        for socket, events in ((writer, writer_events), (other, other_events)):
+            socket.async_handle({"id": 1, "type": "brewery/hop_packages/subscribe"})
+            self.assertTrue((await receive(events))["success"])
+            self.assertEqual((await receive(events))["event"]["packages"], [])
+
+        held_results = []
+        send_result = type(writer).send_result
+
+        def hold_create_ack(socket, msg_id, result=None):
+            if socket is writer and msg_id == 2:
+                held_results.append(result)
+            else:
+                send_result(socket, msg_id, result)
+
+        with patch.object(type(writer), "send_result", hold_create_ack):
+            writer.async_handle(
+                {"id": 2, "type": "brewery/hop_packages/create", "facts": _FACTS}
+            )
+            rows = (await receive(other_events))["event"]["packages"]
+            self.assertEqual((await receive(writer_events))["event"]["packages"], rows)
+            self.assertEqual(held_results, rows)
+            self.assertTrue(writer_events.empty())
+            (row,) = rows
+            package_id = row["package"]["id"]
+
+            # A second authenticated session can modify the committed row while
+            # the writer is still waiting for its own successful result.
+            self.client, self.replies = other, other_events
+            # Keep replies for commands separate from subscription events.
+            other.subscriptions.pop(1)()
+            conflict = await self._package(
+                "delete", package_id=package_id, expected_revision=2
+            )
+            self.assertEqual(conflict["error"]["code"], "revision_conflict")
+            await self.hass.async_block_till_done()
+            self.assertTrue(writer_events.empty())
+            updated = (
+                await self._package(
+                    "update",
+                    package_id=package_id,
+                    expected_revision=1,
+                    facts={**_FACTS, "notes": "external"},
+                )
+            )["result"]
+            self.assertEqual(
+                (await receive(writer_events))["event"]["packages"], [updated]
+            )
+            self.assertTrue(
+                (
+                    await self._package(
+                        "delete", package_id=package_id, expected_revision=2
+                    )
+                )["success"]
+            )
+            self.assertEqual((await receive(writer_events))["event"]["packages"], [])
+            send_result(writer, 2, held_results[0])
+            self.assertEqual((await receive(writer_events))["result"], row)
+            self.assertTrue(writer_events.empty())
+
+        writer.async_handle_close()
+        self.assertFalse(writer.subscriptions)
+        await self._package("create", facts=_FACTS)
+        await self.hass.async_block_till_done()
+        self.assertTrue(writer_events.empty())
+
+    async def test_initial_and_reconnected_subscription_publish_only_latest_snapshot(
+        self,
+    ):
+        storage = self.hass.data[STORAGE]
+        expected = []
+        for phase in ("initial", "reconnect"):
+            with self.subTest(phase=phase):
+                storage.hop_catalog.invalidate()
+                reader = self._connect(admin=False)
+                events = self.replies
+                self.addCleanup(reader.async_handle_close)
+                self.client = self._connect(admin=True)
+                captured, release = asyncio.Event(), asyncio.Event()
+                delayed = DelayedStorageReply(storage.async_run, captured, release)
+                with patch.object(storage, "async_run", side_effect=delayed.hold_reply):
+                    reader.async_handle(
+                        {"id": 1, "type": "brewery/hop_packages/subscribe"}
+                    )
+                    self.assertTrue((await receive(events))["success"])
+                    try:
+                        await asyncio.wait_for(captured.wait(), 5)
+                        self.assertTrue(events.empty())
+                        expected.append(
+                            (
+                                await self._package(
+                                    "create", facts={**_FACTS, "notes": phase}
+                                )
+                            )["result"]
+                        )
+                        self.assertCountEqual(
+                            (await receive(events))["event"]["packages"], expected
+                        )
+                    finally:
+                        release.set()
+                    await self.hass.async_block_till_done()
+                    self.assertTrue(events.empty())
+                    self.assertEqual(list(reader.subscriptions), [1])
+                reader.async_handle_close()
+                self.assertFalse(reader.subscriptions)
+
+    async def test_late_write_results_follow_newer_external_snapshots(self):
+        for command, external in (
+            ("create", "update"),
+            ("update", "update"),
+            ("update", "delete"),
+            ("delete", "update_other"),
+        ):
+            with self.subTest(command=command, external=external):
+                await self._late_write_result(command, external)
+
+    async def _late_write_result(self, command, external):
+        writer = self._connect(admin=True)
+        events = self.replies
+        self.addCleanup(writer.async_handle_close)
+        self.client = self._connect(admin=True)
+        original = (await self._package("create", facts=_FACTS))["result"]
+        other_row = (await self._package("create", facts=_FACTS))["result"]
+        writer.async_handle({"id": 1, "type": "brewery/hop_packages/subscribe"})
+        self.assertTrue((await receive(events))["success"])
+        await receive(events)
+
+        send = type(writer).send_result
+        held = []
+
+        def send_or_hold(socket, msg_id, result=None):
+            if socket is writer and msg_id == 2:
+                held.append(result)
+            else:
+                send(socket, msg_id, result)
+
+        msg = {"id": 2, "type": f"brewery/hop_packages/{command}"}
+        if command != "create":
+            msg.update(package_id=original["package"]["id"], expected_revision=1)
+        if command != "delete":
+            msg.update(facts={**_FACTS, "notes": "writer"})
+        with patch.object(type(writer), "send_result", send_or_hold):
+            writer.async_handle(msg)
+            committed = (await receive(events))["event"]["packages"]
+            self.assertEqual(len(held), 1)
+            self.assertTrue(events.empty())
+            target = other_row if external == "update_other" else held[0]
+            args = {
+                "package_id": target["package"]["id"],
+                "expected_revision": target["revision"],
+            }
+            if external != "delete":
+                args["facts"] = {**_FACTS, "notes": "external"}
+            result = await self._package(external.split("_")[0], **args)
+            self.assertTrue(result["success"])
+            latest = [
+                row for row in committed if row["package"]["id"] != args["package_id"]
+            ]
+            if external != "delete":
+                latest.append(result["result"])
+            self.assertCountEqual((await receive(events))["event"]["packages"], latest)
+            send(writer, 2, held[0])
+            self.assertEqual((await receive(events))["result"], held[0])
+            self.assertTrue(events.empty())
+        writer.async_handle_close()
 
     async def test_search_returns_distinct_explicit_catalog_keys(self) -> None:
         self.client = self._connect(admin=False)

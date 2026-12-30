@@ -8,7 +8,22 @@ The **Hopping** summary on **Brewing** groups effective doses by stage and step 
 
 ## Manage hop packages
 
-Add **Brewery — Hop packages** to a dashboard or Panel. Select a row to edit it, or use **New passport**. Administrators can delete a passport after confirming. **Refresh** reads changes saved in another card. If a change could not be verified and you return in the same recoverable card session, read the current passports and confirm that you checked the outcome before making another change.
+Add **Brewery — Hop packages** to a dashboard or Panel. Select a row to edit it, or use **New passport**. Administrators can delete a passport after confirming. The catalog and the package picker update when another session saves changes or when the connection returns. A passport already assigned to an addition keeps its saved details. If a change could not be verified and you return in the same recoverable card session, read the current passports and confirm that you checked the outcome before making another change.
+
+Use a native Home Assistant tile to open the existing `hops` dashboard view from an ingredients section. The sensor counts registered passports. It shows zero for an empty catalog and Home Assistant’s unavailable state when the catalog cannot be read. If you renamed the entity or Home Assistant added a suffix, select its actual entity ID in the tile.
+
+```yaml
+type: tile
+entity: sensor.brewery_hop_packages_count
+name: Hops
+icon: mdi:hops
+tap_action:
+  action: navigate
+  navigation_path: hops
+icon_tap_action:
+  action: navigate
+  navigation_path: hops
+```
 
 ## From package to plan
 

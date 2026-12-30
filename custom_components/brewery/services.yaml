@@ -3,6 +3,7 @@ record_spunding_pressure:
     entity:
       - integration: brewery
         domain: sensor
+        device_class: pressure
   fields:
     pressure:
       required: true

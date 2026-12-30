@@ -9,6 +9,7 @@ import type { HomeAssistant } from "../../websocket/home-assistant";
 import { installBreweryCardFixture } from "../fixtures/brewery-card";
 import { dialogButton, manageDeleteDialog } from "../fixtures/brewery-card-dialogs";
 import { waitForUi } from "../wait-for-ui";
+import { PassportSubscription } from "../fixtures/passport-subscription";
 
 installBreweryCardFixture();
 beforeAll(() => customElements.define("ha-country-picker", class extends HTMLElement {}));
@@ -42,12 +43,20 @@ async function flush() {
 async function mount(
   call: (request: Record<string, unknown>) => unknown,
   admin = false,
-  options: { initialName?: string; controlPreview?: boolean } = {},
+  options: { initialName?: string; controlPreview?: boolean; autoEvents?: boolean } = {},
 ) {
   const dialog = manageDeleteDialog(onTestFinished);
-  const request = vi.fn(async (message: Record<string, unknown>) => call(message));
+  const request = vi.fn(async (message: Record<string, unknown>) => {
+    const result = await call(message);
+    if (options.autoEvents !== false && [create, update, remove].includes(String(message.type)))
+      connection.commit(result as HopPassport | null, message.package_id);
+    return result;
+  });
+  const connection = new PassportSubscription();
+  connection.read = request;
   const client = shallowRef<HomeAssistant>({
     language: "en",
+    connection,
     user: { id: "brewer", is_admin: admin },
     callWS: <T>(message: Record<string, unknown>) =>
       (message.type === previewCommand && !options.controlPreview
@@ -133,6 +142,40 @@ async function mount(
     answerDeletion,
   };
 }
+
+it("keeps the picker's draft and selection through external updates and deletion", async () => {
+  const original = passport("original");
+  const other = passport("other");
+  other.package.facts.name = "Cascade";
+  const ui = await mount(() => [original, other]);
+  const connection = ui.client.value.connection as PassportSubscription;
+  ui.selectedId.value = "original";
+  await ui.edit();
+  await ui.input(".passport-editor > label ha-input", "Unsaved draft");
+
+  const changed = structuredClone(original);
+  changed.package.facts.name = "External update";
+  changed.revision = 2;
+  connection.publish([changed, other]);
+  await flush();
+  expect(ui.host.querySelector(".passport-choice[aria-current='true']")?.textContent).toContain(
+    "External update",
+  );
+  connection.publish([other]);
+  await flush();
+  expect(ui.host.querySelector<HTMLInputElement>(".passport-editor > label ha-input")?.value).toBe(
+    "Unsaved draft",
+  );
+  expect(ui.picked).not.toHaveBeenCalled();
+  await ui.click("Cancel");
+  expect(ui.host.querySelector(".passport-choice")?.textContent).toContain("Cascade");
+  expect(ui.host.querySelector(".passport-choice[aria-current='true']")).toBeNull();
+  expect(ui.selectedId.value).toBe("original");
+  expect(ui.closed).not.toHaveBeenCalled();
+  await ui.back();
+  expect(ui.closed).toHaveBeenCalledOnce();
+  expect(ui.request.mock.calls.map(([message]) => message.type)).toEqual([list]);
+});
 
 it("selects colliding passports by ID and saves a comma AA with month precision and explicit origin", async () => {
   const first = passport("first");
@@ -271,6 +314,7 @@ it.each(["context", "user"] as const)(
     const ui = await mount(
       (message) => (message.type === list ? (inB ? listB.promise : [first]) : late.promise),
       true,
+      { autoEvents: false },
     );
     await ui.edit();
     await ui.input(".decimal input", "0");
@@ -402,16 +446,12 @@ it.each([
   async (command, ack) => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const row = passport("first");
-    const readyConnection = (): NonNullable<HomeAssistant["connection"]> => ({
-      connected: true,
-      addEventListener() {},
-      removeEventListener() {},
-      subscribeMessage: async () => async () => {},
-    });
+    const readyConnection = (read: PassportSubscription["read"]) =>
+      Object.assign(new PassportSubscription(), { read });
     const reply = Promise.withResolvers<HopPassport | null>();
     const freshRead = Promise.withResolvers<HopPassport[]>();
     const ui = await mount((message) => (message.type === list ? [row] : reply.promise), true);
-    ui.client.value = { ...ui.client.value, connection: readyConnection() };
+    ui.client.value = { ...ui.client.value, connection: readyConnection(ui.request) };
     await flush();
     if (command === update) {
       await ui.edit();
@@ -429,7 +469,7 @@ it.each([
     const requestB = vi.fn((_message: Record<string, unknown>) => freshRead.promise);
     ui.client.value = {
       ...ui.client.value,
-      connection: readyConnection(),
+      connection: readyConnection(() => freshRead.promise),
       callWS: <T>(message: Record<string, unknown>) => requestB(message) as Promise<T>,
     };
     await flush();
@@ -897,12 +937,11 @@ it("retains a new draft across a replaced list read and starts creation with cur
   });
   const commands = () => ui.request.mock.calls.map(([request]) => request.type);
   const listeners = new EventTarget();
-  const socket = {
-    connected: true,
+  const socket = Object.assign(new PassportSubscription(), {
+    read: ui.request,
     addEventListener: listeners.addEventListener.bind(listeners),
     removeEventListener: listeners.removeEventListener.bind(listeners),
-    subscribeMessage: async () => async () => {},
-  } as NonNullable<HomeAssistant["connection"]>;
+  });
   await ui.click("New passport");
   await ui.input(".passport-editor > label ha-input", "Retained draft");
 
@@ -958,12 +997,7 @@ it("allows cancelling an unverified draft and confirms an empty list after retry
   await ui.click("New passport");
   ui.client.value = {
     ...ui.client.value,
-    connection: {
-      connected: true,
-      addEventListener() {},
-      removeEventListener() {},
-      subscribeMessage: async () => async () => {},
-    },
+    connection: Object.assign(new PassportSubscription(), { read: ui.request }),
   };
   await flush();
   await ui.click("Cancel");
@@ -1085,12 +1119,11 @@ it("reports a socket close during a list read and refreshes once on ready", asyn
     return reads.shift()!.promise;
   });
   const listeners = new EventTarget();
-  const socket = {
-    connected: true,
+  const socket = Object.assign(new PassportSubscription(), {
+    read: ui.request,
     addEventListener: listeners.addEventListener.bind(listeners),
     removeEventListener: listeners.removeEventListener.bind(listeners),
-    subscribeMessage: async () => async () => {},
-  } as NonNullable<HomeAssistant["connection"]>;
+  });
   const code = () => ui.host.querySelector(".list-error code")?.textContent;
   ui.client.value = { ...ui.client.value, connection: socket };
   await flush();

@@ -1,5 +1,6 @@
 import json
 from asyncio import Event, create_task, gather, get_running_loop, wait_for
+from contextlib import closing
 from copy import deepcopy
 from datetime import timedelta
 from functools import partial
@@ -24,6 +25,7 @@ from homeassistant.core import Context, HomeAssistant, callback
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.exceptions import (
     HomeAssistantError,
+    ServiceNotSupported,
     ServiceValidationError,
     Unauthorized,
 )
@@ -50,7 +52,9 @@ from custom_components.brewery.sensor import SpundingReading
 COMPONENTS = Path(__file__).resolve().parents[1] / "custom_components"
 
 
-class SpundingTest(WebSocketTestCase):
+class _SpundingTestCase(WebSocketTestCase):
+    with_recorder = False
+
     async def _start(self) -> None:
         directory = Path(self.directory)
         (directory / "custom_components").symlink_to(
@@ -84,6 +88,14 @@ class SpundingTest(WebSocketTestCase):
                 AsyncMock(return_value="127.0.0.1"),
             )
         )
+        if self.with_recorder:
+            async_initialize_recorder(self.hass)
+            self.assertTrue(
+                await async_setup_component(
+                    self.hass, "recorder", {"recorder": {"commit_interval": 0}}
+                )
+            )
+            self.hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
         self.assertTrue(await async_setup_component(self.hass, DOMAIN, {}))
 
     async def add_valve(self, **data):
@@ -132,6 +144,174 @@ class SpundingTest(WebSocketTestCase):
             blocking=True,
             context=context,
         )
+
+
+class SpundingTest(_SpundingTestCase):
+    async def test_hop_catalog_reload_discards_held_read_and_recovers_count(self):
+        from sqlite3 import connect
+
+        from ws_support import DelayedStorageReply
+
+        from custom_components.brewery.adapters.websocket import STORAGE
+
+        entity_id = "sensor.brewery_hop_packages_count"
+        await self.hass.async_block_till_done()
+        self.assertEqual(self.hass.states.get(entity_id).state, "0")
+        with self.assertRaises(ServiceNotSupported):
+            await self.record(entity_id, 0.5)
+
+        socket = self._connect(admin=False)
+        events = self.replies
+        self.addCleanup(socket.async_handle_close)
+        socket.async_handle({"id": 1, "type": "brewery/hop_packages/subscribe"})
+        self.assertTrue((await receive(events))["success"])
+        self.assertEqual((await receive(events))["event"]["packages"], [])
+        self.client = self._connect(admin=True)
+        facts = {"name": "Northern Brewer", "observed_on": "2026-12-30"}
+        valid = (await self._command("create", namespace="hop_packages", facts=facts))[
+            "result"
+        ]
+        self.assertEqual((await receive(events))["event"]["packages"], [valid])
+        invalid = (
+            await self._command("create", namespace="hop_packages", facts=facts)
+        )["result"]
+        self.assertCountEqual(
+            (await receive(events))["event"]["packages"], [valid, invalid]
+        )
+        await self.hass.async_block_till_done()
+        self.assertEqual(self.hass.states.get(entity_id).state, "2")
+
+        path = Path(self.directory) / ".storage" / DOMAIN / "brewery.sqlite3"
+        obsolete = deepcopy(invalid["package"])
+        obsolete["facts"]["purchased"] = {
+            "precision": "month",
+            "value": "2026-12",
+            "source": "reported",
+        }
+
+        def put_payload(payload):
+            with closing(connect(path)) as db, db:
+                db.execute(
+                    "UPDATE documents SET payload = ? "
+                    "WHERE document_type = 'hop_package' AND document_id = ?",
+                    (json.dumps(payload), invalid["package"]["id"]),
+                )
+
+        old = self.entry.runtime_data
+        captured, release = Event(), Event()
+        delayed = DelayedStorageReply(old.async_run, captured, release)
+        with patch.object(old, "async_run", side_effect=delayed.hold_reply):
+            old.hop_catalog.invalidate()
+            try:
+                await wait_for(captured.wait(), 5)
+                self.assertTrue(
+                    await self.hass.config_entries.async_unload(self.entry.entry_id)
+                )
+                self.assertEqual(
+                    (await receive(events))["event"],
+                    {"packages": None, "error": "hop_packages_unavailable"},
+                )
+                gap = self.hass.states.get(entity_id)
+                self.assertTrue(gap is None or gap.state == "unavailable")
+            finally:
+                release.set()
+            await self.hass.async_block_till_done()
+            self.assertTrue(events.empty())
+
+        forward = self.hass.config_entries.async_forward_entry_setups
+
+        async def forward_without_registry(entry, platforms):
+            self.assertNotIn(STORAGE, self.hass.data)
+            await forward(entry, platforms)
+            self.assertEqual(self.hass.states.get(entity_id).state, "2")
+
+        with patch.object(
+            self.hass.config_entries,
+            "async_forward_entry_setups",
+            forward_without_registry,
+        ):
+            self.assertTrue(
+                await self.hass.config_entries.async_setup(self.entry.entry_id)
+            )
+        self.assertCountEqual(
+            (await receive(events))["event"]["packages"], [valid, invalid]
+        )
+        self.assertEqual(self.hass.states.get(entity_id).state, "2")
+        self.assertTrue(events.empty())
+
+        await self.hass.async_add_executor_job(put_payload, obsolete)
+        self.assertTrue(
+            await self.hass.config_entries.async_unload(self.entry.entry_id)
+        )
+        self.assertEqual(
+            (await receive(events))["event"]["error"], "hop_packages_unavailable"
+        )
+        self.assertTrue(await self.hass.config_entries.async_setup(self.entry.entry_id))
+        self.assertEqual(
+            (await receive(events))["event"],
+            {"packages": None, "error": "invalid_storage"},
+        )
+        self.assertEqual(self.hass.states.get(entity_id).state, "unavailable")
+        self.assertTrue(events.empty())
+
+        await self.hass.async_add_executor_job(put_payload, invalid["package"])
+        readback = await self._command("list", namespace="hop_packages")
+        self.assertCountEqual(readback["result"], [valid, invalid])
+        self.assertCountEqual(
+            (await receive(events))["event"]["packages"], readback["result"]
+        )
+        await self.hass.async_block_till_done()
+        self.assertEqual(self.hass.states.get(entity_id).state, "2")
+        self.assertTrue(events.empty())
+
+        package_id = valid["package"]["id"]
+        socket.async_handle(
+            {
+                "id": 2,
+                "type": "brewery/hop_packages/delete",
+                "package_id": package_id,
+                "expected_revision": 1,
+            }
+        )
+        self.assertEqual((await receive(events))["error"]["code"], "unauthorized")
+        await self.hass.async_block_till_done()
+        self.assertTrue(events.empty())
+        self.assertEqual(self.hass.states.get(entity_id).state, "2")
+
+        with self._denied_sqlite_commit():
+            failed = await self._command(
+                "create", namespace="hop_packages", facts=facts
+            )
+        self.assertEqual(failed["error"]["code"], "unknown_error")
+        await self.hass.async_block_till_done()
+        self.assertTrue(events.empty())
+        self.assertEqual(self.hass.states.get(entity_id).state, "2")
+
+        updated = (
+            await self._command(
+                "update",
+                namespace="hop_packages",
+                package_id=package_id,
+                expected_revision=1,
+                facts={**facts, "notes": "updated"},
+            )
+        )["result"]
+        self.assertCountEqual(
+            (await receive(events))["event"]["packages"], [updated, invalid]
+        )
+        await self.hass.async_block_till_done()
+        self.assertEqual(self.hass.states.get(entity_id).state, "2")
+        deleted = await self._command(
+            "delete",
+            namespace="hop_packages",
+            package_id=package_id,
+            expected_revision=2,
+        )
+        self.assertTrue(deleted["success"])
+        self.assertEqual((await receive(events))["event"]["packages"], [invalid])
+        await self.hass.async_block_till_done()
+        self.assertEqual(self.hass.states.get(entity_id).state, "1")
+        self.assertTrue(events.empty())
 
     async def test_native_lifecycle_and_permissions(self):
         first = await self.add_valve(name="First", max_pressure=2, initial_setpoint=0)
@@ -296,46 +476,6 @@ class SpundingTest(WebSocketTestCase):
         }
         self.assertEqual(events[1], {"brews": []})
         self.assertIn("batches", events[2]["catalogs"])
-
-    async def test_repeated_readings_reach_sqlite_recorder(self):
-        async_initialize_recorder(self.hass)
-        self.assertTrue(
-            await async_setup_component(
-                self.hass, "recorder", {"recorder": {"commit_interval": 0}}
-            )
-        )
-        self.hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
-        valve = await self.add_valve(name="History")
-        _, sensor = self.entities(valve)
-        start = dt_util.utcnow()
-        times = [start, start + timedelta(seconds=1)]
-        with patch("custom_components.brewery.adapters.spunding.dt_util") as clock:
-            clock.utcnow.side_effect = times
-            await self.record(sensor, 1.25)
-            await self.record(sensor, 1.25)
-        await self.hass.async_block_till_done()
-        recorder = get_instance(self.hass)
-        # Queue a barrier even if the worker has just dequeued the last state.
-        committed = get_running_loop().create_future()
-        recorder.queue_task(SynchronizeTask(committed))
-        await wait_for(committed, 5)
-        read_history = partial(
-            get_significant_states,
-            self.hass,
-            start,
-            dt_util.utcnow() + timedelta(seconds=1),
-            [sensor],
-            include_start_time_state=False,
-            significant_changes_only=False,
-        )
-        result = await recorder.async_add_executor_job(read_history)
-        self.assertEqual(
-            [
-                (float(row.state), row.attributes["measured_at"])
-                for row in result[sensor]
-            ],
-            [(1.25, time.isoformat()) for time in times],
-        )
 
     async def test_live_fact_failure_keeps_state_and_success_serializes(self):
         entered, release = Event(), Event()
@@ -1060,3 +1200,40 @@ class SpundingTest(WebSocketTestCase):
         await restart()
         self.assertEqual(float(self.hass.states.get(setpoint).state), 3)
         self.assertEqual((await read()).revision, corrected.revision)
+
+
+class SpundingRecorderTest(_SpundingTestCase):
+    with_recorder = True
+
+    async def test_repeated_readings_reach_sqlite_recorder(self):
+        valve = await self.add_valve(name="History")
+        _, sensor = self.entities(valve)
+        start = dt_util.utcnow()
+        times = [start, start + timedelta(seconds=1)]
+        with patch("custom_components.brewery.adapters.spunding.dt_util") as clock:
+            clock.utcnow.side_effect = times
+            await self.record(sensor, 1.25)
+            await self.record(sensor, 1.25)
+        await self.hass.async_block_till_done()
+        recorder = get_instance(self.hass)
+        # Queue a barrier even if the worker has just dequeued the last state.
+        committed = get_running_loop().create_future()
+        recorder.queue_task(SynchronizeTask(committed))
+        await wait_for(committed, 5)
+        read_history = partial(
+            get_significant_states,
+            self.hass,
+            start,
+            dt_util.utcnow() + timedelta(seconds=1),
+            [sensor],
+            include_start_time_state=False,
+            significant_changes_only=False,
+        )
+        result = await recorder.async_add_executor_job(read_history)
+        self.assertEqual(
+            [
+                (float(row.state), row.attributes["measured_at"])
+                for row in result[sensor]
+            ],
+            [(1.25, time.isoformat()) for time in times],
+        )

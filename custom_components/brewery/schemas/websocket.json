@@ -280,6 +280,19 @@
       "required": ["batch_id", "recipe_id", "recipe_name", "started_at"],
       "additionalProperties": false
     },
+    "HopCatalogEvent": {
+      "title": "HopCatalogEvent",
+      "type": "object",
+      "properties": {
+        "packages": {
+          "type": ["array", "null"],
+          "items": {"$ref": "#/$defs/HopPackageResult"}
+        },
+        "error": {"enum": [null, "invalid_storage", "hop_packages_unavailable"]}
+      },
+      "required": ["packages", "error"],
+      "additionalProperties": false
+    },
     "CatalogEvent": {
       "title": "CatalogEvent",
       "type": "object",
@@ -1815,6 +1828,16 @@
           "required": ["request", "result"],
           "additionalProperties": false
         },
+        "brewery/hop_packages/subscribe": {
+          "type": "object",
+          "description": "Acknowledge, then send the initial and subsequent HopCatalogEvent snapshots.",
+          "properties": {
+            "request": {"type": "object", "properties": {}, "required": [], "additionalProperties": false},
+            "result": {"type": "null"}
+          },
+          "required": ["request", "result"],
+          "additionalProperties": false
+        },
         "brewery/hop_packages/list": {
           "type": "object",
           "properties": {
@@ -2569,6 +2592,7 @@
         "brewery/hop_packages/preview",
         "brewery/hop_packages/search",
         "brewery/hop_packages/list",
+        "brewery/hop_packages/subscribe",
         "brewery/hop_packages/get",
         "brewery/hop_packages/create",
         "brewery/hop_packages/update",

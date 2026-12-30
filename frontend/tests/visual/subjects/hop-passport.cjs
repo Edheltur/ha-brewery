@@ -591,13 +591,15 @@ async function checkNewPassport(page, card) {
   });
   const choice = card.locator(".passport-choice").filter({ hasText: "Magnum — пробная пачка" });
   const reads = () =>
-    page.evaluate(() => window.calls.filter(({ type }) => type === "brewery/hop_packages/list"));
+    page.evaluate(() =>
+      window.calls.filter(({ type }) => type === "brewery/hop_packages/subscribe"),
+    );
   const readsBefore = await reads();
   await choice.click();
   await card.getByRole("button", { name: "Заменить пачку" }).click();
   await choice.waitFor();
   assert.equal(await choice.getAttribute("aria-current"), "true");
-  assert.deepEqual(await reads(), [...readsBefore, { type: "brewery/hop_packages/list" }]);
+  assert.deepEqual(await reads(), [...readsBefore, { type: "brewery/hop_packages/subscribe" }]);
   await choice.locator("..").locator("ha-icon-button").click();
   await editor.waitFor();
   assert.equal(await notes.inputValue(), create.facts.notes);
