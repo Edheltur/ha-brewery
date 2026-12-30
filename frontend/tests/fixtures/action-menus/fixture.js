@@ -205,10 +205,34 @@ const handlers = {
   ...carbonationHandlers,
   ...brewHandlers,
 };
+let heldPreviewRecipe;
 const callWS = async (msg) => {
   if (waterPlanning) msg.id = ++waterMessageId;
   calls.push(msg);
 
+  if (
+    params.has("previewPocLateRecipe") &&
+    msg.type === "brewery/recipes/get" &&
+    !heldPreviewRecipe
+  ) {
+    const current = handlers[msg.type](msg);
+    return new Promise((resolve) => {
+      heldPreviewRecipe = window.fixture.releasePreviewRecipe = () =>
+        resolve({
+          ...current,
+          recipe: {
+            ...current.recipe,
+            beerjson: { ...current.recipe.beerjson, name: "Stale recipe" },
+          },
+        });
+    });
+  }
+  if (params.has("previewPocRejectRecipe") && msg.type === "brewery/recipes/get") {
+    throw { code: "unauthorized" };
+  }
+  if (msg.type === "brewery/recipes/get" && msg.recipe_id === "preview-poc-missing") {
+    throw { code: "recipe_not_found" };
+  }
   if (!Object.hasOwn(handlers, msg.type)) throw Error(msg.type);
   return handlers[msg.type](msg);
 };

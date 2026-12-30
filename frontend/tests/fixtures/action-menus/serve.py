@@ -3,6 +3,7 @@
 import argparse
 import json
 import re
+import shutil
 import sys
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -62,7 +63,13 @@ def main():
     parser.add_argument("--close-http-connections", action="store_true")
     parser.add_argument("--measurement-states", type=Path)
     parser.add_argument("--card", type=Path, help="Override the built card directory")
+    parser.add_argument(
+        "--export", type=Path, help="Copy the prepared fixture into a new directory"
+    )
+    parser.add_argument("--asset-prefix", choices=("/ha-brewery/preview",))
     args = parser.parse_args()
+    if args.asset_prefix and not args.export:
+        parser.error("--asset-prefix requires --export")
     fixture = Path(__file__).resolve().parent
     repo = fixture.parents[3]
     assets = args.frontend.resolve() / "frontend_latest"
@@ -163,6 +170,20 @@ def main():
             'else if (params.has("coldPassport")) load(7108);\n'
             'else if (!params.has("primingVisual")) loadEditors();\n'
         )
+        if args.export:
+            shutil.copytree(root, args.export)
+            if args.asset_prefix:
+                scripts = (args.export / "ha").glob("*.js")
+                for script in (args.export / "runtime.js", *scripts):
+                    source = script.read_bytes()
+                    patched = re.sub(
+                        rb"""(["'`])/static/(mdi|locale-data)/""",
+                        rb"\1" + args.asset_prefix.encode() + rb"/static/\2/",
+                        source,
+                    )
+                    if source != patched:
+                        script.write_bytes(patched)
+            return
         with ThreadingHTTPServer(
             ("127.0.0.1", args.port),
             partial(
