@@ -106,7 +106,10 @@ class TestHotKineticBounds(unittest.TestCase):
                 assert profile.inputs is not None
                 original = exact_temperatures(profile.inputs)
                 point = Interval.point
-                curve = _exponential(point(boil), point(100), point(20), point(rate))
+                curve = replace(
+                    _exponential(point(boil), point(100), point(20), point(rate)),
+                    immersion_exponential=True,
+                )
                 with patch(
                     "custom_components.brewery.domain.calculations.smph_kinetic_bounds.exact_temperatures",
                     return_value=(original[0], curve),

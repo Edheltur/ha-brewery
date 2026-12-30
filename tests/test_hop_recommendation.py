@@ -405,6 +405,35 @@ class HopRecommendationTest(unittest.TestCase):
                     )
                     self.assertEqual(result.suggested.grams, (20, 4))
 
+    def test_localization_and_dosing_must_both_be_confirmed(self):
+        from custom_components.brewery.domain.calculations.smph_search import _Box
+
+        dosing = _Dosing((replace(_HOPS, grams=1),), (True,), Fraction(60))
+        for low, high, expected in (
+            (30.912, 30.918, (30.9,)),
+            (30.91176, 30.92401, None),
+            (30.949, 30.951, None),
+        ):
+            with self.subTest(low=low, high=high):
+                factor = (low + high) / 2
+                search = _Search(
+                    lambda _: None,
+                    lambda _: 0.004,
+                    Interval.point(0),
+                    Interval.point(0),
+                    Interval.point(1),
+                    WorkBudget(10),
+                    None,
+                    lambda root: dosing.localized(root) is not None,
+                )
+                residual = Interval(Decimal("-0.004"), Decimal("0.004"))
+                root = search.verify(
+                    factor, _Box(low, high), Enclosure(residual, Interval.point(1))
+                )
+                self.assertEqual(
+                    dosing.localized(root) if root is not None else None, expected
+                )
+
     def test_exact_binary64_rounding_point_and_crossing_bracket(self):
         dosing = _Dosing((_HOPS,), (True,), Fraction(45))
         below = _root(1.0025)
