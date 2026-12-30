@@ -580,17 +580,28 @@ export const brewControls = {
           break;
       }
     }
-    if (scenario === "boilDown") {
+    if (["boilPending", "boilHalf", "boilClose", "boilDown"].includes(scenario)) {
       const topUp = next.commands.find(({ name }) => name === "add_top_up_water");
       Object.assign(topUp.parameters, {
         boil_correction: true,
         kettle: {
-          volume_l: 32.6,
-          density_sg: 1.065,
+          volume_l: scenario === "boilPending" || scenario === "boilDown" ? 32.6 : 30.2425,
+          density_sg: { boilPending: 1.055, boilHalf: 1.055, boilClose: 1.072, boilDown: 1.065 }[
+            scenario
+          ],
+          density_stale: scenario === "boilHalf",
           target_sg: 1.072,
           planned_volume_l: 30.17,
         },
-        boil_down: { target_l: 29.17, evaporate_l: 3.43, yield_loss_l: 1, hops_added: true },
+        ...(scenario === "boilPending" && { reason: "boil_correction_pending_additions" }),
+        ...(scenario === "boilHalf" && {
+          reason: "missing_dilution_inputs",
+          missing_reading: "gravity",
+        }),
+        ...(scenario === "boilClose" && { close_to_target: true }),
+        ...(scenario === "boilDown" && {
+          boil_down: { target_l: 29.17, evaporate_l: 3.43, yield_loss_l: 1, hops_added: true },
+        }),
       });
       next.commands.push({
         kind: "action",

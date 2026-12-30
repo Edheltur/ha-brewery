@@ -32,7 +32,7 @@ If the latest checkpoint reading is unusable, verify the value and time in the l
 
 ## Gravity correction
 
-Brewery uses a dissolved-extract mass balance to suggest a water dose. Both current SG and target OG must be within 1.010–1.150 at 20 °C. Water doses round to 0.1 L. A dose below 0.05 L appears as “< 0.1 L” and leaves the entry blank. A difference of at most 0.001 SG is flagged as close to target. The suggested dose and estimated final volume depend on the readings and the composition of the wort. Mix and measure again after an actual addition.
+Brewery uses a dissolved-extract mass balance to suggest a water dose. Both current SG and target OG must be within 1.010–1.150 at 20 °C. Water doses round to 0.1 L. A dose below 0.05 L appears as “< 0.1 L” and leaves the entry blank. For extract brewing and mead, a difference of at most 0.001 SG is flagged as close to target. The suggested dose and estimated final volume depend on the readings and the composition of the wort. Mix and measure again after an actual addition.
 
 For all-grain brewing, complete the planned additions and measure gravity and volume again. When gravity is below target, the boil summary shows the volume to boil down to and how much wort to evaporate. Both volumes are at 20 °C. When the planned end-of-boil volume is available, the summary shows it and any expected yield loss. Additional boiling after adding hops may change bitterness. Check the result with fresh measurements. For high gravity, the dilution suggestion applies to the current wort before any further evaporation. Within 0.001 SG of target, no correction is needed. You can record water and ingredient additions directly on the boil screen.
 

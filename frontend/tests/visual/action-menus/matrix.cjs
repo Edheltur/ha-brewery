@@ -602,21 +602,15 @@ async function checkActionDetails(page, card, lang, dark) {
   await cancelForm();
   await checkFocus(wort.native);
 
-  await page.evaluate(() => window.fixture.setActionDetails("boil", "boilDown"));
   const advice = card.locator(".boil-correction");
-  await advice.waitFor();
-  assert.match(await advice.textContent(), /29[.,]17/);
-  assert.match(await advice.textContent(), /3[.,]43/);
-  assert.match(await advice.textContent(), ru ? /потеря выхода.*1\s*л/i : /yield loss.*1\s*L/i);
-  assert.match(await card.locator(".kettle dd").last().textContent(), /30[.,]2/);
   const hops = card.locator(".boil-correction-hops");
-  assert.ok((await hops.textContent()).includes(await brewMessage("boil_down_hops")));
-  for (const message of [advice, hops]) {
-    const metrics = await message.locator("span").evaluate((text) => {
+  const assertReadable = async (target) => {
+    const metrics = await target.evaluate((text) => {
       text.scrollIntoView({ block: "center", behavior: "instant" });
       const range = document.createRange();
       range.selectNodeContents(text);
       const lines = [...range.getClientRects()];
+      const bounds = text.getBoundingClientRect();
       return {
         font: parseFloat(getComputedStyle(text).fontSize),
         fits:
@@ -625,15 +619,54 @@ async function checkActionDetails(page, card, lang, dark) {
             ({ left, right, top, bottom, width, height }) =>
               width > 0 &&
               height > 0 &&
-              left >= 0 &&
-              right <= innerWidth &&
+              left >= Math.max(0, bounds.left) - 0.5 &&
+              right <= Math.min(innerWidth, bounds.right) + 0.5 &&
               top >= 0 &&
               bottom <= innerHeight,
           ),
       };
     });
     assert.deepEqual(metrics, { font: 28, fits: true });
+  };
+  const topUpRow = actionRow(card, topUpLabel);
+  for (const [scenario, key, gravity, volume] of [
+    ["boilPending", "boil_correction_pending_additions", "1.055", "32.6"],
+    ["boilHalf", "boil_correction_fresh_gravity", "1.055", "30.2"],
+    ["boilClose", "boil_correction_not_needed", "1.072", "30.2"],
+  ]) {
+    const expected = await brewMessage(key);
+    await page.evaluate((name) => window.fixture.setActionDetails("boil", name), scenario);
+    await advice.getByText(expected, { exact: true }).waitFor();
+    assert.equal(await card.getByText(expected, { exact: true }).count(), 1);
+    assert.equal(await topUpRow.locator(".command-detail").count(), 0);
+    assert.equal(await hops.count(), 0);
+    const kettle = card.locator(".kettle");
+    assert.equal(await kettle.locator("s").count(), scenario === "boilHalf" ? 1 : 0);
+    const local = (number) => (ru ? number.replace(".", ",") : number);
+    const values = (await kettle.locator("dd").allTextContents()).map((value) =>
+      value.trim().replace(/\s/g, " "),
+    );
+    const unit = ru ? "л" : "L";
+    assert.deepEqual(values, [
+      `${local(gravity)} SG`,
+      `${local("1.072")} SG`,
+      `${local(volume)} ${unit}`,
+      `${local("30.2")} ${unit}`,
+    ]);
+    if (scenario === "boilClose") {
+      const labels = await kettle.locator("dt").allTextContents();
+      assert.equal(labels.at(-1), await brewMessage("kettle_volume_target"));
+      for (const field of await kettle.locator("dt, dd").all()) await assertReadable(field);
+    }
   }
+
+  await page.evaluate(() => window.fixture.setActionDetails("boil", "boilDown"));
+  await advice.getByText(/29[.,]17/).waitFor();
+  assert.match(await advice.textContent(), /3[.,]43/);
+  assert.match(await advice.textContent(), ru ? /потеря выхода.*1\s*л/i : /yield loss.*1\s*L/i);
+  assert.equal(await topUpRow.locator(".command-detail").count(), 0);
+  assert.ok((await hops.textContent()).includes(await brewMessage("boil_down_hops")));
+  for (const message of [advice, hops]) await assertReadable(message.locator("span"));
   assert.equal(await card.locator(".gravity-raise").count(), 0);
   const manualLabel = await message("brew.journal.types.gravity_ingredient_added.title");
   const manual = actionRow(card, manualLabel).getByRole("button");

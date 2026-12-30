@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import ROUND_HALF_UP, Context, Decimal
 from math import fsum, isfinite
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, get_args
 
 from custom_components.brewery.domain.density import (
     DensityUnavailable,
@@ -24,8 +24,11 @@ from custom_components.brewery.domain.tempered_volumes import (
     TemperedVolume,
     with_temperature,
 )
+from custom_components.brewery.models.generated.vendor.beerjson.measureable_units import (
+    VolumeUnitType,
+)
 
-from .addition_timing import build_action_time_plan
+from .addition_timing import build_action_time_plan, recipe_ingredient
 from .non_grain import final_composition_stage, is_non_grain
 from .portions import (
     is_kettle_residual,
@@ -37,6 +40,7 @@ from .report_measurements import journal_order, observed_density
 from .transfer import fermentation_anchors, pitch_index, transfer_name
 
 _TOP_UP_STEP_L = Decimal("0.1")
+_VOLUME_UNITS = frozenset(get_args(VolumeUnitType.__value__))
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -126,6 +130,19 @@ class KettleReadings:
         return offer
 
 
+def _affects_kettle_composition(
+    brew: StartedBrew, kind: str, index: int, *, value: float, unit: str
+) -> bool:
+    if value <= 0:
+        return False
+    if kind == "fermentable":
+        return True
+    if kind != "miscellaneous" or unit not in _VOLUME_UNITS:
+        return False
+    ingredient = recipe_ingredient(brew, kind, index)
+    return ingredient is not None and ingredient.get("type") == "spice"
+
+
 def kettle_readings(
     brew: StartedBrew, stage: str, *, observed_at: datetime
 ) -> KettleReadings:
@@ -149,8 +166,14 @@ def kettle_readings(
             continue
         if entry["type"] == "gravity_ingredient_added" or (
             entry["type"] == "ingredient_added"
-            and entry["ingredient_kind"] == "fermentable"
-            and entry["amount"]["value"] > 0
+            and entry["ingredient_kind"] != "acid"
+            and _affects_kettle_composition(
+                brew,
+                entry["ingredient_kind"],
+                entry["recipe_addition_index"],
+                value=entry["amount"]["value"],
+                unit=entry["amount"]["unit"],
+            )
         ):
             composition_changed = True
         if "checkpoint" in entry and (
@@ -201,17 +224,22 @@ def _boil_correction_offer(
         if time <= observed_at and entry["type"] == "ingredient_added"
     ]
     confirmed = {
-        entry["recipe_addition_index"]
+        (entry["ingredient_kind"], entry["recipe_addition_index"])
         for entry in additions
-        if entry["ingredient_kind"] == "fermentable"
+        if entry["ingredient_kind"] != "acid"
     }
     if any(
         row.stage in {"boil", "cooling"}
         and row.command is not None
         and (addition := row.addition) is not None
-        and addition.kind == "fermentable"
-        and addition.amount["value"] > 0
-        and addition.index not in confirmed
+        and (addition.kind, addition.index) not in confirmed
+        and _affects_kettle_composition(
+            brew,
+            addition.kind,
+            addition.index,
+            value=addition.amount["value"],
+            unit=addition.amount["unit"],
+        )
         for row in build_action_time_plan(brew)
     ):
         return {"reason": "boil_correction_pending_additions"}

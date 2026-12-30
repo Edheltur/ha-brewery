@@ -1238,6 +1238,18 @@ class MeasurementWebSocketTest(WebSocketTestCase):
                 "timing": {"use": "add_to_boil", "time": {"unit": "min", "value": 10}},
             }
         ]
+        recipe["ingredients"]["miscellaneous_additions"] = [
+            {
+                "name": name,
+                "type": "spice",
+                "amount": {"unit": unit, "value": amount},
+                "timing": {"use": "add_to_boil", "time": {"unit": "min", "value": 2}},
+            }
+            for name, unit, amount in (
+                ("Liquid spice", "ml", 50),
+                ("Dry spice", "g", 2),
+            )
+        ]
         fermentables = recipe["ingredients"]["fermentable_additions"]
         lactose_index = len(fermentables)
         fermentables.append(
@@ -1344,10 +1356,10 @@ class MeasurementWebSocketTest(WebSocketTestCase):
                 }
                 state = await record("measure_sample", **low)
                 kettle = expect_no_number(state, "boil_correction_pending_additions")
-                if volume_first:
-                    self.assertAlmostEqual(kettle["planned_volume_l"], 30.17)
-                else:
-                    self.assertNotIn("planned_volume_l", kettle)
+                self.assertEqual("planned_volume_l" in kettle, volume_first)
+                self.assertAlmostEqual(
+                    kettle.get("planned_volume_l", 0), 30.17 * volume_first
+                )
                 preview = await self._command(
                     "preview_gravity_raise",
                     namespace="brews",
@@ -1360,6 +1372,16 @@ class MeasurementWebSocketTest(WebSocketTestCase):
                 state = await record(
                     "add_fermentable", recipe_addition_index=str(lactose_index)
                 )
+                expect_no_number(state, "boil_correction_pending_additions")
+                await record("observe_wort", value=32.6, temperature=20)
+                state = await record("measure_sample", **low)
+                kettle = expect_no_number(state, "boil_correction_pending_additions")
+                self.assertFalse(kettle["density_stale"])
+                self.assertAlmostEqual(kettle["volume_l"], 32.6)
+                if volume_first:
+                    state = await record("add_hop", recipe_addition_index="0")
+                    expect_no_number(state, "boil_correction_pending_additions")
+                state = await record("add_spice", recipe_addition_index="0")
                 kettle = expect_no_number(state, "missing_dilution_inputs")
                 self.assertTrue(kettle["density_stale"])
                 self.assertIsNone(kettle["volume_l"])
@@ -1381,7 +1403,7 @@ class MeasurementWebSocketTest(WebSocketTestCase):
                     state = await record("measure_end_volume", **volume)
 
                 hint = offer(state)["boil_down"]
-                self.assertFalse(hint["hops_added"])
+                self.assertIs(hint["hops_added"], volume_first)
                 self.assertAlmostEqual(hint["target_l"], 23.0601, delta=1e-4)
                 self.assertAlmostEqual(
                     hint["target_l"] + hint["evaporate_l"],
@@ -1393,10 +1415,13 @@ class MeasurementWebSocketTest(WebSocketTestCase):
                     )
                 else:
                     self.assertIsNone(hint["yield_loss_l"])
-                state = await record("add_hop", recipe_addition_index="0")
-                self.assertEqual(
-                    offer(state)["boil_down"], {**hint, "hops_added": True}
-                )
+                state = await record("add_spice", recipe_addition_index="1")
+                self.assertEqual(offer(state)["boil_down"], hint)
+                if not volume_first:
+                    state = await record("add_hop", recipe_addition_index="0")
+                    self.assertEqual(
+                        offer(state)["boil_down"], {**hint, "hops_added": True}
+                    )
 
                 await record("observe_wort", value=32.6, temperature=20)
                 for sg, target_l, evaporate_l, loss_l in (
@@ -1412,13 +1437,55 @@ class MeasurementWebSocketTest(WebSocketTestCase):
                     else:
                         self.assertIsNone(hint["yield_loss_l"])
 
-                await record("measure_end_volume", **volume)
-                state = await record(
-                    "measure_end_sample",
-                    hydrometer=17.5,
-                    hydrometer_temperature=20,
-                    hydrometer_instrument="as3_0_25",
+                await record("add_gravity_ingredient", name="Extract", amount=10)
+                final_sample = {
+                    "hydrometer": 17.5,
+                    "hydrometer_temperature": 20,
+                    "hydrometer_instrument": "as3_0_25",
+                }
+                if volume_first:
+                    state = await record("measure_end_volume", **volume)
+                    kettle = expect_no_number(state, "missing_dilution_inputs")
+                    self.assertEqual(offer(state)["missing_reading"], "gravity")
+                    self.assertTrue(kettle["density_stale"])
+                    self.assertAlmostEqual(kettle["volume_l"], 30.2, places=1)
+                    state = await record("measure_end_sample", **final_sample)
+                else:
+                    state = await record("measure_end_sample", **final_sample)
+                    kettle = expect_no_number(state, "missing_dilution_inputs")
+                    self.assertEqual(offer(state)["missing_reading"], "volume")
+                    self.assertIsNone(kettle["volume_l"])
+                    self.assertFalse(kettle["density_stale"])
+                    self.assertAlmostEqual(kettle["density_sg"], 1.072, places=3)
+                    state = await record("measure_end_volume", **volume)
+                final_entries = [
+                    row["entry"] for row in state["journal"][-1]["entries"][-2:]
+                ]
+                self.assertEqual(
+                    [entry["type"] for entry in final_entries],
+                    ["measurement", "sample"]
+                    if volume_first
+                    else ["sample", "measurement"],
                 )
+                for entry in final_entries:
+                    self.assertEqual(entry["checkpoint"], "end")
+                    if entry["type"] == "measurement":
+                        self.assertEqual(
+                            entry["value"],
+                            {
+                                "volume": {"value": 31.5, "unit": "l"},
+                                "temperature": {"value": 100, "unit": "C"},
+                            },
+                        )
+                    else:
+                        self.assertEqual(
+                            entry["hydrometer"],
+                            {
+                                "instrument": "as3_0_25",
+                                "value": {"value": 17.5, "unit": "brix"},
+                                "temperature": {"value": 20, "unit": "C"},
+                            },
+                        )
                 kettle = expect_no_number(state, None)
                 self.assertTrue(offer(state)["close_to_target"])
                 self.assertFalse(kettle["density_stale"])
