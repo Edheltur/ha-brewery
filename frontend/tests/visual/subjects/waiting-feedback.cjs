@@ -463,6 +463,11 @@ async function passports(page, url) {
     page.evaluate(
       () => window.calls.filter(({ type }) => type === "brewery/hop_packages/list").length,
     );
+  const subscriptions = () =>
+    page.evaluate(
+      () => window.calls.filter(({ type }) => type === "brewery/hop_packages/subscribe").length,
+    );
+  const initialSubscriptions = await subscriptions();
   const before = await reads();
   await page.clock.install();
   await page.clock.pauseAt(await page.evaluate(() => Date.now() + 200));
@@ -545,7 +550,8 @@ async function passports(page, url) {
   assert.equal(await section.locator(".passport-choice").count(), 0);
   assert.equal(await section.getAttribute("aria-busy"), "false");
   assert.deepEqual(await page.evaluate(() => window.waitingFlashes), []);
-  assert.equal(await reads(), before + 4);
+  assert.equal(await reads(), before + 3);
+  assert.equal(await subscriptions(), initialSubscriptions + 1);
 }
 
 module.exports = { cooling, passports };
