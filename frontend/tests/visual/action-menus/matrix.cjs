@@ -602,6 +602,47 @@ async function checkActionDetails(page, card, lang, dark) {
   await cancelForm();
   await checkFocus(wort.native);
 
+  await page.evaluate(() => window.fixture.setActionDetails("boil", "boilDown"));
+  const advice = card.locator(".boil-correction");
+  await advice.waitFor();
+  assert.match(await advice.textContent(), /29[.,]17/);
+  assert.match(await advice.textContent(), /3[.,]43/);
+  assert.match(await advice.textContent(), ru ? /потеря выхода.*1\s*л/i : /yield loss.*1\s*L/i);
+  assert.match(await card.locator(".kettle dd").last().textContent(), /30[.,]2/);
+  const hops = card.locator(".boil-correction-hops");
+  assert.ok((await hops.textContent()).includes(await brewMessage("boil_down_hops")));
+  for (const message of [advice, hops]) {
+    const metrics = await message.locator("span").evaluate((text) => {
+      text.scrollIntoView({ block: "center", behavior: "instant" });
+      const range = document.createRange();
+      range.selectNodeContents(text);
+      const lines = [...range.getClientRects()];
+      return {
+        font: parseFloat(getComputedStyle(text).fontSize),
+        fits:
+          lines.length > 0 &&
+          lines.every(
+            ({ left, right, top, bottom, width, height }) =>
+              width > 0 &&
+              height > 0 &&
+              left >= 0 &&
+              right <= innerWidth &&
+              top >= 0 &&
+              bottom <= innerHeight,
+          ),
+      };
+    });
+    assert.deepEqual(metrics, { font: 28, fits: true });
+  }
+  assert.equal(await card.locator(".gravity-raise").count(), 0);
+  const manualLabel = await message("brew.journal.types.gravity_ingredient_added.title");
+  const manual = actionRow(card, manualLabel).getByRole("button");
+  await manual.press("Enter");
+  await card.locator("form input").first().waitFor();
+  assert.equal(await card.locator("form input").first().inputValue(), "");
+  await cancelForm();
+  await checkFocus(manual);
+
   await page.evaluate(() => window.fixture.setActionDetails("boil", "legacyDensityUnavailable"));
   const reason = await message("ui.density.no_density_instruments");
   const density = await explainedAction(

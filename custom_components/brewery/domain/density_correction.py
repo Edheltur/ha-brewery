@@ -55,3 +55,18 @@ def density_correction(
     if not (isfinite(added_kg) and added_kg > 0 and isfinite(final_volume_l)):
         return None
     return DensityCorrection(added_kg, final_volume_l)
+
+
+def boil_down_volume(volume_l: float, sg: float, target_sg: float) -> float | None:
+    """Find the smaller V20 at target gravity with the same dissolved extract mass."""
+    if not (
+        isfinite(volume_l)
+        and volume_l > 0
+        and in_correction_range(sg)
+        and in_correction_range(target_sg)
+        and sg < target_sg
+    ):
+        return None
+    ratio = (sg * extract_from_sg(sg)) / (target_sg * extract_from_sg(target_sg))
+    target_l = volume_l * ratio
+    return target_l if 0 < target_l < volume_l else None

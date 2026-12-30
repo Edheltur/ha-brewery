@@ -580,6 +580,38 @@ export const brewControls = {
           break;
       }
     }
+    if (scenario === "boilDown") {
+      const topUp = next.commands.find(({ name }) => name === "add_top_up_water");
+      Object.assign(topUp.parameters, {
+        boil_correction: true,
+        kettle: {
+          volume_l: 32.6,
+          density_sg: 1.065,
+          target_sg: 1.072,
+          planned_volume_l: 30.17,
+        },
+        boil_down: { target_l: 29.17, evaporate_l: 3.43, yield_loss_l: 1, hops_added: true },
+      });
+      next.commands.push({
+        kind: "action",
+        name: "add_gravity_ingredient",
+        action_type: "gravity_ingredient",
+        parameters: {},
+        hints: [],
+        timing: [],
+        form: {
+          schema: [
+            {
+              name: "name",
+              label_key: "brew.journal.fields.ingredient",
+              selector: { text: {} },
+            },
+            { ...numberField, name: "amount", label_key: "brew.journal.fields.amount" },
+          ],
+          data: {},
+        },
+      });
+    }
     if (scenario === "legacyDensityUnavailable") {
       next.commands.push({
         kind: "action",

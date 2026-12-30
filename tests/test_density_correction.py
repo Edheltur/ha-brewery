@@ -5,6 +5,7 @@ from math import nextafter
 
 from custom_components.brewery.domain.density import extract_from_sg
 from custom_components.brewery.domain.density_correction import (
+    boil_down_volume,
     close_to_target,
     density_correction,
 )
@@ -70,3 +71,27 @@ class DensityCorrectionTest(unittest.TestCase):
         )
         assert result is not None
         self.assertAlmostEqual(result.added_kg, 1412.990525416736, delta=1e-9)
+
+    def test_boil_down_preserves_extract_mass(self):
+        for sg, target in ((1.010, 1.150), (1.055, 1.072)):
+            with self.subTest(sg=sg, target=target):
+                result = boil_down_volume(32.6, sg, target)
+                assert result is not None
+                self.assertLess(result, 32.6)
+                self.assertAlmostEqual(
+                    result * target * extract_from_sg(target),
+                    32.6 * sg * extract_from_sg(sg),
+                )
+
+    def test_boil_down_rejects_bad_inputs(self):
+        for volume, sg, target in (
+            (32.6, nextafter(1.010, 0), 1.072),
+            (32.6, 1.055, nextafter(1.150, 2)),
+            (32.6, 1.072, 1.072),
+            (32.6, 1.08, 1.072),
+            (0, 1.055, 1.072),
+            (float("nan"), 1.055, 1.072),
+            (float("inf"), 1.055, 1.072),
+        ):
+            with self.subTest(volume=volume, sg=sg, target=target):
+                self.assertIsNone(boil_down_volume(volume, sg, target))

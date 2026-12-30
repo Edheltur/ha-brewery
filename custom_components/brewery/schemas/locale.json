@@ -727,6 +727,16 @@
             "density_correction_out_of_range",
             "density_correction_close",
             "density_correction_volume",
+            "boil_correction_pending_additions",
+            "boil_correction_not_needed",
+            "boil_correction_fresh_gravity",
+            "boil_correction_fresh_volume",
+            "boil_correction_fresh_pair",
+            "boil_correction_dilution_scope",
+            "boil_down_target",
+            "boil_down_yield_loss",
+            "boil_down_verify",
+            "boil_down_hops",
             "missing_dilution_inputs",
             "missing_dilution_target",
             "unconfirmed_og_basis",
@@ -744,7 +754,7 @@
             "warning_label",
             "normalized_density_unavailable"
           ],
-          "maxProperties": 30,
+          "maxProperties": 40,
           "additionalProperties": { "$ref": "#/$defs/message" }
         }
       },
