@@ -180,6 +180,19 @@ class MeasurementSnapshots(MeasurementWebSocketTest):
             hydrometer=1.067,
             hydrometer_temperature=20,
         )
+        for values in (
+            {"portion_id": portion},
+            {"portion_id": portion, "comparable": False},
+        ):
+            rejected = await self._execute_brew(
+                batch_id,
+                "confirm_og_basis",
+                expected_revision=sampled["revision"],
+                confirm_skips=False,
+                values=values,
+            )
+            if rejected["success"] or rejected["error"]["code"] != "invalid_brew_input":
+                self.fail(f"Unconfirmed OG basis: {rejected}")
         confirmed = await execute(
             "confirm_og_basis", portion_id=portion, comparable=True
         )

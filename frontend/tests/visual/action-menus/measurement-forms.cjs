@@ -474,9 +474,40 @@ async function activeMetrics(page) {
   assert.equal((await trace()).length, 2);
   await page.evaluate(() => fixture.setBrewViewer(false));
 
-  // Replay the real confirmation from a second client. The projected boolean
-  // has no initial value, so the browser form cannot submit it.
-  await page.evaluate(() => fixture.setMeasurementStage("mixConfirmed"));
+  const ogBasis = button("Confirm readiness for final OG");
+  await card.getByRole("button", { name: /Add dilution water/ }).waitFor();
+  const topUp = card
+    .locator(".commands")
+    .locator("ha-button")
+    .filter({ hasText: "Top up with water" });
+  const adviceFor = (name, reason) => topUp.getByText(`${name} · ${reason}`, { exact: true });
+  const unconfirmed = "Confirm that the portion is comparable to the final OG.";
+  await adviceFor(first, unconfirmed).waitFor();
+  await adviceFor(second, unconfirmed).waitFor();
+  await ogBasis.click();
+  const comparable = form.locator("ha-switch").getByRole("switch");
+  assert.equal(await comparable.isChecked(), false);
+  assert.ok(await confirm.getByRole("button").isDisabled());
+  await form.getByRole("button", { name: "Cancel", exact: true }).click();
+  await form.waitFor({ state: "hidden" });
+  assert.equal((await trace()).length, 2);
+  assert.ok(await focused(ogBasis));
+
+  await ogBasis.click();
+  await pickSecond();
+  assert.equal(await comparable.isChecked(), false);
+  await save();
+  await card.locator('ha-alert[role="alert"]').waitFor();
+  assert.equal(await comparable.isChecked(), false);
+  await comparable.press("Space");
+  assert.equal(await comparable.isChecked(), true);
+  await save();
+  await form.waitFor({ state: "hidden" });
+
+  await adviceFor(first, unconfirmed).waitFor();
+  await adviceFor(second, "A target gravity is required to calculate dilution.").waitFor();
+  assert.equal(await adviceFor(second, unconfirmed).count(), 0);
+
   await button("Continue in the same fermenter").click();
   const transition = page.locator("brewery-transition-dialog");
   await transition.locator('[slot="primaryAction"]').getByRole("button").click();
@@ -498,6 +529,8 @@ async function activeMetrics(page) {
   assert.deepEqual(await trace(), [
     sampleWrite,
     sampleWrite,
+    execute("confirm_og_basis", mixRevision + 1, { portion_id: portion, comparable: false }),
+    execute("confirm_og_basis", mixRevision + 1, { portion_id: portion, comparable: true }),
     execute("finish_to_fermenter_preparation", mixRevision + 2),
     { ...execute("finish_to_fermenter_preparation", mixRevision + 2), confirm_skips: true },
   ]);

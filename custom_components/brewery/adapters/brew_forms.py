@@ -390,6 +390,7 @@ def action_form(action: AvailableAction, stage: str) -> FormDefinition:  # noqa:
             form["schema"].append(field("portion_name", {"text": {}}))
         case "confirm_og_basis":
             form["schema"].append(field("comparable", {"boolean": {}}))
+            form["data"]["comparable"] = False
         case "clarify_steeping" | "record_steeping":
             positions = cast("Mapping[str, str]", params["grain_positions"])
             choice = field(

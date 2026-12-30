@@ -1228,6 +1228,7 @@ export const brewHandlers = {
         ["heatActive", "finish_heating", "heatCooling"],
         ["extractPreBoil", "start_boil", "extractBoil"],
         ["mixActive", "measure_sample", "mixSampled"],
+        ["mixSampled", "confirm_og_basis", "mixConfirmed"],
         ["mixConfirmed", "finish_to_fermenter_preparation", "mixFermenter"],
       ];
       const next = activeTransitions.find(
@@ -1254,6 +1255,12 @@ export const brewHandlers = {
               resolve({ outcome: "applied", state });
             };
           });
+        }
+        if (msg.action === "confirm_og_basis") {
+          if (msg.values?.comparable !== true)
+            throw { code: "invalid_brew_input", translation_domain: "brewery" };
+          const fact = measurementStates[next[2]].journal.at(-1).entries.at(-1).entry;
+          if (msg.values.portion_id !== fact.portion_id) throw Error("Unexpected OG basis portion");
         }
         state = measurementStates[next[2]];
         return { outcome: "applied", state };
