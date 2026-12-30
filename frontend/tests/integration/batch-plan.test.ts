@@ -217,12 +217,12 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
       }),
       ...(changedPin && {
         harvest_year: { value: 2024, source: "reported" },
-        growing_origin: { place: "Yakima", source: "reported" },
+        growing_origin: { country_code: "US" },
         retail_repacked: { precision: "month", value: "2026-10" },
       }),
       purchased: {
-        precision: "month",
-        value: firstPin ? "2026-06" : "2026-11",
+        precision: "day",
+        value: firstPin ? "2026-06-15" : "2026-11-15",
         ...(previewFirstPin && { source: "reported" }),
       },
     },
@@ -238,7 +238,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
       facts: {
         ...pack.facts,
         harvest_year: { value: 2025, source: "reported" },
-        purchased: { precision: "month", value: purchase, source: "reported" },
+        purchased: { precision: "day", value: purchase + "-15", source: "reported" },
       },
     };
   });
@@ -253,7 +253,11 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
       facts: {
         ...passport.facts,
         name: ekg.name,
-        purchased: { precision: "month", value: firstPin ? "2026-06" : "2026-11" },
+        purchased: {
+          precision: "day",
+          value: firstPin ? "2026-06-15" : "2026-11-15",
+          source: "reported",
+        },
       },
     },
     evaluated_on: withPreview ? "2026-07-12" : "2026-12-02",
@@ -263,17 +267,14 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
   // Exact snapshot from the server aging model for the passport and HA day in this case.
   const firstPinSnapshot = {
     ...evaluated,
-    aging_version: "garetz-1/month-midpoint-1",
+    aging_version: "garetz-1/purchase-day-1",
     aging: {
       start: "2026-05-16",
       retail: null,
       start_source: "industrial_date",
       calendar_hemisphere: null,
       purchase: "2026-06-15",
-      reported_intervals: [
-        { fact: "industrial_packed", first: "2026-05-01", last: "2026-05-31" },
-        { fact: "purchased", first: "2026-06-01", last: "2026-06-30" },
-      ],
+      reported_intervals: [{ fact: "industrial_packed", first: "2026-05-01", last: "2026-05-31" }],
       period_days: [30, 0, 28],
       factor: 0.995103435368192,
       remaining_aa: 0.08955930918313727,
@@ -845,8 +846,8 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
                       declared_aa_pct: 12,
                       ...(changedPin && {
                         harvest_year: { value: 2025, source: "reported" },
-                        growing_origin: { place: "Kent", source: "reported" },
-                        purchased: { precision: "month", value: "2026-12" },
+                        growing_origin: { country_code: "GB" },
+                        purchased: { precision: "day", value: "2026-12-03", source: "reported" },
                         retail_repacked: { precision: "month", value: "2026-11" },
                       }),
                     },
@@ -1761,8 +1762,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
       expect(hops()?.textContent).toContain("28.12 L");
       expect(hops()?.textContent).toContain("3.46 L");
       expect(hops()?.textContent).toContain("F 0.9804");
-      expect(hops()?.textContent).toContain("11/2026");
-      expect(hops()?.textContent).toContain("11/2026");
+      expect(hops()?.textContent).toContain("Purchase 11/15/2026");
       expect(hops()?.textContent).toContain("12/02/2026");
       expect(hops()?.textContent).not.toContain(id);
       expect(hops()?.textContent).not.toContain(ekgId);
@@ -2340,9 +2340,9 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
       const compared = hops()!.querySelector(".dose .pin-conflict")!;
       const oldEstimate = compared.querySelector(".previous-pin")!;
       const newEstimate = compared.querySelector(".current-pin")!;
-      for (const fact of ["2024", "Yakima", "10/2026", "11/2026"])
+      for (const fact of ["2024", "US", "10/2026", "11/15/2026"])
         expect(oldEstimate.textContent).toContain(fact);
-      for (const fact of ["2025", "Kent", "11/2026", "12/2026"])
+      for (const fact of ["2025", "GB", "11/2026", "12/03/2026"])
         expect(newEstimate.textContent).toContain(fact);
       expect(oldEstimate.textContent).toContain("12/01/2026");
       expect(newEstimate.textContent).toContain("12/03/2026");
@@ -4196,7 +4196,7 @@ it("keeps the Technology hop summary aligned with each saved batch revision", as
         declared_aa_pct,
         observed_on: "2026-11-15",
         industrial_packed: { value: "2026-10", precision: "month", source: "reported" },
-        purchased: { value: "2026-11", precision: "month", source: "reported" },
+        purchased: { value: "2026-11-15", precision: "day", source: "reported" },
       },
     },
     evaluated_on,
@@ -4205,7 +4205,7 @@ it("keeps the Technology hop summary aligned with each saved batch revision", as
       start: "2026-10-15",
       retail: null,
       purchase: "2026-11-15",
-      reported_intervals: [{ fact: "purchased", first: "2026-11-01", last: "2026-11-30" }],
+      reported_intervals: [{ fact: "industrial_packed", first: "2026-10-01", last: "2026-10-31" }],
       start_source: "industrial_date",
       calendar_hemisphere: null,
       period_days: [31, 0, evaluated_on === "2026-12-01" ? 16 : 17],
@@ -4427,7 +4427,7 @@ it("keeps the Technology hop summary aligned with each saved batch revision", as
   function collisionReply(differentPurchase: boolean, reference: boolean, closeAlpha = false) {
     const first = pack(firstPack, 5.01, "2026-12-01", 0.8, 0.0441);
     const second = pack(secondPack, closeAlpha ? 5.04 : 5.01, "2026-12-01", 0.8, 0.0444);
-    if (differentPurchase) second.passport.facts.purchased.value = "2026-10";
+    if (differentPurchase) second.passport.facts.purchased.value = "2026-10-15";
     const hop = { ...magnum, name: "Golding", alpha_acid: labelAA(first) };
     const hops = [hop, { ...hop, alpha_acid: labelAA(second) }, hop];
     const pinned = {
@@ -4610,7 +4610,7 @@ it("keeps the Technology hop summary aligned with each saved batch revision", as
     expect(list(".summary-line > div:last-child > small")).toEqual(["Per recipe: Magnum · 20 g"]);
     expect(mainRange()).toBeNull();
     expect(list("ha-expansion-panel > p").join("\n")).toMatch(
-      /12\/01\/2026.*F 0\.8.*11\/15\/2026[\s\S]*12\/02\/2026.*F 0\.9/,
+      /12\/01\/2026.*F 0\.8.*10\/15\/2026[\s\S]*12\/02\/2026.*F 0\.9/,
     );
   });
   await refresh(3, () => {
@@ -4721,7 +4721,7 @@ it("keeps the Technology hop summary aligned with each saved batch revision", as
     expect(list(".summary-line > div:last-child > strong")).toEqual(["31,5 g", "15 g", "2 mL"]);
     expect(mainRange()).toBeNull();
     expect(list("ha-expansion-panel > p").join("\n")).toMatch(
-      /12\/01\/2026.*F 0.*11\/15\/2026[\s\S]*12\/02\/2026.*Harvest year/,
+      /12\/01\/2026.*F 0.*10\/15\/2026[\s\S]*12\/02\/2026.*Harvest year/,
     );
   });
   await refresh(13, () => {
@@ -4731,8 +4731,8 @@ it("keeps the Technology hop summary aligned with each saved batch revision", as
     ).toEqual(["AA 5,01 → 4,4%", "AA 5,04 → 4,4%", "AA 5,01 → 4,4%"]);
   });
   for (const [next, reference, labels] of [
-    [14, false, ["Purchase 11/2026", "Purchase 10/2026"]],
-    [15, true, ["Purchase 11/2026", "Purchase 10/2026"]],
+    [14, false, ["Purchase 11/15/2026", "Purchase 10/15/2026"]],
+    [15, true, ["Purchase 11/15/2026", "Purchase 10/15/2026"]],
     [16, false, ["№2", "№1"]],
     [17, true, ["№2", "№1"]],
     [18, false, ["№2", "№1"]],

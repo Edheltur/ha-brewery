@@ -15,13 +15,15 @@ const qaPassport = {
         source: "reported",
       },
       industrial_packed: { precision: "month", value: "2025-11", source: "reported" },
-      purchased: { precision: "month", value: "2026-12", source: "reported" },
+      purchased: { precision: "day", value: "2026-12-14", source: "reported" },
+      growing_origin: { country_code: "DE" },
       retail_storage: { temperature_c: 4 },
       home_storage: { packaging: "air" },
     },
   },
 };
 const passportCandidates = [
+  ["magnum", "Magnum", ["Allemagne"], 13],
   ["east-kent-golding", "East Kent Golding", ["Royaume-Uni"], 5.5],
   [
     "golding-two",
@@ -93,8 +95,8 @@ const rangeRows = [
     hopEditorQa ? "Magnum" : "Magnum · Northern growing region with a long package description",
     noHopPackages ? 16 : hopEditorQa ? 32.06521739130434 : 31.5,
     "e2f765c2-8732-44c8-be52-70738d619bb1",
-    "month",
-    "2026-11",
+    "day",
+    "2026-11-15",
     "2026-12-01",
     0.9773345336599928,
   ],
@@ -104,8 +106,8 @@ const rangeRows = [
       : "East Kent Golding · Long English retail label for the aroma addition",
     noHopPackages ? 12 : 15,
     "4ea490ce-d719-4965-960c-4c811d8fbb03",
-    "month",
-    "2026-11",
+    "day",
+    "2026-11-15",
     "2026-12-02",
     hopEditorQa ? 0.9781 : 0.9803940892907503,
   ],
@@ -171,6 +173,7 @@ let rangeComparison;
 let rangeConfirmation;
 let passportListReply;
 let passportUpdateReply;
+let passportPreviewReply;
 
 export function configureHopRecipe() {
   if (startHop !== null) {
@@ -196,6 +199,12 @@ export function configureHopRecipe() {
       : [rangeHop];
 }
 export function installPassportControls() {
+  if (hopPassport) {
+    window.fixture.holdPassportPreview = () => {
+      passportPreviewReply = Promise.withResolvers();
+      window.fixture.finishPassportPreview = passportPreviewReply.resolve;
+    };
+  }
   if (params.has("waitingFeedback")) {
     window.fixture.holdPassportList = () => {
       passportListReply = Promise.withResolvers();
@@ -410,17 +419,25 @@ export const hopHandlers = {
   },
   "brewery/hop_packages/search"(msg) {
     if (!hopPassport) throw Error(msg.type);
-    return structuredClone(passportCandidates);
+    return structuredClone(
+      passportCandidates.filter(({ name }) => name.toLowerCase().includes(msg.name.toLowerCase())),
+    );
   },
-  "brewery/hop_packages/preview"(msg) {
+  async "brewery/hop_packages/preview"(msg) {
     if (!hopPassport && !hopEditorQa) throw Error(msg.type);
+    if (passportPreviewReply) {
+      const held = passportPreviewReply;
+      passportPreviewReply = undefined;
+      await held.promise;
+    }
     return {
       evaluated_on: "2026-12-28",
-      aging_version: "garetz-1/month-midpoint-1",
+      aging_version: "garetz-1/purchase-day-1",
       aging: {
         start: "2025-11-15",
         retail: "2026-11-15",
-        purchase: "2026-12-14",
+        purchase: msg.facts.purchased?.value ?? "2026-12-14",
+        reported_intervals: msg.facts.retail_repacked ? [{ fact: "retail_repacked" }] : [],
         period_days: [365, 29, 14],
         factor: 0.96,
         remaining_aa: 0.134,

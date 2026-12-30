@@ -259,7 +259,7 @@
             "title": "HopPlanDateInterval",
             "type": "object",
             "properties": {
-              "fact": {"enum": ["industrial_packed", "retail_repacked", "purchased"]},
+              "fact": {"enum": ["industrial_packed", "retail_repacked"]},
               "first": {"type": "string", "format": "date"},
               "last": {"type": "string", "format": "date"}
             },

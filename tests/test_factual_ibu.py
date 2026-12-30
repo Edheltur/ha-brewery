@@ -740,8 +740,8 @@ class FactualIbuTest(TestCase):
                         "source": "reported",
                     },
                     "purchased": {
-                        "precision": "month",
-                        "value": "2026-09",
+                        "precision": "day",
+                        "value": "2026-09-01",
                         "source": "reported",
                     },
                     "declared_aa_pct": 6,

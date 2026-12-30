@@ -26,6 +26,7 @@ const props = withDefaults(
   defineProps<{
     hass: HomeAssistant;
     selectedId?: string;
+    initialName?: string;
     writable?: boolean;
     mode?: "pick" | "manage";
     isActive?: () => boolean;
@@ -61,14 +62,17 @@ const components = useHaComponents(
 
 const passports = shallowRef<HopPassport[]>([]);
 const language = computed(() => props.hass.language);
-function displayDate(fact: HopFacts["retail_repacked"]) {
+function displayDate(fact: HopFacts["retail_repacked"] | HopFacts["purchased"]) {
   if (!fact) return undefined;
   const formatter = new Intl.DateTimeFormat(language.value, {
     timeZone: "UTC",
     year: "numeric",
     month: "2-digit",
+    ...(fact.precision === "day" ? { day: "2-digit" } : {}),
   });
-  return formatter.format(new Date(`${fact.value}-01T00:00:00Z`));
+  return formatter.format(
+    new Date(`${fact.value}${fact.precision === "month" ? "-01" : ""}T00:00:00Z`),
+  );
 }
 
 const pickNumbers = computed(() =>
@@ -441,7 +445,7 @@ function passportDescription(facts: HopFacts, number?: number) {
     facts.declared_aa_pct === undefined
       ? locale.value.t("hop_passport.unknown_aa")
       : `${locale.value.t("hop_passport.label_aa")} ${format.value(facts.declared_aa_pct)} %`,
-    facts.growing_origin?.place,
+    facts.growing_origin?.country_code,
     facts.harvest_year?.value,
   ]
     .filter((value) => value !== undefined)
@@ -584,8 +588,10 @@ function save(facts: HopFacts, selection: HopSelection) {
     <div v-if="editor">
       <HopPassportEditor
         v-if="editor"
+        :key="editor.passport?.package.id ?? 'new'"
         :hass="hass"
         :passport="editor.passport"
+        :initial-name="initialName"
         :cancel-disabled="Boolean(attempt)"
         :saving="showWriteIndicator && attempt?.kind !== 'delete'"
         :save-disabled="!listCurrent"

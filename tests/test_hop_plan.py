@@ -317,7 +317,7 @@ class HopPlanTest(unittest.TestCase):
         facts = {
             "name": "Cascade",
             "observed_on": "2026-01-01",
-            "purchased": _MONTH,
+            "purchased": {**_MONTH, "precision": "day", "value": "2026-01-01"},
             "industrial_packed": _MONTH,
             "declared_aa_pct": 10,
             "home_storage": {"temperature_c": 20, "packaging": "air"},
@@ -342,9 +342,9 @@ class HopPlanTest(unittest.TestCase):
         snapshot = original["packages"][package_id]
         self.assertEqual(snapshot["passport"], package.payload)
         aging = snapshot["aging"]
-        # Jan 1 industrial (observation bound), Jan 16 purchase, June 30 evaluation.
-        self.assertEqual(aging["period_days"], [15, 0, 165])
-        expected_days = 165 + 15 * 2 ** (-18 / 15) * 0.05
+        # Same-day packaging and purchase on Jan 1, June 30 evaluation.
+        self.assertEqual(aging["period_days"], [0, 0, 180])
+        expected_days = 180
         self.assertEqual(
             aging["exposures"], [{"days": expected_days, "retail_c": None}]
         )
@@ -408,7 +408,7 @@ class HopPlanTest(unittest.TestCase):
                 "name": "Cascade",
                 "observed_on": "2026-01-01",
                 "industrial_packed": _MONTH,
-                "purchased": _MONTH,
+                "purchased": {**_MONTH, "precision": "day", "value": "2026-01-01"},
             }
         )
         package_id = package.payload["id"]
@@ -618,7 +618,7 @@ class HopPlanTest(unittest.TestCase):
                 "harvest_year": {"value": 2025, "source": "reported"},
                 "industrial_packed": month("2025-11"),
                 "retail_repacked": month("2026-11"),
-                "purchased": month("2026-12"),
+                "purchased": {**month("2026-12-14"), "precision": "day"},
                 "retail_storage": {"temperature_c": 4},
                 "home_storage": {"temperature_c": -18, "packaging": "vacuum"},
             }
@@ -627,7 +627,7 @@ class HopPlanTest(unittest.TestCase):
         snapshot = snapshot_package(package.payload, evaluated_on)
         aging = snapshot["aging"]
         self.assertEqual(snapshot["passport"], package.payload)
-        self.assertEqual(snapshot["aging_version"], "garetz-1/month-midpoint-1")
+        self.assertEqual(snapshot["aging_version"], "garetz-1/purchase-day-1")
         self.assertEqual(
             (aging["start"], aging["retail"], aging["purchase"]),
             ("2025-11-15", "2026-11-15", "2026-12-14"),
@@ -635,7 +635,7 @@ class HopPlanTest(unittest.TestCase):
         self.assertEqual(aging["period_days"], [365, 29, 14])
         self.assertEqual(
             aging["reported_intervals"][-1],
-            {"fact": "purchased", "first": "2026-12-01", "last": "2026-12-31"},
+            {"fact": "retail_repacked", "first": "2026-11-01", "last": "2026-11-30"},
         )
         self.assertAlmostEqual(aging["remaining_aa"] * 100, 13.6448866141, places=7)
         self.assertAlmostEqual(
@@ -681,7 +681,7 @@ class HopPlanTest(unittest.TestCase):
         self.assertEqual(refreshed.plan["additions"], self.additions)
         new_snapshot = refreshed.plan["packages"][package_id]
         self.assertEqual(new_snapshot["passport"], package.payload)
-        self.assertEqual(new_snapshot["aging"]["purchase"], "2026-12-15")
+        self.assertEqual(new_snapshot["aging"]["purchase"], "2026-12-14")
         self.assertEqual(
             self.planning.read(self.batch_id).payload["hop_plan"]["packages"][
                 package_id
@@ -695,28 +695,32 @@ class HopPlanTest(unittest.TestCase):
                 "2024-02-29",
                 "2024-02",
                 "2024-02",
-                ("2024-02-04", "2024-02-08", "2024-02-15"),
+                ("2024-02-02", "2024-02-03", "2024-02-05"),
             ),
             (
                 "2025-02-28",
                 "2025-02",
                 "2025-02",
-                ("2025-02-04", "2025-02-07", "2025-02-14"),
+                ("2025-02-03", "2025-02-05", "2025-02-09"),
             ),
             (
                 "2026-01-31",
                 "2026-01",
                 "2026-01",
-                ("2026-01-04", "2026-01-08", "2026-01-16"),
+                ("2026-01-08", "2026-01-16", "2026-01-31"),
             ),
             ("2026-01-14", "2026-02", "2026-01", None),
         ):
             with self.subTest(observed=observed):
                 facts = {"name": "Magnum", "observed_on": observed}
+                facts["purchased"] = {
+                    "precision": "day",
+                    "value": expected[2] if expected else observed,
+                    "source": "reported",
+                }
                 for key, value in (
                     ("industrial_packed", industrial),
                     ("retail_repacked", retail),
-                    ("purchased", observed[:7]),
                 ):
                     facts[key] = {
                         "value": value,
@@ -747,7 +751,11 @@ class HopPlanTest(unittest.TestCase):
 
     def test_partial_dates_distinguish_conflicts_and_keep_original_precision(self):
         month = {"precision": "month", "value": "2026-01", "source": "reported"}
-        facts = {"name": "Cascade", "observed_on": "2026-03-01", "purchased": month}
+        facts = {
+            "name": "Cascade",
+            "observed_on": "2026-03-01",
+            "purchased": {**month, "precision": "day", "value": "2026-01-16"},
+        }
         for industrial, reason in (
             (_MONTH, None),
             (
@@ -819,7 +827,7 @@ class HopPlanTest(unittest.TestCase):
             "harvest_year": {"value": 2026, "source": "reported"},
         }
         if origin is not None:
-            facts["growing_origin"] = {"place": origin, "source": "reported"}
+            facts["growing_origin"] = {"country_code": origin}
         pkg = self.packages.create(facts)
         self.additions = [
             {
@@ -855,7 +863,7 @@ class HopPlanTest(unittest.TestCase):
             )
 
     def test_hop_export_round_trip_and_unknown_actual_identity(self):
-        dry, original = self._prepare_export_plan("B", "Yakima")
+        dry, original = self._prepare_export_plan("B", "US")
         planned = self._export_hops()
         self.assertEqual(planned["ingredients"]["hop_additions"][0], dry)
         selected = planned["ingredients"]["hop_additions"][1]
@@ -868,7 +876,7 @@ class HopPlanTest(unittest.TestCase):
                 "timing": original["timing"],
                 "form": "pellet",
                 "year": "2026",
-                "origin": "Yakima",
+                "origin": "US",
             },
         )
         self.assertEqual(planned["ibu_estimate"], self.beer["ibu_estimate"])
@@ -979,7 +987,7 @@ class HopPlanTest(unittest.TestCase):
                 started = self.planning.read(self.batch_id)
 
     def test_same_sort_new_lot_survives_creation_and_reimport(self):
-        dry, original = self._prepare_export_plan("Saaz", "Žatec")
+        dry, original = self._prepare_export_plan("Saaz", "CZ")
         started = self.planning.start(
             self.batch_id,
             expected_revision=self.batch.revision,
@@ -1016,7 +1024,7 @@ class HopPlanTest(unittest.TestCase):
                 "name": "Saaz",
                 "form": "pellet",
                 "year": "2026",
-                "origin": "Žatec",
+                "origin": "CZ",
                 "alpha_acid": {"unit": "%", "value": 9},
                 "amount": {"unit": "g", "value": 30},
                 "timing": {
@@ -1149,15 +1157,17 @@ class HopPlanTest(unittest.TestCase):
         facts = {
             "name": "Cascade",
             "observed_on": "2026-12-16",
-            "purchased": {**_MONTH, "value": "2026-12"},
+            "purchased": {**_MONTH, "precision": "day", "value": "2026-12-08"},
             "retail_repacked": {**_MONTH, "value": "2026-10"},
-            "growing_origin": {"place": "Yakima", "source": "reported"},
+            "growing_origin": {"country_code": "BR"},
         }
-        for hemisphere, days in ((None, 168), ("south", 168), ("north", 349)):
-            with self.subTest(hemisphere=hemisphere):
-                origin = dict(facts["growing_origin"])
-                if hemisphere is not None:
-                    origin["hemisphere"] = hemisphere
+        for origin, days in (
+            ({"country_code": "BR"}, 168),
+            ({"country_code": "AU"}, 168),
+            ({"country_code": "DE"}, 349),
+            ({"hemisphere": "north"}, 349),
+        ):
+            with self.subTest(origin=origin):
                 package = self.packages.create({**facts, "growing_origin": origin})
                 package_id = package.payload["id"]
                 self.additions[0]["package_id"] = package_id
@@ -1218,7 +1228,11 @@ class HopPlanTest(unittest.TestCase):
                     {
                         "name": "Cascade",
                         "observed_on": "2026-12-05",
-                        "purchased": {**_MONTH, "value": "2026-12"},
+                        "purchased": {
+                            **_MONTH,
+                            "precision": "day",
+                            "value": "2026-12-03",
+                        },
                         "retail_repacked": {
                             "precision": "month",
                             "value": f"2026-{month}",

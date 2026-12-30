@@ -112,7 +112,7 @@ class _Setup:
                     "purchased": {
                         "value": "2026-07-13",
                         "precision": "day",
-                        "source": "label",
+                        "source": "reported",
                     },
                     "industrial_packed": {
                         "value": "2026-01-01",

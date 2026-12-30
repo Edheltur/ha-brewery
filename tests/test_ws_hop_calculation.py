@@ -147,8 +147,8 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
                 "declared_aa_pct": 5,
                 "observed_on": "2026-07-13",
                 "purchased": {
-                    "value": "2026-07",
-                    "precision": "month",
+                    "value": "2026-07-07",
+                    "precision": "day",
                     "source": "reported",
                 },
                 **(
@@ -694,7 +694,6 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
             for field, month in (
                 ("industrial_packed", "10"),
                 ("retail_repacked", "11"),
-                ("purchased", "12"),
             )
         }
         candidates = await self._command(
@@ -712,9 +711,11 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
                 "observed_on": "2026-12-30",
                 "declared_aa_pct": 13.1,
                 "form": {"kind": "pellet", "source": "reported"},
-                "growing_origin": {
-                    "place": "Germany",
-                    "hemisphere": "north",
+                "growing_origin": {"country_code": "DE"},
+                # Synthetic exact day reproducing the former Dec 1–30 midpoint.
+                "purchased": {
+                    "value": "2026-12-15",
+                    "precision": "day",
                     "source": "reported",
                 },
                 "harvest_year": {"value": 2026, "source": "reported"},
@@ -1951,7 +1952,9 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
         self.assertEqual(preview["result"]["draft"]["basis"]["scale"], 2)
         package = next(iter(preview["result"]["draft"]["packages"].values()))
         aging = package["aging"]
-        self.assertEqual(package["passport"]["facts"]["purchased"]["value"], "2026-07")
+        self.assertEqual(
+            package["passport"]["facts"]["purchased"]["value"], "2026-07-07"
+        )
         self.assertEqual(aging["purchase"], "2026-07-07")
         self.assertGreater(aging["factor"], 0)
         self.assertLess(aging["factor"], 1)

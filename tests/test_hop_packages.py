@@ -55,8 +55,8 @@ class HopPackageWebSocketTest(WebSocketTestCase):
                 "source": "reported",
             },
             "purchased": {
-                "precision": "month",
-                "value": "2026-12",
+                "precision": "day",
+                "value": "2026-12-13",
                 "source": "reported",
             },
         }
@@ -72,7 +72,7 @@ class HopPackageWebSocketTest(WebSocketTestCase):
         }
         preview = (await self._package("preview", facts=facts))["result"]
         self.assertEqual(preview["passport"]["facts"], facts)
-        self.assertEqual(preview["aging_version"], "garetz-1/month-midpoint-1")
+        self.assertEqual(preview["aging_version"], "garetz-1/purchase-day-1")
         self.assertEqual(preview["aging"]["retail"], "2026-12-07")
         self.assertEqual(preview["aging"]["purchase"], "2026-12-13")
         self.assertEqual(preview["aging"]["period_days"], [52, 6, 13])
@@ -81,7 +81,7 @@ class HopPackageWebSocketTest(WebSocketTestCase):
             {"fact": "retail_repacked", "first": "2026-12-01", "last": "2026-12-31"},
         )
 
-        facts["purchased"]["value"] = "2026-11"
+        facts["purchased"]["value"] = "2026-11-30"
         preview = (await self._package("preview", facts=facts))["result"]
         self.assertEqual(
             preview["unavailable_reason"], "retail_after_purchase_or_observation"
@@ -97,6 +97,57 @@ class HopPackageWebSocketTest(WebSocketTestCase):
         )
         self.assertEqual(stale["error"]["code"], "revision_conflict")
 
+    async def test_exact_purchase_bounds_the_repacking_interval(self) -> None:
+        facts = {
+            **_FACTS,
+            "observed_on": "2026-12-10",
+            "retail_repacked": {
+                "precision": "month",
+                "value": "2026-12",
+                "source": "reported",
+            },
+        }
+        for day, retail, home_days in (("05", "03", 5), ("10", "05", 0)):
+            with self.subTest(purchase_day=day):
+                entered = {
+                    **facts,
+                    "purchased": {
+                        "precision": "day",
+                        "value": f"2026-12-{day}",
+                        "source": "reported",
+                    },
+                }
+                preview = (await self._package("preview", facts=entered))["result"]
+                self.assertEqual(preview["aging"]["purchase"], f"2026-12-{day}")
+                self.assertEqual(preview["aging"]["retail"], f"2026-12-{retail}")
+                self.assertEqual(preview["aging"]["period_days"][2], home_days)
+                stored = (await self._package("create", facts=entered))["result"]
+                readback = (
+                    await self._package("get", package_id=stored["package"]["id"])
+                )["result"]
+                self.assertEqual(readback["package"]["facts"], entered)
+
+        for month, purchase, diagnostic in (
+            ("2027-01", "2026-12-05", "retail_after_purchase_or_observation"),
+            ("2026-12", "2027-02-01", "brew_before_purchase"),
+            ("2026-12", None, "missing_purchase"),
+        ):
+            with self.subTest(purchase=purchase, month=month):
+                entered = {
+                    **facts,
+                    "observed_on": "2027-01-31",
+                    "retail_repacked": {**facts["retail_repacked"], "value": month},
+                }
+                if purchase is not None:
+                    entered["purchased"] = {
+                        "precision": "day",
+                        "value": purchase,
+                        "source": "reported",
+                    }
+                preview = (await self._package("preview", facts=entered))["result"]
+                self.assertEqual(preview["passport"]["facts"], entered)
+                self.assertEqual(preview["unavailable_reason"], diagnostic)
+
     async def test_distinct_uuids_facts_and_permissions(self) -> None:
         self.client = self._connect(admin=False)
         self.assertEqual((await self._package("list"))["result"], [])
@@ -108,11 +159,7 @@ class HopPackageWebSocketTest(WebSocketTestCase):
                 "label": "CO₂ extract",
                 "source": "reported",
             },
-            "growing_origin": {
-                "place": "Germany",
-                "source": "reported",
-                "hemisphere": "north",
-            },
+            "growing_origin": {"country_code": "DE"},
             "harvest_year": {"value": 2027, "source": "reported"},
             "industrial_packed": {
                 "precision": "month",
@@ -194,7 +241,7 @@ class HopPackageWebSocketTest(WebSocketTestCase):
             {
                 "purchased": {
                     "precision": "month",
-                    "value": "2026-13",
+                    "value": "2026-12",
                     "source": "reported",
                 }
             },
@@ -208,12 +255,12 @@ class HopPackageWebSocketTest(WebSocketTestCase):
             {
                 "purchased": {
                     "precision": "day",
-                    "value": "2026-12-01",
+                    "value": "2026-02-30",
                     "source": "reported",
                 }
             },
             {"form": {"kind": "unsupported", "source": "label"}},
-            {"growing_origin": {"place": "Yakima", "hemisphere": "north"}},
+            {"growing_origin": {"country_code": "DE", "hemisphere": "south"}},
             {
                 "growing_origin": {
                     "place": "Yakima",

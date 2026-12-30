@@ -8,6 +8,8 @@ from copy import deepcopy
 from dataclasses import dataclass
 from datetime import date
 from enum import StrEnum
+from json import loads
+from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 from ..domain.calculations.hop_aging import (
@@ -43,6 +45,21 @@ if TYPE_CHECKING:
     )
     from ..models.generated.recipe import Recipe
     from ..models.generated.vendor.beerjson.hop import HopAdditionType
+
+
+_country_defs = loads(
+    (Path(__file__).resolve().parents[1] / "schemas" / "hop-package.json").read_text(
+        encoding="utf-8"
+    )
+)["$defs"]
+_COUNTRY_HEMISPHERES = {
+    code: hemisphere
+    for hemisphere, definition in (
+        (Hemisphere.NORTH, "NorthernHopCountry"),
+        (Hemisphere.SOUTH, "SouthernHopCountry"),
+    )
+    for code in _country_defs[definition]["enum"]
+}
 
 
 class HopPlanStatus(StrEnum):
@@ -202,7 +219,7 @@ def _reported_month(reported: HopPackageDate | None) -> _MonthInterval | None:
 
 
 def _resolve_month_dates(
-    purchase: _MonthInterval | None,
+    purchase: date | None,
     industrial: _MonthInterval | None,
     retail: _MonthInterval | None,
     observed: date,
@@ -211,40 +228,37 @@ def _resolve_month_dates(
 ) -> tuple[date, date | None, date | None] | DateIssue:
     """Choose earlier midpoints in reverse chronological order."""
     harvest = date(harvest_year, 1, 1) if harvest_year is not None else date.min
-    retail_limit = min(observed, purchase.last) if purchase else observed
+    if purchase is not None and purchase > min(observed, evaluated_on):
+        return DateIssue.BREW_BEFORE_PURCHASE
+    retail_limit = purchase if purchase is not None else observed
     if retail is not None and retail.first > retail_limit:
         return DateIssue.RETAIL_AFTER_LIMIT
     industrial_limit = min(retail_limit, retail.last) if retail else retail_limit
     if industrial is not None and industrial.first > industrial_limit:
         return DateIssue.INDUSTRIAL_AFTER_LIMIT
-    if industrial_limit < harvest or (industrial and industrial.last < harvest):
+    if industrial_limit < harvest or any(
+        period is not None and period.last < harvest for period in (industrial, retail)
+    ):
         return DateIssue.BEFORE_HARVEST_YEAR
     if purchase is None:
         return DateIssue.MISSING_PURCHASE
 
     industrial_first = max(harvest, industrial.first) if industrial else harvest
     retail_first = max(industrial_first, retail.first) if retail else industrial_first
-    purchase_first = max(retail_first, purchase.first)
-    purchase_last = min(purchase.last, evaluated_on)
-    if purchase_last < purchase_first:
-        return DateIssue.BREW_BEFORE_PURCHASE
 
     def midpoint(first: date, last: date) -> date:
         return first + (last - first) // 2
 
-    purchase_day = midpoint(purchase_first, purchase_last)
     retail_day = None
     if retail is not None:
-        retail_day = midpoint(
-            retail_first, min(retail_limit, retail.last, purchase_day)
-        )
+        retail_day = midpoint(retail_first, min(retail_limit, retail.last))
         industrial_limit = retail_day
     industrial_day = (
-        midpoint(industrial_first, min(industrial_limit, industrial.last, purchase_day))
+        midpoint(industrial_first, min(industrial_limit, industrial.last))
         if industrial is not None
         else None
     )
-    return purchase_day, industrial_day, retail_day
+    return purchase, industrial_day, retail_day
 
 
 def snapshot_package(passport: HopPackage, evaluated_on: date) -> HopPlanPackage:
@@ -253,23 +267,26 @@ def snapshot_package(passport: HopPackage, evaluated_on: date) -> HopPlanPackage
     snapshot: HopPlanPackage = {
         "passport": deepcopy(passport),
         "evaluated_on": evaluated_on.isoformat(),
-        "aging_version": f"{ASSUMPTIONS_VERSION}/month-midpoint-1",
+        "aging_version": f"{ASSUMPTIONS_VERSION}/purchase-day-1",
     }
-    purchase = _reported_month(facts.get("purchased"))
+    purchase = (
+        date.fromisoformat(facts["purchased"]["value"])
+        if "purchased" in facts
+        else None
+    )
     industrial = _reported_month(facts.get("industrial_packed"))
     retail_date = _reported_month(facts.get("retail_repacked"))
     observed = date.fromisoformat(facts["observed_on"])
     harvest_year = facts["harvest_year"]["value"] if "harvest_year" in facts else None
     reported_dates: tuple[
         tuple[
-            Literal["industrial_packed", "retail_repacked", "purchased"],
+            Literal["industrial_packed", "retail_repacked"],
             _MonthInterval | None,
         ],
         ...,
     ] = (
         ("industrial_packed", industrial),
         ("retail_repacked", retail_date),
-        ("purchased", purchase),
     )
     resolved = _resolve_month_dates(
         purchase, industrial, retail_date, observed, harvest_year, evaluated_on
@@ -282,7 +299,11 @@ def snapshot_package(passport: HopPackage, evaluated_on: date) -> HopPlanPackage
     ba, loss = catalog_acid_ranges(passport.get("catalog"))
     retail, home = facts.get("retail_storage", {}), facts.get("home_storage", {})
     aa = facts.get("declared_aa_pct")
-    hemisphere = facts.get("growing_origin", {}).get("hemisphere")
+    origin = facts.get("growing_origin", {})
+    manual_hemisphere = origin.get("hemisphere")
+    hemisphere = _COUNTRY_HEMISPHERES.get(origin.get("country_code", ""))
+    if hemisphere is None and manual_hemisphere is not None:
+        hemisphere = Hemisphere(manual_hemisphere)
     result = estimate_aging(
         PackageDates(
             observed=observed,
@@ -290,7 +311,7 @@ def snapshot_package(passport: HopPackage, evaluated_on: date) -> HopPlanPackage
             industrial=industrial_day,
             retail=retail_day,
             harvest_year=harvest_year,
-            hemisphere=Hemisphere(hemisphere) if hemisphere is not None else None,
+            hemisphere=hemisphere,
         ),
         evaluated_on,
         aa0=aa / 100 if aa is not None else None,

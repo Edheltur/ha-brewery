@@ -33,6 +33,17 @@
       "required": ["precision", "value", "source"],
       "additionalProperties": false
     },
+    "HopPurchaseDate": {
+      "title": "HopPurchaseDate",
+      "type": "object",
+      "properties": {
+        "precision": {"const": "day"},
+        "value": {"type": "string", "format": "date", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
+        "source": {"const": "reported"}
+      },
+      "required": ["precision", "value", "source"],
+      "additionalProperties": false
+    },
     "HopPackageForm": {
       "oneOf": [
         {
@@ -55,15 +66,32 @@
         }
       ]
     },
+    "NorthernHopCountry": {
+      "type": "string",
+      "description": "Catalog growing countries north of the equator. Geographic source: Natural Earth 1:10m Admin 0 Countries, mainland country geometries.",
+      "enum": ["BE", "CA", "CH", "CZ", "DE", "DK", "FR", "GB", "JP", "PL", "RS", "RU", "SI", "US"]
+    },
+    "SouthernHopCountry": {
+      "type": "string",
+      "description": "Catalog growing countries south of the equator. Geographic source: Natural Earth 1:10m Admin 0 Countries, mainland country geometries.",
+      "enum": ["AR", "AU", "NZ", "ZA"]
+    },
     "HopGrowingOrigin": {
       "title": "HopGrowingOrigin",
       "type": "object",
       "properties": {
-        "place": {"type": "string", "pattern": "\\S"},
-        "source": {"const": "reported"},
-        "hemisphere": {"enum": ["north", "south"]}
+        "country_code": {"type": "string", "pattern": "^[A-Z]{2}$"},
+        "hemisphere": {"enum": ["north", "south"], "description": "Manually reported when country does not determine the hemisphere."}
       },
-      "required": ["place", "source"],
+      "minProperties": 1,
+      "if": {
+        "required": ["country_code"],
+        "properties": {"country_code": {"anyOf": [
+          {"$ref": "#/$defs/NorthernHopCountry"},
+          {"$ref": "#/$defs/SouthernHopCountry"}
+        ]}}
+      },
+      "then": {"not": {"required": ["hemisphere"]}},
       "additionalProperties": false
     },
     "HopHarvestYear": {
@@ -110,7 +138,7 @@
         "harvest_year": {"$ref": "#/$defs/HopHarvestYear"},
         "industrial_packed": {"$ref": "#/$defs/HopPackageDate"},
         "retail_repacked": {"$ref": "#/$defs/HopPackageDate"},
-        "purchased": {"$ref": "#/$defs/HopPackageDate"},
+        "purchased": {"$ref": "#/$defs/HopPurchaseDate"},
         "retail_storage": {"$ref": "#/$defs/HopRetailStorage"},
         "home_storage": {"$ref": "#/$defs/HopHomeStorage"},
         "notes": {"type": "string"}
