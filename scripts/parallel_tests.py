@@ -1,5 +1,6 @@
 """Run unittest discovery in module-sized batches, preserving class fixtures."""
 
+import io
 import multiprocessing
 import os
 import sys
@@ -35,7 +36,10 @@ def run_module(item):
     suite = unittest.TestLoader().loadTestsFromName(name)
     if [test.id() for test in _cases(suite)] != expected:
         raise RuntimeError(f"Discovery mismatch for {name}")
-    result = unittest.TextTestRunner(verbosity=0).run(suite)
+    # Keep unittest's duration and any tracebacks together with their module.
+    output = io.StringIO()
+    result = unittest.TextTestRunner(stream=output, verbosity=0).run(suite)
+    print(f"{name}\n{output.getvalue()}", end="", file=sys.stderr, flush=True)
     return result.wasSuccessful() and result.testsRun == len(expected)
 
 

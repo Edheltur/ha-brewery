@@ -74,7 +74,7 @@ async function withCards(revisions, run) {
   let browser;
   try {
     const fixtureFiles = {
-      "carbonation.js": "../fixtures/action-menus/carbonation.js",
+      "connection.js": "../fixtures/action-menus/connection.js",
       "fixture.js": "../fixtures/action-menus/fixture.js",
       "recipe-notes.json": "../fixtures/recipe-notes.json",
       "index.html": "../fixtures/action-menus/index.html",
@@ -82,6 +82,10 @@ async function withCards(revisions, run) {
       "locales/ru.json": "../../../custom_components/brewery/data/locales/ru.json",
       "locales/en.json": "../../../custom_components/brewery/data/locales/en.json",
     };
+    const data = "../fixtures/action-menus/data";
+    for (const name of fs.readdirSync(path.resolve(__dirname, data)).sort()) {
+      if (name.endsWith(".js")) fixtureFiles["data/" + name] = data + "/" + name;
+    }
     const fixtureInputs = Object.fromEntries(
       Object.entries(fixtureFiles).map(([url, file]) => [
         url,

@@ -3,6 +3,7 @@ default:
     @just --list
 
 # Install locked Python and Node.js dependencies.
+[parallel]
 setup: setup-backend setup-frontend
 
 # Install locked Python development dependencies.
@@ -103,10 +104,15 @@ diagrams:
     @uv run --no-sync python scripts/model_diagrams.py
 
 # Run the complete unittest suite in worker processes.
-test-backend-parallel: generate
+test-backend-parallel: generate _run-backend-tests
+
+_run-backend-tests:
     uv run --no-sync python -m scripts.parallel_tests
 
-_ci-backend: lint-backend typecheck-backend test-backend-parallel contracts
+[parallel]
+_ci-backend-tests: _run-backend-tests contracts
+
+_ci-backend: lint-backend typecheck-backend _ci-backend-tests
 
 _ci-frontend: lint-frontend typecheck-frontend (_frontend-tests "--maxWorkers=3") build-frontend
 

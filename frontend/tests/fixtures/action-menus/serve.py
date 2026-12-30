@@ -42,9 +42,9 @@ class ComparisonHandler(SimpleHTTPRequestHandler):
             "/index.html",
             "/fixture.js",
             "/process.json",
-            "/carbonation.js",
+            "/connection.js",
         )
-        observed = observed or resource.startswith(("/card/", "/locales/"))
+        observed = observed or resource.startswith(("/card/", "/locales/", "/data/"))
         self.send_header(
             "Cache-Control", "no-store" if observed else "public, max-age=3600"
         )
@@ -73,7 +73,8 @@ def main():
     with TemporaryDirectory(prefix="brew-action-menus-") as directory:
         root = Path(directory)
         for name, target in {
-            "carbonation.js": fixture / "carbonation.js",
+            "connection.js": fixture / "connection.js",
+            "data": fixture / "data",
             "fixture.js": fixture / "fixture.js",
             "recipe-notes.json": fixture.parent / "recipe-notes.json",
             "index.html": fixture / "index.html",

@@ -30,6 +30,10 @@ on:
         description: Space-separated state/profile pairs for Report
         default: ''
 
+concurrency:
+  group: chromium-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
@@ -37,29 +41,36 @@ jobs:
   compare:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    env:
+      BASE: ${{ inputs.base || github.event.pull_request.base.sha }}
+      HEAD: ${{ inputs.head || github.event.pull_request.head.sha }}
+      CHECKS: ${{ inputs.checks }}
+      HEAD_ONLY: ${{ inputs.head_only }}
+      STRICT: ${{ inputs.strict }}
+      REPORT: ${{ inputs.report }}
     steps:
       - uses: actions/checkout@v6
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
+      - name: Plan Chromium checks
+        id: plan
+        run: bash frontend/tests/visual/ci.sh --plan
       - uses: actions/setup-node@v6
+        if: steps.plan.outputs.run == 'true'
         with:
           node-version: '26'
           cache: npm
       - uses: actions/setup-python@v6
+        if: steps.plan.outputs.run == 'true'
         with:
           python-version: '3.14'
           cache: pip
           cache-dependency-path: .github/workflows/visual-comparison.yml
       - name: Run independent checks
+        if: steps.plan.outputs.run == 'true'
         env:
-          BASE: ${{ inputs.base || github.event.pull_request.base.sha }}
-          HEAD: ${{ inputs.head || github.event.pull_request.head.sha }}
-          CHECKS: ${{ inputs.checks }}
-          HEAD_ONLY: ${{ inputs.head_only }}
-          STRICT: ${{ inputs.strict }}
-          REPORT: ${{ inputs.report }}
           BREW_HA_PACKAGE: home-assistant-frontend==20261028.4
           BREW_PLAYWRIGHT: ${{ runner.temp }}/visual-browser/node_modules/playwright
         run: bash frontend/tests/visual/ci.sh --setup

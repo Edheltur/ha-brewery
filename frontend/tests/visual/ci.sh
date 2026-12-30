@@ -17,7 +17,7 @@ if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
   HEAD_ONLY=$(field head-only)
   files=$(git diff --name-only --no-renames "$BASE" "$HEAD" -- \
     .github/workflows/visual-comparison.yml 'package*.json' frontend/vite.config.ts \
-    frontend/libs/visual-tools "$fixture" frontend/tests/fixtures/action-menus/{serve.py,index.html,fixture.js} \
+    frontend/libs/visual-tools "$fixture" frontend/tests/fixtures/action-menus ':!frontend/tests/fixtures/action-menus/data' \
     ':!*.md' ":!$fixture/spacing-scenarios.cjs" ":!$fixture/operation-scenarios.cjs" \
     ":!$fixture/subjects" ":!$fixture/brew-0201")
   if [[ -n "$files" ]]; then controls=true; fi
@@ -35,6 +35,10 @@ for pair in "${report[@]}"; do args+=(--report "$pair"); done
 for pair in "${fresh[@]}"; do args+=(--head-only "$pair"); done
 if ! $controls && (( ${#args[@]} + ${#checks[@]} == 0 )); then
   echo 'No visual checks requested' | tee "$output/plan.txt"
+  exit 0
+fi
+if [[ ${1:-} == --plan ]]; then
+  echo 'run=true' >> "$GITHUB_OUTPUT"
   exit 0
 fi
 if [[ ${1:-} == --setup ]]; then
