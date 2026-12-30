@@ -12,10 +12,10 @@ it("keeps recipe rows, author timing and the original volume across mode changes
   const { state, setLocale } = createBreweryLocalization();
   await setLocale("en");
   const hop = {
-    name: "One hop",
+    name: "Magnum",
     alpha_acid: { value: 13.96, unit: "%" },
     amount: { value: 1, unit: "g" },
-    timing: { use: "add_to_boil", time: { value: 40, unit: "min" } },
+    timing: { use: "add_to_boil", time: { value: 10, unit: "min" } },
   } as const;
   const recipe = {
     ...recipeFixture,
@@ -40,6 +40,7 @@ it("keeps recipe rows, author timing and the original volume across mode changes
           amount: { value: 1, unit: "kg" },
           timing: { use: "add_to_mash", step: 0 },
         },
+        recipeFixture.ingredients.fermentable_additions.find(({ name }) => name === "Lactose")!,
       ],
       hop_additions: [
         hop,
@@ -56,6 +57,7 @@ it("keeps recipe rows, author timing and the original volume across mode changes
     { array: "hop_additions", index: 1, value: 0, unit: "g/l" },
   ]);
   const recipeId = ref("a");
+  const localization = ref(state.get());
   const root = document.createElement("div");
   document.body.append(root);
   const app = createApp({
@@ -66,7 +68,7 @@ it("keeps recipe rows, author timing and the original volume across mode changes
         normalizedIngredients: doses.value,
         hass: {} as Props["hass"],
         language: "en",
-        i18n: state.get(),
+        i18n: localization.value,
       }),
   });
   app.mount(root);
@@ -91,7 +93,7 @@ it("keeps recipe rows, author timing and the original volume across mode changes
   expect(values()).toEqual(["< 0.01 g/L", "0 g/L"]);
   const secondary = labels();
   expect(secondary.slice(0, 2)).toEqual(["Mash", "Mash · Step 0"]);
-  expect(secondary).toContain("13.96 % AA · Boil · 40 min before the end");
+  expect(secondary).toContain("13.96 % AA · Boil · 10 min before the end");
   expect(secondary).toContain("14.04 % AA · Fermentation · At pH 4.2");
   control.dispatchEvent(new CustomEvent("value-changed", { detail: { value: "original" } }));
   await nextTick();
@@ -103,6 +105,28 @@ it("keeps recipe rows, author timing and the original volume across mode changes
   expect(labels()).toEqual(secondary);
   expect(root.querySelector(".source-volume")).toBe(volume);
   expect([...root.querySelectorAll("tbody tr")].every((row, i) => row === rows[i])).toBe(true);
+  function checkBoilTiming(expected: string) {
+    for (const name of ["Lactose", "Magnum"]) {
+      const row = [...root.querySelectorAll("tbody tr")].find((row) =>
+        row.textContent?.includes(name),
+      );
+      expect(row?.querySelector(".ingredient small")?.textContent?.trim().endsWith(expected)).toBe(
+        true,
+      );
+    }
+  }
+  checkBoilTiming("Boil · 10 min before the end");
+  await setLocale("ru");
+  localization.value = state.get();
+  await nextTick();
+  checkBoilTiming("Кипячение · За 10 мин до конца");
+  control.dispatchEvent(new CustomEvent("value-changed", { detail: { value: "normalized" } }));
+  await nextTick();
+  checkBoilTiming("Кипячение · За 10 мин до конца");
+  await setLocale("en");
+  localization.value = state.get();
+  await nextTick();
+  checkBoilTiming("Boil · 10 min before the end");
   recipeId.value = "b";
   await nextTick();
   expect(values()).toEqual(["< 0.01 g/L", "0 g/L"]);

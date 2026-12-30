@@ -1,10 +1,3 @@
-<script lang="ts">
-// The HA route can unmount the Brewery card while its native form is open.
-let returnIntent:
-  | { origin: string; actor: string; batch: string; portion: string; identity: string }
-  | undefined;
-</script>
-
 <script setup lang="ts">
 import { useDelayedPending } from "../../shared/components/use-delayed-pending";
 import {
@@ -25,6 +18,7 @@ import {
   type TransferLink,
 } from "./fermentation-data";
 import HaDestination from "../../shared/ha/ha-destination.vue";
+import { fermentationReturn } from "./fermentation-return";
 import MoreActions from "../../shared/components/more-actions.vue";
 import { useRecipeScreenUi } from "../../shared/components/recipe-screen-ui";
 
@@ -123,7 +117,7 @@ function requestStatus(client: NonNullable<typeof hass.value>) {
 }
 
 function matchingReturn() {
-  const intent = returnIntent;
+  const intent = fermentationReturn.intent;
   if (
     intent?.origin === window.location.href &&
     intent.actor === hass.value?.user?.id &&
@@ -141,6 +135,8 @@ async function refresh() {
   refreshOnShow = false;
   if (returnReadGeneration === readGeneration) return;
   const client = hass.value;
+  const intent = matchingReturn();
+  if (intent && linked.value) fermentationReturn.intent = undefined;
   const generation = ++readGeneration;
   if (
     !onlineContext.value ||
@@ -152,10 +148,10 @@ async function refresh() {
     pending.value
   )
     return;
-  if (returnIntent && returnIntent.actor !== client.user?.id) returnIntent = undefined;
-  const intent = matchingReturn();
+  if (fermentationReturn.intent && fermentationReturn.intent.actor !== client.user?.id)
+    fermentationReturn.intent = undefined;
   if (intent) {
-    returnIntent = undefined;
+    fermentationReturn.intent = undefined;
     returnReadGeneration = generation;
   }
   let recoverIdentity: string | undefined;
@@ -205,14 +201,15 @@ watch(
   [() => hass.value?.user?.id, admin, () => props.batchId, () => props.link.id],
   (_, previous) => {
     if (
-      returnIntent &&
-      (returnIntent.actor !== hass.value?.user?.id ||
+      fermentationReturn.intent &&
+      (fermentationReturn.intent.actor !== hass.value?.user?.id ||
         !admin.value ||
-        (returnIntent.batch === previous[2] &&
-          returnIntent.portion === previous[3] &&
-          (returnIntent.batch !== props.batchId || returnIntent.portion !== props.link.id)))
+        (fermentationReturn.intent.batch === previous[2] &&
+          fermentationReturn.intent.portion === previous[3] &&
+          (fermentationReturn.intent.batch !== props.batchId ||
+            fermentationReturn.intent.portion !== props.link.id)))
     )
-      returnIntent = undefined;
+      fermentationReturn.intent = undefined;
     flow.value = undefined;
     readFailed.value = false;
     failed.value = false;
@@ -383,7 +380,7 @@ async function act(action: Action, expectedIdentity?: string) {
     if (action === "cancel") canReopen.value = true;
     if (action === "open" && props.visible && window.location.href === origin) {
       if (client.user?.id && step.fermentation_batch_id) {
-        returnIntent = {
+        fermentationReturn.intent = {
           origin,
           actor: client.user.id,
           batch: props.batchId,

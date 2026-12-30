@@ -2,6 +2,7 @@
 
 # ruff: noqa: TID252
 import json
+import logging
 import re
 import unicodedata
 from datetime import UTC, datetime
@@ -39,6 +40,9 @@ if TYPE_CHECKING:
     from ..models.generated.bjcp import BjcpCatalog
     from ..models.generated.brew import Sample, StartedBrew
     from .storage import BreweryStorage
+
+
+_LOGGER = logging.getLogger(__name__)
 
 
 def _anchor_observation(
@@ -158,6 +162,49 @@ def _proposals(brew: StartedBrew, anchor: FermentationAnchor) -> dict[str, objec
     return result
 
 
+def _description_style(
+    brew: StartedBrew,
+    ru: bool,
+    catalog_for: Callable[[BjcpFamily], BjcpCatalog] | None,
+) -> str:
+    recipe = brew["recipe"]["beerjson"]
+    if (style := recipe.get("style")) is None:
+        return ""
+    name = style["name"]
+    family = bjcp_family(recipe["type"], style["type"])
+    if family is None or catalog_for is None:
+        return name
+    try:
+        catalog = catalog_for(family)
+        match, code = resolve_bjcp_style(catalog, style, family=family)
+        if not match or not code:
+            return name
+        localized = match["name"]
+        if ru and family == "mead":
+            localized = match.get("name_ru", localized)
+        elif ru:
+            normalized = "".join(
+                char
+                for char in unicodedata.normalize("NFKD", localized)
+                if not unicodedata.category(char).startswith("M")
+            )
+            key = re.sub(r"[^a-z0-9]+", "_", normalized.lower()).strip("_")
+            path = Path(__file__).resolve().parents[1] / "data/locales/ru.json"
+            styles = json.loads(path.read_text(encoding="utf-8"))["bjcp"]["styles"]
+            localized = (
+                styles.get(str(catalog["edition"]), {})
+                .get(code.lower(), {})
+                .get(key, {})
+                .get("title", localized)
+            )
+        return f"{localized} · BJCP {code}"
+    except Exception:
+        _LOGGER.warning(
+            "Could not localize the fermentation recipe style", exc_info=True
+        )
+        return name
+
+
 def _description(
     brew: StartedBrew,
     anchor: FermentationAnchor,
@@ -172,41 +219,8 @@ def _description(
         result = format(rounded, "f").removesuffix(".0")
         return result.replace(".", ",") if ru else result
 
-    recipe = brew["recipe"]["beerjson"]
-    lines: list[str] = []
-    if (style := recipe.get("style")) is not None:
-        name = style["name"]
-        family = bjcp_family(recipe["type"], style["type"])
-        if family and catalog_for is not None:
-            catalog = catalog_for(family)
-            match, code = resolve_bjcp_style(catalog, style, family=family)
-            if match and code:
-                name = match["name"]
-                if ru:
-                    if family == "mead":
-                        name = match.get("name_ru", name)
-                    else:
-                        normalized = "".join(
-                            char
-                            for char in unicodedata.normalize("NFKD", name)
-                            if not unicodedata.category(char).startswith("M")
-                        )
-                        key = re.sub(r"[^a-z0-9]+", "_", normalized.lower()).strip("_")
-                        path = (
-                            Path(__file__).resolve().parents[1] / "data/locales/ru.json"
-                        )
-                        styles = json.loads(path.read_text(encoding="utf-8"))["bjcp"][
-                            "styles"
-                        ]
-                        name = (
-                            styles.get(str(catalog["edition"]), {})
-                            .get(code.lower(), {})
-                            .get(key, {})
-                            .get("title", name)
-                        )
-                name = f"{name} · BJCP {code}"
-        if name.strip():
-            lines.append(name)
+    style = _description_style(brew, ru, catalog_for)
+    lines = [style] if style.strip() else []
 
     details: list[str] = []
     pair = transfer_pair(anchor)
@@ -237,8 +251,13 @@ def _new_form_proposals(
     catalog_for: Callable[[BjcpFamily], BjcpCatalog] | None,
 ) -> dict[str, object]:
     result = _proposals(brew, anchor)
-    if description := _description(brew, anchor, factual, language, catalog_for):
-        result["description"] = description
+    try:
+        description = _description(brew, anchor, factual, language, catalog_for)
+    except Exception:
+        _LOGGER.warning("Could not suggest a fermentation description", exc_info=True)
+    else:
+        if description:
+            result["description"] = description
     return result
 
 

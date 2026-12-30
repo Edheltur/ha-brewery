@@ -1426,6 +1426,65 @@ it("opens the pinned chilling description from standalone Current brew without a
   expect(fixture.callWS.mock.calls).toHaveLength(calls);
 });
 
+it.each(["mashing", "lautering", "boil"])(
+  "puts %s profile notes only in the header reference",
+  async (stage) => {
+    const group = stage === "boil" ? "boil" : "mash";
+    const state = brewSnapshot({
+      stage,
+      recipe_notes: {
+        scale: "original",
+        groups: [
+          {
+            key: group,
+            notes: [
+              { kind: "notes", text: "Pinned profile note" },
+              ...(stage === "boil"
+                ? []
+                : [
+                    {
+                      kind: "step" as const,
+                      title: "Pinned step",
+                      text: "Step-specific instruction",
+                      source_index: 0,
+                      ...(stage === "lautering" && { sparge: true }),
+                    },
+                  ]),
+            ],
+          },
+        ],
+      },
+    });
+    const fixture = currentFixture([state], [currentBatch(state.batch_id)]);
+    const root = fixture.mount().shadowRoot!;
+    const trigger = await waitForUi(() => {
+      const button = root.querySelector<HTMLElement>("ha-icon-button[aria-controls]");
+      expect(button).not.toBeNull();
+      return button!;
+    });
+    const panel = root.getElementById(trigger.getAttribute("aria-controls")!)!;
+    expect(panel.hidden).toBe(true);
+    expect(root.textContent).not.toContain("Pinned profile note");
+    expect(root.querySelector(".brew-controls > ha-expansion-panel")).toBeNull();
+    trigger.click();
+    await nextTick();
+    expect(panel.hidden).toBe(false);
+    expect(panel.textContent).toContain("Pinned profile note");
+    trigger.click();
+    await nextTick();
+    expect(panel.hidden).toBe(true);
+    if (stage !== "boil") {
+      const step = root.querySelector<HTMLElement>('ha-icon-button[aria-controls*="-step-note-"]')!;
+      expect(step).not.toBeNull();
+      step.click();
+      await nextTick();
+      const stepPanel = root.getElementById(step.getAttribute("aria-controls")!)!;
+      expect(stepPanel.textContent).toContain("Step-specific instruction");
+      expect(panel.hidden).toBe(true);
+    }
+  },
+);
+
 it("counts only expanded short texts for the shared Finish reading button", async () => {
   const snapshot = brewSnapshot({
     recipe_notes: {
@@ -1447,11 +1506,13 @@ it("counts only expanded short texts for the shared Finish reading button", asyn
     return button!;
   });
   const height = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(400);
+  let triggerTop = 40;
   const oldRect = HTMLElement.prototype.getBoundingClientRect;
   const oldRects = HTMLElement.prototype.getClientRects;
   const rect = vi
     .spyOn(HTMLElement.prototype, "getBoundingClientRect")
     .mockImplementation(function (this: HTMLElement) {
+      if (this === trigger) return new DOMRect(0, triggerTop, 28, 28);
       const text = this.querySelector(":scope > .note")?.textContent?.trim();
       if (text) return new DOMRect(0, 0, 320, text.endsWith("long") ? 500 : 250);
       return oldRect.call(this);
@@ -1469,6 +1530,8 @@ it("counts only expanded short texts for the shared Finish reading button", asyn
     rect.mockRestore();
     rects.mockRestore();
   });
+  const scroll = trigger.parentElement!;
+  trigger.tabIndex = 0;
   trigger.click();
   await nextTick();
   const reference = root.getElementById(trigger.getAttribute("aria-controls")!)!;
@@ -1491,6 +1554,15 @@ it("counts only expanded short texts for the shared Finish reading button", asyn
   expect(count()).toBe(2);
   await expand(3);
   expect(count()).toBe(2);
+  scroll.style.overflowY = "auto";
+  triggerTop = 60;
+  const finish = [...reference.querySelectorAll("ha-button")].find(
+    (button) => button.textContent?.trim() === "Finish reading",
+  )!;
+  finish.click();
+  await waitForUi(() => expect(root.activeElement).toBe(trigger));
+  expect(reference.hidden).toBe(true);
+  expect(scroll.scrollTop).toBe(20);
 });
 
 it("previews gravity raise without writing and clears input across portion and reading changes", async () => {

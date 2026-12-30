@@ -32,6 +32,7 @@ import {
 import type { BrewState, Commands, RecipeResult } from "../websocket/models.jsonschema";
 import { recipeCatalog } from "../features/catalog/recipe-catalog-api";
 import type { ReportSnapshot } from "../features/report/use-brew-report";
+import { reconcileFermentationReturn } from "../features/fermentation/fermentation-return";
 import FermentationPortionList from "../features/fermentation/fermentation-portion-list.vue";
 import {
   fermentationOutletKey,
@@ -93,6 +94,13 @@ const fermentationBatch = computed(() =>
   screen.value.name === "planning" || screen.value.name === "report"
     ? screen.value.batchId
     : undefined,
+);
+watch(
+  [fermentationBatch, () => hass.value?.user?.id, attached],
+  ([batch, actor, online]) => {
+    if (batch && online && hass.value) reconcileFermentationReturn(actor, batch);
+  },
+  { immediate: true, flush: "sync" },
 );
 const fermentationOutlet = shallowRef<FermentationOutlet>();
 // Keep the action and lookup mounted across outlets of the same batch.

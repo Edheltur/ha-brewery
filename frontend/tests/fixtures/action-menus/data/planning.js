@@ -20,6 +20,7 @@ import {
   startHopPlan,
   assignedRange,
   hopEditorQa,
+  hopPlanRevision,
   initialRangePlan,
   savedRangePlan,
   hopPlanningFields,
@@ -92,6 +93,9 @@ export const planningHandlers = {
             planned_at: date,
             status: startedHopBatch ? "active" : batchStatus,
             revision: startedHopBatch ? 6 : 5,
+            ...(params.has("fermentationPair") && {
+              fermenter_preparations: fermentationJournal(),
+            }),
           },
           ...(hopReport || carbonationActions
             ? [
@@ -260,9 +264,7 @@ export const planningHandlers = {
         ? preparationRevision
         : extractPlanning || meadPlanning
           ? extractRevision
-          : savedRangePlan
-            ? 6
-            : 5,
+          : hopPlanRevision,
       ...((extractPlanning || meadPlanning) && {
         effective_recipe: {
           ...recipe,
@@ -312,6 +314,9 @@ export const planningHandlers = {
           ],
           data: { planned_at: exportDates ? "2026-10-24T16:00:00" : "2026-10-25T02:00:00" },
         },
+        ...(hopEditorQa && {
+          water_plan_status: window.fixture.hopWaterRequired ? "required" : "manual",
+        }),
         start_form: {
           schema: params.has("spacingStart")
             ? [

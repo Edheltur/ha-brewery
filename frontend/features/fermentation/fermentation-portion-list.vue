@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, watch } from "vue";
 import FermentationAction from "./fermentation-action.vue";
+import { reconcileFermentationReturn } from "./fermentation-return";
 import FermentationSummary from "./fermentation-summary.vue";
 import {
   exactFermentation,
@@ -20,6 +21,23 @@ const props = defineProps<{
   onLinked?: (ids: readonly string[]) => void;
 }>();
 const { i18n, formatting, hass, admin, onlineContext } = useRecipeScreenUi();
+watch(
+  [
+    () => props.visible,
+    () => props.batchId,
+    () => props.anchors,
+    () => hass.value?.user?.id,
+    onlineContext,
+  ],
+  ([visible, batch, anchors, actor, online]) => {
+    if (visible && online) {
+      reconcileFermentationReturn(actor, batch, (id) =>
+        anchors.some((anchor) => anchor.id === id && !hasFermentation(anchor)),
+      );
+    }
+  },
+  { immediate: true, flush: "pre" },
+);
 const confirmed = new Set<string>();
 
 function refreshConfirmedLinks() {

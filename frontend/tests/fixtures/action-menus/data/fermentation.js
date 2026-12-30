@@ -1,5 +1,22 @@
 import { params, language, exportDates, batchStatus, endedAt, buttonStyles } from "./scenario.js";
 export function fermentationJournal() {
+  if (params.has("fermentationPair")) {
+    const linked = sessionStorage.getItem("fixture-fermentation-linked");
+    const names =
+      language === "ru" ? ["Корнелиус №1", "Корнелиус №2"] : ["Cornelius #1", "Cornelius #2"];
+    return names.map((name, index) => ({
+      id: `fixture-portion-${index}`,
+      type: "fermenter_preparation",
+      stage: "prepare_in_fermenter",
+      name,
+      measured_volume: { value: 14 - index, unit: "l" },
+      ...(linked &&
+        index === 0 && {
+          fermentation_entry_id: "missing-entry",
+          fermentation_batch_id: "missing-batch",
+        }),
+    }));
+  }
   return params.has("fermentationPortion")
     ? [
         {
@@ -23,7 +40,8 @@ export function fermentationJournal() {
 
 export const fermentationHandlers = {
   "brewery/brews/fermentation"(msg) {
-    if (buttonStyles && msg.action === "status") return { status: "new" };
+    if ((buttonStyles || params.has("fermentationPair")) && msg.action === "status")
+      return { status: "new" };
     if (buttonStyles && msg.action === "open") {
       return new Promise((resolve) => {
         window.acceptFermentation = () => resolve({ status: "unavailable" });
@@ -32,6 +50,7 @@ export const fermentationHandlers = {
     throw Error(msg.type);
   },
   "fermentation/batches"(msg) {
+    if (params.has("fermentationPair")) return { batches: [] };
     if (buttonStyles) {
       return {
         batches: [

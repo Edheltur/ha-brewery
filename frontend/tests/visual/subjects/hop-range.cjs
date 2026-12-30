@@ -734,6 +734,12 @@ const editorQa = {
     if (dark) params.set("dark", "");
     await page.goto(new URL("?" + params, url).href);
     const card = page.locator("brewery-card");
+    if (page.viewportSize().width === 384 && language === "ru") {
+      await page.waitForFunction(() => window.fixture);
+      await page.evaluate(() => {
+        window.fixture.hopWaterRequired = true;
+      });
+    }
     await card.locator(".batches ha-list-item-button").click();
     await card.locator("#batch-tab-technology").click();
     await card
@@ -847,6 +853,97 @@ const editorQa = {
         ),
       );
       await save.and(card.locator("button:enabled")).waitFor();
+      if (page.viewportSize().width === 384 && ru) {
+        const commands = (suffix) =>
+          page.evaluate((name) => window.calls.filter(({ type }) => type.endsWith(name)), suffix);
+        const previewAfter = async (count, grams) => {
+          await page.waitForFunction(
+            ({ count, grams }) => {
+              const previews = window.calls.filter(({ type }) =>
+                type.endsWith("/preview_hop_calculation"),
+              );
+              return previews.length > count && previews.at(-1).additions[0].grams === grams;
+            },
+            { count, grams },
+          );
+        };
+        await variety.focus();
+        await page.evaluate(() => window.fixture.setHopLanguage("en"));
+        await card.getByRole("textbox", { name: "Dose", exact: true }).first().waitFor();
+        const mass = card.getByRole("textbox", { name: "Dose", exact: true }).first();
+        assert.equal(await mass.inputValue(), "32.1");
+        const assertNestedGate = async () => {
+          assert.equal(
+            await card.getByText("Finish the technology settings", { exact: true }).count(),
+            0,
+          );
+          assert.equal(
+            await card
+              .getByRole("button", { name: "Start brew", exact: true })
+              .evaluate((node) => node.disabled),
+            true,
+          );
+          assert.equal(
+            await card
+              .getByText("Water mineralization has not been saved", { exact: true })
+              .count(),
+            1,
+          );
+        };
+        await assertNestedGate();
+        const previewCount = (await commands("/preview_hop_calculation")).length;
+        await first.getByRole("button", { name: "Choose package" }).click();
+        await assertNestedGate();
+        const choice = card.locator(".passport-choice").filter({ hasText: "Magnum" }).first();
+        await choice.locator("..").locator("ha-icon-button").click();
+        const passport = card.locator(".passport-editor");
+        await passport.waitFor();
+        await assertNestedGate();
+        await passport.getByRole("button", { name: "Cancel", exact: true }).click();
+        await choice.waitFor();
+        await assertNestedGate();
+        await choice.click();
+        await assertNestedGate();
+        await previewAfter(previewCount, 32.06521739130434);
+        const saveEn = card.getByRole("button", { name: "Save", exact: true });
+        const editEn = card.getByRole("button", { name: "Edit hop plan" });
+        const persist = async (grams, count) => {
+          await saveEn.click();
+          await editEn.waitFor();
+          const start = card.getByRole("button", { name: "Start brew", exact: true });
+          assert.equal(await start.evaluate((node) => node.disabled), count === 1);
+          assert.equal(
+            await card
+              .getByText("Water mineralization has not been saved", { exact: true })
+              .count(),
+            count === 1 ? 1 : 0,
+          );
+          await page.waitForFunction(
+            (value) => window.fixture.rangeReadback?.additions[0].grams === value,
+            grams,
+          );
+          const writes = await commands("/save_hop_plan");
+          assert.equal(writes.length, count);
+          assert.equal(writes.at(-1).additions[0].grams, grams);
+          assert.ok(writes.at(-1).additions[0].package_id);
+          const previews = (await commands("/preview_hop_calculation")).length;
+          await editEn.click();
+          await previewAfter(previews, grams);
+        };
+        await persist(32.06521739130434, 1);
+        await page.evaluate(() => {
+          window.fixture.hopWaterRequired = false;
+        });
+        await mass.fill("20.125");
+        await persist(20.125, 2);
+        await mass.fill("19.75");
+        await card.getByRole("button", { name: "Cancel", exact: true }).click();
+        const previews = (await commands("/preview_hop_calculation")).length;
+        await editEn.click();
+        await previewAfter(previews, 20.125);
+        assert.equal((await commands("/save_hop_plan")).length, 2);
+        return;
+      }
       if (page.viewportSize().width !== 384 || ru) {
         const cancel = card.getByRole("button", { name: ru ? "Отмена" : "Cancel", exact: true });
         await cancel.click();

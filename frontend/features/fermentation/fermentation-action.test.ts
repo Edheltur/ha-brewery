@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { createApp, h, nextTick, ref, shallowRef } from "vue";
 import type { HomeAssistant } from "../../websocket/home-assistant";
 import FermentationAction from "./fermentation-action.vue";
+import { reconcileFermentationReturn } from "./fermentation-return";
 import { provideRecipeScreenUi } from "../../shared/components/recipe-screen-ui";
 
 let dispose: (() => void) | undefined;
@@ -238,6 +239,10 @@ it.each([
   "linked",
   "other identity",
   "other actor",
+  "other batch",
+  "target switch",
+  "already saved",
+  "reconnect",
   "read error",
   "write error",
 ])("checks a returned native form once with %s", async (outcome) => {
@@ -249,13 +254,23 @@ it.each([
   let writes = 0;
   const changes: Record<string, unknown>[] = [];
   const linked = vi.fn();
+  const target = ref<string | undefined>("brew");
+  const saved = ref(false);
+  const connectionEvents = new Set<{ event: string; handler: () => void }>();
   const client = shallowRef<HomeAssistant>({
     language: "en",
     user: { id: "brewer", is_admin: true },
     connection: {
       connected: true,
-      addEventListener() {},
-      removeEventListener() {},
+      addEventListener(event, handler) {
+        connectionEvents.add({ event, handler });
+      },
+      removeEventListener(event, handler) {
+        for (const listener of connectionEvents) {
+          if (listener.event === event && listener.handler === handler)
+            connectionEvents.delete(listener);
+        }
+      },
       async subscribeMessage(listener, { type }) {
         subscribed.set(type, listener);
         return async () => {
@@ -266,7 +281,8 @@ it.each([
     callApi: async <T>() => ({}) as T,
     async callWS<T>(request: Record<string, unknown>) {
       changes.push(request);
-      if (request.entry_id === "second") return { status: "new" } as T;
+      if (request.batch_id !== "brew" || request.entry_id === "second")
+        return { status: "new" } as T;
       if (request.action === "open")
         return { status: "form", flow_id: "native", fermentation_batch_id: "uuid-first" } as T;
       if (request.action === "recover") {
@@ -285,18 +301,29 @@ it.each([
   const app = createApp({
     setup() {
       provideRecipeScreenUi(() => client.value);
-      return () =>
-        h(
+      return () => {
+        if (!target.value) return null;
+        reconcileFermentationReturn(
+          client.value.user?.id,
+          target.value,
+          (id) => !saved.value || id !== "first",
+        );
+        return h(
           "div",
           ["first", "second"].map((id) =>
             h(FermentationAction, {
-              batchId: "brew",
-              link: { id, name: id },
+              batchId: target.value!,
+              link: {
+                id,
+                name: id,
+                ...(saved.value && id === "first" && { fermentation_entry_id: "saved" }),
+              },
               data: { batches: [], states: undefined },
               onLinked: linked,
             }),
           ),
         );
+      };
     },
   });
   app.mount(root);
@@ -310,8 +337,27 @@ it.each([
   first()!.click();
   await vi.waitFor(() => expect(window.location.pathname).toContain("/config/integrations/"));
   await vi.waitFor(() => expect(first()?.getAttribute("aria-disabled")).toBe("false"));
+  const remount = ["success", "other batch", "already saved"].includes(outcome);
+  if (remount) {
+    target.value = undefined;
+    await nextTick();
+    expect(first()).toBeNull();
+  }
   visited = true;
   history.replaceState(null, "", origin);
+  if (remount) {
+    target.value = outcome === "other batch" ? "another" : "brew";
+    saved.value = outcome === "already saved";
+    await nextTick();
+  }
+  if (outcome === "other batch" || outcome === "already saved") {
+    expect(returnedReads).toBe(0);
+    target.value = undefined;
+    await nextTick();
+    saved.value = false;
+    target.value = "brew";
+    await nextTick();
+  }
   window.dispatchEvent(new PopStateEvent("popstate"));
   window.dispatchEvent(new Event("location-changed"));
   window.dispatchEvent(new Event("focus"));
@@ -320,6 +366,17 @@ it.each([
   if (outcome === "other actor") {
     client.value = { ...client.value, user: { id: "other", is_admin: true } };
     await nextTick();
+  }
+  if (outcome === "target switch") {
+    target.value = "another";
+    await nextTick();
+    target.value = "brew";
+    await nextTick();
+  }
+  if (outcome === "reconnect") {
+    for (const event of ["disconnected", "ready"]) {
+      for (const listener of connectionEvents) if (listener.event === event) listener.handler();
+    }
   }
   if (outcome === "read error") returned.reject(Error("Read failed"));
   else
@@ -348,8 +405,19 @@ it.each([
 
   window.dispatchEvent(new Event("location-changed"));
   window.dispatchEvent(new Event("focus"));
-  expect(writes).toBe(outcome === "success" ? 1 : outcome === "write error" ? 2 : 0);
-  if (writes)
+  if (outcome === "reconnect") {
+    expect(writes).toBe(0);
+    await vi.waitFor(() => expect(first()?.textContent?.trim()).toBe("Recover link"));
+    first()!.click();
+    await vi.waitFor(() => expect(linked).toHaveBeenCalledTimes(1));
+    expect(changes.find(({ action }) => action === "recover")).not.toHaveProperty(
+      "expected_identity",
+    );
+  }
+  expect(writes).toBe(
+    outcome === "reconnect" ? 1 : outcome === "success" ? 1 : outcome === "write error" ? 2 : 0,
+  );
+  if (writes && outcome !== "reconnect")
     expect(changes.filter(({ action }) => action === "recover")[0]).toMatchObject({
       entry_id: "first",
       expected_identity: "uuid-first",

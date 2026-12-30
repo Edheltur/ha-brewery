@@ -151,10 +151,22 @@ const rangePackages = assignedRange
         .map(({ snapshot }) => [snapshot.passport.id, snapshot]),
     )
   : {};
+function currentRangePackages(additions) {
+  if (!hopEditorQa) return structuredClone(rangePackages);
+  return Object.fromEntries(
+    additions.flatMap(({ package_id }) => {
+      const known = rangePackages[package_id];
+      const passport = passportRows.find(({ package: { id } }) => id === package_id)?.package;
+      const snapshot = known ?? (passport && { ...rangeRows[0].snapshot, passport });
+      return snapshot ? [[package_id, structuredClone(snapshot)]] : [];
+    }),
+  );
+}
 export const initialRangePlan = assignedRange
   ? { additions: rangeRows.map(({ dose }) => dose), packages: rangePackages }
   : undefined;
 export let savedRangePlan;
+export let hopPlanRevision = 5;
 let rangeComparison;
 let rangeConfirmation;
 let passportListReply;
@@ -289,13 +301,13 @@ async function calculateHops(msg) {
       : { status: "available", ibu_42: 20.5 };
   const result = {
     batch_id: msg.batch_id,
-    batch_revision: savedRangePlan ? 6 : 5,
+    batch_revision: hopPlanRevision,
     recipe_revision: 1,
     model: changedDose ? "smph-refresh" : "smph-1",
     draft: {
       basis: rangeBasis,
       additions: msg.additions,
-      packages: structuredClone(rangePackages),
+      packages: currentRangePackages(msg.additions),
       ...((missingHopInputs || hopEditorQa) && {
         author_ibu: { value: { value: 28, unit: "IBU" } },
       }),
@@ -380,7 +392,7 @@ async function calculateHops(msg) {
 
 export const hopHandlers = {
   async "brewery/hop_packages/list"(msg) {
-    if (!hopPassport) throw Error(msg.type);
+    if (!hopPassport && !hopEditorQa) throw Error(msg.type);
     if (passportListReply) {
       const reply = passportListReply;
       const outcome = await reply.promise;
@@ -401,7 +413,7 @@ export const hopHandlers = {
     return structuredClone(passportCandidates);
   },
   "brewery/hop_packages/preview"(msg) {
-    if (!hopPassport) throw Error(msg.type);
+    if (!hopPassport && !hopEditorQa) throw Error(msg.type);
     return {
       evaluated_on: "2026-12-28",
       aging_version: "garetz-1/month-midpoint-1",
@@ -452,7 +464,7 @@ export const hopHandlers = {
   "brewery/batches/save_hop_plan"(msg) {
     if (
       !hopRange ||
-      (unknownRangeF || hopEditorQa
+      (unknownRangeF || (hopEditorQa && !rangeConfirmation)
         ? "confirmation_id" in msg
         : rangeConfirmation?.id !== msg.confirmation_id ||
           rangeConfirmation.additions !== JSON.stringify(msg.additions))
@@ -460,10 +472,10 @@ export const hopHandlers = {
       throw Error(msg.type);
     savedRangePlan = {
       additions: structuredClone(msg.additions),
-      packages: structuredClone(rangePackages),
+      packages: currentRangePackages(msg.additions),
       basis: rangeBasis,
       ...(!unknownRangeF &&
-        !hopEditorQa && {
+        rangeConfirmation && {
           target_ibu: 36.1,
           forecast: {
             baseline_ibu: 22.8,
@@ -472,6 +484,9 @@ export const hopHandlers = {
           },
         }),
     };
-    return { batch: { id: "batch-1", hop_plan: structuredClone(savedRangePlan) }, revision: 6 };
+    return {
+      batch: { id: "batch-1", hop_plan: structuredClone(savedRangePlan) },
+      revision: ++hopPlanRevision,
+    };
   },
 };
