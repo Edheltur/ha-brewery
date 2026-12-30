@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { PassportSubscription } from "../fixtures/passport-subscription";
 import { waitForUi } from "../wait-for-ui";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { nextTick } from "vue";
@@ -137,12 +138,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
     unsupported;
   const manualFallback = scenario === "manual fallback after lost ACK";
   const appliedGrams = 20.04321;
-  const socket = Object.assign(new EventTarget(), {
-    connected: true,
-    async subscribeMessage() {
-      return async () => {};
-    },
-  });
+  const socket = new PassportSubscription();
   let switchUserRead: (() => void) | undefined;
   let holdUserRead = false;
   let staleUserRead = false;
@@ -1025,14 +1021,13 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
       }
     },
   );
+  socket.read = callWS;
   const context = {
     language: "en",
     callWS: callWS as HomeAssistant["callWS"],
     user: { is_admin: false, ...((stateChurn || unknownCoverage) && { id: "brewer-a" }) },
     config: { time_zone: "Asia/Yekaterinburg" },
-    ...((delayedRead || stateChurn || unknownCoverage || withPreview || readConflict) && {
-      connection: socket,
-    }),
+    connection: socket,
   };
   const card =
     stateChurn || unknownCoverage
@@ -1044,7 +1039,17 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
     card.preview = false;
     card.hass = context;
     document.body.append(card);
-  } else if (firstPin || delayedRead || mixed || readConflict) card.hass = context;
+  } else if (
+    firstPin ||
+    delayedRead ||
+    mixed ||
+    readConflict ||
+    collisions ||
+    sameNamePackages ||
+    liveSelection
+  ) {
+    card.hass = context;
+  }
   const root = card.shadowRoot!;
   const batchRow = () => root.querySelector<HTMLElement>(".batches ha-list-item-button");
   const hops = () => root.querySelector<HTMLElement>('section[aria-label="Hopping"]');

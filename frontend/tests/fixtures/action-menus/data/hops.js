@@ -399,6 +399,28 @@ async function calculateHops(msg) {
   return result;
 }
 
+const passportSubscribers = new Set();
+
+export function subscribePassports(receive) {
+  passportSubscribers.add(receive);
+  void hopHandlers["brewery/hop_packages/list"]({ type: "brewery/hop_packages/list" }).then(
+    (packages) => {
+      if (passportSubscribers.has(receive)) receive({ packages, error: null });
+    },
+    ({ code }) => {
+      if (passportSubscribers.has(receive)) receive({ packages: null, error: code });
+    },
+  );
+  return async () => {
+    passportSubscribers.delete(receive);
+  };
+}
+
+function publishPassports() {
+  for (const receive of passportSubscribers)
+    receive({ packages: structuredClone(passportRows), error: null });
+}
+
 export const hopHandlers = {
   async "brewery/hop_packages/list"(msg) {
     if (!hopPassport && !hopEditorQa) throw Error(msg.type);
@@ -415,6 +437,7 @@ export const hopHandlers = {
     const old = passportRows.find(({ package: passport }) => passport.id === msg.package_id);
     if (!old || msg.expected_revision !== old.revision) throw Error("revision_conflict");
     passportRows = passportRows.filter((row) => row !== old);
+    publishPassports();
     return null;
   },
   "brewery/hop_packages/search"(msg) {
@@ -458,6 +481,7 @@ export const hopHandlers = {
       },
     };
     passportRows.push(row);
+    publishPassports();
     return structuredClone(row);
   },
   async "brewery/hop_packages/update"(msg) {
@@ -475,6 +499,7 @@ export const hopHandlers = {
       await reply.promise;
     }
     passportRows = passportRows.map((item) => (item === old ? row : item));
+    publishPassports();
     return structuredClone(row);
   },
   "brewery/batches/preview_hop_calculation": calculateHops,

@@ -28,6 +28,78 @@ class HopPackageWebSocketTest(WebSocketTestCase):
     async def _package(self, command: str, **fields: object) -> dict:
         return await self._command(command, namespace="hop_packages", **fields)
 
+    async def test_subscribers_follow_confirmed_writes_before_the_writer_ack(
+        self,
+    ) -> None:
+        writer, writer_events = self.client, self.replies
+        other = self._connect(admin=True)
+        other_events = self.replies
+        self.addCleanup(other.async_handle_close)
+        for socket, events in ((writer, writer_events), (other, other_events)):
+            socket.async_handle({"id": 1, "type": "brewery/hop_packages/subscribe"})
+            self.assertTrue((await receive(events))["success"])
+            self.assertEqual((await receive(events))["event"]["packages"], [])
+
+        held_results = []
+        send_result = type(writer).send_result
+
+        def hold_create_ack(socket, msg_id, result=None):
+            if socket is writer and msg_id == 2:
+                held_results.append(result)
+            else:
+                send_result(socket, msg_id, result)
+
+        with patch.object(type(writer), "send_result", hold_create_ack):
+            writer.async_handle(
+                {"id": 2, "type": "brewery/hop_packages/create", "facts": _FACTS}
+            )
+            rows = (await receive(other_events))["event"]["packages"]
+            self.assertEqual((await receive(writer_events))["event"]["packages"], rows)
+            self.assertEqual(held_results, rows)
+            self.assertTrue(writer_events.empty())
+            (row,) = rows
+            package_id = row["package"]["id"]
+
+            # A second authenticated session can modify the committed row while
+            # the writer is still waiting for its own successful result.
+            self.client, self.replies = other, other_events
+            # Keep replies for commands separate from subscription events.
+            other.subscriptions.pop(1)()
+            conflict = await self._package(
+                "delete", package_id=package_id, expected_revision=2
+            )
+            self.assertEqual(conflict["error"]["code"], "revision_conflict")
+            await self.hass.async_block_till_done()
+            self.assertTrue(writer_events.empty())
+            updated = (
+                await self._package(
+                    "update",
+                    package_id=package_id,
+                    expected_revision=1,
+                    facts={**_FACTS, "notes": "external"},
+                )
+            )["result"]
+            self.assertEqual(
+                (await receive(writer_events))["event"]["packages"], [updated]
+            )
+            self.assertTrue(
+                (
+                    await self._package(
+                        "delete", package_id=package_id, expected_revision=2
+                    )
+                )["success"]
+            )
+            self.assertEqual((await receive(writer_events))["event"]["packages"], [])
+            send_result(writer, 2, held_results[0])
+            self.assertEqual((await receive(writer_events))["result"], row)
+            self.assertTrue(writer_events.empty())
+
+        writer.async_handle_close()
+        self.assertFalse(writer.subscriptions)
+        await self._package("create", facts=_FACTS)
+        await self.hass.async_block_till_done()
+        self.assertTrue(writer_events.empty())
+
     async def test_search_returns_distinct_explicit_catalog_keys(self) -> None:
         self.client = self._connect(admin=False)
         reply = await self._package("search", name="WFB135")

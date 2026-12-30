@@ -4,11 +4,14 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import probatio
+from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.const import Platform
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.service import async_register_platform_entity_service
 
 from .adapters.frontend import async_register_card
+from .adapters.hop_catalog import SIGNAL as HOP_CATALOG_SIGNAL
 from .adapters.spunding import PRESSURE, RECORD_PRESSURE
 from .adapters.storage import BreweryStorage
 from .adapters.websocket import (
@@ -38,6 +41,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         DOMAIN,
         RECORD_PRESSURE,
         entity_domain=Platform.SENSOR,
+        entity_device_classes=(SensorDeviceClass.PRESSURE,),
         func="async_record_pressure",
         schema={probatio.Required(PRESSURE): probatio.Any(int, float)},
     )
@@ -54,6 +58,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: BreweryConfigEntry) -> b
     await hass.config_entries.async_forward_entry_setups(entry, _PLATFORMS)
     hass.data[STORAGE] = storage
     async_notify_active_brews(hass)
+    async_dispatcher_send(hass, HOP_CATALOG_SIGNAL)
     entry.async_on_unload(entry.add_update_listener(_async_reload_entry))
     return True
 
@@ -69,5 +74,6 @@ async def async_unload_entry(hass: HomeAssistant, entry: BreweryConfigEntry) -> 
         return False
     hass.data.pop(STORAGE)
     async_notify_active_brews(hass)
+    async_dispatcher_send(hass, HOP_CATALOG_SIGNAL)
     await entry.runtime_data.async_close()
     return True

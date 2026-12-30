@@ -25,6 +25,7 @@ import {
   assignedRange,
   startHop,
   installPassportControls,
+  subscribePassports,
 } from "./data/hops.js";
 import {
   carbonationHandlers,
@@ -170,6 +171,10 @@ const calls = [];
 window.calls = calls;
 
 connection.subscribeMessage = async (cb, msg) => {
+  if (msg.type === "brewery/hop_packages/subscribe") {
+    calls.push(msg);
+    return subscribePassports(cb);
+  }
   if (msg.type === "brewery/brews/subscribe") {
     if (blockerScenario || params.has("visualEvidence")) calls.push(msg);
     if (failBrewSubscription) {
