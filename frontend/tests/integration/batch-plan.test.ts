@@ -2845,7 +2845,9 @@ it.each(["same host", "late ACK", "lost ACK"])(
     expect(selector("use_prechiller")?.value).toBe(true);
     changeSelector(selector("chiller_type")!, "none");
     await nextTick();
-    expect(selector("use_prechiller")).toBeUndefined();
+    expect(
+      selector("use_prechiller")?.closest<HTMLElement>("[data-form-field]")?.style.display,
+    ).toBe("none");
     changeSelector(selector("chiller_type")!, "immersion");
     await nextTick();
     expect(selector("use_prechiller")?.value).toBe(true);
@@ -3517,7 +3519,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     changes: { chiller_type: "none" },
   };
   await waitForUi(() => expect(root.textContent).toContain("Save outcome is unknown"));
-  expect(prechiller()).toBeUndefined();
+  expect(prechiller()?.closest<HTMLElement>("[data-form-field]")?.style.display).toBe("none");
   const coolingStatus = button("Check the plan")!.closest('[role="alert"]');
   expect(coolingStatus?.querySelectorAll("ha-button")).toHaveLength(1);
   expect(coolingStatus?.textContent).not.toContain("Cancel");

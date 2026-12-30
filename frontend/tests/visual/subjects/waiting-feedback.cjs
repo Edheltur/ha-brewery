@@ -133,57 +133,162 @@ async function open(page, url, params) {
   return card;
 }
 
-async function cooling(page, url) {
-  const card = await open(page, url, { waterPlanning: "target", technologyInline: "", lang: "ru" });
+async function cooling(page, url, width, lang) {
+  const card = await open(page, url, { waterPlanning: "target", technologyInline: "", lang });
   const panel = card.locator("#batch-panel-technology");
+  const translate = (key) => page.evaluate((name) => fixture.message(name), key);
+  const title = await translate("hop_plan.title");
+  const hops = panel.getByRole("heading", { name: title, exact: true });
+  const select = panel.locator('[data-form-field="chiller_type"] ha-select');
   const prechiller = panel.locator('[data-form-field="use_prechiller"] ha-switch');
-  const hops = panel.getByRole("heading", { name: "Охмеление", exact: true });
-  await prechiller.waitFor();
-  await hops.waitFor();
-
-  await page.evaluate(() => document.fonts.ready.then(() => undefined));
-  await prechiller.scrollIntoViewIfNeeded();
-  await observe(panel);
-  await checkShadowProbe(prechiller);
-  await page.clock.install();
-  await page.clock.pauseAt(await page.evaluate(() => Date.now() + 200));
-  const hopTop = () => hops.evaluate((node) => node.getBoundingClientRect().top + window.scrollY);
-  const bounds = await hopTop();
-  assert.ok(Number.isFinite(bounds));
-  await page.evaluate(() => window.fixture.holdCooling());
-  await prechiller.evaluate((element) =>
-    element.shadowRoot.querySelector("button, input, .switch").click(),
-  );
-  await page.clock.runFor(350);
+  const trigger = select.locator("ha-picker-field");
+  const ice = panel.locator("ul.tasks li").filter({
+    hasText: await translate("tasks.preparation_labels.freeze_prechiller_ice"),
+  });
+  const outdated = panel.getByText(await translate("hop_plan.summary_outdated"), { exact: true });
+  const isFocused = (locator) => locator.evaluate((node) => node.matches(":focus-within"));
   const writes = () =>
     page.evaluate(() =>
-      window.calls.filter(({ type }) => type === "brewery/batches/patch_cooling"),
+      calls
+        .filter(({ type }) => type === "brewery/batches/patch_cooling")
+        .map(({ expected_revision, changes }) => [expected_revision, changes]),
     );
-  assert.equal((await writes()).length, 1);
-  assert.deepEqual(await hopTop(), bounds);
-  await page.clock.runFor(650);
-  assert.deepEqual(await hopTop(), bounds);
-  assert.deepEqual(await page.evaluate(() => window.waitingFlashes), []);
-  await prechiller.evaluate((element) =>
-    element.shadowRoot.querySelector("button, input, .switch").click(),
-  );
-  await page.evaluate(() => window.fixture.finishCooling());
-  await page.clock.runFor(1000);
+  const busy = () => card.locator("ha-card.card").getAttribute("aria-busy");
+
   assert.deepEqual(
-    (await writes()).map(({ expected_revision, changes }) => [expected_revision, changes]),
-    [
-      [5, { use_prechiller: false }],
-      [6, { use_prechiller: true }],
-    ],
+    await card.evaluate(async (node) => {
+      node.style.fontSize = "28px";
+      node.style.setProperty("--ha-font-size-m", "28px");
+      node.style.setProperty("--wa-font-size-m", "28px");
+      await document.fonts.ready;
+      return [node.getBoundingClientRect().width, getComputedStyle(node).fontSize];
+    }),
+    [width, "28px"],
   );
-  assert.deepEqual(await hopTop(), bounds);
+  await hops.waitFor();
+  assert.equal(await prechiller.isVisible(), false);
+  await trigger.evaluate((node) => node.scrollIntoView({ block: "center" }));
+  await observe(panel);
+  await checkShadowProbe(select);
+  await panel.evaluate((node, title) => {
+    const row = (name) => node.querySelector('[data-form-field="' + name + '"]');
+    const heading = [...node.querySelectorAll("h3")].find(
+      (item) => item.textContent.trim() === title,
+    );
+    const rect = (element) => {
+      if (!element?.checkVisibility()) return null;
+      const { x, y, width, height } = element.getBoundingClientRect();
+      return { x, y, width, height };
+    };
+    const measure = () => ({
+      scroll: window.scrollY,
+      chiller: rect(row("chiller_type")),
+      prechiller: rect(row("use_prechiller")),
+      switch: rect(
+        row("use_prechiller")
+          ?.querySelector("ha-selector")
+          ?.shadowRoot?.querySelector("ha-selector-boolean")
+          ?.shadowRoot?.querySelector("ha-switch"),
+      ),
+      hops: rect(heading),
+    });
+    let frames;
+    function frame() {
+      frames?.push(measure());
+      requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
+    window.coolingLayout = {
+      start() {
+        frames = [measure()];
+      },
+      stop() {
+        const result = frames;
+        frames = undefined;
+        return result;
+      },
+    };
+  }, title);
+  const start = () => page.evaluate(() => window.coolingLayout.start());
+  const stop = () => page.evaluate(() => window.coolingLayout.stop());
+  function stable(frames, expected, phase) {
+    assert.ok(frames.length > 2, phase);
+    for (const frame of frames) assert.deepEqual(frame, expected, phase);
+  }
+
+  await start();
+  await trigger.tap();
+  const option = select.locator("ha-dropdown-item").filter({
+    hasText: await translate("batch.chiller_types.immersion.title"),
+  });
+  await option.waitFor();
+  const menuFrames = await stop();
+  stable(menuFrames, menuFrames[0], "Opening the HA menu");
+  await page.evaluate(() => fixture.holdCooling());
+  await start();
+  await option.tap();
+  await page.waitForTimeout(550);
+  assert.deepEqual(await writes(), [[5, { chiller_type: "immersion" }]]);
+  assert.equal(await busy(), "true");
+  assert.equal(await outdated.count(), 0);
+  const chillerFrames = await stop();
+  const initial = chillerFrames[0];
+  const revealed = chillerFrames.at(-1);
+  assert.ok(revealed.switch?.height > 0);
+  assert.equal(revealed.hops.y - initial.hops.y, revealed.prechiller.height + 16);
+  for (const frame of chillerFrames) {
+    assert.deepEqual(frame, frame.prechiller ? revealed : initial, "One complete pre-chiller row");
+  }
+  assert.equal(revealed.scroll, initial.scroll, "Closing the HA menu");
+  assert.deepEqual(revealed.chiller, initial.chiller);
+  assert.equal(await isFocused(trigger), true);
+  await start();
+  await page.evaluate(() => fixture.finishCooling());
+  await outdated.waitFor();
+  await page.waitForTimeout(80);
+  stable(await stop(), revealed, "Chiller readback");
+  assert.equal(await busy(), "false");
+  assert.equal(await isFocused(trigger), true);
+
+  await prechiller.evaluate((node) => node.scrollIntoView({ block: "center" }));
+  await start();
+  await page.evaluate(() => fixture.holdCooling());
+  await prechiller.tap();
+  await page.waitForTimeout(550);
+  assert.deepEqual((await writes()).at(-1), [6, { use_prechiller: true }]);
+  assert.equal(await busy(), "true");
+  assert.equal(await ice.count(), 0);
+  const held = await stop();
+  stable(held, held[0], "Pre-chiller held beyond 500 ms");
+  assert.equal(await isFocused(prechiller), true);
+  await start();
+  await page.evaluate(() => fixture.finishCooling());
+  await ice.waitFor({ state: "attached" });
+  await page.waitForTimeout(80);
+  stable(await stop(), held[0], "Pre-chiller readback adds ice");
+  assert.equal(await isFocused(prechiller), true);
+  assert.equal(await busy(), "false");
+
+  await start();
+  await prechiller.tap();
+  await ice.waitFor({ state: "detached" });
+  await page.waitForTimeout(550);
+  stable(await stop(), held[0], "Fast pre-chiller readback removes ice");
+  assert.deepEqual(await writes(), [
+    [5, { chiller_type: "immersion" }],
+    [6, { use_prechiller: true }],
+    [7, { use_prechiller: false }],
+  ]);
+  assert.equal(await isFocused(prechiller), true);
   assert.deepEqual(await page.evaluate(() => window.waitingFlashes), []);
-  await page.clock.resume();
+
   await card.locator(".navigation ha-button").first().click();
   await card.locator(".batches ha-list-item-button").click();
   await card.locator("#batch-tab-technology").click();
   await prechiller.waitFor();
-  assert.equal(await prechiller.evaluate((node) => node.checked), true);
+  assert.equal(await select.evaluate((node) => node.value), "immersion");
+  assert.equal(await prechiller.evaluate((node) => node.checked), false);
+  await outdated.waitFor();
 }
 
 async function passports(page, url) {

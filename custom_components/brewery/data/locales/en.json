@@ -653,7 +653,7 @@
       "stop_waiting": "Stop waiting",
       "abandoned": "The previous change is still unconfirmed. A new action uses the saved doses.",
       "check": "Check saved doses",
-      "cooling": "Optional kettle temperature readings near 90, 80, 70, 60 and 50 °C.",
+      "cooling": "Take temperature readings near 90, 80, 70, 60 and 50 °C for a more accurate bitterness forecast.",
       "failed": "Could not refine hop doses.",
       "reasons": {
         "no_accepted_forecast": "The start plan has no IBU forecast.",

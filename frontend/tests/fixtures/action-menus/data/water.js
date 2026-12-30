@@ -1,8 +1,9 @@
 import { params, recipe, date, waterPlanning, technologyInline } from "./scenario.js";
-import { rangeHop } from "./hops.js";
+import { rangeHop, startHopPlan } from "./hops.js";
 import { connection } from "../connection.js";
 const nonGrainWater = waterPlanning === "mead";
-let usePrechiller = true;
+let chillerType = params.has("waitingFeedback") ? "none" : "immersion";
+let usePrechiller = chillerType !== "none";
 let coolingReply;
 let waterTargets = waterPlanning === "target" ? { sulfate: 50 } : {};
 const salt = "calcium_chloride_dihydrate";
@@ -31,12 +32,13 @@ export function waterBatch() {
       ...(nonGrainWater && { recipe_scale: meadScale }),
       ...(technologyInline && {
         clarifications: {
-          chiller_type: "immersion",
+          chiller_type: chillerType,
           use_prechiller: usePrechiller,
           milling_indices: [0],
           grain_conditioning: { value: 2, unit: "%" },
         },
       }),
+      ...(params.has("waitingFeedback") && { hop_plan: startHopPlan }),
       ...(kettleResidualFixture && {
         clarifications:
           kettleResidual === null
@@ -67,6 +69,12 @@ export function waterBatch() {
       }),
     recipe_name: recipe.beerjson.name,
     recipe_revision: 1,
+    ...(params.has("waitingFeedback") && {
+      hop_plan_outdated: chillerType !== "none" || usePrechiller,
+      preparation_tasks: usePrechiller
+        ? [{ kind: "freeze_prechiller_ice", recipe_name: recipe.beerjson.name }]
+        : [],
+    }),
     effective_recipe: kettleScaleOutdated
       ? undefined
       : params.has("waitingFeedback")
@@ -94,7 +102,7 @@ export function waterBatch() {
           mash_ph_upper: 5.65,
           mash_ph_lower_default: 5.2,
           mash_ph_upper_default: 5.6,
-          chiller_type: "immersion",
+          chiller_type: chillerType,
           use_prechiller: usePrechiller,
         }),
       },
@@ -274,7 +282,9 @@ export const waterHandlers = {
       await reply.promise;
       if (coolingReply === reply) coolingReply = undefined;
     }
-    usePrechiller = msg.changes.use_prechiller;
+    if (Object.hasOwn(msg.changes, "chiller_type")) chillerType = msg.changes.chiller_type;
+    if (Object.hasOwn(msg.changes, "use_prechiller")) usePrechiller = msg.changes.use_prechiller;
+    if (chillerType === "none") usePrechiller = false;
     return { revision: ++waterRevision, batch: { id: msg.batch_id } };
   },
   "brewery/batches/preview_grain"() {
