@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from decimal import ROUND_HALF_UP, Context, Decimal
 from math import fsum, isfinite
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, get_args
 
 from custom_components.brewery.domain.density import (
     DensityUnavailable,
@@ -13,6 +13,7 @@ from custom_components.brewery.domain.density import (
     gravity_sg,
 )
 from custom_components.brewery.domain.density_correction import (
+    boil_down_volume,
     close_to_target,
     density_correction,
     in_correction_range,
@@ -23,7 +24,11 @@ from custom_components.brewery.domain.tempered_volumes import (
     TemperedVolume,
     with_temperature,
 )
+from custom_components.brewery.models.generated.vendor.beerjson.measureable_units import (
+    VolumeUnitType,
+)
 
+from .addition_timing import build_action_time_plan, recipe_dose, recipe_ingredient
 from .non_grain import final_composition_stage, is_non_grain
 from .portions import (
     is_kettle_residual,
@@ -35,6 +40,7 @@ from .report_measurements import journal_order, observed_density
 from .transfer import fermentation_anchors, pitch_index, transfer_name
 
 _TOP_UP_STEP_L = Decimal("0.1")
+_VOLUME_UNITS = frozenset(get_args(VolumeUnitType.__value__))
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -61,26 +67,39 @@ class KettleReadings:
     target_sg: float | None
     density_sample: Sample | None = None
 
+    @property
+    def fresh_volume_l(self) -> float | None:
+        """Return the usable measured V20 for a correction."""
+        volume = self.volume_l
+        if (
+            volume is None
+            or not isfinite(volume)
+            or volume <= 0
+            or self.volume_estimated
+        ):
+            return None
+        return volume
+
+    @property
+    def fresh_gravity(self) -> NormalizedDensity | None:
+        """Return the normalized reading for the current composition."""
+        if self.density_stale or isinstance(self.density, DensityUnavailable):
+            return None
+        return self.density
+
     def correction_basis(self) -> str | tuple[float, float, float]:
         """Resolve the normalized volume, source SG and target SG."""
         target = self.target_sg
         if target is None:
             return "missing_dilution_target"
-        if (
-            self.volume_l is None
-            or not isfinite(self.volume_l)
-            or self.volume_l <= 0
-            or self.volume_estimated
-            or self.density_stale
-            or isinstance(self.density, DensityUnavailable)
-            or self.density is None
-        ):
+        volume, density = self.fresh_volume_l, self.fresh_gravity
+        if volume is None or density is None:
             return "missing_dilution_inputs"
 
-        sg = self.density.sg
+        sg = density.sg
         if not (in_correction_range(sg) and in_correction_range(target)):
             return "density_correction_out_of_range"
-        return self.volume_l, sg, target
+        return volume, sg, target
 
     def dilution_offer(self) -> dict[str, object]:
         """Describe the result without treating the modeled volume as a reading."""
@@ -111,6 +130,27 @@ class KettleReadings:
         return offer
 
 
+def _positive_dose(amount: Mapping[str, object] | None) -> bool:
+    return (
+        amount is not None
+        and isinstance(value := amount.get("value"), int | float)
+        and value > 0
+    )
+
+
+def _affects_kettle_composition(
+    brew: StartedBrew, kind: str, index: int, amount: Mapping[str, object] | None
+) -> bool:
+    if amount is None or not _positive_dose(amount):
+        return False
+    if kind == "fermentable":
+        return True
+    if kind != "miscellaneous" or amount.get("unit") not in _VOLUME_UNITS:
+        return False
+    ingredient = recipe_ingredient(brew, kind, index)
+    return ingredient is not None and ingredient.get("type") == "spice"
+
+
 def kettle_readings(
     brew: StartedBrew, stage: str, *, observed_at: datetime
 ) -> KettleReadings:
@@ -123,6 +163,7 @@ def kettle_readings(
     composition_changed = False
     volume_stale = False
     profiles = density_profiles(brew["instruments"])
+    include_end = stage == "boil" and not is_non_grain(brew)
     for occurred_at, _, entry in reversed(journal_order(brew)):
         if entry["stage"] != stage or occurred_at > observed_at:
             continue
@@ -133,11 +174,18 @@ def kettle_readings(
             continue
         if entry["type"] == "gravity_ingredient_added" or (
             entry["type"] == "ingredient_added"
-            and entry["ingredient_kind"] == "fermentable"
-            and entry["amount"]["value"] > 0
+            and entry["ingredient_kind"] != "acid"
+            and _affects_kettle_composition(
+                brew,
+                entry["ingredient_kind"],
+                entry["recipe_addition_index"],
+                recipe_dose(brew, entry),
+            )
         ):
             composition_changed = True
-        if "checkpoint" in entry:
+        if "checkpoint" in entry and (
+            not include_end or entry.get("checkpoint") != "end"
+        ):
             continue
         if (
             volume is None
@@ -170,6 +218,68 @@ def kettle_readings(
     return KettleReadings(
         volume_l, bool(volume_additions), density, density_stale, target_sg
     )
+
+
+def _boil_correction_offer(
+    brew: StartedBrew,
+    readings: KettleReadings,
+    observed_at: datetime,
+) -> dict[str, object]:
+    additions = [
+        entry
+        for time, _, entry in journal_order(brew)
+        if time <= observed_at and entry["type"] == "ingredient_added"
+    ]
+    confirmed = {
+        (entry["ingredient_kind"], entry["recipe_addition_index"])
+        for entry in additions
+        if entry["ingredient_kind"] != "acid"
+    }
+    if any(
+        row.stage in {"boil", "cooling"}
+        and row.command is not None
+        and (addition := row.addition) is not None
+        and (addition.kind, addition.index) not in confirmed
+        and _affects_kettle_composition(
+            brew,
+            addition.kind,
+            addition.index,
+            addition.amount,
+        )
+        for row in build_action_time_plan(brew)
+    ):
+        return {"reason": "boil_correction_pending_additions"}
+
+    basis = readings.correction_basis()
+    if isinstance(basis, str):
+        offer: dict[str, object] = {"reason": basis}
+        if basis == "missing_dilution_inputs":
+            fresh_volume = readings.fresh_volume_l is not None
+            fresh_gravity = readings.fresh_gravity is not None
+            if fresh_volume != fresh_gravity:
+                offer["missing_reading"] = "gravity" if fresh_volume else "volume"
+        return offer
+    volume, sg, target_sg = basis
+    if close_to_target(sg, target_sg):
+        return {"close_to_target": True}
+    if sg > target_sg:
+        return readings.dilution_offer()
+
+    target_l = boil_down_volume(volume, sg, target_sg)
+    if target_l is None:
+        return {"reason": "missing_dilution_inputs"}
+
+    return {
+        "boil_down": {
+            "target_l": target_l,
+            "evaporate_l": volume - target_l,
+            "hops_added": any(
+                entry["ingredient_kind"] == "hop"
+                and _positive_dose(recipe_dose(brew, entry))
+                for entry in additions
+            ),
+        }
+    }
 
 
 def _composition_change(entry: Mapping[str, object]) -> bool:
@@ -344,7 +454,7 @@ def preview_gravity_raise(
         if readings is None:
             return {"outcome": "unavailable"}
     else:
-        if portion_id is not None:
+        if portion_id is not None or stage == "boil":
             return {"outcome": "unavailable"}
         readings = kettle_readings(brew, stage, observed_at=observed_at)
 
@@ -398,7 +508,11 @@ class TopUpWaterHandler:
             )
         elif "recipe_id" not in brew:
             readings = kettle_readings(brew, state.stage, observed_at=observed_at)
-            parameters.update(readings.dilution_offer())
+            if state.stage == "boil":
+                parameters["boil_correction"] = True
+                parameters.update(_boil_correction_offer(brew, readings, observed_at))
+            else:
+                parameters.update(readings.dilution_offer())
             if (
                 isinstance(readings.density, DensityUnavailable)
                 and not readings.density_stale

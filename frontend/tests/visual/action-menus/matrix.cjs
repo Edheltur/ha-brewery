@@ -602,6 +602,80 @@ async function checkActionDetails(page, card, lang, dark) {
   await cancelForm();
   await checkFocus(wort.native);
 
+  const advice = card.locator(".boil-correction");
+  const hops = card.locator(".boil-correction-hops");
+  const assertReadable = async (target) => {
+    const metrics = await target.evaluate((text) => {
+      text.scrollIntoView({ block: "center", behavior: "instant" });
+      const range = document.createRange();
+      range.selectNodeContents(text);
+      const lines = [...range.getClientRects()];
+      const bounds = text.getBoundingClientRect();
+      return {
+        font: parseFloat(getComputedStyle(text).fontSize),
+        fits:
+          lines.length > 0 &&
+          lines.every(
+            ({ left, right, top, bottom, width, height }) =>
+              width > 0 &&
+              height > 0 &&
+              left >= Math.max(0, bounds.left) - 0.5 &&
+              right <= Math.min(innerWidth, bounds.right) + 0.5 &&
+              top >= 0 &&
+              bottom <= innerHeight,
+          ),
+      };
+    });
+    assert.deepEqual(metrics, { font: 28, fits: true });
+  };
+  const topUpRow = actionRow(card, topUpLabel);
+  for (const [scenario, key, gravity, volume] of [
+    ["boilPending", "boil_correction_pending_additions", "1.055", "32.6"],
+    ["boilHalf", "boil_correction_fresh_gravity", "1.055", "30.2"],
+    ["boilClose", "boil_correction_not_needed", "1.072", "30.2"],
+  ]) {
+    const expected = await brewMessage(key);
+    await page.evaluate((name) => window.fixture.setActionDetails("boil", name), scenario);
+    await advice.getByText(expected, { exact: true }).waitFor();
+    assert.equal(await card.getByText(expected, { exact: true }).count(), 1);
+    assert.equal(await topUpRow.locator(".command-detail").count(), 0);
+    assert.equal(await hops.count(), 0);
+    const kettle = card.locator(".kettle");
+    assert.equal(await kettle.locator("s").count(), scenario === "boilHalf" ? 1 : 0);
+    const local = (number) => (ru ? number.replace(".", ",") : number);
+    const values = (await kettle.locator("dd").allTextContents()).map((value) =>
+      value.trim().replace(/\s/g, " "),
+    );
+    const unit = ru ? "л" : "L";
+    assert.deepEqual(values, [
+      `${local(gravity)} SG`,
+      `${local("1.072")} SG`,
+      `${local(volume)} ${unit}`,
+      `${local("30.2")} ${unit}`,
+    ]);
+    if (scenario === "boilClose") {
+      const labels = await kettle.locator("dt").allTextContents();
+      assert.equal(labels.at(-1), await brewMessage("kettle_volume_target"));
+      for (const field of await kettle.locator("dt, dd").all()) await assertReadable(field);
+    }
+  }
+
+  await page.evaluate(() => window.fixture.setActionDetails("boil", "boilDown"));
+  await advice.getByText(/29[.,]17/).waitFor();
+  assert.match(await advice.textContent(), /3[.,]43/);
+  assert.match(await advice.textContent(), ru ? /потеря выхода.*1\s*л/i : /yield loss.*1\s*L/i);
+  assert.equal(await topUpRow.locator(".command-detail").count(), 0);
+  assert.ok((await hops.textContent()).includes(await brewMessage("boil_down_hops")));
+  for (const message of [advice, hops]) await assertReadable(message.locator("span"));
+  assert.equal(await card.locator(".gravity-raise").count(), 0);
+  const manualLabel = await message("brew.journal.types.gravity_ingredient_added.title");
+  const manual = actionRow(card, manualLabel).getByRole("button");
+  await manual.press("Enter");
+  await card.locator("form input").first().waitFor();
+  assert.equal(await card.locator("form input").first().inputValue(), "");
+  await cancelForm();
+  await checkFocus(manual);
+
   await page.evaluate(() => window.fixture.setActionDetails("boil", "legacyDensityUnavailable"));
   const reason = await message("ui.density.no_density_instruments");
   const density = await explainedAction(

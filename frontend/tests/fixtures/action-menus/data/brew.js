@@ -583,6 +583,49 @@ export const brewControls = {
           break;
       }
     }
+    if (["boilPending", "boilHalf", "boilClose", "boilDown"].includes(scenario)) {
+      const topUp = next.commands.find(({ name }) => name === "add_top_up_water");
+      Object.assign(topUp.parameters, {
+        boil_correction: true,
+        kettle: {
+          volume_l: scenario === "boilPending" || scenario === "boilDown" ? 32.6 : 30.2425,
+          density_sg: { boilPending: 1.055, boilHalf: 1.055, boilClose: 1.072, boilDown: 1.065 }[
+            scenario
+          ],
+          density_stale: scenario === "boilHalf",
+          target_sg: 1.072,
+          planned_volume_l: 30.17,
+        },
+        ...(scenario === "boilPending" && { reason: "boil_correction_pending_additions" }),
+        ...(scenario === "boilHalf" && {
+          reason: "missing_dilution_inputs",
+          missing_reading: "gravity",
+        }),
+        ...(scenario === "boilClose" && { close_to_target: true }),
+        ...(scenario === "boilDown" && {
+          boil_down: { target_l: 29.17, evaporate_l: 3.43, yield_loss_l: 1, hops_added: true },
+        }),
+      });
+      next.commands.push({
+        kind: "action",
+        name: "add_gravity_ingredient",
+        action_type: "gravity_ingredient",
+        parameters: {},
+        hints: [],
+        timing: [],
+        form: {
+          schema: [
+            {
+              name: "name",
+              label_key: "brew.journal.fields.ingredient",
+              selector: { text: {} },
+            },
+            { ...numberField, name: "amount", label_key: "brew.journal.fields.amount" },
+          ],
+          data: {},
+        },
+      });
+    }
     if (scenario === "legacyDensityUnavailable") {
       next.commands.push({
         kind: "action",

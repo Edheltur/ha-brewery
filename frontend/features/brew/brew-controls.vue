@@ -174,9 +174,11 @@ const { state: destinationControl } = useHaComponents(
   () => hass.value,
   () => surface.value,
 );
+const topUp = computed(() =>
+  secondaryCommands.value.find((command) => command.action_type === "top_up_water"),
+);
 const kettle = computed(() => {
-  const values = secondaryCommands.value.find((command) => command.action_type === "top_up_water")
-    ?.parameters.kettle;
+  const values = topUp.value?.parameters.kettle;
   if (!values || typeof values !== "object") return undefined;
   const densitySg = "density_sg" in values ? values.density_sg : undefined;
   const targetSg = "target_sg" in values ? values.target_sg : undefined;
@@ -191,8 +193,63 @@ const kettle = computed(() => {
       typeof volumeL === "number"
         ? display.value.quantity({ value: volumeL, unit: "l" }, "measuredVolume")
         : "—",
+    planned:
+      "planned_volume_l" in values && typeof values.planned_volume_l === "number"
+        ? display.value.quantity({ value: values.planned_volume_l, unit: "l" }, "measuredVolume")
+        : "—",
     estimated: "volume_estimated" in values && values.volume_estimated === true,
   };
+});
+const boilCorrection = computed<
+  (BrewActionDetail & { loss?: string; hops?: boolean; verify?: boolean }) | undefined
+>(() => {
+  const command = topUp.value;
+  if (!command || command.parameters.boil_correction !== true) return undefined;
+  const { boil_down: offer, reason } = command.parameters;
+  const { t } = i18n.value;
+  if (
+    offer &&
+    typeof offer === "object" &&
+    "target_l" in offer &&
+    typeof offer.target_l === "number" &&
+    "evaporate_l" in offer &&
+    typeof offer.evaporate_l === "number"
+  ) {
+    const liters = (value: number) =>
+      display.value.quantity({ value, unit: "l" }, "calculatedWater") ?? "";
+    return {
+      text: t("brew.messages.boil_down_target", {
+        target: liters(offer.target_l),
+        evaporate: liters(offer.evaporate_l),
+      }),
+      loss:
+        "yield_loss_l" in offer && typeof offer.yield_loss_l === "number"
+          ? t("brew.messages.boil_down_yield_loss", { amount: liters(offer.yield_loss_l) })
+          : undefined,
+      hops: "hops_added" in offer && offer.hops_added === true,
+      verify: true,
+    };
+  }
+  if (command.parameters.close_to_target === true)
+    return { text: t("brew.messages.boil_correction_not_needed") };
+  if (reason === "missing_dilution_inputs") {
+    const { density_unavailable: unavailable, missing_reading: missing } = command.parameters;
+    if (
+      typeof unavailable === "string" &&
+      i18n.value.translateOptional(`ui.density.${unavailable}`)
+    )
+      return densityDetail(unavailable);
+    return {
+      text: t(
+        missing === "volume"
+          ? "brew.messages.boil_correction_fresh_volume"
+          : missing === "gravity"
+            ? "brew.messages.boil_correction_fresh_gravity"
+            : "brew.messages.boil_correction_fresh_pair",
+      ),
+    };
+  }
+  return { text: dilutionDetail(command.parameters) };
 });
 const note = computed(() =>
   props.state.commands.find(
@@ -384,6 +441,9 @@ function dilutionDetail(offer: Record<string, unknown>) {
         })
       : undefined,
     close === true ? t("brew.messages.density_correction_close") : undefined,
+    amount && offer.boil_correction === true
+      ? t("brew.messages.boil_correction_dilution_scope")
+      : undefined,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -455,7 +515,7 @@ function rowDetails(row: (typeof commandRows.value)[number]) {
           const detail = dilutionDetail(offer);
           if (detail) instructions.push({ text: `${offer.label ?? portion} · ${detail}` });
         }
-      } else {
+      } else if (command.parameters.boil_correction !== true) {
         const detail = topUpDetail(command);
         if (detail) instructions.push(detail);
       }
@@ -1196,8 +1256,28 @@ const showCommand = useDelayedPending(() => inFlight.value);
       <dt>{{ i18n.t("brew.messages.kettle_volume") }}</dt>
       <dd>{{ kettle.estimated ? "≈ " : "" }}{{ kettle.volume }}</dd>
       <dt>{{ i18n.t("brew.messages.kettle_volume_target") }}</dt>
-      <dd>—</dd>
+      <dd>{{ kettle.planned }}</dd>
     </dl>
+    <ContextMessage
+      v-if="boilCorrection?.text"
+      class="boil-correction"
+      :severity="boilCorrection.diagnostic ? 'warning' : 'info'"
+      :code="boilCorrection.diagnostic?.code"
+      :description="boilCorrection.diagnostic?.description"
+      inline
+    >
+      {{ boilCorrection.text }}
+      {{ boilCorrection.loss }}
+      {{ boilCorrection.verify ? i18n.t("brew.messages.boil_down_verify") : "" }}
+    </ContextMessage>
+    <ContextMessage
+      v-if="boilCorrection?.hops"
+      class="boil-correction-hops"
+      severity="warning"
+      inline
+    >
+      {{ i18n.t("brew.messages.boil_down_hops") }}
+    </ContextMessage>
     <template v-if="state.stage === 'transfer'">
       <dl class="kettle">
         <dt>{{ i18n.t("brew.fields.total_transfer_volume") }}</dt>

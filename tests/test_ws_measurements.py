@@ -1211,6 +1211,287 @@ class MeasurementWebSocketTest(WebSocketTestCase):
             live["id"], {row["entry"]["id"] for row in state["journal"][-1]["entries"]}
         )
 
+    async def test_all_grain_boil_correction_uses_fresh_readings_in_either_order(self):
+        recipe = self.original
+        recipe["batch_size"] = {"unit": "l", "value": 13.6}
+        recipe["original_gravity"] = {"unit": "sg", "value": 1.072}
+        temperature = {"unit": "C", "value": 65}
+        recipe["mash"] = {
+            "name": "Mash",
+            "grain_temperature": temperature,
+            "mash_steps": [
+                {
+                    "name": kind,
+                    "type": kind,
+                    "step_temperature": temperature,
+                    "step_time": {"value": 10, "unit": "min"},
+                    "amount": {"value": volume, "unit": "l"},
+                }
+                for kind, volume in (("infusion", 11), ("sparge", 6))
+            ],
+        }
+        recipe["ingredients"]["hop_additions"] = [
+            {
+                "name": "Test hop",
+                "alpha_acid": {"unit": "%", "value": 6},
+                "amount": {"unit": "g", "value": 10},
+                "timing": {"use": "add_to_boil", "time": {"unit": "min", "value": 10}},
+            }
+        ]
+        recipe["ingredients"]["miscellaneous_additions"] = [
+            {
+                "name": name,
+                "type": "spice",
+                "amount": {"unit": unit, "value": amount},
+                "timing": {"use": "add_to_boil", "time": {"unit": "min", "value": 2}},
+            }
+            for name, unit, amount in (
+                ("Liquid spice", "ml", 50),
+                ("Dry spice", "g", 2),
+            )
+        ]
+        fermentables = recipe["ingredients"]["fermentable_additions"]
+        lactose_index = len(fermentables)
+        fermentables.append(
+            {
+                **fermentables[0],
+                "name": "Lactose",
+                "type": "sugar",
+                "amount": {"unit": "kg", "value": 0.30435},
+                "timing": {"use": "add_to_boil", "time": {"unit": "min", "value": 10}},
+                "yield": {"fine_grind": {"unit": "%", "value": 100}},
+            }
+        )
+        imported = await self._command(
+            "import", document=self._document(recipe), position=0
+        )
+        recipe_id = imported["result"]["recipe"]["id"]
+
+        for volume_first in (True, False):
+            with self.subTest(volume_first=volume_first):
+                created = await self._batch_command(
+                    "create",
+                    recipe_id=recipe_id,
+                    planned_at="2026-12-07T10:00:00Z",
+                    recipe_scale=2,
+                    expected_recipe_revision=1,
+                    sparge_water_reserve_volume=2,
+                    mash_water_volume=22,
+                    sparge_water_volume=12,
+                )
+                self.assertTrue(created["success"], created)
+                batch_id = created["result"]["batch"]["id"]
+                planned = await self._batch_command(
+                    "set_water_volumes",
+                    batch_id=batch_id,
+                    expected_revision=created["result"]["revision"],
+                    mash_water_volume=22,
+                    sparge_water_volume=12,
+                    sparge_water_reserve_volume=2,
+                    **(
+                        {"expected_kettle_residual_volume": 2.97}
+                        if volume_first
+                        else {}
+                    ),
+                    recipe_scale=2,
+                    expected_recipe_revision=1,
+                )
+                self.assertTrue(planned["success"], planned)
+                started = await self._batch_command(
+                    "start",
+                    batch_id=batch_id,
+                    expected_revision=planned["result"]["revision"],
+                    expected_recipe_revision=1,
+                    instruments=["hydrometer_sg_20c", "as3_0_25"],
+                )
+                self.assertTrue(started["success"], started)
+                revision = started["result"]["revision"]
+
+                async def record(action, *, batch_id=batch_id, **values):
+                    nonlocal revision
+                    reply = await self._execute_brew(
+                        batch_id,
+                        action,
+                        expected_revision=revision,
+                        values=values,
+                        confirm_skips=True,
+                    )
+                    self.assertTrue(reply["success"], (action, reply))
+                    state = reply["result"]["state"]
+                    revision = state["revision"]
+                    return state
+
+                def offer(state):
+                    return next(
+                        row["parameters"]
+                        for row in state["commands"]
+                        if row["name"] == "add_top_up_water"
+                    )
+
+                def expect_no_number(state, reason):
+                    hint = offer(state)
+                    self.assertEqual(hint.get("reason"), reason)
+                    self.assertTrue(
+                        {
+                            "boil_down",
+                            "can_raise_gravity",
+                            "recommended_top_up_volume",
+                            "top_up_below_step",
+                        }.isdisjoint(hint)
+                    )
+                    return hint["kettle"]
+
+                for action in (
+                    *_START_MASH,
+                    "finish_mashing",
+                    "finish_lautering",
+                    "start_boil",
+                ):
+                    await record(action)
+                await record("observe_wort", value=32.6, temperature=20)
+                low = {
+                    "hydrometer": 1.055,
+                    "hydrometer_temperature": 20,
+                    "hydrometer_instrument": "hydrometer_sg_20c",
+                }
+                state = await record("measure_sample", **low)
+                kettle = expect_no_number(state, "boil_correction_pending_additions")
+                self.assertEqual("planned_volume_l" in kettle, volume_first)
+                self.assertAlmostEqual(
+                    kettle.get("planned_volume_l", 0), 30.17 * volume_first
+                )
+                preview = await self._command(
+                    "preview_gravity_raise",
+                    namespace="brews",
+                    batch_id=batch_id,
+                    expected_revision=revision,
+                    extract_percent=95,
+                )
+                self.assertEqual(preview["result"], {"outcome": "unavailable"})
+
+                state = await record(
+                    "add_fermentable", recipe_addition_index=str(lactose_index)
+                )
+                expect_no_number(state, "boil_correction_pending_additions")
+                await record("observe_wort", value=32.6, temperature=20)
+                state = await record("measure_sample", **low)
+                kettle = expect_no_number(state, "boil_correction_pending_additions")
+                self.assertFalse(kettle["density_stale"])
+                self.assertAlmostEqual(kettle["volume_l"], 32.6)
+                if volume_first:
+                    state = await record("add_hop", recipe_addition_index="0")
+                    expect_no_number(state, "boil_correction_pending_additions")
+                state = await record("add_spice", recipe_addition_index="0")
+                kettle = expect_no_number(state, "missing_dilution_inputs")
+                self.assertTrue(kettle["density_stale"])
+                self.assertIsNone(kettle["volume_l"])
+
+                volume = {"value": 31.5, "temperature": 100}
+                if volume_first:
+                    state = await record("measure_end_volume", **volume)
+                    kettle = expect_no_number(state, "missing_dilution_inputs")
+                    self.assertTrue(kettle["density_stale"])
+                    self.assertEqual(offer(state)["missing_reading"], "gravity")
+                    self.assertAlmostEqual(kettle["volume_l"], 30.2, places=1)
+                    state = await record("measure_end_sample", **low)
+                else:
+                    state = await record("measure_end_sample", **low)
+                    kettle = expect_no_number(state, "missing_dilution_inputs")
+                    self.assertFalse(kettle["density_stale"])
+                    self.assertEqual(offer(state)["missing_reading"], "volume")
+                    self.assertIsNone(kettle["volume_l"])
+                    state = await record("measure_end_volume", **volume)
+
+                hint = offer(state)["boil_down"]
+                self.assertIs(hint["hops_added"], volume_first)
+                self.assertAlmostEqual(hint["target_l"], 23.0601, delta=1e-4)
+                self.assertAlmostEqual(
+                    hint["target_l"] + hint["evaporate_l"],
+                    offer(state)["kettle"]["volume_l"],
+                )
+                if volume_first:
+                    self.assertAlmostEqual(
+                        hint["target_l"] + hint["yield_loss_l"], 30.17
+                    )
+                else:
+                    self.assertIsNone(hint["yield_loss_l"])
+                state = await record("add_spice", recipe_addition_index="1")
+                self.assertEqual(offer(state)["boil_down"], hint)
+                if not volume_first:
+                    state = await record("add_hop", recipe_addition_index="0")
+                    self.assertEqual(
+                        offer(state)["boil_down"], {**hint, "hops_added": True}
+                    )
+
+                await record("observe_wort", value=32.6, temperature=20)
+                for sg, target_l, evaporate_l, loss_l in (
+                    (1.0666698265354773, 30.17, 2.43, None),
+                    (1.0644749227350103, 29.17, 3.43, 1),
+                ):
+                    state = await record("measure_sample", **{**low, "hydrometer": sg})
+                    hint = offer(state)["boil_down"]
+                    self.assertAlmostEqual(hint["target_l"], target_l)
+                    self.assertAlmostEqual(hint["evaporate_l"], evaporate_l)
+                    if volume_first and loss_l is not None:
+                        self.assertAlmostEqual(hint["yield_loss_l"], loss_l)
+                    else:
+                        self.assertIsNone(hint["yield_loss_l"])
+
+                await record("add_gravity_ingredient", name="Extract", amount=10)
+                final_sample = {
+                    "hydrometer": 17.5,
+                    "hydrometer_temperature": 20,
+                    "hydrometer_instrument": "as3_0_25",
+                }
+                if volume_first:
+                    state = await record("measure_end_volume", **volume)
+                    kettle = expect_no_number(state, "missing_dilution_inputs")
+                    self.assertEqual(offer(state)["missing_reading"], "gravity")
+                    self.assertTrue(kettle["density_stale"])
+                    self.assertAlmostEqual(kettle["volume_l"], 30.2, places=1)
+                    state = await record("measure_end_sample", **final_sample)
+                else:
+                    state = await record("measure_end_sample", **final_sample)
+                    kettle = expect_no_number(state, "missing_dilution_inputs")
+                    self.assertEqual(offer(state)["missing_reading"], "volume")
+                    self.assertIsNone(kettle["volume_l"])
+                    self.assertFalse(kettle["density_stale"])
+                    self.assertAlmostEqual(kettle["density_sg"], 1.072, places=3)
+                    state = await record("measure_end_volume", **volume)
+                final_entries = [
+                    row["entry"] for row in state["journal"][-1]["entries"][-2:]
+                ]
+                self.assertEqual(
+                    [entry["type"] for entry in final_entries],
+                    ["measurement", "sample"]
+                    if volume_first
+                    else ["sample", "measurement"],
+                )
+                for entry in final_entries:
+                    self.assertEqual(entry["checkpoint"], "end")
+                    if entry["type"] == "measurement":
+                        self.assertEqual(
+                            entry["value"],
+                            {
+                                "volume": {"value": 31.5, "unit": "l"},
+                                "temperature": {"value": 100, "unit": "C"},
+                            },
+                        )
+                    else:
+                        self.assertEqual(
+                            entry["hydrometer"],
+                            {
+                                "instrument": "as3_0_25",
+                                "value": {"value": 17.5, "unit": "brix"},
+                                "temperature": {"value": 20, "unit": "C"},
+                            },
+                        )
+                kettle = expect_no_number(state, None)
+                self.assertTrue(offer(state)["close_to_target"])
+                self.assertFalse(kettle["density_stale"])
+                self.assertAlmostEqual(kettle["density_sg"], 1.072, places=3)
+                self.assertAlmostEqual(kettle["volume_l"], 30.2, places=1)
+
     async def test_sample_form_writes_and_extends_one_atomic_fact(self) -> None:
         recipe = {
             name: value for name, value in self.original.items() if name != "mash"
@@ -1576,91 +1857,38 @@ class MeasurementWebSocketTest(WebSocketTestCase):
             )
 
         await record("observe_wort", value=20, temperature=20)
-        tiny = top_up(
-            await record(
-                "measure_sample",
-                **{**hydro, "hydrometer": 1.05012, "hydrometer_temperature": 20},
-            )
-        )
-        self.assertAlmostEqual(
-            tiny["parameters"]["top_up_below_step"]["volume"]["value"],
-            0.0482902103513,
-            delta=1e-9,
-        )
-        self.assertNotIn("recommended_top_up_volume", tiny["parameters"])
-        self.assertNotIn("volume", tiny["form"]["data"])
-
-        slightly_higher = top_up(
-            await record(
-                "measure_sample",
-                **{**hydro, "hydrometer": 1.05013, "hydrometer_temperature": 20},
-            )
-        )
-        self.assertEqual(slightly_higher["form"]["data"]["volume"], 0.1)
-        self.assertTrue(slightly_higher["parameters"]["close_to_target"])
-        self.assertAlmostEqual(
-            slightly_higher["parameters"]["correction_final_volume_l"],
-            20.052299474128,
-            delta=1e-9,
-        )
-
-        missing_close = object()
-        for sg, reason, expected_close in (
-            (1.05, "dilution_not_needed", True),
-            (1.005, "density_correction_out_of_range", missing_close),
+        for sg, reason, close in (
+            (1.051, None, True),
+            (1.050, None, True),
+            (1.049, None, True),
+            (1.005, "density_correction_out_of_range", None),
         ):
-            offer = top_up(
-                await record(
+            with self.subTest(sg=sg):
+                state = await record(
                     "measure_sample",
                     **{**hydro, "hydrometer": sg, "hydrometer_temperature": 20},
                 )
-            )
-            parameters = offer["parameters"]
-            self.assertEqual(parameters["reason"], reason)
-            self.assertEqual(
-                parameters["kettle"],
-                {
-                    "density_sg": sg,
-                    "target_sg": 1.05,
-                    "volume_l": 20,
-                    "volume_estimated": False,
-                    "density_stale": False,
-                },
-            )
-            self.assertIs(
-                parameters.get("close_to_target", missing_close), expected_close
-            )
-            self.assertNotIn("recommended_top_up_volume", offer["parameters"])
-            self.assertNotIn("can_raise_gravity", offer["parameters"])
+                parameters = top_up(state)["parameters"]
+                self.assertEqual(parameters.get("reason"), reason)
+                self.assertEqual(parameters.get("close_to_target"), close)
+                self.assertEqual(
+                    kettle(state),
+                    {
+                        "density_sg": sg,
+                        "target_sg": 1.05,
+                        "volume_l": 20,
+                        "volume_estimated": False,
+                        "density_stale": False,
+                    },
+                )
+                self.assertNotIn("recommended_top_up_volume", parameters)
+                self.assertNotIn("can_raise_gravity", parameters)
+                self.assertNotIn("boil_down", parameters)
 
-        below_target = top_up(
-            await record(
-                "measure_sample",
-                **{**hydro, "hydrometer": 1.049, "hydrometer_temperature": 20},
-            )
-        )
-        self.assertTrue(below_target["parameters"]["can_raise_gravity"])
-        self.assertNotIn("volume", below_target["form"]["data"])
-        reverse = await command(
-            "preview_gravity_raise", expected_revision=revision, extract_percent=97
-        )
-        self.assertTrue(reverse["success"], reverse)
-        self.assertEqual(reverse["result"]["outcome"], "calculated")
-        self.assertTrue(reverse["result"]["close_to_target"])
-        await record("add_gravity_ingredient", name="Extract", amount=20)
-        await record(
-            "measure_sample",
-            **{**hydro, "hydrometer": 1.049, "hydrometer_temperature": 20},
-        )
-        reverse = await command(
-            "preview_gravity_raise", expected_revision=revision, extract_percent=97
-        )
-        self.assertEqual(reverse["result"], {"outcome": "unavailable"})
+        state = await record("add_gravity_ingredient", name="Extract", amount=20)
+        self.assertTrue(kettle(state)["density_stale"])
+        self.assertIsNone(kettle(state)["volume_l"])
         await record("observe_wort", value=20, temperature=20)
-        reverse = await command(
-            "preview_gravity_raise", expected_revision=revision, extract_percent=97
-        )
-        self.assertEqual(reverse["result"]["outcome"], "calculated")
 
         state = await record(
             "measure_sample",

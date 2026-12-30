@@ -975,7 +975,11 @@ it("shows and records the server top-up proposal, with manual entry below one st
   await fixture.open();
   await waitForUi(() => expect(fixture.root.textContent).toContain("2.3 L at 20 °C"));
   expect(fixture.root.querySelector(".kettle")?.textContent).toContain("20 L");
-  expect(fixture.root.querySelector(".kettle")?.textContent?.match(/20 °C/g)).toHaveLength(1);
+  expect(
+    [...fixture.root.querySelectorAll(".kettle dt")]
+      .map((label) => label.textContent)
+      .filter((label) => label?.includes("20 °C")),
+  ).toEqual(["Kettle volume at 20 °C", "Planned end-of-boil volume at 20 °C"]);
   const changed = structuredClone(snapshot);
   changed.revision++;
   const action = changed.commands[0]!;
