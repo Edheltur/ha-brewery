@@ -189,7 +189,8 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 let live = true;
 let readVersion = 0;
 let snapshotVersion = 0;
-let restartSubscription: (() => void) | undefined;
+let restartSubscription: ((reconcileWrite?: boolean) => void) | undefined;
+let subscriptionCurrent = false;
 let writeVersion = 0;
 onScopeDispose(() => {
   live = false;
@@ -229,49 +230,70 @@ watch(
     let firstEventTimer: ReturnType<typeof setTimeout>;
     function stop() {
       subscriptionVersion++;
+      subscriptionCurrent = false;
       clearTimeout(firstEventTimer);
       const closing = subscription;
       subscription = undefined;
       void closing?.then((unsubscribe) => unsubscribe()).catch(() => undefined);
     }
-    const ready = () => {
+    function start(reconcileWrite = false) {
       connected.value = true;
       if (!connection || subscription) return;
       const version = ++subscriptionVersion;
-      const interrupted = managing.value && !pending.value ? attempt.value : undefined;
+      const interrupted =
+        (reconcileWrite || managing.value) && !pending.value ? attempt.value : undefined;
+      let acknowledged = false;
+      let firstSnapshot: HopCatalogEvent | undefined;
       loading.value = !attempt.value || managing.value;
+      const accept = ({ packages, error }: HopCatalogEvent) => {
+        clearTimeout(firstEventTimer);
+        subscriptionCurrent = true;
+        snapshotVersion++;
+        if (!retrying.value) loading.value = false;
+        if (packages === null) {
+          listCurrent.value = false;
+          failedRead.value = { version: readVersion, code: error ?? "unknown_error" };
+        } else {
+          passports.value = packages;
+          listCurrent.value = true;
+          failedRead.value = undefined;
+          if (interrupted && interrupted === attempt.value) reconcile(interrupted, packages);
+        }
+      };
       firstEventTimer = setTimeout(() => {
         if (version !== subscriptionVersion) return;
+        stop();
+        listCurrent.value = false;
         loading.value = false;
         failedRead.value = { version: readVersion, code: "local_timeout" };
       }, passportTimeoutMs);
       subscription = connection.subscribeMessage<HopCatalogEvent>(
-        ({ packages, error }) => {
+        (snapshot) => {
           if (version !== subscriptionVersion) return;
-          clearTimeout(firstEventTimer);
-          snapshotVersion++;
-          if (!retrying.value) loading.value = false;
-          if (packages === null) {
-            listCurrent.value = false;
-            failedRead.value = { version: readVersion, code: error ?? "unknown_error" };
-          } else {
-            passports.value = packages;
-            listCurrent.value = true;
-            failedRead.value = undefined;
-            if (interrupted && interrupted === attempt.value) reconcile(interrupted, packages);
-          }
+          if (acknowledged) accept(snapshot);
+          else firstSnapshot = snapshot;
         },
         { type: "brewery/hop_packages/subscribe" },
         { resubscribe: false },
       );
-      void subscription.catch((error: unknown) => {
-        if (version !== subscriptionVersion) return;
-        stop();
-        loading.value = false;
-        failedRead.value = { version: readVersion, code: listReadCode(error) };
-      });
-    };
-    restartSubscription = ready;
+      void subscription.then(
+        () => {
+          if (version !== subscriptionVersion) return;
+          acknowledged = true;
+          if (firstSnapshot) accept(firstSnapshot);
+          firstSnapshot = undefined;
+        },
+        (error: unknown) => {
+          if (version !== subscriptionVersion) return;
+          stop();
+          listCurrent.value = false;
+          loading.value = false;
+          failedRead.value = { version: readVersion, code: listReadCode(error) };
+        },
+      );
+    }
+    const ready = () => start();
+    restartSubscription = start;
     const disconnected = () => {
       const interruptedRead = loading.value;
       stop();
@@ -313,7 +335,7 @@ async function load(explicit = false) {
       callBreweryWS(client(), { type: "brewery/hop_packages/list" }),
     );
     if (!live || version !== readVersion) return;
-    if (snapshot === snapshotVersion) {
+    if (subscriptionCurrent && snapshot === snapshotVersion) {
       listCurrent.value = true;
       failedRead.value = undefined;
       passports.value = current;
@@ -330,7 +352,7 @@ async function load(explicit = false) {
     if (live && version === readVersion) {
       loading.value = false;
       retrying.value = false;
-      if (explicit) restartSubscription?.();
+      if (explicit) restartSubscription?.(true);
     }
   }
 }

@@ -160,7 +160,8 @@ class SpundingTest(_SpundingTestCase):
         with self.assertRaises(ServiceNotSupported):
             await self.record(entity_id, 0.5)
 
-        socket, events = self.client, self.replies
+        socket = self._connect(admin=False)
+        events = self.replies
         self.addCleanup(socket.async_handle_close)
         socket.async_handle({"id": 1, "type": "brewery/hop_packages/subscribe"})
         self.assertTrue((await receive(events))["success"])
@@ -261,6 +262,55 @@ class SpundingTest(_SpundingTestCase):
         )
         await self.hass.async_block_till_done()
         self.assertEqual(self.hass.states.get(entity_id).state, "2")
+        self.assertTrue(events.empty())
+
+        package_id = valid["package"]["id"]
+        socket.async_handle(
+            {
+                "id": 2,
+                "type": "brewery/hop_packages/delete",
+                "package_id": package_id,
+                "expected_revision": 1,
+            }
+        )
+        self.assertEqual((await receive(events))["error"]["code"], "unauthorized")
+        await self.hass.async_block_till_done()
+        self.assertTrue(events.empty())
+        self.assertEqual(self.hass.states.get(entity_id).state, "2")
+
+        with self._denied_sqlite_commit():
+            failed = await self._command(
+                "create", namespace="hop_packages", facts=facts
+            )
+        self.assertEqual(failed["error"]["code"], "unknown_error")
+        await self.hass.async_block_till_done()
+        self.assertTrue(events.empty())
+        self.assertEqual(self.hass.states.get(entity_id).state, "2")
+
+        updated = (
+            await self._command(
+                "update",
+                namespace="hop_packages",
+                package_id=package_id,
+                expected_revision=1,
+                facts={**facts, "notes": "updated"},
+            )
+        )["result"]
+        self.assertCountEqual(
+            (await receive(events))["event"]["packages"], [updated, invalid]
+        )
+        await self.hass.async_block_till_done()
+        self.assertEqual(self.hass.states.get(entity_id).state, "2")
+        deleted = await self._command(
+            "delete",
+            namespace="hop_packages",
+            package_id=package_id,
+            expected_revision=2,
+        )
+        self.assertTrue(deleted["success"])
+        self.assertEqual((await receive(events))["event"]["packages"], [invalid])
+        await self.hass.async_block_till_done()
+        self.assertEqual(self.hass.states.get(entity_id).state, "1")
         self.assertTrue(events.empty())
 
     async def test_native_lifecycle_and_permissions(self):

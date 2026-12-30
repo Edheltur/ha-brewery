@@ -97,6 +97,77 @@ function mount(
   return { card, hass, root, request, button, click, name, connection };
 }
 
+it.each(["timeout", "rejection"])(
+  "requires a live snapshot after subscribe %s and recovers exactly one channel",
+  async (failure) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const connection = new Connection();
+    const handles: Array<{
+      send: (event: { packages: HopPassport[]; error: null }) => void;
+      ack: ReturnType<typeof Promise.withResolvers<() => Promise<void>>>;
+      unsubscribe: ReturnType<typeof vi.fn<() => Promise<void>>>;
+    }> = [];
+    vi.spyOn(connection, "subscribeMessage").mockImplementation((receive, message) => {
+      expect(message.type).toBe("brewery/hop_packages/subscribe");
+      const ack = Promise.withResolvers<() => Promise<void>>();
+      const unsubscribe = vi.fn(async () => {});
+      handles.push({ send: receive as (typeof handles)[number]["send"], ack, unsubscribe });
+      return ack.promise;
+    });
+    const readback = passport("list", "Readback only");
+    const ui = mount(() => [readback], { connection });
+    const row = () => ui.root.querySelector(".passport-choice")?.textContent;
+    const diagnostic = () => ui.root.querySelector(".list-error")?.textContent;
+    const retry = () => ui.button("Read current passports");
+    await waitForUi(() => expect(handles).toHaveLength(1));
+
+    if (failure === "rejection") handles[0].ack.reject({ code: "unauthorized" });
+    else await vi.advanceTimersByTimeAsync(15_000);
+    await waitForUi(() => expect(retry()).toBeDefined());
+    await ui.click("Read current passports");
+    await waitForUi(() => expect(handles).toHaveLength(2));
+    expect(row()).toBeUndefined();
+    expect(ui.button("New passport")?.disabled).toBe(true);
+    handles[1].ack.reject({ code: "unauthorized" });
+    await waitForUi(() => expect(diagnostic()).toContain("unauthorized"));
+    expect(ui.button("New passport")?.disabled).toBe(true);
+    expect(row()).toBeUndefined();
+
+    await ui.click("Read current passports");
+    await waitForUi(() => expect(handles).toHaveLength(3));
+    const recovered = handles[2];
+    const current = passport("current", "External create");
+    recovered.send({ packages: [current], error: null });
+    await nextTick();
+    expect(row()).toBeUndefined();
+    expect(ui.button("New passport")?.disabled).toBe(true);
+    recovered.ack.resolve(recovered.unsubscribe);
+    await waitForUi(() => expect(row()).toContain("External create"));
+
+    handles[0].send({ packages: [readback], error: null });
+    handles[1].send({ packages: [readback], error: null });
+    if (failure === "timeout") {
+      handles[0].ack.resolve(handles[0].unsubscribe);
+      await waitForUi(() => expect(handles[0].unsubscribe).toHaveBeenCalledOnce());
+    }
+    await nextTick();
+    expect(row()).toContain("External create");
+    recovered.send({ packages: [passport("current", "External update")], error: null });
+    await waitForUi(() => expect(row()).toContain("External update"));
+    recovered.send({ packages: [], error: null });
+    await waitForUi(() => expect(row()).toBeUndefined());
+    expect(ui.button("New passport")?.disabled).toBe(false);
+    expect(ui.request.mock.calls).toEqual([[{ type: list }], [{ type: list }]]);
+    expect(handles).toHaveLength(3);
+    expect(recovered.unsubscribe).not.toHaveBeenCalled();
+    ui.card.remove();
+    await waitForUi(() => expect(recovered.unsubscribe).toHaveBeenCalledOnce());
+  },
+);
+
 it("registers an independent card and refreshes another instance without remounting", async () => {
   expect(window.customCards).toContainEqual(
     expect.objectContaining({ type: "brewery-hop-packages-card" }),
@@ -112,7 +183,11 @@ it("registers an independent card and refreshes another instance without remount
     }
     return rows;
   });
-  const second = mount(() => (refuseRead ? refresh.promise : rows));
+  const secondConnection = new Connection();
+  const subscribe = vi.spyOn(secondConnection, "subscribeMessage");
+  const second = mount(() => (refuseRead ? refresh.promise : rows), {
+    connection: secondConnection,
+  });
   await waitForUi(() => expect(second.root.textContent).toContain("Northern Brewer"));
   expect(second.root.textContent).not.toContain("Without passport");
   await first.click("New passport");
@@ -143,6 +218,7 @@ it("registers an independent card and refreshes another instance without remount
   await waitForUi(() => expect(second.root.textContent).not.toContain("invalid_storage"));
   expect(second.button("Refresh")).toBeUndefined();
   expect(second.request.mock.calls).toEqual(Array.from({ length: 3 }, () => [{ type: list }]));
+  expect(subscribe).toHaveBeenCalledOnce();
   expect(first.request.mock.calls.map(([message]) => message.type)).toEqual([list, create]);
 });
 
