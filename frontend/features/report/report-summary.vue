@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed } from "vue";
+import MetricCard from "../../shared/components/metric-card.vue";
+import MetricGrid from "../../shared/components/metric-grid.vue";
 import type { BrewReport } from "./use-brew-report";
 import { useReportFormat } from "./report-format";
 
@@ -53,15 +55,13 @@ const rows = computed(() => {
 <template>
   <section class="summary">
     <h3>{{ i18n.t("brew.report.summary") }}</h3>
-    <dl class="summary-grid">
-      <div v-for="row in rows" :key="row.label">
-        <dt>{{ row.label }}</dt>
-        <dd>{{ row.actual }}</dd>
-        <dd v-if="row.plan !== undefined" class="hint">
+    <MetricGrid class="summary-grid">
+      <MetricCard v-for="row in rows" :key="row.label" :label="row.label" :value="row.actual">
+        <template v-if="row.plan !== undefined" #hint>
           {{ i18n.t("brew.report.plan") }} · {{ row.plan }}
-        </dd>
-      </div>
-    </dl>
+        </template>
+      </MetricCard>
+    </MetricGrid>
     <p v-if="report.volumes.final_output_issue" class="hint">
       {{ i18n.t(`brew.report.final_volume_${report.volumes.final_output_issue}`) }}
     </p>
@@ -75,25 +75,3 @@ const rows = computed(() => {
     </p>
   </section>
 </template>
-
-<style scoped>
-.summary-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--ha-space-2, 8px);
-}
-.summary-grid > div {
-  padding: var(--ha-space-2, 8px);
-  border: 1px solid var(--divider-color);
-  border-radius: var(--ha-border-radius-md, 8px);
-}
-dt {
-  font-weight: 500;
-}
-.summary-grid dd {
-  text-align: start;
-}
-dd:first-of-type {
-  font-size: max(var(--ha-font-size-xl, 20px), var(--ha-font-size-m, 14px));
-}
-</style>

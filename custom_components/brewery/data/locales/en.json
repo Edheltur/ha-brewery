@@ -1221,7 +1221,8 @@
       "sparge_water_remaining": "Remaining",
       "total_transfer_volume": "Total transferred volume",
       "residual_volume": "Kettle residual volume",
-      "cooling_rate": "Cooling rate"
+      "cooling_rate": "Cooling rate",
+      "cooling_rate_basis": "Average between points"
     },
     "actions": {
       "open_report": "Open report",
@@ -1240,7 +1241,7 @@
       "kettle_volume": "Kettle volume at 20 °C",
       "kettle_gravity_target": "Gravity target",
       "kettle_volume_target": "Planned end-of-boil volume at 20 °C",
-      "last_wort_reading": "Last reading: {time}",
+      "cooling_point_age": "{time} ago",
       "checkpoint_skipped": "Some actions are still incomplete. Missing data will limit calculations in the report.",
       "recommended_top_up": "Recommended top-up: {amount}",
       "remaining_ingredients": "{count, plural, one {# ingredient remaining} other {# ingredients remaining}}",

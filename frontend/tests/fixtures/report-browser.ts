@@ -1642,6 +1642,65 @@ async function run() {
       if (count === 0)
         check(!coolingHost.textContent?.trim(), "Missing active temperature became zero");
     }
+    const rateUnit = language === "ru" ? "°C/мин" : "°C/min";
+    const basis = language === "ru" ? "Средняя по точкам" : "Average between points";
+    const first = { occurred_at: sampleTime, temperature_c: 100 };
+    const afterSeconds = (seconds: number) =>
+      new Date(Date.parse(sampleTime) + seconds * 1000).toISOString();
+    const last = { occurred_at: afterSeconds(120), temperature_c: 20 };
+    // These are wire rows. The series does not carry the journal's automatic flag.
+    async function expectCoolingMetrics(
+      cooling: typeof records,
+      cooling_c_per_minute: number | null,
+      elapsed: number,
+    ) {
+      activeStateCooling.value = {
+        ...baseState,
+        stage_started_at: sampleTime,
+        observed_at: afterSeconds(elapsed),
+        cooling,
+        cooling_c_per_minute,
+      };
+      await frame();
+      const values = [...coolingHost.querySelectorAll(".metric-card dd:first-of-type")];
+      check(
+        values[0]?.textContent === cooling.at(-1)!.temperature_c + " °C",
+        "Wrong last cooling point",
+      );
+      check(
+        values[1]?.textContent ===
+          (cooling_c_per_minute === null ? "—" : cooling_c_per_minute + " " + rateUnit),
+        "The active cooling card did not use the server rate",
+      );
+      check(coolingHost.textContent?.includes(basis), "Missing average rate basis");
+      expectTemperatureTable(coolingHost, cooling);
+      for (const value of values) {
+        const card = value.closest<HTMLElement>(".metric-card")!;
+        check(card.scrollWidth <= card.clientWidth, "Cooling metric clipped horizontally");
+        check(
+          parseFloat(getComputedStyle(value).fontSize) >= (settings.has("large") ? 28 : 14),
+          "Cooling metric lost the enlarged font",
+        );
+      }
+      return coolingHost.querySelector(".metric-card .hint")!.textContent;
+    }
+    await expectCoolingMetrics([first], null, 0);
+    await expectCoolingMetrics([last], null, 120);
+    const ageAtReading = await expectCoolingMetrics([first, last], 40, 120);
+    await until(
+      () => coolingHost.querySelector(".apexcharts-gridline"),
+      "Automatic and manual points did not chart",
+    );
+    const graph = coolingHost.querySelector("figure");
+    const history = temperatureTable(coolingHost);
+    const ageAfterWaiting = await expectCoolingMetrics([first, last], 40, 300);
+    check(ageAfterWaiting !== ageAtReading, "Cooling point age did not advance");
+    check(
+      graph === coolingHost.querySelector("figure") && history === temperatureTable(coolingHost),
+      "Waiting replaced the cooling chart or history",
+    );
+    await expectCoolingMetrics([first, { ...last, occurred_at: first.occurred_at }], null, 0);
+    await expectCoolingMetrics([first, { ...last, temperature_c: 100 }], 0, 120);
     coolingApp.unmount();
     metrics.push({
       language,

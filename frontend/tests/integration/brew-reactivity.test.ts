@@ -283,7 +283,7 @@ it("keeps background HA updates and clock ticks local through the brew, journal 
   await measure("brew: 100 hass", hassBurst);
   await measure("brew: 60 ticks", ticks);
   expect(timer()).toBe("0:02");
-  expect(view.root.textContent).toContain("Last reading: 90");
+  expect(view.root.querySelector(".cooling-metrics .hint")?.textContent).toBe("90 s ago");
 
   await view.click("Open log");
   const panel = view.root.querySelector("ha-expansion-panel")!;
