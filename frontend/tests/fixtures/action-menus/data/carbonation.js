@@ -82,7 +82,13 @@ const primingPrecision = params.has("primingPrecision");
 export const carbonationActions = params.has("carbonationActions") || primingPrecision;
 const carbonationWrites = [];
 const carbonationReads = [];
-let failNextRead = false;
+let failNextRead = sessionStorage.getItem("fail-carbonation-on-reload") === "1";
+if (failNextRead) sessionStorage.removeItem("fail-carbonation-on-reload");
+let heldRead;
+let releaseRead;
+let loseNextPressureAck = false;
+let refusePressureReadback = false;
+const pressureWrites = [];
 const carbonationBatches = createBatches(primingPrecision);
 if (params.has("carbonationNavigation")) {
   const rows = carbonationBatches.get("batch-1").carbonations;
@@ -96,6 +102,19 @@ export let carbonationAckCount = 0;
 export const carbonationControls = {
   carbonationWrites,
   carbonationReads,
+  pressureWrites,
+  holdNextCarbonationRead() {
+    heldRead = Promise.withResolvers();
+  },
+  releaseCarbonationRead() {
+    releaseRead();
+  },
+  refuseNextPressureReadback() {
+    refusePressureReadback = true;
+  },
+  loseNextPressureAck() {
+    loseNextPressureAck = true;
+  },
   refuseNextCarbonationRead() {
     failNextRead = true;
   },
@@ -131,7 +150,15 @@ export const carbonationHandlers = {
         failNextRead = false;
         throw { code: "storage_unavailable" };
       }
-      return carbonationSnapshot(msg.batch_id);
+      const result = carbonationSnapshot(msg.batch_id);
+      if (heldRead) {
+        const { promise, resolve } = heldRead;
+        heldRead = undefined;
+        result.batch.carbonations[1].destination = "Obsolete connection reply";
+        releaseRead = () => resolve(result);
+        return promise;
+      }
+      return result;
     }
     return {
       revision: 5,
@@ -139,6 +166,36 @@ export const carbonationHandlers = {
       transferred_volume_l: 30,
       batch: { id: msg.batch_id, brew: { recipe }, carbonations: [] },
     };
+  },
+  "brewery/carbonation/pressure"(msg) {
+    const batch = carbonationBatches.get(msg.batch_id);
+    const row = batch.carbonations.find((session) => session.id === msg.session_id);
+    if (batch.revision !== msg.expected_revision) throw { code: "revision_conflict" };
+    if (
+      !row?.spunding_assignments?.some(
+        (assignment) =>
+          assignment.id === msg.assignment_id && assignment.source_id === msg.source_id,
+      )
+    )
+      throw { code: "invalid_carbonation" };
+    pressureWrites.push(msg);
+    row.facts ??= [];
+    row.facts.push({
+      id: msg.fact_id,
+      kind: msg.kind === "reading" ? "pressure_reading" : "spunding_setting",
+      at: new Date().toISOString(),
+      pressure_bar: msg.pressure_bar,
+    });
+    batch.revision++;
+    if (loseNextPressureAck) {
+      loseNextPressureAck = false;
+      throw new Error("Connection lost after commit");
+    }
+    if (refusePressureReadback) {
+      refusePressureReadback = false;
+      failNextRead = true;
+    }
+    return {};
   },
   async "brewery/carbonation/save"(msg) {
     if (!carbonationActions) throw Error(msg.type);

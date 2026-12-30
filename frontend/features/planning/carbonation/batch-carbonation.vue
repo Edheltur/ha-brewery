@@ -149,8 +149,24 @@ async function retryReadback() {
 defineExpose({ navigationBlocked });
 const routeRead = ref<"pending" | "failed">();
 const routeReadable = useDelayedPending(() => routeRead.value === "pending");
-const interruptedRead = ref<"pending" | "ready">();
-const showInterruptedRead = useDelayedPending(() => interruptedRead.value === "pending");
+const reviewedSnapshot = shallowRef<{
+  position: CarbonationPosition | undefined;
+  snapshot: Result;
+  generation: number;
+}>();
+const interruptedReadReady = computed(() => {
+  const review = reviewedSnapshot.value;
+  return Boolean(
+    review &&
+    props.visible &&
+    components.value === "ready" &&
+    connectionOnline.value &&
+    review.position === props.navigation?.position &&
+    review.generation === connectionGeneration.value &&
+    review.snapshot === snapshot.value &&
+    review.position?.sessionId === selected.value,
+  );
+});
 let preparedPosition: CarbonationPosition | undefined;
 function openPosition(position: CarbonationPosition) {
   preparedPosition = position;
@@ -972,12 +988,15 @@ function listReadIsStale(id: string, receipt: NonNullable<typeof listRead>) {
 }
 const listInvalidation = shallowRef<symbol | undefined>(Symbol());
 const connectionOnline = ref(true);
+const connectionGeneration = ref(0);
 
 function invalidateList(scopeChanged = false) {
   listInvalidation.value = Symbol();
   listRead = undefined;
+  reviewedSnapshot.value = undefined;
   // Parent snapshots can invalidate background reads without replacing an explicit readback.
-  if (scopeChanged || explicitRead.value === undefined) ++readSequence;
+  if (scopeChanged || (explicitRead.value === undefined && routeRead.value !== "pending"))
+    ++readSequence;
   if (scopeChanged) {
     ++entrySequence;
     explicitRead.value = undefined;
@@ -994,6 +1013,8 @@ watch(
     function reset(online: boolean) {
       connectionOnline.value = online;
       invalidateList(true);
+      if (routeRead.value === "pending") routeRead.value = "failed";
+      ++connectionGeneration.value;
     }
     const disconnected = () => reset(false);
     const ready = () => reset(true);
@@ -1927,32 +1948,40 @@ function editorAvailable(kind: SessionEditor) {
   }
 }
 
-async function restorePosition(position = props.navigation?.position) {
+async function restorePosition(position = props.navigation?.position, verify = false) {
   const attempt = ++entrySequence;
+  const generation = connectionGeneration.value;
+  reviewedSnapshot.value = undefined;
   if (routeRead.value === "pending") ++readSequence;
   const prepared = position !== undefined && position === preparedPosition;
   preparedPosition = undefined;
   closeForm(true);
   routeRead.value = undefined;
   missingRoute.value = false;
-  if (!position) {
+  if (!position && !verify) {
     selected.value = undefined;
     return;
   }
-  const returningToSession = selected.value === position.sessionId && !position.editor;
-  if (!prepared && !returningToSession) {
+  const returningToSession = selected.value === position?.sessionId && !position?.editor;
+  if (verify || (!prepared && !returningToSession)) {
     selected.value = undefined;
     routeRead.value = "pending";
-    const result = await read();
-    if (attempt !== entrySequence) return;
+    const result = await read(verify ? "refresh" : "regular");
+    if (
+      attempt !== entrySequence ||
+      generation !== connectionGeneration.value ||
+      position !== props.navigation?.position ||
+      !props.visible
+    )
+      return;
     if (!result || error.value) {
       routeRead.value = "failed";
       return;
     }
   }
   routeRead.value = undefined;
-  const row = sessions.value.find((row) => row.id === position.sessionId);
-  if (position.sessionId && !row) {
+  const row = sessions.value.find((row) => row.id === position?.sessionId);
+  if (position?.sessionId && !row) {
     missingRoute.value = true;
     props.navigation?.list();
     return;
@@ -1960,8 +1989,13 @@ async function restorePosition(position = props.navigation?.position) {
   selected.value = row?.id;
   const receipt = pendingReadback.value;
   if (receipt && hasReadback(receipt)) pendingReadback.value = undefined;
-  const editor = position.editor;
-  if (!editor || props.navigation?.interrupted) return;
+  if (props.navigation?.interrupted) {
+    if (verify && snapshot.value && (row || !position))
+      reviewedSnapshot.value = { position, snapshot: snapshot.value, generation };
+    return;
+  }
+  const editor = position?.editor;
+  if (!editor) return;
   if (editor.kind === "new" || editor.kind === "historical") {
     enter(editor.kind, true);
   } else if (pendingReadback.value?.id === row?.id && pendingReadback.value) {
@@ -1979,16 +2013,32 @@ async function restorePosition(position = props.navigation?.position) {
   else enter(editor.kind, true);
 }
 watch(
-  () => props.navigation?.position,
-  (position) => void restorePosition(position),
+  [() => props.navigation?.position, connectionGeneration],
+  ([position, generation], [previousPosition, previousGeneration]) => {
+    if (position !== previousPosition || previousGeneration === undefined) {
+      void restorePosition(position);
+    } else if (position && routeRead.value && connectionOnline.value) {
+      void restorePosition(position);
+    }
+  },
   { immediate: true },
 );
 
 async function reviewInterrupted() {
-  if (interruptedRead.value === "pending") return;
-  error.value = undefined;
-  interruptedRead.value = "pending";
-  interruptedRead.value = (await read("refresh")) ? "ready" : undefined;
+  if (!props.visible || !props.navigation?.interrupted || routeRead.value === "pending") return;
+  await restorePosition(props.navigation.position, true);
+}
+
+function acknowledgeInterrupted() {
+  if (
+    props.visible &&
+    interruptedReadReady.value &&
+    connectionOnline.value &&
+    props.navigation?.interrupted
+  ) {
+    reviewedSnapshot.value = undefined;
+    props.navigation.markWrite(false);
+  }
 }
 </script>
 
@@ -2016,13 +2066,13 @@ async function reviewInterrupted() {
   </div>
   <div v-if="visible && navigation?.interrupted">
     <ha-button
-      v-if="interruptedRead !== 'ready'"
-      :disabled.prop="interruptedRead === 'pending'"
-      :loading.prop="showInterruptedRead"
+      v-if="!interruptedReadReady"
+      :disabled.prop="routeRead === 'pending' || !connectionOnline"
+      :loading.prop="routeReadable"
       @click="reviewInterrupted"
       >{{ t("retry") }}</ha-button
     >
-    <ha-button v-else @click="navigation.markWrite(false)">{{
+    <ha-button v-else @click="acknowledgeInterrupted">{{
       i18n.t("ui.navigation.verified")
     }}</ha-button>
   </div>
@@ -2036,9 +2086,11 @@ async function reviewInterrupted() {
     >
   </ha-alert>
   <SectionPending v-if="visible && routeReadable" />
-  <ha-button v-if="visible && routeRead === 'failed'" @click="restorePosition()">{{
-    t("retry")
-  }}</ha-button>
+  <ha-button
+    v-if="visible && !navigation?.interrupted && routeRead === 'failed'"
+    @click="restorePosition()"
+    >{{ t("retry") }}</ha-button
+  >
   <fieldset
     v-if="components === 'ready'"
     class="carbonation"
