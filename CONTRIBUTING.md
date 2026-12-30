@@ -27,6 +27,17 @@ just build check-package
 
 Запускайте команды из корня репозитория. `just --list` показывает назначение рецептов, `just --dry-run check build check-package` выводит команды общего графа.
 
+Для нескольких доверенных checkout одного пользователя на одном томе используйте
+`just setup-shared /путь/к/общему/кэшу-uv` вместо `just setup` с одинаковым
+абсолютным путём вне checkout. В общем Work с доступным для записи томом
+`/workspace` договорённость проекта — `just setup-shared /workspace/.ha-brewery-uv`.
+Путь задаётся явно. На другом томе выберите свой каталог или используйте обычный
+`just setup`, как в CI. Для одного backend эквивалентен
+`UV_CACHE_DIR=/workspace/.ha-brewery-uv UV_LINK_MODE=hardlink just setup-backend`.
+Не редактируйте установленные файлы на месте. Для уже заполненной копиями
+`.venv` обычный sync не перелинкует неизменённые пакеты. Используйте режим со
+следующего нового окружения. [Замеры, ограничения и обслуживание](docs/inodes/README.md#maintenance).
+
 | Рецепт | Назначение |
 | --- | --- |
 | `setup-backend`, `check-backend` | Подготовка и проверки Python без Node.js. |
