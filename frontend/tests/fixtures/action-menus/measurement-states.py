@@ -7,23 +7,21 @@ from unittest import TextTestRunner
 
 from test_catalog_websocket import _START_MASH, CatalogWebSocketTest
 
+from custom_components.brewery.adapters.websocket import STORAGE
+from custom_components.brewery.documents.catalog_projection import batch_summary
+from custom_components.brewery.domain.storage.sqlite import DocumentStore
+from scripts.catalog_validation.schemas import DATA
+
 
 class MeasurementSnapshots(CatalogWebSocketTest):
     """Reuse the integration WS harness and record actual replies for the browser."""
 
-    async def capture(self) -> None:
-        """Advance a real brew through the states replayed by Chromium."""
-        started = await self._start_brew_for_ws()
-        batch_id = started["batch"]["id"]
-        revision = started["revision"]
-
+    def _actions(self, batch_id: str, revision: int):
         async def execute(action: str, **values: object) -> dict:
             nonlocal revision
-            reply = await self._command(
-                "execute",
-                namespace="brews",
-                batch_id=batch_id,
-                action=action,
+            reply = await self._execute_brew(
+                batch_id,
+                action,
                 expected_revision=revision,
                 values=values,
                 confirm_skips=True,
@@ -34,10 +32,26 @@ class MeasurementSnapshots(CatalogWebSocketTest):
             revision = state["revision"]
             return {**state, "batch_id": "batch-1"}
 
+        return execute
+
+    async def capture(self, *, automatic_only: bool = False) -> None:
+        """Advance a real brew through the states replayed by Chromium."""
+        started = await self._start_brew_for_ws()
+        execute = self._actions(started["batch"]["id"], started["revision"])
+
         for action in (*_START_MASH, "finish_mashing", "finish_lautering"):
             await execute(action)
+        boil = await execute("start_boil")
+        if automatic_only:
+            self.states = {
+                "automaticCooling": await execute("finish_boil"),
+                "automaticReady": await execute("prepare_fermenter"),
+                "automaticTransfer": await execute("finish_cooling"),
+            }
+            return
+
         self.states = {
-            "boil": await execute("start_boil"),
+            "boil": boil,
             "sampleSaved": await execute(
                 "measure_end_sample", hydrometer=1.06, hydrometer_temperature=20
             ),
@@ -47,16 +61,106 @@ class MeasurementSnapshots(CatalogWebSocketTest):
         await execute("prepare_fermenter")
         self.states["transfer"] = await execute("finish_cooling")
 
+    async def capture_automatic_only(self) -> None:
+        """Capture a transfer after the conditional point and no manual reading."""
+        await self.capture(automatic_only=True)
+
+    async def capture_heat(self) -> None:
+        """Read a pinned heat route with cooling additions from Home Assistant WS."""
+        started = await self._start_brew_for_ws(sparge=4)
+        batch_id = started["batch"]["id"]
+
+        def pin(store: DocumentStore) -> int:
+            with store.transaction():
+                stored = store.read("batch", batch_id)
+                if stored is None:
+                    self.fail("The started batch is missing from storage")
+                batch = stored.payload
+                brew = batch["brew"]
+                process = json.loads((DATA / "processes/heat.json").read_text())
+                process["initial_stage"] = "mixing"
+                # Cooling steep positions require a boil stage in the pinned graph.
+                # This variant allows boiling, but the brew takes finish_heating.
+                heating = next(
+                    stage for stage in process["stages"] if stage["name"] == "heating"
+                )
+                heating["commands"].append({"name": "start_boil", "to": "boil"})
+                process["stages"].append(
+                    {
+                        "name": "boil",
+                        "commands": [{"name": "finish_boil", "to": "cooling"}],
+                    }
+                )
+                brew["process"] = process
+                recipe = brew["recipe"]["beerjson"]
+                recipe["type"] = "extract"
+                timing = {
+                    "use": "add_to_boil",
+                    "time": {"value": 0, "unit": "sec"},
+                    "duration": {"value": 10, "unit": "min"},
+                }
+                ingredients = recipe["ingredients"]
+                ingredients["fermentable_additions"] = [
+                    {
+                        "name": "Cooling extract",
+                        "type": "extract",
+                        "color": {"value": 10, "unit": "EBC"},
+                        "amount": {"value": 100, "unit": "g"},
+                        "yield": {"fine_grind": {"value": 75, "unit": "%"}},
+                        "timing": timing,
+                    }
+                ]
+                ingredients["hop_additions"] = [
+                    {
+                        "form": "pellet",
+                        "alpha_acid": {"value": 6, "unit": "%"},
+                        "amount": {"value": 15, "unit": "g"},
+                        "name": "Cooling hops",
+                        "timing": timing,
+                    }
+                ]
+                ingredients["miscellaneous_additions"] = [
+                    {
+                        "name": "Cooling spice",
+                        "type": "spice",
+                        "amount": {"value": 10, "unit": "g"},
+                        "timing": timing,
+                    }
+                ]
+                return store.update(
+                    "batch",
+                    batch_id,
+                    batch,
+                    summary=batch_summary(batch),
+                    expected_revision=stored.revision,
+                ).revision
+
+        execute = self._actions(batch_id, await self.hass.data[STORAGE].async_run(pin))
+        portion = await execute("register_portion", portion_name="Main")
+        portion_id = portion["journal"][-1]["entries"][-1]["entry"]["id"]
+        await execute("start_heating")
+        empty = await execute("finish_heating")
+        measured = await execute("observe_wort", portion_id=portion_id, temperature=42)
+        added = await execute("add_spice", recipe_addition_index="0")
+        self.states = {
+            "heatCooling": empty,
+            "heatMeasured": measured,
+            "heatAdded": added,
+        }
+
 
 def main() -> None:
     """Write snapshots only after the backend sequence succeeds."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
-    case = MeasurementSnapshots("capture")
-    if not TextTestRunner().run(case).wasSuccessful():
-        raise SystemExit(1)
-    args.output.write_text(json.dumps(case.states), encoding="utf-8")
+    states = {}
+    for mode in ("capture", "capture_automatic_only", "capture_heat"):
+        case = MeasurementSnapshots(mode)
+        if not TextTestRunner().run(case).wasSuccessful():
+            raise SystemExit(1)
+        states.update(case.states)
+    args.output.write_text(json.dumps(states), encoding="utf-8")
 
 
 if __name__ == "__main__":
