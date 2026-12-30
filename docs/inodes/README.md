@@ -9,8 +9,8 @@ npm cache вынесен на ext4 одинаково в обеих сериях
 
 ## Повторение
 
-Из корня с этим PR, в новом каталоге на исследуемом томе. Linux, Bash.
-Сохранить блок Python ниже в count.py рядом с B. Для холодного замера брать пустые кэши.
+Из корня с этим PR, в новом каталоге на исследуемом томе. Linux, Bash. Нужна история с базовым SHA. Исходный clone был shallow, размер .git зависит от истории.
+Для холодного замера брать пустые кэши.
 Для времени каждого установщика использовать отдельную копию A с теми же переменными,
 дважды выполнить каждый рецепт до B/C. Измеряется wall clock одного запуска
 под меняющейся нагрузкой, включая сеть, без очистки системного page cache.
@@ -19,11 +19,12 @@ npm cache вынесен на ext4 одинаково в обеих сериях
 src=$PWD
 lab=$(mktemp -d "$PWD/../lab.XXXXXXXX")
 cd "$lab"
+sed -n '/^~~~python$/,/^~~~$/{ /^~~~/!p; }' "$src/docs/inodes/README.md" >count.py
 export npm_config_cache=$lab/npmcache
 export UV_CACHE_DIR=$(mktemp -d "$HOME/uv.XXXXXXXX")
 df -i . "$UV_CACHE_DIR"
 df -hT . "$UV_CACHE_DIR"
-for d in A B C D E; do
+for d in A B C D E F G; do
   git clone --no-local "$src" "$d"
   git -C "$d" checkout --detach a8118976218c959ff2b130397d9b96f25174431c
 done
@@ -89,7 +90,7 @@ B/node_modules 910 19 8143 0 9072 204636160 157399 1930006528
 B 5672 23 78090 0 1302 20824064 158701 1950830592
 ~~~
 
-Последние три строки — отдельный обход B. uv выдал Failed to hardlink files; falling back to full copy. B с прогретыми кэшами — 19,890 с.
+Последние три строки — отдельный обход B. uv сообщил о переходе на копирование (Failed to hardlink files). B с прогретыми кэшами — 19,890 с.
 
 ## 1. mypy — GO для текущего SQLite
 
@@ -145,7 +146,7 @@ Q/node_modules 909 14 8145 8135 933 4042752 10763 1092517888
 
 Исправляемая часть: вернуть isolated и явно добавить в корневые devDependencies
 все пять @ha-brewery/* из frontend/libs со значением workspace:*, nanostores 1.5.5 и
-intl-messageformat 12.2.1 из того же графа. Затем:
+intl-messageformat 12.2.1 из того же графа. Затем в P с чистым node_modules (в Q копировать те же manifests, .npmrc и lock перед frozen-установкой):
 
 ~~~sh
 pnpm install --offline --lockfile-only --no-frozen-lockfile
@@ -300,3 +301,112 @@ F/.venv/bin/python -c 'import homeassistant.core,idna; print(idna.__version__)'
   Не удалять вручную части хранилища. Очистка последней ссылки на файл освобождает
   блоки. Удаление ссылки из кэша раньше окружений приводит к повторной загрузке
   и возможному росту расхода при следующей установке. [Документация uv](https://docs.astral.sh/uv/concepts/cache/).
+
+## 4. Сравнение
+
+Срезы B+C и D+E сразу после установки. Два независимых Git checkout включают .git.
+Таблица считает общие кэши один раз, отдельно показывает нагрузку именно на рабочий том.
+
+| Показатель | Штатный | Общий uv |
+|---|---:|---:|
+| Кэши до учёта деревьев, inode | 74 922 | 74 923 |
+| Первое дерево с кэшами, inode | 158 707 | 90 431 |
+| Из них на /workspace | 84 394 | 90 431 |
+| Дополнительно второе дерево | 83 785 | 15 508 |
+| Пара, все ФС | 242 492 | 105 939 |
+| Пара, только /workspace | 168 179 | 105 939 |
+| Пара, байты всех ФС | 2 997 805 056 | 1 430 962 176 |
+| Из них /workspace | 2 187 866 112 | 1 430 962 176 |
+| Весь setup холодный / повтор, с | 39,002 / 5,306 | 17,647 / 5,195 |
+| uv 0.13.15 холодный / повтор, с | 33,885 / 0,172 | 16,762 / 0,171 |
+| Из них подготовка / установка 144 пакетов, с | 14,85 / 18,83 | 14,68 / 1,73 |
+| npm ci холодный / повтор в A, с | 11,395 / 8,139 | без изменения команды |
+| Vitest 916/916, с | 124,24 | 116,98 |
+| mypy холодный / повтор A и E, с | 46,776 / 0,820 | 59,999 / 0,533 |
+
+Время компонентов не складывать: setup параллелен. Первый checkout стоит на 6037 inode
+рабочего тома дороже, второй уже экономит 68 277. Для пары экономия на самом томе
+37%, по всем ФС 56%. A: just _ci-frontend 159,605 с. D: just ci 367,738 с,
+741 unittest (pytest не используется), 916 Vitest, mypy, Ruff, Import Linter,
+13 каталогов, типы TS, сборка и проверка HACS ZIP прошли. E параллельно
+just lint-backend contracts 41,346 с. Полное время этих разных графов несопоставимо.
+Сверх установки, во время CI D: .ruff_cache 30 inode / 143360 байт,
+.import_linter_cache 5 / 180224. В конце тестов .venv D добавлял к кэшу 7733 inode,
+включая локальные pyc, вместо 5134 при установке.
+
+| Checkout | База все ФС | База /workspace | Общий uv все на /workspace |
+|---:|---:|---:|---:|
+| 2 | 242 492 | 168 179 | 105 939 |
+| 5 | 493 847 | 419 534 | 152 463 |
+| 10 | 912 772 | 838 459 | 230 003 |
+
+Модель: кэши + N × добавка второго дерева. База на томе исключает 74313 inode tmpfs.
+Одинаковые версии инструментов, зависимости, платформа, файловая система и снимок Git,
+без роста кэшей, временных файлов, результатов проверок и сборок. Это не оценка пика.
+Если каждый Work получает собственный tmpfs, вне /workspace добавится ещё
+(N − 1) × 74313 inode базы. Разные пространства имён без общего тома экономии не дают.
+
+### Контроль версии CI
+
+Повтор на X и Y с uv 0.13.6 из установленного D/.venv/bin в начале PATH.
+На каждой новой копии последовательно time just setup-backend, time just generate,
+затем по два time .venv/bin/mypy на X и Y. X с исходным UV_CACHE_DIR в tmpfs,
+Y с UV_CACHE_DIR="$lab/shared" UV_LINK_MODE=hardlink. При переходе с 0.13.15
+обе установки заново подготовили 144 пакета (wheels-v7 и wheels-v8 в общем каталоге).
+Именно поэтому важно использовать одну версию в пуле Work: смешанный shared
+занял 148642 inode / 1661657088 байт, файлы HA у разных версий uv не совпали по inode.
+Это отдельный стресс-сценарий вне прогноза.
+
+~~~text
+Prepared 144 packages in 11.19s
+Installed 144 packages in 22.50s
+real	0m33.857s
+real	0m10.559s
+65040:1202231 1
+Prepared 144 packages in 17.49s
+Installed 144 packages in 646ms
+real	0m18.285s
+real	0m8.667s
+65040:1195351 2
+Success: no issues found in 161 source files
+real	0m36.673s
+Success: no issues found in 161 source files
+real	0m1.699s
+Success: no issues found in 161 source files
+real	0m33.067s
+Success: no issues found in 161 source files
+real	0m0.606s
+~~~
+
+Разброс холодного mypy под нагрузкой A/E не повторился при последовательном контроле X/Y.
+
+### Время всего setup
+
+Новая пара pre/post на том же SHA с отдельными пустыми кэшами, uv 0.13.15.
+Для post скопирован только итоговый justfile. В каждой копии холодный запуск,
+затем повтор в том же окружении. Эти замеры независимы от снимков B/C и D/E.
+
+~~~sh
+for d in pre post; do
+  git clone --no-local "$src" "$d"
+  git -C "$d" checkout --detach a8118976218c959ff2b130397d9b96f25174431c
+done
+cp "$src/justfile" post/
+(cd pre && export npm_config_cache="$lab/pre-npm" UV_CACHE_DIR="$(mktemp -d "$HOME/pre.XXXXXXXX")" &&
+ { time just setup; time just setup; })
+(cd post && unset UV_CACHE_DIR && export npm_config_cache="$lab/post-npm" &&
+ { time just setup-shared "$lab/post-uv"; time just setup-shared "$lab/post-uv"; })
+~~~
+
+~~~text
+Prepared 144 packages in 18.48s
+Installed 144 packages in 19.89s
+real	0m39.002s
+Checked 144 packages in 1ms
+real	0m5.306s
+Prepared 144 packages in 16.82s
+Installed 144 packages in 627ms
+real	0m17.647s
+Checked 144 packages in 2ms
+real	0m5.195s
+~~~
