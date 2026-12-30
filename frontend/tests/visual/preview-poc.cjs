@@ -319,6 +319,44 @@ async function observe(context, base, scenario, profile, cache) {
   }
 }
 
+async function checkFixtureFailures(browser, base) {
+  const page = await browser.newPage();
+  try {
+    await page.goto(base);
+    await page.locator("brewery-card").waitFor();
+    await page.evaluate(async () => {
+      const { connection } = await import(new URL("connection.js", location.href).href);
+      const stop = await connection.subscribeMessage(
+        () => {
+          throw Error("Unexpected catalog event");
+        },
+        { type: "brewery/catalog/subscribe" },
+      );
+      await stop();
+    });
+    await assert.rejects(
+      page.evaluate(async () => {
+        const { connection } = await import(new URL("connection.js", location.href).href);
+        await connection.subscribeMessage(() => {}, { type: "brewery/preview_unknown" });
+      }),
+      /Unsupported fixture subscription: brewery\/preview_unknown/,
+    );
+    const focusStyle = new URL("ha-focus.css", base).href;
+    await page.route(focusStyle, (route) =>
+      route.fulfill({ status: 404, contentType: "text/html", body: "<h1>Missing CSS</h1>" }),
+    );
+    const response = page.waitForResponse(focusStyle);
+    const error = page.waitForEvent("pageerror");
+    await page.goto(new URL("?buttonStyles", base).href);
+    assert.equal((await response).status(), 404);
+    assert.equal((await error).message, "Failed to load ha-focus.css: HTTP 404");
+    assert.equal(await page.locator("brewery-card").count(), 0);
+    console.log("Fixture smoke: catalog no-op, unknown subscription and focus CSS 404 passed");
+  } finally {
+    await page.close();
+  }
+}
+
 (async () => {
   const browser = await chromium.launch({ executablePath: process.env.BREW_CHROMIUM });
   try {
@@ -327,6 +365,10 @@ async function observe(context, base, scenario, profile, cache) {
       process.env.BREW_POC_SCENARIOS ?? "recipe,selector,failure,missing,late"
     ).split(",");
     for (const base of process.argv.slice(2)) {
+      if (process.env.BREW_PREVIEW_FAILURES) {
+        await checkFixtureFailures(browser, base);
+        continue;
+      }
       const profiles = process.env.BREW_PREVIEW_MATRIX
         ? [
             { scenario: "recipe", width: 360, language: "en", dark: false },

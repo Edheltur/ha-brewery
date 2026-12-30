@@ -192,8 +192,18 @@ connection.subscribeMessage = async (cb, msg) => {
     }
 
     subscribeBrew(cb, msg.batch_id);
+    return async () => {};
   }
-  return async () => {};
+  // These fixture projections are static and deliberately emit no subscription events.
+  if (
+    msg.type === "brewery/catalog/subscribe" ||
+    msg.type === "brewery/brews/subscribe_active" ||
+    msg.type === "config_entries/subscribe" ||
+    msg.type === "config_entries/flow/subscribe"
+  ) {
+    return async () => {};
+  }
+  throw Error(`Unsupported fixture subscription: ${msg.type}`);
 };
 const handlers = {
   ...recipeHandlers,
@@ -250,7 +260,9 @@ if (blockerScenario || (brewHopRefinement && params.has("large"))) {
 if (buttonStyles) {
   // Load the focus declarations verbatim from the pinned HA frontend bundle.
   const sheet = new CSSStyleSheet();
-  sheet.replaceSync(await fetch("./ha-focus.css").then((response) => response.text()));
+  const response = await fetch("./ha-focus.css");
+  if (!response.ok) throw Error(`Failed to load ha-focus.css: HTTP ${response.status}`);
+  sheet.replaceSync(await response.text());
   document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
 }
 if (numericEditors || buttonStyles) {
