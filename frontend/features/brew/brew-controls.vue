@@ -200,7 +200,9 @@ const kettle = computed(() => {
     estimated: "volume_estimated" in values && values.volume_estimated === true,
   };
 });
-const boilCorrection = computed(() => {
+const boilCorrection = computed<
+  (BrewActionDetail & { loss?: string; hops?: boolean; verify?: boolean }) | undefined
+>(() => {
   const command = topUp.value;
   if (!command || command.parameters.boil_correction !== true) return undefined;
   const { boil_down: offer, reason } = command.parameters;
@@ -230,8 +232,13 @@ const boilCorrection = computed(() => {
   }
   if (command.parameters.close_to_target === true)
     return { text: t("brew.messages.boil_correction_not_needed") };
-  if (reason === "missing_dilution_inputs" && !command.parameters.density_unavailable) {
-    const { missing_reading: missing } = command.parameters;
+  if (reason === "missing_dilution_inputs") {
+    const { density_unavailable: unavailable, missing_reading: missing } = command.parameters;
+    if (
+      typeof unavailable === "string" &&
+      i18n.value.translateOptional(`ui.density.${unavailable}`)
+    )
+      return densityDetail(unavailable);
     return {
       text: t(
         missing === "volume"
@@ -242,7 +249,7 @@ const boilCorrection = computed(() => {
       ),
     };
   }
-  return { text: topUpDetail(command)?.text };
+  return { text: dilutionDetail(command.parameters) };
 });
 const note = computed(() =>
   props.state.commands.find(
@@ -1251,7 +1258,14 @@ const showCommand = useDelayedPending(() => inFlight.value);
       <dt>{{ i18n.t("brew.messages.kettle_volume_target") }}</dt>
       <dd>{{ kettle.planned }}</dd>
     </dl>
-    <ContextMessage v-if="boilCorrection?.text" class="boil-correction" severity="info" inline>
+    <ContextMessage
+      v-if="boilCorrection?.text"
+      class="boil-correction"
+      :severity="boilCorrection.diagnostic ? 'warning' : 'info'"
+      :code="boilCorrection.diagnostic?.code"
+      :description="boilCorrection.diagnostic?.description"
+      inline
+    >
       {{ boilCorrection.text }}
       {{ boilCorrection.loss }}
       {{ boilCorrection.verify ? i18n.t("brew.messages.boil_down_verify") : "" }}
