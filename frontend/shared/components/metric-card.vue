@@ -22,11 +22,10 @@ dt {
 }
 .metric-card dd {
   margin: 0;
-  text-align: start;
   font-variant-numeric: tabular-nums;
 }
 dd:first-of-type {
-  font-size: max(var(--ha-font-size-xl, 20px), var(--ha-font-size-m, 14px), 1em);
+  font-size: max(var(--ha-font-size-xl, 20px), var(--ha-font-size-m, 14px));
 }
 .hint {
   color: var(--secondary-text-color);

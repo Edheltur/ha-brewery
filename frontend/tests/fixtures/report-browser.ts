@@ -1618,6 +1618,7 @@ async function run() {
       },
     });
     const coolingHost = root.appendChild(document.createElement("div"));
+    coolingHost.style.setProperty("--ha-font-size-m", settings.has("large") ? "28px" : "14px");
     coolingApp.mount(coolingHost);
     await until(() => get("figure .time-label"), "Active cooling has no time axis");
     const active = get("figure");

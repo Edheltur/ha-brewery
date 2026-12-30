@@ -1008,7 +1008,19 @@ export const brewHandlers = {
       if (state === measurementStates.boil && msg.action === "measure_end_sample") {
         state = measurementStates.sampleSaved;
       } else if (state === measurementStates.cooling && msg.action === "observe_wort") {
-        state = measurementStates.coolingSaved;
+        return new Promise((resolve) => {
+          window.fixture.releaseCoolingObservation = () => {
+            state = measurementStates.coolingSaved;
+            resolve({ outcome: "applied", state });
+          };
+        });
+      } else if (
+        state === measurementStates.automaticCooling &&
+        msg.action === "prepare_fermenter"
+      ) {
+        state = measurementStates.automaticReady;
+      } else if (state === measurementStates.automaticReady && msg.action === "finish_cooling") {
+        state = measurementStates.automaticTransfer;
       } else {
         throw Error(`Unexpected measurement command: ${msg.action} in ${state.stage}`);
       }
