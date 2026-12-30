@@ -1,14 +1,20 @@
 """Start and recover the optional fermentation integration's native flow."""
 
 # ruff: noqa: TID252
+import json
+import logging
+import re
+import unicodedata
 from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal
+from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 from homeassistant.data_entry_flow import FlowResultType, UnknownHandler, UnknownStep
 from homeassistant.loader import IntegrationNotFound, async_get_integration
 
 from ..documents.brew_journal import BrewJournal
+from ..domain.calculations.recipe_style import bjcp_family, resolve_bjcp_style
 from ..domain.density import NormalizedDensity, density_profiles
 from ..domain.efsm.non_grain import is_non_grain
 from ..domain.efsm.report_measurements import (
@@ -17,19 +23,26 @@ from ..domain.efsm.report_measurements import (
     transfer_observation,
 )
 from ..domain.efsm.top_up import portion_readings
-from ..domain.efsm.transfer import fermentation_anchors
+from ..domain.efsm.transfer import fermentation_anchors, transfer_pair, yeast_names
+from ..domain.quantities import Volume
 
 if TYPE_CHECKING:
-    from collections.abc import Coroutine
+    from collections.abc import Callable, Coroutine
     from typing import Any
 
     from homeassistant.config_entries import ConfigFlowContext
     from homeassistant.core import HomeAssistant
 
     from ..documents.schema_loader import DocumentLoader
+    from ..domain.calculations.recipe_style import BjcpFamily
     from ..domain.efsm.transfer import FermentationAnchor
+    from ..models.generated.batch import FactualIbu
+    from ..models.generated.bjcp import BjcpCatalog
     from ..models.generated.brew import Sample, StartedBrew
     from .storage import BreweryStorage
+
+
+_LOGGER = logging.getLogger(__name__)
 
 
 def _anchor_observation(
@@ -149,6 +162,105 @@ def _proposals(brew: StartedBrew, anchor: FermentationAnchor) -> dict[str, objec
     return result
 
 
+def _description_style(
+    brew: StartedBrew,
+    ru: bool,
+    catalog_for: Callable[[BjcpFamily], BjcpCatalog] | None,
+) -> str:
+    recipe = brew["recipe"]["beerjson"]
+    if (style := recipe.get("style")) is None:
+        return ""
+    name = style["name"]
+    family = bjcp_family(recipe["type"], style["type"])
+    if family is None or catalog_for is None:
+        return name
+    try:
+        catalog = catalog_for(family)
+        match, code = resolve_bjcp_style(catalog, style, family=family)
+        if not match or not code:
+            return name
+        localized = match["name"]
+        if ru and family == "mead":
+            localized = match.get("name_ru", localized)
+        elif ru:
+            normalized = "".join(
+                char
+                for char in unicodedata.normalize("NFKD", localized)
+                if not unicodedata.category(char).startswith("M")
+            )
+            key = re.sub(r"[^a-z0-9]+", "_", normalized.lower()).strip("_")
+            path = Path(__file__).resolve().parents[1] / "data/locales/ru.json"
+            styles = json.loads(path.read_text(encoding="utf-8"))["bjcp"]["styles"]
+            localized = (
+                styles.get(str(catalog["edition"]), {})
+                .get(code.lower(), {})
+                .get(key, {})
+                .get("title", localized)
+            )
+        return f"{localized} · BJCP {code}"
+    except Exception:
+        _LOGGER.warning(
+            "Could not localize the fermentation recipe style", exc_info=True
+        )
+        return name
+
+
+def _description(
+    brew: StartedBrew,
+    anchor: FermentationAnchor,
+    factual: FactualIbu | None,
+    language: str,
+    catalog_for: Callable[[BjcpFamily], BjcpCatalog] | None,
+) -> str:
+    ru = language.split("-")[0].lower() == "ru"
+
+    def number(value: float) -> str:
+        rounded = Decimal(str(value)).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP)
+        result = format(rounded, "f").removesuffix(".0")
+        return result.replace(".", ",") if ru else result
+
+    style = _description_style(brew, ru, catalog_for)
+    lines = [style] if style.strip() else []
+
+    details: list[str] = []
+    pair = transfer_pair(anchor)
+    volume = pair["volume"] if pair else anchor.get("measured_volume")
+    if volume is not None:
+        liters = number(Volume(volume).magnitude_in("l"))
+        details.append(f"Объём {liters} л" if ru else f"Volume {liters} L")
+    if (index := anchor.get("yeast_index")) is not None:
+        yeast = yeast_names(brew)[index]
+        details.append(f"Дрожжи {yeast}" if ru else f"Yeast {yeast}")
+    if details:
+        lines.append(" · ".join(details))
+    if factual and factual["status"] == "complete" and "ibu_42" in factual:
+        ibu = number(factual["ibu_42"])
+        lines.append(
+            f"Расчётная горечь на 42-е сутки {ibu} IBU"
+            if ru
+            else f"Estimated bitterness at day 42: {ibu} IBU"
+        )
+    return "\n".join(lines)
+
+
+def _new_form_proposals(
+    brew: StartedBrew,
+    anchor: FermentationAnchor,
+    factual: FactualIbu | None,
+    language: str,
+    catalog_for: Callable[[BjcpFamily], BjcpCatalog] | None,
+) -> dict[str, object]:
+    result = _proposals(brew, anchor)
+    try:
+        description = _description(brew, anchor, factual, language, catalog_for)
+    except Exception:
+        _LOGGER.warning("Could not suggest a fermentation description", exc_info=True)
+    else:
+        if description:
+            result["description"] = description
+    return result
+
+
 async def _async_transfer_status(
     hass: HomeAssistant, user_id: str, identity: str | None
 ) -> dict[str, str | float | None]:
@@ -189,12 +301,15 @@ async def async_transfer_flow(
     transfer_id: str,
     *,
     action: str,
+    language: str = "en",
+    catalog_for: Callable[[BjcpFamily], BjcpCatalog] | None = None,
+    expected_identity: str | None = None,
 ) -> dict[str, str | float | None]:
     """Use one server-generated UUID across retries, even before a device exists."""
 
     def target(
         confirmed: tuple[str, str, float | None] | None = None,
-    ) -> Coroutine[Any, Any, tuple[StartedBrew, FermentationAnchor]]:
+    ) -> Coroutine[Any, Any, tuple[StartedBrew, FermentationAnchor, FactualIbu | None]]:
         return storage.async_run(
             lambda store: BrewJournal(store, loader, {}).fermentation_target(
                 batch_id, transfer_id, confirmed=confirmed, reserve=action == "open"
@@ -203,7 +318,7 @@ async def async_transfer_flow(
 
     if action not in {"open", "cancel", "recover", "status"}:
         raise ValueError("Unknown fermentation action")
-    brew, transfer = await target()
+    brew, transfer, factual = await target()
     if "fermentation_device_id" in transfer or "fermentation_entry_id" in transfer:
         return {
             "status": "linked",
@@ -213,8 +328,9 @@ async def async_transfer_flow(
 
     identity = transfer.get("fermentation_batch_id")
     if action == "status":
-        return await _async_transfer_status(hass, user_id, identity)
-    if identity is None:
+        status = await _async_transfer_status(hass, user_id, identity)
+        return {**status, "fermentation_batch_id": identity} if identity else status
+    if identity is None or expected_identity not in (None, identity):
         return {"status": "unconfirmed"}
     request_code = identity.replace("-", "")[:12]
     entries = hass.config_entries
@@ -235,7 +351,13 @@ async def async_transfer_flow(
             },
         )
     )
-    proposals = _proposals(brew, transfer) if opening else {}
+    proposals = (
+        await hass.async_add_executor_job(
+            _new_form_proposals, brew, transfer, factual, language, catalog_for
+        )
+        if opening
+        else {}
+    )
     context = cast(
         "ConfigFlowContext",
         {"source": "prefill", "user_id": user_id},
@@ -258,6 +380,7 @@ async def async_transfer_flow(
             "status": "form",
             "flow_id": step["flow_id"],
             "request_code": request_code,
+            "fermentation_batch_id": identity,
         }
     if step["type"] is not FlowResultType.ABORT:
         return {"status": "unavailable"}
@@ -267,6 +390,7 @@ async def async_transfer_flow(
             "status": "form",
             "flow_id": details["active_flow_id"],
             "request_code": request_code,
+            "fermentation_batch_id": identity,
         }
     if step["reason"] != "already_created" or details.get("batch_id") != identity:
         return {"status": "unavailable"}

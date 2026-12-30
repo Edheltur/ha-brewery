@@ -61,7 +61,7 @@ if TYPE_CHECKING:
     from ..domain.efsm import ActionHandler, CommandAvailability
     from ..domain.efsm.transfer import FermentationAnchor
     from ..domain.storage.sqlite import DocumentStore
-    from ..models.generated.batch import Batch, HopCorrection
+    from ..models.generated.batch import Batch, FactualIbu, HopCorrection
     from ..models.generated.brew import StartedBrew
     from ..models.generated.vendor.beerjson.measureable_units import TemperatureType
     from .schema_loader import DocumentLoader
@@ -148,7 +148,7 @@ class BrewJournal:
         *,
         confirmed: tuple[str, str, float | None] | None = None,
         reserve: bool = True,
-    ) -> tuple[StartedBrew, FermentationAnchor]:
+    ) -> tuple[StartedBrew, FermentationAnchor, FactualIbu | None]:
         """Read an anchor, reserve its identity or record its confirmed flow result."""
         transaction = (
             self._store.transaction
@@ -169,10 +169,10 @@ class BrewJournal:
                 "fermentation_device_id" in transfer
                 or "fermentation_entry_id" in transfer
             ):
-                return brew, transfer
+                return brew, transfer, batch.get("factual_ibu")
             identity = transfer.get("fermentation_batch_id")
             if confirmed is None and (identity is not None or not reserve):
-                return brew, transfer
+                return brew, transfer, batch.get("factual_ibu")
             if confirmed is not None and confirmed[0] != identity:
                 raise ValueError("Fermentation identity changed")
             updated = transfer.copy()
@@ -192,7 +192,7 @@ class BrewJournal:
                 document.revision,
                 fermentation_link_only=True,
             )
-            return brew, updated
+            return brew, updated, batch.get("factual_ibu")
 
     @contextmanager
     def command_input(self, batch_id: str) -> Iterator[StoredDocument[Batch]]:

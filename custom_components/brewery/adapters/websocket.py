@@ -1594,6 +1594,9 @@ async def _async_fermentation(
             msg["batch_id"],
             msg["entry_id"],
             action=msg["action"],
+            language=msg.get("language", hass.config.language),
+            catalog_for=_bjcp_catalog,
+            expected_identity=msg.get("expected_identity"),
         )
     except ValueError as error:
         _send_error(connection, msg["id"], "invalid_brew_input", str(error))

@@ -431,7 +431,15 @@ const visible = computed(() =>
               ·
               {{ i18n.translateOptional(`brew.hop_refinement.${basis[`${field}_source`]}`) }}
             </span>
-            <span v-if="reason(basis[`${field}_issue`])">
+            <span
+              v-if="
+                !(
+                  field === 'ph' &&
+                  basis.ph_source === 'default' &&
+                  basis.ph_issue === 'no_control'
+                ) && reason(basis[`${field}_issue`])
+              "
+            >
               · {{ reason(basis[`${field}_issue`]) }}
             </span>
           </dd>
@@ -455,8 +463,8 @@ const visible = computed(() =>
             </th>
           </tr>
           <tr>
-            <td>{{ number(result ? result.current_grams[index] : row.grams) }}</td>
-            <td v-if="result?.proposal_id">{{ number(result.proposed_grams?.[index]) }}</td>
+            <td>{{ number(result ? result.current_grams[index] : row.grams, 1) }}</td>
+            <td v-if="result?.proposal_id">{{ number(result.proposed_grams?.[index], 1) }}</td>
           </tr>
         </tbody>
       </table>

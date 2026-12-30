@@ -129,6 +129,9 @@ window.fixture = {
     setHopForecasts(forecasts);
     el.hass = { ...client, locale: { number_format } };
   },
+  setHopLanguage(language) {
+    el.hass = { ...client, language };
+  },
   hopConnection(connected) {
     connection.connected = connected;
     connection.dispatchEvent(new Event(connected ? "ready" : "disconnected"));

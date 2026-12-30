@@ -32,6 +32,10 @@ import {
 import type { BrewState, Commands, RecipeResult } from "../websocket/models.jsonschema";
 import { recipeCatalog } from "../features/catalog/recipe-catalog-api";
 import type { ReportSnapshot } from "../features/report/use-brew-report";
+import {
+  reconcileActiveFermentationBatch,
+  watchActiveFermentationBatch,
+} from "../features/fermentation/fermentation-return";
 import FermentationPortionList from "../features/fermentation/fermentation-portion-list.vue";
 import {
   fermentationOutletKey,
@@ -53,6 +57,8 @@ const props = defineProps<{
   client?: Ref<HomeAssistant | undefined>;
   attached?: Ref<boolean>;
   navigation: CardNavigation;
+  navigationIdentity?: string;
+  ownsNavigationIdentity?: () => boolean;
   back: () => void;
   currentBrew?: boolean;
   inView?: () => boolean;
@@ -86,6 +92,8 @@ const { i18n, opening: indicator } = provideRecipeScreenUi(
     if (previous === "catalog" && props.currentBrew) return "active_brews";
     return previous;
   },
+  props.navigationIdentity,
+  props.ownsNavigationIdentity,
 );
 const missingBatch = ref(false);
 const screen = computed(() => current.value.screen);
@@ -93,6 +101,12 @@ const fermentationBatch = computed(() =>
   screen.value.name === "planning" || screen.value.name === "report"
     ? screen.value.batchId
     : undefined,
+);
+watchActiveFermentationBatch(
+  () => fermentationBatch.value,
+  () => hass.value?.user?.id,
+  () => attached() && (props.inView?.() ?? true),
+  props.navigationIdentity,
 );
 const fermentationOutlet = shallowRef<FermentationOutlet>();
 // Keep the action and lookup mounted across outlets of the same batch.
@@ -425,6 +439,19 @@ async function openDestination(destination: Destination) {
         navigation.push(target);
       else navigation.openPlanning(target.recipeId, target.batchId);
       const committed = navigation.state.get().screen;
+      if (
+        committed.name === "planning" &&
+        committed.batchId === target.batchId &&
+        target.batchId &&
+        client.user?.id
+      ) {
+        reconcileActiveFermentationBatch(
+          client.user.id,
+          target.batchId,
+          props.navigationIdentity,
+          true,
+        );
+      }
       if (committed !== origin && committed.name === "planning")
         seed = { screen: committed, planning };
     } else {

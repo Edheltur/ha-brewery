@@ -18,8 +18,33 @@ const props = defineProps<{
   stale: boolean;
 }>();
 const emit = defineEmits<{ calculate: [] }>();
-const { i18n, formatting, language, numberFormat } = useRecipeScreenUi();
+const { hass, i18n, formatting, language, numberFormat } = useRecipeScreenUi();
 const { value } = useReportFormat();
+const assessmentFormat = computed(() => hass.value?.locale?.date_format);
+const date = computed(
+  () =>
+    new Intl.DateTimeFormat(assessmentFormat.value === "system" ? undefined : language.value, {
+      timeZone: "UTC",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }),
+);
+const dateParts = {
+  DMY: ["day", "month", "year"],
+  MDY: ["month", "day", "year"],
+  YMD: ["year", "month", "day"],
+} as const;
+function evaluatedOn(day: string) {
+  const instant = new Date(`${day}T00:00:00Z`);
+  const order = assessmentFormat.value;
+  if (!order || order === "language" || order === "system") return date.value.format(instant);
+  const parts = date.value.formatToParts(instant);
+  const separator = parts.find(({ type }) => type === "literal")?.value;
+  return dateParts[order]
+    .map((key) => parts.find(({ type }) => type === key)?.value)
+    .join(separator);
+}
 const quantities = computed(() =>
   createQuantityFormatter(i18n.value, language.value, numberFormat.value),
 );
@@ -240,13 +265,9 @@ const actionLabel = computed<"first" | "retry">((previous) => props.action ?? pr
         <template v-if="projection?.at_start">
           <dt>{{ t("at_start") }}</dt>
           <dd>
-            {{ ibu(projection.at_start.baseline_ibu) }} · {{ projection.at_start.model_version }}
+            {{ ibu(projection.at_start.baseline_ibu) }}
           </dd>
         </template>
-        <dt>{{ t("planned_version") }}</dt>
-        <dd>{{ accepted?.model_version ?? "—" }}</dd>
-        <dt>{{ t("actual_version") }}</dt>
-        <dd>{{ actual?.model_version ?? "—" }}</dd>
         <dt>{{ t("malt") }}</dt>
         <dd>{{ ibu(actual?.malt_ibu) }}</dd>
       </dl>
@@ -309,9 +330,7 @@ const actionLabel = computed<"first" | "retry">((previous) => props.action ?? pr
           <dd>{{ hopMass(row.original) }}</dd>
           <template v-if="row.pin">
             <dt>{{ t("package_date") }}</dt>
-            <dd>{{ row.pin.evaluated_on }}</dd>
-            <dt>{{ t("aging_version") }}</dt>
-            <dd>{{ row.pin.aging_version }}</dd>
+            <dd>{{ evaluatedOn(row.pin.evaluated_on) }}</dd>
             <dt>F</dt>
             <dd>
               {{
@@ -321,9 +340,9 @@ const actionLabel = computed<"first" | "retry">((previous) => props.action ?? pr
           </template>
           <template v-if="row.portion">
             <dt>{{ t("package_date_fact") }}</dt>
-            <dd>{{ row.portion.evaluated_on }}</dd>
+            <dd>{{ evaluatedOn(row.portion.evaluated_on) }}</dd>
             <dt>{{ t("boil_minute") }}</dt>
-            <dd>{{ value(row.portion.minute, "min") }}</dd>
+            <dd>{{ display.duration(Math.round(row.portion.minute * 60)) }}</dd>
             <dt>{{ t("remaining_aa") }}</dt>
             <dd>{{ value(row.portion.remaining_aa_pct, "%") }}</dd>
             <dt>{{ t("contribution") }}</dt>

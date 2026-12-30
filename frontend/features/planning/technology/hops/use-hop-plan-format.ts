@@ -2,6 +2,7 @@ import { computed } from "vue";
 import { useRecipeScreenUi } from "../../../../shared/components/recipe-screen-ui";
 import {
   createQuantityFormatter,
+  createRegionalNumberFormatter,
   massInGrams,
   quantityUnitLabel,
 } from "../../../../shared/formatting/quantity-format";
@@ -17,6 +18,14 @@ export function useHopPlanFormat() {
   const t: typeof i18n.value.t = (key, values) => i18n.value.t(key, values);
   const format = computed(() =>
     decimalFormatter(hass.value?.language ?? "en", hass.value?.locale?.number_format),
+  );
+  const editableGrams = computed(
+    () =>
+      createRegionalNumberFormatter(language.value, numberFormat.value, {
+        maximumFractionDigits: 1,
+        useGrouping: false,
+        numberingSystem: "latn",
+      }).format,
   );
   const quantities = computed(() =>
     createQuantityFormatter(i18n.value, language.value, numberFormat.value),
@@ -134,6 +143,7 @@ export function useHopPlanFormat() {
   return {
     t,
     format,
+    editableGrams,
     quantities,
     civilDate,
     summaryDose,

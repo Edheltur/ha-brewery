@@ -163,9 +163,7 @@ async function open(page, url, language, dark, mode) {
     await range.click();
     await page.waitForFunction(() => Boolean(window.fixture.finishRange));
     await page.evaluate(() => window.fixture.finishRange());
-    const conditional = card.getByText(
-      ru ? /Условный диапазон:.*9\/9/ : /Conditional range:.*9\/9/,
-    );
+    const conditional = card.getByText(ru ? /Условный диапазон:.*F=1/ : /Conditional range:.*F=1/);
     await conditional.waitFor();
     const before = await page.evaluate(() => ({
       calculation: window.fixture.hopCalculation,
@@ -312,18 +310,23 @@ async function open(page, url, language, dark, mode) {
   await stableChurn(true, true);
   await page.evaluate(() => window.fixture.finishRange());
   await result.waitFor();
-  const conditional = card.getByText(
-    ru ? /Условный диапазон:.*9\/9.*F=1/ : /Conditional range:.*9\/9.*F=1/,
-  );
+  const conditional = card.getByText(ru ? /Условный диапазон:.*F=1/ : /Conditional range:.*F=1/);
   const labelColumn = conditional.locator("..");
   await conditional.waitFor();
   const lines = await labelColumn.locator("p").allTextContents();
+  assert.ok(!(await conditional.textContent()).includes("9/9"));
   assert.ok(
     lines.findIndex((line) => line.includes("36")) <
-      lines.findIndex((line) => line.includes("9/9")),
+      lines.findIndex(
+        (line) =>
+          line.includes("F=1") && line.includes(ru ? "Условный диапазон:" : "Conditional range:"),
+      ),
   );
   assert.ok(
-    lines.findIndex((line) => line.includes("9/9")) <
+    lines.findIndex(
+      (line) =>
+        line.includes("F=1") && line.includes(ru ? "Условный диапазон:" : "Conditional range:"),
+    ) <
       lines.findIndex((line) =>
         line.includes(ru ? "Прогноз на выбранном сырье" : "Forecast with selected hops"),
       ),
@@ -731,6 +734,12 @@ const editorQa = {
     if (dark) params.set("dark", "");
     await page.goto(new URL("?" + params, url).href);
     const card = page.locator("brewery-card");
+    if (page.viewportSize().width === 384 && language === "ru") {
+      await page.waitForFunction(() => window.fixture);
+      await page.evaluate(() => {
+        window.fixture.hopWaterRequired = true;
+      });
+    }
     await card.locator(".batches ha-list-item-button").click();
     await card.locator("#batch-tab-technology").click();
     await card
@@ -784,7 +793,14 @@ const editorQa = {
       const dose = first.getByRole("textbox", { name: ru ? "Навеска" : "Dose", exact: true });
       const assigned = last.getByRole("textbox", { name: ru ? "Навеска" : "Dose", exact: true });
       assert.equal(await variety.inputValue(), "Magnum");
-      assert.equal(await dose.inputValue(), "20");
+      assert.equal(await dose.inputValue(), ru ? "32,1" : "32.1");
+      const lastPreview = () =>
+        page.evaluate(
+          () =>
+            window.calls.findLast(({ type }) => type.endsWith("/preview_hop_calculation"))
+              ?.additions[0].grams,
+        );
+      assert.equal(await lastPreview(), 32.06521739130434);
       assert.equal(await assigned.inputValue(), "15");
       assert.equal(await last.getByRole("textbox").count(), 1);
       assert.equal(await rows.locator("ha-input[appearance=material]").count(), 3);
@@ -796,6 +812,37 @@ const editorQa = {
       await variety.fill("Magnum");
       await dose.focus();
       assert.ok(await dose.evaluate((control) => control.getRootNode().activeElement === control));
+      assert.equal(await dose.inputValue(), ru ? "32,1" : "32.1");
+      assert.equal(await lastPreview(), 32.06521739130434);
+      const layout = await first.locator(".dose-fields").evaluate((fields) =>
+        [...fields.querySelectorAll("ha-input")].map((host) => {
+          const control = host.shadowRoot.querySelector("wa-input").shadowRoot;
+          const input = control.querySelector("input");
+          const bounds = control.querySelector('[part~="base"]').getBoundingClientRect();
+          const style = getComputedStyle(input);
+          const context = document.createElement("canvas").getContext("2d");
+          context.font = `${style.fontSize} ${style.fontFamily}`;
+          return {
+            x: bounds.x,
+            top: bounds.top,
+            bottom: bounds.bottom,
+            font: style.fontSize,
+            fits: context.measureText(input.value).width <= input.clientWidth,
+          };
+        }),
+      );
+      assert.equal(layout.length, 2);
+      assert.ok(
+        layout.every(({ fits }) => fits),
+        JSON.stringify(layout),
+      );
+      assert.equal(layout[1].font, `${fontSize}px`);
+      if (layout[1].x > layout[0].x) {
+        assert.equal(layout[0].top, layout[1].top);
+        assert.equal(layout[0].bottom, layout[1].bottom, JSON.stringify(layout));
+      } else {
+        assert.ok(layout[1].top >= layout[0].bottom);
+      }
       for (const control of [variety, dose, assigned]) {
         const box = await control.boundingBox();
         assert.ok(box && box.x >= 0 && box.x + box.width <= page.viewportSize().width);
@@ -806,6 +853,97 @@ const editorQa = {
         ),
       );
       await save.and(card.locator("button:enabled")).waitFor();
+      if (page.viewportSize().width === 384 && ru) {
+        const commands = (suffix) =>
+          page.evaluate((name) => window.calls.filter(({ type }) => type.endsWith(name)), suffix);
+        const previewAfter = async (count, grams) => {
+          await page.waitForFunction(
+            ({ count, grams }) => {
+              const previews = window.calls.filter(({ type }) =>
+                type.endsWith("/preview_hop_calculation"),
+              );
+              return previews.length > count && previews.at(-1).additions[0].grams === grams;
+            },
+            { count, grams },
+          );
+        };
+        await variety.focus();
+        await page.evaluate(() => window.fixture.setHopLanguage("en"));
+        await card.getByRole("textbox", { name: "Dose", exact: true }).first().waitFor();
+        const mass = card.getByRole("textbox", { name: "Dose", exact: true }).first();
+        assert.equal(await mass.inputValue(), "32.1");
+        const assertNestedGate = async () => {
+          assert.equal(
+            await card.getByText("Finish the technology settings", { exact: true }).count(),
+            0,
+          );
+          assert.equal(
+            await card
+              .getByRole("button", { name: "Start brew", exact: true })
+              .evaluate((node) => node.disabled),
+            true,
+          );
+          assert.equal(
+            await card
+              .getByText("Water mineralization has not been saved", { exact: true })
+              .count(),
+            1,
+          );
+        };
+        await assertNestedGate();
+        const previewCount = (await commands("/preview_hop_calculation")).length;
+        await first.getByRole("button", { name: "Choose package" }).click();
+        await assertNestedGate();
+        const choice = card.locator(".passport-choice").filter({ hasText: "Magnum" }).first();
+        await choice.locator("..").locator("ha-icon-button").click();
+        const passport = card.locator(".passport-editor");
+        await passport.waitFor();
+        await assertNestedGate();
+        await passport.getByRole("button", { name: "Cancel", exact: true }).click();
+        await choice.waitFor();
+        await assertNestedGate();
+        await choice.click();
+        await assertNestedGate();
+        await previewAfter(previewCount, 32.06521739130434);
+        const saveEn = card.getByRole("button", { name: "Save", exact: true });
+        const editEn = card.getByRole("button", { name: "Edit hop plan" });
+        const persist = async (grams, count) => {
+          await saveEn.click();
+          await editEn.waitFor();
+          const start = card.getByRole("button", { name: "Start brew", exact: true });
+          assert.equal(await start.evaluate((node) => node.disabled), count === 1);
+          assert.equal(
+            await card
+              .getByText("Water mineralization has not been saved", { exact: true })
+              .count(),
+            count === 1 ? 1 : 0,
+          );
+          await page.waitForFunction(
+            (value) => window.fixture.rangeReadback?.additions[0].grams === value,
+            grams,
+          );
+          const writes = await commands("/save_hop_plan");
+          assert.equal(writes.length, count);
+          assert.equal(writes.at(-1).additions[0].grams, grams);
+          assert.ok(writes.at(-1).additions[0].package_id);
+          const previews = (await commands("/preview_hop_calculation")).length;
+          await editEn.click();
+          await previewAfter(previews, grams);
+        };
+        await persist(32.06521739130434, 1);
+        await page.evaluate(() => {
+          window.fixture.hopWaterRequired = false;
+        });
+        await mass.fill("20.125");
+        await persist(20.125, 2);
+        await mass.fill("19.75");
+        await card.getByRole("button", { name: "Cancel", exact: true }).click();
+        const previews = (await commands("/preview_hop_calculation")).length;
+        await editEn.click();
+        await previewAfter(previews, 20.125);
+        assert.equal((await commands("/save_hop_plan")).length, 2);
+        return;
+      }
       if (page.viewportSize().width !== 384 || ru) {
         const cancel = card.getByRole("button", { name: ru ? "Отмена" : "Cancel", exact: true });
         await cancel.click();

@@ -1408,7 +1408,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
       if (distinct) {
         expect(doseCells()).toEqual([["20 g", "20 g", "20 g"]]);
         const label = hops()?.querySelector(".forecasts section");
-        expect(label?.textContent).toContain("Conditional range: 21.3 – 23.9 IBU · 9/9");
+        expect(label?.textContent).toContain("Conditional range: 21.3 – 23.9 IBU");
         expect(hops()?.querySelectorAll(".forecasts section")).toHaveLength(1);
       } else {
         checkEqualResult();
@@ -1472,7 +1472,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
       expect(recipe.textContent).toContain("21.3 IBU");
       expect(label.textContent).toContain("26.4 IBU");
       expect(label.textContent).toContain("23.8 IBU");
-      expect(label.textContent).toContain("9/9");
+      expect(label.textContent).not.toContain("9/9");
       expect(label.textContent).not.toContain("unreachable");
       expect(aged.textContent).toContain("24.7 IBU");
       expect(aged.textContent).toContain("3/27");
@@ -2010,7 +2010,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
     }
     applyButtons[0]?.click();
     await nextTick();
-    expect(grams()?.value).toBe(neutral ? String(appliedGrams) : cap && !improves ? "20" : "30");
+    expect(grams()?.value).toBe(neutral ? "20" : cap && !improves ? "20" : "30");
   }
   if (manualFallback) {
     await waitForUi(() => expect(hops()?.textContent).toContain("extract volume contribution"));

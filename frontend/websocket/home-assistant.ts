@@ -18,7 +18,11 @@ export interface HomeAssistant {
   >;
   user?: { id?: string; is_admin: boolean };
   themes?: { darkMode: boolean };
-  locale?: { number_format: string; time_format?: "12" | "24" | "language" | "system" };
+  locale?: {
+    number_format: string;
+    time_format?: "12" | "24" | "language" | "system";
+    date_format?: "language" | "system" | "DMY" | "MDY" | "YMD";
+  };
   connection?: {
     connected: boolean;
     addEventListener(event: "ready" | "disconnected", listener: () => void): void;

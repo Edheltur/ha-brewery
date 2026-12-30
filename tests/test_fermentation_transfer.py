@@ -1,5 +1,6 @@
 """Verify Brewery's flow contract over its persisted transfer identities."""
 
+import json
 from datetime import timedelta
 from pathlib import Path
 from sqlite3 import OperationalError
@@ -9,7 +10,11 @@ from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, Mock, patch
 
-from brew_fixtures import BREW_START, completed_brew_batch, journal_entry
+from brew_fixtures import (
+    BREW_START,
+    completed_brew_batch,
+    journal_entry,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.loader import IntegrationNotFound
@@ -21,13 +26,14 @@ from custom_components.brewery.adapters.fermentation import (
 )
 from custom_components.brewery.adapters.planning import run_planning_command
 from custom_components.brewery.adapters.storage import BreweryStorage
-from custom_components.brewery.adapters.websocket import STORAGE
+from custom_components.brewery.adapters.websocket import STORAGE, _bjcp_catalog
 from custom_components.brewery.documents import schema_loader
 from custom_components.brewery.documents.brew_journal import BrewJournal
 from custom_components.brewery.documents.catalog_projection import (
     batch_summaries,
     batch_summary,
 )
+from custom_components.brewery.documents.hop_plan import hop_plan_basis
 from custom_components.brewery.documents.schema_loader import DocumentLoader
 from custom_components.brewery.domain.efsm import ActionAvailability, CommandUnavailable
 from custom_components.brewery.domain.efsm.brew_report import calculate_brew_report
@@ -51,6 +57,197 @@ class FermentationTransferTest(IsolatedAsyncioTestCase):
         self.assertEqual(
             _proposals(brew, {**anchor, "name": "Tank 2"})["name"], f"{name} — Tank 2"
         )
+
+    async def test_prefill_uses_archived_day_42_ibu_and_the_selected_portion(self):
+        directory = Path(self.enterContext(TemporaryDirectory()))
+        hass = HomeAssistant(str(directory))
+        self.addAsyncCleanup(hass.async_stop, force=True)
+        storage = BreweryStorage(hass, directory / "brewery.sqlite")
+        await storage.async_initialize()
+        flow = AsyncMock(
+            return_value={"type": FlowResultType.FORM, "flow_id": "transfer"}
+        )
+        hass.config_entries = SimpleNamespace(
+            flow=SimpleNamespace(
+                async_init=flow, async_progress_by_handler=Mock(return_value=[])
+            ),
+            async_entry_for_domain_unique_id=Mock(return_value=None),
+        )
+        loader = DocumentLoader()
+        archive = Path(__file__).parent / "fixtures/factual-ibu-smph-1-archive.json"
+        read_text = Path.read_text
+        for completed in (True, False):
+            raw = completed_brew_batch()
+            raw["id"] = "carmelita_complete" if completed else "carmelita_active"
+            brew = raw["brew"]
+            recipe = brew["recipe"]
+            recipe["beerjson"].update(
+                name="Кармелита",
+                ibu_estimate={
+                    "method": "Tinseth",
+                    "value": {"value": 25, "unit": "IBUs"},
+                },
+                style={
+                    "name": "Sweet Stout",
+                    "category": "Dark British Beer",
+                    "category_number": 16,
+                    "style_letter": "A",
+                    "style_guide": "BJCP 2021",
+                    "type": "beer",
+                },
+            )
+            ingredients = recipe["beerjson"]["ingredients"]
+            ingredients["hop_additions"] = []
+            ingredients["culture_additions"][0]["name"] = "SafAle S-04"
+            transfer_stage = next(
+                stage
+                for stage in brew["process"]["stages"]
+                if stage["name"] == "transfer"
+            )
+            transfer_stage["commands"] = [
+                command
+                for command in transfer_stage["commands"]
+                if command["name"] != "record_transfer"
+            ] + [
+                {
+                    "name": "record_transfer",
+                    "type": "wort_transfer",
+                    "on_stage_exit": "block",
+                }
+            ]
+            raw.update(
+                hop_plan_at_start="plan",
+                hop_plan={
+                    "basis": hop_plan_basis(raw, recipe),
+                    "packages": {},
+                    "additions": [],
+                    "forecast": {
+                        "baseline_ibu": 18,
+                        "model_version": "smph-1",
+                        "input_basis": "0" * 64,
+                    },
+                },
+            )
+            first = next(row for row in brew["journal"] if row["type"] == "transfer")
+            first.pop("volume")
+            first.update(
+                name="Корнелиус №1",
+                measured_volume={"value": 14, "unit": "l"},
+                temperature={"value": 20, "unit": "C"},
+                yeast_index=0,
+                yeast_occurred_at=first["occurred_at"],
+                yeast_at_recording=True,
+            )
+            second = journal_entry(
+                159,
+                "transfer",
+                "transfer",
+                id="transfer_b",
+                name="Корнелиус №2",
+                measured_volume={"value": 13, "unit": "l"},
+                temperature={"value": 20, "unit": "C"},
+                yeast_index=0,
+                yeast_occurred_at=(BREW_START + timedelta(minutes=159)).isoformat(),
+                yeast_at_recording=True,
+            )
+            brew["journal"].insert(-1, second)
+            if completed:
+                raw["factual_ibu"] = {**json.loads(archive.read_text()), "ibu_42": 11.9}
+            else:
+                brew["journal"].pop()
+            batch = loader.batch_payload(raw)
+            await storage.async_run(
+                lambda store, batch=batch: store.insert(
+                    "batch", batch["id"], batch, summary=batch_summary(batch)
+                )
+            )
+            with (
+                patch(
+                    "custom_components.brewery.documents.factual_ibu.calculate_factual_ibu"
+                ) as calculate,
+                patch(
+                    "custom_components.brewery.documents.brew_journal.calculate_factual_ibu"
+                ) as archive_calculate,
+            ):
+                for entry, language, expected in (
+                    (
+                        first,
+                        "ru",
+                        "Сладкий стаут · BJCP 16A\nОбъём 14 л · Дрожжи SafAle S-04",
+                    ),
+                    (
+                        second,
+                        "en",
+                        "Sweet Stout · BJCP 16A\nVolume 13 L · Yeast SafAle S-04",
+                    ),
+                ):
+                    result = await async_transfer_flow(
+                        hass,
+                        storage,
+                        loader,
+                        "admin",
+                        batch["id"],
+                        entry["id"],
+                        action="open",
+                        language=language,
+                        catalog_for=_bjcp_catalog,
+                    )
+                    self.assertEqual(result["status"], "form")
+                    description = flow.call_args.kwargs["data"]["description"]
+                    if completed:
+                        expected += (
+                            "\nРасчётная горечь на 42-е сутки 11,9 IBU"
+                            if language == "ru"
+                            else "\nEstimated bitterness at day 42: 11.9 IBU"
+                        )
+                    self.assertEqual(description, expected)
+                if not completed:
+
+                    def unreadable_locale(path, *args, **kwargs):
+                        if path.name == "ru.json" and path.parent.name == "locales":
+                            raise UnicodeDecodeError(
+                                "utf-8", b"\xff", 0, 1, "invalid locale"
+                            )
+                        return read_text(path, *args, **kwargs)
+
+                    known = await async_transfer_flow(
+                        hass,
+                        storage,
+                        loader,
+                        "admin",
+                        batch["id"],
+                        first["id"],
+                        action="open",
+                    )
+                    with (
+                        patch.object(Path, "read_text", unreadable_locale),
+                        self.assertLogs(
+                            "custom_components.brewery.adapters.fermentation",
+                            level="WARNING",
+                        ),
+                    ):
+                        fallback = await async_transfer_flow(
+                            hass,
+                            storage,
+                            loader,
+                            "admin",
+                            batch["id"],
+                            first["id"],
+                            action="open",
+                            language="ru",
+                            catalog_for=_bjcp_catalog,
+                        )
+                    self.assertEqual(fallback, known)
+                    self.assertEqual(
+                        flow.call_args.kwargs["data"],
+                        {
+                            "batch_id": known["fermentation_batch_id"],
+                            **_proposals(brew, first),
+                            "description": "Sweet Stout\nОбъём 14 л · Дрожжи SafAle S-04",
+                        },
+                    )
+                calculate.assert_not_called()
+                archive_calculate.assert_not_called()
 
     async def test_pinned_transfer_forms_offer_only_a_representative_shared_sample(
         self,
@@ -635,15 +832,31 @@ class FermentationTransferTest(IsolatedAsyncioTestCase):
         self.assertEqual(stored.revision, 1)
 
         flow.return_value = {"type": FlowResultType.FORM, "flow_id": "original"}
-        opened = await send("open")
+        with (
+            patch(
+                "custom_components.brewery.adapters.fermentation._description",
+                side_effect=OSError("locale file unavailable"),
+            ),
+            self.assertLogs(
+                "custom_components.brewery.adapters.fermentation", level="WARNING"
+            ),
+        ):
+            opened = await send("open")
         request = flow.call_args.kwargs
         self.assertEqual(request["context"]["user_id"], "admin")
         self.assertEqual(request["data"]["initial_sg"], 1.05)
+        self.assertNotIn("description", request["data"])
         self.assertEqual(request["data"]["start_delay_minutes"], 10)
         identity = request["data"]["batch_id"]
         code = identity.replace("-", "")[:12]
         self.assertEqual(
-            opened, {"status": "form", "flow_id": "original", "request_code": code}
+            opened,
+            {
+                "status": "form",
+                "flow_id": "original",
+                "request_code": code,
+                "fermentation_batch_id": identity,
+            },
         )
         self.assertTrue(
             request["context"]["title_placeholders"]["name"].startswith(f"{code} · ")
@@ -657,7 +870,11 @@ class FermentationTransferTest(IsolatedAsyncioTestCase):
             "description_placeholders": {"active_flow_id": "original"},
         }
         entries.flow.async_progress_by_handler.return_value = [opened]
-        self.assertEqual(await send("open"), opened)
+        with patch(
+            "custom_components.brewery.adapters.fermentation._description"
+        ) as describe:
+            self.assertEqual(await send("open"), opened)
+            describe.assert_not_called()
         self.assertEqual(flow.call_args.kwargs["data"], {"batch_id": identity})
 
         flow.reset_mock()
@@ -671,7 +888,10 @@ class FermentationTransferTest(IsolatedAsyncioTestCase):
             },
         )
         entries.flow.async_progress_by_handler.return_value = []
-        self.assertEqual(await send("status"), {"status": "unconfirmed"})
+        self.assertEqual(
+            await send("status"),
+            {"status": "unconfirmed", "fermentation_batch_id": identity},
+        )
         flow.assert_not_awaited()
         entries.flow.async_abort.assert_not_called()
         entries.flow.async_progress_by_handler.return_value = [opened]
@@ -715,12 +935,18 @@ class FermentationTransferTest(IsolatedAsyncioTestCase):
         entries.async_entry_for_domain_unique_id.return_value = SimpleNamespace(
             source="user"
         )
-        self.assertEqual(await send("status"), {"status": "unconfirmed"})
+        self.assertEqual(
+            await send("status"),
+            {"status": "unconfirmed", "fermentation_batch_id": identity},
+        )
         entries.async_entry_for_domain_unique_id.return_value = SimpleNamespace(
             source="prefill"
         )
         flow.reset_mock()
-        self.assertEqual(await send("status"), {"status": "entry_exists"})
+        self.assertEqual(
+            await send("status"),
+            {"status": "entry_exists", "fermentation_batch_id": identity},
+        )
         entries.async_entry_for_domain_unique_id.assert_called_with(
             "fermentation", identity
         )
@@ -750,11 +976,18 @@ class FermentationTransferTest(IsolatedAsyncioTestCase):
                 BrewJournal, "_save", side_effect=OperationalError("Write failed")
             ),
             self.assertRaisesRegex(OperationalError, "Write failed"),
+            patch(
+                "custom_components.brewery.adapters.fermentation._description",
+                side_effect=AssertionError("Recovery must not build a description"),
+            ),
         ):
             await send("recover")
         stored = await storage.async_run(lambda store: store.read("batch", batch["id"]))
         self.assertEqual(stored.revision, 3)
-        self.assertEqual(await send("status"), {"status": "entry_exists"})
+        self.assertEqual(
+            await send("status"),
+            {"status": "entry_exists", "fermentation_batch_id": identity},
+        )
         with patch(
             "custom_components.brewery.adapters.fermentation._proposals",
             side_effect=AssertionError("Recovery must not select measurements"),

@@ -2,6 +2,7 @@
 import { waitForUi } from "../wait-for-ui";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { nextTick } from "vue";
+import { fermentationReturn } from "../../features/fermentation/fermentation-return";
 import { sessionKey } from "../../app/navigation/navigation-session";
 import type { HomeAssistant } from "../../websocket/home-assistant";
 import {
@@ -238,7 +239,19 @@ it.each(["key", "collision", "preview", "unkeyed masonry", "type", "rights"] as 
     const saved = sessionKey(`isolated-${change}`, location.pathname, "brewery-card", "test");
     const previous = sessionStorage.getItem(saved);
 
-    if (change !== "collision") first.remove();
+    if (change === "collision") {
+      fermentationReturn.claim = {
+        origin: location.href,
+        navigationIdentity: saved,
+        actor: "isolated-collision",
+        batch: "batch",
+        portion: "portion",
+        identity: "uuid",
+      };
+      onTestFinished(() => {
+        fermentationReturn.claim = undefined;
+      });
+    } else first.remove();
     const second = create(true);
     await waitForUi(() => expect(second.shadowRoot!.querySelector(".card")).toBeTruthy());
     expect(second.shadowRoot!.firstElementChild).not.toBe(mount);
@@ -246,6 +259,7 @@ it.each(["key", "collision", "preview", "unkeyed masonry", "type", "rights"] as 
       expect(first.shadowRoot!.firstElementChild).toBe(mount);
       await waitForUi(() => expect(second.shadowRoot!.querySelector(".recipe-row")).toBeTruthy());
       expect(sessionStorage.getItem(saved)).toBe(previous);
+      expect(fermentationReturn.claim).toBeUndefined();
     }
     if (!first.isConnected) first.hass = { language: "en", callWS };
   },

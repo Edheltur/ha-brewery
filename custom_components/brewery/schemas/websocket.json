@@ -1380,7 +1380,9 @@
               "properties": {
                 "batch_id": {"type": "string"},
                 "entry_id": {"type": "string"},
-                "action": {"type": "string"}
+                "action": {"type": "string"},
+                "language": {"type": "string"},
+                "expected_identity": {"type": "string"}
               },
               "required": ["batch_id", "entry_id", "action"],
               "additionalProperties": false
@@ -1391,6 +1393,7 @@
                 "status": {"enum": ["new", "form", "entry_exists", "linked", "unavailable", "unconfirmed"]},
                 "flow_id": {"type": "string"},
                 "request_code": {"type": "string"},
+                "fermentation_batch_id": {"type": "string"},
                 "entry_id": {"type": ["string", "null"]},
                 "initial_start": {"type": ["number", "null"]}
               },

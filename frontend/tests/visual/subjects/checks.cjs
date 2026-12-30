@@ -182,8 +182,9 @@ module.exports = async function runSubject(name, scenarios, url, withPage) {
     const { editorQa: scenario, noPackages } = require("./hop-range.cjs");
     for (const [width, language, dark, fontSize] of [
       [320, "ru", true, 28],
-      [320, "en", false, 20],
-      [360, "en", false, 20],
+      [320, "en", false, 28],
+      [360, "ru", false, 28],
+      [360, "en", false, 28],
       [768, "ru", false, 20],
     ]) {
       for (const subject of [scenario, noPackages]) {

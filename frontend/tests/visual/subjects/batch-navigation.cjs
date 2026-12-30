@@ -54,6 +54,7 @@ async function checkReportReturn(page, url, width, language) {
           batch: "completed",
           hopReport: "",
           fermentationPortion: "",
+          ...(width === 360 && { fermentationPair: "" }),
           lang: language,
         }),
       url,
@@ -61,8 +62,64 @@ async function checkReportReturn(page, url, width, language) {
   );
   const card = page.locator("brewery-card");
   await styleCard(card);
-  const name = language === "ru" ? "Ферментер с длинным названием" : "Fermenter with a long name";
-  await card.locator(".batches ha-list-item-button").first().click();
+  const ru = language === "ru";
+  let name = ru ? "Ферментер с длинным названием" : "Fermenter with a long name";
+  if (width === 360) {
+    await page.evaluate(() => sessionStorage.removeItem("fixture-fermentation-linked"));
+    const openPair = async () => {
+      await page.waitForFunction(() => window.fixture);
+      await page.evaluate(() => window.fixture.setAdmin(true));
+      await card.locator(".batches ha-list-item-button").first().click();
+      await card.locator("#batch-tab-fermentation").click();
+    };
+    const pair = card.locator("#batch-panel-fermentation .fermentation-row");
+    const create = pair.getByRole("button", {
+      name: ru ? "Создать ферментацию" : "Create fermentation",
+    });
+    assert.equal(await card.locator(".fermentation-line").count(), 0);
+    await openPair();
+    await create.nth(1).waitFor();
+    assert.equal(await create.count(), 2);
+    assert.equal(await pair.getByText(ru ? "Без связи" : "Unlinked", { exact: true }).count(), 0);
+    await page.evaluate(() => {
+      sessionStorage.setItem("fixture-fermentation-linked", "1");
+      history.replaceState(null, "", window.location.pathname + window.location.search);
+    });
+    await page.reload();
+    await styleCard(card);
+    const line = card.locator(".batches ha-list-item-button").first().locator(".fermentation-line");
+    await line.getByText(ru ? "Нет данных" : "No data", { exact: true }).waitFor();
+    await openPair();
+    await create.waitFor();
+    assert.equal(await create.count(), 1);
+    assert.equal(
+      await pair
+        .first()
+        .getByText(ru ? "Нет данных" : "No data", { exact: true })
+        .count(),
+      1,
+    );
+    assert.equal(
+      await pair
+        .last()
+        .getByRole("button", { name: ru ? "Создать ферментацию" : "Create fermentation" })
+        .count(),
+      1,
+    );
+    name = ru ? "Корнелиус №1" : "Cornelius #1";
+    assert.equal(
+      await pair.first().locator("strong").innerText(),
+      `${name} · 14 ${ru ? "л" : "L"}`,
+    );
+    assert.equal(
+      await pair.last().locator("strong").innerText(),
+      ru ? "Корнелиус №2 · 13 л" : "Cornelius #2 · 13 L",
+    );
+    assert.equal(await pair.locator(".portion-readings").count(), 0);
+    assert.equal(await pair.getByText(ru ? "Без связи" : "Unlinked", { exact: true }).count(), 0);
+  } else {
+    await card.locator(".batches ha-list-item-button").first().click();
+  }
   const brewing = card.locator("#batch-tab-technology");
   const overview = card.locator("#batch-tab-overview");
   const brewingPanel = card.locator("#batch-panel-technology");
@@ -71,7 +128,7 @@ async function checkReportReturn(page, url, width, language) {
   const fermentation = card.locator("#batch-tab-fermentation");
   await fermentation.click();
   await visibleSelection(page, fermentation, width);
-  const portion = card.locator("#batch-panel-fermentation .fermentation-row");
+  const portion = card.locator("#batch-panel-fermentation .fermentation-row").first();
   await portion.waitFor();
   assert.ok((await portion.innerText()).includes(name));
   await portion.evaluate((row) => {
@@ -81,7 +138,10 @@ async function checkReportReturn(page, url, width, language) {
     range.selectNodeContents(label);
     const card = row.getRootNode().host;
     const bounds = card.getBoundingClientRect();
-    for (const rect of [...range.getClientRects(), readings.getBoundingClientRect()]) {
+    for (const rect of [
+      ...range.getClientRects(),
+      ...(readings ? [readings.getBoundingClientRect()] : []),
+    ]) {
       if (rect.left < bounds.left || rect.right > bounds.right || rect.width <= 0) {
         throw new Error("Fermentation portion is clipped");
       }

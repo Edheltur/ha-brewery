@@ -152,8 +152,8 @@ it("shows pH-only context and discards an offer locally without blocking boil", 
   expect([...section.querySelectorAll("tbody td")].map((cell) => cell.textContent)).toEqual([
     "31.5",
     "35",
-    "12.34",
-    "12.34",
+    "12.3",
+    "12.3",
     "0",
     "0",
     "—",
@@ -166,6 +166,48 @@ it("shows pH-only context and discards an offer locally without blocking boil", 
   expect(section.textContent).toContain("31.5");
   expect(commands()).not.toContain(apply);
   expect(commands()).not.toContain(reset);
+});
+
+it.each(["en", "ru"])("keeps the proposed mass exact when applied in %s", async (language) => {
+  const grams = 32.07;
+  const rows = heating.hop_refinement!.rows!.map((row, i) => (i === 1 ? { ...row, grams } : row));
+  const state = { ...heating, hop_refinement: { ...heating.hop_refinement, rows } };
+  const proposalWithRaw = {
+    ...proposal,
+    current_grams: [31.5, grams, 0, null],
+    proposed_grams: [35, grams, 0, null],
+  };
+  const saved = {
+    ...corrected,
+    hop_correction: { ...corrected.hop_correction!, grams: { "0": 35, "1": grams } },
+  };
+  const fixture = brewFixture(
+    state,
+    (request) => {
+      if (request.type === calculate) return proposalWithRaw;
+      if (request.type === apply) {
+        expect(request).toMatchObject({
+          proposal_id: proposalWithRaw.proposal_id,
+          expected_revision: heating.revision,
+        });
+        expect(request).not.toHaveProperty("grams");
+        return { outcome: "applied", state: saved };
+      }
+      throw new Error(String(request.type));
+    },
+    language,
+  );
+  await fixture.open();
+  const cells = () =>
+    [...fixture.root.querySelectorAll(".refinement tbody")[1]!.querySelectorAll("td")].map(
+      (cell) => cell.textContent,
+    );
+  const display = language === "ru" ? "32,1" : "32.1";
+  expect(cells()).toEqual([display]);
+  await fixture.click(language === "ru" ? "Уточнить навески хмеля" : "Refine hop doses");
+  expect(cells()).toEqual([display, display]);
+  await fixture.click(language === "ru" ? "Применить" : "Apply");
+  expect(fixture.callWS.mock.calls.filter(([r]) => r.type === apply)).toHaveLength(1);
 });
 
 it("discards a late proposal after a newer fact and resets accepted doses after losing the last reading", async () => {
@@ -528,6 +570,7 @@ it.each([
             density_issue: issue,
             post_boil_ph: ph ? 5.2 : 5.25,
             ph_source: ph ? "sample" : "default",
+            ph_issue: ph ? undefined : "no_control",
           },
         },
       },
@@ -538,6 +581,12 @@ it.each([
     );
     await fixture.open();
     const panel = fixture.root.querySelector(".refinement")!;
+    if (!ph) {
+      const phReading = panel.querySelector(".basis dd:last-child")?.textContent;
+      expect(phReading).toMatch(
+        language === "ru" ? /^5,25\s+· допущение модели$/ : /^5\.25\s+· model default$/,
+      );
+    }
     expect(panel.textContent).toContain(reason);
     expect(panel.textContent).toMatch(/1[.,]047/);
     expect(Boolean((fixture.button(label) as HTMLButtonElement).disabled)).toBe(!ph);

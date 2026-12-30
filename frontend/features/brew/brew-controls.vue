@@ -24,7 +24,6 @@ import BrewHopRefinement from "./brew-hop-refinement.vue";
 import BrewCooling from "./brew-cooling.vue";
 import BrewMeasurements from "./brew-measurements.vue";
 import BrewOperationRow from "./brew-operation-row.vue";
-import BrewLocalNotes from "./brew-local-notes.vue";
 import BrewNoteReference from "./brew-note-reference.vue";
 import BrewNoteTrigger from "./brew-note-trigger.vue";
 import BrewNoteBody from "./brew-note-body.vue";
@@ -87,13 +86,16 @@ const primaryTransitions = computed(() =>
   ),
 );
 function transitionReasons(command: Transition) {
-  return [...new Set(command.blocking_actions)].map((code) => ({
-    code,
-    text:
-      i18n.value.translateOptional(`brew.blocking.${props.state.stage}_${code}`) ??
-      display.value.command(props.state.stage, code) ??
+  const missingTransfer = props.state.stage === "transfer" && !anchors.value.length;
+  return [...new Set(command.blocking_actions)]
+    .filter((code) => !missingTransfer || code !== "record_transfer_yeast")
+    .map((code) => ({
       code,
-  }));
+      text:
+        i18n.value.translateOptional(`brew.blocking.${props.state.stage}_${code}`) ??
+        display.value.command(props.state.stage, code) ??
+        code,
+    }));
 }
 const secondaryCommands = computed(() =>
   props.state.commands.filter(
@@ -367,20 +369,6 @@ const unattachedStepNotes = computed(() => {
       kind === "step" && !sparge && !rests?.some((rest) => rest.source_index === source_index),
   );
 });
-const localProfile = computed(() =>
-  props.state.stage === "boil"
-    ? "boil"
-    : ["mashing", "lautering"].includes(props.state.stage)
-      ? "mash"
-      : undefined,
-);
-const localNotes = computed(
-  () =>
-    props.state.recipe_notes?.groups
-      .find(({ key }) => key === localProfile.value)
-      ?.notes.filter(({ kind }) => kind !== "step") ?? [],
-);
-
 const draftHeading = useTemplateRef<HTMLElement>("draftHeading");
 const draftForm = useTemplateRef<InstanceType<typeof BreweryForm>>("draftForm");
 const disabledDraft = computed(
@@ -1153,12 +1141,6 @@ const showCommand = useDelayedPending(() => inFlight.value);
         :projection="state.recipe_notes"
       />
     </section>
-    <BrewLocalNotes
-      v-if="localProfile && state.recipe_notes && localNotes.length"
-      :profile="localProfile"
-      :scale="state.recipe_notes.scale"
-      :notes="localNotes"
-    />
     <div v-if="state.recipe_notes && reading && unattachedStepNotes.length">
       <div v-for="note in unattachedStepNotes" :key="note.source_index">
         {{ note.title }}

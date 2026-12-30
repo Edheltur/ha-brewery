@@ -497,10 +497,11 @@ const startReasons = computed(() => {
       block === "required"
         ? "ui.planning.mineralization_missing"
         : block && (`ui.planning.status.${block}` as const),
-      (technologyBlocked() ||
-        waterDirty.value ||
-        activeScale.value ||
-        mineralizationPending.value) &&
+      !hopEditor.value?.editing &&
+        (technologyBlocked() ||
+          waterDirty.value ||
+          activeScale.value ||
+          mineralizationPending.value) &&
         "ui.planning.technology_unconfirmed",
     ] as const
   ).filter((reason) => reason !== false && reason !== undefined);
