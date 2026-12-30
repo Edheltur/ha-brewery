@@ -359,46 +359,162 @@ async function activeMetrics(page) {
     await card.getByText("Open brew", { exact: true }).click();
     await card.locator(".brew-controls").waitFor();
   }
-  async function show(stage) {
-    await page.evaluate((stage) => fixture.setMeasurementStage(stage), stage);
-  }
+  const trace = () =>
+    page.evaluate(() => calls.filter(({ type }) => type === "brewery/brews/execute"));
+  const revision = (stage) =>
+    page.evaluate(async (stage) => {
+      const snapshots = await fetch("./measurement-states.json").then((response) =>
+        response.json(),
+      );
+      return snapshots[stage].revision;
+    }, stage);
+  const button = (name) => card.getByRole("button", { name, exact: true });
+  const form = card.locator("form");
+  const density = card.locator(".measurements .sample-cards .density");
+  const measure = (portion, gravity) =>
+    card
+      .locator(".measurements > li")
+      .filter({ hasText: portion })
+      .locator(".sample-cards .hint")
+      .getByText(gravity, { exact: true });
+  const neighborGeometry = () =>
+    card.locator(".stage, .measurements > li").evaluateAll((nodes) =>
+      nodes.map((node) => {
+        const { x, y, width, height } = node.getBoundingClientRect();
+        return [x, y + scrollY, width, height];
+      }),
+    );
+  const execute = (action, expected_revision, values) => ({
+    type: "brewery/brews/execute",
+    batch_id: "batch-1",
+    action,
+    expected_revision,
+    ...(values && { values }),
+  });
+
   await open("heatActive");
   const heat = card.locator(".heat-summary");
   await heat.getByText("72 °C", { exact: true }).waitFor();
   assert.equal(await heat.locator(".metric-card dd").count(), 2);
   assert.equal(await card.locator(".kettle, .sparge-progress").count(), 0);
-  await show("heatCooling");
+  const heatingRevision = await revision("heatActive");
+  await button("Start cooling").click();
   await heat.waitFor({ state: "detached" });
+  await button("Continue to transfer").waitFor();
+  assert.deepEqual(await trace(), [execute("finish_heating", heatingRevision)]);
 
   await open("extractPreBoil");
-  const density = card.locator(".measurements .sample-cards .density");
   await density.getByText("1.055 SG", { exact: true }).waitFor();
-  await show("extractBoil");
-  await card.getByRole("button", { name: "Finish boil", exact: true }).waitFor();
-  assert.equal(await card.locator(".refinement-command:visible").count(), 0);
-
-  await open("mixActive");
-  await density.getByText("1.062 SG", { exact: true }).waitFor();
-  assert.match((await density.allTextContents()).join(" "), /1\.055\sSG/);
-  assert.equal(await density.count(), 2);
+  const preBoilRevision = await revision("extractPreBoil");
+  await button("Start boil").click();
+  await button("Finish boil").waitFor();
   assert.equal(
-    await card.locator(".heat-summary, .sparge-progress, .refinement-command:visible").count(),
+    await card.locator(".refinement-command:visible, .heat-summary, .sparge-progress").count(),
     0,
   );
-  for (const action of [
-    /Add dilution water/,
-    /Top up with water/,
-    /Confirm readiness for final OG/,
-  ]) {
-    await card.getByRole("button", { name: action }).waitFor();
-  }
-  await show("mixFermenter");
-  await card.getByRole("button", { name: /Record fermenter preparation/ }).waitFor();
-  assert.equal(await card.locator(".transfer-summary").count(), 0);
-  assert.deepEqual(
-    await page.evaluate(() => calls.filter(({ type }) => type === "brewery/brews/execute")),
-    [],
+  assert.deepEqual(await trace(), [execute("start_boil", preBoilRevision)]);
+
+  await open("mixActive");
+  const first = "Fermenter · #1";
+  const second = "Fermenter · #2";
+  await measure(first, "1.055 SG").waitFor();
+  await measure(second, "1.062 SG").waitFor();
+  const mixRevision = await revision("mixActive");
+  const portion = await page.evaluate(async () => {
+    const { mixActive } = await fetch("./measurement-states.json").then((r) => r.json());
+    return mixActive.commands
+      .find(({ name }) => name === "measure_sample")
+      .form.schema.find(({ name }) => name === "portion_id").selector.select.options[1].value;
+  });
+  const pickSecond = () => form.getByText(second, { exact: true }).last().click();
+  const save = () => form.getByRole("button", { name: "Confirm", exact: true }).click();
+
+  await button("Measure sample").click();
+  await pickSecond();
+  await form.getByRole("textbox", { name: "Vinoferm 013.007.0" }).fill("1.067");
+  await form.getByRole("textbox", { name: "Hydrometer sample temperature" }).fill("20");
+  const stable = await neighborGeometry();
+  const confirm = form.locator("ha-button.confirm");
+  const started = Date.now();
+  await save();
+  assert.ok(await confirm.evaluate((button) => button.disabled));
+  await page.waitForFunction((button) => button.loading === true, await confirm.elementHandle());
+  assert.ok(Date.now() - started >= 500);
+  assert.deepEqual(await neighborGeometry(), stable);
+  await confirm.evaluate((button) => button.click());
+  assert.equal((await trace()).length, 1);
+  await page.evaluate(() => fixture.releaseMixSample(false));
+  await card.locator('ha-alert[role="alert"]').waitFor();
+  await page.waitForFunction(
+    (button) => !button.loading && !button.disabled,
+    await confirm.elementHandle(),
   );
+  assert.ok(await focused(confirm.getByRole("button")));
+  await save();
+  await page.waitForFunction(
+    () => calls.filter(({ type }) => type === "brewery/brews/execute").length === 2,
+  );
+  await page.evaluate(() => fixture.releaseMixSample(true));
+  await measure(second, "1.067 SG").waitFor();
+  await measure(first, "1.055 SG").waitFor();
+  assert.equal(await density.count(), 2);
+  assert.ok(await focused(button("Measure sample")));
+
+  const savedGeometry = await neighborGeometry();
+  await page.evaluate(() => fixture.reconnect({ fail: true }));
+  const reload = button("Reload");
+  await reload.waitFor();
+  assert.deepEqual(await neighborGeometry(), savedGeometry);
+  await reload.click();
+  await reload.waitFor({ state: "hidden" });
+  assert.deepEqual(await neighborGeometry(), savedGeometry);
+  await page.evaluate(() => fixture.setBrewViewer(true));
+  await button("Measure sample").waitFor({ state: "hidden" });
+  await measure(second, "1.067 SG").waitFor();
+  assert.equal((await trace()).length, 2);
+  await page.evaluate(() => fixture.setBrewViewer(false));
+
+  // Replay the real confirmation from a second client. The projected boolean
+  // has no initial value, so the browser form cannot submit it.
+  await page.evaluate(() => fixture.setMeasurementStage("mixConfirmed"));
+  await button("Continue in the same fermenter").click();
+  const transition = page.locator("brewery-transition-dialog");
+  await transition.locator('[slot="primaryAction"]').getByRole("button").click();
+  await button("Record fermenter preparation").waitFor();
+  assert.equal(
+    await card
+      .locator(".transfer-summary, .heat-summary, .sparge-progress, .refinement-command:visible")
+      .count(),
+    0,
+  );
+  await page.goBack();
+  await button("Open brew").click();
+  await button("Record fermenter preparation").waitFor();
+  const sampleWrite = execute("measure_sample", mixRevision, {
+    portion_id: portion,
+    hydrometer: 1.067,
+    hydrometer_temperature: 20,
+  });
+  assert.deepEqual(await trace(), [
+    sampleWrite,
+    sampleWrite,
+    execute("finish_to_fermenter_preparation", mixRevision + 2),
+    { ...execute("finish_to_fermenter_preparation", mixRevision + 2), confirm_skips: true },
+  ]);
+
+  await open("correctionPending");
+  const advice = card.locator(".boil-correction");
+  const adviceText = await advice.innerText();
+  await page.evaluate(() => fixture.setMeasurementStage("correctionStale"));
+  await card.locator(".kettle s").waitFor();
+  assert.notEqual(await advice.innerText(), adviceText);
+  const staleAdvice = await advice.innerText();
+  await page.evaluate(() => fixture.setMeasurementStage("correctionFresh"));
+  await card.locator(".kettle s").waitFor({ state: "detached" });
+  assert.notEqual(await advice.innerText(), staleAdvice);
+  assert.match(await advice.innerText(), /boil down|evaporat/i);
+  assert.deepEqual(await trace(), []);
+
   console.log("PASS active heat, extract boil and portioned mix through HA controls");
 }
 

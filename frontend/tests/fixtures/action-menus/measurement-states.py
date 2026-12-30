@@ -4,6 +4,7 @@ import argparse
 import json
 from pathlib import Path
 from unittest import TextTestRunner
+from unittest.mock import patch
 
 from test_ws_measurements import MeasurementWebSocketTest
 from ws_support import _START_MASH
@@ -166,15 +167,26 @@ class MeasurementSnapshots(MeasurementWebSocketTest):
             registered = await execute("register_portion", portion_name="Fermenter")
             portion = registered["journal"][-1]["entries"][-1]["entry"]["id"]
             await execute("observe_wort", portion_id=portion, value=20, temperature=20)
-            mixed = await execute(
+            await execute(
                 "measure_sample",
                 portion_id=portion,
                 hydrometer=gravity,
                 hydrometer_temperature=20,
             )
-        await execute("prepare_fermenter")
+        ready = await execute("prepare_fermenter")
+        sampled = await execute(
+            "measure_sample",
+            portion_id=portion,
+            hydrometer=1.067,
+            hydrometer_temperature=20,
+        )
+        confirmed = await execute(
+            "confirm_og_basis", portion_id=portion, comparable=True
+        )
         self.states = {
-            "mixActive": mixed,
+            "mixActive": ready,
+            "mixSampled": sampled,
+            "mixConfirmed": confirmed,
             "mixFermenter": await execute("finish_to_fermenter_preparation"),
         }
 
@@ -196,6 +208,85 @@ class MeasurementSnapshots(MeasurementWebSocketTest):
             "extractBoil": await execute("start_boil"),
         }
 
+    async def capture_mash_cards(self) -> None:
+        """Capture the heating plan and mash observations used by the layout matrix."""
+        recipe = {
+            **self.original,
+            "mash": {
+                "name": "Mash program",
+                "grain_temperature": {"unit": "C", "value": 20},
+                "mash_steps": [
+                    {
+                        "name": "Rest",
+                        "type": "infusion",
+                        "step_temperature": {"unit": "C", "value": 65},
+                        "step_time": {"unit": "min", "value": 45},
+                        "infuse_temperature": {"unit": "C", "value": 72},
+                        "amount": {"unit": "l", "value": 10.1},
+                    }
+                ],
+            },
+        }
+        imported = await self._command(
+            "import", document=self._document(recipe), position=0
+        )
+        started = await self._start_brew_for_ws(
+            recipe_id=imported["result"]["recipe"]["id"],
+            instruments=("as3_0_25", "ph818"),
+        )
+        execute = self._actions(started["batch"]["id"], started["revision"])
+        for action in _START_MASH[:-2]:
+            await execute(action)
+        heating = await execute("start_mash_water_heating")
+        empty = await execute("start_mashing")
+        await execute(
+            "measure_sample", hydrometer=12.54321, hydrometer_temperature=22.125
+        )
+        observed = await execute("measure_sample", ph=5.75)
+        self.states = {
+            "mashHeating": heating,
+            "mashEmpty": empty,
+            "mashObserved": observed,
+        }
+
+    async def capture_correction(self) -> None:
+        """Capture a single existing BREW-0351 backend sequence for browser replay."""
+        states = {}
+        original = self._execute_brew
+
+        async def execute(batch_id, action, **kwargs):
+            result = await original(batch_id, action, **kwargs)
+            if result.get("success") and result["result"]["outcome"] == "applied":
+                state = result["result"]["state"]
+                if state["stage"] == "boil":
+                    offer = next(
+                        (
+                            row["parameters"]
+                            for row in state["commands"]
+                            if row["name"] == "add_top_up_water"
+                        ),
+                        {},
+                    )
+                    reason = offer.get("reason")
+                    if reason == "boil_correction_pending_additions":
+                        states.setdefault("correctionPending", state)
+                    elif (
+                        reason == "missing_dilution_inputs"
+                        and offer["kettle"]["density_stale"]
+                    ):
+                        states.setdefault("correctionStale", state)
+                    elif "boil_down" in offer:
+                        states.setdefault("correctionFresh", state)
+            return result
+
+        with patch.object(self, "_execute_brew", execute):
+            await self.test_all_grain_boil_correction_uses_fresh_readings_in_either_order()
+        if len(states) != 3:
+            self.fail(f"Missing correction projections: {states.keys()}")
+        self.states = {
+            key: {**value, "batch_id": "batch-1"} for key, value in states.items()
+        }
+
 
 def main() -> None:
     """Write snapshots only after the backend sequence succeeds."""
@@ -209,6 +300,8 @@ def main() -> None:
         "capture_heat",
         "capture_mix",
         "capture_extract_boil",
+        "capture_correction",
+        "capture_mash_cards",
     ):
         case = MeasurementSnapshots(mode)
         if not TextTestRunner().run(case).wasSuccessful():

@@ -614,8 +614,12 @@ it.skipIf(baseline).each(["transfer", "completed"])(
 
 it("keeps complete and partial samples in order and matches the journal densities", async () => {
   const initial = mashState();
+  const a = "a0000000-0000-4000-8000-000000000001";
+  const b = "b0000000-0000-4000-8000-000000000002";
   const first = {
     id: "sample-full",
+    checkpoint: "end",
+    portion_id: b,
     type: "sample",
     stage: "mashing",
     occurred_at: "2026-12-14T08:30:07Z",
@@ -634,7 +638,7 @@ it("keeps complete and partial samples in order and matches the journal densitie
     ...first,
     id: "sample-unavailable",
     occurred_at: "2026-12-14T08:30:19Z",
-    checkpoint: undefined,
+    checkpoint: "start",
     refractometer: undefined,
     ph: undefined,
     hydrometer: {
@@ -645,6 +649,7 @@ it("keeps complete and partial samples in order and matches the journal densitie
   } as const;
   const third = {
     id: "sample-ph",
+    portion_id: a,
     checkpoint: "start",
     type: "sample",
     stage: "mashing",
@@ -666,6 +671,7 @@ it("keeps complete and partial samples in order and matches the journal densitie
   const zero = {
     ...trace,
     id: "sample-zero",
+    portion_id: a,
     checkpoint: "start",
     hydrometer: { ...trace.hydrometer, value: { value: 0, unit: "brix" } },
   } as const;
@@ -675,7 +681,7 @@ it("keeps complete and partial samples in order and matches the journal densitie
     fact(third),
     { ...fact(zero), density: { sg: 1 } },
     { ...fact(trace), density: { sg: 1.0001 } },
-  ];
+  ].map((row) => ({ ...row, portion_label: "Shared fermenter name" }));
   const view = mountBrew(initial);
   const samples = () => [...view.root.querySelectorAll(".measurements > li")];
   const clean = (node: Element | null | undefined) => node?.textContent?.replaceAll(" ", " ");
@@ -686,6 +692,11 @@ it("keeps complete and partial samples in order and matches the journal densitie
   );
   expect(rows.map((row) => row.querySelectorAll(".readings dt").length)).toEqual([3, 1, 1, 1, 1]);
   expect(clean(rows[2].querySelector(".sample-cards dd"))).toBe("0.00 pH");
+  expect(rows.every((row) => row.textContent?.includes("Shared fermenter name"))).toBe(true);
+  expect(rows[1].querySelector("[data-code]")).toBeTruthy();
+  expect(clean(rows[1].querySelector(".reading-amount"))).toBe("1.052481 SG");
+  expect(rows[1].querySelector(".readings")?.textContent).toContain("24");
+  expect(rows[3].textContent).not.toContain("0.00 pH");
   const densities = rows.map((row) => clean(row.querySelector(".sample-cards .density dd")));
   expect(densities).toEqual(["12.5 °P", undefined, undefined, "0 °P", "< 0.1 °P"]);
 
