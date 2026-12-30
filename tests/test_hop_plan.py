@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 
 from brew_fixtures import BREW_START, completed_brew_batch, journal_entry
 
+from custom_components.brewery.adapters.brew_commands import run_brew_command
 from custom_components.brewery.adapters.brew_report import report_result
 from custom_components.brewery.adapters.brew_state import project
 from custom_components.brewery.adapters.planning import _hop_editor_rows
@@ -33,7 +34,10 @@ from custom_components.brewery.documents.hop_plan import (
     snapshot_package,
 )
 from custom_components.brewery.documents.recipe_catalog import RecipeCatalog
-from custom_components.brewery.documents.schema_loader import DocumentLoader
+from custom_components.brewery.documents.schema_loader import (
+    DocumentLoader,
+    DocumentValidationError,
+)
 from custom_components.brewery.domain.calculations.hop_aging import retention
 from custom_components.brewery.domain.storage.sqlite import (
     RevisionConflictError,
@@ -862,8 +866,68 @@ class HopPlanTest(unittest.TestCase):
                 summary=batch_summary(validated),
             )
 
+    def test_legacy_nested_passport_blocks_batch_read_without_mutating_storage(self):
+        self._prepare_export_plan("Saaz", "CZ")
+        started = self.planning.start(
+            self.batch_id,
+            expected_revision=self.batch.revision,
+            expected_recipe_revision=self.recipe.revision,
+        )
+
+        def brew(command):
+            return run_brew_command(
+                self.store,
+                self.loader,
+                {"type": f"brewery/brew/{command}", "batch_id": self.batch_id},
+                ZoneInfo("UTC"),
+                prepare_current=lambda _: None,
+            )
+
+        operations = {
+            "read": lambda: self.planning.read(self.batch_id),
+            "get": lambda: brew("get"),
+            "report": lambda: brew("report"),
+            "export": self._export_hops,
+        }
+        for read in operations.values():
+            self.assertIsNotNone(read())
+
+        revision = started.revision
+        for changes in (
+            {
+                "purchased": {
+                    "precision": "month",
+                    "value": "2026-06",
+                    "source": "reported",
+                }
+            },
+            {"growing_origin": {"place": "Czechia", "source": "reported"}},
+        ):
+            legacy = deepcopy(started.payload)
+            passport = next(iter(legacy["hop_plan"]["packages"].values()))["passport"]
+            passport["facts"].update(changes)
+            with self.store.transaction():
+                stored = self.store.replace(
+                    "batch",
+                    self.batch_id,
+                    legacy,
+                    expected_revision=revision,
+                    summary=batch_summary(legacy),
+                )
+            revision = stored
+            before = self.store.read("batch", self.batch_id)
+            for name, read in operations.items():
+                with (
+                    self.subTest(changes=changes, operation=name),
+                    self.assertRaisesRegex(
+                        DocumentValidationError, "hop_plan.*passport"
+                    ),
+                ):
+                    read()
+            self.assertEqual(self.store.read("batch", self.batch_id), before)
+
     def test_hop_export_round_trip_and_unknown_actual_identity(self):
-        dry, original = self._prepare_export_plan("B", "US")
+        dry, original = self._prepare_export_plan("B", "CL")
         planned = self._export_hops()
         self.assertEqual(planned["ingredients"]["hop_additions"][0], dry)
         selected = planned["ingredients"]["hop_additions"][1]
@@ -876,7 +940,7 @@ class HopPlanTest(unittest.TestCase):
                 "timing": original["timing"],
                 "form": "pellet",
                 "year": "2026",
-                "origin": "US",
+                "origin": "CL",
             },
         )
         self.assertEqual(planned["ibu_estimate"], self.beer["ibu_estimate"])
@@ -1164,6 +1228,8 @@ class HopPlanTest(unittest.TestCase):
         for origin, days in (
             ({"country_code": "BR"}, 168),
             ({"country_code": "AU"}, 168),
+            ({"country_code": "CL"}, 168),
+            ({"country_code": "ES"}, 349),
             ({"country_code": "DE"}, 349),
             ({"hemisphere": "north"}, 349),
         ):

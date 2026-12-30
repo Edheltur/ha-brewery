@@ -425,10 +425,12 @@ export const hopHandlers = {
   },
   async "brewery/hop_packages/preview"(msg) {
     if (!hopPassport && !hopEditorQa) throw Error(msg.type);
+    let outcome;
     if (passportPreviewReply) {
       const held = passportPreviewReply;
       passportPreviewReply = undefined;
-      await held.promise;
+      outcome = await held.promise;
+      if (outcome === "refuse") throw Error("preview refused");
     }
     return {
       evaluated_on: "2026-12-28",
@@ -439,7 +441,7 @@ export const hopHandlers = {
         purchase: msg.facts.purchased?.value ?? "2026-12-14",
         reported_intervals: msg.facts.retail_repacked ? [{ fact: "retail_repacked" }] : [],
         period_days: [365, 29, 14],
-        factor: 0.96,
+        factor: outcome ?? 0.96,
         remaining_aa: 0.134,
       },
     };

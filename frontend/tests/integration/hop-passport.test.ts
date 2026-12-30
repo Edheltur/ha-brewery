@@ -700,6 +700,42 @@ it("prefills Magnum once and keeps only applicable origin facts", async () => {
   });
 });
 
+it("ignores a held preview from passport A after opening passport B", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const held = Promise.withResolvers<unknown>();
+  const aging = (factor: number) => ({
+    evaluated_on: "2026-12-26",
+    aging: {
+      factor,
+      start: "2026-12-01",
+      purchase: "2026-12-10",
+      remaining_aa: null,
+      reported_intervals: [],
+      period_days: [9, 0, 16],
+    },
+  });
+  const ui = await mount(
+    (request) => {
+      if (request.type === list) return [passport("A"), passport("B")];
+      return request.package_id === "A" ? held.promise : aging(0.82);
+    },
+    false,
+    { controlPreview: true },
+  );
+  await ui.edit(0);
+  await vi.advanceTimersByTimeAsync(500);
+  expect(ui.host.querySelector(".estimate-row ha-spinner")).toBeTruthy();
+  await ui.click("Cancel");
+  await ui.edit(1);
+  await vi.advanceTimersByTimeAsync(350);
+  const status = () => ui.host.querySelector(".estimate-row [role=status]")?.textContent;
+  expect(status()).toContain("0.82");
+  held.resolve(aging(0.61));
+  await vi.advanceTimersByTimeAsync(500);
+  expect(status()).toContain("0.82");
+  expect(ui.host.querySelector(".estimate-row ha-spinner")).toBeNull();
+});
+
 it.each(["aging", "refused"] as const)(
   "refreshes midnight preview, then saves after %s",
   async (outcome) => {

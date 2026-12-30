@@ -87,7 +87,11 @@ const harvestYears = computed(() => {
   ];
 });
 const countryPicker = useTemplateRef<HTMLElement>("countryPicker");
-const country = ref(facts.growing_origin?.country_code ?? "");
+type CountryCode = NonNullable<NonNullable<HopFacts["growing_origin"]>["country_code"]>;
+function isCountryCode(value: string): value is CountryCode {
+  return countrySchema.$defs.HopCountryCode.enum.includes(value);
+}
+const country = ref<CountryCode | "">(facts.growing_origin?.country_code ?? "");
 let countryEdited = Boolean(existing);
 const automaticHemisphere = computed(() => {
   const { NorthernHopCountry, SouthernHopCountry } = countrySchema.$defs;
@@ -114,7 +118,7 @@ function setDate(key: "purchased" | "industrial_packed" | "retail_repacked", val
 }
 function setCountry(value: string) {
   if (value === country.value) return;
-  country.value = value;
+  country.value = isCountryCode(value) ? value : "";
   hemisphere.value = "";
 }
 const { state: countryPickerState } = useHaComponents(

@@ -468,7 +468,6 @@ async function checkNewPassport(page, card) {
     await item.waitFor({ state: "hidden" });
   }
   await choose("Форма хмеля", "Гранулы");
-  await choose("В магазине", "4 °C");
   await choose("Дома", "-18 °C");
   await choose("Упаковка дома", "Воздух");
   const year = select("Год урожая");
@@ -497,6 +496,10 @@ async function checkNewPassport(page, card) {
       ];
     });
   const before = await measure();
+  const storageText = editor.locator("ha-expansion-panel > .storage");
+  const oldBasis = await storageText.innerText();
+  assert.match(oldBasis, /В магазине.*\+4 °C.*допущение/u);
+  assert.match(oldBasis, /Дома.*-18 °C.*Воздух/u);
   await page.evaluate(() => fixture.holdPassportPreview());
   await choose("Дома", "4 °C");
   assert.deepEqual(await measure(), before);
@@ -504,10 +507,27 @@ async function checkNewPassport(page, card) {
   await spinner.waitFor();
   assert.equal((await spinner.boundingBox()).width, 16);
   assert.deepEqual(await measure(), before);
-  await page.evaluate(() => fixture.finishPassportPreview());
+  assert.equal(await storageText.innerText(), oldBasis);
+  assert.match(await estimate.innerText(), /0[.,]96/);
+  assert.equal(
+    await editor.getByRole("button", { name: "Сохранить", exact: true }).isEnabled(),
+    false,
+  );
+  await page.evaluate(() => fixture.finishPassportPreview(0.94));
   await spinner.waitFor({ state: "detached" });
-  assert.deepEqual(await measure(), before);
-  assert.equal(await basis.getAttribute("aria-expanded"), "true");
+  assert.match(await estimate.innerText(), /0[.,]94/);
+  assert.match(await storageText.innerText(), /Дома.*4 °C.*Воздух/u);
+  await page.evaluate(() => fixture.holdPassportPreview());
+  await choose("Дома", "-18 °C");
+  await spinner.waitFor();
+  await page.evaluate(() => fixture.finishPassportPreview("refuse"));
+  await spinner.waitFor({ state: "detached" });
+  assert.equal(await basis.count(), 0);
+  await choose("Дома", "4 °C");
+  await waitForSave(page, "Сохранить");
+  assert.match(await estimate.innerText(), /0[.,]96/);
+  assert.equal(await spinner.count(), 0);
+  assert.equal(await basis.getAttribute("aria-expanded"), "false");
   await notes.fill("Ароматная партия\nВторая строка");
   await editor.getByRole("button", { name: "Сохранить", exact: true }).click();
   await editor.waitFor({ state: "hidden" });
@@ -527,7 +547,6 @@ async function checkNewPassport(page, card) {
       purchased: { precision: "day", value: "2026-12-05", source: "reported" },
       form: { kind: "pellet", source: "reported" },
       harvest_year: { value: 2025, source: "reported" },
-      retail_storage: { temperature_c: 4 },
       home_storage: { temperature_c: 4, packaging: "air" },
       notes: "Ароматная партия\nВторая строка",
     },
@@ -552,9 +571,11 @@ async function checkNewPassport(page, card) {
     "2026-11",
   ]);
   assert.equal(await purchase.inputValue(), "2026-12-05");
+  assert.equal(await country.evaluate((node) => node.value), "AU");
+  assert.equal(await editor.getByText("Полушарие", { exact: true }).count(), 0);
   for (const [label, value] of [
     ["Форма хмеля", "pellet"],
-    ["В магазине", "4"],
+    ["В магазине", "__brewery_unspecified__"],
     ["Дома", "4"],
     ["Упаковка дома", "air"],
     ["Год урожая", "2025"],
