@@ -1,3 +1,4 @@
+import { fermentationReturn } from "./features/fermentation/fermentation-return";
 import "./shared/ha/ha-button.css";
 import { createApp, h, shallowRef, type App } from "vue";
 import Card from "./app/brewery-card.vue";
@@ -107,6 +108,7 @@ class CardRuntime {
   #history?: ReturnType<typeof connectNavigationHistory>;
   #registration;
   #conflict: boolean;
+  #ambiguousNavigationIdentity = false;
   #updateWatch?: {
     connection: NonNullable<HomeAssistant["connection"]>;
     user?: string;
@@ -129,6 +131,11 @@ class CardRuntime {
     this.#conflict = conflict;
     this.#registration = registry(context);
     this.#registration?.group.add(this);
+    if (conflict && context.key && this.#registration) {
+      for (const runtime of this.#registration.group) runtime.#ambiguousNavigationIdentity = true;
+      if (fermentationReturn.intent?.navigationIdentity === context.key)
+        fermentationReturn.intent = undefined;
+    }
   }
 
   expireIfDue() {
@@ -351,7 +358,11 @@ class CardRuntime {
               preview,
             })
           : h(Card, {
-              navigationIdentity: this.context.key,
+              navigationIdentity: this.#conflict ? undefined : this.context.key,
+              ownsNavigationIdentity: () =>
+                this.#inView() &&
+                !this.#ambiguousNavigationIdentity &&
+                this.#registration?.group.size === 1,
               client: this.#hass,
               attached: this.#active,
               navigation: this.#navigation,

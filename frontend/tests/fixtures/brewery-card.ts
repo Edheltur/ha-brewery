@@ -80,7 +80,7 @@ export function installBreweryCardFixture() {
   const fetchStylesheet = vi.fn(async () => new Response("section { padding: 16px; }"));
   beforeAll(() => {
     vi.stubGlobal("fetch", fetchStylesheet);
-    customElements.define("ha-button", HaButton);
+    if (!customElements.get("ha-button")) customElements.define("ha-button", HaButton);
     customElements.define("ha-checkbox", HaCheckbox);
     customElements.define("ha-icon-button", class extends HaButton {});
     customElements.define("ha-dropdown-item", class extends HaButton {});

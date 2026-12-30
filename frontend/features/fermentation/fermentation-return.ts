@@ -12,13 +12,15 @@ export const fermentationReturn: {
   };
 } = {};
 // Called only for a confirmed batch on the active Brewery card.
-function reconcileActiveFermentationBatch(
+export function reconcileActiveFermentationBatch(
   actor: string,
   batch: string,
   navigationIdentity?: string,
+  explicit = false,
 ) {
   const intent = fermentationReturn.intent;
   if (
+    !explicit &&
     intent &&
     new URL(intent.origin).pathname === window.location.pathname &&
     intent.navigationIdentity !== navigationIdentity &&

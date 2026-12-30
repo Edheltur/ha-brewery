@@ -7,6 +7,13 @@ import FermentationAction from "./fermentation-action.vue";
 import { watchActiveFermentationBatch, reconcileFermentationReturn } from "./fermentation-return";
 import { provideRecipeScreenUi } from "../../shared/components/recipe-screen-ui";
 
+import BreweryCard from "../../app/brewery-card.vue";
+import { installBreweryCardFixture } from "../../tests/fixtures/brewery-card";
+import { createCardNavigation } from "../../app/navigation/card-navigation";
+import { fermentationReturn } from "./fermentation-return";
+
+installBreweryCardFixture();
+
 let dispose: (() => void) | undefined;
 afterEach(() => dispose?.());
 
@@ -242,12 +249,19 @@ it.each([
   "other batch",
   "other dashboard",
   "passive sibling",
+  "explicit sibling",
+  "failed sibling",
+  "ambiguous owner",
   "target switch",
   "already saved",
   "reconnect",
   "read error",
   "write error",
 ])("checks a returned native form once with %s", async (outcome) => {
+  const sibling = ["passive sibling", "explicit sibling", "failed sibling"].includes(outcome);
+  const manual = ["reconnect", "other dashboard", "explicit sibling", "ambiguous owner"].includes(
+    outcome,
+  );
   const origin = window.location.href;
   const returned = Promise.withResolvers<object>();
   const subscribed = new Map<string, (updates: never) => void>();
@@ -283,6 +297,32 @@ it.each([
     callApi: async <T>() => ({}) as T,
     async callWS<T>(request: Record<string, unknown>) {
       changes.push(request);
+      if (request.type === "brewery/recipes/list") return [] as T;
+      if (request.type === "brewery/batches/list")
+        return [
+          {
+            batch_id: "another",
+            recipe_id: "stout",
+            recipe_name: "Another batch",
+            status: "planned",
+            revision: 1,
+          },
+        ] as T;
+      if (request.type === "brewery/batches/get" && request.batch_id === "another") {
+        if (outcome === "failed sibling") throw { code: "unauthorized" };
+        return {
+          batch: {
+            id: "another",
+            brew: {
+              recipe_id: "stout",
+              journal: [
+                { id: "first", type: "transfer", stage: "transfer", name: "Other portion" },
+              ],
+            },
+          },
+          revision: 1,
+        } as T;
+      }
       if (request.batch_id !== "brew" || request.entry_id === "second")
         return { status: "new" } as T;
       if (request.action === "open")
@@ -303,8 +343,14 @@ it.each([
   const Card = {
     props: { session: String },
     setup({ session }: { session?: string }) {
-      provideRecipeScreenUi(() => client.value, undefined, undefined, session);
-      if (outcome === "other dashboard" || outcome === "passive sibling") {
+      provideRecipeScreenUi(
+        () => client.value,
+        undefined,
+        undefined,
+        session,
+        () => outcome !== "ambiguous owner",
+      );
+      if (outcome === "other dashboard") {
         watchActiveFermentationBatch(
           () => target.value,
           () => client.value.user?.id,
@@ -363,9 +409,12 @@ it.each([
   await vi.waitFor(() => expect(first()?.getAttribute("aria-disabled")).toBe("false"));
   const remount = [
     "success",
+    "ambiguous owner",
     "other batch",
     "other dashboard",
     "passive sibling",
+    "explicit sibling",
+    "failed sibling",
     "already saved",
   ].includes(outcome);
   if (remount) {
@@ -375,14 +424,71 @@ it.each([
   }
   visited = true;
   history.replaceState(null, "", outcome === "other dashboard" ? "/dashboard-b/brews" : origin);
-  if (remount) {
+  if (sibling) {
+    const navigation = createCardNavigation();
+    const attached = ref(false);
+    const inView = ref(false);
+    if (outcome === "passive sibling") {
+      navigation.openPlanning("stout", "another");
+      navigation.setBatchTab("fermentation");
+    }
+    const siblingRoot = document.createElement("div");
+    document.body.append(siblingRoot);
+    const siblingApp = createApp({
+      render: () =>
+        h(BreweryCard, {
+          client,
+          navigation,
+          attached,
+          inView: () => inView.value,
+          navigationIdentity: "B",
+          back: () => navigation.back(),
+        }),
+    });
+    siblingApp.mount(siblingRoot);
+    try {
+      inView.value = true;
+      attached.value = true;
+      if (outcome !== "passive sibling") {
+        const item = () => siblingRoot.querySelector<HTMLElement>(".batches ha-list-item-button");
+        await vi.waitFor(() => expect(item(), siblingRoot.textContent ?? "").not.toBeNull());
+        item()!.click();
+        await vi.waitFor(() =>
+          expect(
+            changes.some(
+              ({ type, batch_id }) => type === "brewery/batches/get" && batch_id === "another",
+            ),
+          ).toBe(true),
+        );
+        if (outcome === "explicit sibling")
+          await vi.waitFor(() => expect(navigation.state.get().screen.name).toBe("planning"));
+        else {
+          await vi.waitFor(() =>
+            expect(siblingRoot.querySelector('[role="alert"]')).not.toBeNull(),
+          );
+          expect(navigation.state.get().screen.name).toBe("catalog");
+        }
+      } else {
+        await vi.waitFor(() =>
+          expect(siblingRoot.querySelector(".fermentation-row")).not.toBeNull(),
+        );
+      }
+      expect(Boolean(fermentationReturn.intent)).toBe(outcome !== "explicit sibling");
+    } finally {
+      siblingApp.unmount();
+      siblingRoot.remove();
+    }
+    target.value = "brew";
+    await nextTick();
+  }
+  if (remount && !sibling) {
     target.value = ["other batch", "other dashboard", "passive sibling"].includes(outcome)
       ? "another"
       : "brew";
     saved.value = outcome === "already saved";
     await nextTick();
   }
-  if (["other batch", "other dashboard", "passive sibling", "already saved"].includes(outcome)) {
+  if (["other batch", "other dashboard", "already saved"].includes(outcome)) {
     expect(returnedReads).toBe(0);
     target.value = undefined;
     await nextTick();
@@ -432,13 +538,13 @@ it.each([
     expect(first()?.textContent?.trim()).toBe("Recover link");
     first()!.click();
   }
-  if (["linked", "success", "passive sibling", "write error"].includes(outcome))
+  if (["linked", "success", "passive sibling", "failed sibling", "write error"].includes(outcome))
     await vi.waitFor(() => expect(linked).toHaveBeenCalledTimes(1));
   else await vi.waitFor(() => expect(first()?.getAttribute("aria-disabled")).toBe("false"));
 
   window.dispatchEvent(new Event("location-changed"));
   window.dispatchEvent(new Event("focus"));
-  if (outcome === "reconnect" || outcome === "other dashboard") {
+  if (manual) {
     expect(writes).toBe(0);
     await vi.waitFor(() => expect(first()?.textContent?.trim()).toBe("Recover link"));
     first()!.click();
@@ -448,15 +554,15 @@ it.each([
     );
   }
   expect(writes).toBe(
-    ["reconnect", "other dashboard"].includes(outcome)
+    manual
       ? 1
-      : ["success", "passive sibling"].includes(outcome)
+      : ["success", "passive sibling", "failed sibling"].includes(outcome)
         ? 1
         : outcome === "write error"
           ? 2
           : 0,
   );
-  if (writes && !["reconnect", "other dashboard"].includes(outcome))
+  if (writes && !manual)
     expect(changes.filter(({ action }) => action === "recover")[0]).toMatchObject({
       entry_id: "first",
       expected_identity: "uuid-first",

@@ -20,6 +20,7 @@ export function provideRecipeScreenUi(
   attached = () => true,
   backDestination: () => BackDestination | undefined = () => undefined,
   navigationIdentity?: string,
+  ownsNavigationIdentity = () => Boolean(navigationIdentity),
 ) {
   const opening = shallowRef<{
     name: "planning" | "recipe" | "brew" | "journal" | "report";
@@ -28,6 +29,7 @@ export function provideRecipeScreenUi(
   const ui = {
     opening,
     navigationIdentity,
+    ownsNavigationIdentity,
     ...createScreenUi(hass, attached),
     backDestination: toRef(backDestination),
   };

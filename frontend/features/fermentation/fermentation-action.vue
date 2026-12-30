@@ -27,7 +27,8 @@ const props = withDefaults(
   { visible: true },
 );
 const emit = defineEmits<{ linked: [] }>();
-const { hass, admin, i18n, onlineContext, navigationIdentity } = useRecipeScreenUi();
+const { hass, admin, i18n, onlineContext, navigationIdentity, ownsNavigationIdentity } =
+  useRecipeScreenUi();
 const linked = computed(() => hasFermentation(props.link));
 const device = computed(() => resolveFermentation(props.data, props.link)?.device);
 type Action = "open" | "cancel" | "recover";
@@ -119,6 +120,8 @@ function requestStatus(client: NonNullable<typeof hass.value>) {
 function matchingReturn() {
   const intent = fermentationReturn.intent;
   if (
+    navigationIdentity &&
+    ownsNavigationIdentity() &&
     intent?.origin === window.location.href &&
     intent.actor === hass.value?.user?.id &&
     intent.navigationIdentity === navigationIdentity &&
@@ -186,7 +189,7 @@ async function refresh() {
     if (returnReadGeneration === generation) returnReadGeneration = undefined;
     if (generation === readGeneration) reading.value = false;
   }
-  if (recoverIdentity) void act("recover", recoverIdentity);
+  if (recoverIdentity && ownsNavigationIdentity()) void act("recover", recoverIdentity);
 }
 
 function invalidate() {
@@ -385,7 +388,13 @@ async function act(action: Action, expectedIdentity?: string) {
     if (generation !== actionGeneration) return;
     if (action === "cancel") canReopen.value = true;
     if (action === "open" && props.visible && window.location.href === origin) {
-      if (client.user?.id && step.fermentation_batch_id) {
+      fermentationReturn.intent = undefined;
+      if (
+        navigationIdentity &&
+        ownsNavigationIdentity() &&
+        client.user?.id &&
+        step.fermentation_batch_id
+      ) {
         fermentationReturn.intent = {
           origin,
           navigationIdentity,

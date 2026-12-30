@@ -20,7 +20,8 @@ const props = defineProps<{
   visible: boolean;
   onLinked?: (ids: readonly string[]) => void;
 }>();
-const { i18n, formatting, hass, admin, onlineContext, navigationIdentity } = useRecipeScreenUi();
+const { i18n, formatting, hass, admin, onlineContext, navigationIdentity, ownsNavigationIdentity } =
+  useRecipeScreenUi();
 watch(
   [
     () => props.visible,
@@ -30,7 +31,7 @@ watch(
     onlineContext,
   ],
   ([visible, batch, anchors, actor, online]) => {
-    if (visible && online) {
+    if (visible && online && ownsNavigationIdentity()) {
       reconcileFermentationReturn(actor, batch, navigationIdentity, (id) =>
         anchors.some((anchor) => anchor.id === id && !hasFermentation(anchor)),
       );

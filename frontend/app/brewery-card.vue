@@ -32,7 +32,10 @@ import {
 import type { BrewState, Commands, RecipeResult } from "../websocket/models.jsonschema";
 import { recipeCatalog } from "../features/catalog/recipe-catalog-api";
 import type { ReportSnapshot } from "../features/report/use-brew-report";
-import { watchActiveFermentationBatch } from "../features/fermentation/fermentation-return";
+import {
+  reconcileActiveFermentationBatch,
+  watchActiveFermentationBatch,
+} from "../features/fermentation/fermentation-return";
 import FermentationPortionList from "../features/fermentation/fermentation-portion-list.vue";
 import {
   fermentationOutletKey,
@@ -55,6 +58,7 @@ const props = defineProps<{
   attached?: Ref<boolean>;
   navigation: CardNavigation;
   navigationIdentity?: string;
+  ownsNavigationIdentity?: () => boolean;
   back: () => void;
   currentBrew?: boolean;
   inView?: () => boolean;
@@ -89,6 +93,7 @@ const { i18n, opening: indicator } = provideRecipeScreenUi(
     return previous;
   },
   props.navigationIdentity,
+  props.ownsNavigationIdentity,
 );
 const missingBatch = ref(false);
 const screen = computed(() => current.value.screen);
@@ -434,6 +439,19 @@ async function openDestination(destination: Destination) {
         navigation.push(target);
       else navigation.openPlanning(target.recipeId, target.batchId);
       const committed = navigation.state.get().screen;
+      if (
+        committed.name === "planning" &&
+        committed.batchId === target.batchId &&
+        target.batchId &&
+        client.user?.id
+      ) {
+        reconcileActiveFermentationBatch(
+          client.user.id,
+          target.batchId,
+          props.navigationIdentity,
+          true,
+        );
+      }
       if (committed !== origin && committed.name === "planning")
         seed = { screen: committed, planning };
     } else {
