@@ -28,7 +28,7 @@ from custom_components.brewery.models.generated.vendor.beerjson.measureable_unit
     VolumeUnitType,
 )
 
-from .addition_timing import build_action_time_plan, recipe_ingredient
+from .addition_timing import build_action_time_plan, recipe_dose, recipe_ingredient
 from .non_grain import final_composition_stage, is_non_grain
 from .portions import (
     is_kettle_residual,
@@ -130,14 +130,22 @@ class KettleReadings:
         return offer
 
 
+def _positive_dose(amount: Mapping[str, object] | None) -> bool:
+    return (
+        amount is not None
+        and isinstance(value := amount.get("value"), int | float)
+        and value > 0
+    )
+
+
 def _affects_kettle_composition(
-    brew: StartedBrew, kind: str, index: int, *, value: float, unit: str
+    brew: StartedBrew, kind: str, index: int, amount: Mapping[str, object] | None
 ) -> bool:
-    if value <= 0:
+    if amount is None or not _positive_dose(amount):
         return False
     if kind == "fermentable":
         return True
-    if kind != "miscellaneous" or unit not in _VOLUME_UNITS:
+    if kind != "miscellaneous" or amount.get("unit") not in _VOLUME_UNITS:
         return False
     ingredient = recipe_ingredient(brew, kind, index)
     return ingredient is not None and ingredient.get("type") == "spice"
@@ -171,8 +179,7 @@ def kettle_readings(
                 brew,
                 entry["ingredient_kind"],
                 entry["recipe_addition_index"],
-                value=entry["amount"]["value"],
-                unit=entry["amount"]["unit"],
+                recipe_dose(brew, entry),
             )
         ):
             composition_changed = True
@@ -237,8 +244,7 @@ def _boil_correction_offer(
             brew,
             addition.kind,
             addition.index,
-            value=addition.amount["value"],
-            unit=addition.amount["unit"],
+            addition.amount,
         )
         for row in build_action_time_plan(brew)
     ):
@@ -268,7 +274,8 @@ def _boil_correction_offer(
             "target_l": target_l,
             "evaporate_l": volume - target_l,
             "hops_added": any(
-                entry["ingredient_kind"] == "hop" and entry["amount"]["value"] > 0
+                entry["ingredient_kind"] == "hop"
+                and _positive_dose(recipe_dose(brew, entry))
                 for entry in additions
             ),
         }
