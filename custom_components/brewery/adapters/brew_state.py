@@ -3,10 +3,12 @@
 # ruff: noqa: TID252
 from dataclasses import asdict
 from datetime import datetime
+from math import isfinite
 from typing import TYPE_CHECKING, TypedDict, cast
 
 from ..documents.hop_projection import project_brew
 from ..domain.calculations.brew_context import build_brew_context
+from ..domain.calculations.kettle_volume import planned_post_boil_l
 from ..domain.density import (
     DensityUnavailable,
     NormalizedDensity,
@@ -399,6 +401,38 @@ def project(
     }
 
 
+def _project_boil_correction(view: ActionView, batch: Batch, brew: StartedBrew) -> None:
+    parameters = dict(view["parameters"])
+    residual = batch.get("clarifications", {}).get("expected_kettle_residual_volume")
+    planned_l = None
+    if residual is not None:
+        try:
+            candidate = planned_post_boil_l(
+                brew["recipe"]["beerjson"]["batch_size"],
+                TemperedVolume(residual).liters_at(REFERENCE_TEMPERATURE_C),
+            )
+        except ValueError, OverflowError:
+            pass
+        else:
+            if isfinite(candidate) and candidate > 0:
+                planned_l = candidate
+                parameters["kettle"] = {
+                    **cast("Mapping[str, object]", parameters["kettle"]),
+                    "planned_volume_l": planned_l,
+                }
+
+    if "boil_down" in parameters:
+        offer = cast("Mapping[str, object]", parameters["boil_down"])
+        target_l = cast("float", offer["target_l"])
+        parameters["boil_down"] = {
+            **offer,
+            "yield_loss_l": planned_l - target_l
+            if planned_l is not None and planned_l > target_l
+            else None,
+        }
+    view["parameters"] = parameters
+
+
 def _commands(
     journal: BrewJournal,
     batch: Batch,
@@ -454,10 +488,13 @@ def _commands(
                     for row in action_timing
                     if row["recipe_addition_index"] in indices
                 ]
+            view = action_view(action, stage.stage, brew)
+            if action.parameters.get("boil_correction") is True:
+                _project_boil_correction(view, batch, brew)
             commands.append(
                 {
                     "kind": "action",
-                    **action_view(action, stage.stage, brew),
+                    **view,
                     "hints": resolve_hints(hints.get(command.name, []), context),
                     "timing": action_timing,
                 }

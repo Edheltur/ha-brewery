@@ -6,9 +6,6 @@ from decimal import ROUND_HALF_UP, Context, Decimal
 from math import fsum, isfinite
 from typing import TYPE_CHECKING
 
-from custom_components.brewery.domain.calculations.kettle_volume import (
-    planned_post_boil_l,
-)
 from custom_components.brewery.domain.density import (
     DensityUnavailable,
     density_profiles,
@@ -196,7 +193,6 @@ def kettle_readings(
 def _boil_correction_offer(
     brew: StartedBrew,
     readings: KettleReadings,
-    planned_l: float | None,
     observed_at: datetime,
 ) -> dict[str, object]:
     additions = [
@@ -243,29 +239,12 @@ def _boil_correction_offer(
         "boil_down": {
             "target_l": target_l,
             "evaporate_l": volume - target_l,
-            "yield_loss_l": planned_l - target_l
-            if planned_l is not None and planned_l > target_l
-            else None,
             "hops_added": any(
                 entry["ingredient_kind"] == "hop" and entry["amount"]["value"] > 0
                 for entry in additions
             ),
         }
     }
-
-
-def _planned_kettle_volume(batch: Batch, brew: StartedBrew) -> float | None:
-    residual = batch.get("clarifications", {}).get("expected_kettle_residual_volume")
-    if residual is None:
-        return None
-    try:
-        volume = planned_post_boil_l(
-            brew["recipe"]["beerjson"]["batch_size"],
-            TemperedVolume(residual).liters_at(REFERENCE_TEMPERATURE_C),
-        )
-    except ValueError, OverflowError:
-        return None
-    return volume if isfinite(volume) and volume > 0 else None
 
 
 def _composition_change(entry: Mapping[str, object]) -> bool:
@@ -494,13 +473,9 @@ class TopUpWaterHandler:
             )
         elif "recipe_id" not in brew:
             readings = kettle_readings(brew, state.stage, observed_at=observed_at)
-            planned_l = None
             if state.stage == "boil":
-                planned_l = _planned_kettle_volume(context, brew)
                 parameters["boil_correction"] = True
-                parameters.update(
-                    _boil_correction_offer(brew, readings, planned_l, observed_at)
-                )
+                parameters.update(_boil_correction_offer(brew, readings, observed_at))
             else:
                 parameters.update(readings.dilution_offer())
             if (
@@ -517,7 +492,6 @@ class TopUpWaterHandler:
                 else None,
                 "density_stale": readings.density_stale,
                 "target_sg": readings.target_sg,
-                **({"planned_volume_l": planned_l} if planned_l is not None else {}),
             }
         return parameters
 
