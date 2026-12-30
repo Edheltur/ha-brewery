@@ -350,6 +350,58 @@ async function heatCooling(page) {
   console.log("PASS pinned heat cooling without default at 320 CSS px");
 }
 
+async function activeMetrics(page) {
+  const card = page.locator("brewery-card");
+  async function open(stage) {
+    await page.goto(`${url}?brew&measurements&measurementStage=${stage}`);
+    await card.locator(".batches ha-list-item-button").click();
+    await card.locator("#batch-tab-technology").click();
+    await card.getByText("Open brew", { exact: true }).click();
+    await card.locator(".brew-controls").waitFor();
+  }
+  async function show(stage) {
+    await page.evaluate((stage) => fixture.setMeasurementStage(stage), stage);
+  }
+  await open("heatActive");
+  const heat = card.locator(".heat-summary");
+  await heat.getByText("72 °C", { exact: true }).waitFor();
+  assert.equal(await heat.locator(".metric-card dd").count(), 2);
+  assert.equal(await card.locator(".kettle, .sparge-progress").count(), 0);
+  await show("heatCooling");
+  await heat.waitFor({ state: "detached" });
+
+  await open("extractPreBoil");
+  const density = card.locator(".measurements .sample-cards .density");
+  await density.getByText("1.055 SG", { exact: true }).waitFor();
+  await show("extractBoil");
+  await card.getByRole("button", { name: "Finish boil", exact: true }).waitFor();
+  assert.equal(await card.locator(".refinement-command:visible").count(), 0);
+
+  await open("mixActive");
+  await density.getByText("1.062 SG", { exact: true }).waitFor();
+  assert.match((await density.allTextContents()).join(" "), /1\.055\sSG/);
+  assert.equal(await density.count(), 2);
+  assert.equal(
+    await card.locator(".heat-summary, .sparge-progress, .refinement-command:visible").count(),
+    0,
+  );
+  for (const action of [
+    /Add dilution water/,
+    /Top up with water/,
+    /Confirm readiness for final OG/,
+  ]) {
+    await card.getByRole("button", { name: action }).waitFor();
+  }
+  await show("mixFermenter");
+  await card.getByRole("button", { name: /Record fermenter preparation/ }).waitFor();
+  assert.equal(await card.locator(".transfer-summary").count(), 0);
+  assert.deepEqual(
+    await page.evaluate(() => calls.filter(({ type }) => type === "brewery/brews/execute")),
+    [],
+  );
+  console.log("PASS active heat, extract boil and portioned mix through HA controls");
+}
+
 async function main() {
   const browser = await launch(["--no-sandbox", "--disable-dev-shm-usage"]);
   const errors = [];
@@ -359,7 +411,10 @@ async function main() {
       page.setDefaultTimeout(10000);
       page.on("pageerror", (error) => errors.push(error.message));
       await scenario(page, width);
-      if (width === 320) await heatCooling(page);
+      if (width === 320) {
+        await heatCooling(page);
+        await activeMetrics(page);
+      }
       await page.close();
     }
     assert.deepEqual(errors, []);

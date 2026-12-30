@@ -28,12 +28,14 @@
 <g transform="translate(1464 34)">
 <rect x="0" y="0" width="350" height="428" rx="12" fill="#fff" stroke="#ddd"/>
 <text x="14" y="26" class="link">←  Партия</text><text x="14" y="61" class="heading">RC10 — Уральский янтарь</text><g transform="translate(328 56)" role="img" aria-label="Примечания рецепта" fill="none" stroke="#5e5e5e" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><rect x="-22" y="-22" width="44" height="44" rx="22" stroke="none"/><path d="M-8 -10H4L9 -5V10H-8Z M4 -10V-5H9M-4 -1H5M-4 3H5M-4 7H2"/></g><circle cx="23" cy="87" r="7" fill="#158499"/><text x="40" y="92" class="b">Нагрев заторной воды</text><text x="336" y="92" class="muted" text-anchor="end">0:36</text>
-<text x="14" y="142">Заторная вода</text><text x="336" y="142" text-anchor="end">22 л</text>
-<text x="14" y="176">Температура нагрева</text><text x="336" y="176" text-anchor="end">65 °C</text>
-<text x="26" y="220" class="link">Уточнить объём заторной воды</text>
-<text x="14" y="269">Начальная засыпь</text><text x="336" y="269" text-anchor="end">5 кг</text>
-<text x="14" y="305" class="muted">После нагрева внесите засыпь. Включите</text>
-<text x="14" y="325" class="muted">мешалку, если используете её</text>
+<rect x="14" y="111" width="157" height="66" rx="8" class="panel"/>
+<rect x="179" y="111" width="157" height="66" rx="8" class="panel"/>
+<text x="22" y="131">Заторная вода</text><text x="22" y="157" class="heading">22 л</text>
+<text x="187" y="131">Температура нагрева</text><text x="187" y="157" class="heading">65 °C</text>
+<text x="14" y="205">Начальная засыпь</text><text x="336" y="205" text-anchor="end">5 кг</text>
+<text x="14" y="233" class="muted">После нагрева внесите засыпь. Включите</text>
+<text x="14" y="252" class="muted">мешалку, если используете её</text>
+<text x="26" y="308" class="link">Уточнить объём заторной воды</text>
 <rect x="14" y="363" width="278" height="44" rx="22" fill="#006d88" stroke="#ddd"/><text x="153" y="389" text-anchor="middle" class="inv">Начать затирание  →</text><text x="310" y="389">•••</text>
 </g><text x="1464" y="505" class="muted">Та же строка при уточнении объёма</text><g transform="translate(1464 526)">
 <rect x="0" y="0" width="350" height="162" rx="12" fill="#fff" stroke="#ddd"/>

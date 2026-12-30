@@ -685,8 +685,8 @@ it("keeps complete and partial samples in order and matches the journal densitie
     [first, second, third, zero, trace].map((entry) => entry.occurred_at),
   );
   expect(rows.map((row) => row.querySelectorAll(".readings dt").length)).toEqual([3, 1, 1, 1, 1]);
-  expect(clean(rows[2].querySelector(".results strong"))).toBe("0.00 pH");
-  const densities = rows.map((row) => clean(row.querySelector(".density strong")));
+  expect(clean(rows[2].querySelector(".sample-cards dd"))).toBe("0.00 pH");
+  const densities = rows.map((row) => clean(row.querySelector(".sample-cards .density dd")));
   expect(densities).toEqual(["12.5 °P", undefined, undefined, "0 °P", "< 0.1 °P"]);
 
   await view.click("Open log");

@@ -587,7 +587,7 @@ module.exports = {
           await within(kettle);
           const volume = await kettle.locator("dd").nth(2).textContent();
           assert.match(volume, /25/);
-          assert.equal(await kettle.evaluate((node) => getComputedStyle(node).rowGap), "6px");
+          assert.equal(await kettle.evaluate((node) => getComputedStyle(node).rowGap), "8px");
         },
       };
     },

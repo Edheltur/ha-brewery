@@ -400,7 +400,7 @@ it("records a planned sparge portion with one tap and confirms skipped operation
   );
   const progress = fixture.root.querySelector(".sparge-progress")!;
   expect(progress.querySelector(".sparge-total")?.textContent).toBe("1.95/ 6 L");
-  expect(progress.querySelector("dd")?.textContent).toBe("4.05 L");
+  expect(progress.querySelector(".sparge-remaining dd")?.textContent).toBe("4.05 L");
   expect(progress.textContent?.match(/20 °C/g)).toHaveLength(1);
   expect(fixture.root.querySelector("form")).toBeNull();
   expect(fixture.callWS).toHaveBeenCalledWith({
@@ -1796,4 +1796,58 @@ it("offers an empty manual ingredient form without a gravity recommendation", as
   expect(
     fixture.callWS.mock.calls.some(([request]) => request.type === "brewery/brews/execute"),
   ).toBe(false);
+});
+
+it("places offered hop refinement in the order of the pinned parent commands", async () => {
+  const snapshot = brewSnapshot({
+    stage: "pre_boil",
+    hop_refinement: { reason: "no_accepted_forecast" },
+    commands: [
+      {
+        kind: "action",
+        name: "observe_wort",
+        action_type: "measurement",
+        parameters: { metric: "wort_observation" },
+        form: { schema: [], data: {} },
+        hints: [],
+        timing: [],
+      },
+      {
+        kind: "action",
+        name: "refine_hop_weights",
+        action_type: "hop_refinement",
+        parameters: {},
+        form: { schema: [], data: {} },
+        hints: [],
+        timing: [],
+      },
+      {
+        kind: "action",
+        name: "measure_sample",
+        action_type: "measurement",
+        parameters: { metric: "sample" },
+        form: { schema: [], data: {} },
+        hints: [],
+        timing: [],
+      },
+    ],
+  });
+  const fixture = brewFixture(snapshot, () => undefined);
+  await fixture.open();
+  const ordered = () =>
+    [...fixture.root.querySelectorAll(".commands > *")].map((row) =>
+      row.matches(".refinement-command")
+        ? "refinement"
+        : row.querySelector(".command-label")?.textContent?.trim(),
+    );
+  await waitForUi(() =>
+    expect(ordered()).toEqual(["Measure wort", "refinement", "Measure sample"]),
+  );
+
+  fixture.push({
+    ...snapshot,
+    revision: 2,
+    commands: snapshot.commands.filter(({ name }) => name !== "refine_hop_weights"),
+  });
+  await waitForUi(() => expect(ordered()).toEqual(["Measure wort", "Measure sample"]));
 });

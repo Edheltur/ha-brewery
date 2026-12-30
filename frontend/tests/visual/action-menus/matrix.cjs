@@ -1806,6 +1806,7 @@ async function actionDetailsMatrix(fixtureUrl, withPage) {
               {
                 lang,
                 large: "",
+                spacingJournal: "",
                 ...(dark && { dark: "" }),
               },
               fixtureUrl,
@@ -1813,6 +1814,7 @@ async function actionDetailsMatrix(fixtureUrl, withPage) {
             await card.evaluate((element) => {
               document.documentElement.style.fontSize = element.style.fontSize = "28px";
               element.style.setProperty("--ha-font-size-m", "28px");
+              element.style.setProperty("--ha-font-size-s", "28px");
             });
             assert.deepEqual(
               await card.evaluate((element) => [
@@ -1820,6 +1822,25 @@ async function actionDetailsMatrix(fixtureUrl, withPage) {
                 getComputedStyle(element).fontSize,
               ]),
               [width, "28px"],
+            );
+            await card.locator(".measurements .sample-cards .metric-card").waitFor();
+            await transferTextBounds(
+              card.locator(
+                ".measurements .sample-cards dd, .measurements time, .measurements .reading-amount",
+              ),
+            );
+            await page.evaluate(() => window.fixture.setStage("mashing"));
+            await card.locator(".mash-ph .metric-card").nth(1).waitFor();
+            await transferTextBounds(
+              card.locator(".mash-ph .metric-card dt, .mash-ph .metric-card:first-child dd"),
+            );
+            await page.evaluate(() => window.fixture.setStage("lautering"));
+            await page.evaluate(() => window.fixture.setLastSpargePortion());
+            await card.locator(".sparge-remaining dd").waitFor();
+            await transferTextBounds(
+              card.locator(
+                ".sparge-progress .metric-card dt, .sparge-progress .metric-card dd, .sparge-line h4",
+              ),
             );
             await checkActionDetails(page, card, lang, dark);
           },
@@ -1973,7 +1994,10 @@ async function main() {
                     ? ["17.52/ 18.4 L", "0.88 L", "At 20 °C", "Add 0.9 L"]
                     : ["17,52/ 18,4 л", "0,88 л", "При 20 °C", "Внести 0,9 л"];
                 assert.equal(await progress.locator(".sparge-total").textContent(), expected[0]);
-                assert.equal(await progress.locator("dd").textContent(), expected[1]);
+                assert.equal(
+                  await progress.locator(".sparge-remaining dd").textContent(),
+                  expected[1],
+                );
                 assert.equal(
                   await progress.locator(".sparge-line .sparge-end").first().textContent(),
                   expected[2],
@@ -2008,6 +2032,19 @@ async function main() {
                     batch_id: "batch-1",
                     expected_revision,
                   })),
+                );
+                await page.evaluate(() => window.fixture.setStage("mashing"));
+                await card.locator(".mash-ph .metric-card").nth(1).waitFor();
+                await transferTextBounds(
+                  card.locator(".mash-ph .metric-card dt, .mash-ph .metric-card:first-child dd"),
+                );
+                await page.evaluate(() => window.fixture.setStage("lautering"));
+                await page.evaluate(() => window.fixture.setLastSpargePortion());
+                await card.locator(".sparge-remaining dd").waitFor();
+                await transferTextBounds(
+                  card.locator(
+                    ".sparge-progress .metric-card dt, .sparge-progress .metric-card dd, .sparge-line h4",
+                  ),
                 );
                 await checkActionDetails(page, card, lang, dark);
               } else if (mode === "recipe") {

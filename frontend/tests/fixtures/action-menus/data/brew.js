@@ -165,8 +165,9 @@ const measurementStates = params.has("measurements")
   ? await fetch("./measurement-states.json").then((response) => response.json())
   : undefined;
 let state =
-  (params.has("heatMeasurements") ? measurementStates?.heatCooling : measurementStates?.boil) ??
-  snapshot("lautering");
+  measurementStates?.[
+    params.get("measurementStage") ?? (params.has("heatMeasurements") ? "heatCooling" : "boil")
+  ] ?? snapshot("lautering");
 if (spargeProgressScenario) state.sparge = sparge(2);
 if (params.has("spacingJournal")) {
   const common = { stage: state.stage, occurred_at: date };

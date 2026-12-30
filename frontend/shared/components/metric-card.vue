@@ -1,11 +1,11 @@
 <script setup lang="ts">
-defineProps<{ label: string | undefined; value: string | undefined }>();
+defineProps<{ label: string | undefined; value?: string }>();
 </script>
 
 <template>
   <div class="metric-card">
     <dt>{{ label }}</dt>
-    <dd>{{ value }}</dd>
+    <dd><slot>{{ value }}</slot></dd>
     <dd v-if="$slots.hint" class="hint"><slot name="hint" /></dd>
   </div>
 </template>

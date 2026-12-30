@@ -22,7 +22,12 @@ function readingParts(amount: string | undefined) {
 <template>
   <div class="measurement-detail" :class="{ sample: isSample }">
     <MetricGrid v-if="cards && isSample && (detail.plato || detail.ph)" class="sample-cards">
-      <MetricCard v-if="detail.plato" :label="display.sampleLabels.density" :value="detail.plato">
+      <MetricCard
+        v-if="detail.plato"
+        class="density"
+        :label="display.sampleLabels.density"
+        :value="detail.plato"
+      >
         <template v-if="detail.sg" #hint>{{ detail.sg }}</template>
       </MetricCard>
       <MetricCard v-if="detail.ph" :label="display.sampleLabels.acidity" :value="detail.ph" />

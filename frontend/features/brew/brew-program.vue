@@ -10,6 +10,8 @@ import { useBrewNoteReading } from "./brew-note-reading";
 import { brewDisplay } from "./brew-display";
 import GrainConditioning from "../planning/technology/grain/grain-conditioning.vue";
 import GrainSummary from "../planning/technology/grain/grain-summary.vue";
+import MetricCard from "../../shared/components/metric-card.vue";
+import MetricGrid from "../../shared/components/metric-grid.vue";
 import WaterSaltTable from "../water/water-salt-table.vue";
 import { useRecipeScreenUi } from "../../shared/components/recipe-screen-ui";
 
@@ -95,12 +97,32 @@ const display = computed(() => brewDisplay(i18n.value, formatting.value, props.t
   />
 
   <p v-if="section === 'brewery'" class="hint">{{ i18n.t("brew.preparation.brewery_hint") }}</p>
-  <dl v-if="section === 'brewery' || section === 'heating'">
-    <template v-if="program.mash_water">
+  <MetricGrid
+    v-if="section === 'heating' && (program.mash_water || program.heating_temperature)"
+    class="heating-metrics"
+  >
+    <MetricCard
+      v-if="program.mash_water"
+      :label="i18n.t('brew.preparation.mash_water')"
+      :value="display.quantity(program.mash_water, 'waterPlan')"
+    />
+    <MetricCard
+      v-if="program.heating_temperature"
+      :label="i18n.t('brew.preparation.heating_temperature')"
+      :value="display.quantity(program.heating_temperature, 'measurement')"
+    />
+  </MetricGrid>
+  <dl
+    v-if="
+      section === 'brewery' ||
+      (section === 'heating' && (program.initial_grain || program.initial_other_additions?.length))
+    "
+  >
+    <template v-if="section === 'brewery' && program.mash_water">
       <dt>{{ i18n.t("brew.preparation.mash_water") }}</dt>
       <dd>{{ display.quantity(program.mash_water, "waterPlan") }}</dd>
     </template>
-    <template v-if="program.heating_temperature">
+    <template v-if="section === 'brewery' && program.heating_temperature">
       <dt>{{ i18n.t("brew.preparation.heating_temperature") }}</dt>
       <dd>{{ display.quantity(program.heating_temperature, "measurement") }}</dd>
     </template>
@@ -271,6 +293,9 @@ const display = computed(() => brewDisplay(i18n.value, formatting.value, props.t
 </template>
 
 <style scoped>
+.heating-metrics {
+  margin: 0;
+}
 .rest-with-note {
   display: flex;
   flex-wrap: wrap;
