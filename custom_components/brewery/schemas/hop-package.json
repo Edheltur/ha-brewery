@@ -33,6 +33,17 @@
       "required": ["precision", "value", "source"],
       "additionalProperties": false
     },
+    "HopPurchaseDate": {
+      "title": "HopPurchaseDate",
+      "type": "object",
+      "properties": {
+        "precision": {"const": "day"},
+        "value": {"type": "string", "format": "date", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"},
+        "source": {"const": "reported"}
+      },
+      "required": ["precision", "value", "source"],
+      "additionalProperties": false
+    },
     "HopPackageForm": {
       "oneOf": [
         {
@@ -55,15 +66,37 @@
         }
       ]
     },
+    "HopCountryCode": {
+      "type": "string",
+      "description": "Country codes from the Home Assistant 20261028.4 native picker.",
+      "enum": ["AD", "AE", "AF", "AG", "AI", "AL", "AM", "AO", "AQ", "AR", "AS", "AT", "AU", "AW", "AX", "AZ", "BA", "BB", "BD", "BE", "BF", "BG", "BH", "BI", "BJ", "BL", "BM", "BN", "BO", "BQ", "BR", "BS", "BT", "BV", "BW", "BY", "BZ", "CA", "CC", "CD", "CF", "CG", "CH", "CI", "CK", "CL", "CM", "CN", "CO", "CR", "CU", "CV", "CW", "CX", "CY", "CZ", "DE", "DJ", "DK", "DM", "DO", "DZ", "EC", "EE", "EG", "EH", "ER", "ES", "ET", "FI", "FJ", "FK", "FM", "FO", "FR", "GA", "GB", "GD", "GE", "GF", "GG", "GH", "GI", "GL", "GM", "GN", "GP", "GQ", "GR", "GS", "GT", "GU", "GW", "GY", "HK", "HM", "HN", "HR", "HT", "HU", "ID", "IE", "IL", "IM", "IN", "IO", "IQ", "IR", "IS", "IT", "JE", "JM", "JO", "JP", "KE", "KG", "KH", "KI", "KM", "KN", "KP", "KR", "KW", "KY", "KZ", "LA", "LB", "LC", "LI", "LK", "LR", "LS", "LT", "LU", "LV", "LY", "MA", "MC", "MD", "ME", "MF", "MG", "MH", "MK", "ML", "MM", "MN", "MO", "MP", "MQ", "MR", "MS", "MT", "MU", "MV", "MW", "MX", "MY", "MZ", "NA", "NC", "NE", "NF", "NG", "NI", "NL", "NO", "NP", "NR", "NU", "NZ", "OM", "PA", "PE", "PF", "PG", "PH", "PK", "PL", "PM", "PN", "PR", "PS", "PT", "PW", "PY", "QA", "RE", "RO", "RS", "RU", "RW", "SA", "SB", "SC", "SD", "SE", "SG", "SH", "SI", "SJ", "SK", "SL", "SM", "SN", "SO", "SR", "SS", "ST", "SV", "SX", "SY", "SZ", "TC", "TD", "TF", "TG", "TH", "TJ", "TK", "TL", "TM", "TN", "TO", "TR", "TT", "TV", "TW", "TZ", "UA", "UG", "UM", "US", "UY", "UZ", "VA", "VC", "VE", "VG", "VI", "VN", "VU", "WF", "WS", "YE", "YT", "ZA", "ZM", "ZW"]
+    },
+    "NorthernHopCountry": {
+      "type": "string",
+      "description": "HA picker codes wholly north of the equator by Natural Earth 5.1.2 Admin 0 Map Units, grouped by ISO_A2_EH.",
+      "enum": ["AD", "AE", "AF", "AG", "AI", "AL", "AM", "AT", "AW", "AX", "AZ", "BA", "BB", "BD", "BE", "BF", "BG", "BH", "BJ", "BL", "BM", "BN", "BQ", "BS", "BT", "BY", "BZ", "CA", "CF", "CH", "CI", "CM", "CN", "CR", "CU", "CV", "CW", "CY", "CZ", "DE", "DJ", "DK", "DM", "DO", "DZ", "EE", "EG", "EH", "ER", "ES", "ET", "FI", "FM", "FO", "FR", "GB", "GD", "GE", "GF", "GG", "GH", "GI", "GL", "GM", "GN", "GP", "GR", "GT", "GU", "GW", "GY", "HK", "HN", "HR", "HT", "HU", "IE", "IL", "IM", "IN", "IQ", "IR", "IS", "IT", "JE", "JM", "JO", "JP", "KG", "KH", "KN", "KP", "KR", "KW", "KY", "KZ", "LA", "LB", "LC", "LI", "LK", "LR", "LT", "LU", "LV", "LY", "MA", "MC", "MD", "ME", "MF", "MH", "MK", "ML", "MM", "MN", "MO", "MP", "MQ", "MR", "MS", "MT", "MX", "MY", "NE", "NG", "NI", "NL", "NO", "NP", "OM", "PA", "PH", "PK", "PL", "PM", "PR", "PS", "PT", "PW", "QA", "RO", "RS", "RU", "SA", "SD", "SE", "SG", "SI", "SJ", "SK", "SL", "SM", "SN", "SR", "SS", "ST", "SV", "SX", "SY", "TC", "TD", "TG", "TH", "TJ", "TM", "TN", "TR", "TT", "TW", "UA", "US", "UZ", "VA", "VC", "VE", "VG", "VI", "VN", "YE"]
+    },
+    "SouthernHopCountry": {
+      "type": "string",
+      "description": "HA picker codes wholly south of the equator by Natural Earth 5.1.2 Admin 0 Map Units, grouped by ISO_A2_EH.",
+      "enum": ["AO", "AQ", "AR", "AS", "AU", "BI", "BO", "BV", "BW", "CC", "CK", "CL", "CX", "FJ", "FK", "GS", "HM", "IO", "KM", "LS", "MG", "MU", "MW", "MZ", "NA", "NC", "NF", "NR", "NU", "NZ", "PE", "PF", "PG", "PN", "PY", "RE", "RW", "SB", "SC", "SH", "SZ", "TF", "TK", "TL", "TO", "TV", "TZ", "UY", "VU", "WF", "WS", "YT", "ZA", "ZM", "ZW"]
+    },
     "HopGrowingOrigin": {
       "title": "HopGrowingOrigin",
       "type": "object",
       "properties": {
-        "place": {"type": "string", "pattern": "\\S"},
-        "source": {"const": "reported"},
-        "hemisphere": {"enum": ["north", "south"]}
+        "country_code": {"$ref": "#/$defs/HopCountryCode"},
+        "hemisphere": {"enum": ["north", "south"], "description": "Manually reported when country does not determine the hemisphere."}
       },
-      "required": ["place", "source"],
+      "minProperties": 1,
+      "if": {
+        "required": ["country_code"],
+        "properties": {"country_code": {"anyOf": [
+          {"$ref": "#/$defs/NorthernHopCountry"},
+          {"$ref": "#/$defs/SouthernHopCountry"}
+        ]}}
+      },
+      "then": {"not": {"required": ["hemisphere"]}},
       "additionalProperties": false
     },
     "HopHarvestYear": {
@@ -110,7 +143,7 @@
         "harvest_year": {"$ref": "#/$defs/HopHarvestYear"},
         "industrial_packed": {"$ref": "#/$defs/HopPackageDate"},
         "retail_repacked": {"$ref": "#/$defs/HopPackageDate"},
-        "purchased": {"$ref": "#/$defs/HopPackageDate"},
+        "purchased": {"$ref": "#/$defs/HopPurchaseDate"},
         "retail_storage": {"$ref": "#/$defs/HopRetailStorage"},
         "home_storage": {"$ref": "#/$defs/HopHomeStorage"},
         "notes": {"type": "string"}

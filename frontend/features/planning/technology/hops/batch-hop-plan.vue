@@ -1170,6 +1170,7 @@ const showCalculation = useDelayedPending(() => calculationPending.value);
         :hass="hass"
         :context-key="`${batch.batch.id}:${picker.index}`"
         :selected-id="rows[picker.index]?.dose.package_id"
+        :initial-name="rows[picker.index]?.dose.variety"
         :writable="!blocked"
         @close="closePicker"
         @select="selectPackage"

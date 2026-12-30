@@ -19,6 +19,7 @@ const groups = {
   textInputs: ["ha-input", "ha-textarea"],
   checkbox: ["ha-checkbox"],
   picker: ["ha-select"],
+  countryPicker: ["ha-country-picker"],
   buttonToggle: ["ha-button-toggle-group"],
   dialog: ["ha-dialog", "ha-dialog-footer"],
   expansion: ["ha-expansion-panel"],
@@ -42,6 +43,7 @@ const registrationTimeout = 5_000;
 
 type ButtonCard = CustomElementConstructor & { getConfigElement: () => Promise<HTMLElement> };
 export type LoaderSelector =
+  | { country: Record<string, never> }
   | { select: { options: string[]; mode?: "dropdown" } }
   | { text: { multiline: true } }
   | { button_toggle: { options: string[] } };
@@ -92,6 +94,7 @@ async function load(
   const timeout = setTimeout(() => lifetime.abort(), registrationTimeout);
   try {
     const loaders: Partial<Record<HaComponentGroup, LoaderSelector>> = {
+      countryPicker: { country: {} },
       radios: { select: { options: [] } },
       buttonToggle: { button_toggle: { options: [] } },
       picker: { select: { mode: "dropdown", options: [] } },

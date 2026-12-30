@@ -98,8 +98,8 @@ def hop_identity(
             result["form"] = "pellet" if form["kind"] == "pellet" else "leaf"
         if (year := facts.get("harvest_year")) is not None:
             result["year"] = str(year["value"])
-        if (origin := facts.get("growing_origin")) is not None:
-            result["origin"] = origin["place"]
+        if (code := facts.get("growing_origin", {}).get("country_code")) is not None:
+            result["origin"] = code
     return result, aa is not None
 
 

@@ -1,6 +1,6 @@
 {
   "basis_version": 1,
-  "input_basis": "ee2bdad3ee6e94d5a4da1bd6b8f9a47b8afe357ca3593685001bd9018aa8cd46",
+  "input_basis": "c2296b11133936fb0113eff2d32e7ffa828a30acc87cdb1b7202ae06be8baf67",
   "model_version": "smph-1",
   "age_days": 42,
   "inputs": {
@@ -49,7 +49,7 @@
       "grams": 25,
       "minute": 30,
       "fact_id": "hop",
-      "evaluated_on": "2026-12-09",
+      "evaluated_on": "2026-11-22",
       "aa_pct": 6,
       "remaining_aa_pct": 5.927124608591022
     }

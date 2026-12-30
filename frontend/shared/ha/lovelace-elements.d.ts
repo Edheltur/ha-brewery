@@ -60,6 +60,12 @@ declare module "vue" {
       disabled: boolean;
       onChange?: (event: Event) => void;
     }>;
+    "ha-country-picker": Element<{
+      value?: string;
+      label?: string;
+      disabled?: boolean;
+      onValueChanged?: (event: CustomEvent<{ value?: string }>) => void;
+    }>;
     "ha-input": Element<{
       type: "text";
       appearance: "outlined" | "material";

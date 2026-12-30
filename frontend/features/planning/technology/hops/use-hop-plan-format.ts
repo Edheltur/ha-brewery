@@ -55,7 +55,7 @@ export function useHopPlanFormat() {
   function passportBasis(passport: PackageSnapshot["passport"]) {
     const { growing_origin, harvest_year, purchased, retail_repacked } = passport.facts;
     return [
-      growing_origin?.place,
+      growing_origin?.country_code,
       harvest_year?.value,
       purchased &&
         `${t("hop_passport.purchase")} ${civilDate(purchased.value, purchased.precision)}`,
@@ -77,7 +77,13 @@ export function useHopPlanFormat() {
       material,
       assessed,
       `F ${agingFactor(aging.factor)}`,
-      aging.purchase && `${t("hop_passport.month_basis")} (${civilDate(aging.purchase)})`,
+      aging.reported_intervals?.length &&
+        `${t("hop_passport.month_basis")} (${[
+          aging.start_source === "industrial_date" ? civilDate(aging.start) : "",
+          aging.retail ? civilDate(aging.retail) : "",
+        ]
+          .filter(Boolean)
+          .join(" · ")})`,
       aging.retail === null && t("hop_passport.unknown_repacking_basis"),
       aging.retail &&
         `${t("hop_passport.retail_temp")} ${[
@@ -95,7 +101,7 @@ export function useHopPlanFormat() {
             ? t(`hop_passport.${home.packaging}`)
             : t("hop_passport.packaging_default"),
         ].join(" · ")}`,
-    ].filter(Boolean);
+    ].filter((line): line is string => Boolean(line));
   }
 
   function snapshotBasis(snapshot: PackageSnapshot, includePassport = true) {

@@ -64,7 +64,10 @@ function mount(
     language: "en",
     user: { id: user, is_admin: admin },
     connection,
-    callWS: <T>(message: Record<string, unknown>) => request(message) as Promise<T>,
+    callWS: <T>(message: Record<string, unknown>) =>
+      (message.type === "brewery/hop_packages/preview"
+        ? Promise.resolve({ unavailable_reason: "missing_start" })
+        : request(message)) as Promise<T>,
   };
   card.hass = hass;
   document.body.append(card);

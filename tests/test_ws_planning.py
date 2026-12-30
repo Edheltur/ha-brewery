@@ -222,8 +222,8 @@ class PlanningWebSocketTest(WebSocketTestCase):
                 "observed_on": "2026-07-13",
                 "declared_aa_pct": 9,
                 "purchased": {
-                    "value": "2026-07",
-                    "precision": "month",
+                    "value": "2026-07-07",
+                    "precision": "day",
                     "source": "reported",
                 },
                 "industrial_packed": {

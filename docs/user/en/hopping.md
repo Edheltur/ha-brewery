@@ -23,7 +23,9 @@ An assigned package shows its variety, label AA and remaining AA when available.
 
 ![Hop plan editor with manual entry and an assigned package](images/hop-plan-editor.png)
 
-Enter the month and year of purchase, industrial packaging and retail repacking when known. If the retail pack gives only a manufacture date, enter its month and year as the repacking date. The estimate uses a representative day for each month and assumes barrier packaging at the shop (SF=0.5). When the repacking date is unknown, the estimate uses industrial storage conditions up to purchase. Open **Calculation basis** to see those days and assumptions. A new passport uses the Home Assistant date at submission. Editing keeps the original observation date. The variety card shows countries in the interface language when recognized. If it lists exactly one recognized country, you can copy it into the growing location. You can also enter the location yourself. Choose the hemisphere separately.
+Enter the exact calendar day of purchase and the month and year of industrial packaging and retail repacking, when known. If the retail pack gives only a manufacture date, enter its month and year as the repacking date. The estimate picks a representative packaging day within the interval allowed by the actual purchase date and assumes barrier packaging at the shop (SF=0.5). When the repacking date is unknown, the estimate uses industrial storage conditions up to purchase. Open **Calculation basis** to see those days and assumptions. A new passport uses the Home Assistant date at submission. Editing keeps the original observation date. The variety card shows countries in the interface language when recognized. Selecting a card with one recognized country suggests that country in the draft. You can change or clear it before saving.
+
+Choose the growing country with the Home Assistant picker. For a country with a defined hemisphere, the field is hidden. You can choose a hemisphere manually when it cannot be inferred.
 
 Changes to dry sugar inputs such as lactose invalidate the saved forecast. After an update, older saved forecasts may also require reconfirmation. The editor keeps the saved doses and package assignments when the hop additions still match. Review and save the plan again, or explicitly choose the recipe hops when starting the brew.
 
@@ -31,7 +33,7 @@ The editor keeps the forecast, comparison and range while the session and calcul
 
 The passport, plan, and report show the aging factor F with up to four decimal places. The passport shows remaining AA in 0.1 percentage-point steps. The comparison rounds doses to 0.1 g and calculated volumes to 0.01 L. Applying a suggestion or saving a manual dose uses the full numeric value.
 
-The summary and calculation basis use the same label for each pinned package. When variety, timing and displayed AA coincide, look for details such as purchase month or a package number. The delete dialog names the saved package. Cancel, Escape or Back returns to your draft.
+The summary and calculation basis use the same label for each pinned package. When variety, timing and displayed AA coincide, look for details such as purchase date or a package number. The delete dialog names the saved package. Cancel, Escape or Back returns to your draft.
 
 ## Interpret IBU estimates
 
@@ -62,3 +64,9 @@ If Home Assistant does not confirm a change, choose **Check saved doses**, even 
 ![Target and current forecast before searching](images/brew-hop-current.png)
 
 ![Inline comparison of current and proposed hop doses](images/brew-hop-refinement.png)
+
+## Upgrading from an early RC
+
+Early 2.0.0 RC hop passports used a month-only purchase date or a free-text `place` for the growing location. A batch that pins such a passport in its `hop_plan` can become unreadable as a whole. Its brew log, report and BeerJSON export can also become unavailable. Stored records remain on disk. The new version does not automatically delete, migrate or read records in the old format.
+
+Before upgrading, make a backup of your early RC database or export the data you need while it is still accessible. Use a clean Brewery database for the new version.

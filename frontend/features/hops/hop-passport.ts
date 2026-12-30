@@ -5,13 +5,13 @@ export type HopPassport = PackageCommand["result"];
 export type HopFacts = PackageCommand["request"]["facts"];
 export type HopSelection = PackageCommand["request"]["selection"];
 export type HopCandidate = Commands["brewery/hop_packages/search"]["result"][number];
-export type HopDate = NonNullable<HopFacts["retail_repacked"]>;
+export type HopDate = NonNullable<HopFacts["retail_repacked"] | HopFacts["purchased"]>;
 
 export function passportDisplayKey(facts: HopFacts) {
   return JSON.stringify([
     facts.name,
     facts.declared_aa_pct,
-    facts.growing_origin?.place,
+    facts.growing_origin?.country_code,
     facts.harvest_year?.value,
     facts.retail_repacked?.value,
     facts.purchased?.value,
@@ -72,8 +72,11 @@ export function validCalendar(value: string) {
   if (!match || match[1] === "0000") return false;
   if (!match[3]) return true;
   const day = Number(match[3]);
-  const date = new Date(value + "T00:00:00Z");
-  return day > 0 && date.getUTCDate() === day;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  return day > 0 && day <= days[month - 1];
 }
 
 export function passportDateToday(timeZone?: string) {

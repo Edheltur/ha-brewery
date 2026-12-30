@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import countrySchema from "../../../custom_components/brewery/schemas/hop-package.json";
 import { pencilIcon } from "../../shared/components/pencil-icon";
 import { useDelayedPending } from "../../shared/components/use-delayed-pending";
 import { createQuantityFormatter } from "../../shared/formatting/quantity-format";
@@ -27,6 +28,7 @@ import {
   readPassportDeadline,
   validCalendar,
   type HopCandidate,
+  type HopDate,
   type HopFacts,
   type HopPassport,
   type HopSelection,
@@ -35,6 +37,7 @@ import {
 const props = defineProps<{
   hass: HomeAssistant;
   passport?: HopPassport;
+  initialName?: string;
   disabled: boolean;
   cancelDisabled?: boolean;
   saving?: boolean;
@@ -62,11 +65,13 @@ const existing = props.passport?.package;
 const facts = reactive<HopFacts>(
   existing
     ? structuredClone(toRaw(existing.facts))
-    : { name: "", observed_on: passportDateToday(props.hass.config?.time_zone) },
+    : {
+        name: props.initialName ?? "",
+        observed_on: passportDateToday(props.hass.config?.time_zone),
+      },
 );
 const aa = ref(facts.declared_aa_pct === undefined ? "" : format.value(facts.declared_aa_pct));
 const year = ref(facts.harvest_year?.value.toString() ?? "");
-const earliestYear = ref<number>();
 const currentYear = computed(() =>
   Number(
     (existing ? passportDateToday(props.hass.config?.time_zone) : facts.observed_on).slice(0, 4),
@@ -74,20 +79,53 @@ const currentYear = computed(() =>
 );
 const harvestYears = computed(() => {
   const current = currentYear.value;
-  const first = earliestYear.value ?? Math.max(1, current - 15);
-  const known = Number(year.value);
+  const first = Math.max(1, current - 15);
   const years = Array.from({ length: current - first + 1 }, (_, index) => current - index);
-  if (known && !years.includes(known)) years.push(known);
   return [
     { value: "", label: t("hop_passport.unknown") },
-    ...years.sort((a, b) => b - a).map((value) => ({ value: String(value), label: String(value) })),
+    ...years.map((value) => ({ value: String(value), label: String(value) })),
   ];
 });
-function showEarlierYears() {
-  const current = currentYear.value;
-  earliestYear.value = Math.max(1, (earliestYear.value ?? current - 15) - 25);
+const countryPicker = useTemplateRef<HTMLElement>("countryPicker");
+type CountryCode = NonNullable<NonNullable<HopFacts["growing_origin"]>["country_code"]>;
+function isCountryCode(value: string): value is CountryCode {
+  return countrySchema.$defs.HopCountryCode.enum.includes(value);
 }
-const place = ref(facts.growing_origin?.place ?? "");
+const country = ref<CountryCode | "">(facts.growing_origin?.country_code ?? "");
+let countryEdited = Boolean(existing);
+const automaticHemisphere = computed(() => {
+  const { NorthernHopCountry, SouthernHopCountry } = countrySchema.$defs;
+  if (NorthernHopCountry.enum.includes(country.value)) return "north";
+  if (SouthernHopCountry.enum.includes(country.value)) return "south";
+  return undefined;
+});
+const clearIcon =
+  "M18 7.41 16.59 6 12 10.59 7.41 6 6 7.41 10.59 12 6 16.59 7.41 18 12 13.41 16.59 18 18 16.59 13.41 12z";
+const unlinkIcon =
+  "M17 7h-3v2h3a3 3 0 0 1 0 6h-1l2 2a5 5 0 0 0-1-10M3.3 2 2 3.3l4 4A5 5 0 0 0 7 17h3v-2H7a3 3 0 0 1 .7-5.9l11 11L20 18.8 3.3 2z";
+function clearCountry() {
+  changeCountry("");
+  countryPicker.value?.focus();
+}
+function changeCountry(value: string) {
+  countryEdited = true;
+  setCountry(value);
+}
+function setDate(key: "purchased" | "industrial_packed" | "retail_repacked", value?: HopDate) {
+  if (!value) delete facts[key];
+  else if (key === "purchased" && value.precision === "day") facts[key] = value;
+  else if (key !== "purchased" && value.precision === "month") facts[key] = value;
+}
+function setCountry(value: string) {
+  if (value === country.value) return;
+  country.value = isCountryCode(value) ? value : "";
+  hemisphere.value = "";
+}
+const { state: countryPickerState } = useHaComponents(
+  () => ["countryPicker"],
+  () => props.hass,
+  () => editorHost.value,
+);
 const hemisphere = ref<"north" | "south" | "">(facts.growing_origin?.hemisphere ?? "");
 const form = ref<NonNullable<HopFacts["form"]>["kind"] | "">(facts.form?.kind ?? "");
 const formLabel = ref(facts.form?.kind === "unsupported" ? facts.form.label : "");
@@ -154,6 +192,14 @@ function select(card: HopCandidate | null) {
   finishSearch();
   chosen.value = card ?? undefined;
   selection.value = card?.key ?? null;
+  if (card && !countryEdited) {
+    const [name] = card.countries;
+    setCountry(
+      card.countries.length === 1 && Object.hasOwn(catalogCountries, name)
+        ? catalogCountries[name]
+        : "",
+    );
+  }
 }
 
 const card = computed(() =>
@@ -194,10 +240,6 @@ function localizedCountry(value: string) {
 function countryName(value: string) {
   return localizedCountry(value) ?? value;
 }
-const proposedPlace = computed(() => {
-  const countries = card.value?.countries;
-  return countries?.length === 1 ? localizedCountry(countries[0]) : undefined;
-});
 function catalogAlpha(value: HopCandidate["aa_pct"] | undefined) {
   if (value?.kind === "point") return `${format.value(value.value)} %`;
   if (value?.kind === "range") return `${format.value(value.min)}–${format.value(value.max)} %`;
@@ -217,9 +259,10 @@ const checkedFacts = computed(() => {
     !validCalendar(result.observed_on) ||
     (aa.value.trim() && (number === undefined || number < 0 || number > 100)) ||
     (year.value && (!/^\d{1,4}$/.test(year.value) || harvest < 1)) ||
-    (hemisphere.value && !place.value.trim()) ||
     (form.value === "unsupported" && !formLabel.value.trim()) ||
-    [result.industrial_packed, result.retail_repacked, result.purchased].some(
+    (result.purchased &&
+      (!validCalendar(result.purchased.value) || result.purchased.value.length !== 10)) ||
+    [result.industrial_packed, result.retail_repacked].some(
       (date) => date && (!validCalendar(date.value) || date.value.length !== 7),
     )
   )
@@ -228,12 +271,11 @@ const checkedFacts = computed(() => {
   else result.declared_aa_pct = number;
   if (year.value) result.harvest_year = { value: harvest, source: "reported" };
   else delete result.harvest_year;
-  if (place.value.trim()) {
+  const manual = automaticHemisphere.value ? "" : hemisphere.value;
+  if (country.value || manual) {
     result.growing_origin = {
-      place:
-        place.value === existing?.facts.growing_origin?.place ? place.value : place.value.trim(),
-      source: "reported",
-      ...(hemisphere.value ? { hemisphere: hemisphere.value } : {}),
+      ...(country.value ? { country_code: country.value } : {}),
+      ...(manual ? { hemisphere: manual } : {}),
     };
   } else delete result.growing_origin;
   if (form.value === "unsupported") {
@@ -255,24 +297,27 @@ const checkedFacts = computed(() => {
   return result;
 });
 type Preview = Commands["brewery/hop_packages/preview"]["result"];
-const preview = ref<Preview>();
+const settledPreview = ref<{ result: Preview; facts: HopFacts }>();
+const preview = computed(() => settledPreview.value?.result);
+const previewFacts = computed(() => settledPreview.value?.facts);
+const previewPending = ref(false);
+const previewSpinner = ref(false);
 const previewFailed = ref(false);
 const observationRefreshed = ref(false);
 const refreshingObservation = computed(
-  () =>
-    observationRefreshed.value &&
-    Boolean(checkedFacts.value) &&
-    !preview.value &&
-    !previewFailed.value,
+  () => observationRefreshed.value && Boolean(checkedFacts.value) && previewPending.value,
 );
-const refreshIndicator = useDelayedPending(() => refreshingObservation.value);
 const issue = computed(() => hopAgingReason(preview.value?.unavailable_reason));
 watch(
-  [checkedFacts, selection, () => props.disabled],
+  [checkedFacts, selection, () => props.disabled, () => props.hass.connection],
   ([data, key, disabled], _, cleanup) => {
-    preview.value = undefined;
     previewFailed.value = false;
+    previewSpinner.value = false;
+    previewPending.value = Boolean(data && !disabled);
     if (!data || disabled) return;
+    const spinner = setTimeout(() => {
+      previewSpinner.value = true;
+    }, 500);
     let current = true;
     const timer = setTimeout(async () => {
       try {
@@ -286,14 +331,24 @@ watch(
             ...(key === undefined ? {} : { selection: key }),
           }),
         );
-        if (current) preview.value = result;
+        if (current) settledPreview.value = { result, facts: data };
       } catch {
-        if (current) previewFailed.value = true;
+        if (current) {
+          settledPreview.value = undefined;
+          previewFailed.value = true;
+        }
+      } finally {
+        if (current) {
+          clearTimeout(spinner);
+          previewSpinner.value = false;
+          previewPending.value = false;
+        }
       }
     }, 350);
     cleanup(() => {
       current = false;
       clearTimeout(timer);
+      clearTimeout(spinner);
     });
   },
   { immediate: true, flush: "sync" },
@@ -333,6 +388,9 @@ function setTemperature(key: "home_storage" | "retail_storage", value: string) {
     facts.retail_storage = next;
   }
 }
+function setNotes(value: string) {
+  if (value !== (facts.notes ?? "")) facts.notes = value;
+}
 function setHomePackaging(value: "" | "vacuum" | "air") {
   const next: { packaging?: "vacuum" | "air" } = { ...facts.home_storage };
   if (value) next.packaging = value;
@@ -351,7 +409,7 @@ function save() {
     }
   }
   const data = checkedFacts.value;
-  if (observationRefreshed.value && data && !preview.value && !previewFailed.value) return;
+  if (previewPending.value) return;
   invalid.value = !data;
   if (data)
     emit(
@@ -395,9 +453,13 @@ function save() {
       >
         <ha-spinner v-if="searchIndicator" aria-hidden="true" />
       </ha-icon-button>
-      <ha-button type="button" appearance="plain" :disabled.prop="disabled" @click="select(null)">
-        {{ t("hop_passport.remove_card") }}
-      </ha-button>
+      <ha-icon-button
+        :path="unlinkIcon"
+        :label="t('hop_passport.remove_card')"
+        :title="t('hop_passport.remove_card')"
+        :disabled.prop="disabled"
+        @click="select(null)"
+      />
     </div>
     <div v-else class="actions">
       <ha-button
@@ -473,29 +535,28 @@ function save() {
           @input="formLabel = ($event.currentTarget as HTMLInputElement).value"
         />
       </label>
-      <label>
-        <ha-input
-          type="text"
-          appearance="material"
+      <div class="country-row">
+        <ha-country-picker
+          v-if="countryPickerState === 'ready'"
+          ref="countryPicker"
           :label.prop="t('hop_passport.origin')"
-          v-bind="{ 'accessible-label': t('hop_passport.origin') }"
-          :value.prop="place"
-          :invalid.prop="false"
-          :required.prop="false"
+          :value.prop="country || undefined"
           :disabled.prop="disabled"
-          @input="place = ($event.currentTarget as HTMLInputElement).value"
+          @value-changed="
+            changeCountry(($event as CustomEvent<{ value?: string }>).detail.value ?? '')
+          "
         />
-      </label>
-      <ha-button
-        v-if="proposedPlace && !place.trim()"
-        type="button"
-        appearance="plain"
-        :disabled.prop="disabled"
-        @click="place = proposedPlace"
-      >
-        {{ t("hop_passport.use_place") }} {{ proposedPlace }}
-      </ha-button>
+        <span v-else>{{ t("hop_passport.origin") }}</span>
+        <ha-icon-button
+          :path="clearIcon"
+          :label="t('hop_passport.clear_country')"
+          :title="t('hop_passport.clear_country')"
+          :disabled.prop="disabled || !country"
+          @click="clearCountry"
+        />
+      </div>
       <PassportSelect
+        v-if="!automaticHemisphere"
         :hass="hass"
         :label="t('hop_passport.hemisphere')"
         :value="hemisphere"
@@ -511,15 +572,6 @@ function save() {
         :disabled="disabled"
         @change="year = $event"
       />
-      <ha-button
-        v-if="earliestYear !== 1"
-        type="button"
-        appearance="plain"
-        :disabled.prop="disabled"
-        @click="showEarlierYears"
-      >
-        {{ t("hop_passport.earlier_years") }}
-      </ha-button>
       <PassportDate
         v-for="entry in [
           ['industrial_packed', 'industrial'],
@@ -530,16 +582,14 @@ function save() {
         :value="facts[entry[0]]"
         :label="t(`hop_passport.${entry[1]}`)"
         :clear-label="t('hop_passport.clear_date')"
-        :format-hint="t('hop_passport.month_year')"
+        :precision="entry[0] === 'purchased' ? 'day' : 'month'"
+        :format-hint="
+          t(entry[0] === 'purchased' ? 'hop_passport.calendar_day' : 'hop_passport.month_year')
+        "
         @validity="dateValidity[entry[0]] = $event"
         :hint="entry[0] === 'retail_repacked' ? t('hop_passport.retail_date_hint') : undefined"
         :disabled="disabled"
-        @change="
-          (value) => {
-            if (!value) delete facts[entry[0]];
-            else facts[entry[0]] = value;
-          }
-        "
+        @change="setDate(entry[0], $event)"
       />
     </div>
     <div
@@ -579,48 +629,52 @@ function save() {
         @change="setHomePackaging($event)"
       />
     </div>
-    <p v-if="preview?.unavailable_reason || previewFailed" role="status">
-      {{ t("hop_passport.aging_unavailable") }}.
-      {{ issue ? t(`hop_passport.${issue}`) : "" }}
-    </p>
-    <p v-else-if="preview?.aging" role="status">
-      {{ t("hop_passport.aging_estimate") }} ·
-      {{ displayDay(preview.evaluated_on) }}
-      · F
-      {{ quantities.number(preview.aging.factor, "1", "hopAgingFactor") }}
-      <template v-if="preview.aging.remaining_aa !== null">
-        · {{ t("hop_passport.remaining_aa") }}
-        {{ quantities.number(preview.aging.remaining_aa * 100, "%", "hopRemainingAlpha") }} %
-      </template>
-      <template v-else> · {{ t("hop_passport.unknown_aa") }}</template>
-    </p>
-    <ha-expansion-panel v-if="preview?.aging" :header="t('hop_passport.basis')">
+    <div class="estimate-row">
+      <p v-if="preview?.unavailable_reason || previewFailed" role="status">
+        {{ t("hop_passport.aging_unavailable") }}.
+        {{ issue ? t(`hop_passport.${issue}`) : "" }}
+      </p>
+      <p v-else-if="preview?.aging" role="status">
+        {{ t("hop_passport.aging_estimate") }} ·
+        {{ displayDay(preview.evaluated_on) }}
+        · F
+        {{ quantities.number(preview.aging.factor, "1", "hopAgingFactor") }}
+        <template v-if="preview.aging.remaining_aa !== null">
+          · {{ t("hop_passport.remaining_aa") }}
+          {{ quantities.number(preview.aging.remaining_aa * 100, "%", "hopRemainingAlpha") }} %
+        </template>
+        <template v-else> · {{ t("hop_passport.unknown_aa") }}</template>
+      </p>
+      <span v-else></span>
+      <ha-spinner v-if="previewSpinner" aria-hidden="true" />
+    </div>
+    <ha-expansion-panel v-if="preview?.aging && previewFacts" :header="t('hop_passport.basis')">
       <div class="storage">
-        <p v-if="!facts.retail_repacked">{{ t("hop_passport.unknown_repacking_basis") }}</p>
-        <p>{{ t("hop_passport.month_basis") }}</p>
+        <p v-if="!previewFacts.retail_repacked">{{ t("hop_passport.unknown_repacking_basis") }}</p>
+        <p v-if="preview.aging.reported_intervals.length">{{ t("hop_passport.month_basis") }}</p>
         <p>{{ t("hop_passport.storage_start") }} · {{ displayDay(preview.aging.start) }}</p>
         <p v-if="preview.aging.retail">
           {{ t("hop_passport.retail") }} · {{ displayDay(preview.aging.retail) }}
         </p>
         <p>{{ t("hop_passport.purchase") }} · {{ displayDay(preview.aging.purchase) }}</p>
-        <p v-if="preview.aging.period_days[1] > 0">
-          {{ t("hop_passport.retail_packaging") }} ·
-          {{ t("hop_passport.retail_vacuum_assumption") }}
+        <p>
+          {{ t("hop_passport.in_store") }} ·
+          {{ previewFacts.retail_storage?.temperature_c ?? "+4" }} °C
+          <template v-if="previewFacts.retail_storage?.temperature_c === undefined"
+            >({{ t("hop_passport.assumption") }})</template
+          >
+          · {{ t("hop_passport.retail_vacuum_assumption") }}
         </p>
-        <p
-          v-if="
-            preview.aging.period_days[1] > 0 && facts.retail_storage?.temperature_c === undefined
-          "
-        >
-          {{ t("hop_passport.retail_default") }}
-        </p>
-        <p
-          v-if="preview.aging.period_days[2] > 0 && facts.home_storage?.temperature_c === undefined"
-        >
-          {{ t("hop_passport.home_default") }}
-        </p>
-        <p v-if="preview.aging.period_days[2] > 0 && !facts.home_storage?.packaging">
-          {{ t("hop_passport.packaging_default") }}
+        <p>
+          {{ t("hop_passport.at_home") }} ·
+          {{ previewFacts.home_storage?.temperature_c ?? "−18" }} °C
+          <template v-if="previewFacts.home_storage?.temperature_c === undefined"
+            >({{ t("hop_passport.assumption") }})</template
+          >
+          · {{ t(`hop_passport.${previewFacts.home_storage?.packaging ?? "vacuum"}`) }}
+          <template v-if="!previewFacts.home_storage?.packaging"
+            >({{ t("hop_passport.assumption") }})</template
+          >
         </p>
       </div>
     </ha-expansion-panel>
@@ -629,7 +683,7 @@ function save() {
       :label.prop="t('hop_passport.notes')"
       :value.prop="facts.notes ?? ''"
       :disabled.prop="disabled"
-      @input="facts.notes = ($event.currentTarget as HTMLTextAreaElement).value"
+      @input="setNotes(($event.currentTarget as HTMLTextAreaElement).value)"
     />
     <label v-else class="native-notes">
       <span>{{ t("hop_passport.notes") }}</span>
@@ -656,8 +710,8 @@ function save() {
       <ha-button
         type="button"
         variant="brand"
-        :loading.prop="Boolean(saving || refreshIndicator)"
-        :disabled.prop="disabled || saveDisabled || refreshingObservation"
+        :loading.prop="Boolean(saving)"
+        :disabled.prop="disabled || saveDisabled || previewPending"
         @click="save"
         >{{ t("ui.actions.save") }}</ha-button
       >
@@ -725,9 +779,23 @@ textarea {
   background: transparent;
   border: 0;
 }
+.estimate-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 16px;
+  gap: var(--ha-space-2, 8px);
+  align-items: center;
+}
+.estimate-row ha-spinner {
+  --ha-spinner-size: 16px;
+  grid-column: 2;
+}
+.country-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
 .selected-card {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: var(--ha-space-2, 8px);
 }

@@ -9,6 +9,7 @@ withDefaults(
     hass: HomeAssistant;
     contextKey: string;
     selectedId?: string;
+    initialName?: string;
     writable?: boolean;
   }>(),
   { writable: true },
@@ -28,6 +29,7 @@ defineExpose({ back: () => session.value?.back() });
     :key="JSON.stringify([contextKey, hass.user?.id])"
     :hass="hass"
     :selected-id="selectedId"
+    :initial-name="initialName"
     :writable="writable"
     @select="emit('select', $event)"
     @close="emit('close')"

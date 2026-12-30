@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { onMounted, ref, useTemplateRef } from "vue";
+import { computed, onMounted, ref, useTemplateRef } from "vue";
 import { validCalendar, type HopDate } from "./hop-passport";
 
 const props = defineProps<{
   label: string;
+  precision: HopDate["precision"];
   clearLabel: string;
   formatHint: string;
   hint?: string;
@@ -18,6 +19,7 @@ const clearIcon =
   "M18 7.41 16.59 6 12 10.59 7.41 6 6 7.41 10.59 12 6 16.59 7.41 18 12 13.41 16.59 18 18 16.59 13.41 12z";
 const input = useTemplateRef<HTMLInputElement>("input");
 const invalid = ref(false);
+const inputType = computed(() => (props.precision === "day" ? "date" : "month"));
 onMounted(() => {
   // A native month input owns its segmented draft, including a partial value
   // that Chromium exposes as an empty string with badInput set.
@@ -33,11 +35,12 @@ function change(event: Event) {
   const field = event.currentTarget as HTMLInputElement;
   const valid =
     field.validity.valid &&
-    (!field.value || (field.value.length === 7 && validCalendar(field.value)));
+    (!field.value ||
+      (field.value.length === (props.precision === "day" ? 10 : 7) && validCalendar(field.value)));
   setValidity(valid);
   if (!valid || field.value === (props.value?.value ?? "")) return;
   if (!field.value) emit("change", undefined);
-  else emit("change", { precision: "month", value: field.value, source: "reported" });
+  else emit("change", { precision: props.precision, value: field.value, source: "reported" });
 }
 
 function clear() {
@@ -53,10 +56,10 @@ function clear() {
     <div class="date-row">
       <label>
         <span>{{ label }} · {{ formatHint }}</span>
-        <!-- ha-native-allow input[type=month] | Native month calendar preserves partial keyboard edits for harvest and storage dates -->
+        <!-- ha-native-allow input[:type=inputType] | Native segmented calendar preserves partial keyboard edits for harvest and storage dates -->
         <input
           ref="input"
-          type="month"
+          :type="inputType"
           :aria-invalid="invalid"
           :aria-label="label"
           :disabled="disabled"
