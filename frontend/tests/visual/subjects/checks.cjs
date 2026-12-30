@@ -19,6 +19,22 @@ module.exports = async function runSubject(name, scenarios, url, withPage) {
     return true;
   }
 
+  if (name === "carbonation-navigation") {
+    const { carbonation } = require("./batch-navigation.cjs");
+    for (const [width, language, history] of [
+      [320, "en", true],
+      [360, "ru", true],
+      [320, "ru", false],
+    ]) {
+      await withPage(
+        { viewport: { width: width + 24, height: 900 } },
+        (page) => carbonation(page, url, language, history),
+        language,
+      );
+    }
+    return true;
+  }
+
   if (name === "carbonation-timeline") {
     const timeline = require("./carbonation-timeline.cjs");
     for (const width of [320, 360]) {

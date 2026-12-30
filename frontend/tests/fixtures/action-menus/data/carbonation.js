@@ -81,7 +81,13 @@ function snapshot(id, carbonationBatches, recipe) {
 const primingPrecision = params.has("primingPrecision");
 export const carbonationActions = params.has("carbonationActions") || primingPrecision;
 const carbonationWrites = [];
+const carbonationReads = [];
+let failNextRead = false;
 const carbonationBatches = createBatches(primingPrecision);
+if (params.has("carbonationNavigation")) {
+  const rows = carbonationBatches.get("batch-1").carbonations;
+  rows[1] = { ...structuredClone(rows[0]), id: rows[1].id, spunding_assignments: [] };
+}
 export const carbonationSnapshot = (id) => snapshot(id, carbonationBatches, recipe);
 let holdCarbonationAck;
 let heldPrimingPreview;
@@ -89,6 +95,10 @@ export let carbonationAckCount = 0;
 
 export const carbonationControls = {
   carbonationWrites,
+  carbonationReads,
+  refuseNextCarbonationRead() {
+    failNextRead = true;
+  },
   holdPrimingPreview() {
     heldPrimingPreview = { ...Promise.withResolvers(), claimed: false };
   },
@@ -115,7 +125,14 @@ export const carbonationControls = {
 export const carbonationHandlers = {
   "brewery/carbonation/get"(msg) {
     if (!primingVisual) throw Error(msg.type);
-    if (carbonationActions) return carbonationSnapshot(msg.batch_id);
+    if (carbonationActions) {
+      carbonationReads.push(msg.batch_id);
+      if (failNextRead) {
+        failNextRead = false;
+        throw { code: "storage_unavailable" };
+      }
+      return carbonationSnapshot(msg.batch_id);
+    }
     return {
       revision: 5,
       devices: [],

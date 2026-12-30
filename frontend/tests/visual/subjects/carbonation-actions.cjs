@@ -185,9 +185,9 @@ module.exports = {
         );
       }, fontSize),
     );
-    await click("back");
+    await card.locator(".navigation ha-button").first().click();
     await row("second-a").click();
-    await click("back");
+    await card.locator(".navigation ha-button").first().click();
 
     const more = await page.evaluate(() => fixture.message("brew.messages.more_actions"));
     await editor.getByRole("button", { name: more, exact: true }).click();
@@ -210,7 +210,7 @@ module.exports = {
     assert.equal(new Date(historical.started_at).toISOString(), "2026-10-23T09:15:23.000Z");
     assert.equal(new Date(historical.ended_at).toISOString(), "2026-10-23T10:30:56.000Z");
     assert.equal(historical.spunding_assignments[0].source_id, "busy");
-    await click("back");
+    await card.locator(".navigation ha-button").first().click();
     await row("session-a").click();
 
     await click("equipment");
@@ -315,8 +315,13 @@ module.exports = {
     );
     assert.equal((await writes()).length, 10);
     await card.locator(".navigation ha-button").first().click();
-    await catalogBatch("b");
+    assert.ok(await destination.isVisible());
     await releaseAck(2);
+    await form.waitFor({ state: "hidden" });
+    await card.locator(".navigation ha-button").first().click();
+    await editor.locator('[data-session-id="session-a"]').waitFor();
+    await card.locator(".navigation ha-button").first().click();
+    await catalogBatch("b");
     await editor.getByRole("heading", { name: /Portion B/ }).waitFor();
     assert.equal(await editor.getByText("A pending correction", { exact: false }).count(), 0);
 
@@ -335,6 +340,8 @@ module.exports = {
     await editor.getByRole("heading", { name: /Portion B under second user/ }).waitFor();
     assert.equal(await form.count(), 0);
 
+    await card.locator(".navigation ha-button").first().click();
+    await row("session-b").waitFor();
     await card.locator(".navigation ha-button").first().click();
     await catalogBatch("a", /A pending correction/);
     await deletePrompt("delete", "confirm");
@@ -362,7 +369,7 @@ module.exports = {
 
     async function check() {
       await click("cancel", form);
-      await click("back");
+      await card.locator(".navigation ha-button").first().click();
       assert.equal(await editor.locator("ha-list-item-button").count(), 2);
       const headline = editor
         .locator("ha-list-item-button")
@@ -410,6 +417,9 @@ module.exports = {
       await page.keyboard.press("Escape");
       await busy.waitFor({ state: "hidden" });
       await click("cancel", form);
+      await form.waitFor({ state: "hidden" });
+      await card.locator(".navigation ha-button").first().click();
+      await row("session-b").waitFor();
       await card.locator(".navigation ha-button").first().click();
       await card.locator(".batches ha-list-item-button").filter({ hasText: "Dry stout" }).click();
       await card.locator("#batch-tab-carbonation").click();

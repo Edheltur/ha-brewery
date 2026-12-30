@@ -469,3 +469,83 @@ it("hands off the start selection only within the retained session and its open 
   expect(differentBatch.start.draft.value).toBeUndefined();
   differentBatch.release();
 });
+
+it.each([
+  ["new", false],
+  ["historical", false],
+  ["existing", false],
+  ["new", true],
+  ["historical", true],
+  ["existing", true],
+] as const)(
+  "restores a cold carbonation %s editor at its parent (interrupted=%s)",
+  (kind, interrupted) => {
+    const session = openNavigationSession(window, key)!;
+    const navigation = restoredNavigation(session);
+    navigation.openPlanning("stout", "batch");
+    const planningKey = navigation.state.get().key;
+    const batch = { name: "planning", recipeId: "stout", batchId: "batch", planningKey } as const;
+    if (kind === "existing") navigation.push({ ...batch, carbonation: { sessionId: "session-b" } });
+    const parent = navigation.state.get();
+    navigation.push({
+      ...batch,
+      carbonation:
+        kind === "existing"
+          ? {
+              sessionId: "session-b",
+              editor: { kind: "fact", factKind: "temperature_reading", factId: "fact-b" },
+            }
+          : { editor: { kind } },
+    });
+    const editorKey = navigation.state.get().key;
+    if (interrupted) navigation.markCarbonation(batch.batchId, true);
+    const position = { owner: "initial-card", key: editorKey, base: 0, chain: 12 };
+    const binding = { owner: position.owner };
+    session.save(navigation, binding, { url: location.href, position });
+    session.release();
+
+    const next = openNavigationSession(window, key)!;
+    try {
+      const restored = restoredNavigation(next);
+      expect(restored.state.get().key).toBe(parent.key);
+      expect(restored.state.get().screen).toEqual(parent.screen);
+      expect(restored.state.get().canForward).toBe(true);
+      expect(restored.needsReview.get()).toEqual(
+        interrupted ? [{ kind: "batch-carbonation", id: "batch" }] : [],
+      );
+      expect(next.restored?.history).toMatchObject({ restoreOffset: -1 });
+      if (kind !== "existing") expect(restored.state.get().context?.tab).toBe("carbonation");
+      restored.markCarbonation(batch.batchId, false);
+      expect(restored.needsReview.get()).toEqual([]);
+    } finally {
+      next.release();
+    }
+  },
+);
+
+it("falls back to the batch while retaining a write marker for an invalid carbonation parent", () => {
+  const session = openNavigationSession(window, key)!;
+  const navigation = restoredNavigation(session);
+  navigation.openPlanning("stout", "batch");
+  const parent = navigation.state.get();
+  navigation.push({
+    name: "planning",
+    recipeId: "stout",
+    batchId: "batch",
+    planningKey: 0,
+    carbonation: { sessionId: "foreign-session" },
+  });
+  navigation.markCarbonation("batch", true);
+  session.save(navigation);
+  session.release();
+
+  const next = openNavigationSession(window, key)!;
+  try {
+    const restored = restoredNavigation(next);
+    expect(restored.state.get().screen).toEqual(parent.screen);
+    expect(restored.state.get().canForward).toBe(false);
+    expect(restored.needsReview.get()).toEqual([{ kind: "batch-carbonation", id: "batch" }]);
+  } finally {
+    next.release();
+  }
+});

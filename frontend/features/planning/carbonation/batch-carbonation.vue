@@ -5,6 +5,7 @@ import BatchActionRow from "../batch-action-row.vue";
 import SectionPending from "../../../shared/components/section-pending.vue";
 import {
   computed,
+  inject,
   onScopeDispose,
   ref,
   shallowRef,
@@ -48,6 +49,13 @@ import { planningTimestamp } from "../planning-date";
 import CarbonationTraces from "./carbonation-traces.vue";
 import { degreesC } from "./carbonation-history";
 
+import { missingBatchRoute } from "../../brew/card-navigation-context";
+import type {
+  CarbonationNavigation,
+  CarbonationPosition,
+  SessionEditor,
+} from "./carbonation-navigation";
+
 type Result = Commands["brewery/carbonation/get"]["result"];
 type Session = NonNullable<Commands["brewery/carbonation/save"]["request"]["session"]>;
 type Priming = NonNullable<Session["priming"]>;
@@ -75,9 +83,11 @@ type Fields = {
 const props = defineProps<{
   batchId: string;
   visible: boolean;
+  navigation?: CarbonationNavigation;
   batchStale?: boolean;
   sessions?: Session[];
 }>();
+const missingBatch = inject(missingBatchRoute, undefined);
 const { hass, i18n, language, numberFormat } = useRecipeScreenUi();
 const quantities = computed(() =>
   createQuantityFormatter(i18n.value, language.value, numberFormat.value),
@@ -111,12 +121,67 @@ const { state: methodControls } = useHaComponents(
   () => hass.value,
 );
 const snapshot = shallowRef<Result>();
-const blocked = computed(() => pending.value || uncertain.value);
+const blocked = computed(
+  () => pending.value || uncertain.value || Boolean(props.navigation?.interrupted),
+);
+const missingRoute = ref(false);
+const navigationBlocked = computed(
+  () =>
+    pending.value ||
+    uncertain.value ||
+    confirmDelete.value ||
+    (props.visible && Boolean(props.navigation?.interrupted) && !missingRoute.value),
+);
+const pendingReadback = shallowRef<{ id: string; factId: string }>();
+const checkingReadback = ref(false);
+const showCheckingReadback = useDelayedPending(() => checkingReadback.value);
+async function retryReadback() {
+  const receipt = pendingReadback.value;
+  if (!receipt || checkingReadback.value) return;
+  checkingReadback.value = true;
+  try {
+    if ((await read("refresh")) && pendingReadback.value === receipt && hasReadback(receipt))
+      pendingReadback.value = undefined;
+  } finally {
+    checkingReadback.value = false;
+  }
+}
+defineExpose({ navigationBlocked });
+const routeRead = ref<"pending" | "failed">();
+const routeReadable = useDelayedPending(() => routeRead.value === "pending");
+const interruptedRead = ref<"pending" | "ready">();
+const showInterruptedRead = useDelayedPending(() => interruptedRead.value === "pending");
+let preparedPosition: CarbonationPosition | undefined;
+function openPosition(position: CarbonationPosition) {
+  preparedPosition = position;
+  props.navigation?.open(position);
+}
+function cancelEditor() {
+  if (props.navigation && !reviewedConflict.value) props.navigation.back();
+  else {
+    closeForm();
+    props.navigation?.markWrite(false);
+    if (!blocked.value && props.navigation?.position?.editor) props.navigation.back();
+  }
+}
+function confirmPosition(id?: string) {
+  closeForm(true);
+  pending.value = false;
+  selected.value = id;
+  props.navigation?.markWrite(false);
+  props.navigation?.confirmed(id);
+}
+
 const selected = ref<string>();
 const sessions = computed(
   () => snapshot.value?.batch.carbonations ?? (snapshot.value ? [] : (props.sessions ?? [])),
 );
 const session = computed(() => sessions.value.find((row) => row.id === selected.value));
+function hasReadback(receipt: NonNullable<typeof pendingReadback.value>) {
+  return sessions.value
+    .find((row) => row.id === receipt.id)
+    ?.facts?.some((item) => item.id === receipt.factId);
+}
 const fields = ref<Fields>();
 const method = ref<Session["method"]>("forced");
 const spunding = computed(() => session.value?.method === "spunding");
@@ -494,7 +559,11 @@ async function previewForced() {
   }
 }
 
-function enterForced() {
+function enterForced(routed = false) {
+  if (props.navigation && !routed && selected.value) {
+    openPosition({ sessionId: selected.value, editor: { kind: "forced_mass" } });
+    return;
+  }
   const row = session.value;
   if (
     !row?.started_at ||
@@ -914,7 +983,9 @@ function invalidateList(scopeChanged = false) {
     explicitRead.value = undefined;
   }
 }
-let regularRead: { sequence: number; connection: unknown; promise: Promise<void> } | undefined;
+let regularRead:
+  | { sequence: number; connection: unknown; promise: Promise<boolean | undefined> }
+  | undefined;
 const explicitRead = shallowRef<number>();
 const showReadRetry = useDelayedPending(() => explicitRead.value !== undefined);
 watch(
@@ -998,15 +1069,19 @@ async function readSnapshot(
           ? stableJson(saved) === stableJson(expected.candidate)
           : false;
       if (confirmed) {
-        closeForm(true);
-        selected.value = saved?.id;
+        confirmPosition(saved?.id);
       } else {
         reviewedConflict.value = true;
         error.value = "reopen_conflict";
       }
     }
-  } catch {
-    if (sequence === readSequence) error.value = "failed";
+    return true;
+  } catch (failure) {
+    if (sequence === readSequence) {
+      if (wsErrorCode(failure) === "batch_not_found" && !clearDraft && !pending.value)
+        missingBatch?.(props.batchId);
+      else error.value = "failed";
+    }
   } finally {
     if (explicitRead.value === sequence) explicitRead.value = undefined;
     if (regularRead?.sequence === sequence) regularRead = undefined;
@@ -1059,6 +1134,8 @@ watch(
 );
 
 const heading = useTemplateRef<HTMLElement>("heading");
+const sessionList = useTemplateRef<HTMLElement>("sessionList");
+const sessionHeading = useTemplateRef<HTMLElement>("sessionHeading");
 const listActions = useTemplateRef<InstanceType<typeof BatchActionRow>>("listActions");
 let listTrigger = "ha-button";
 watch(
@@ -1067,22 +1144,41 @@ watch(
   { flush: "sync" },
 );
 watch(
-  [selected, form],
-  ([id, mode], [previousId, previousMode]) => {
+  [selected, form, fact],
+  ([id, mode, reading], [previousId, previousMode, previousReading]) => {
     if (!props.visible) return;
     if (!id && !mode && (previousId || previousMode)) {
-      const trigger = listActions.value?.$el.querySelector(listTrigger) as HTMLElement | undefined;
+      const trigger =
+        (previousId &&
+          sessionList.value?.querySelector<HTMLElement>(
+            `[data-session-id="${CSS.escape(previousId)}"]`,
+          )) ||
+        (listActions.value?.$el.querySelector(listTrigger) as HTMLElement | undefined);
       const attempt = entrySequence;
-      if (trigger)
-        void restoreDeletionFocus(
-          trigger,
-          () =>
+      if (trigger) {
+        const isCurrent = () => {
+          const root = trigger.getRootNode();
+          return (
             props.visible &&
             attempt === entrySequence &&
             !selected.value &&
             !form.value &&
-            actionFocusAvailable(trigger),
-        );
+            (actionFocusAvailable(trigger) ||
+              (root instanceof ShadowRoot && root.activeElement === heading.value))
+          );
+        };
+        if (previousId && sessionList.value?.contains(trigger)) {
+          void (async () => {
+            await (trigger as HTMLElement & { updateComplete?: Promise<unknown> }).updateComplete;
+            if (isCurrent()) {
+              const control = trigger.shadowRoot?.querySelector<HTMLElement>("button, [tabindex]");
+              (control ?? trigger).focus({ preventScroll: true });
+            }
+          })();
+        } else void restoreDeletionFocus(trigger, isCurrent);
+      }
+    } else if (id && !mode && !reading && (previousMode || previousReading)) {
+      sessionHeading.value?.focus({ preventScroll: true });
     } else if (
       (!previousId && id) ||
       (!previousMode && (mode === "new" || mode === "historical"))
@@ -1117,7 +1213,8 @@ async function openSession(id: string) {
     sessions.value.some((row) => row.id === id)
   ) {
     listRead = undefined;
-    selected.value = id;
+    if (props.navigation) openPosition({ sessionId: id });
+    else selected.value = id;
   }
 }
 async function createSession(mode: "new" | "historical") {
@@ -1127,15 +1224,22 @@ async function createSession(mode: "new" | "historical") {
   const attempt = ++entrySequence;
   if (!snapshot.value || listInvalidation.value || regularRead) await read();
   if (
-    epoch === viewEpoch &&
-    attempt === entrySequence &&
-    props.visible &&
-    !listInvalidation.value &&
-    snapshot.value
+    epoch !== viewEpoch ||
+    attempt !== entrySequence ||
+    !props.visible ||
+    listInvalidation.value ||
+    !snapshot.value
   )
-    enter(mode);
+    return;
+  if (props.navigation) openPosition({ editor: { kind: mode } });
+  else enter(mode, true);
 }
-function enter(mode: NonNullable<typeof form.value>) {
+
+function enter(mode: Exclude<NonNullable<typeof form.value>, "forced_mass">, routed = false) {
+  if (props.navigation && !routed && selected.value && mode !== "new" && mode !== "historical") {
+    openPosition({ sessionId: selected.value, editor: { kind: mode } });
+    return;
+  }
   if (!snapshot.value || pending.value || uncertain.value) return;
   draftRevision.value = snapshot.value.revision;
   const row = mode === "new" || mode === "historical" ? undefined : session.value;
@@ -1238,6 +1342,8 @@ function closeForm(confirmed = false) {
 const deleteLifetime = new AbortController();
 onScopeDispose(() => {
   ++readSequence;
+  ++viewEpoch;
+  ++entrySequence;
   deleteLifetime.abort();
 });
 const removingLabel = computed(() =>
@@ -1284,8 +1390,9 @@ function executeDeletion() {
     );
 }
 async function mutate(id: string, candidate?: Session, inputs?: ForcedInputs) {
-  if (!hass.value || !snapshot.value || pending.value || uncertain.value) return;
+  if (!hass.value || !snapshot.value || blocked.value || pendingReadback.value?.id === id) return;
   pending.value = true;
+  props.navigation?.markWrite(true);
   error.value = undefined;
   const batchId = props.batchId;
   const epoch = viewEpoch;
@@ -1305,8 +1412,7 @@ async function mutate(id: string, candidate?: Session, inputs?: ForcedInputs) {
     if (writeSequence === readSequence) listInvalidation.value = undefined;
     listRead = undefined;
     unconfirmed = undefined;
-    selected.value = candidate === undefined ? undefined : id;
-    closeForm(true);
+    confirmPosition(candidate === undefined ? undefined : id);
   } catch (failure) {
     if (epoch !== viewEpoch) return;
     const code = wsErrorCode(failure);
@@ -1318,9 +1424,14 @@ async function mutate(id: string, candidate?: Session, inputs?: ForcedInputs) {
           : code === "revision_conflict"
             ? "conflict"
             : "failed";
-    uncertain.value = error.value === "failed" || error.value === "conflict";
+    uncertain.value =
+      error.value === "conflict" ||
+      (error.value === "failed" && code !== "unauthorized" && code !== "batch_not_found");
   } finally {
-    if (epoch === viewEpoch) pending.value = false;
+    if (epoch === viewEpoch) {
+      pending.value = false;
+      if (!uncertain.value) props.navigation?.markWrite(false);
+    }
   }
 }
 type Assignment = NonNullable<Session["spunding_assignments"]>[number];
@@ -1429,7 +1540,14 @@ function submit(dates: FormValues) {
     error.value = "invalid";
   }
 }
-function enterFact(kind: FactKind, previous?: Fact) {
+function enterFact(kind: FactKind, previous?: Fact, routed = false) {
+  if (props.navigation && !routed && selected.value) {
+    openPosition({
+      sessionId: selected.value,
+      editor: { kind: "fact", factKind: kind, factId: previous?.id },
+    });
+    return;
+  }
   if (!snapshot.value || pending.value || uncertain.value) return;
   draftRevision.value = snapshot.value.revision;
   const useNative =
@@ -1469,9 +1587,11 @@ async function nativePressure(draft: NonNullable<typeof fact.value>, row: Sessio
   const batchId = props.batchId;
   const epoch = viewEpoch;
   const valve = currentValve.value;
-  if (!owner || !valve || !snapshot.value || pending.value || uncertain.value) return;
+  if (!owner || !valve || !snapshot.value || blocked.value || pendingReadback.value?.id === row.id)
+    return;
   ++readSequence;
   pending.value = true;
+  props.navigation?.markWrite(true);
   error.value = undefined;
   unconfirmed = { id: row.id, factId: draft.id };
   try {
@@ -1496,9 +1616,12 @@ async function nativePressure(draft: NonNullable<typeof fact.value>, row: Sessio
     if (epoch !== viewEpoch) return;
     await read();
     if (epoch !== viewEpoch) return;
-    if (session.value?.facts?.some((item) => item.id === draft.id)) {
-      unconfirmed = undefined;
-      closeForm(true);
+    if (props.navigation) {
+      if (!session.value?.facts?.some((item) => item.id === draft.id))
+        pendingReadback.value = { id: row.id, factId: draft.id };
+      confirmPosition(row.id);
+    } else if (session.value?.facts?.some((item) => item.id === draft.id)) {
+      confirmPosition(row.id);
     } else {
       uncertain.value = true;
       error.value = "failed";
@@ -1506,7 +1629,8 @@ async function nativePressure(draft: NonNullable<typeof fact.value>, row: Sessio
   } catch (failure) {
     if (epoch !== viewEpoch) return;
     const code = wsErrorCode(failure);
-    uncertain.value = true;
+    uncertain.value =
+      !props.navigation || !(code === "invalid_carbonation" || code === "unauthorized");
     error.value =
       code === "revision_conflict"
         ? "conflict"
@@ -1514,7 +1638,10 @@ async function nativePressure(draft: NonNullable<typeof fact.value>, row: Sessio
           ? "occupied"
           : "failed";
   } finally {
-    if (epoch === viewEpoch) pending.value = false;
+    if (epoch === viewEpoch) {
+      pending.value = false;
+      if (!uncertain.value) props.navigation?.markWrite(false);
+    }
   }
 }
 function submitFact() {
@@ -1783,6 +1910,86 @@ function journalTime(at: string) {
 const showForcedPreview = useDelayedPending(
   () => props.visible && forcedPreviewState.value === "loading",
 );
+function editorAvailable(kind: SessionEditor) {
+  const row = session.value;
+  if (!row?.started_at) return false;
+  switch (kind) {
+    case "equipment":
+      return live.value;
+    case "finish":
+      return live.value || Boolean(row.priming && !row.ended_at);
+    case "edit":
+      return row.method !== "priming";
+    case "forced_mass":
+      return row.method === "forced";
+    case "priming_mass":
+      return Boolean(row.priming);
+  }
+}
+
+async function restorePosition(position = props.navigation?.position) {
+  const attempt = ++entrySequence;
+  if (routeRead.value === "pending") ++readSequence;
+  const prepared = position !== undefined && position === preparedPosition;
+  preparedPosition = undefined;
+  closeForm(true);
+  routeRead.value = undefined;
+  missingRoute.value = false;
+  if (!position) {
+    selected.value = undefined;
+    return;
+  }
+  const returningToSession = selected.value === position.sessionId && !position.editor;
+  if (!prepared && !returningToSession) {
+    selected.value = undefined;
+    routeRead.value = "pending";
+    const result = await read();
+    if (attempt !== entrySequence) return;
+    if (!result || error.value) {
+      routeRead.value = "failed";
+      return;
+    }
+  }
+  routeRead.value = undefined;
+  const row = sessions.value.find((row) => row.id === position.sessionId);
+  if (position.sessionId && !row) {
+    missingRoute.value = true;
+    props.navigation?.list();
+    return;
+  }
+  selected.value = row?.id;
+  const receipt = pendingReadback.value;
+  if (receipt && hasReadback(receipt)) pendingReadback.value = undefined;
+  const editor = position.editor;
+  if (!editor || props.navigation?.interrupted) return;
+  if (editor.kind === "new" || editor.kind === "historical") {
+    enter(editor.kind, true);
+  } else if (pendingReadback.value?.id === row?.id && pendingReadback.value) {
+    props.navigation?.back();
+  } else if (editor.kind === "fact") {
+    const previous = row?.facts?.find(
+      (item) => item.id === editor.factId && item.kind === editor.factKind,
+    );
+    if (editor.factId ? !previous : !live.value || !factKinds.value.includes(editor.factKind))
+      props.navigation?.back();
+    else enterFact(editor.factKind, previous, true);
+  } else if (!editorAvailable(editor.kind)) {
+    props.navigation?.back();
+  } else if (editor.kind === "forced_mass") enterForced(true);
+  else enter(editor.kind, true);
+}
+watch(
+  () => props.navigation?.position,
+  (position) => void restorePosition(position),
+  { immediate: true },
+);
+
+async function reviewInterrupted() {
+  if (interruptedRead.value === "pending") return;
+  error.value = undefined;
+  interruptedRead.value = "pending";
+  interruptedRead.value = (await read("refresh")) ? "ready" : undefined;
+}
 </script>
 
 <template>
@@ -1803,17 +2010,47 @@ const showForcedPreview = useDelayedPending(
     >
       {{ t("retry") }}
     </ha-button>
-    <ha-button v-if="reviewedConflict" @click="closeForm()" :disabled.prop="pending">
+    <ha-button v-if="reviewedConflict" @click="cancelEditor()" :disabled.prop="pending">
       {{ t("discard_draft") }}
     </ha-button>
   </div>
-  <fieldset v-if="components === 'ready'" class="carbonation" :disabled="blocked">
+  <div v-if="visible && navigation?.interrupted">
+    <ha-button
+      v-if="interruptedRead !== 'ready'"
+      :disabled.prop="interruptedRead === 'pending'"
+      :loading.prop="showInterruptedRead"
+      @click="reviewInterrupted"
+      >{{ t("retry") }}</ha-button
+    >
+    <ha-button v-else @click="navigation.markWrite(false)">{{
+      i18n.t("ui.navigation.verified")
+    }}</ha-button>
+  </div>
+  <ha-alert v-if="visible && selected && pendingReadback?.id === selected" alert-type="warning">
+    {{ t("saved_readback_unavailable") }}
+    <ha-button
+      :disabled.prop="checkingReadback"
+      :loading.prop="showCheckingReadback"
+      @click="retryReadback"
+      >{{ t("retry") }}</ha-button
+    >
+  </ha-alert>
+  <SectionPending v-if="visible && routeReadable" />
+  <ha-button v-if="visible && routeRead === 'failed'" @click="restorePosition()">{{
+    t("retry")
+  }}</ha-button>
+  <fieldset
+    v-if="components === 'ready'"
+    class="carbonation"
+    :disabled="blocked || Boolean(selected && pendingReadback?.id === selected)"
+  >
     <h3 ref="heading" tabindex="-1">{{ t("heading") }}</h3>
-    <template v-if="!session && !form">
-      <ha-list-base v-if="sessions.length" :aria-label="t('heading')">
+    <template v-if="!session && !form && !routeRead">
+      <ha-list-base v-if="sessions.length" ref="sessionList" :aria-label="t('heading')">
         <ha-list-item-button
           v-for="row in sessions"
           :key="row.id"
+          v-bind="{ 'data-session-id': row.id }"
           :disabled.prop="blocked"
           @click="openSession(row.id)"
         >
@@ -1857,6 +2094,7 @@ const showForcedPreview = useDelayedPending(
     </template>
     <template v-if="session">
       <ha-button
+        v-if="!navigation"
         @click="
           selected = undefined;
           closeForm();
@@ -1866,7 +2104,7 @@ const showForcedPreview = useDelayedPending(
         <ha-icon slot="start" icon="mdi:arrow-left" aria-hidden="true" />
         {{ t("back") }}
       </ha-button>
-      <h4>{{ identity(session) }}</h4>
+      <h4 ref="sessionHeading" tabindex="-1">{{ identity(session) }}</h4>
       <p>{{ status(session) }}</p>
       <p v-if="session.started_at">
         {{ t("duration") }} · {{ duration(session.started_at, session.ended_at) }}
@@ -2053,8 +2291,8 @@ const showForcedPreview = useDelayedPending(
       </template>
       <div v-if="!form && !fact" class="actions">
         <ha-button
-          v-if="session.method === 'forced' && session.started_at"
-          @click="enterForced"
+          v-if="editorAvailable('forced_mass')"
+          @click="enterForced()"
           :disabled.prop="blocked"
         >
           {{ t("forced_balance") }}
@@ -2073,21 +2311,21 @@ const showForcedPreview = useDelayedPending(
           }}
         </ha-button>
         <ha-button
-          v-if="live || (session.started_at && session.priming && !session.ended_at)"
+          v-if="editorAvailable('finish')"
           variant="brand"
           @click="enter('finish')"
           :disabled.prop="blocked"
         >
           {{ t("finish") }}
         </ha-button>
-        <ha-button v-if="live" @click="enter('equipment')" :disabled.prop="blocked">
-          {{ t("equipment") }}
-        </ha-button>
         <ha-button
-          v-if="session.started_at && session.method !== 'priming'"
-          @click="enter('edit')"
+          v-if="editorAvailable('equipment')"
+          @click="enter('equipment')"
           :disabled.prop="blocked"
         >
+          {{ t("equipment") }}
+        </ha-button>
+        <ha-button v-if="editorAvailable('edit')" @click="enter('edit')" :disabled.prop="blocked">
           {{ t("edit") }}
         </ha-button>
         <ha-button
@@ -2247,7 +2485,7 @@ const showForcedPreview = useDelayedPending(
         >
           {{ t("forced_save_actual") }}
         </ha-button>
-        <ha-button :disabled.prop="blocked" @click="closeForm()">
+        <ha-button :disabled.prop="blocked" @click="cancelEditor()">
           {{ t("cancel") }}
         </ha-button>
       </div>
@@ -2282,7 +2520,7 @@ const showForcedPreview = useDelayedPending(
         }
       "
       @confirm="submit"
-      @cancel="closeForm()"
+      @cancel="cancelEditor()"
     >
       <template #before-actions>
         <div class="fields">
@@ -2660,7 +2898,7 @@ const showForcedPreview = useDelayedPending(
                 : "save",
             )
           }}</ha-button>
-          <ha-button appearance="plain" @click="closeForm()" :disabled.prop="blocked">{{
+          <ha-button appearance="plain" @click="cancelEditor()" :disabled.prop="blocked">{{
             t("cancel")
           }}</ha-button>
         </div>

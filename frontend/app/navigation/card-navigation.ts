@@ -16,9 +16,16 @@ import type {
 } from "../../features/planning/creation/batch-creation";
 import type { BatchTab } from "../../features/planning/batch-tabs";
 
+import type { CarbonationPosition } from "../../features/planning/carbonation/carbonation-navigation";
+
 export type ScreenContext = { scroll?: number; tab?: BatchTab };
 
 type Planning = { name: "planning"; recipeId: string; batchId?: string };
+type Carbonation = Planning & {
+  batchId: string;
+  carbonation: CarbonationPosition;
+  planningKey: number;
+};
 type BrewScreen = {
   name: "brew" | "journal" | "report";
   batchId: string;
@@ -32,6 +39,7 @@ export type Screen =
   | { name: "import"; target?: ReimportTarget }
   | { name: "recipe"; id: string }
   | Planning
+  | Carbonation
   | BrewScreen;
 const createRejections = new Set([
   "unauthorized",
@@ -67,7 +75,8 @@ export type WriteMarker =
         | "create-recipe"
         | "delete-batch"
         | "delete-recipe"
-        | "batch-technology";
+        | "batch-technology"
+        | "batch-carbonation";
       id: string;
     };
 
@@ -310,6 +319,11 @@ export function createCardNavigation(
         },
       };
     },
+    markCarbonation(batchId: string, pending: boolean) {
+      const marker = { kind: "batch-carbonation", id: batchId } as const;
+      if (!pending && blocked(marker)) acknowledge(marker);
+      else markWrite(marker, pending);
+    },
     markTechnology(batchId: string, state: "pending" | "confirmed" | "uncertain") {
       const marker = { kind: "batch-technology", id: batchId } as const;
       if (state === "pending") markWrite(marker, true);
@@ -358,3 +372,7 @@ export function createCardNavigation(
 }
 
 export type CardNavigation = ReturnType<typeof createCardNavigation>;
+
+export function carbonationScreen(screen: Screen) {
+  return screen.name === "planning" && "carbonation" in screen ? screen : undefined;
+}

@@ -58,6 +58,8 @@ HA restores both values independently of Recorder. Recorder can show their histo
 
 Open the **Carbonation** tab of a completed batch. Choose **New session**, fill in the form, and select **Start**. For historical data, open **More actions** and choose **Record a completed session**. Adjust the recipe target and check the volume if you are carbonating one portion. A manual volume or an explicitly cleared volume stays in the draft when you switch methods. Priming requires an explicit portion volume for its estimate. You can use forced carbonation with a manual beer temperature and no selected equipment.
 
+Use Back to return to the session list or close an editor. Switching tabs returns to the batch list position and discards any unsubmitted carbonation draft. Wait for writes to finish before leaving. If the result is uncertain, read the saved data and confirm the review before submitting again.
+
 ![Carbonation tab with an active session and a completed session](images/carbonation-sessions.png)
 
 Select a row to open the corresponding session. Expand the calculation basis, history or equipment assignments where available. To delete a session or fact, check the selected record in the Home Assistant confirmation dialog.

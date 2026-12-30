@@ -202,7 +202,7 @@ if (startHop !== null) window.fixture.request = callWS;
 const el = document.createElement(
   params.has("managePassports") ? "brewery-hop-packages-card" : "brewery-card",
 );
-el.setConfig({});
+el.setConfig(params.has("carbonationHistoryOff") ? { navigation_history: false } : {});
 if (assignedRange) el.layout = "masonry";
 else if (!params.has("ordinaryCard")) el.layout = "panel";
 if (blockerScenario || (brewHopRefinement && params.has("large"))) {
@@ -268,7 +268,10 @@ el.addEventListener("show-dialog", async ({ detail }) => {
   await detail.dialogImport();
   const dialog = document.createElement(detail.dialogTag);
   dialog.params = detail.dialogParams;
-  if (params.has("passportDeletion") && detail.dialogTag === "brewery-delete-dialog") {
+  if (
+    (params.has("passportDeletion") || params.has("carbonationNavigation")) &&
+    detail.dialogTag === "brewery-delete-dialog"
+  ) {
     const previous = history.state;
     const back = () => {
       if (history.state?.dialog !== detail.dialogTag) dialog.closeDialog();

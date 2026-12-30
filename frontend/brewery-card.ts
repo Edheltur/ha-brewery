@@ -4,6 +4,7 @@ import { createApp, h, shallowRef, type App } from "vue";
 import Card from "./app/brewery-card.vue";
 import HopPackagesCardScreen from "./app/hop-packages-card.vue";
 import { createCardNavigation } from "./app/navigation/card-navigation";
+import { carbonationScreen } from "./app/navigation/card-navigation";
 import { connectNavigationHistory, type HistoryBinding } from "./app/navigation/navigation-history";
 import {
   openNavigationSession,
@@ -237,7 +238,12 @@ class CardRuntime {
     const { document, user, path, type, sessionOption } = this.context;
     this.#historyBinding ??= { owner: crypto.getRandomValues(new Uint32Array(4)).join("-") };
     this.#historyBinding.scope = JSON.stringify([user, path, type, sessionOption]);
-    this.#history ??= connectNavigationHistory(document, this.#navigation, this.#historyBinding);
+    this.#history ??= connectNavigationHistory(
+      document,
+      this.#navigation,
+      this.#historyBinding,
+      () => this.#saveSession(),
+    );
   }
 
   reconfigure(
@@ -278,9 +284,15 @@ class CardRuntime {
     const save = () => {
       if (epoch === this.#connectionEpoch) this.#saveSession();
     };
-    const stopNavigation = navigation.state.listen(({ screen }, previous) => {
+    const stopNavigation = navigation.state.listen(({ screen, key }, previous) => {
       const from = previous?.screen;
-      if (from && from !== screen) {
+      const nested = carbonationScreen(screen);
+      const previousNested = from && carbonationScreen(from);
+      const withinCarbonation =
+        (nested || previousNested) &&
+        (nested?.planningKey ?? key) === (previousNested?.planningKey ?? previous?.key) &&
+        from?.name === screen.name;
+      if (from && from !== screen && !withinCarbonation) {
         session.shopping.draft.value = undefined;
         if (from.name === "planning") session.drafts.save(from.recipeId, from.batchId);
       }
@@ -293,9 +305,10 @@ class CardRuntime {
     };
   }
 
-  #back = () => {
+  #back = (key?: number) => {
     if (!this.#inView() || this.#navigation.isPaused()) return;
-    if (this.#history) this.#history.back();
+    if (this.#history) this.#history.back(key);
+    else if (key !== undefined) this.#navigation.moveTo(key);
     else this.#navigation.back();
   };
 

@@ -1059,6 +1059,7 @@
         "final_temperature",
         "note",
         "retry",
+        "saved_readback_unavailable",
         "failed",
         "conflict",
         "occupied",
@@ -1086,7 +1087,7 @@
         "before",
         "after"
       ],
-      "maxProperties": 176
+      "maxProperties": 177
     },
     "batch": {
       "type": "object",
@@ -1284,8 +1285,8 @@
         },
         "navigation": {
           "$ref": "#/$defs/message_map",
-          "required": ["batch-technology", "interrupted_write", "passport_interrupted_write", "verified", "import", "reimport", "create-batch", "create-recipe", "delete-batch", "delete-recipe", "catalog", "active_brews", "recipe", "planning", "brew", "report", "journal", "back_to_catalog", "back_to_active_brews", "back_to_recipe", "back_to_planning", "back_to_brew", "back_to_report", "back_to_journal", "back_to_import"],
-          "maxProperties": 25
+          "required": ["carbonation-list", "carbonation-session", "back_to_carbonation-list", "back_to_carbonation-session", "batch-carbonation", "batch-technology", "interrupted_write", "passport_interrupted_write", "verified", "import", "reimport", "create-batch", "create-recipe", "delete-batch", "delete-recipe", "catalog", "active_brews", "recipe", "planning", "brew", "report", "journal", "back_to_catalog", "back_to_active_brews", "back_to_recipe", "back_to_planning", "back_to_brew", "back_to_report", "back_to_journal", "back_to_import"],
+          "maxProperties": 30
         },
         "deletion": {
           "type": "object",

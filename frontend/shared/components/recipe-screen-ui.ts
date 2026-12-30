@@ -5,6 +5,8 @@ import type { breweryWsError, HomeAssistant } from "../../websocket/home-assista
 export type CatalogFailure = Awaited<ReturnType<typeof breweryWsError>>;
 export type BackDestination =
   | "catalog"
+  | "carbonation-list"
+  | "carbonation-session"
   | "active_brews"
   | "recipe"
   | "planning"
