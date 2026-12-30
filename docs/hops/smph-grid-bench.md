@@ -106,7 +106,9 @@ def piece(law, start, stop, **opt):
             )
             b = one - a - loss
             tr = tr.then(
-                TransitionBounds(a, Interval(max(b.low, zero.low), min(b.high, one.high)), d)
+                TransitionBounds(
+                    a, Interval(max(b.low, zero.low), min(b.high, one.high)), d
+                )
             )
             if temp.high < kb.THETA.low:
                 u += integral(3)
@@ -136,7 +138,11 @@ F = (45, 4, 0.10, 0.10, 1)
 
 
 def mix(g, aa):
-    return [(0, g, aa, aa * 0.97, 0.90), (45, 10, 0.08, 0.078, 0.82), (60, 12, aa, aa * 0.97, 0.90)]
+    return [
+        (0, g, aa, aa * 0.97, 0.90),
+        (45, 10, 0.08, 0.078, 0.82),
+        (60, 12, aa, aa * 0.97, 0.90),
+    ]
 
 
 def cz(vol, aa, now):
@@ -151,7 +157,15 @@ cases = {
     "C2": (*C, [M, F]),
     "C3": (*C, [(0, 64.13, *M[2:]), F]),
     "C4": (*C, [(*M[:3], 0.01, *M[4:]), F]),
-    "R1": (25, 1.05, 23, 1.054, 60, 2, [(0, 100, 0.10, 0.097, 0.9), (60, 12, 0.10, 0.097, 0.90)]),
+    "R1": (
+        25,
+        1.05,
+        23,
+        1.054,
+        60,
+        2,
+        [(0, 100, 0.10, 0.097, 0.9), (60, 12, 0.10, 0.097, 0.90)],
+    ),
     "R2": (25, 1.05, 26, 1.048, 60, 2, mix(80, 0.10)),
     "R3": (
         25,
@@ -160,7 +174,11 @@ cases = {
         1.048,
         60,
         2,
-        [(0, 10, 0.10, 0.097, 0.90), (10, 10, 0.08, 0.078, 0.82), (60, 8, 0.10, 0.097, 0.90)],
+        [
+            (0, 10, 0.10, 0.097, 0.90),
+            (10, 10, 0.08, 0.078, 0.82),
+            (60, 8, 0.10, 0.097, 0.90),
+        ],
     ),
     "R4": (
         25,
@@ -169,10 +187,30 @@ cases = {
         1.054,
         60,
         2,
-        [(0, 140, 0.10, 0.097, 0.90), (10, 60, 0.08, 0.078, 0.82), (60, 8, 0.10, 0.097, 0.90)],
+        [
+            (0, 140, 0.10, 0.097, 0.90),
+            (10, 60, 0.08, 0.078, 0.82),
+            (60, 8, 0.10, 0.097, 0.90),
+        ],
     ),
-    "R5": (25, 1.05, 26, 1.047, 60, 0, [(0, 37.5, 0.1, 0.1, 1), (0, 75, 0.1, 0.1, 0.5)]),
-    "R6": (25, 1.05, 24, 1.052, 60, 6, [(0, 90, 0.1, 0.098, 0.91), (10, 60, 0.1, 0.095, 0.85)]),
+    "R5": (
+        25,
+        1.05,
+        26,
+        1.047,
+        60,
+        0,
+        [(0, 37.5, 0.1, 0.1, 1), (0, 75, 0.1, 0.1, 0.5)],
+    ),
+    "R6": (
+        25,
+        1.05,
+        24,
+        1.052,
+        60,
+        6,
+        [(0, 90, 0.1, 0.098, 0.91), (10, 60, 0.1, 0.095, 0.85)],
+    ),
     "R7": (22, 1.05, 21, 1.052, 60, 3, [(30, 25, 0.06, 0.06, 5.927124608591022 / 6)]),
     "R8": (
         25,
@@ -203,7 +241,11 @@ cases = {
         1.062,
         75,
         3.8,
-        [(0, 12, 0.13, 0.14, 0.95), (0, 8, 0.08, 0.084, 0.79), (60, 14, 0.056, 0.06, 0.88)],
+        [
+            (0, 12, 0.13, 0.14, 0.95),
+            (0, 8, 0.08, 0.084, 0.79),
+            (60, 14, 0.056, 0.06, 0.88),
+        ],
     ),
     "S5": (
         23,
@@ -222,7 +264,11 @@ cases = {
         1.051,
         60,
         4,
-        [(0, 20, 0.105, 0.115, 0.93), (30, 14, 0.064, 0.059, 0.88), (55, 12, 0.07, 0.074, 0.78)],
+        [
+            (0, 20, 0.105, 0.115, 0.93),
+            (30, 14, 0.064, 0.059, 0.88),
+            (55, 12, 0.07, 0.074, 0.78),
+        ],
     ),
     "S8": (
         35,
@@ -308,7 +354,10 @@ def context(name, op, cells):
         event_minutes=tuple(x[0] for x in rows),
     )
     return hr.PlanningForecast(
-        pr, prepare_hot_kinetics(pr, budget=cells), s if op == "P" else s2, post_boil_ph=5.25
+        pr,
+        prepare_hot_kinetics(pr, budget=cells),
+        s if op == "P" else s2,
+        post_boil_ph=5.25,
     )
 
 
@@ -327,7 +376,11 @@ def prepare(*a, **kw):
     before = stats["cells"].remaining
     result = prepare0(*a, **kw)
     stats["g"].append(
-        (kw["cells_per_minute"], before - stats["cells"].remaining, 100 - stats["ev"].remaining)
+        (
+            kw["cells_per_minute"],
+            before - stats["cells"].remaining,
+            100 - stats["ev"].remaining,
+        )
     )
     return result
 
@@ -343,7 +396,9 @@ def verify(self, *args):
         and ((P(box.high) - P(box.low)) * self.scaled_grams).high <= ss._LIMIT
     ):
         r = ss.Root(factor, box.interval, point.ibu)
-        if gate.localized(r) is None or (cap is not None and Fraction(r.bracket.high) > cap):
+        if gate.localized(r) is None or (
+            cap is not None and Fraction(r.bracket.high) > cap
+        ):
             stats["round"] += 1
             return None
         if age_anchor and hr._direction(age_anchor, hr._Scale.from_root(r)) is None:
@@ -364,7 +419,11 @@ def find(pr, rows, sel, **kw):
     gate = hr._Dosing(rows, sel, W + V if plan else None)
     age_anchor = None
     key = (
-        ("A" if rows == stats["actual"] and any(x.retention != 1 for x in rows) else "L")
+        (
+            "A"
+            if rows == stats["actual"] and any(x.retention != 1 for x in rows)
+            else "L"
+        )
         if plan
         else "R"
     )
@@ -404,7 +463,15 @@ def run(name, op, start, pin):
     r, p, actual, sel = data(name)
     ev, cells = WorkBudget(100), WorkBudget(12000)
     stats = dict(
-        ev=ev, g=[], roots={}, actual=actual, start=start, cells=cells, round=0, dir=0, anchor=0
+        ev=ev,
+        g=[],
+        roots={},
+        actual=actual,
+        start=start,
+        cells=cells,
+        round=0,
+        dir=0,
+        anchor=0,
     )
     signal.setitimer(signal.ITIMER_REAL, 15)
     wall = time.perf_counter_ns()
@@ -453,7 +520,9 @@ def run(name, op, start, pin):
         direct = col.scenario_forecast if op == "P" else dose.forecast
         reason = col.reason
         obj = dict(
-            status="cap" if getattr(col, "improved_at_limit", False) else reason or "ok",
+            status="cap"
+            if getattr(col, "improved_at_limit", False)
+            else reason or "ok",
             m=dose.grams,
             ibu=direct.ibu_42,
         )
@@ -479,7 +548,11 @@ def run(name, op, start, pin):
         return obj
 
     if op == "P":
-        rec.update(L=describe("L", out.label), A=describe("A", out.aged), direction=out.direction)
+        rec.update(
+            L=describe("L", out.label),
+            A=describe("A", out.aged),
+            direction=out.direction,
+        )
         chosen = out.suggested
     else:
         rec.update(R=describe("R", out), direction=None)
