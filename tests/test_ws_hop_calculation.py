@@ -1128,6 +1128,103 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
         )
         listener.async_handle_close()
 
+    async def test_held_current_forecast_times_out_before_worker_exits(self):
+        storage, batch_id, revision = await self._started_refinement()
+        command_client, command_queue = self.client, self.replies
+        listener = self._connect(admin=False)
+        events = self.replies
+        self.client, self.replies = command_client, command_queue
+        listener.async_handle(
+            {"id": 1, "type": "brewery/brews/subscribe", "batch_id": batch_id}
+        )
+        self.assertTrue((await receive(events))["success"])
+        self.assertEqual((await receive(events))["event"]["revision"], revision)
+
+        loop = asyncio.get_running_loop()
+        entered, stopped, finished = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        release = Event()
+        worker_clock = 0.0
+        deadlines = []
+        real_timeout = asyncio.timeout
+
+        def capture_timeout(delay):
+            deadline = real_timeout(delay)
+            if delay == websocket._HOP_CALCULATION_TIMEOUT:
+                deadlines.append(deadline)
+            return deadline
+
+        def hold_forecast(*_inputs, checkpoint, forecast_only, **_options):
+            try:
+                self.assertTrue(forecast_only)
+                loop.call_soon_threadsafe(entered.set)
+                self.assertTrue(release.wait(10))
+                try:
+                    checkpoint()
+                except TimeoutError:
+                    loop.call_soon_threadsafe(stopped.set)
+                    raise
+                self.fail("Forecast resumed work after its deadline")
+            finally:
+                loop.call_soon_threadsafe(finished.set)
+
+        try:
+            with (
+                patch.object(asyncio, "timeout", side_effect=capture_timeout),
+                patch.object(websocket, "monotonic", side_effect=lambda: worker_clock),
+                patch.object(
+                    websocket.hop_refinement,
+                    "refine_pre_boil_hops",
+                    side_effect=hold_forecast,
+                ) as forecast,
+            ):
+                command = asyncio.create_task(
+                    self._execute_brew(
+                        batch_id,
+                        "measure_sample",
+                        expected_revision=revision,
+                        confirm_skips=False,
+                        values={"ph": 5.5},
+                    )
+                )
+                try:
+                    await asyncio.wait_for(entered.wait(), 5)
+                    stored = await storage.async_run(
+                        lambda store: store.read("batch", batch_id)
+                    )
+                    self.assertEqual(stored.revision, revision + 1)
+                    self.assertFalse(command.done())
+                    self.assertTrue(events.empty())
+                    worker_clock = websocket._HOP_CALCULATION_TIMEOUT
+                    for deadline in deadlines:
+                        deadline.reschedule(loop.time())
+                    reply = await asyncio.wait_for(asyncio.shield(command), 3)
+                    self.assertFalse(finished.is_set())
+                    self.assertTrue(reply["success"], reply)
+                    self.assertEqual(reply["result"]["outcome"], "applied")
+                    state = reply["result"]["state"]
+                    self.assertEqual(state["revision"], stored.revision)
+                    self.assertNotIn("current", state["hop_refinement"])
+                    self.assertEqual(state, (await receive(events))["event"])
+                    self.assertEqual(len(deadlines), 1)
+                    self.assertTrue(deadlines[0].expired())
+                finally:
+                    release.set()
+                    if entered.is_set():
+                        await asyncio.wait_for(finished.wait(), 5)
+                    await asyncio.wait_for(command, 5)
+                await self.hass.async_block_till_done()
+                self.assertTrue(stopped.is_set())
+                forecast.assert_called_once()
+                self.assertNotIn("current", state["hop_refinement"])
+                self.assertTrue(command_queue.empty())
+                self.assertTrue(events.empty())
+                final = await storage.async_run(
+                    lambda store: store.read("batch", batch_id)
+                )
+                self.assertEqual(final, stored)
+        finally:
+            listener.async_handle_close()
+
     async def test_held_current_forecast_does_not_delay_newer_committed_state(self):
         storage, batch_id, revision = await self._started_refinement()
         older_client, older_replies = self.client, self.replies
