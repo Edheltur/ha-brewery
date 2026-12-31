@@ -1082,6 +1082,51 @@ it("shows a confirmed zero dose after correcting a late evidence timestamp", asy
   expect(ui.rows.get("A")?.[0]?.priming?.residual_vols).toBe(2.5);
 });
 
+it("keeps unavailable priming doses distinct and conditional zero explicit", async () => {
+  const ui = mount([]);
+  ui.preview.mockImplementation(async ({ priming, volume_l }) => {
+    const residual_vols = priming?.residual_vols;
+    if (priming?.fermentation === "unfinished")
+      return { residual_vols, reason: "fermentation_unfinished" };
+    if (volume_l === undefined || residual_vols === undefined)
+      return { residual_vols, reason: "missing_inputs" };
+    return { residual_vols: priming.residual_vols, mass_g: 0, reason: "target_exceeded" };
+  });
+  const result = () => ui.root.textContent;
+  await ui.click(/^New session$/);
+  await selectPriming(ui, "method", "priming");
+  ui.input(/^Target$/, "2");
+  ui.input(/^Volume/, "15");
+  await vi.waitFor(() => expect(result()).toContain("Unknown · Unknown"));
+  expect(result()).toContain("Calculated dose · Unknown");
+  await selectPriming(ui, "source", "manual_measurement");
+  ui.input(/^Evidence time$/, "2026-01-01T10:00");
+  ui.input(/^Residual CO₂$/, "2.5");
+  await vi.waitFor(() => {
+    expect(result()).toContain("Calculated dose · 0 g");
+    expect(result()).toContain("If fermentation has finished, no primer is required.");
+    expect(result()).not.toContain("No primer is required.");
+  });
+  await selectPriming(ui, "fermentation", "unfinished");
+  await vi.waitFor(() => {
+    expect(result()).toContain("Fermentation is still in progress. A dose is unavailable.");
+    expect(result()).toContain("2.5 vols");
+    expect(result()).toContain("Calculated dose · Unknown");
+    expect(result()).not.toContain("primer is required");
+  });
+  await selectPriming(ui, "fermentation", "finished");
+  ui.input(/^Volume/, "");
+  await vi.waitFor(() => {
+    expect(result()).toContain("Enter the portion volume, target and residual CO₂ evidence.");
+    expect(result()).toContain("2.5 vols");
+    expect(result()).toContain("Calculated dose · Unknown");
+    expect(result()).not.toContain("primer is required");
+  });
+  await ui.click(/^Start$/);
+  expect(ui.writes()).toHaveLength(1);
+  expect(ui.writes()[0]?.session?.volume_l).toBeUndefined();
+});
+
 it("reports nonexistent wall times on their own priming fields", async () => {
   const ui = mount([]);
   ui.client.value = {
@@ -2288,7 +2333,9 @@ it("shows only missing recommendation inputs and distinguishes pending, failure 
   );
   const summary = () => ui.root.textContent;
   await ui.click(/^New session$/);
-  await vi.waitFor(() => expect(summary()).toContain("Enter the target and beer temperature."));
+  await vi.waitFor(() =>
+    expect(summary().split("Enter the target and beer temperature.")).toHaveLength(2),
+  );
   ui.input(/^Target$/, "1.9");
   await nextTick();
   expect(summary()).toContain("Enter the beer temperature.");

@@ -17,6 +17,7 @@ import {
 } from "vue";
 import BreweryForm from "../../../shared/forms/brewery-form.vue";
 import type { FormDefinition, FormValues } from "../../../shared/forms/models.jsonschema";
+import { formControl } from "../../../shared/forms/field-control";
 import { parseDecimal } from "../../../shared/forms/form-values";
 import DecimalInput from "../../../shared/forms/decimal-input.vue";
 import {
@@ -338,16 +339,26 @@ const fact = ref<{
 }>();
 const pending = ref(false);
 const error = ref<string>();
-const equipmentPanel =
-  useTemplateRef<HTMLElementTagNameMap["ha-expansion-panel"]>("equipmentPanel");
+const equipmentPanel = useTemplateRef<
+  HTMLElementTagNameMap["ha-expansion-panel"] & { updateComplete?: Promise<unknown> }
+>("equipmentPanel");
 const valveControl = useTemplateRef<HTMLElement>("valveControl");
 watch(
   error,
   async (reason) => {
     if (reason !== "occupied") return;
-    if (equipmentPanel.value && form.value !== "equipment") equipmentPanel.value.expanded = true;
+    const panel = equipmentPanel.value;
+    if (panel && form.value !== "equipment") {
+      panel.expanded = true;
+      await panel.updateComplete;
+    }
     await nextTick();
-    valveControl.value?.focus();
+    const host = valveControl.value;
+    const control = host && (await formControl(host));
+    if (error.value === reason && control?.isConnected && valveControl.value === host) {
+      control.focus({ preventScroll: true });
+      host?.scrollIntoView({ block: "center", inline: "nearest" });
+    }
   },
   { flush: "post" },
 );
@@ -1861,13 +1872,13 @@ const currentTemperature = computed(() => {
     ? undefined
     : { value: manual.temperature_c, at: manual.at, entityId: undefined, cached: false };
 });
-const recommendationVisible = computed(
-  () =>
-    props.visible &&
-    (newForm.value
-      ? method.value !== "priming" && form.value !== "historical"
-      : !form.value && !fact.value && Boolean(live.value)),
+const detailRecommendation = computed(
+  () => props.visible && !form.value && !fact.value && Boolean(live.value),
 );
+const newRecommendation = computed(
+  () => props.visible && form.value === "new" && method.value !== "priming",
+);
+const recommendationVisible = computed(() => detailRecommendation.value || newRecommendation.value);
 const recommendationBasis = computed(() => {
   if (!recommendationVisible.value) return undefined;
   try {
@@ -2512,19 +2523,19 @@ function acknowledgeInterrupted() {
       </div>
     </template>
 
-    <p v-if="recommendationVisible && spunding">
+    <p v-if="detailRecommendation && spunding">
       {{ t("spunding_equilibrium") }}
     </p>
-    <p v-if="recommendationVisible && pressureCalculation?.recommended_pressure_bar !== undefined">
+    <p v-if="detailRecommendation && pressureCalculation?.recommended_pressure_bar !== undefined">
       {{ t("recommendation") }} ·
       {{ formatNumber(pressureCalculation.recommended_pressure_bar, "bar") }} {{ pressureUnit }}
     </p>
-    <p v-else-if="recommendationHint">
+    <p v-else-if="detailRecommendation && recommendationHint">
       {{ recommendationHint }}
     </p>
     <p
       v-if="
-        recommendationVisible &&
+        detailRecommendation &&
         pressureCalculation?.recommended_pressure_bar !== undefined &&
         valveDevice?.maximum_bar !== undefined &&
         pressureCalculation.recommended_pressure_bar > valveDevice.maximum_bar
@@ -2790,24 +2801,22 @@ function acknowledgeInterrupted() {
               />
             </template>
           </template>
-          <p v-if="recommendationVisible">
+          <p v-if="newRecommendation && method === 'spunding'">
             {{ t("spunding_equilibrium") }}
           </p>
           <p
-            v-if="
-              recommendationVisible && pressureCalculation?.recommended_pressure_bar !== undefined
-            "
+            v-if="newRecommendation && pressureCalculation?.recommended_pressure_bar !== undefined"
           >
             {{ t("recommendation") }} ·
             {{ formatNumber(pressureCalculation.recommended_pressure_bar, "bar") }}
             {{ pressureUnit }}
           </p>
-          <p v-else-if="recommendationHint">
+          <p v-else-if="newRecommendation && recommendationHint">
             {{ recommendationHint }}
           </p>
           <p
             v-if="
-              recommendationVisible &&
+              newRecommendation &&
               pressureCalculation?.recommended_pressure_bar !== undefined &&
               draftValve?.maximum_bar !== undefined &&
               pressureCalculation.recommended_pressure_bar > draftValve.maximum_bar
@@ -2900,7 +2909,13 @@ function acknowledgeInterrupted() {
                 primingDraft.fermentation !== 'unfinished'
               "
             >
-              {{ t("priming_no_primer") }}
+              {{
+                t(
+                  primingDraft.fermentation === "finished"
+                    ? "priming_no_primer"
+                    : "priming_no_primer_conditional",
+                )
+              }}
             </p>
             <p v-if="primingPreview?.reason && primingPreview.reason !== 'invalid_source_time'">
               {{ t("priming_" + primingPreview.reason) }}

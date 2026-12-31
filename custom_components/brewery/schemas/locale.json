@@ -987,6 +987,7 @@
         "priming_target_exceeded",
         "priming_latest_source_time",
         "priming_no_primer",
+        "priming_no_primer_conditional",
         "priming_invalid_source_time",
         "priming_limited",
         "priming_assumptions",
@@ -1090,7 +1091,7 @@
         "before",
         "after"
       ],
-      "maxProperties": 180
+      "maxProperties": 181
     },
     "batch": {
       "type": "object",

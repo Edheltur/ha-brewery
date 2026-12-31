@@ -57,6 +57,7 @@ const createBatches = (primingPrecision) =>
       ];
     }),
   );
+let externallyOccupiedValve;
 function snapshot(id, carbonationBatches, recipe) {
   const { revision, carbonations } = carbonationBatches.get(id);
   const own = carbonations.find((row) =>
@@ -67,7 +68,7 @@ function snapshot(id, carbonationBatches, recipe) {
     batch: { id, brew: { recipe }, carbonations },
     transferred_volume_l: 30,
     devices: [
-      { id: "free", name: "Free valve" },
+      { id: "free", name: "Free valve", maximum_bar: 1 },
       {
         id: "busy",
         name: "Spunding valve with a long cellar equipment name",
@@ -125,6 +126,9 @@ export const carbonationControls = {
     const held = heldPrimingPreview;
     heldPrimingPreview = undefined;
     held.resolve(result);
+  },
+  occupyValveExternally(id) {
+    externallyOccupiedValve = id;
   },
   holdCarbonationSave() {
     holdCarbonationAck = Promise.withResolvers();
@@ -211,6 +215,13 @@ export const carbonationHandlers = {
       const calculation =
         index < 0 ? precisionPrimingResult : batch.carbonations[index].priming.calculation;
       session = { ...session, priming: { ...session.priming, calculation } };
+    }
+    if (
+      externallyOccupiedValve &&
+      session?.spunding_assignments?.some(({ source_id }) => source_id === externallyOccupiedValve)
+    ) {
+      if (holdCarbonationAck) await holdCarbonationAck.promise;
+      throw { code: "spunding_assignment_conflict" };
     }
     if (!session) batch.carbonations.splice(index, 1);
     else if (index < 0) batch.carbonations.push(structuredClone(session));

@@ -1488,6 +1488,7 @@
     "priming_target_reached": "Остаточный CO₂ уже равен цели.",
     "priming_target_exceeded": "Остаточный CO₂ превышает цель.",
     "priming_latest_source_time": "Укажите время данных не позднее {limit} (время Home Assistant).",
+    "priming_no_primer_conditional": "Если брожение завершено, праймер не требуется.",
     "priming_no_primer": "Праймер не требуется.",
     "priming_invalid_source_time": "Укажите время данных не позднее начала сеанса и текущего времени.",
     "priming_limited": "Ниже 1,5 vols оценка по равновесию подтверждена ограниченно.",
