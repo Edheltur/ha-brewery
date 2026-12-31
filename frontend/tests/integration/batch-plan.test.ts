@@ -385,7 +385,8 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
       type: string;
       additions?: (typeof dose | typeof ekgDose)[];
       confirmation_id?: string;
-      comparison_id?: string;
+      preview_id?: string;
+      range_id?: string;
       package_revisions?: Record<string, number>;
     }) => {
       switch (request.type) {
