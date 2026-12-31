@@ -5,6 +5,12 @@ output=dist/gallery-evidence
 mkdir -p "$output"
 base=http://127.0.0.1:48184/ha-brewery/preview/
 fixture=frontend/tests/fixtures/action-menus
+pages_root=dist/preview/ha-brewery
+# Serve the parent directory to mount the exact Pages artifact at /ha-brewery/.
+test "$(find "$pages_root" -mindepth 1 -maxdepth 1 -printf '%f\n')" = preview
+test -z "$(find "$pages_root" \( -type l -o -name '.git*' -o -name '.env*' -o -name '*.pem' -o -name '*.key' \) -print -quit)"
+export BREW_PREVIEW_SHA=$(git rev-parse HEAD)
+export BREW_PREVIEW_HA=$(cat "$fixture/ha-frontend.txt")
 # Verify the exported snapshot against the same calculator used when a session is saved.
 PYTHONPATH=. uv run --no-sync python - "dist/preview/ha-brewery/preview/gallery/priming-saved.json" <<'PYTHON'
 import json

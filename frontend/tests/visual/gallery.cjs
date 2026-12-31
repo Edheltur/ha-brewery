@@ -39,6 +39,9 @@ function monitor(page, origin) {
   });
   page.on("request", (request) => {
     if (!request.url().startsWith(origin)) failures.push(request.url());
+    const url = new URL(request.url());
+    if (url.username || url.password || "authorization" in request.headers())
+      failures.push("Credentials in gallery request");
   });
   page.on("response", (response) => {
     if (response.status() >= 400) failures.push(response.status() + " " + response.url());
@@ -168,6 +171,11 @@ async function parity(browser, reference, id, query, selector) {
       .locator("#build")
       .filter({ hasText: /[0-9a-f]{40}.*20261028\.4/ })
       .waitFor();
+    const build = await page.locator("#build").innerText();
+    if (process.env.BREW_PREVIEW_SHA && process.env.BREW_PREVIEW_HA) {
+      assert.equal(build, `${process.env.BREW_PREVIEW_SHA} · ${process.env.BREW_PREVIEW_HA}`);
+      console.log(JSON.stringify({ build }));
+    }
     for (const id of registration) {
       await page.goto(route(id, "gallery/", "&width=360"));
       const frame = page.frameLocator("iframe");
@@ -175,6 +183,22 @@ async function parity(browser, reference, id, query, selector) {
       assert.equal(await frame.locator("html").evaluate(() => innerWidth), 360);
       console.log(JSON.stringify({ scene: id, width: 360, language: "en", theme: "light" }));
     }
+    await page.goto(route("priming-saved", "gallery/", "&lang=ru&theme=dark&width=360&size=28"));
+    await page.reload();
+    const primingFrame = page.frameLocator("iframe");
+    const russianPriming = primingFrame.locator("fieldset.carbonation");
+    await russianPriming.getByText(/^Расчётная навеска(?: · 104 г)?$/).waitFor();
+    await russianPriming.getByText(/^(?:Расчётная навеска · )?104 г$/).waitFor();
+    await russianPriming.getByText(/^(?:Внесено · )?0 г$/).waitFor();
+    assert.deepEqual(
+      await primingFrame.locator('html[data-scene="priming-saved"]').evaluate((root) => ({
+        width: innerWidth,
+        lang: root.lang,
+        dark: document.body.classList.contains("dark"),
+        font: getComputedStyle(document.querySelector("brewery-card")).fontSize,
+      })),
+      { width: 360, lang: "ru", dark: true, font: "28px" },
+    );
     await page.goto(route("dry-stout", "gallery/", "&lang=ru&theme=dark&width=320&size=28"));
     let frame = page.frameLocator("iframe");
     const recipe = frame.locator("brewery-card");

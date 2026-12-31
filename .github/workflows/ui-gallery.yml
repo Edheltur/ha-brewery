@@ -12,13 +12,18 @@ on:
       - 'uv.lock'
       - 'justfile'
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the checked master snapshot to GitHub Pages
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: ui-gallery-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
-  cancel-in-progress: true
+  group: ${{ github.event_name == 'workflow_dispatch' && inputs.publish && 'ui-gallery-pages' || format('ui-gallery-{0}', github.event_name == 'pull_request' && github.ref || github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   smoke:
@@ -56,9 +61,40 @@ jobs:
         run: |
           export BREW_CHROMIUM=$(command -v google-chrome)
           bash frontend/tests/visual/gallery-check.sh
+      - name: Upload Pages artifact
+        if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/master' && github.repository == 'Edheltur/ha-brewery'
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: dist/preview/ha-brewery
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: ui-gallery-evidence
           path: dist/gallery-evidence
           retention-days: 7
+
+  deploy:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/master' && github.repository == 'Edheltur/ha-brewery'
+    needs: smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Verify the tested SHA is still master
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/master" --jq .object.sha)
+          test "$current" = "$GITHUB_SHA" || {
+            echo "::error::Master moved since this run started. Dispatch on the current master."
+            exit 1
+          }
+      - name: Publish Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
