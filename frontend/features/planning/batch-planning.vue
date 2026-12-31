@@ -1386,7 +1386,7 @@ watch(technologyEditable, (editable) => {
           :batch-stale="reloadRequired"
           :visible="tab === 'carbonation'"
         />
-        <p v-else>{{ i18n.t("carbonation.unavailable") }}</p>
+        <p v-else>{{ i18n.translateDynamic("carbonation.unavailable") }}</p>
       </div>
     </template>
     <template #after-status>

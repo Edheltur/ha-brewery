@@ -58,6 +58,8 @@ HA restores both values independently of Recorder. Recorder can show their histo
 
 Open the **Carbonation** tab of a completed batch. Choose **New session**, fill in the form, and select **Start**. For historical data, open **More actions** and choose **Record a completed session**. Adjust the recipe target and check the volume if you are carbonating one portion. A manual volume or an explicitly cleared volume stays in the draft when you switch methods. Priming requires an explicit portion volume for its estimate. You can use forced carbonation with a manual beer temperature and no selected equipment.
 
+The list shows the portion or vessel first, with status and available details below. A record marked **Start unknown** can be viewed or deleted by a user with sufficient rights. Its recorded end time is shown when available. Expand the equipment group when choosing a valve or temperature sensor in the creation form.
+
 Use Back to return to the session list or close an editor. Switching tabs returns to the batch list position and discards any unsubmitted carbonation draft. Wait for writes to finish before leaving. If the result is uncertain, read the saved data and confirm the review before submitting again.
 
 ![Carbonation tab with an active session and a completed session](images/carbonation-sessions.png)
@@ -98,7 +100,7 @@ Summaries and charts follow the Home Assistant number format. Dissolved CO₂ us
 
 ## Record carbonation with priming sugar
 
-Choose **Priming** in the carbonation editor of a completed batch. Use the transfer volume as a hint and enter the volume of this portion. Select the primer and fermentation status. For residual CO₂, record a manual measurement or estimate, choose a representative temperature from atmospheric fermentation, or enter measured beer temperature and gauge pressure for closed fermentation. Use evidence from the same portion before priming. Cooling after fermentation and a pressure setpoint cannot supply those readings.
+Choose **Priming** in the carbonation editor of a completed batch. Use the transfer volume as a hint and enter the volume of this portion. Select the primer and fermentation status. For residual CO₂, record a manual measurement or estimate, choose a representative temperature from atmospheric fermentation, or enter measured beer temperature and gauge pressure for closed fermentation. Use evidence from the same portion before priming. If its time is too late, the editor displays the latest allowed time in the HA time zone, including seconds. If the calculation confirms zero grams because the residual CO₂ exceeds the target after fermentation, the editor says no primer is required. Cooling after fermentation and a pressure setpoint cannot supply those readings.
 
 The dose is shown for the entered portion when there is enough evidence. Unknown fermentation status makes the estimate conditional. When fermentation is still in progress or the primer is **Other**, you can record the actual mass manually. In the active or completed session, use **Record added mass** or **Correct added mass** to update the fact. The calculation and its inputs remain available in the session details. Finish manually with an optional note. The calculation assumes complete fermentation of the primer and covers only dissolved CO₂.
 

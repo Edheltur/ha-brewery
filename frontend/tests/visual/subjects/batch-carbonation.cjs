@@ -67,7 +67,25 @@ module.exports = async function batchCarbonation(page, url, width, language) {
     name: await label("carbonation.destination"),
     exact: true,
   });
-  await destination.fill("KEG A");
+  await destination.fill("Cornelius A · long portion name for wrap and focus checks");
+  const calendar = panel.locator('[data-form-field="started"] input[type="datetime-local"]');
+  assert.equal(await calendar.getAttribute("step"), "1");
+  const panelBox = await panel.boundingBox();
+  for (const control of [destination, calendar]) {
+    const box = await control.boundingBox();
+    assert.ok(box.width > 0 && box.height > 0);
+    assert.ok(box.x >= panelBox.x && box.x + box.width <= panelBox.x + panelBox.width + 1);
+  }
+  const appearance = await label("carbonation.destination");
+  assert.ok(
+    await panel
+      .locator("ha-input")
+      .evaluateAll(
+        (controls, name) =>
+          controls.some((control) => control.label === name && control.appearance === "material"),
+        appearance,
+      ),
+  );
   const before = await commands();
   await overview.click();
   await panel.waitFor({ state: "hidden" });
