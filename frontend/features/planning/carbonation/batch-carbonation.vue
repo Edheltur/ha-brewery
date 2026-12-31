@@ -122,6 +122,9 @@ const { state: methodControls } = useHaComponents(
 );
 const snapshot = shallowRef<Result>();
 const parentSnapshot = shallowRef(props.parent);
+const parentRevisionFloor = computed(() =>
+  Math.max(props.parent.revision, parentSnapshot.value.revision),
+);
 const blocked = computed(
   () => pending.value || uncertain.value || Boolean(props.navigation?.interrupted),
 );
@@ -165,6 +168,7 @@ const interruptedReadReady = computed(() => {
     review.position === props.navigation?.position &&
     review.generation === connectionGeneration.value &&
     review.snapshot === snapshot.value &&
+    review.snapshot.revision >= parentRevisionFloor.value &&
     review.position?.sessionId === selected.value,
   );
 });
@@ -1085,10 +1089,7 @@ async function readSnapshot(
     });
     if (sequence !== readSequence) return;
     // Both endpoints read the same versioned batch document.
-    if (
-      result.revision <
-      Math.max(props.parent.revision, parentSnapshot.value.revision, snapshot.value?.revision ?? 0)
-    ) {
+    if (result.revision < Math.max(parentRevisionFloor.value, snapshot.value?.revision ?? 0)) {
       error.value = "failed";
       return;
     }
@@ -2001,6 +2002,11 @@ async function restorePosition(position = props.navigation?.position, verify = f
       routeRead.value = "failed";
       return;
     }
+  }
+  // The parent can advance while the continuation of the GET is queued.
+  if (!snapshot.value || snapshot.value.revision < parentRevisionFloor.value) {
+    routeRead.value = "failed";
+    return;
   }
   routeRead.value = undefined;
   const row = sessions.value.find((row) => row.id === position?.sessionId);

@@ -2352,13 +2352,19 @@ it.each([
   },
 );
 
-it.each(["editor", "verify"] as const)(
-  "rejects a held %s GET superseded by a newer parent revision on the same connection",
-  async (kind) => {
+it.each([
+  ["editor", "before GET acceptance"],
+  ["verify", "before GET acceptance"],
+  ["editor", "after GET acceptance"],
+  ["verify", "after GET acceptance"],
+] as const)(
+  "rejects a held %s GET superseded by a newer parent revision on the same connection %s",
+  async (kind, timing) => {
     const ui = mount();
     const reads = () =>
       ui.callWS.mock.calls.filter(([request]) => request.type === "brewery/carbonation/get");
-    const release = Promise.withResolvers<void>();
+    const held = Promise.withResolvers<unknown>();
+    const captured = Promise.withResolvers<{ batch: { carbonations: Row[] } }>();
     const implementation = ui.callWS.getMockImplementation()!;
     const markWrite = vi.fn();
     const list = vi.fn();
@@ -2379,12 +2385,12 @@ it.each(["editor", "verify"] as const)(
     }
     const before = reads().length;
     const historyLength = history.length;
-    ui.callWS.mockImplementationOnce(async (request) => {
+    ui.callWS.mockImplementationOnce((request) => {
       expect(request.type).toBe("brewery/carbonation/get");
-      const response = (await implementation(request)) as { batch: { carbonations: Row[] } };
-      if (!interrupted) response.batch.carbonations = [];
-      await release.promise;
-      return response;
+      void implementation(request).then((response) =>
+        captured.resolve(response as { batch: { carbonations: Row[] } }),
+      );
+      return held.promise;
     });
     if (interrupted) await ui.click(/^Read saved session$/);
     else
@@ -2399,11 +2405,21 @@ it.each(["editor", "verify"] as const)(
       };
     await vi.waitFor(() => expect(reads()).toHaveLength(before + 1));
     expect(ui.carbonation.value?.navigationBlocked).toBe(interrupted);
-    ui.setConcurrent({ destination: "Fresh revision" });
-    ui.publishSessions();
-    const latest = ui.listedSessions.value!;
-    await nextTick();
-    release.resolve();
+    const old = await captured.promise;
+    if (!interrupted) old.batch.carbonations = [];
+    const publish = () => {
+      ui.setConcurrent({ destination: "Fresh revision" });
+      ui.publishSessions();
+    };
+    if (timing === "before GET acceptance") {
+      publish();
+      await nextTick();
+    } else {
+      // Publishing queues the Vue render behind the already scheduled GET
+      // continuation, but ahead of the awaiting restorePosition continuation.
+      queueMicrotask(publish);
+    }
+    held.resolve(old);
     await vi.waitFor(() => {
       const retry = ui.button(/^Read saved session$/);
       expect(retry).toBeTruthy();
@@ -2412,6 +2428,7 @@ it.each(["editor", "verify"] as const)(
     expect(ui.root.querySelector("form, h4")).toBeNull();
     expect(ui.button(/^I checked the result$/)).toBeUndefined();
     expect(markWrite).not.toHaveBeenCalled();
+    const latest = ui.listedSessions.value!;
     ui.listedSessions.value = { ...latest };
     await nextTick();
     ui.listedSessions.value = { revision: latest.revision - 1, sessions: [] };
