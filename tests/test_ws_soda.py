@@ -742,26 +742,63 @@ class SodaWebSocketTest(WebSocketTestCase):
         self.assertEqual(stored["target_co2_fraction"], 0.75)
         self.assertEqual(stored["forced_co2"]["inputs"]["initial_co2_fraction"], 0.25)
         before = saved["result"]
-        for candidate, expected in (
-            ({**session, "method": "priming"}, before["revision"]),
-            ({**session, "method": "spunding"}, before["revision"]),
-            ({**session, "fermentation_anchor_id": "forbidden"}, before["revision"]),
-            ({**session, "target_vols": 2.1}, before["revision"] - 1),
+        new_session = {
+            "started_at": session["started_at"],
+            "volume_l": session["volume_l"],
+            "target_vols": session["target_vols"],
+        }
+        forbidden = "Mineral water supports only forced carbonation"
+        for candidate, expected, message in (
+            (
+                {
+                    **new_session,
+                    "id": "juice-priming",
+                    "method": "priming",
+                    "priming": {
+                        "primer": "dextrose_monohydrate",
+                        "fermentation": "unknown",
+                        "source": "atmospheric",
+                        "temperature_c": 20,
+                        "source_at": "2026-12-27T11:00:00Z",
+                    },
+                },
+                before["revision"],
+                forbidden,
+            ),
+            (
+                {**new_session, "id": "juice-spunding", "method": "spunding"},
+                before["revision"],
+                forbidden,
+            ),
+            (
+                {
+                    **session,
+                    "id": "juice-linked",
+                    "fermentation_anchor_id": "forbidden",
+                },
+                before["revision"],
+                forbidden,
+            ),
+            ({**session, "target_vols": 2.1}, before["revision"] - 1, None),
         ):
-            invalid = await self._command(
-                "save",
-                namespace="carbonation",
-                batch_id=batch_id,
-                session_id="juice",
-                expected_revision=expected,
-                session=candidate,
-            )
-            self.assertFalse(invalid["success"], invalid)
-            read = await self._command(
-                "get", namespace="carbonation", batch_id=batch_id
-            )
-            self.assertEqual(read["result"]["revision"], before["revision"])
-            self.assertEqual(read["result"]["batch"]["carbonations"], [stored])
+            with self.subTest(session_id=candidate["id"]):
+                invalid = await self._command(
+                    "save",
+                    namespace="carbonation",
+                    batch_id=batch_id,
+                    session_id=candidate["id"],
+                    expected_revision=expected,
+                    session=candidate,
+                )
+                self.assertFalse(invalid["success"], invalid)
+                if message is not None:
+                    self.assertEqual(invalid["error"]["code"], "invalid_carbonation")
+                    self.assertEqual(invalid["error"]["message"], message)
+                read = await self._command(
+                    "get", namespace="carbonation", batch_id=batch_id
+                )
+                self.assertEqual(read["result"]["revision"], before["revision"])
+                self.assertEqual(read["result"]["batch"]["carbonations"], [stored])
         finished = await self._command(
             "save",
             namespace="carbonation",
