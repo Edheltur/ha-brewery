@@ -22,7 +22,7 @@ Plan and log all-grain brews in Home Assistant. Import a BeerJSON recipe, scale 
 - Open a carbonation session from the **Carbonation** tab. The list leads with the portion or vessel name and marks records with an unknown start separately. Use Back to return from a session to the list or from an editor to its session. Its calculation basis and journal expand in place. The journal uses the HA time zone. Carbonation summaries and charts follow the HA number format. Metric cards group measurements and their recording actions. Active sessions use the latest eligible beer temperature. Active sessions show the selected equipment and distinguish manual readings from HA updates. Completed forced and spunding sessions show the estimate from the final readings. Open the editor to see the full recorded precision. [Carbonation guide](docs/user/en/integrations.md#carbonation)
 - The development branch supports [spunding sessions](docs/user/en/integrations.md#spunding-sessions) with an equilibrium pressure estimate and a manual log. The linked fermentation can suggest a beer temperature sensor and show SG history alongside manual readings.
 
-Forced carbonation and spunding charts share the full session timeline and mark each recorded final reading.
+Forced carbonation and spunding charts share the session timeline. A chart appears when the metric has readings or estimates at two distinct, known times or a setpoint over a non-zero interval. Sparse readings and final values remain available as text.
 
 In the development branch, automatic saves and recalculations keep the open screen steady. An explicit action shows progress at its control after half a second.
 

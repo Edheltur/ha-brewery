@@ -5,6 +5,7 @@ import { useRecipeScreenUi } from "./recipe-screen-ui";
 
 const props = defineProps<{
   disabled: boolean;
+  label?: string;
   pending?: boolean;
   opening?: boolean;
 }>();
@@ -26,7 +27,7 @@ function select(event: CustomEvent<{ item: { value: string } }>) {
       <ha-icon-button
         ref="trigger"
         slot="trigger"
-        :label="i18n.t('brew.messages.more_actions')"
+        :label="label ?? i18n.t('brew.messages.more_actions')"
         :path="opening || delayed ? '' : moreIcon"
         :aria-busy="Boolean(opening || pending)"
         :disabled="disabled"

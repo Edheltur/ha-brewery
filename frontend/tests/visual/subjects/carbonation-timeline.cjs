@@ -5,7 +5,7 @@ const path = require("node:path");
 const minute = 60_000;
 const durations = { session: 16 * minute, day: 24 * 60 * minute, seconds: 30_000 };
 
-module.exports = async function timeline(page, url, width, language, name) {
+module.exports = async function timeline(page, url, width, language, name, profile) {
   const started = Date.parse("2026-12-26T09:15:00Z");
   const duration = durations[name];
   await page.addInitScript(() => {
@@ -17,6 +17,7 @@ module.exports = async function timeline(page, url, width, language, name) {
             window.timeline[config.yaxis[0].title.text] = {
               series: config.series,
               marks: config.annotations.xaxis,
+              theme: config.theme.mode,
               x: [config.xaxis.min, config.xaxis.max],
               y: [config.yaxis[0].min, config.yaxis[0].max],
             };
@@ -43,11 +44,18 @@ module.exports = async function timeline(page, url, width, language, name) {
   await fs.mkdir(dir, { recursive: true });
 
   const params = new URLSearchParams({ batch: "completed", lang: language, primingVisual: "" });
+  if (profile?.dark) params.set("dark", "");
   await page.goto(new URL("?" + params, url).href);
   const card = page.locator("brewery-card");
   await card.locator(".batches ha-list-item-button").first().waitFor();
+  if (profile) {
+    await card.evaluate((node) => {
+      document.documentElement.style.fontSize = node.style.fontSize = "28px";
+      node.style.setProperty("--ha-font-size-m", "28px");
+    });
+  }
   await card.evaluate(
-    (node, { started, duration }) => {
+    (node, { started, duration, profile }) => {
       const client = window.timelineClient;
       const at = (offset) => new Date(started + offset).toISOString();
       const session = {
@@ -68,17 +76,90 @@ module.exports = async function timeline(page, url, width, language, name) {
           { id: "gas", kind: "co2_added", at: at((duration * 15) / 16) },
         ],
       };
+      const source = "sensor.cellar_beer_temperature";
+      const other = "sensor.reserve_beer_temperature";
+      const friendly_name = "Temperature probe in the south conditioning cellar";
+      const sensor = {
+        id: "original-probe",
+        source_id: source,
+        started_at: at(0),
+        ended_at: at(duration / 2),
+      };
+      if (profile) {
+        session.target_vols = 2.4;
+        session.temperature_assignments = [
+          sensor,
+          {
+            id: "reserve-probe",
+            source_id: other,
+            started_at: at(duration / 2),
+            ended_at: at(duration),
+          },
+        ];
+        session.facts.push(
+          {
+            id: "unknown",
+            kind: "temperature_reading",
+            at: at(duration / 4),
+            temperature_c: 12,
+            temperature_assignment_id: sensor.id,
+          },
+          {
+            id: "known",
+            kind: "temperature_reading",
+            at: at(duration / 2),
+            temperature_c: 9,
+            temperature_assignment_id: sensor.id,
+            temperature_at: at(0),
+          },
+          {
+            id: "gas-2",
+            kind: "co2_added",
+            at: at((duration * 15) / 16),
+            pressure_before_bar: 0,
+            pressure_after_bar: 0.9,
+          },
+        );
+      }
+      window.timelineCalls = [];
+      const sparse = {
+        ...session,
+        id: "sparse",
+        destination: "Sparse cellar",
+        final_measurements: undefined,
+        facts: session.facts.filter(({ id }) => ["t", "gas", "unknown", "known"].includes(id)),
+      };
       node.hass = {
         ...client,
+        states: profile
+          ? {
+              ...client.states,
+              [source]: { attributes: { friendly_name } },
+              [other]: { attributes: { friendly_name } },
+            }
+          : client.states,
         config: { ...client.config, time_zone: "Asia/Yekaterinburg" },
         async callWS(message) {
+          if (profile) {
+            window.timelineCalls.push(message.type);
+            if (message.type === "brewery/carbonation/calculate" && message.temperatures_c) {
+              return { pressure_series_bar: message.temperatures_c.map((t) => t / 10) };
+            }
+            if (
+              message.type === "history/history_during_period" ||
+              message.type === "recorder/statistics_during_period"
+            )
+              return {};
+          }
           const result = await client.callWS(message);
-          if (message.type === "brewery/carbonation/get") result.batch.carbonations = [session];
+          if (message.type === "brewery/carbonation/get") {
+            result.batch.carbonations = profile ? [session, sparse] : [session];
+          }
           return result;
         },
       };
     },
-    { started, duration },
+    { started, duration, profile },
   );
   await card.locator(".batches ha-list-item-button").first().click();
   await card.locator("#batch-tab-carbonation").click();
@@ -89,9 +170,19 @@ module.exports = async function timeline(page, url, width, language, name) {
     const label = await page.evaluate((key) => fixture.message("carbonation." + key), key);
     await editor.getByRole("button", { name: label, exact: true }).click();
   }
-  await editor.locator("ha-list-item-button").first().click();
-  const pressure = editor.locator('[role="img"]').nth(0);
-  const temperature = editor.locator('[role="img"]').nth(1);
+  if (profile) {
+    await editor.getByRole("button", { name: /Sparse cellar/ }).click();
+    await editor
+      .locator(".chart-values")
+      .filter({ hasText: /1[.,]2/ })
+      .waitFor();
+    assert.equal(await editor.locator('div[role="img"][aria-label]').count(), 0);
+    assert.equal(await editor.locator(".chart-values").filter({ hasText: /12 °C/ }).count(), 1);
+    await card.locator(".navigation ha-button").first().click();
+  }
+  await editor.locator('[data-session-id="timeline"]').click();
+  const pressure = editor.locator('div[role="img"][aria-label]').nth(0);
+  const temperature = editor.locator('div[role="img"][aria-label]').nth(1);
   const axis = (plot) => plot.locator(".apexcharts-xaxis-texts-g text");
   await axis(temperature).last().waitFor();
   assert.equal(await card.evaluate((node) => node.getBoundingClientRect().width), width);
@@ -138,6 +229,87 @@ module.exports = async function timeline(page, url, width, language, name) {
   assert.deepEqual(config["°C"].x, [started, end]);
   assert.ok(config.bar.y[0] < 0.6 && config.bar.y[1] > 0.8);
   assert.ok(config["°C"].y[0] < 4 && config["°C"].y[1] > 20);
+  if (profile) {
+    assert.equal(await card.evaluate((node) => getComputedStyle(node).fontSize), "28px");
+    assert.equal(config.bar.theme, profile.dark ? "dark" : "light");
+    const eventTime = started + duration / 4;
+    for (const [unit, y] of [
+      ["bar", 1.2],
+      ["°C", 12],
+    ]) {
+      const match = config[unit].series.find(({ data }) =>
+        data.some((point) => point.x === eventTime && point.y === y),
+      );
+      assert.equal(match.type, "scatter");
+      assert.deepEqual(match.data, [{ x: eventTime, y }]);
+    }
+    const calls = await page.evaluate(() =>
+      window.timelineCalls.filter((type) =>
+        /history_during_period|statistics_during_period|carbonation\/calculate/.test(type),
+      ),
+    );
+    const label = (key) => page.evaluate((key) => fixture.message(`carbonation.${key}`), key);
+    const journal = editor.getByRole("button", {
+      name: `${await label("history")} (6)`,
+      exact: true,
+    });
+    const assignments = editor.getByRole("button", {
+      name: await label("equipment_history"),
+      exact: true,
+    });
+    await journal.click();
+    await assignments.click();
+    const rows = editor.locator(".journal-entry, .equipment-interval");
+    assert.equal(await rows.count(), 8);
+    assert.ok(
+      await rows.evaluateAll((nodes) =>
+        nodes.every((node) => {
+          const frame = node.closest("fieldset").getBoundingClientRect();
+          const bounds = node.getBoundingClientRect();
+          const text = node.querySelector(".journal-content, strong");
+          const lines = document.createRange();
+          lines.selectNodeContents(text);
+          return (
+            bounds.left >= frame.left - 1 &&
+            bounds.right <= frame.right + 1 &&
+            node.scrollWidth <= node.clientWidth + 1 &&
+            Number.parseFloat(getComputedStyle(text).fontSize) >= 28 &&
+            [...lines.getClientRects()].every(
+              (rect) => rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1,
+            )
+          );
+        }),
+      ),
+    );
+    const duplicateMenus = editor.locator('[id^="carbonation-fact-gas"] ha-icon-button');
+    const names = await duplicateMenus.evaluateAll((nodes) => nodes.map((node) => node.label));
+    assert.equal(new Set(names).size, 2);
+    assert.ok(names.every((name) => name.includes("gas")));
+    assert.match(
+      await editor.locator(".equipment-interval").first().innerText(),
+      /reserve beer temperature/,
+    );
+    assert.match(
+      await editor.locator(".equipment-interval").last().innerText(),
+      /cellar beer temperature/,
+    );
+    assert.deepEqual(
+      await page.evaluate(() =>
+        window.timelineCalls.filter((type) =>
+          /history_during_period|statistics_during_period|carbonation\/calculate/.test(type),
+        ),
+      ),
+      calls,
+    );
+    console.log(
+      "carbonation-timeline",
+      width,
+      language,
+      profile.dark ? "dark" : "light",
+      "28px sparse and full passed",
+    );
+    return;
+  }
   assert.deepEqual(
     config.bar.series.map((row) => row.data),
     [[{ x: started + Math.floor((duration * 9) / 16), y: 0.8 }], [{ x: end, y: 0.6 }]],

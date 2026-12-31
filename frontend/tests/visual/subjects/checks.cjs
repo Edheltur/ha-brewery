@@ -46,6 +46,13 @@ module.exports = async function runSubject(name, scenarios, url, withPage) {
             language,
           );
         }
+        for (const dark of [false, true]) {
+          await withPage(
+            { viewport: { width: width + 24, height: 900 }, hasTouch: true, isMobile: true },
+            (page) => timeline(page, url, width, language, "session", { dark }),
+            language,
+          );
+        }
       }
     }
     return true;
