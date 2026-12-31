@@ -378,7 +378,7 @@
                   },
                   "model": {
                     "enum": [
-                      "forced-co2-v1", "forced-co2-water-weiss-v1"
+                      "forced-co2-v1", "forced-co2-water-weiss-v1", "forced-co2-juice-unavailable-v1"
                     ]
                   },
                   "limited_estimate": {
@@ -390,6 +390,7 @@
                       "unknown_residual",
                       "outside_model",
                       "unqualified_water",
+                      "unqualified_juice",
                       "unknown_gas"
                     ]
                   }

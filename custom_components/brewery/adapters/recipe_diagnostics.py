@@ -379,7 +379,7 @@ def recipe_diagnostics(
             [
                 *_ingredient_issues(recipe),
                 *_addition_issues(beer, process, mode),
-                *_extract_issues(beer, process),
+                *(_extract_issues(beer, process) if beer["type"] != "soda" else []),
             ],
             beer,
         ),

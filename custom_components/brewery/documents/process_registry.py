@@ -54,9 +54,23 @@ def load_process_configuration(
     clarification: ProcessClarification | None = None,
     *,
     author_boil: bool = True,
+    mix_juice: bool = False,
 ) -> Process:
     """Load a fresh graph and pin technology parameters without enabling start."""
     process = loader.process(_CONFIGURATIONS[mode].read_text(encoding="utf-8"))
+    if mode == "soda":
+        if not mix_juice:
+            process["stages"] = [
+                stage for stage in process["stages"] if stage["name"] != "mixing"
+            ]
+        excluded = "finish_water" if mix_juice else "start_mixing"
+        for stage in process["stages"]:
+            if stage["name"] in {"water_mineralization", "water_cooling"}:
+                stage["commands"] = [
+                    command
+                    for command in stage.get("commands", [])
+                    if command["name"] != excluded
+                ]
     if clarification is not None:
         for stage in process["stages"]:
             if stage["name"] == "heating" and mode == "heat":
@@ -141,7 +155,12 @@ def select_process(
     return SelectedProcess(
         {"status": "ready", "mode": mode},
         load_process_configuration(
-            loader, mode, clarification, author_boil=author_boil
+            loader,
+            mode,
+            clarification,
+            author_boil=author_boil,
+            mix_juice=mode == "soda"
+            and bool(beer["ingredients"]["fermentable_additions"]),
         ),
     )
 

@@ -280,8 +280,13 @@ def _validate_start_recipe(
         require_yeast(beerjson, "$.beerjson")
         return
     validate_soda_recipe(beerjson, "$.beerjson")
-    if volumes[0] <= 0 or any(volumes[1:]):
-        raise ValueError("Mineral water requires one positive main water volume")
+    mash, sparge, reserve = volumes
+    if (
+        mash <= 0
+        or sparge
+        or (reserve and not beerjson["ingredients"]["fermentable_additions"])
+    ):
+        raise ValueError("Soda requires a positive water charge and no dilution charge")
     if instruments:
         raise ValueError("Density instruments are unavailable for mineral water")
 

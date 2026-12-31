@@ -1164,6 +1164,12 @@ const showCommand = useDelayedPending(() => inFlight.value);
         </time>
       </BrewClock>
     </header>
+    <ha-alert
+      v-if="state.commands.some(({ name }) => name === 'finish_mixture')"
+      alert-type="warning"
+    >
+      {{ i18n.translateDynamic("carbonation.juice_storage") }}
+    </ha-alert>
     <MetricGrid v-if="state.heat" class="heat-summary">
       <MetricCard
         :label="i18n.t('brew.fields.planned_duration')"

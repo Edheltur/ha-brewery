@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, NamedTuple
 from ..quantities import Volume, is_mass  # noqa: TID252
 
 if TYPE_CHECKING:
-    from custom_components.brewery.models.generated.recipe import Recipe
+    from custom_components.brewery.models.generated.recipe import Recipe, RecipeType
     from custom_components.brewery.models.generated.vendor.beerjson.measureable_units import (
         VolumeType,
     )
@@ -46,10 +46,30 @@ def has_juice_base(recipe: Recipe) -> bool:
     )
 
 
+def soda_juice_l(recipe: RecipeType) -> float:
+    """Sum the independently specified juice charges in a soda recipe."""
+    return fsum(
+        Volume(amount).magnitude_in("l")
+        for entry in recipe["ingredients"]["fermentable_additions"]
+        if entry["type"] == "juice" and not is_mass(amount := entry["amount"])
+    )
+
+
+def soda_recipe_water_l(recipe: RecipeType) -> float:
+    """Read authored water, inferring the nominal residual if no amount was supplied."""
+    batch_l = Volume(recipe["batch_size"]).magnitude_in("l")
+    juice_l = soda_juice_l(recipe)
+    if juice_l:
+        for addition in recipe["ingredients"].get("water_additions", ()):
+            if (amount := addition.get("amount")) is not None:
+                return Volume(amount).magnitude_in("l")
+    return batch_l - juice_l
+
+
 def water_volume_defaults(recipe: Recipe) -> WaterVolumeDefaults:
     """Derive complete water volume suggestions in liters from the recipe."""
     if recipe["beerjson"]["type"] == "soda":
-        volume = Volume(recipe["beerjson"]["batch_size"]).magnitude_in("l")
+        volume = soda_recipe_water_l(recipe["beerjson"])
         return WaterVolumeDefaults(volume if volume > 0 else None, 0, 0)
     if uses_total_water(recipe):
         additions = recipe["beerjson"]["ingredients"].get("water_additions", [])

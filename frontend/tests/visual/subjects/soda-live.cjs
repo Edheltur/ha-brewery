@@ -5,6 +5,7 @@ const { readFileSync } = require("node:fs");
 const { chromium } = require(process.env.BREW_PLAYWRIGHT || "playwright");
 
 async function main() {
+  const schorle = process.argv.includes("--schorle");
   const bridge = spawn(".venv/bin/python", ["tests/soda_browser_bridge.py"], {
     env: { ...process.env, PYTHONPATH: ".:tests" },
     stdio: ["pipe", "pipe", "inherit"],
@@ -34,7 +35,8 @@ async function main() {
       ["en", 320],
       ["ru", 360],
     ]) {
-      const fixture = JSON.parse(readFileSync("tests/fixtures/rokada-soda.beerjson.json", "utf8"));
+      const name = schorle ? "apple-schorle" : "rokada-soda";
+      const fixture = JSON.parse(readFileSync(`tests/fixtures/${name}.beerjson.json`, "utf8"));
       const [source] = fixture.beerjson.recipes;
       source.name += ` · ${lang}`;
       const { recipe } = await send("recipes/import", {
@@ -44,7 +46,7 @@ async function main() {
       const created = await send("batches/create", {
         recipe_id: recipe.id,
         planned_at: "2026-12-10T12:15:00Z",
-        mash_water_volume: 5,
+        mash_water_volume: schorle ? 2.5 : 5,
         sparge_water_volume: 0,
         sparge_water_reserve_volume: 0,
         recipe_scale: 5,
@@ -52,7 +54,9 @@ async function main() {
       });
       const batch_id = created.batch.id;
       const calculation = {
-        preferred_forms: source.ingredients.miscellaneous_additions.map(({ name }) => name),
+        preferred_forms: schorle
+          ? ["calcium_sulfate_dihydrate"]
+          : source.ingredients.miscellaneous_additions.map(({ name }) => name),
       };
       const common = { batch_id, expected_revision: created.revision, calculation };
       const preview = await send("batches/preview_water_plan", common);
@@ -68,6 +72,8 @@ async function main() {
       const page = await browser.newPage({ viewport: { width: width + 24, height: 650 } });
       const pageErrors = [];
       const writes = [];
+      const measurementAction = schorle ? "measure_mixture_volume" : "measure_water_volume";
+      const measurementTemperature = schorle ? 20 : 4;
       const measurementCommitted = Promise.withResolvers();
       const releaseMeasurementAck = Promise.withResolvers();
 
@@ -77,7 +83,7 @@ async function main() {
         const reply = await ha(msg);
         if (msg.type === "brewery/brews/execute") {
           writes.push({ msg, reply });
-          if (msg.action === "measure_water_volume") {
+          if (msg.action === measurementAction) {
             measurementCommitted.resolve();
             await releaseMeasurementAck.promise;
           }
@@ -120,6 +126,17 @@ async function main() {
       const card = page.locator("brewery-card");
       const ru = lang === "ru";
       await card.locator("#batch-tab-technology").click();
+      if (schorle) {
+        const plan = card
+          .getByText(ru ? "Номинальный объём смеси" : "Nominal mixture", {
+            exact: true,
+          })
+          .locator("..");
+        await plan.waitFor();
+        assert.match(await plan.innerText(), /5\s*(?:l|л).*1:1/is);
+        await card.getByText(ru ? /Храните в холодильнике/ : /Keep refrigerated/).waitFor();
+        assert.equal(await card.locator("#batch-tab-fermentation").count(), 0);
+      }
       await card.getByText(ru ? "Открыть варку" : "Open brew", { exact: true }).click();
       for (const label of ru
         ? [
@@ -143,15 +160,50 @@ async function main() {
           await checkbox.and(card.locator("input:not(:disabled)")).first().press("Space");
         else await button.first().click();
       }
+      if (schorle) {
+        await card
+          .getByRole("button", {
+            name: ru ? "Смешать с соком" : "Mix with juice",
+            exact: true,
+          })
+          .click();
+        await page
+          .getByRole("button", {
+            name: ru ? "Завершить этап" : "Finish stage",
+            exact: true,
+          })
+          .click();
+        await card.getByText(ru ? /Храните в холодильнике/ : /Keep refrigerated/).waitFor();
+        const addition = card.getByRole("checkbox", { name: /Пастеризованный яблочный сок/ });
+        await addition.and(card.locator("input:not(:disabled)")).press("Space");
+        await card
+          .getByRole("checkbox", {
+            name: /Пастеризованный яблочный сок/,
+            checked: true,
+          })
+          .waitFor();
+        const state = await send("brews/get", { batch_id });
+        const dose = state.journal
+          .flatMap(({ entries }) => entries)
+          .find(({ entry }) => entry.type === "ingredient_added").entry;
+        assert.equal(dose.recipe_addition_index, 0);
+        assert.equal(dose.amount.value, 2.5);
+      }
       await card
         .getByText(
-          ru ? "Измерить объём и температуру воды" : "Measure water volume and temperature",
+          schorle
+            ? ru
+              ? "Измерить объём смеси при 20 °C"
+              : "Measure mixture volume at 20 °C"
+            : ru
+              ? "Измерить объём и температуру воды"
+              : "Measure water volume and temperature",
           { exact: true },
         )
         .click();
       for (const [field, value] of [
         ["value", ru ? "4,8" : "4.8"],
-        ["temperature", "4"],
+        ["temperature", String(measurementTemperature)],
       ]) {
         const input = card.locator(`[data-form-field="${field}"] input`);
         await input.fill(value);
@@ -183,22 +235,28 @@ async function main() {
           .filter((entry) => entry.type === "measurement" && entry.metric === "volume");
         assert.equal(measurements.length, 1);
         assert.equal(measurements[0].value.volume.value, 4.8);
-        assert.equal(measurements[0].value.temperature.value, 4);
-        assert.equal(writes.filter(({ msg }) => msg.action === "measure_water_volume").length, 1);
+        assert.equal(measurements[0].value.temperature.value, measurementTemperature);
+        assert.equal(writes.filter(({ msg }) => msg.action === measurementAction).length, 1);
       } finally {
         releaseMeasurementAck.resolve();
       }
 
       await card
         .getByRole("button", {
-          name: ru ? "Завершить подготовку воды" : "Finish preparing water",
+          name: schorle
+            ? ru
+              ? "Завершить смешивание"
+              : "Finish mixing"
+            : ru
+              ? "Завершить подготовку воды"
+              : "Finish preparing water",
           exact: true,
         })
         .click();
       await card.locator("article.report").waitFor({ timeout: 15000 });
       const waterReport = await card.locator("article.report > section").first().innerText();
       assert.match(waterReport, /4[.,]8/);
-      assert.match(waterReport, /4\s*(?:°)?C/);
+      assert.match(waterReport, schorle ? /20\s*(?:°)?C/ : /4\s*(?:°)?C/);
       assert.doesNotMatch(waterReport, /OG|FG|IBU|efficiency|КПД/i);
       await card
         .getByRole("button", { name: ru ? "Детали партии" : "Batch details", exact: true })
@@ -215,9 +273,13 @@ async function main() {
       await temperature.first().fill("4");
       await card
         .getByText(
-          ru
-            ? /Для этого минерального состава расчёт недоступен/
-            : /Estimate unavailable for this mineral composition/,
+          schorle
+            ? ru
+              ? /Для смеси с соком расчёт CO₂ недоступен/
+              : /CO₂ estimates are unavailable for mixtures with juice/
+            : ru
+              ? /Для этого минерального состава расчёт недоступен/
+              : /Estimate unavailable for this mineral composition/,
         )
         .waitFor();
       await card.getByRole("button", { name: ru ? "Начать" : "Start", exact: true }).click();
@@ -229,10 +291,10 @@ async function main() {
         await card.evaluate((node) => Math.round(node.getBoundingClientRect().width)),
         width,
       );
-      assert.equal(writes.length, 7);
+      assert.equal(writes.length, schorle ? 10 : 7);
       assert.ok(writes.every(({ reply }) => reply.success));
       assert.deepEqual(pageErrors, []);
-      console.log(lang, width, "soda report and manual forced session passed");
+      console.log(lang, width, name, "report and manual forced session passed");
       await page.close();
     }
   } finally {

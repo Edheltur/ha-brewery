@@ -10,11 +10,13 @@ from sys import float_info
 from typing import TYPE_CHECKING, TypeGuard
 
 from ..domain.calculations.mineralization import REQUIRED_WATER_IONS
+from ..domain.calculations.water_volumes import soda_juice_l, soda_recipe_water_l
 from ..domain.efsm.addition_timing import duration_seconds, is_cooling_addition
 from ..domain.efsm.brew_report import calculate_brew_report
 from ..domain.efsm.journal import restore_stage
 from ..domain.efsm.non_grain import is_non_grain
 from ..domain.quantities import Mass, Volume, is_mass
+from ..domain.tempered_volumes import REFERENCE_TEMPERATURE_C, TemperedVolume
 from .actual_smph_context import Issue
 from .export_water import (
     ingredient_key,
@@ -27,7 +29,7 @@ from .factual_ibu import factual_input_basis
 from .hop_projection import effective_hops, effective_plan, same_variety
 from .process_registry import select_process, supports_planned_cooling
 from .recipe_water import recipe_targets_mg_l
-from .soda import soda_water
+from .soda import soda_mixture, soda_water
 
 if TYPE_CHECKING:
     from ..domain.efsm.brew_report import BrewReport, StageDuration
@@ -133,18 +135,7 @@ def _export(
         )
     targets = recipe_targets_mg_l(source)
     if recipe["type"] == "soda":
-        if batch is not None and report is not None:
-            brew = batch["brew"]
-            if "recipe" in brew and (reading := soda_water(brew)) is not None:
-                measured = reading.to_dict()
-                recipe["batch_size"] = measured["volume"]
-                temperature = measured["temperature"]
-                notes.append(
-                    f"Prepared water measured at {temperature['value']:g} {temperature['unit']}."
-                )
-            else:
-                notes.append("Prepared-water volume and temperature were not measured.")
-        return _export_soda(recipe, targets, plan, notes, loader, report is not None)
+        return _export_soda(recipe, targets, plan, notes, loader, batch, report)
     volumes = report.volumes if report is not None else None
     if non_grain:
         targets, replaced = project_non_grain_water(
@@ -194,16 +185,50 @@ def _export_soda(
     plan: WaterPlan | None,
     notes: list[str],
     loader: DocumentLoader,
-    completed: bool,
+    batch: Batch | None,
+    report: BrewReport | None,
 ) -> RecipeExport:
-    """Export a water recipe without brewing metrics or session-derived targets."""
+    """Export water or juice charges without session-derived targets."""
+    if recipe["ingredients"]["fermentable_additions"]:
+        water_l = soda_recipe_water_l(recipe)
+        if plan is not None and (water := plan.get("mash_water_volume")) is not None:
+            water_l = TemperedVolume(water).liters_at(REFERENCE_TEMPERATURE_C)
+        if (
+            batch is not None
+            and report is not None
+            and "recipe" in (brew := batch["brew"])
+        ):
+            _apply_additions(recipe, report, None, notes, non_grain=True)
+            if (mixture := soda_mixture(brew)) is not None:
+                mixture_volume = mixture.to_dict()["volume"]
+                notes.append(
+                    f"Finished mixture at 20 °C: {mixture_volume['value']} {mixture_volume['unit']}."
+                )
+            else:
+                notes.append(
+                    "Finished mixture at 20 °C was not measured; nominal volume retained."
+                )
+        recipe["batch_size"] = {"unit": "l", "value": water_l + soda_juice_l(recipe)}
+        if additions := recipe["ingredients"].get("water_additions"):
+            additions[0]["amount"] = {"unit": "l", "value": water_l}
+    elif batch is not None and report is not None:
+        brew = batch["brew"]
+        if "recipe" in brew and (reading := soda_water(brew)) is not None:
+            measured = reading.to_dict()
+            recipe["batch_size"] = measured["volume"]
+            temperature = measured["temperature"]
+            notes.append(
+                f"Prepared water measured at {temperature['value']:g} {temperature['unit']}."
+            )
+        else:
+            notes.append("Prepared-water volume and temperature were not measured.")
     if all(ion in targets for ion in REQUIRED_WATER_IONS):
         additions = recipe["ingredients"].get("water_additions", [])
         original = additions[0] if additions else None
         profile = water_addition(
             original["name"] if original else "Mineral water profile",
             targets,
-            Volume(recipe["batch_size"]).magnitude_in("l"),
+            soda_recipe_water_l(recipe),
         )
         recipe["ingredients"]["water_additions"] = [
             {**original, **profile} if original is not None else profile
@@ -218,7 +243,7 @@ def _export_soda(
                 notes.append(
                     f"Accepted preparation dose: {name}, {dose['value']:g} {dose['unit']}."
                 )
-    return _finish_export(recipe, targets, notes, loader, completed)
+    return _finish_export(recipe, targets, notes, loader, report is not None)
 
 
 def _finish_export(

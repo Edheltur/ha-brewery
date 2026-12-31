@@ -507,7 +507,14 @@ def recipe_action_time_plan(
     non_grain = "mixing" in phases and not heating
     include_extract = supports_fermentable_additions(process)
     additions = [
-        (addition, _non_grain_phase(addition) if non_grain else _phase(addition))
+        (
+            addition,
+            "mixing"
+            if recipe["type"] == "soda" and addition.fermentable_type == "juice"
+            else _non_grain_phase(addition)
+            if non_grain
+            else _phase(addition),
+        )
         for addition in _recipe_additions(
             recipe,
             include_finings=heating,

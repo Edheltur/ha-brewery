@@ -28,6 +28,8 @@
 
 Для минеральной воды предусмотрены процесс `soda` и необязательная принудительная карбонизация. При неизвестной доле CO₂ остаётся доступна ручная запись. См. [руководство](docs/user/ru/brew-day.md).
 
+Шорле использует тот же процесс `soda` с отдельной объёмной дозой пастеризованного сока и необязательной ручной принудительной карбонизацией.
+
 ## Установка
 
 [![Открыть Brewery в Marketplace Home Assistant](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=Edheltur&repository=ha-brewery&category=integration)

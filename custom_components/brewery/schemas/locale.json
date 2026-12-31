@@ -950,6 +950,11 @@
         "forced_unknown_residual",
         "forced_outside_model",
         "unqualified_water",
+        "unqualified_juice",
+        "juice_storage",
+        "juice_volume",
+        "mixture_nominal",
+        "mixture_measured",
         "unknown_gas",
         "forced_unknown_gas",
         "final_estimate_unknown_gas",
@@ -1130,7 +1135,7 @@
         "before",
         "after"
       ],
-      "maxProperties": 220
+      "maxProperties": 225
     },
     "batch": {
       "type": "object",

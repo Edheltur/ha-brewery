@@ -4,6 +4,7 @@
 # ruff: noqa: TID252
 from typing import TYPE_CHECKING
 
+from ..domain.calculations.water_volumes import soda_recipe_water_l
 from ..domain.quantities import is_mass
 from .export_water import is_replaced_preparation_salt
 from .recipe_water import water_addition_mg_l
@@ -27,14 +28,33 @@ def require_yeast(recipe: RecipeType, path: str) -> None:
 
 
 def validate_soda_recipe(recipe: RecipeType, path: str) -> None:
-    """Check that the imported soda uses only the mineral-water workflow."""
+    """Validate a water or cold juice mixture for the soda workflow."""
     ingredients = recipe["ingredients"]
-    for field in ("fermentable_additions", "hop_additions", "culture_additions"):
+    for field in ("hop_additions", "culture_additions"):
         if ingredients.get(field):
             raise DocumentValidationError(
                 f"{path}.ingredients.{field}",
-                "Mineral water supports only water and mineral salts",
+                "Soda does not support hops or cultures",
             )
+    juices = ingredients["fermentable_additions"]
+    for index, juice in enumerate(juices):
+        juice_amount = juice["amount"]
+        timing = juice.get("timing", {})
+        if (
+            juice["type"] != "juice"
+            or is_mass(juice_amount)
+            or juice_amount["value"] <= 0
+            or timing
+        ):
+            raise DocumentValidationError(
+                f"{path}.ingredients.fermentable_additions[{index}]",
+                "Soda requires a positive volume of ready-to-use pasteurized juice "
+                "without a timed addition",
+            )
+    if juices and soda_recipe_water_l(recipe) <= 0:
+        raise DocumentValidationError(
+            f"{path}.batch_size", "Schorle requires a positive water charge"
+        )
     profiles = ingredients.get("water_additions", ())
     if len(profiles) > 1:
         raise DocumentValidationError(
@@ -74,7 +94,7 @@ def validate_soda_recipe(recipe: RecipeType, path: str) -> None:
     ):
         if field in recipe:
             raise DocumentValidationError(
-                f"{path}.{field}", "This process is unavailable for mineral water"
+                f"{path}.{field}", "This process is unavailable for soda"
             )
     if recipe.get("carbonation", 0) < 0:
         raise DocumentValidationError(

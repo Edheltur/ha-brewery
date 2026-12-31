@@ -5,7 +5,10 @@ import BreweryForm from "../../../../shared/forms/brewery-form.vue";
 import ContextMessage from "../../../../shared/components/context-message.vue";
 import { useRecipeScreenUi } from "../../../../shared/components/recipe-screen-ui";
 import type { FormValues } from "../../../../shared/forms/models.jsonschema";
-import type { createQuantityFormatter } from "../../../../shared/formatting/quantity-format";
+import {
+  volumeInLiters,
+  type createQuantityFormatter,
+} from "../../../../shared/formatting/quantity-format";
 import type { Commands } from "../../../../websocket/models.jsonschema";
 import type { PlanningDraft } from "../../session/planning-draft";
 import type { useTechnologyWrites } from "../use-technology-writes";
@@ -124,6 +127,18 @@ function focusRecoveryOwner() {
 }
 defineExpose({ focusRecoveryOwner });
 const soda = computed(() => props.savedRecipe?.beerjson.type === "soda");
+const juiceLiters = computed(() =>
+  soda.value
+    ? (props.savedRecipe?.beerjson.ingredients.fermentable_additions.reduce(
+        (total, addition) => total + (addition.amount ? (volumeInLiters(addition.amount) ?? 0) : 0),
+        0,
+      ) ?? 0)
+    : 0,
+);
+const nominalMixture = computed(() => {
+  const water = savedWater.value?.mash_water_volume;
+  return water !== undefined && juiceLiters.value > 0 ? water + juiceLiters.value : undefined;
+});
 </script>
 
 <template>
@@ -163,10 +178,16 @@ const soda = computed(() => props.savedRecipe?.beerjson.type === "soda");
         <span v-for="(volume, index) in waterSegments" :key="index" :style="{ flexGrow: volume }" />
       </div>
       <dl v-if="entry !== 'volumes'" class="water-volumes">
-        <div v-for="(name, index) in soda ? volumes.slice(0, 1) : volumes" :key="name">
+        <div
+          v-for="(name, index) in volumes"
+          v-show="!soda || index === 0 || (juiceLiters > 0 && index === 2)"
+          :key="name"
+        >
           <dt>
             <span v-if="waterSegments" aria-hidden="true" />
-            {{ i18n.t(soda ? "ui.planning.water_total" : waterVolumeLabels[index]) }}
+            {{
+              i18n.t(soda && !juiceLiters ? "ui.planning.water_total" : waterVolumeLabels[index])
+            }}
           </dt>
           <dd>
             {{
@@ -184,6 +205,22 @@ const soda = computed(() => props.savedRecipe?.beerjson.type === "soda");
           </dd>
         </div>
       </dl>
+      <dl v-if="nominalMixture !== undefined && entry !== 'volumes'" class="water-metrics">
+        <div>
+          <dt>{{ i18n.translateDynamic("carbonation.juice_volume") }}</dt>
+          <dd>{{ liters(juiceLiters) }}</dd>
+        </div>
+        <div>
+          <dt>{{ i18n.translateDynamic("carbonation.mixture_nominal") }}</dt>
+          <dd>
+            {{ liters(nominalMixture) }} ·
+            {{ formatter.number((nominalMixture - juiceLiters) / juiceLiters, "", "waterPlan") }}:1
+          </dd>
+        </div>
+      </dl>
+      <ha-alert v-if="juiceLiters > 0 && entry !== 'volumes'" alert-type="warning">
+        {{ i18n.translateDynamic("carbonation.juice_storage") }}
+      </ha-alert>
       <dl v-if="batch && entry !== 'volumes'" class="water-metrics">
         <div v-if="!usesTotalWater">
           <dt>{{ i18n.t("ui.planning.water_ratio") }}</dt>

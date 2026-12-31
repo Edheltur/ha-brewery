@@ -103,6 +103,9 @@
           "start_water_cooling": {
             "title": "Start cooling the water"
           },
+          "start_mixing": {
+            "title": "Mix with juice"
+          },
           "finish_water": {
             "title": "Finish preparing water"
           }
@@ -116,6 +119,9 @@
           },
           "measure_water_volume": {
             "title": "Measure water volume and temperature"
+          },
+          "start_mixing": {
+            "title": "Mix with juice"
           },
           "finish_water": {
             "title": "Finish preparing water"
@@ -413,6 +419,15 @@
       "mixing": {
         "title": "Wort preparation",
         "commands": {
+          "measure_mixture_volume": {
+            "title": "Measure mixture volume at 20 °C"
+          },
+          "measure_mixture_temperature": {
+            "title": "Measure mixture temperature"
+          },
+          "finish_mixture": {
+            "title": "Finish mixing"
+          },
           "add_main_water": {
             "title": "Add main water"
           },
@@ -1498,6 +1513,11 @@
     "forced_excess": "Theoretical excess CO₂",
     "forced_unknown_headspace": "Incomplete gas-phase data. The liquid estimate alone is not a guaranteed lower bound.",
     "forced_unknown_residual": "Initial dissolved CO₂ is unknown.",
+    "mixture_measured": "Finished mixture at 20 °C",
+    "mixture_nominal": "Nominal mixture",
+    "juice_volume": "Juice",
+    "juice_storage": "Use clean equipment and pasteurized juice. Keep refrigerated. Accidental fermentation can increase pressure even without added yeast.",
+    "unqualified_juice": "CO₂ estimates are unavailable for mixtures with juice. Record forced carbonation manually.",
     "unqualified_water": "Estimate unavailable for this mineral composition. You can record carbonation manually.",
     "forced_unknown_gas": "Enter the assumed target CO₂ fraction to calculate the CO₂ mass.",
     "final_estimate_unknown_gas": "Final estimate unavailable because the final CO₂ fraction is unknown.",

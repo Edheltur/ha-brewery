@@ -108,6 +108,7 @@ def _form(
     scaling_enabled: bool = False,
     total_water: bool = False,
     soda: bool = False,
+    schorle: bool = False,
     clarifications: Clarifications | None = None,
 ) -> FormDefinition:
     fields: list[FormSchemaField] = [
@@ -138,7 +139,10 @@ def _form(
     for name, label, value in zip(
         WaterVolumeDefaults._fields, labels, volumes, strict=True
     ):
-        if soda and planned_at is not None and name != "mash_water_volume":
+        hidden_soda_volume = name != "mash_water_volume" and not (
+            schorle and name == "sparge_water_reserve_volume"
+        )
+        if soda and (planned_at is not None or schorle) and hidden_soda_volume:
             form["data"][name] = 0
             continue
         fields.append(
@@ -502,6 +506,10 @@ def _get(
             ),
             total_water=uses_total_water(recipe.payload),
             soda=recipe.payload["beerjson"]["type"] == "soda",
+            schorle=recipe.payload["beerjson"]["type"] == "soda"
+            and bool(
+                recipe.payload["beerjson"]["ingredients"]["fermentable_additions"]
+            ),
             clarifications=batch.get("clarifications"),
         )
         if recipe.payload["beerjson"]["type"] != "soda":
@@ -790,6 +798,10 @@ def _create_form(
             scaling_available=_scalable(*defaults[:2]),
             total_water=uses_total_water(recipe.payload),
             soda=recipe.payload["beerjson"]["type"] == "soda",
+            schorle=recipe.payload["beerjson"]["type"] == "soda"
+            and bool(
+                recipe.payload["beerjson"]["ingredients"]["fermentable_additions"]
+            ),
         ),
         "recipe_name": recipe.payload["beerjson"]["name"],
         "recipe_heading": recipe_heading(recipe_id, recipe.revision, recipe.payload),

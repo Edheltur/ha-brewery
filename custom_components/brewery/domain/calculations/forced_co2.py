@@ -215,6 +215,12 @@ def forced_co2_preview(
     """Return the versioned representation shared by preview and storage."""
     if basis == "beer" and "target_co2_fraction" in inputs:
         raise ValueError("A target CO₂ fraction requires forced carbonation of water")
+    if basis == "unqualified_juice":
+        return {
+            "model": "forced-co2-juice-unavailable-v1",
+            "limited_estimate": False,
+            "reason": "unqualified_juice",
+        }
     if basis == "unqualified_water":
         return {
             "model": "forced-co2-water-weiss-v1",

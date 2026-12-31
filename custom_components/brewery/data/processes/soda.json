@@ -49,6 +49,10 @@
           "to": "water_cooling"
         },
         {
+          "name": "start_mixing",
+          "to": "mixing"
+        },
+        {
           "name": "finish_water",
           "to": "completed"
         }
@@ -74,7 +78,47 @@
           "on_stage_exit": "allow"
         },
         {
+          "name": "start_mixing",
+          "to": "mixing"
+        },
+        {
           "name": "finish_water",
+          "to": "completed"
+        }
+      ]
+    },
+    {
+      "name": "mixing",
+      "commands": [
+        {
+          "name": "add_fermentable",
+          "type": "recipe_addition",
+          "on_stage_exit": "block",
+          "parameters": {
+            "ingredient_kind": "fermentable",
+            "phase": "mixing"
+          }
+        },
+        {
+          "name": "measure_mixture_volume",
+          "type": "measurement",
+          "parameters": {
+            "metric": "volume",
+            "checkpoint": "end",
+            "temperature_input": true
+          },
+          "on_stage_exit": "allow"
+        },
+        {
+          "name": "measure_mixture_temperature",
+          "type": "measurement",
+          "parameters": {
+            "metric": "temperature"
+          },
+          "on_stage_exit": "allow"
+        },
+        {
+          "name": "finish_mixture",
           "to": "completed"
         }
       ]

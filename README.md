@@ -32,6 +32,8 @@ The cards follow your Home Assistant profile language (English or Russian). [Che
 
 Mineral water uses the `soda` process and optional forced carbonation. Manual recording remains available when the CO₂ fraction is unknown. See the [brew day guide](docs/user/en/brew-day.md).
 
+Schorle uses the same `soda` process with a separately measured charge of pasteurized juice and optional manual forced carbonation.
+
 ## Installation
 
 [![Open Brewery in the Home Assistant Marketplace](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=Edheltur&repository=ha-brewery&category=integration)

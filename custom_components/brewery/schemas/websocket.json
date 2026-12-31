@@ -1120,6 +1120,7 @@
         "elapsed_seconds": {"type": "number"},
         "stages": {"type": "array", "items": {"$ref": "#/$defs/BrewReportStageDuration"}},
         "volumes": {"$ref": "#/$defs/BrewReportVolumeBalance"},
+        "soda_mixture": {"oneOf": [{"$ref": "tempered_volume.json"}, {"type": "null"}]},
         "soda_water": {"oneOf": [{"$ref": "tempered_volume.json"}, {"type": "null"}]},
         "extract": {"$ref": "#/$defs/BrewReportExtractBalance"},
         "use_prechiller": {"type": ["boolean", "null"]},
@@ -1395,7 +1396,7 @@
               "type": "object",
               "properties": {
                 "recommended_pressure_bar": {"type": "number"},
-                "recommendation_reason": {"enum": ["missing_inputs", "negative_pressure", "outside_model", "unqualified_water", "unknown_gas"]},
+                "recommendation_reason": {"enum": ["missing_inputs", "negative_pressure", "outside_model", "unqualified_water", "unqualified_juice", "unknown_gas"]},
                 "pressure_series_bar": {"type": "array", "items": {"type": ["number", "null"]}},
                 "equilibrium_estimate_vols": {"type": "number"}
               },
@@ -3069,6 +3070,7 @@
         "revision": {"type": "integer"},
         "transferred_volume_l": {"type": "number"},
         "prepared_water_l": {"type": "number"},
+        "prepared_mixture_l": {"type": "number"},
         "gas_inventory": {
           "type": "array",
           "items": {
@@ -3078,7 +3080,7 @@
             "additionalProperties": false
           }
         },
-        "final_estimate_reasons": {"type": "object", "additionalProperties": {"enum": ["unqualified_water", "unknown_gas", "outside_model"]}},
+        "final_estimate_reasons": {"type": "object", "additionalProperties": {"enum": ["unqualified_water", "unqualified_juice", "unknown_gas", "outside_model"]}},
         "final_estimates_vols": {"type": "object", "additionalProperties": {"type": "number"}},
         "regulator_intervals": {
           "type": "object",
