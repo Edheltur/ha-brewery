@@ -310,6 +310,18 @@ const client = {
   callWS,
   connection,
   language,
+  ...(params.has("carbonationMetrics") && {
+    states: {
+      "sensor.north_cellar_conditioning_station_beer_temperature": {
+        state: "18.75",
+        last_updated: "2026-10-25T01:20:00Z",
+        attributes: {
+          unit_of_measurement: "°C",
+          friendly_name: "NorthCellarConditioningStationPrecisionBeerTemperatureProbe",
+        },
+      },
+    },
+  }),
   ...(batchShopping && { states: { "todo.groceries": { state: "0" } } }),
   user: {
     ...((waterPlanning ||

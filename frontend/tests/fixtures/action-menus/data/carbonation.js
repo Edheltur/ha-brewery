@@ -74,7 +74,14 @@ function snapshot(id, carbonationBatches, recipe) {
         name: "Spunding valve with a long cellar equipment name",
         occupied_by: "Another portion in the conditioning cellar",
       },
-      { id: "own", name: "Own valve", occupied_by: own?.id },
+      {
+        id: "own",
+        name: params.has("carbonationMetrics")
+          ? "SpundingValveNorthCellarConditioningStationBackupManifold"
+          : "Own valve",
+        maximum_bar: params.has("carbonationMetrics") ? 1 : undefined,
+        occupied_by: own?.id,
+      },
     ],
   });
 }
@@ -83,6 +90,7 @@ const primingPrecision = params.has("primingPrecision");
 export const carbonationActions = params.has("carbonationActions") || primingPrecision;
 const carbonationWrites = [];
 const carbonationReads = [];
+let metricsReadback;
 let failNextRead = sessionStorage.getItem("fail-carbonation-on-reload") === "1";
 if (failNextRead) sessionStorage.removeItem("fail-carbonation-on-reload");
 let heldRead;
@@ -94,6 +102,45 @@ const carbonationBatches = createBatches(primingPrecision);
 if (params.has("carbonationMetrics")) {
   const started = "2026-10-25T01:00:00Z";
   const ended = "2026-10-25T02:00:00Z";
+  const forced = carbonationBatches.get("batch-1").carbonations[0];
+  Object.assign(forced, {
+    temperature_assignments: [
+      {
+        id: "beer-probe",
+        source_id: "sensor.north_cellar_conditioning_station_beer_temperature",
+        started_at: started,
+      },
+    ],
+    forced_actual_mass_g: 1234.56,
+    forced_co2: {
+      inputs: { liquid_initial_l: 27, liquid_target_l: 26.9, target_vols: 2.4 },
+      calculation: { reason: "unknown_headspace", liquid_delta_g: -1234.56, residual_vols: 2.1 },
+    },
+    facts: [
+      {
+        id: "pressure",
+        kind: "pressure_reading",
+        at: started,
+        pressure_bar: 3.125,
+        temperature_c: 4,
+        spunding_assignment_id: "original-valve",
+      },
+      {
+        id: "temperature",
+        kind: "temperature_reading",
+        at: "2026-10-25T01:15:00Z",
+        temperature_c: 18.75,
+      },
+      {
+        id: "setpoint",
+        kind: "spunding_setting",
+        at: started,
+        pressure_bar: 1.234,
+        spunding_assignment_id: "original-valve",
+      },
+      { id: "regulator", kind: "regulator_setting", at: started, pressure_bar: 2.345 },
+    ],
+  });
   const priming = {
     primer: "sucrose",
     source: "manual_measurement",
@@ -155,6 +202,7 @@ export let carbonationAckCount = 0;
 export const carbonationControls = {
   carbonationWrites,
   carbonationReads,
+  metricsReadback: () => metricsReadback,
   pressureWrites,
   holdNextCarbonationRead() {
     heldRead = Promise.withResolvers();
@@ -214,6 +262,7 @@ export const carbonationHandlers = {
         releaseRead = () => resolve(result);
         return promise;
       }
+      if (params.has("carbonationMetrics")) metricsReadback = result;
       return result;
     }
     return {
@@ -289,6 +338,9 @@ export const carbonationHandlers = {
   },
   "brewery/carbonation/calculate"(msg) {
     if (!primingVisual) throw Error(msg.type);
+    if (params.has("carbonationMetrics") && msg.target_vols === 2.4) {
+      return { recommended_pressure_bar: msg.temperature_c === 4 ? 0.456 : 1.876 };
+    }
     return msg.temperature_c === 20 && msg.target_vols === 2.4
       ? { recommended_pressure_bar: 1.8741494354769326 }
       : {};
