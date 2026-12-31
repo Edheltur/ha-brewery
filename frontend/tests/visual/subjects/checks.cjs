@@ -104,7 +104,29 @@ module.exports = async function runSubject(name, scenarios, url, withPage) {
     }
     return true;
   }
-  if (["carbonation-precision", "forced-co2", "priming-editor", "report-hops"].includes(name)) {
+  if (name === "forced-co2") {
+    for (const width of [320, 360]) {
+      for (const language of ["en", "ru"]) {
+        for (const dark of [false, true]) {
+          await withPage(
+            { viewport: { width: width + 24, height: 900 } },
+            async (page) => {
+              const state = await scenarios[name].open(page, url, language, dark, true);
+              assert.equal(
+                await state.card.evaluate((node) => node.getBoundingClientRect().width),
+                width,
+              );
+              await state.check();
+            },
+            language,
+          );
+          console.log(name, width, language, dark ? "dark" : "light", "28px passed");
+        }
+      }
+    }
+    return true;
+  }
+  if (["carbonation-precision", "priming-editor", "report-hops"].includes(name)) {
     const scenario =
       name === "carbonation-precision" ? require("./spunding-gravity.cjs") : scenarios[name];
     for (const width of [320, 360, 768]) {

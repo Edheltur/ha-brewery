@@ -78,9 +78,13 @@ For a current reading, the form shows the assigned sensor’s latest available t
 
 In the **Journal**, use **Correct reading** or **Correct entry**. **Delete entry** and **Delete session** open distinct confirmations. The journal uses the HA time zone and shows a shared date for same-day entries. For entries across several days, each event shows its own date. For a CO₂ addition, the journal shows any known gauge pressures before and after the addition.
 
-In an existing forced session, open **CO₂ mass balance** and enter actual initial conditions for this portion. Leave unknown headspace or composition blank. A complete estimate uses the signed changes in both beer and headspace. With incomplete gas-phase data the beer-only estimate is available when initial dissolved CO₂ is known. It does not bound the full requirement. Confirm the same beer volume or enter separate volumes. Use an actual initial pressure reading and select how you obtained initial dissolved CO₂.
+In an active or completed forced session, open **CO₂ mass balance**. Enter the target temperature and carbonation, confirm the same beer volume or enter separate volumes, and select the source for initial dissolved CO₂. Initial equilibrium requires actual initial pressure and beer temperature under pure CO₂ (fraction 1). Expand **Headspace** for gas-phase inputs and leave unknown values blank.
 
-Calculate and explicitly save the estimate to retain its inputs and result. Save the actual total grams supplied in a separate action. Zero is valid. You can optionally compare a full estimate with the last known remaining mass from a permitted ha-gas-management cylinder when the estimate’s initial beer volume and target match the session. A saved estimate with different inputs remains visible with its basis. The mass balance excludes purging, leaks and CO₂ produced by fermentation. The cylinder balance is read-only and its physical freshness is unknown.
+Choose **Calculate estimate** and then **Save estimate** to store the inputs and result. Reopening restores the saved inputs. After any edit, calculate again to save or compare a new estimate. The full estimate uses signed changes in both beer and headspace. With incomplete gas-phase data and known initial dissolved CO₂, the signed liquid change is a partial estimate and does not bound the full requirement. You can save the partial estimate and its reason explicitly.
+
+Use the temporary cylinder picker to compare a full estimate with the last known remaining mass if its initial beer volume and target match the session. The picker is read-only and the age of the physical reading is unknown. Theoretical estimates exclude purging, leaks and CO₂ produced by fermentation.
+
+To record measured consumption, choose **Record actual mass** on the **Actual total supplied CO₂** card. Enter the mass in grams and choose **Save actual mass**. Zero is valid. The existing estimate and journal are retained.
 
 <a name="spunding-sessions"></a>
 

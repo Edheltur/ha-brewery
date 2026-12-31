@@ -317,6 +317,30 @@ class ForcedCO2WebSocketTest(WebSocketTestCase):
             "inputs": replacement,
             "calculation": await self.preview(replacement),
         }
+        snapshot = await read()
+        partial = {
+            **CLOSED,
+            "target_vols": 1.8,
+            "headspace_initial_l": 1e-7,
+        }
+        del partial["headspace_target_l"]
+        calculation = await self.preview(partial)
+        self.assertEqual(calculation["reason"], "unknown_headspace")
+        self.assertLess(calculation["liquid_delta_g"], 0)
+        self.assertNotIn("required_g", calculation)
+        candidate = {**expected, "forced_actual_mass_g": 1e-7}
+        stale = await save(
+            candidate, snapshot["revision"] - 1, forced_co2_inputs=partial
+        )
+        self.assertEqual(stale["error"]["code"], "revision_conflict")
+        self.assertEqual(await read(), snapshot)
+        reply = await save(candidate, snapshot["revision"], forced_co2_inputs=partial)
+        self.assertTrue(reply["success"], reply)
+        expected = {
+            **candidate,
+            "forced_co2": {"inputs": partial, "calculation": calculation},
+        }
+        self.assertEqual((await read())["batch"]["carbonations"], [expected, legacy])
         self.assertTrue(await brewery.async_unload_entry(self.hass, self.entry))
         self.assertTrue(await brewery.async_setup_entry(self.hass, self.entry))
         self.assertEqual((await read())["batch"]["carbonations"], [expected, legacy])
