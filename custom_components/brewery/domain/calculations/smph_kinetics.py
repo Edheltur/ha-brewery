@@ -90,12 +90,18 @@ class HotKinetics:
 
 def isothermal_transition(k1: float, k2: float, minutes: float) -> Transition:
     """Exact chemical transition for nonnegative rates and duration."""
+    return Transition(*_chemical_coefficients(k1, k2, minutes))
+
+
+def _chemical_coefficients(
+    k1: float, k2: float, minutes: float
+) -> tuple[float, float, float]:
     x, y = k1 * minutes, k2 * minutes
     a, d = exp(-x), exp(-y)
     delta = abs(x - y)
     # Anchor at the slower exponential so expm1 cannot overflow.
     quotient = -expm1(-delta) / delta if delta else 1.0
-    return Transition(a, x * max(a, d) * quotient, d)
+    return a, x * max(a, d) * quotient, d
 
 
 def gravity_factor(effective_minutes: float, og: float) -> float:
@@ -156,31 +162,37 @@ def _midpoint_grid(
 ) -> tuple[Transition, float]:
     curve = span.temperature
     step = (end - start) / cells
-    transition = Transition()
-    weights = []
     flow = span.flow_l_min
-    volume = span.volume_l(start) if flow else 0.0
+    weights = []
+    if not flow:
+        a, b, d = 1.0, 0.0, 1.0
+        for index in range(cells):
+            celsius = curve.celsius(start + (index + 0.5) * step)
+            weights.append(_weight(celsius))
+            next_a, next_b, next_d = _chemical_coefficients(*_rates(celsius), step)
+            a, b, d = next_a * a, next_b * a + next_d * b, next_d * d
+        return Transition(a, b, d), step * fsum(weights)
+
+    transition = Transition()
+    volume = span.volume_l(start)
     for index in range(cells):
         celsius = curve.celsius(start + (index + 0.5) * step)
         k1, k2 = _rates(celsius)
         weights.append(_weight(celsius))
-        if flow:
-            boundary = end if index + 1 == cells else start + (index + 1) * step
-            remaining = span.volume_l(boundary)
-            withdrawn = _withdrawal(flow, step, volume, remaining)
-            volume = remaining
-            half = isothermal_transition(k1, k2, step / 2)
-            cell = isothermal_transition(k1, k2, step)
-            retained = 1 - withdrawn
-            cell = Transition(
-                retained * cell.a,
-                retained * cell.b,
-                retained * cell.d,
-                withdrawn * half.b,
-                withdrawn * half.d,
-            )
-        else:
-            cell = isothermal_transition(k1, k2, step)
+        boundary = end if index + 1 == cells else start + (index + 1) * step
+        remaining = span.volume_l(boundary)
+        withdrawn = _withdrawal(flow, step, volume, remaining)
+        volume = remaining
+        half = isothermal_transition(k1, k2, step / 2)
+        cell = isothermal_transition(k1, k2, step)
+        retained = 1 - withdrawn
+        cell = Transition(
+            retained * cell.a,
+            retained * cell.b,
+            retained * cell.d,
+            withdrawn * half.b,
+            withdrawn * half.d,
+        )
         transition = transition.then(cell)
     return transition, step * fsum(weights)
 

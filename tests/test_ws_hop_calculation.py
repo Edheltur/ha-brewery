@@ -12,7 +12,11 @@ from threading import Event
 from unittest.mock import patch
 from uuid import uuid4
 
-from brew_fixtures import boil_and_cooling_sugar
+from brew_fixtures import (
+    boil_and_cooling_sugar,
+    magnum_reconstruction_package,
+    magnum_reconstruction_recipe,
+)
 from homeassistant.auth.models import User
 from homeassistant.components import websocket_api
 from homeassistant.components.websocket_api.commands import handle_ping
@@ -591,57 +595,7 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
     async def test_magnum_reconstruction_through_planning_and_refinement(self):
         # Numerical projection of the catalog inputs. The completed export is
         # deliberately excluded from the early forecast and the pinned target.
-        recipe = self.original
-        temperature = {"unit": "C", "value": 65}
-        recipe["mash"] = {
-            "name": "Mash",
-            "grain_temperature": temperature,
-            "mash_steps": [
-                {
-                    "name": kind,
-                    "type": kind,
-                    "step_temperature": temperature,
-                    "step_time": {"value": 10, "unit": "min"},
-                    "amount": {"value": volume, "unit": "l"},
-                }
-                for kind, volume in (("infusion", 23), ("sparge", 17))
-            ],
-        }
-        recipe.update(
-            name="Magnum reconstruction",
-            type="all grain",
-            batch_size={"value": 25, "unit": "l"},
-            original_gravity={"value": 1.072, "unit": "sg"},
-            boil={
-                "boil_time": {"value": 60, "unit": "min"},
-                "pre_boil_size": {"value": 31.5, "unit": "l"},
-            },
-        )
-        recipe["ingredients"]["hop_additions"] = [
-            {
-                "name": "Magnum",
-                "form": "pellet",
-                "alpha_acid": {"value": 13.1, "unit": "%"},
-                "amount": {"value": 29.5, "unit": "g"},
-                "timing": {
-                    "use": "add_to_boil",
-                    "time": {"value": 60, "unit": "min"},
-                },
-            }
-        ]
-        recipe["ingredients"]["fermentable_additions"].append(
-            {
-                "name": "Lactose",
-                "color": {"value": 0, "unit": "EBC"},
-                "type": "sugar",
-                "amount": {"value": 560, "unit": "g"},
-                "yield": {"fine_grind": {"value": 100, "unit": "%"}},
-                "timing": {
-                    "use": "add_to_boil",
-                    "time": {"value": 10, "unit": "min"},
-                },
-            }
-        )
+        recipe = magnum_reconstruction_recipe(self.original)
 
         async def batch(command, **fields):
             response = await self._batch_command(command, **fields)
@@ -685,17 +639,6 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
             )
             return batch_id, cooling["revision"]
 
-        dates = {
-            field: {
-                "value": f"2026-{month}",
-                "precision": "month",
-                "source": "reported",
-            }
-            for field, month in (
-                ("industrial_packed", "10"),
-                ("retail_repacked", "11"),
-            )
-        }
         candidates = await self._command(
             "search", namespace="hop_packages", name="Magnum"
         )
@@ -706,23 +649,7 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
             "create",
             namespace="hop_packages",
             selection=selection,
-            facts={
-                "name": "Magnum",
-                "observed_on": "2026-12-30",
-                "declared_aa_pct": 13.1,
-                "form": {"kind": "pellet", "source": "reported"},
-                "growing_origin": {"country_code": "DE"},
-                # Synthetic exact day reproducing the former Dec 1–30 midpoint.
-                "purchased": {
-                    "value": "2026-12-15",
-                    "precision": "day",
-                    "source": "reported",
-                },
-                "harvest_year": {"value": 2026, "source": "reported"},
-                "retail_storage": {"temperature_c": 4},
-                "home_storage": {"temperature_c": -18, "packaging": "vacuum"},
-                **dates,
-            },
+            facts=magnum_reconstruction_package(),
         )
         self.assertTrue(response["success"], response)
         package = response["result"]
@@ -762,7 +689,7 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
             for call in bounds.call_args_list:
                 self.assertIs(call.kwargs["cell_budget"], cells)
                 densities.append(call.kwargs["cells_per_minute"])
-            self.assertEqual(densities, [32])
+            self.assertEqual(densities, [4])
             remaining = calls[-1][2]
             self.assertGreater(100 - remaining[0], 0)
             self.assertGreater(12_000 - remaining[1], 0)

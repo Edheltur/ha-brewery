@@ -4,24 +4,29 @@ import argparse
 import asyncio
 import json
 from collections import defaultdict
+from copy import deepcopy
 from pathlib import Path
 from statistics import median
 from tempfile import TemporaryDirectory
 from time import thread_time
-from types import SimpleNamespace
 from unittest.mock import patch
 
 from aiohttp import ClientSession, ClientWebSocketResponse
 from homeassistant import auth, loader
 from homeassistant.bootstrap import async_load_base_functionality
 from homeassistant.components import websocket_api
-from homeassistant.config_entries import ConfigEntries
+from homeassistant.config_entries import ConfigEntries, ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.setup import async_setup_component
 
 from custom_components import brewery
 from custom_components.brewery.adapters import websocket
+from custom_components.brewery.documents.batch_planning import BatchPlanning
 from scripts.benchmark_hop_planning_ws import _authenticate, _request, measure
+from tests.brew_fixtures import (
+    magnum_reconstruction_package,
+    magnum_reconstruction_recipe,
+)
 
 _FIXTURE = (
     Path(__file__).resolve().parents[1]
@@ -115,9 +120,9 @@ class _Setup:
                         "source": "reported",
                     },
                     "industrial_packed": {
-                        "value": "2026-01-01",
-                        "precision": "day",
-                        "source": "label",
+                        "value": "2026-01",
+                        "precision": "month",
+                        "source": "reported",
                     },
                     "home_storage": {"temperature_c": 20},
                 },
@@ -146,10 +151,88 @@ class _Setup:
             "search": {"type": "brewery/batches/search_hop_calculation", **fields},
         }
 
+    async def magnum(self) -> dict:
+        beer = magnum_reconstruction_recipe(deepcopy(self.recipe))
+        imported = await self.command(
+            "recipes/import",
+            document=json.dumps({"beerjson": {"version": 2.06, "recipes": [beer]}}),
+            position=0,
+        )
+        volumes = {
+            "mash_water_volume": 25,
+            "sparge_water_volume": 17 * (25 / 23),
+            "sparge_water_reserve_volume": 3,
+        }
+        created = await self.command(
+            "batches/create",
+            recipe_id=imported["recipe"]["id"],
+            planned_at="2026-12-30T04:20:00Z",
+            expected_recipe_revision=1,
+            recipe_scale=25 / 23,
+            **volumes,
+        )
+        batch_id = created["batch"]["id"]
+        water = await self.command(
+            "batches/set_water_volumes",
+            batch_id=batch_id,
+            expected_revision=created["revision"],
+            expected_kettle_residual_volume=3,
+            expected_recipe_revision=1,
+            recipe_scale=25 / 23,
+            **volumes,
+        )
+        cooling = await self.command(
+            "batches/patch_cooling",
+            batch_id=batch_id,
+            expected_revision=water["revision"],
+            changes={"chiller_type": "immersion", "use_prechiller": True},
+        )
+        matches = await self.command("hop_packages/search", name="Magnum")
+        key = next(row["key"] for row in matches if row["name"] == "Magnum")
+        package = await self.command(
+            "hop_packages/create",
+            selection=key,
+            facts=magnum_reconstruction_package(),
+        )
+        package_id = package["package"]["id"]
+        fields = {
+            "batch_id": batch_id,
+            "expected_revision": cooling["revision"],
+            "expected_recipe_revision": 1,
+            "package_revisions": {package_id: package["revision"]},
+            "additions": [
+                {
+                    "recipe_addition_index": 0,
+                    "grams": 32.065217391304344,
+                    "variety": "Magnum",
+                    "package_id": package_id,
+                    "in_correction_group": True,
+                }
+            ],
+        }
+        return {
+            "name": "magnum",
+            "preview": {"type": "brewery/batches/preview_hop_calculation", **fields},
+            "search": {"type": "brewery/batches/search_hop_calculation", **fields},
+        }
 
-async def _run(directory: str, port: int, repeats: int, recipe: dict) -> None:
+
+async def _run(
+    directory: str, port: int, repeats: int, recipe: dict, magnum: bool
+) -> None:
     hass = HomeAssistant(directory)
-    entry = SimpleNamespace()
+    entry = ConfigEntry(
+        domain="brewery",
+        title="Benchmark",
+        data={},
+        options={},
+        version=1,
+        minor_version=1,
+        source="user",
+        unique_id=None,
+        discovery_keys={},
+        subentries_data=None,
+    )
     try:
         loader.async_setup(hass)
         hass.config_entries = ConfigEntries(hass, {})
@@ -169,7 +252,8 @@ async def _run(directory: str, port: int, repeats: int, recipe: dict) -> None:
                 raise RuntimeError("Could not start HA HTTP")
         await websocket_api.async_setup(hass, {})
         await brewery.async_setup(hass, {})
-        await brewery.async_setup_entry(hass, entry)
+        with patch.object(hass.config_entries, "async_forward_entry_setups"):
+            await brewery.async_setup_entry(hass, entry)
         user = await hass.auth.async_create_user("Benchmark")
         refresh = await hass.auth.async_create_refresh_token(user, "http://localhost")
         token = hass.auth.async_create_access_token(refresh)
@@ -178,7 +262,11 @@ async def _run(directory: str, port: int, repeats: int, recipe: dict) -> None:
         async with ClientSession() as session, session.ws_connect(url) as socket:
             await _authenticate(socket, token)
             setup = _Setup(socket, recipe)
-            cases = [await setup.case(*case) for case in _CASES]
+            cases = (
+                [await setup.magnum()]
+                if magnum
+                else [await setup.case(*case) for case in _CASES]
+            )
         cpu = defaultdict(list)
         calculate = websocket.calculate_hop_draft
 
@@ -189,8 +277,50 @@ async def _run(directory: str, port: int, repeats: int, recipe: dict) -> None:
             finally:
                 cpu[draft.batch_id, search].append((thread_time() - started) * 1000)
 
-        with patch.object(websocket, "calculate_hop_draft", timed_calculation):
+        stages = defaultdict(list)
+        snapshot = BatchPlanning.draft_hop_plan
+        recheck = BatchPlanning.check_hop_plan_draft
+
+        def timed_snapshot(planning, batch_id, *args, **kwargs):
+            started = thread_time()
+            try:
+                return snapshot(planning, batch_id, *args, **kwargs)
+            finally:
+                stages[batch_id, "draft"].append((thread_time() - started) * 1000)
+
+        def timed_recheck(planning, draft):
+            started = thread_time()
+            try:
+                return recheck(planning, draft)
+            finally:
+                stages[draft.batch_id, "recheck"].append(
+                    (thread_time() - started) * 1000
+                )
+
+        with (
+            patch.object(websocket, "calculate_hop_draft", timed_calculation),
+            patch.object(BatchPlanning, "draft_hop_plan", timed_snapshot),
+            patch.object(BatchPlanning, "check_hop_plan_draft", timed_recheck),
+        ):
             await measure(url, cases, repeats, token)
+        for case in cases:
+            batch_id = case["preview"]["batch_id"]
+            for phase in ("draft", "recheck"):
+                samples = stages[batch_id, phase]
+                for index, operation in enumerate(("preview", "search")):
+                    measured = samples[index * repeats : (index + 1) * repeats]
+                    if measured:
+                        print(
+                            json.dumps(
+                                {
+                                    "case": case["name"],
+                                    "operation": operation,
+                                    "phase": phase,
+                                    "cpu_ms_median": round(median(measured), 2),
+                                    "cpu_ms_max": round(max(measured), 2),
+                                }
+                            )
+                        )
         for case in cases:
             for operation in ("preview", "search"):
                 samples = cpu[case[operation]["batch_id"], operation == "search"]
@@ -208,7 +338,10 @@ async def _run(directory: str, port: int, repeats: int, recipe: dict) -> None:
                     )
     finally:
         if hasattr(entry, "runtime_data"):
-            await brewery.async_unload_entry(hass, entry)
+            with patch.object(
+                hass.config_entries, "async_unload_platforms", return_value=True
+            ):
+                await brewery.async_unload_entry(hass, entry)
         await hass.async_stop(force=True)
 
 
@@ -217,13 +350,16 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=18971)
     parser.add_argument("--repeats", type=int, default=3)
+    parser.add_argument("--magnum", action="store_true")
     options = parser.parse_args()
     if options.repeats < 1:
         parser.error("repeats must be positive")
     recipe = json.loads(_FIXTURE.read_text())["examples"][0]["beerjson"]
     recipe.pop("mash", None)
     with TemporaryDirectory() as directory:
-        asyncio.run(_run(directory, options.port, options.repeats, recipe))
+        asyncio.run(
+            _run(directory, options.port, options.repeats, recipe, options.magnum)
+        )
 
 
 if __name__ == "__main__":

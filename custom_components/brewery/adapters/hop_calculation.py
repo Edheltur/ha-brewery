@@ -535,7 +535,7 @@ def calculate_hop_draft(
     if range_requested:
         _calculate_ranges(result, context, rows, packages, grams, comparison)
         return result
-    result["current"] = _forecast(context.manual(rows, packages, grams).forecast)
+    original_grams = tuple(row.grams for row in rows)
     if search:
         recommendation = recommend_hop_doses(
             context,
@@ -548,7 +548,7 @@ def calculate_hop_draft(
         )
         result["recommendation"] = _recommendation(recommendation, grams)
         result["target"] = _forecast(recommendation.target)
-        result["original"] = _forecast(recommendation.original.forecast)
+        original_forecast = recommendation.original.forecast
         if recommendation.label is not None:
             result["label"] = _column(recommendation.label)
         if recommendation.aged is not None:
@@ -558,9 +558,14 @@ def calculate_hop_draft(
         result["limit_grams"] = recommendation.limit_grams
     else:
         result["target"] = _forecast(context.forecast(rows))
-        result["original"] = _forecast(
-            context.manual(rows, packages, tuple(row.grams for row in rows)).forecast
-        )
+        original_forecast = context.manual(rows, packages, original_grams).forecast
+    current = (
+        original_forecast
+        if grams == original_grams
+        else context.manual(rows, packages, grams).forecast
+    )
+    result["original"] = _forecast(original_forecast)
+    result["current"] = _forecast(current)
     return result
 
 

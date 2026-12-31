@@ -25,6 +25,38 @@ from custom_components.brewery.domain.calculations.smph_kinetic_bounds import (
 from tests.test_smph_kinetics import _reference
 
 
+def _decimal_gauss_legendre(order):
+    # Refine independent Gauss–Legendre nodes in Decimal.
+    from numpy.polynomial.legendre import leggauss
+
+    def legendre(x):
+        before, value = Decimal(1), x
+        for n in range(2, order + 1):
+            before, value = (
+                value,
+                ((2 * n - 1) * x * value - (n - 1) * before) / n,
+            )
+        derivative = order * (before - x * value) / (1 - x * x)
+        return value, derivative
+
+    samples = []
+    for seed in leggauss(order)[0]:
+        x = Decimal(float(seed))
+        for _ in range(8):
+            value, derivative = legendre(x)
+            x -= value / derivative
+        _, derivative = legendre(x)
+        samples.append((x, 2 / ((1 - x * x) * derivative**2)))
+
+    def integrate(function, start, end):
+        midpoint, radius = (start + end) / 2, (end - start) / 2
+        return radius * sum(
+            weight * function(midpoint + radius * node) for node, weight in samples
+        )
+
+    return integrate
+
+
 class TestHotKineticBounds(unittest.TestCase):
     def contains(self, bounds: Interval, value: str | float) -> None:
         exact = Decimal(value)
@@ -130,6 +162,29 @@ class TestHotKineticBounds(unittest.TestCase):
                     tuple(x.start for x in fine.boundaries), profile.boundaries
                 )
 
+    def test_tight_immersion_requires_no_samples_or_withdrawal(self):
+        from custom_components.brewery.domain.calculations.smph_search import (
+            _support_densities,
+        )
+
+        inputs = {
+            "boil_minutes": 30,
+            "post_boil_l": 25,
+            "evaporation_l_hour": 0,
+        }
+        for method, samples, first in (
+            (CoolingMethod.IMMERSION, (), 4),
+            (CoolingMethod.IMMERSION, (TemperatureSample(31, 90),), 32),
+            (CoolingMethod.PLATE, (), 32),
+            (CoolingMethod.COUNTERFLOW, (), 32),
+        ):
+            with self.subTest(method=method, samples=samples):
+                profile = build_hot_profile(**inputs, method=method, samples=samples)
+                densities = _support_densities(profile, 32, (128, 512))
+                self.assertEqual(
+                    densities, (4, 32, 128, 512) if first == 4 else (32, 128, 512)
+                )
+
     def test_immersion_cell_and_fractional_suffix_enclose_direct_decimal_integrals(
         self,
     ):
@@ -145,9 +200,6 @@ class TestHotKineticBounds(unittest.TestCase):
             method=CoolingMethod.IMMERSION,
             event_minutes=(30.125,),
         )
-        result = prepare_hot_kinetic_bounds(profile)
-        assert isinstance(result, HotKineticBounds)
-        suffix = next(bound for bound in result.boundaries if bound.start == 30.125)
         with localcontext() as context:
             context.prec = 65
             rate = Decimal("0.6075") * (-Decimal("0.0704") * 25).exp()
@@ -174,15 +226,6 @@ class TestHotKineticBounds(unittest.TestCase):
                     * (-9773 / (temperature(t) + Decimal("273.15"))).exp()
                 )
 
-            def integrate(function, start, end, panels=64):
-                step = (end - start) / panels
-                total = function(start) + function(end)
-                total += sum(
-                    (4 if index % 2 else 2) * function(start + step * index)
-                    for index in range(1, panels)
-                )
-                return total * step / 3
-
             start, end = Decimal("0.125"), Decimal("0.15625")
             point = Interval.point
 
@@ -197,24 +240,47 @@ class TestHotKineticBounds(unittest.TestCase):
                 node((start + end) / 2),
                 node(end),
                 weight_convex=True,
+                tight=True,
             )
-            for lo, hi, bounds, minutes in (
-                (start, end, cell, effective),
-                (start, stop, suffix.transition, suffix.effective_minutes),
-            ):
-                survival_aa = (-integrate(k1, lo, hi)).exp()
-                survival_iaa = (-integrate(k2, lo, hi)).exp()
-                formation = integrate(
-                    lambda t, lo=lo, hi=hi: (
-                        k1(t) * (-integrate(k1, lo, t) - integrate(k2, t, hi)).exp()
+
+            def reference(lo, hi, order):
+                integrate = _decimal_gauss_legendre(order)
+                return (
+                    (-integrate(k1, lo, hi)).exp(),
+                    integrate(
+                        lambda t: (
+                            k1(t) * (-integrate(k1, lo, t) - integrate(k2, t, hi)).exp()
+                        ),
+                        lo,
+                        hi,
                     ),
-                    lo,
-                    hi,
+                    (-integrate(k2, lo, hi)).exp(),
+                    integrate(weight, lo, hi),
                 )
-                self.contains(bounds.a, survival_aa)
-                self.contains(bounds.b, formation)
-                self.contains(bounds.d, survival_iaa)
-                self.contains(minutes, integrate(weight, lo, hi))
+
+            enclosures = [(start, end, cell, effective)]
+            for density in (4, 32, 128, 512):
+                result = prepare_hot_kinetic_bounds(profile, cells_per_minute=density)
+                assert isinstance(result, HotKineticBounds)
+                suffix = next(
+                    bound for bound in result.boundaries if bound.start == 30.125
+                )
+                enclosures.append(
+                    (start, stop, suffix.transition, suffix.effective_minutes)
+                )
+            for lo, hi in {(start, end), (start, stop)}:
+                coarse, fine = reference(lo, hi, 36), reference(lo, hi, 56)
+                error = Decimal("1e-40")
+                for first, last in zip(coarse, fine, strict=True):
+                    self.assertLess(abs(first - last), error)
+                for x, y, bounds, minutes in enclosures:
+                    if (x, y) != (lo, hi):
+                        continue
+                    for bound, exact in zip(
+                        (bounds.a, bounds.b, bounds.d, minutes), fine, strict=True
+                    ):
+                        self.contains(bound, exact - error)
+                        self.contains(bound, exact + error)
 
     def test_shared_immersion_nodes_match_independent_recalculation_across_weight_cap(
         self,
@@ -247,7 +313,7 @@ class TestHotKineticBounds(unittest.TestCase):
             cells = WorkBudget(1000)
             original = bounds.immersion_cell_bounds
 
-            def check(duration, left, middle, right, *, weight_convex):
+            def check(duration, left, middle, right, *, weight_convex, tight):
                 nonlocal previous, repeated
                 phases.append((left.weight, right.weight, weight_convex))
                 if previous is left:
@@ -258,7 +324,12 @@ class TestHotKineticBounds(unittest.TestCase):
                         )
                 previous = right
                 return original(
-                    duration, left, middle, right, weight_convex=weight_convex
+                    duration,
+                    left,
+                    middle,
+                    right,
+                    weight_convex=weight_convex,
+                    tight=tight,
                 )
 
             with (
@@ -278,6 +349,7 @@ class TestHotKineticBounds(unittest.TestCase):
                     depletion=None,
                     grid=32,
                     budget=cells,
+                    tight=True,
                 )
             return result, cells.remaining, nodes.call_count, repeated, tuple(phases)
 
