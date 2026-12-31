@@ -951,6 +951,8 @@
         "forced_outside_model",
         "unqualified_water",
         "unknown_gas",
+        "forced_unknown_gas",
+        "final_estimate_unknown_gas",
         "water_gas_fraction",
         "water_composition",
         "water_composition_unknown",
@@ -961,6 +963,7 @@
         "water_target_gas",
         "forced_cylinder",
         "forced_basis_mismatch",
+        "forced_water_basis_mismatch",
         "forced_cylinder_low",
         "forced_actual",
         "forced_save_actual",
@@ -1127,7 +1130,7 @@
         "before",
         "after"
       ],
-      "maxProperties": 217
+      "maxProperties": 220
     },
     "batch": {
       "type": "object",

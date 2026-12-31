@@ -618,7 +618,8 @@ const forcedDraftChanged = ref(false);
 function matchesForcedBasis(inputs: ForcedInputs) {
   return (
     inputs.liquid_initial_l === session.value?.volume_l &&
-    inputs.target_vols === session.value?.target_vols
+    inputs.target_vols === session.value?.target_vols &&
+    (!soda.value || inputs.target_co2_fraction === session.value?.target_co2_fraction)
   );
 }
 const forcedPartial = computed(() => {
@@ -763,12 +764,13 @@ function enterForced(kind: "forced_mass" | "forced_actual", routed = false) {
       forcedFields.map((field) => [
         field,
         forcedText(
-          inputs?.[field] ??
-            (field === "target_co2_fraction"
+          inputs
+            ? inputs[field]
+            : field === "target_co2_fraction"
               ? row.target_co2_fraction
               : field === "initial_co2_fraction"
                 ? row.initial_co2_fraction
-                : undefined),
+                : undefined,
         ),
       ]),
     );
@@ -2208,7 +2210,7 @@ function finalEstimateLabel(row: Session) {
   const estimate = finalEstimate(row);
   if (estimate !== undefined) return `${formatNumber(estimate, "vols")} vols`;
   const reason = snapshot.value?.final_estimate_reasons?.[row.id];
-  if (reason) return t(reason);
+  if (reason) return t(reason === "unknown_gas" ? "final_estimate_unknown_gas" : reason);
   return t(
     row.final_measurements?.pressure_bar === undefined ||
       row.final_measurements?.temperature_c === undefined
@@ -2762,7 +2764,9 @@ function acknowledgeInterrupted() {
             >
               {{ forcedGrams(session.forced_co2?.calculation.required_g ?? forcedPartial) }}
               <template #hint>
-                <p v-if="forcedSnapshotMismatch">{{ t("forced_basis_mismatch") }}</p>
+                <p v-if="forcedSnapshotMismatch">
+                  {{ t(soda ? "forced_water_basis_mismatch" : "forced_basis_mismatch") }}
+                </p>
                 <p v-if="session.forced_co2?.calculation.reason">
                   {{
                     t(
@@ -3002,7 +3006,9 @@ function acknowledgeInterrupted() {
           {{ t("forced_" + forcedPreviewState) }}
         </p>
         <template v-if="forcedResult">
-          <p v-if="!matchesForcedBasis(forcedResult.inputs)">{{ t("forced_basis_mismatch") }}</p>
+          <p v-if="!matchesForcedBasis(forcedResult.inputs)">
+            {{ t(soda ? "forced_water_basis_mismatch" : "forced_basis_mismatch") }}
+          </p>
           <p v-if="forcedResult.calculation.required_g !== undefined">
             {{ t("forced_required") }} · {{ forcedGrams(forcedResult.calculation.required_g) }}
           </p>

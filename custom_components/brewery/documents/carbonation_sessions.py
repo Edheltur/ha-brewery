@@ -311,6 +311,14 @@ class CarbonationSessions:
                     or "fermentation_anchor_id" in candidate
                 ):
                     raise ValueError("Mineral water supports only forced carbonation")
+                if (basis == "beer" or candidate["method"] != "forced") and (
+                    "initial_co2_fraction" in candidate
+                    or "target_co2_fraction" in candidate
+                    or "co2_fraction" in candidate.get("final_measurements", {})
+                ):
+                    raise ValueError(
+                        "Session CO₂ fractions require forced carbonation of water"
+                    )
                 self._validate_fermentation_anchor(batch, previous, candidate)
                 self._validate_times(candidate)
                 if candidate["method"] == "priming":

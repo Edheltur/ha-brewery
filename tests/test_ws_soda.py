@@ -372,12 +372,33 @@ class SodaWebSocketTest(WebSocketTestCase):
                 "ended_at": final["ended_at"],
                 "final_measurements": {"pressure_bar": 1, "temperature_c": 4},
             }
+            historical = final_save["result"]["batch"]["carbonations"][0]["forced_co2"]
+            revision = final_save["result"]["revision"]
+            unknown_target = dict(final)
+            del unknown_target["target_co2_fraction"]
+            for changed in ({**final, "target_co2_fraction": 0}, unknown_target):
+                edited = await self._command(
+                    "save",
+                    namespace="carbonation",
+                    batch_id=batch_id,
+                    session_id="water",
+                    expected_revision=revision,
+                    session=changed,
+                )
+                self.assertTrue(edited["success"], edited)
+                revision = edited["result"]["revision"]
+                (stored,) = edited["result"]["batch"]["carbonations"]
+                self.assertEqual(stored["forced_co2"], historical)
+                self.assertEqual(
+                    stored.get("target_co2_fraction"),
+                    changed.get("target_co2_fraction"),
+                )
             save_b = await self._command(
                 "save",
                 namespace="carbonation",
                 batch_id=batch_id,
                 session_id="water-b",
-                expected_revision=final_save["result"]["revision"],
+                expected_revision=revision,
                 session=row_b,
             )
             self.assertTrue(save_b["success"], save_b)
@@ -396,7 +417,8 @@ class SodaWebSocketTest(WebSocketTestCase):
             self.assertEqual(
                 first["initial_co2_fraction"], CLOSED["initial_co2_fraction"]
             )
-            self.assertEqual(first["target_co2_fraction"], 1)
+            self.assertNotIn("target_co2_fraction", first)
+            self.assertEqual(first["forced_co2"], historical)
             self.assertEqual(first["final_measurements"]["co2_fraction"], 0)
             self.assertEqual(
                 first["forced_co2"]["inputs"]["initial_co2_fraction"],
