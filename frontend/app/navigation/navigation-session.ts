@@ -137,21 +137,53 @@ function writeMarker(value: unknown): WriteMarker | undefined {
   }
 }
 
-function decode(
-  raw: string,
-  identity: string,
-  url: string,
-  hasDraft: (recipeId: string) => boolean,
-) {
-  const data = object(JSON.parse(raw));
+// Compare input fields with the canonical route, without trusting caller-owned objects.
+function matchesFields(value: unknown, canonical: object): boolean {
+  const input = object(value);
+  if (!input) return false;
+  const fields = canonical as Record<string, unknown>;
+  return Object.keys(input).every((key) => {
+    if (!Object.hasOwn(fields, key)) return false;
+    const field = fields[key];
+    if (input[key] === field) return true;
+    return typeof field === "object" && field !== null
+      ? matchesFields(input[key], field)
+      : input[key] === field;
+  });
+}
+
+function validInitialScreen(screen: Screen, raw: unknown, cardType: string, offset: number) {
+  if (screen.name === "catalog") return offset === 0 && matchesFields(raw, screen);
+  if (cardType === "brewery-hop-packages-card") return false;
   if (
-    data?.version !== version ||
-    data.identity !== identity ||
-    !Array.isArray(data.entries) ||
-    !Array.isArray(data.writes) ||
+    cardType === "brewery-current-brew-card" &&
+    offset === 1 &&
+    screen.name !== "brew" &&
+    screen.name !== "report"
+  )
+    return false;
+  if (carbonationScreen(screen)?.carbonation.editor) return false;
+  return matchesFields(raw, screen);
+}
+
+function decodeStack(
+  data: Record<string, unknown> | undefined,
+  hasDraft: (recipeId: string) => boolean,
+  cardType?: string,
+) {
+  const explicit = cardType !== undefined;
+  if (
+    !Array.isArray(data?.entries) ||
     !index(data.cursor) ||
     data.cursor >= data.entries.length ||
-    !index(data.nextKey)
+    !index(data.nextKey) ||
+    (explicit &&
+      (data.nextKey >= Number.MAX_SAFE_INTEGER ||
+        !matchesFields(data, {
+          entries: data.entries,
+          cursor: data.cursor,
+          nextKey: data.nextKey,
+        })))
   )
     return;
 
@@ -159,7 +191,7 @@ function decode(
   let previous = -1;
   for (const value of data.entries as unknown[]) {
     const entry = object(value);
-    const screen = safeScreen(entry?.screen, () => true);
+    const screen = safeScreen(entry?.screen, explicit ? () => false : () => true);
     if (!screen || !index(entry?.key) || entry.key <= previous || entry.key >= data.nextKey) return;
     const savedScreen = object(entry.screen);
     if (
@@ -168,18 +200,18 @@ function decode(
       !carbonationScreen(screen)
     )
       break;
+    if (explicit && !validInitialScreen(screen, entry.screen, cardType, entries.length)) return;
     previous = entry.key;
     const context = safeContext(screen, entry.context);
+    if (
+      explicit &&
+      (!matchesFields(entry, { key: entry.key, screen: entry.screen, context: entry.context }) ||
+        (entry.context !== undefined && !matchesFields(entry.context, context ?? {})))
+    )
+      return;
     entries.push({ key: entry.key, screen, ...(context && { context }) });
   }
   if (entries[0]?.key !== 0 || entries[0].screen.name !== "catalog") return;
-
-  const writes = [];
-  for (const value of data.writes as unknown[]) {
-    const marker = writeMarker(value);
-    if (!marker) return;
-    writes.push(marker);
-  }
 
   const missingDraft = entries.findIndex(
     ({ screen }) => screen.name === "planning" && !screen.batchId && !hasDraft(screen.recipeId),
@@ -199,6 +231,7 @@ function decode(
       carbonationScreen(parent) ||
       parent.batchId !== nested.batchId ||
       parent.recipeId !== nested.recipeId ||
+      (explicit && entries[root].context?.tab !== "carbonation") ||
       (nested.carbonation.sessionId && nested.carbonation.editor
         ? previousNested?.planningKey !== nested.planningKey ||
           previousNested.carbonation.sessionId !== nested.carbonation.sessionId ||
@@ -209,7 +242,34 @@ function decode(
       break;
     }
   }
-  const savedCursor = Math.min(data.cursor, entries.length - 1);
+  if (explicit && entries.length !== data.entries.length) return;
+  return { entries, nextKey: data.nextKey, cursor: data.cursor };
+}
+
+export function initialNavigationStack(value: unknown, cardType: string) {
+  return decodeStack(object(value), () => false, cardType);
+}
+
+function decode(
+  raw: string,
+  identity: string,
+  url: string,
+  hasDraft: (recipeId: string) => boolean,
+) {
+  const data = object(JSON.parse(raw));
+  if (data?.version !== version || data.identity !== identity || !Array.isArray(data.writes))
+    return;
+  const stack = decodeStack(data, hasDraft);
+  if (!stack) return;
+  const { entries } = stack;
+  const writes = [];
+  for (const value of data.writes as unknown[]) {
+    const marker = writeMarker(value);
+    if (!marker) return;
+    writes.push(marker);
+  }
+
+  const savedCursor = Math.min(stack.cursor, entries.length - 1);
   const positionScreen = carbonationScreen(entries[savedCursor].screen);
   const cursor = positionScreen?.carbonation.editor ? savedCursor - 1 : savedCursor;
   if (cursor !== savedCursor && !carbonationScreen(entries[cursor].screen)) {
@@ -240,7 +300,7 @@ function decode(
       ...(cursor === savedCursor ? {} : { restoreOffset: cursor - savedCursor }),
     };
   }
-  return { stack: { entries, cursor, nextKey: data.nextKey }, writes, history };
+  return { stack: { ...stack, cursor }, writes, history };
 }
 
 export function openNavigationSession(view: Window, key: string) {

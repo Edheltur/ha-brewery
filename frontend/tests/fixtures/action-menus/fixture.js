@@ -1,6 +1,6 @@
 import "./modules.js";
 import { load } from "./runtime.js";
-import "./card/brewery-card.js";
+import * as cardModule from "./card/brewery-card.js";
 import { connection } from "./connection.js";
 import {
   params,
@@ -247,9 +247,42 @@ const callWS = async (msg) => {
   return handlers[msg.type](msg);
 };
 if (startHop !== null) window.fixture.request = callWS;
-const el = document.createElement(
-  params.has("managePassports") ? "brewery-hop-packages-card" : "brewery-card",
-);
+const cardType = params.has("managePassports") ? "brewery-hop-packages-card" : "brewery-card";
+const initialRecipe = params.get("pocRecipe");
+const initialSession = params.get("initialCarbonation");
+const initialEntries =
+  initialSession !== null
+    ? [
+        { key: 0, screen: { name: "catalog" } },
+        {
+          key: 1,
+          screen: { name: "planning", recipeId: "stout", batchId: "batch-1" },
+          context: { tab: "carbonation" },
+        },
+        {
+          key: 2,
+          screen: {
+            name: "planning",
+            recipeId: "stout",
+            batchId: "batch-1",
+            planningKey: 1,
+            carbonation: { sessionId: initialSession },
+          },
+        },
+      ]
+    : initialRecipe !== null
+      ? [
+          { key: 0, screen: { name: "catalog" } },
+          { key: 1, screen: { name: "recipe", id: initialRecipe } },
+        ]
+      : undefined;
+const el = initialEntries
+  ? cardModule.createBreweryCard(document, cardType, {
+      entries: initialEntries,
+      cursor: initialEntries.length - 1,
+      nextKey: initialEntries.length,
+    })
+  : document.createElement(cardType);
 el.setConfig(params.has("carbonationHistoryOff") ? { navigation_history: false } : {});
 if (assignedRange) el.layout = "masonry";
 else if (!params.has("ordinaryCard")) el.layout = "panel";
@@ -278,7 +311,11 @@ const client = {
   language,
   ...(batchShopping && { states: { "todo.groceries": { state: "0" } } }),
   user: {
-    ...((waterPlanning || carbonationActions || batchShopping || params.has("batchNavigation")) && {
+    ...((waterPlanning ||
+      carbonationActions ||
+      batchShopping ||
+      params.has("batchNavigation") ||
+      initialEntries) && {
       id: "fixture-user",
     }),
     is_admin: !hopReport && !params.has("viewer"),

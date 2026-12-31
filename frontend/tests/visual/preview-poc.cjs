@@ -242,6 +242,13 @@ async function observe(context, base, scenario, profile, cache) {
       await page.waitForLoadState("networkidle");
       result.coldBrowserBackForward = "leaves the fixture; Forward restores the same recipe";
       result.cardBackEnabledAfterForward = await back.isEnabled();
+      if (process.env.BREW_POC_EXPLICIT) {
+        assert.equal(result.cardBackEnabled, true);
+        assert.equal(result.cardBackEnabledAfterForward, true);
+        await back.click();
+        await card.locator(".recipes").waitFor();
+        assert.equal(await page.evaluate(() => history.state), null);
+      }
       await page.goto(new URL("?batchNavigation&lang=en&organic", url).href);
       await card.locator(".recipes").getByText("Dry stout", { exact: true }).click();
       await detail.waitFor();
@@ -319,6 +326,69 @@ async function observe(context, base, scenario, profile, cache) {
   }
 }
 
+async function checkInitialCarbonation(browser, base) {
+  const page = await browser.newPage();
+  const url = new URL(
+    "?batch=completed&lang=en&primingVisual&carbonationActions&initialCarbonation=session-a",
+    base,
+  );
+  const marker = () => page.evaluate(() => history.state?.["ha-brewery/navigation"]);
+  const card = page.locator("brewery-card");
+  const panel = card.locator("#batch-panel-carbonation");
+  const tab = card.locator("#batch-tab-carbonation");
+  const back = card.locator(".navigation ha-button").first();
+  const details = panel.locator("h4").first();
+  const row = panel.locator('ha-list-item-button[data-session-id="session-a"]');
+  const destination = "North cellar · Cornelius keg and serving vessel";
+  try {
+    await page.goto(new URL("process.json", base).href);
+    const length = await page.evaluate(() => history.length);
+    await page.goto(url.href);
+    await details.waitFor();
+    assert.ok((await details.innerText()).includes(destination));
+    assert.deepEqual(await page.evaluate(() => fixture.carbonationReads), ["batch-1"]);
+    assert.equal(await card.locator(".batches").count(), 0);
+    assert.equal(await tab.getAttribute("aria-selected"), "true");
+    assert.equal(await back.isEnabled(), true);
+    assert.equal(await marker(), undefined);
+    assert.equal(await page.evaluate(() => history.length), length + 1);
+    await page.goBack();
+    assert.equal(page.url(), new URL("process.json", base).href);
+    await page.goForward();
+    await details.waitFor();
+    await back.click();
+    await row.waitFor();
+    assert.equal(await marker(), undefined);
+    await row.click();
+    await details.waitFor();
+    const opened = await marker();
+    assert.equal(opened.base, 1);
+    assert.equal(opened.key, 3);
+    await page.goBack();
+    await row.waitFor();
+    await page.goForward();
+    await details.waitFor();
+    assert.deepEqual(await marker(), opened);
+    assert.deepEqual(await page.evaluate(() => fixture.carbonationWrites), []);
+
+    const missing = new URL(url);
+    missing.searchParams.set("initialCarbonation", "missing-session");
+    await page.goto(missing.href);
+    await row.waitFor();
+    assert.equal(await marker(), undefined);
+    assert.deepEqual(await page.evaluate(() => fixture.carbonationWrites), []);
+    await page.goto(url.href);
+    await details.waitFor();
+    assert.equal(await marker(), undefined);
+    assert.deepEqual(await page.evaluate(() => fixture.carbonationWrites), []);
+    console.log(
+      "Explicit carbonation: direct read, internal Back, browser Back/Forward, missing session and fresh instance passed",
+    );
+  } finally {
+    await page.close();
+  }
+}
+
 async function checkFixtureFailures(browser, base) {
   const page = await browser.newPage();
   try {
@@ -369,6 +439,8 @@ async function checkFixtureFailures(browser, base) {
         await checkFixtureFailures(browser, base);
         continue;
       }
+      if (process.env.BREW_POC_EXPLICIT && !process.env.BREW_PREVIEW_MATRIX)
+        await checkInitialCarbonation(browser, base);
       const profiles = process.env.BREW_PREVIEW_MATRIX
         ? [
             { scenario: "recipe", width: 360, language: "en", dark: false },

@@ -65,7 +65,7 @@ const showLoader = useDelayedPending(() => initial.value);
     <div v-if="canBack && i18n.status !== 'initial'" class="navigation">
       <ha-button
         :accessibleLabel.prop="backName"
-        :disabled="backDisabled"
+        :disabled.prop="backDisabled ?? false"
         appearance="plain"
         @click="emit('back')"
       >

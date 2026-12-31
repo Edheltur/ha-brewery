@@ -2,7 +2,12 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { createCardNavigation } from "./card-navigation";
 import { connectNavigationHistory } from "./navigation-history";
-import { openNavigationSession, restoredNavigation, sessionKey } from "./navigation-session";
+import {
+  initialNavigationStack,
+  openNavigationSession,
+  restoredNavigation,
+  sessionKey,
+} from "./navigation-session";
 import type { HomeAssistant } from "../../websocket/home-assistant";
 import "../../brewery-card";
 
@@ -548,4 +553,72 @@ it("falls back to the batch while retaining a write marker for an invalid carbon
   } finally {
     next.release();
   }
+});
+
+it("validates and copies the explicit route independently of session restoration", () => {
+  const root = { key: 0, screen: { name: "catalog" } };
+  const batch = {
+    key: 3,
+    screen: { name: "planning" as const, recipeId: "recipe", batchId: "batch" },
+    context: { tab: "carbonation" },
+  };
+  const detail = {
+    key: 5,
+    screen: { ...batch.screen, planningKey: 3, carbonation: { sessionId: "session" } },
+  };
+  const route = { entries: [root, batch, detail], cursor: 2, nextKey: 7 };
+  const accepted = initialNavigationStack(route, "brewery-card");
+  expect(accepted).toMatchObject(route);
+  expect(accepted?.entries[2].screen).not.toBe(detail.screen);
+  const first = createCardNavigation(accepted);
+  const second = createCardNavigation(initialNavigationStack(route, "brewery-card"));
+  first.back();
+  expect(first.state.get()).toMatchObject({ key: 3, context: { tab: "carbonation" } });
+  expect(second.state.get()).toMatchObject({ key: 5, canBack: true });
+  first.forward();
+  expect(first.state.get().key).toBe(5);
+  first.back();
+  first.push(detail.screen);
+  expect(first.state.get().key).toBe(7);
+  expect(first.writes.get()).toEqual([]);
+  expect(first.needsReview.get()).toEqual([]);
+
+  for (const invalid of [
+    { ...route, entries: [] },
+    { ...route, cursor: 3 },
+    { ...route, nextKey: 5 },
+    { ...route, entries: [root, batch, { ...detail, key: 3 }] },
+    { ...route, entries: [root, batch, { ...detail, screen: { name: "unknown" } }] },
+    { ...route, entries: [root, { ...batch, context: { tab: "unknown" } }, detail] },
+    {
+      ...route,
+      entries: [root, batch, { ...detail, screen: { ...detail.screen, planningKey: 0 } }],
+    },
+    {
+      ...route,
+      entries: [
+        root,
+        batch,
+        {
+          ...detail,
+          screen: {
+            ...detail.screen,
+            carbonation: { sessionId: "session", editor: { kind: "edit" } },
+          },
+        },
+      ],
+    },
+    {
+      ...route,
+      entries: [root, { ...batch, screen: { name: "planning", recipeId: "draft" } }, detail],
+    },
+    { ...route, identity: key, writes: [{ kind: "import" }], history: { owner: "other" } },
+  ]) {
+    expect(initialNavigationStack(invalid, "brewery-card")).toBeUndefined();
+  }
+  expect(initialNavigationStack(route, "brewery-current-brew-card")).toBeUndefined();
+  expect(initialNavigationStack(route, "brewery-hop-packages-card")).toBeUndefined();
+  expect(
+    createCardNavigation(initialNavigationStack({}, "brewery-card")).state.get().screen,
+  ).toEqual({ name: "catalog" });
 });
