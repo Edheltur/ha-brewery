@@ -1104,16 +1104,21 @@ function factTitle(item: Fact) {
   if (item.kind === "gravity_reading") return t("gravity_manual");
   return t(item.kind);
 }
-function factMenuLabel(item: Fact) {
+function factContext(item: Fact) {
   const others = latest.value.filter(
     (row) => row.kind === item.kind && formatTime(row.at) === formatTime(item.at),
   );
   return [
-    i18n.value.t("brew.messages.more_actions"),
     factTitle(item),
+    ...(item.pressure_bar === undefined
+      ? []
+      : [`${formatNumber(item.pressure_bar, "bar")} ${pressureUnit.value}`]),
     formatTime(item.at),
     ...(others.length > 1 ? [item.id] : []),
   ].join(" · ");
+}
+function factMenuLabel(item: Fact) {
+  return `${i18n.value.t("brew.messages.more_actions")} · ${factContext(item)}`;
 }
 let journalTrigger: { id: string; node: HTMLElement } | undefined;
 function journalAction(action: string, trigger: HTMLElement, item: Fact) {
@@ -1655,7 +1660,7 @@ function confirmSessionDeletion(trigger: HTMLElement, item?: Fact) {
     props.visible &&
     epoch === viewEpoch &&
     session.value?.id === row.id;
-  const label = item && `${factTitle(item)} · ${formatTime(item.at)}`;
+  const label = item && factContext(item);
   confirmDelete.value = true;
   confirmDeletion(trigger, {
     title: t(item ? "delete_fact" : "delete") ?? "",

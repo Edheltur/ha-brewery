@@ -60,14 +60,13 @@ it("keeps a CO₂ marker with and without numeric pressure and keeps the regulat
   expect(root.querySelector('[role="img"]')).toBeNull();
   expect(draw).not.toHaveBeenCalled();
 
-  const off = "2026-12-26T07:10:00Z";
   const on = "2026-12-26T07:30:00Z";
   regulator.value = [{ started_at: started, ended_at: started, pressure_bar: 0 }];
   await nextTick();
   expect(root.querySelector('[role="img"]')).toBeNull();
   expect(root.textContent).toContain("Regulator setting · 0 bar");
   regulator.value = [
-    { started_at: started, ended_at: off, pressure_bar: 1.5 },
+    { started_at: started, ended_at: started, pressure_bar: 0 },
     { started_at: on, ended_at: "2026-12-26T08:00:00Z", pressure_bar: 2 },
   ];
   await vi.waitFor(() => expect(draw).toHaveBeenCalled());
@@ -78,9 +77,8 @@ it("keeps a CO₂ marker with and without numeric pressure and keeps the regulat
   expect(chart.series).toEqual([
     expect.objectContaining({
       data: [
-        { x: Date.parse(started), y: 1.5 },
-        { x: Date.parse(off), y: 1.5 },
-        { x: Date.parse(off), y: null },
+        { x: Date.parse(started), y: 0 },
+        { x: Date.parse(started), y: null },
         { x: Date.parse(on), y: 2 },
         { x: Date.parse("2026-12-26T08:00:00Z"), y: 2 },
       ],
@@ -217,6 +215,7 @@ function mountGravity(independentContext = false, keepMounted = false) {
     callWS.mock.calls.map(([request]) => request).filter((request) => request.type === type);
   const series = () => draw.mock.lastCall?.[0].series;
   const expectManualOnly = () => {
+    expect(root.textContent).not.toContain("Physical sample freshness unknown");
     expect(root.querySelector('[role="img"]')).toBeNull();
     expect(root.querySelector(".chart-values")?.textContent).toMatch(
       /Manual SG 20\/20.*1\.021.*SG/,
@@ -1068,4 +1067,27 @@ it("keeps an unknown sensor update and its estimate separate from the history th
   expect(callWS).toHaveBeenCalledTimes(calls);
   session.value = original;
   await vi.waitFor(() => expect(plots()).toHaveLength(0));
+});
+
+it("ties the SG freshness warning to usable Recorder data independently of temperature", async () => {
+  const ui = mountGravity();
+  ui.session.value = {
+    ...ui.session.value,
+    facts: [{ id: "thermometer", kind: "temperature_reading", at: start, temperature_c: 5 }],
+  };
+  ui.mount();
+  const warning = "Physical sample freshness unknown";
+  await vi.waitFor(() => expect(ui.root.textContent).toContain(warning));
+  expect(ui.root.querySelector('[aria-label="Gravity history"][role="img"]')).toBeNull();
+  const reads = [ui.calls(history).length, ui.calls(stats).length, ui.calls(lookup).length];
+  ui.session.value = {
+    ...ui.session.value,
+    facts: [{ id: "manual", kind: "gravity_reading", sg_20_20: 1.021, at: manualAt }],
+  };
+  await nextTick();
+  expect(ui.root.textContent).toContain(warning);
+  expect(ui.root.querySelector('[role="img"]')).not.toBeNull();
+  expect([ui.calls(history).length, ui.calls(stats).length, ui.calls(lookup).length]).toEqual(
+    reads,
+  );
 });

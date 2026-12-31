@@ -8,6 +8,7 @@ module.exports = {
       primingVisual: "",
       carbonationActions: "",
       carbonationNavigation: "",
+      sameMinuteReadings: "",
     });
     if (dark) query.set("dark", "");
     await page.addInitScript((language) => {
@@ -134,11 +135,12 @@ module.exports = {
         .filter({ hasText: await label(key) })
         .click();
     }
-    async function deletePrompt(name, mode, id) {
+    async function deletePrompt(name, mode, id, verify) {
       if (id) await factAction(id, name);
       else await sessionAction(name);
       await dialog.and(page.locator("[data-after-show]")).waitFor({ state: "attached" });
       await dialog.getByRole("dialog").or(dialog.getByRole("alertdialog")).waitFor();
+      if (verify) await verify(await dialog.locator("p").innerText());
       if (mode === "escape") await (await action("cancel", dialog)).press("Escape");
       else if (mode === "back") {
         assert.equal(await page.evaluate(() => history.state?.dialog), "brewery-delete-dialog");
@@ -311,7 +313,7 @@ module.exports = {
     const fact = session.facts.at(-1);
     assert.equal(fact.pressure_bar, 0.5);
     assert.equal(new Date(fact.at).toISOString(), "2026-10-25T03:30:24.000Z");
-    await openJournal(1);
+    await openJournal(2);
     await factAction(fact.id, "edit_reading");
     await form.waitFor();
     await click("cancel", form);
@@ -348,11 +350,26 @@ module.exports = {
     });
     assert.equal(session.facts.at(-1).id, fact.id);
     assert.equal(session.facts.at(-1).pressure_bar, 0);
-    await deletePrompt("delete_fact", "back", fact.id);
+    const [original] = session.facts;
+    const valueA = language === "en" ? "0,25 bar" : "0.25 бар";
+    let labelA;
+    await deletePrompt("delete_fact", "back", original.id, (text) => {
+      labelA = text;
+      assert.ok(text.includes(valueA));
+      assert.ok(text.includes(original.id));
+    });
+    const checkB = (text) => {
+      assert.notEqual(text, labelA);
+      assert.ok(text.includes(`0 ${language === "en" ? "bar" : "бар"}`));
+      assert.ok(text.includes(fact.id));
+    };
+    await deletePrompt("delete_fact", "back", fact.id, checkB);
     assert.equal((await writes()).length, 6);
-    await deletePrompt("delete_fact", "confirm", fact.id);
+    await deletePrompt("delete_fact", "confirm", fact.id, checkB);
     await awaitWrite(11);
-    assert.deepEqual((await writes()).at(-1).session.facts, []);
+    assert.deepEqual((await writes()).at(-1).session.facts, [original]);
+    await journalRow(fact.id).waitFor({ state: "detached" });
+    await journalRow(original.id).waitFor({ state: "attached" });
     await page.waitForFunction(() =>
       document.querySelector("brewery-card").shadowRoot.activeElement?.matches("h4[tabindex='-1']"),
     );

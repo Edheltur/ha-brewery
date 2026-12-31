@@ -34,6 +34,7 @@ class ConfirmationDialog extends HTMLElement {
     dialog.setAttribute("prevent-scrim-close", "");
     const text = document.createElement("p");
     text.textContent = params.text;
+    text.style.overflowWrap = "anywhere";
     const footer = document.createElement("ha-dialog-footer");
     footer.slot = "footer";
     const cancel = document.createElement("ha-button");

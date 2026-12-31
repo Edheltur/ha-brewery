@@ -337,6 +337,16 @@ const client = {
   themes: { darkMode: params.has("dark") },
 };
 el.hass = client;
+if (params.has("carbonationMetrics")) {
+  window.fixture.publishBeerTemperature = (entity, value, at) => {
+    client.states[entity] = {
+      ...client.states["sensor.north_cellar_conditioning_station_beer_temperature"],
+      state: value,
+      last_updated: at,
+    };
+    el.hass = { ...client, states: { ...client.states } };
+  };
+}
 if (params.has("coldPassport")) {
   window.fixture.setPassportLanguage = (language) => {
     el.hass = { ...client, language };

@@ -388,7 +388,7 @@ const pressure = computed<Trace[]>(() => {
           { x: Date.parse(interval.started_at), y: interval.pressure_bar },
           ...(x > Date.parse(interval.started_at) ? [{ x, y: interval.pressure_bar }] : []),
         ];
-        if (span.length > 1 && next && Date.parse(next.started_at) > x) span.push({ x, y: null });
+        if (next && Date.parse(next.started_at) > x) span.push({ x, y: null });
         return span;
       }),
       type: "line",
@@ -540,6 +540,9 @@ const sessionEnd = computed(() => {
 
 const pressureChart = computed(() => hasHistory(pressure.value));
 const temperatureChart = computed(() => hasHistory(temperatureSeries.value));
+const hasRecorderGravity = computed(() =>
+  Boolean(gravity.value?.raw.some(usable) || gravity.value?.hourly.some(usable)),
+);
 const gravityChart = computed(() => hasHistory(gravitySeries.value));
 const quantities = computed(() =>
   createQuantityFormatter(i18n.value, language.value, numberFormat.value),
@@ -800,10 +803,10 @@ renderTrace(gravityHost, () => gravitySeries.value, "sg");
         :aria-label="t('gravity_history')"
         role="img"
       ></div>
-      <p v-if="!gravity?.raw.length && !gravity?.hourly.length">
+      <p v-if="!hasRecorderGravity">
         {{ t("gravity_history_missing") }}
       </p>
-      <p v-if="!temperatureSeries.length">{{ t("linked_gravity_freshness_unknown") }}</p>
+      <p v-else>{{ t("linked_gravity_freshness_unknown") }}</p>
     </section>
     <template v-for="{ key, full, traces, unit } in summaries" :key="key">
       <component

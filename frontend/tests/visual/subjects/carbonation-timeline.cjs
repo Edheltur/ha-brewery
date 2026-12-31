@@ -44,6 +44,7 @@ module.exports = async function timeline(page, url, width, language, name, profi
   await fs.mkdir(dir, { recursive: true });
 
   const params = new URLSearchParams({ batch: "completed", lang: language, primingVisual: "" });
+  if (profile) params.set("carbonationNavigation", "");
   if (profile?.dark) params.set("dark", "");
   await page.goto(new URL("?" + params, url).href);
   const card = page.locator("brewery-card");
@@ -350,6 +351,32 @@ module.exports = async function timeline(page, url, width, language, name, profi
       await editor.locator(".equipment-interval").last().innerText(),
       /cellar beer temperature/,
     );
+    const confirmationTexts = [];
+    const confirmLabel = await label("confirm_delete_fact");
+    for (const index of [0, 1]) {
+      const row = editor.locator('[id^="carbonation-fact-gas"]').nth(index);
+      await editor.getByRole("button", { name: names[index], exact: true }).press("Enter");
+      await row.getByText(await label("delete_fact"), { exact: true }).click();
+      const confirmation = page.locator("brewery-delete-dialog");
+      await confirmation.getByRole("button", { name: confirmLabel, exact: true }).waitFor();
+      const description = confirmation.locator("p");
+      confirmationTexts.push(await description.innerText());
+      assert.ok(
+        await description.evaluate((node) => {
+          const bounds = node.getBoundingClientRect();
+          const lines = document.createRange();
+          lines.selectNodeContents(node);
+          return [...lines.getClientRects()].every(
+            (rect) =>
+              rect.left >= Math.max(0, bounds.left) - 1 &&
+              rect.right <= Math.min(innerWidth, bounds.right) + 1,
+          );
+        }),
+      );
+      await confirmation.getByRole("button", { name: await label("cancel"), exact: true }).click();
+      await confirmation.waitFor({ state: "detached" });
+    }
+    assert.equal(new Set(confirmationTexts).size, 2);
     assert.deepEqual(
       await page.evaluate(() =>
         window.timelineCalls.filter((type) =>
