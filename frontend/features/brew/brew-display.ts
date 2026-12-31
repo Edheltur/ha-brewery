@@ -476,7 +476,14 @@ export function journalDisplay(
   function entryLabel(row: JournalEntry) {
     const { entry } = row;
     const t = i18n.translateDynamic;
-    if (entry.type === "transition") return display.stage(entry.to);
+    if (entry.type === "transition") {
+      const stage = display.stage(entry.to);
+      return entry.water_composition
+        ? [stage, t(`carbonation.water_composition_${entry.water_composition}`)]
+            .filter(Boolean)
+            .join(" · ")
+        : stage;
+    }
     if (entry.type === "measurement" && "automatic" in entry && entry.automatic)
       return t("brew.preparation.automatic_temperature");
     if ((entry.type === "transfer" || entry.type === "fermenter_preparation") && entry.name)

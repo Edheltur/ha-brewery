@@ -125,7 +125,8 @@
         "to": {
           "$ref": "name.json",
           "description": "Техническое имя этапа после перехода."
-        }
+        },
+        "water_composition": {"enum": ["pure_ro", "modified", "unknown"]}
       },
       "required": [
         "type",

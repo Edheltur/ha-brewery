@@ -113,6 +113,7 @@ function mount(
   remaining?: number,
   transferred: number | null = 30,
   initialStates?: HomeAssistant["states"],
+  soda = false,
 ) {
   registerControls(deferred);
   const fermentation = {
@@ -169,7 +170,7 @@ function mount(
         : [],
       batch: {
         id: request.batch_id,
-        brew: { recipe: { beerjson: {} }, journal },
+        brew: { recipe: { beerjson: soda ? { type: "soda" } : {} }, journal },
         carbonations: structuredClone(sessions),
       },
     });
@@ -2892,4 +2893,88 @@ it("uses the assignment ID for setpoints even when a valve is assigned again", a
   await ui.click(/^Manual$/);
   await vi.waitFor(() => expect(value()).toMatch(/^0(?:[.,]00)? bar$/));
   expect(setpoint()?.textContent).toContain("Recorded without a device");
+});
+
+it("scopes the water target gas to the saved session across Back and a late calculation", async () => {
+  const temperature = {
+    id: "water-t",
+    kind: "temperature_reading",
+    at: started,
+    temperature_c: 4,
+  } as const;
+  const ui = mount(
+    [
+      { ...row, method: "forced", target_vols: 3, target_co2_fraction: 1, facts: [temperature] },
+      {
+        ...row,
+        id: "other",
+        destination: "B",
+        method: "forced",
+        target_vols: 3,
+        facts: [temperature],
+      },
+    ],
+    [],
+    undefined,
+    undefined,
+    30,
+    undefined,
+    true,
+  );
+  const old = Promise.withResolvers<unknown>();
+  const implementation = ui.callWS.getMockImplementation()!;
+  const calls: unknown[] = [];
+  ui.callWS.mockImplementation((request) => {
+    if (request.type !== "brewery/carbonation/calculate") return implementation(request);
+    calls.push(request);
+    return "co2_fraction" in request
+      ? old.promise
+      : Promise.resolve({ recommendation_reason: "unknown_gas" });
+  });
+  await ui.click(/^A$/);
+  await vi.waitFor(() => expect(calls).toHaveLength(1));
+  expect(calls[0]).toMatchObject({ batch_id: "A", co2_fraction: 1 });
+  await ui.click(/^All sessions$/);
+  await ui.click(/^B$/);
+  await vi.waitFor(() => expect(calls).toHaveLength(2));
+  expect(calls[1]).not.toHaveProperty("co2_fraction");
+  old.resolve({ recommended_pressure_bar: 2.73 });
+  await nextTick();
+  expect(ui.root.textContent).not.toContain("2.73");
+  await ui.click(/^All sessions$/);
+  await ui.click(/^A$/);
+  await vi.waitFor(() => expect(calls).toHaveLength(3));
+  expect(calls[2]).toMatchObject({ co2_fraction: 1 });
+  expect(ui.writes()).toHaveLength(0);
+});
+
+it("recovers a saved zero water target fraction after a lost acknowledgement", async () => {
+  const ui = mount(
+    [{ ...row, method: "forced", target_co2_fraction: 1 }],
+    [],
+    undefined,
+    undefined,
+    30,
+    undefined,
+    true,
+  );
+  await ui.click(/^A$/);
+  await ui.selectSessionAction("edit");
+  const pending = Promise.withResolvers<never>();
+  ui.loseNext(() => pending.promise);
+  ui.input(/^Assumed target CO₂ fraction/, "0");
+  await ui.click(/^Save$/);
+  expect(ui.writes()).toHaveLength(1);
+  expect(ui.writes()[0]?.session).toMatchObject({ target_co2_fraction: 0 });
+  ui.viewId.value = "B";
+  await nextTick();
+  pending.reject({ code: "connection_lost" });
+  await nextTick();
+  expect(ui.root.querySelector('[role="alert"]')).toBeNull();
+  ui.viewId.value = "A";
+  await nextTick();
+  await ui.click(/^A$/);
+  await ui.selectSessionAction("edit");
+  expect(ui.field(/^Assumed target CO₂ fraction/).value).toBe("0");
+  expect(ui.writes()).toHaveLength(1);
 });

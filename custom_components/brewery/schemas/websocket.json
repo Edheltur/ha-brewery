@@ -3049,6 +3049,7 @@
             "additionalProperties": false
           }
         },
+        "final_estimate_reasons": {"type": "object", "additionalProperties": {"enum": ["unqualified_water", "unknown_gas", "outside_model"]}},
         "final_estimates_vols": {"type": "object", "additionalProperties": {"type": "number"}},
         "regulator_intervals": {
           "type": "object",

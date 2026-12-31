@@ -107,6 +107,7 @@ async function main() {
         `${process.env.BREW_FIXTURE_URL || "http://127.0.0.1:4217/"}?${info}&sodaBrew=${batch_id}`,
       );
       await page.waitForFunction(() => window.sodaProbe, { timeout: 45000 });
+      await page.evaluate(() => window.registerPrimingControls());
       await page.locator("brewery-card").evaluate((node) => {
         node.style.setProperty("--ha-font-size-m", "28px");
         node.style.fontSize = "28px";

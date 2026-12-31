@@ -298,6 +298,8 @@
               "additionalProperties": false
             }
           },
+          "initial_co2_fraction": {"type": "number", "minimum": 0, "maximum": 1},
+          "target_co2_fraction": {"type": "number", "minimum": 0, "maximum": 1},
           "fermentation_anchor_id": {"type": "string", "minLength": 1},
           "forced_co2": {
             "title": "ForcedCO2Snapshot",
@@ -328,6 +330,7 @@
                   "initial_co2_fraction": {
                     "type": "number"
                   },
+                  "target_co2_fraction": {"type": "number", "minimum": 0, "maximum": 1},
                   "headspace_initial_l": {
                     "type": "number"
                   },
@@ -386,7 +389,8 @@
                       "unknown_headspace",
                       "unknown_residual",
                       "outside_model",
-                      "unqualified_water"
+                      "unqualified_water",
+                      "unknown_gas"
                     ]
                   }
                 },
@@ -506,6 +510,7 @@
             "title": "CarbonationFinalMeasurements",
             "type": "object",
             "properties": {
+              "co2_fraction": {"type": "number", "minimum": 0, "maximum": 1},
               "pressure_bar": {
                 "type": "number",
                 "minimum": 0

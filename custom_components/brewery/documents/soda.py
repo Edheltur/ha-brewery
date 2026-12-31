@@ -36,12 +36,15 @@ def water_carbonation_basis(batch: Batch) -> str:
     plan = batch.get("water_plan", {})
     if (
         restore_stage(brew).stage != "completed"
-        or not any(
-            row["type"] == "operation_completed"
-            and row["stage"] == "water_preparation"
-            and row["action"] == "prepare_water"
-            for row in brew["journal"]
+        or next(
+            (
+                row.get("water_composition")
+                for row in reversed(brew["journal"])
+                if row["type"] == "transition" and row["to"] == "completed"
+            ),
+            None,
         )
+        != "pure_ro"
         or any(recipe_targets_mg_l(recipe).values())
         or any(
             item["amount"]["value"]

@@ -952,6 +952,12 @@
         "unqualified_water",
         "unknown_gas",
         "water_gas_fraction",
+        "water_composition",
+        "water_composition_unknown",
+        "water_composition_pure_ro",
+        "water_composition_modified",
+        "water_final_gas_fraction",
+        "forced_target_co2_fraction",
         "water_target_gas",
         "forced_cylinder",
         "forced_basis_mismatch",
@@ -1121,7 +1127,7 @@
         "before",
         "after"
       ],
-      "maxProperties": 211
+      "maxProperties": 217
     },
     "batch": {
       "type": "object",

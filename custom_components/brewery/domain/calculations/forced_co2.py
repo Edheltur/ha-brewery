@@ -37,6 +37,7 @@ class ForcedCO2Inputs:
     initial_temperature_c: float | None = None
     initial_pressure_bar: float | None = None
     initial_co2_fraction: float | None = None
+    target_co2_fraction: float | None = None
     headspace_initial_l: float | None = None
     headspace_target_l: float | None = None
     residual_source: Literal[
@@ -49,9 +50,10 @@ class ForcedCO2Inputs:
 class ForcedCO2Calculation:
     """Unrounded signed changes and optional complete mass requirement."""
 
-    reason: Literal["unknown_headspace", "unknown_residual", "outside_model"] | None = (
-        None
-    )
+    reason: (
+        Literal["unknown_headspace", "unknown_residual", "outside_model", "unknown_gas"]
+        | None
+    ) = None
     residual_vols: float | None = None
     limited_estimate: bool = False
     liquid_delta_g: float | None = None
@@ -69,6 +71,7 @@ def _validate_inputs(inputs: ForcedCO2Inputs) -> None:
         inputs.initial_pressure_bar,
         inputs.target_vols,
         inputs.initial_co2_fraction,
+        inputs.target_co2_fraction,
         inputs.headspace_initial_l,
         inputs.headspace_target_l,
         inputs.residual_vols,
@@ -84,6 +87,10 @@ def _validate_inputs(inputs: ForcedCO2Inputs) -> None:
     if (
         min(inputs.liquid_initial_l, inputs.liquid_target_l) <= 0
         or (fraction is not None and not 0 <= fraction <= 1)
+        or (
+            inputs.target_co2_fraction is not None
+            and not 0 <= inputs.target_co2_fraction <= 1
+        )
         or (gas_initial is not None and gas_initial < 0)
         or (gas_target is not None and gas_target < 0)
         or (residual is not None and residual < 0)
@@ -108,10 +115,15 @@ def calculate_forced_co2(
         or not 1.5 <= inputs.target_vols <= 3.2
     ):
         return ForcedCO2Calculation(reason="outside_model")
+    target_fraction = inputs.target_co2_fraction if pure_water else 1.0
+    if target_fraction is None:
+        return ForcedCO2Calculation(reason="unknown_gas")
     try:
         target_pressure = (
             water_equilibrium_gauge_bar(
-                inputs.target_temperature_c, inputs.target_vols, co2_fraction=1
+                inputs.target_temperature_c,
+                inputs.target_vols,
+                co2_fraction=target_fraction,
             )
             if pure_water
             else equilibrium_gauge_pressure(
@@ -179,6 +191,7 @@ def calculate_forced_co2(
         )
     gas_delta = _MOLAR_MASS_OVER_GAS_CONSTANT * (
         (target_pressure + _ATMOSPHERE_BAR)
+        * target_fraction
         * gas_target
         / (inputs.target_temperature_c + 273.15)
         - initial_inventory

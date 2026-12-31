@@ -1871,6 +1871,60 @@ async def _carbonation_basis(
     return basis
 
 
+def _calculate_carbonation(msg: dict[str, Any], basis: str) -> dict[str, object]:
+    if basis == "unqualified_water":
+        return {"recommendation_reason": "unqualified_water"}
+    raw_fraction = msg.get("co2_fraction")
+    if basis == "pure_water":
+        if raw_fraction is None:
+            return {"recommendation_reason": "unknown_gas"}
+        if isinstance(raw_fraction, bool) or not 0 <= raw_fraction <= 1:
+            return {"recommendation_reason": "outside_model"}
+    fraction = float(raw_fraction) if raw_fraction is not None else 0.0
+    result: dict[str, object] = {}
+    target = msg.get("target_vols")
+    value = msg.get("temperature_c")
+
+    def recommend(celsius: float, vols: float) -> float:
+        if basis == "pure_water":
+            return water_equilibrium_gauge_bar(celsius, vols, co2_fraction=fraction)
+        return equilibrium_gauge_pressure(
+            {"value": celsius, "unit": "C"},
+            {"value": vols, "unit": "vols"},
+        ).to_dict()["value"]
+
+    if target is not None and value is not None:
+        try:
+            result["recommended_pressure_bar"] = recommend(value, target)
+        except NoNonnegativeGaugePressure:
+            result["recommendation_reason"] = "negative_pressure"
+        except TypeError, ValueError:
+            result["recommendation_reason"] = "outside_model"
+    elif "temperatures_c" not in msg:
+        result["recommendation_reason"] = "missing_inputs"
+    if target is not None and "temperatures_c" in msg:
+        pressures: list[float | None] = []
+        for celsius in msg["temperatures_c"]:
+            try:
+                pressures.append(recommend(celsius, target))
+            except TypeError, ValueError:
+                pressures.append(None)
+        result["pressure_series_bar"] = pressures
+    if value is not None and "pressure_bar" in msg:
+        with suppress(TypeError, ValueError):
+            result["equilibrium_estimate_vols"] = (
+                water_equilibrium_vols(
+                    value, msg["pressure_bar"], co2_fraction=fraction
+                )
+                if basis == "pure_water"
+                else equilibrium_carbonation_vols(
+                    {"value": value, "unit": "C"},
+                    GaugePressure({"value": msg["pressure_bar"], "unit": "bar"}),
+                )
+            )
+    return result
+
+
 @websocket_api.async_response
 async def _async_carbonation_calculate(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
@@ -1879,57 +1933,9 @@ async def _async_carbonation_calculate(
     if basis is None:
         return
 
-    def calculate() -> dict[str, object]:
-        if basis == "unqualified_water":
-            return {"recommendation_reason": "unqualified_water"}
-        raw_fraction = msg.get("co2_fraction")
-        if basis == "pure_water" and raw_fraction is None:
-            return {"recommendation_reason": "unknown_gas"}
-        fraction = float(raw_fraction) if raw_fraction is not None else 0.0
-        result: dict[str, object] = {}
-        target = msg.get("target_vols")
-        value = msg.get("temperature_c")
-
-        def recommend(celsius: float, vols: float) -> float:
-            if basis == "pure_water":
-                return water_equilibrium_gauge_bar(celsius, vols, co2_fraction=fraction)
-            return equilibrium_gauge_pressure(
-                {"value": celsius, "unit": "C"},
-                {"value": vols, "unit": "vols"},
-            ).to_dict()["value"]
-
-        if target is not None and value is not None:
-            try:
-                result["recommended_pressure_bar"] = recommend(value, target)
-            except NoNonnegativeGaugePressure:
-                result["recommendation_reason"] = "negative_pressure"
-            except TypeError, ValueError:
-                result["recommendation_reason"] = "outside_model"
-        elif "temperatures_c" not in msg:
-            result["recommendation_reason"] = "missing_inputs"
-        if target is not None and "temperatures_c" in msg:
-            pressures: list[float | None] = []
-            for celsius in msg["temperatures_c"]:
-                try:
-                    pressures.append(recommend(celsius, target))
-                except TypeError, ValueError:
-                    pressures.append(None)
-            result["pressure_series_bar"] = pressures
-        if value is not None and "pressure_bar" in msg:
-            with suppress(TypeError, ValueError):
-                result["equilibrium_estimate_vols"] = (
-                    water_equilibrium_vols(
-                        value, msg["pressure_bar"], co2_fraction=fraction
-                    )
-                    if basis == "pure_water"
-                    else equilibrium_carbonation_vols(
-                        {"value": value, "unit": "C"},
-                        GaugePressure({"value": msg["pressure_bar"], "unit": "bar"}),
-                    )
-                )
-        return result
-
-    connection.send_result(msg["id"], await hass.async_add_executor_job(calculate))
+    connection.send_result(
+        msg["id"], await hass.async_add_executor_job(_calculate_carbonation, msg, basis)
+    )
 
 
 @websocket_api.async_response
@@ -2080,10 +2086,10 @@ def _regulator_intervals(batch: Batch) -> dict[str, list[dict[str, object]]]:
     }
 
 
-def _carbonation_estimates(batch: Batch) -> dict[str, float]:
-    if water_carbonation_basis(batch) != "beer":
-        return {}
+def _carbonation_estimates(batch: Batch) -> tuple[dict[str, float], dict[str, str]]:
+    basis = water_carbonation_basis(batch)
     estimates: dict[str, float] = {}
+    reasons: dict[str, str] = {}
     for session in batch.get("carbonations", ()):
         final = session.get("final_measurements")
         if (
@@ -2092,12 +2098,24 @@ def _carbonation_estimates(batch: Batch) -> dict[str, float]:
             or not {"pressure_bar", "temperature_c"} <= final.keys()
         ):
             continue
-        with suppress(TypeError, ValueError):
-            estimates[session["id"]] = equilibrium_carbonation_vols(
-                {"value": final["temperature_c"], "unit": "C"},
-                GaugePressure({"value": final["pressure_bar"], "unit": "bar"}),
-            )
-    return estimates
+        key = session["id"]
+        try:
+            if basis == "beer":
+                estimates[key] = equilibrium_carbonation_vols(
+                    {"value": final["temperature_c"], "unit": "C"},
+                    GaugePressure({"value": final["pressure_bar"], "unit": "bar"}),
+                )
+            elif basis == "unqualified_water":
+                reasons[key] = "unqualified_water"
+            elif (fraction := final.get("co2_fraction")) is None:
+                reasons[key] = "unknown_gas"
+            else:
+                estimates[key] = water_equilibrium_vols(
+                    final["temperature_c"], final["pressure_bar"], co2_fraction=fraction
+                )
+        except TypeError, ValueError:
+            reasons[key] = "outside_model"
+    return estimates, reasons
 
 
 def _gas_inventory(
@@ -2192,9 +2210,13 @@ async def _async_carbonation(
         for source_id, owner in history.current_owners(datetime.now(UTC)).items():
             if source_id in devices:
                 devices[source_id]["occupied_by"] = owner
+        estimates, estimate_reasons = _carbonation_estimates(document.payload)
         result: dict[str, object] = {
             "regulator_intervals": _regulator_intervals(document.payload),
-            "final_estimates_vols": _carbonation_estimates(document.payload),
+            "final_estimates_vols": estimates,
+            **(
+                {"final_estimate_reasons": estimate_reasons} if estimate_reasons else {}
+            ),
             "batch": document.payload,
             "revision": document.revision,
             "devices": list(devices.values()),

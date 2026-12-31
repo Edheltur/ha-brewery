@@ -213,8 +213,8 @@ def _export_soda(
         notes.append(
             "Water profile records recipe targets. Imported water agents are reference values."
         )
-        for name, additions in sorted(plan["salt_additions"].items()):
-            if (dose := additions.get("mash")) is not None and dose["value"] > 0:
+        for name, salt_doses in sorted(plan["salt_additions"].items()):
+            if (dose := salt_doses.get("mash")) is not None and dose["value"] > 0:
                 notes.append(
                     f"Accepted preparation dose: {name}, {dose['value']:g} {dose['unit']}."
                 )

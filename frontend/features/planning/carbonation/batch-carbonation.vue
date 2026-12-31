@@ -81,6 +81,9 @@ type Fields = {
   sensor: string;
   finalPressure: string;
   finalTemperature: string;
+  initialGasFraction: string;
+  targetGasFraction: string;
+  finalGasFraction: string;
   note: string;
 };
 
@@ -130,18 +133,6 @@ const soda = computed(() => {
   const brew = snapshot.value?.batch.brew;
   return brew && "recipe" in brew && brew.recipe.beerjson.type === "soda";
 });
-const gasFractionText = ref("");
-const gasFraction = computed(() => {
-  const value = parseDecimal(gasFractionText.value);
-  return value !== undefined && value >= 0 && value <= 1 ? value : undefined;
-});
-watch(
-  () => props.batchId,
-  () => {
-    gasFractionText.value = "";
-  },
-);
-
 const noRegulatorIntervals: never[] = [];
 const parentSnapshot = shallowRef(props.parent);
 const parentRevisionFloor = computed(() =>
@@ -503,6 +494,7 @@ const forcedUnits = {
   headspace_initial_l: "L",
   headspace_target_l: "L",
   initial_co2_fraction: "",
+  target_co2_fraction: "",
   residual_vols: "vols",
 } as const;
 type ForcedField = keyof typeof forcedUnits;
@@ -521,6 +513,7 @@ const forcedGroups = computed<{ key: string; fields: ForcedField[] }[]>(() => {
       fields: [
         "target_temperature_c",
         "target_vols",
+        ...(soda.value ? (["target_co2_fraction"] as const) : []),
         "liquid_initial_l",
         ...(!sameVolume.value ? (["liquid_target_l"] as const) : []),
       ],
@@ -681,7 +674,7 @@ function forcedInputs() {
           if (
             ((field === "liquid_initial_l" || field === "liquid_target_l") && value <= 0) ||
             ((field === "residual_vols" || field.startsWith("headspace_")) && value < 0) ||
-            (field === "initial_co2_fraction" && (value < 0 || value > 1))
+            (field.endsWith("_co2_fraction") && (value < 0 || value > 1))
           )
             throw new Error("Invalid balance input");
           values[field] = value;
@@ -767,7 +760,17 @@ function enterForced(kind: "forced_mass" | "forced_actual", routed = false) {
   } else {
     const inputs = row.forced_co2?.inputs;
     forcedDraft.value = Object.fromEntries(
-      forcedFields.map((field) => [field, forcedText(inputs?.[field])]),
+      forcedFields.map((field) => [
+        field,
+        forcedText(
+          inputs?.[field] ??
+            (field === "target_co2_fraction"
+              ? row.target_co2_fraction
+              : field === "initial_co2_fraction"
+                ? row.initial_co2_fraction
+                : undefined),
+        ),
+      ]),
     );
     if (!inputs) {
       forcedDraft.value.liquid_initial_l = forcedText(row.volume_l);
@@ -1599,6 +1602,9 @@ function enter(
     valve: currentValve.value?.source_id ?? "",
     finalPressure: text(row?.final_measurements?.pressure_bar),
     finalTemperature: text(row?.final_measurements?.temperature_c),
+    initialGasFraction: text(row?.initial_co2_fraction),
+    targetGasFraction: text(row?.target_co2_fraction),
+    finalGasFraction: text(row?.final_measurements?.co2_fraction),
     note: row?.final_measurements?.note ?? "",
   };
   const dates: FormDefinition = { schema: [], data: {} };
@@ -1835,6 +1841,7 @@ function submit(dates: FormValues) {
     const measurements = {
       pressure_bar: numeric(values.finalPressure),
       temperature_c: numeric(values.finalTemperature),
+      ...(soda.value ? { co2_fraction: numeric(values.finalGasFraction) } : {}),
       note: values.note || undefined,
     };
     const manualTemperature = numeric(values.temperature);
@@ -1859,6 +1866,12 @@ function submit(dates: FormValues) {
       destination: values.destination || undefined,
       volume_l: numeric(values.volume),
       target_vols: numeric(values.target),
+      ...(soda.value
+        ? {
+            initial_co2_fraction: numeric(values.initialGasFraction),
+            target_co2_fraction: numeric(values.targetGasFraction),
+          }
+        : {}),
       facts,
       spunding_assignments: valveRows,
       temperature_assignments: sensorRows,
@@ -2096,9 +2109,15 @@ const recommendationInputs = computed(() =>
   calculationKey(recommendationBasis.value?.temperature, recommendationBasis.value?.target),
 );
 function calculationKey(temperature?: number, target?: number) {
+  const draft = fields.value?.targetGasFraction;
+  const fraction = soda.value
+    ? draft === undefined
+      ? session.value?.target_co2_fraction
+      : parseDecimal(draft)
+    : undefined;
   return temperature === undefined || target === undefined
     ? undefined
-    : JSON.stringify([temperature, target, gasFraction.value]);
+    : JSON.stringify([temperature, target, fraction]);
 }
 const measuredInputs = computed(() =>
   props.visible && live.value
@@ -2155,13 +2174,17 @@ watch(
       }
       const slot = shallowRef<CalculationState>();
       next.set(key, slot);
-      const [temperature_c, target_vols] = JSON.parse(key) as [number, number];
+      const [temperature_c, target_vols, fraction] = JSON.parse(key) as [
+        number,
+        number,
+        number | null,
+      ];
       void callBreweryWS(owner, {
         type: "brewery/carbonation/calculate",
         ...(soda.value
           ? {
               batch_id: props.batchId,
-              ...(gasFraction.value === undefined ? {} : { co2_fraction: gasFraction.value }),
+              ...(fraction === null ? {} : { co2_fraction: fraction }),
             }
           : {}),
         temperature_c,
@@ -2184,6 +2207,8 @@ function finalEstimate(row: Session) {
 function finalEstimateLabel(row: Session) {
   const estimate = finalEstimate(row);
   if (estimate !== undefined) return `${formatNumber(estimate, "vols")} vols`;
+  const reason = snapshot.value?.final_estimate_reasons?.[row.id];
+  if (reason) return t(reason);
   return t(
     row.final_measurements?.pressure_bar === undefined ||
       row.final_measurements?.temperature_c === undefined
@@ -2545,18 +2570,9 @@ function acknowledgeInterrupted() {
                   {{ fieldLabel("temperature") }} ·
                   {{ formatNumber(recommendationBasis.temperature, "C") }} °C
                 </p>
-                <ha-input
-                  v-if="soda"
-                  appearance="material"
-                  inputmode="decimal"
-                  type="text"
-                  :required.prop="false"
-                  :disabled.prop="blocked"
-                  :label.prop="t('water_gas_fraction')"
-                  :value.prop="gasFractionText"
-                  :invalid.prop="gasFractionText !== '' && gasFraction === undefined"
-                  @input="gasFractionText = String($event.target.value ?? '')"
-                />
+                <p v-if="soda && session.target_co2_fraction !== undefined">
+                  {{ t("water_gas_fraction") }} · {{ session.target_co2_fraction }}
+                </p>
                 <p v-if="recommendationHint">{{ recommendationHint }}</p>
                 <p v-if="spunding">{{ t("spunding_equilibrium") }}</p>
                 <p
@@ -3044,7 +3060,7 @@ function acknowledgeInterrupted() {
             :disabled.prop="blocked"
             @selected="chooseForcedSource($event.detail.value)"
           />
-          <p v-if="group.key === 'forced_initial' && forcedResidual === 'equilibrium'">
+          <p v-if="!soda && group.key === 'forced_initial' && forcedResidual === 'equilibrium'">
             {{ t("forced_pure_co2") }}
           </p>
           <div class="forced-pairs">
@@ -3070,7 +3086,10 @@ function acknowledgeInterrupted() {
       <ha-expansion-panel :header="t('priming_basis')">
         <p>{{ t("forced_assumptions") }}</p>
         <template v-if="forcedResult">
-          <p v-for="field in forcedFields" :key="field">
+          <p
+            v-for="field in forcedFields.filter((item) => soda || item !== 'target_co2_fraction')"
+            :key="field"
+          >
             {{ fieldLabel("forced_" + field) }} ·
             {{
               forcedResult.inputs[field] === undefined
@@ -3188,17 +3207,21 @@ function acknowledgeInterrupted() {
     >
       <template #before-fields>
         <div class="fields">
-          <ha-input
-            v-if="soda && form === 'new'"
+          <DecimalInput
+            v-if="soda && (newForm || form === 'edit')"
             appearance="material"
-            inputmode="decimal"
-            type="text"
-            :required.prop="false"
-            :disabled.prop="blocked"
-            :label.prop="t('water_gas_fraction')"
-            :value.prop="gasFractionText"
-            :invalid.prop="gasFractionText !== '' && gasFraction === undefined"
-            @input="gasFractionText = String($event.target.value ?? '')"
+            :label="t('forced_initial_co2_fraction')"
+            :value="fields.initialGasFraction"
+            :disabled="blocked"
+            @input="fields.initialGasFraction = $event"
+          />
+          <DecimalInput
+            v-if="soda && (newForm || form === 'edit')"
+            appearance="material"
+            :label="t('water_gas_fraction')"
+            :value="fields.targetGasFraction"
+            :disabled="blocked"
+            @input="fields.targetGasFraction = $event"
           />
           <template v-if="newForm && !soda">
             <p v-if="methodControls === 'error'" role="alert">
@@ -3557,6 +3580,14 @@ function acknowledgeInterrupted() {
               form === 'historical' || form === 'finish' || (form === 'edit' && session?.ended_at)
             "
           >
+            <DecimalInput
+              v-if="soda"
+              appearance="material"
+              :label="t('water_final_gas_fraction')"
+              :value="fields.finalGasFraction"
+              :disabled="blocked"
+              @input="fields.finalGasFraction = $event"
+            />
             <ha-textarea
               :label.prop="t('note')"
               :value.prop="fields.note"
