@@ -30,10 +30,12 @@ export function useHopCalculation(
   const currentRange = shallowRef<Range["result"]>();
   const rangePending = ref(false);
   const rangeError = ref<"failed" | "timeout" | "busy" | "expired">();
+  let rangeTimer: ReturnType<typeof setTimeout> | undefined;
   let rangeSequence = 0;
   let activeRange: { cancel: () => void } | undefined;
 
   function cancelRange(clear = true) {
+    clearTimeout(rangeTimer);
     const active = activeRange;
     activeRange = undefined;
     rangePending.value = false;
@@ -162,6 +164,13 @@ export function useHopCalculation(
       calculation.value = response;
       searchResult.value = search;
       recommendation.value = search ? response.recommendation : undefined;
+      if (!search && response.confirmation_id) {
+        // Give explicit actions and the next edit priority over the range.
+        rangeTimer = setTimeout(() => {
+          if (current() && writeAtRequest === writeGeneration && calculation.value === response)
+            void calculateRange();
+        }, 300);
+      }
     } catch (error) {
       if (!current() || writeAtRequest !== writeGeneration) return;
       const code = wsErrorCode(error);
@@ -196,6 +205,7 @@ export function useHopCalculation(
     const client = hass.value;
     const token = calculation.value?.confirmation_id;
     if (!client || !token || !canCalculateRange.value) return;
+    clearTimeout(rangeTimer);
     const request = { preview_id: token, request_id: String(++rangeSequence) };
     const epoch = session.connectionEpoch;
     const operation = {

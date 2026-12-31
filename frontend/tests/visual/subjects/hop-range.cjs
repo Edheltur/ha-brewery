@@ -196,6 +196,9 @@ async function open(page, url, language, dark, mode) {
         (await calls()).some(({ type }) => type.endsWith("/save_hop_plan")),
         false,
       );
+      const rangeCount = () =>
+        window.calls.filter(({ type }) => type.endsWith("/calculate_current_hop_range")).length;
+      const beforeApply = await page.evaluate(rangeCount);
       await apply.click();
       await proposal.waitFor({ state: "detached" });
       assert.equal(
@@ -211,6 +214,15 @@ async function open(page, url, language, dark, mode) {
         (await calls()).some(({ type }) => type.endsWith("/save_hop_plan")),
         false,
       );
+      await page.waitForFunction(
+        (count) =>
+          window.calls.filter(({ type }) => type.endsWith("/calculate_current_hop_range"))
+            .length ===
+          count + 1,
+        beforeApply,
+      );
+      await page.evaluate(() => window.fixture.finishRange());
+      await card.locator(".current-range").waitFor();
       await save.click();
       await edit.waitFor();
       const writes = (await calls()).filter(({ type }) => type.endsWith("/save_hop_plan"));
@@ -302,7 +314,6 @@ async function open(page, url, language, dark, mode) {
   const initialPreviews = await countPreviews();
   assert.equal(initialPreviews, 1);
   assert.equal(await expandedCalls(), 0);
-  await range.click();
   await card.locator(".calculation[aria-busy=true]").waitFor();
   await heading.press("Enter");
   await heading.and(card.locator('[aria-expanded="true"]')).waitFor();
@@ -609,7 +620,12 @@ async function open(page, url, language, dark, mode) {
       true,
     );
     assert.equal(await countPreviews(), previews + 1);
-    assert.equal(await expandedCalls(), 1);
+    await page.waitForFunction(
+      () =>
+        window.calls.filter(({ type }) => type.endsWith("/calculate_current_hop_range")).length ===
+        2,
+    );
+    await page.evaluate(() => window.fixture.finishRange());
     if (page.viewportSize().width === 384 && !ru) {
       // Keep the successful result and disclosure across the old timeout boundary.
       await page.clock.install();
@@ -1072,12 +1088,12 @@ async function currentRangeRace(page, url, language, dark, width, late) {
   const save = card.getByRole("button", { name: ru ? "Сохранить" : "Save", exact: true });
   const search = card.getByRole("button", { name: ru ? "Подобрать навески" : "Find hop doses" });
   const calls = () => page.evaluate(() => window.calls);
+  await page.waitForFunction(() => Boolean(window.fixture.finishRange));
   assert.equal(
     (await calls()).filter(({ type }) => type.endsWith("/calculate_current_hop_range")).length,
-    0,
+    1,
   );
-  await range.click();
-  await page.waitForFunction(() => Boolean(window.fixture.finishRange));
+  assert.equal(await range.isDisabled(), true);
   assert.equal(await save.isEnabled(), true);
   assert.equal(await search.isEnabled(), true);
   assert.equal(await calculation.getAttribute("aria-busy"), "true");

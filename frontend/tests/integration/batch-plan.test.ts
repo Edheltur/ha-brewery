@@ -1682,6 +1682,9 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
       expect(hops()!.querySelector(".forecasts")).toBe(currentForecast);
       expect(grams()?.value).toBe("20");
       expect(button("Find hop doses")).toHaveProperty("disabled", false);
+      expect(button("Calculate IBU range")).toHaveProperty("disabled", true);
+      releaseRange!();
+      await vi.advanceTimersByTimeAsync(0);
       expect(button("Calculate IBU range")).toHaveProperty("disabled", false);
       expect(hops()?.textContent).toContain("F 0.9773");
       expect(hops()?.textContent).toContain("28.12 L");
@@ -1717,7 +1720,8 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
         ["Calculate IBU range", () => releaseRange, "22.8 IBU · 1/27", 22],
       ] as const) {
         const before = previews();
-        button(action)!.click();
+        if (nextDose === 22) await vi.advanceTimersByTimeAsync(300);
+        else button(action)!.click();
         await nextTick();
         expect(button(action)).toHaveProperty("disabled", true);
         await updateHass(10);
@@ -1754,8 +1758,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
       const attempts = () =>
         callWS.mock.calls.filter(([r]) => r.type.endsWith("calculate_current_hop_range")).length;
       rangeError = "hop_calculation_busy";
-      button("Calculate IBU range")!.click();
-      await vi.advanceTimersByTimeAsync(0);
+      await vi.advanceTimersByTimeAsync(300);
       releaseRange!();
       await vi.advanceTimersByTimeAsync(0);
       expect(hops()?.textContent).toContain("The range worker is busy. Try again.");
@@ -1763,13 +1766,21 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
       const afterBusy = attempts();
       await vi.advanceTimersByTimeAsync(60_000);
       expect(attempts()).toBe(afterBusy);
+      rangeError = "unexpected_error";
+      button("Calculate IBU range")!.click();
+      await vi.advanceTimersByTimeAsync(0);
+      releaseRange!();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(hops()?.textContent).toContain("The range could not be calculated. Try again.");
+      await vi.advanceTimersByTimeAsync(16_000);
+      expect(attempts()).toBe(afterBusy + 1);
       rangeError = undefined;
       button("Calculate IBU range")!.click();
       await vi.advanceTimersByTimeAsync(0);
       releaseRange!();
       await vi.advanceTimersByTimeAsync(0);
       expect(hops()?.querySelector(".current-range")?.textContent).toContain("1/27");
-      expect(attempts()).toBe(afterBusy + 1);
+      expect(attempts()).toBe(afterBusy + 2);
       const beforePause = callWS.mock.calls.length;
       await vi.advanceTimersByTimeAsync(60_000);
       await updateHass(50);
@@ -1779,7 +1790,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
       expect(callWS.mock.calls.filter(([r]) => r.type.includes("search_hop"))).toHaveLength(2);
       expect(
         callWS.mock.calls.filter(([r]) => r.type.endsWith("calculate_current_hop_range")),
-      ).toHaveLength(4);
+      ).toHaveLength(6);
       const advance = () => vi.advanceTimersByTimeAsync(210);
       const previewRequests = () =>
         callWS.mock.calls.flatMap(([request]) =>
