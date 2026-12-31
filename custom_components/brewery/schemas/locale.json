@@ -1053,6 +1053,10 @@
         "manual_temperature_source",
         "temperature_reading",
         "regulator_setting",
+        "gravity_linked",
+        "recorded_spunding_setting",
+        "co2_supply",
+        "recorded_without_device",
         "regulator_disconnected",
         "spunding_setting",
         "co2_added",
@@ -1091,7 +1095,7 @@
         "before",
         "after"
       ],
-      "maxProperties": 181
+      "maxProperties": 185
     },
     "batch": {
       "type": "object",
