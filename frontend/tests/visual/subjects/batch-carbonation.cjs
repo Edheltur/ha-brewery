@@ -18,6 +18,56 @@ module.exports = async function batchCarbonation(page, url, width, language) {
   const commands = () =>
     page.evaluate(() => calls.filter(({ type }) => type?.startsWith("brewery/carbonation/")));
 
+  async function verifyPair(pair, fields) {
+    assert.equal(await pair.locator(".decimal").count(), fields.length);
+    for (const [index, [key, expectedUnit, reading]] of fields.entries()) {
+      const field = pair.locator(".decimal").nth(index);
+      const control = field.getByRole("textbox", {
+        name: (await label("carbonation." + key)).replace(/, (L|л|vols|bar|бар|°C)$/i, ""),
+        exact: true,
+      });
+      await control.fill(reading);
+      assert.equal(await control.inputValue(), reading);
+      assert.equal(await control.evaluate((input) => getComputedStyle(input).fontSize), "28px");
+      assert.ok(
+        await field.evaluate((node, unit) => {
+          const input = node.querySelector("ha-input");
+          const heading = node.querySelector(":scope > .heading");
+          const units = [...node.querySelectorAll(".unit")].filter(
+            (part) => part.getClientRects().length,
+          );
+          const label = input.getAttribute("accessible-label");
+          const visualLabels =
+            Number(Boolean(input.label)) +
+            Number(heading?.firstElementChild?.textContent.trim() === label);
+          const wa = input.shadowRoot.querySelector("wa-input");
+          const base = wa.shadowRoot.querySelector('[part~="base"]');
+          const reading = wa.shadowRoot.querySelector("input");
+          const value = getComputedStyle(reading);
+          const canvas = document.createElement("canvas").getContext("2d");
+          canvas.font = value.font;
+          const readingWidth =
+            reading.clientWidth - parseFloat(value.paddingLeft) - parseFloat(value.paddingRight);
+          const bounds = node.getBoundingClientRect();
+          const rect = reading.getBoundingClientRect();
+          const contour = getComputedStyle(base);
+          return (
+            node.classList.contains("material") &&
+            input.appearance === "material" &&
+            visualLabels === 1 &&
+            units.length === 1 &&
+            units[0].textContent.trim() === unit &&
+            parseFloat(contour.borderLeftWidth) === 0 &&
+            parseFloat(contour.borderRightWidth) === 0 &&
+            canvas.measureText(reading.value).width <= readingWidth + 1 &&
+            rect.left >= bounds.left - 1 &&
+            rect.right <= bounds.right + 1
+          );
+        }, expectedUnit),
+      );
+    }
+  }
+
   async function open(state, multiple = false) {
     const params = new URLSearchParams({ batch: state, lang: language, primingVisual: "" });
     if (multiple) params.set("carbonationActions", "");
@@ -58,6 +108,10 @@ module.exports = async function batchCarbonation(page, url, width, language) {
   await cancel.waitFor();
   await primary.waitFor({ state: "detached" });
   await panel.locator("h3:focus").waitFor();
+  await verifyPair(panel.locator("form .paired-fields").last(), [
+    ["final_pressure", await label("carbonation.unit_bar"), "1.234567890"],
+    ["final_temperature", "°C", "20.123456789"],
+  ]);
   await cancel.press("Enter");
   await more.waitFor();
   await panel.locator("ha-icon-button:focus").waitFor();
@@ -171,19 +225,10 @@ module.exports = async function batchCarbonation(page, url, width, language) {
   assert.equal(await hint.count(), 1);
   assert.equal(await (await localMessage("spunding_equilibrium")).count(), 0);
 
-  const pair = editor.locator(".paired-fields").first();
-  const names = await Promise.all(["volume", "target"].map(key));
-  const controls = names.map((name) =>
-    pair.getByRole("textbox", { name: name.replace(/, (L|л|vols)$/i, ""), exact: true }),
-  );
-  for (const [control, value] of controls.map((control, index) => [
-    control,
-    ["25.123456789", "2.400000000"][index],
-  ])) {
-    await control.fill(value);
-    assert.equal(await control.inputValue(), value);
-    assert.equal(await control.evaluate((input) => getComputedStyle(input).fontSize), "28px");
-  }
+  await verifyPair(editor.locator(".paired-fields").first(), [
+    ["volume", language === "ru" ? "л" : "L", "25.123456789"],
+    ["target", "vols", "2.400000000"],
+  ]);
   const temperature = editor.getByRole("textbox", {
     name: (await key("temperature")).replace(/, °C$/, ""),
     exact: true,
@@ -200,45 +245,6 @@ module.exports = async function batchCarbonation(page, url, width, language) {
   assert.equal(await hint.count(), 0);
   assert.equal(await (await localMessage("spunding_equilibrium")).count(), 0);
 
-  for (const [index, field] of (await pair.locator(".decimal").all()).entries()) {
-    const expectedUnit = index ? "vols" : language === "ru" ? "л" : "L";
-    assert.ok(
-      await field.evaluate((node, unit) => {
-        const input = node.querySelector("ha-input");
-        const heading = node.querySelector(":scope > .heading");
-        const units = [...node.querySelectorAll(".unit")].filter(
-          (part) => part.getClientRects().length,
-        );
-        const label = input.getAttribute("accessible-label");
-        const visualLabels =
-          Number(Boolean(input.label)) +
-          Number(heading?.firstElementChild?.textContent.trim() === label);
-        const wa = input.shadowRoot.querySelector("wa-input");
-        const base = wa.shadowRoot.querySelector('[part~="base"]');
-        const reading = wa.shadowRoot.querySelector("input");
-        const value = getComputedStyle(reading);
-        const canvas = document.createElement("canvas").getContext("2d");
-        canvas.font = value.font;
-        const readingWidth =
-          reading.clientWidth - parseFloat(value.paddingLeft) - parseFloat(value.paddingRight);
-        const bounds = node.getBoundingClientRect();
-        const rect = reading.getBoundingClientRect();
-        const contour = getComputedStyle(base);
-        return (
-          node.classList.contains("material") &&
-          input.appearance === "material" &&
-          visualLabels === 1 &&
-          units.length === 1 &&
-          units[0].textContent.trim() === unit &&
-          parseFloat(contour.borderLeftWidth) === 0 &&
-          parseFloat(contour.borderRightWidth) === 0 &&
-          canvas.measureText(reading.value).width <= readingWidth + 1 &&
-          rect.left >= bounds.left - 1 &&
-          rect.right <= bounds.right + 1
-        );
-      }, expectedUnit),
-    );
-  }
   assert.ok(
     await result.evaluate((node) => {
       const range = document.createRange();
