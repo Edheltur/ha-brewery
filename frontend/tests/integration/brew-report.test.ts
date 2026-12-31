@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+// Load ApexCharts before the tests so its first import cannot delay the next card’s locale.
+import "../../shared/charts/apex";
 import { waitForUi } from "../wait-for-ui";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { createApp, h, nextTick, shallowRef } from "vue";
