@@ -31,6 +31,9 @@ async def _request(
     return (perf_counter() - start) * 1000, result
 
 
+OPERATIONS = ("preview", "search", "range")
+
+
 async def measure(url: str, cases: list[dict], repeats: int, token: str) -> None:
     """Measure live request latency and ping responsiveness on another connection."""
     async with (
@@ -43,15 +46,21 @@ async def measure(url: str, cases: list[dict], repeats: int, token: str) -> None
         msg_id = 1
         probe_id = 1
         for case in cases:
-            for operation in ("preview", "search"):
+            for operation in OPERATIONS:
+                command = case.get(operation)
+                if command is None:
+                    if operation != "range":
+                        raise ValueError(f"Missing {operation} benchmark command")
+                    command = {
+                        **case["preview"],
+                        "type": "brewery/batches/range_hop_calculation",
+                    }
                 samples = []
                 probes = []
                 outcomes = []
                 for _ in range(repeats):
                     async with asyncio.TaskGroup() as tasks:
-                        request = tasks.create_task(
-                            _request(socket, msg_id, case[operation])
-                        )
+                        request = tasks.create_task(_request(socket, msg_id, command))
                         while not request.done():
                             await asyncio.wait((request,), timeout=0.02)
                             if request.done():
@@ -73,6 +82,11 @@ async def measure(url: str, cases: list[dict], repeats: int, token: str) -> None
                                 for field in ("current", "target", "label", "aged")
                                 if field in payload
                             }
+                            | (
+                                {"scenario_ranges": payload.get("scenario_ranges")}
+                                if operation == "range"
+                                else {}
+                            )
                         )
                     else:
                         outcomes.append(response.get("error", {}).get("code"))
@@ -82,6 +96,7 @@ async def measure(url: str, cases: list[dict], repeats: int, token: str) -> None
                         {
                             "case": case["name"],
                             "operation": operation,
+                            "first_request_wall_ms": round(samples[0], 2),
                             "wall_ms_median": round(median(samples), 2),
                             "wall_ms_max": round(max(samples), 2),
                             "during_request_ping_ms_max": round(max(probes), 2)
@@ -98,7 +113,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("url", help="Full HA WebSocket URL ending in /api/websocket")
     parser.add_argument(
-        "fixture", type=Path, help="JSON array with name, preview and search"
+        "fixture",
+        type=Path,
+        help="JSON array with name, preview, search and optional range",
     )
     parser.add_argument("--repeats", type=int, default=5)
     options = parser.parse_args()

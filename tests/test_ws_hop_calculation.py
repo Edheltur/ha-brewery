@@ -2229,6 +2229,60 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
                 {"coverage": "0/?", "reason": "budget"},
             )
 
+    async def test_current_only_range_preserves_preview_and_current_scenarios(self):
+        request, _ = await self._draft(pre_boil_l=31.5)
+        preview = await self._batch_command("preview_hop_calculation", **request)
+        self.assertTrue(preview["success"], preview)
+
+        def only_current(draft, search, **kwargs):
+            return calculate_hop_draft(draft, search, **kwargs, current_only=True)
+
+        for budget in (100, 4):
+            with (
+                self.subTest(budget=budget),
+                patch.object(hop_calculation, "_SEARCH_EVALUATIONS", budget),
+            ):
+                legacy = await self._batch_command("range_hop_calculation", **request)
+                with (
+                    patch.object(
+                        websocket, "calculate_hop_draft", side_effect=only_current
+                    ),
+                    patch.object(
+                        hop_calculation,
+                        "forecast_ibu_range",
+                        wraps=hop_calculation.forecast_ibu_range,
+                    ) as evaluate,
+                ):
+                    current = await self._batch_command(
+                        "range_hop_calculation", **request
+                    )
+                self.assertTrue(legacy["success"], legacy)
+                self.assertTrue(current["success"], current)
+                evaluate.assert_called_once()
+                for key in ("target", "original", "current"):
+                    self.assertEqual(current["result"][key], preview["result"][key])
+                ranges = current["result"]["scenario_ranges"]
+                self.assertEqual(set(ranges), {"current"})
+                old, new = (
+                    legacy["result"]["scenario_ranges"]["current"],
+                    ranges["current"],
+                )
+                if budget == 100:
+                    self.assertEqual(new, old)
+                    self.assertNotIn("reason", new)
+                else:
+                    self.assertEqual(old["reason"], "budget")
+                    self.assertGreaterEqual(
+                        int(new["coverage"].split("/")[0]),
+                        int(old["coverage"].split("/")[0]),
+                    )
+                    self.assertLessEqual(
+                        new["bounds"]["lower_ibu"], old["bounds"]["lower_ibu"]
+                    )
+                    self.assertGreaterEqual(
+                        new["bounds"]["upper_ibu"], old["bounds"]["upper_ibu"]
+                    )
+
     async def test_range_base_uses_positive_portions_and_preserves_partial_snapshot(
         self,
     ):

@@ -278,6 +278,8 @@ def _calculate_ranges(
     chemistry: tuple[PackageChemistry, ...],
     grams: tuple[float | None, ...],
     comparison: HopCalculation | None,
+    *,
+    current_only: bool,
 ) -> None:
     plan = result["draft"]
     packages = {key: _range_package(value) for key, value in plan["packages"].items()}
@@ -287,11 +289,13 @@ def _calculate_ranges(
     original_grams = tuple(row.grams for row in rows)
     columns = comparison or result
     label, aged = columns.get("label"), columns.get("aged")
-    sets = [(grams, False), (original_grams, False)]
-    if label is not None:
-        sets.append((tuple(label["grams"]), True))
-    if aged is not None:
-        sets.append((tuple(aged["grams"]), False))
+    sets = [(grams, False)]
+    if not current_only:
+        sets.append((original_grams, False))
+        if label is not None:
+            sets.append((tuple(label["grams"]), True))
+        if aged is not None:
+            sets.append((tuple(aged["grams"]), False))
 
     @cache
     def direct(portions: tuple[HopPortion, ...]) -> Forecast:
@@ -345,11 +349,11 @@ def _calculate_ranges(
         )
 
     current = evaluate(grams)
+    result["scenario_ranges"] = {"current": _range_result(current)}
+    if current_only:
+        return
     original = current if original_grams == grams else evaluate(original_grams)
-    result["scenario_ranges"] = {
-        "current": _range_result(current),
-        "original": _range_result(original),
-    }
+    result["scenario_ranges"]["original"] = _range_result(original)
     if comparison is not None:
         if "direction" in comparison:
             result["direction"] = comparison["direction"]
@@ -366,7 +370,9 @@ def _calculate_ranges(
             )
 
 
-def _empty_ranges(result: HopCalculation, effective: Recipe) -> None:
+def _empty_ranges(
+    result: HopCalculation, effective: Recipe, *, current_only: bool
+) -> None:
     status = result["current"]["status"]
     if status == "available":
         return
@@ -392,17 +398,23 @@ def _empty_ranges(result: HopCalculation, effective: Recipe) -> None:
         "current": empty(
             tuple(hop.addition for hop in effective_hops(effective, plan))
         ),
-        "original": empty(
-            effective["beerjson"]["ingredients"].get("hop_additions", [])
-        ),
     }
+    if not current_only:
+        result["scenario_ranges"]["original"] = empty(
+            effective["beerjson"]["ingredients"].get("hop_additions", [])
+        )
 
 
 def _unavailable_calculation(
-    result: HopCalculation, effective: Recipe, range_requested: bool, search: bool
+    result: HopCalculation,
+    effective: Recipe,
+    range_requested: bool,
+    search: bool,
+    *,
+    current_only: bool,
 ) -> HopCalculation:
     if range_requested:
-        _empty_ranges(result, effective)
+        _empty_ranges(result, effective, current_only=current_only)
     elif search:
         result["recommendation"] = {
             "status": "unavailable",
@@ -417,6 +429,7 @@ def calculate_hop_draft(
     *,
     range_requested: bool = False,
     comparison: HopCalculation | None = None,
+    current_only: bool = False,
 ) -> HopCalculation:
     """Return read-only results. The manual draft remains independently saveable."""
     original = draft.original_recipe
@@ -440,7 +453,9 @@ def calculate_hop_draft(
         result["target"] = result["current"] = result["original"] = {
             "status": "outside_model"
         }
-        return _unavailable_calculation(result, effective, range_requested, search)
+        return _unavailable_calculation(
+            result, effective, range_requested, search, current_only=current_only
+        )
     boil = recipe.get("boil")
     gravity = recipe.get("original_gravity")
     chiller = plan["basis"]["conditions"].get("chiller_type")
@@ -464,10 +479,14 @@ def calculate_hop_draft(
             ("extract_contribution", extract_contribution),
         )
         result["missing_inputs"] = [reason for reason, absent in missing if absent]
-        return _unavailable_calculation(result, effective, range_requested, search)
+        return _unavailable_calculation(
+            result, effective, range_requested, search, current_only=current_only
+        )
     if sugar.cooling.liters and chiller in ("plate", "counterflow"):
         result["missing_inputs"] = ["cooling_sugar_distribution"]
-        return _unavailable_calculation(result, effective, range_requested, search)
+        return _unavailable_calculation(
+            result, effective, range_requested, search, current_only=current_only
+        )
     kettle_l = planned_post_boil_l(
         recipe["batch_size"],
         plan["basis"]["conditions"].get("expected_kettle_residual_volume"),
@@ -478,7 +497,9 @@ def calculate_hop_draft(
     malt_sg = hot_malt_gravity(volume, og, sugar)
     if malt_sg is None or evaporation is None:
         result["missing_inputs"] = ["extract_contribution"]
-        return _unavailable_calculation(result, effective, range_requested, search)
+        return _unavailable_calculation(
+            result, effective, range_requested, search, current_only=current_only
+        )
     terminal = sugar.terminal_volumes
     rows = tuple(
         _recipe_portion(recipe, row, minutes)
@@ -488,7 +509,9 @@ def calculate_hop_draft(
         result["target"] = result["current"] = result["original"] = {
             "status": "unsupported_addition"
         }
-        return _unavailable_calculation(result, effective, range_requested, search)
+        return _unavailable_calculation(
+            result, effective, range_requested, search, current_only=current_only
+        )
     additions = plan["additions"]
     grams = tuple(
         Mass(amount).magnitude_in("g") if is_mass(amount) else None
@@ -515,12 +538,16 @@ def calculate_hop_draft(
         kinetics = prepare_hot_kinetics(profile, budget=budget)
     except BudgetExhausted:
         result["target"] = result["current"] = result["original"] = {"status": "budget"}
-        return _unavailable_calculation(result, effective, range_requested, search)
+        return _unavailable_calculation(
+            result, effective, range_requested, search, current_only=current_only
+        )
     except ValueError, ProfileUnavailable, OverflowError:
         result["target"] = result["current"] = result["original"] = {
             "status": "outside_model"
         }
-        return _unavailable_calculation(result, effective, range_requested, search)
+        return _unavailable_calculation(
+            result, effective, range_requested, search, current_only=current_only
+        )
     result["post_boil_l"] = volume
     result["evaporation_l"] = evaporation
     if terminal or sugar.boil_additions or sugar.boil_extract_kg:
@@ -533,7 +560,15 @@ def calculate_hop_draft(
         refine_cells_per_minute=(128, 512),
     )
     if range_requested:
-        _calculate_ranges(result, context, rows, packages, grams, comparison)
+        _calculate_ranges(
+            result,
+            context,
+            rows,
+            packages,
+            grams,
+            comparison,
+            current_only=current_only,
+        )
         return result
     original_grams = tuple(row.grams for row in rows)
     if search:

@@ -8,7 +8,8 @@ from copy import deepcopy
 from pathlib import Path
 from statistics import median
 from tempfile import TemporaryDirectory
-from time import thread_time
+from threading import Event
+from time import perf_counter, thread_time
 from unittest.mock import patch
 
 from aiohttp import ClientSession, ClientWebSocketResponse
@@ -22,7 +23,12 @@ from homeassistant.setup import async_setup_component
 from custom_components import brewery
 from custom_components.brewery.adapters import websocket
 from custom_components.brewery.documents.batch_planning import BatchPlanning
-from scripts.benchmark_hop_planning_ws import _authenticate, _request, measure
+from scripts.benchmark_hop_planning_ws import (
+    OPERATIONS,
+    _authenticate,
+    _request,
+    measure,
+)
 from tests.brew_fixtures import (
     magnum_reconstruction_package,
     magnum_reconstruction_recipe,
@@ -33,7 +39,7 @@ _FIXTURE = (
     / "custom_components/brewery/schemas/recipe.json"
 )
 _CASES = (
-    ("ordinary", 2, 20, 10, "plate"),
+    ("shared_package", 3, 20, 10, "plate"),
     ("many_packages", 24, 3, 10, "plate"),
     ("saturation", 2, 600, 10, "plate"),
     ("slow_search", 1, 20, 0.01, "immersion"),
@@ -64,7 +70,7 @@ class _Setup:
                 "alpha_acid": {"unit": "%", "value": aa},
                 "beta_acid": {
                     "unit": "%",
-                    "value": 0 if name == "slow_search" else 4.75,
+                    "value": 0 if name == "slow_search" else 3.75 + i % 4,
                 },
                 "amount": {"unit": "g", "value": grams},
                 "timing": {
@@ -108,31 +114,32 @@ class _Setup:
         revisions = {}
         additions = []
         for i in range(count):
-            package = await self.command(
-                "hop_packages/create",
-                facts={
-                    "name": "A",
-                    "declared_aa_pct": aa,
-                    "observed_on": "2026-07-13",
-                    "purchased": {
-                        "value": "2026-07-13",
-                        "precision": "day",
-                        "source": "reported",
+            if i == 0 or name != "shared_package":
+                package = await self.command(
+                    "hop_packages/create",
+                    facts={
+                        "name": "A",
+                        "declared_aa_pct": aa,
+                        "observed_on": "2026-07-13",
+                        "purchased": {
+                            "value": "2026-07-13",
+                            "precision": "day",
+                            "source": "reported",
+                        },
+                        "industrial_packed": {
+                            "value": "2026-01",
+                            "precision": "month",
+                            "source": "reported",
+                        },
+                        "home_storage": {"temperature_c": (20, 4, -18)[i % 3]},
                     },
-                    "industrial_packed": {
-                        "value": "2026-01",
-                        "precision": "month",
-                        "source": "reported",
-                    },
-                    "home_storage": {"temperature_c": 20},
-                },
-            )
+                )
             package_id = package["package"]["id"]
             revisions[package_id] = package["revision"]
             additions.append(
                 {
                     "recipe_addition_index": i,
-                    "grams": grams,
+                    "grams": grams + (i % 3),
                     "variety": "A",
                     "package_id": package_id,
                     "in_correction_group": i == 0,
@@ -153,6 +160,20 @@ class _Setup:
 
     async def magnum(self) -> dict:
         beer = magnum_reconstruction_recipe(deepcopy(self.recipe))
+        beer["ingredients"]["hop_additions"].extend(
+            {
+                "name": "EKG",
+                "form": "pellet",
+                "alpha_acid": {"value": 5, "unit": "%"},
+                "beta_acid": {"value": 3, "unit": "%"},
+                "amount": {"value": 15, "unit": "g"},
+                "timing": {
+                    "use": "add_to_boil",
+                    "time": {"value": minute, "unit": "min"},
+                },
+            }
+            for minute in (30, 15, 5)
+        )
         imported = await self.command(
             "recipes/import",
             document=json.dumps({"beerjson": {"version": 2.06, "recipes": [beer]}}),
@@ -195,11 +216,34 @@ class _Setup:
             facts=magnum_reconstruction_package(),
         )
         package_id = package["package"]["id"]
+        ekg = await self.command(
+            "hop_packages/create",
+            facts={
+                "name": "EKG",
+                "declared_aa_pct": 5,
+                "observed_on": "2026-12-29",
+                "industrial_packed": {
+                    "value": "2026-01",
+                    "precision": "month",
+                    "source": "reported",
+                },
+                "purchased": {
+                    "value": "2026-12-15",
+                    "precision": "day",
+                    "source": "reported",
+                },
+                "home_storage": {"temperature_c": -18},
+            },
+        )
+        ekg_id = ekg["package"]["id"]
         fields = {
             "batch_id": batch_id,
             "expected_revision": cooling["revision"],
             "expected_recipe_revision": 1,
-            "package_revisions": {package_id: package["revision"]},
+            "package_revisions": {
+                package_id: package["revision"],
+                ekg_id: ekg["revision"],
+            },
             "additions": [
                 {
                     "recipe_addition_index": 0,
@@ -207,7 +251,17 @@ class _Setup:
                     "variety": "Magnum",
                     "package_id": package_id,
                     "in_correction_group": True,
-                }
+                },
+                *(
+                    {
+                        "recipe_addition_index": i,
+                        "grams": grams,
+                        "variety": "EKG",
+                        "package_id": ekg_id,
+                        "in_correction_group": False,
+                    }
+                    for i, grams in enumerate((18, 11, 0), start=1)
+                ),
             ],
         }
         return {
@@ -217,8 +271,86 @@ class _Setup:
         }
 
 
+async def _measure_held_range(url: str, token: str, case: dict) -> None:
+    loop = asyncio.get_running_loop()
+    entered, release = asyncio.Event(), Event()
+    calculate = websocket.calculate_hop_draft
+
+    def hold(draft, search, **kwargs):
+        if kwargs.get("range_requested"):
+            loop.call_soon_threadsafe(entered.set)
+            if not release.wait(5):
+                raise RuntimeError("Held range was not released")
+        return calculate(draft, search, **kwargs)
+
+    async with ClientSession() as session, session.ws_connect(url) as socket:
+        await _authenticate(socket, token)
+        preview = case["preview"]
+        _, base = await _request(socket, 1, preview)
+        token = base["result"]["confirmation_id"]
+        with patch.object(websocket, "calculate_hop_draft", hold):
+            await socket.send_json(
+                {**preview, "type": "brewery/batches/range_hop_calculation", "id": 2}
+            )
+            try:
+                await asyncio.wait_for(entered.wait(), 5)
+                results = {}
+                for ident, (operation, command) in enumerate(
+                    (
+                        ("preview", preview),
+                        ("search", case["search"]),
+                        (
+                            "save",
+                            {
+                                **preview,
+                                "type": "brewery/batches/save_hop_plan",
+                                "confirmation_id": token,
+                            },
+                        ),
+                    ),
+                    start=3,
+                ):
+                    elapsed, reply = await _request(socket, ident, command)
+                    results[operation] = {
+                        "wall_ms": round(elapsed, 2),
+                        "outcome": (
+                            "ok" if reply["success"] else reply["error"]["code"]
+                        ),
+                    }
+                    if operation == "save":
+                        saved = reply["result"]["batch"]
+            finally:
+                release.set()
+            late = await asyncio.wait_for(socket.receive_json(), 5)
+            if late["id"] != 2:
+                raise RuntimeError(f"Unexpected held range reply: {late['id']}")
+        _, readback = await _request(
+            socket,
+            6,
+            {"type": "brewery/batches/get", "batch_id": preview["batch_id"]},
+        )
+        print(
+            json.dumps(
+                {
+                    "case": case["name"],
+                    "held_range": results,
+                    "late_range_outcome": (
+                        "ok" if late["success"] else late["error"]["code"]
+                    ),
+                    "saved_range": saved["hop_plan"]["forecast"].get("range"),
+                    "readback_matches": saved == readback["result"]["batch"],
+                }
+            )
+        )
+
+
 async def _run(
-    directory: str, port: int, repeats: int, recipe: dict, magnum: bool
+    directory: str,
+    port: int,
+    repeats: int,
+    recipe: dict,
+    magnum: bool,
+    current_only: bool,
 ) -> None:
     hass = HomeAssistant(directory)
     entry = ConfigEntry(
@@ -270,12 +402,25 @@ async def _run(
         cpu = defaultdict(list)
         calculate = websocket.calculate_hop_draft
 
-        def timed_calculation(draft, search):
-            started = thread_time()
+        def timed_calculation(draft, search, **kwargs):
+            operation = (
+                "range"
+                if kwargs.get("range_requested")
+                else ("search" if search else "preview")
+            )
+            if operation == "range" and current_only:
+                kwargs["current_only"] = True
+            started_cpu = thread_time()
+            started_wall = perf_counter()
             try:
-                return calculate(draft, search)
+                return calculate(draft, search, **kwargs)
             finally:
-                cpu[draft.batch_id, search].append((thread_time() - started) * 1000)
+                cpu[draft.batch_id, operation].append(
+                    (
+                        (thread_time() - started_cpu) * 1000,
+                        (perf_counter() - started_wall) * 1000,
+                    )
+                )
 
         stages = defaultdict(list)
         snapshot = BatchPlanning.draft_hop_plan
@@ -307,7 +452,7 @@ async def _run(
             batch_id = case["preview"]["batch_id"]
             for phase in ("draft", "recheck"):
                 samples = stages[batch_id, phase]
-                for index, operation in enumerate(("preview", "search")):
+                for index, operation in enumerate(OPERATIONS):
                     measured = samples[index * repeats : (index + 1) * repeats]
                     if measured:
                         print(
@@ -322,20 +467,25 @@ async def _run(
                             )
                         )
         for case in cases:
-            for operation in ("preview", "search"):
-                samples = cpu[case[operation]["batch_id"], operation == "search"]
+            for operation in OPERATIONS:
+                samples = cpu[case["preview"]["batch_id"], operation]
                 if samples:
+                    cpu_times, wall_times = zip(*samples, strict=True)
                     print(
                         json.dumps(
                             {
                                 "case": case["name"],
                                 "operation": operation,
-                                "worker_cpu_ms_median": round(median(samples), 2),
-                                "worker_cpu_ms_max": round(max(samples), 2),
+                                "worker_cpu_ms_median": round(median(cpu_times), 2),
+                                "worker_cpu_ms_max": round(max(cpu_times), 2),
+                                "worker_wall_ms_median": round(median(wall_times), 2),
+                                "worker_wall_ms_max": round(max(wall_times), 2),
                                 "completed_workers": len(samples),
                             }
                         )
                     )
+        if magnum and not current_only:
+            await _measure_held_range(url, token, cases[0])
     finally:
         if hasattr(entry, "runtime_data"):
             with patch.object(
@@ -351,6 +501,7 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=18971)
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--magnum", action="store_true")
+    parser.add_argument("--current-only", action="store_true")
     options = parser.parse_args()
     if options.repeats < 1:
         parser.error("repeats must be positive")
@@ -358,7 +509,14 @@ def main() -> None:
     recipe.pop("mash", None)
     with TemporaryDirectory() as directory:
         asyncio.run(
-            _run(directory, options.port, options.repeats, recipe, options.magnum)
+            _run(
+                directory,
+                options.port,
+                options.repeats,
+                recipe,
+                options.magnum,
+                options.current_only,
+            )
         )
 
 
