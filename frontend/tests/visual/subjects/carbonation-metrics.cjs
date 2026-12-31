@@ -7,7 +7,9 @@ module.exports = async function carbonationMetrics(page, url, width, language, d
     primingVisual: "",
     carbonationActions: "",
   });
+  const crossMethods = width === 320 && language === "en" && !dark;
   if (dark) params.set("dark", "");
+  if (crossMethods) params.set("carbonationMetrics", "");
   await page.goto(new URL("?" + params, url).href);
   const card = page.locator("brewery-card");
   await card.evaluate((node) => {
@@ -77,7 +79,7 @@ module.exports = async function carbonationMetrics(page, url, width, language, d
   const initial = await commands();
   assert.ok(initial.every(({ type }) => type.endsWith("/get")));
 
-  if (width === 320 && language === "en" && !dark) {
+  if (crossMethods) {
     await (await button("temperature_reading", grid)).click();
     const form = panel.locator("form");
     await form.getByRole("textbox").fill("20");
@@ -133,5 +135,41 @@ module.exports = async function carbonationMetrics(page, url, width, language, d
   await checkBounds();
   assert.equal(await (await button("temperature_reading", grid)).count(), 0);
   assert.equal(await grid.getByText(await label("estimate_missing"), { exact: true }).count(), 1);
+  if (crossMethods) {
+    async function open(id) {
+      await back.click();
+      await panel.locator(`[data-session-id="${id}"]`).click();
+      await checkBounds();
+    }
+    const metric = async (key) =>
+      grid.locator(".metric-card").filter({
+        has: page.locator("dt").getByText(await label(key), { exact: true }),
+      });
+    await open("active-spunding");
+    await (await metric("gravity_manual")).getByText("1.0190", { exact: true }).waitFor();
+    await (await metric("recorded_spunding_setting")).getByText("0 bar", { exact: true }).waitFor();
+    assert.equal(await (await metric("co2_supply")).count(), 0);
+
+    for (const id of ["active-priming", "finished-priming"]) {
+      await open(id);
+      await (await metric("priming_dose")).getByText("0 g", { exact: true }).waitFor();
+      await (await metric("priming_added")).getByText("0 g", { exact: true }).waitFor();
+      await (await button("priming_correct_mass", grid)).click();
+      await panel.locator("form").waitFor();
+      await (await button("cancel")).click();
+      await grid.waitFor();
+    }
+    await panel.getByText("Packed in two kegs.", { exact: true }).waitFor();
+    assert.equal(await (await button("finish")).count(), 0);
+
+    await open("partial-final-forced");
+    await grid.getByText("0 bar", { exact: true }).waitFor();
+    await grid.getByText(await label("estimate_missing"), { exact: true }).waitFor();
+    assert.equal(await (await button("pressure_reading", grid)).count(), 0);
+
+    await open("legacy-forced");
+    await panel.getByText(await label("status_legacy"), { exact: true }).waitFor();
+    assert.equal(await (await button("finish")).count(), 0);
+  }
   console.log("carbonation-metrics", width, language, dark ? "dark" : "light", "28px passed");
 };

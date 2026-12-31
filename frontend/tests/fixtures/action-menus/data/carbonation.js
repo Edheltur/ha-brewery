@@ -91,6 +91,58 @@ let loseNextPressureAck = false;
 let refusePressureReadback = false;
 const pressureWrites = [];
 const carbonationBatches = createBatches(primingPrecision);
+if (params.has("carbonationMetrics")) {
+  const started = "2026-10-25T01:00:00Z";
+  const ended = "2026-10-25T02:00:00Z";
+  const priming = {
+    primer: "sucrose",
+    source: "manual_measurement",
+    source_at: started,
+    residual_vols: 2.5,
+    fermentation: "finished",
+    calculation: { model: "priming-v1", residual_vols: 2.5, mass_g: 0, reason: "target_exceeded" },
+    actual_mass_g: 0,
+  };
+  carbonationBatches.get("batch-1").carbonations.push(
+    {
+      id: "active-spunding",
+      method: "spunding",
+      started_at: started,
+      target_vols: 2.4,
+      volume_l: 15,
+      facts: [
+        { id: "gravity", kind: "gravity_reading", at: started, sg_20_20: 1.019 },
+        { id: "setpoint", kind: "spunding_setting", at: started, pressure_bar: 0 },
+      ],
+    },
+    {
+      id: "active-priming",
+      method: "priming",
+      started_at: started,
+      target_vols: 2.4,
+      volume_l: 15,
+      priming,
+    },
+    {
+      id: "finished-priming",
+      method: "priming",
+      started_at: started,
+      ended_at: ended,
+      target_vols: 2.4,
+      volume_l: 15,
+      priming,
+      final_measurements: { note: "Packed in two kegs." },
+    },
+    {
+      id: "partial-final-forced",
+      method: "forced",
+      started_at: started,
+      ended_at: ended,
+      final_measurements: { pressure_bar: 0 },
+    },
+    { id: "legacy-forced", method: "forced" },
+  );
+}
 if (params.has("carbonationNavigation")) {
   const rows = carbonationBatches.get("batch-1").carbonations;
   rows[1] = { ...structuredClone(rows[0]), id: rows[1].id, spunding_assignments: [] };
