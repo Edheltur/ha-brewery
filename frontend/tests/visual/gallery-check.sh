@@ -5,6 +5,29 @@ output=dist/gallery-evidence
 mkdir -p "$output"
 base=http://127.0.0.1:48184/ha-brewery/preview/
 fixture=frontend/tests/fixtures/action-menus
+# Verify the exported snapshot against the same calculator used when a session is saved.
+PYTHONPATH=. uv run --no-sync python - "dist/preview/ha-brewery/preview/gallery/priming-saved.json" <<'PYTHON'
+import json
+import sys
+from math import isclose
+from pathlib import Path
+
+from custom_components.brewery.domain.calculations.priming import calculate_priming
+
+session = json.loads(Path(sys.argv[1]).read_text())
+priming = session["priming"]
+stored = priming.pop("calculation")
+assert priming.pop("actual_mass_g") == 0
+expected = calculate_priming(priming, session["volume_l"], session["target_vols"])
+assert stored.keys() == expected.keys(), (stored, expected)
+for key, value in expected.items():
+    if isinstance(value, float):
+        assert isclose(stored[key], value, rel_tol=1e-12), (key, stored[key], value)
+    else:
+        assert stored[key] == value, (key, stored[key], value)
+print(json.dumps({"scene": "priming-saved", "verified_calculation": stored}))
+PYTHON
+
 python -m http.server 48184 --bind 127.0.0.1 --directory dist/preview >"$output/static-server.log" 2>&1 &
 static_pid=$!
 python "$fixture/serve.py" dist/preview-ha/hass_frontend \

@@ -96,23 +96,10 @@ if (params.has("carbonationNavigation")) {
   rows[1] = { ...structuredClone(rows[0]), id: rows[1].id, spunding_assignments: [] };
 }
 if (scene?.id === "priming-saved") {
-  carbonationBatches.get("batch-1").carbonations.push({
-    id: "priming-a",
-    method: "priming",
-    destination: "Bottle-conditioned portion",
-    started_at: "2026-10-25T02:05:00Z",
-    volume_l: 15,
-    target_vols: 2.4,
-    priming: {
-      primer: "dextrose_monohydrate",
-      source: "atmospheric",
-      fermentation: "unknown",
-      source_at: "2026-01-01T10:00:00+02:00",
-      temperature_c: 20,
-      calculation: precisionPrimingResult,
-      actual_mass_g: 0,
-    },
+  const { default: savedPriming } = await import("../gallery/priming-saved.json", {
+    with: { type: "json" },
   });
+  carbonationBatches.get("batch-1").carbonations.push(savedPriming);
 }
 // A cold gallery scene starts without the navigation test's reload fault.
 if (scene) failNextRead = false;

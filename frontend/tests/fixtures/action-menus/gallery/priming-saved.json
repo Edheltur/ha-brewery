@@ -1,0 +1,23 @@
+{
+  "id": "priming-a",
+  "method": "priming",
+  "destination": "Bottle-conditioned portion",
+  "started_at": "2026-10-25T02:05:00Z",
+  "volume_l": 15,
+  "target_vols": 2.4,
+  "priming": {
+    "primer": "dextrose_monohydrate",
+    "source": "atmospheric",
+    "fermentation": "unknown",
+    "source_at": "2026-01-01T10:00:00+02:00",
+    "temperature_c": 20,
+    "calculation": {
+      "model": "priming-v1",
+      "factor": 4.433123,
+      "residual_vols": 0.8422111503247287,
+      "limited_estimate": true,
+      "mass_g": 103.5880436795848
+    },
+    "actual_mass_g": 0
+  }
+}

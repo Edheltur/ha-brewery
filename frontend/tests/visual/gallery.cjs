@@ -85,7 +85,26 @@ async function assertScene(frame, id) {
       await card.locator(".fermentation-row").filter({ hasText: "Cornelius #1" }).waitFor();
     if (id === "carbonation")
       assert.equal(await card.locator("fieldset.carbonation ha-list-item-button").count(), 2);
-    if (id === "priming-saved") await card.getByText("0 g", { exact: false }).first().waitFor();
+    if (id === "priming-saved") {
+      const session = card.locator("fieldset.carbonation");
+      const expectMetric = async (label, value) => {
+        const metricValue = session.locator(
+          `.metric-card:has(dt:text-is("${label}")) > dd:first-of-type`,
+        );
+        const line = session.getByText(`${label} · ${value}`, { exact: true });
+        const display = metricValue.or(line);
+        await display.waitFor();
+        const text = (await display.innerText()).replace(/\s+/g, " ").trim();
+        assert.equal(text, (await metricValue.count()) ? value : `${label} · ${value}`);
+      };
+      await expectMetric("Calculated dose", "104 g");
+      await expectMetric("Added", "0 g");
+      await session.getByRole("button", { name: "Calculation details", exact: true }).click();
+      await session.getByText(/^Atmospheric fermentation estimate · /).waitFor();
+      await session.getByText("20 °C", { exact: true }).waitFor();
+      await expectMetric("Residual CO₂", "0.8 vols");
+      assert.equal(await session.evaluate(() => fixture.carbonationWrites.length), 0);
+    }
     if (id === "read-only") {
       assert.equal(await card.locator(".catalog-import-action").count(), 0);
       assert.equal(await card.locator(".recipes ha-list-item-button").count(), 1);
@@ -243,6 +262,7 @@ async function parity(browser, reference, id, query, selector) {
       await priming.evaluate(() => fixture.carbonationWrites[0].session.priming.actual_mass_g),
       42,
     );
+    assert.equal(await priming.evaluate(() => fixture.carbonationAckCount), 0);
     // The mock has accepted the write and is holding its response. A fresh iframe
     // starts from the original projection while that request is still pending.
     await page.getByRole("link", { name: "Carbonation sessions", exact: true }).click();
