@@ -9,6 +9,7 @@ from math import floor, fsum
 from sys import float_info
 from typing import TYPE_CHECKING, TypeGuard
 
+from ..domain.calculations.mineralization import REQUIRED_WATER_IONS
 from ..domain.efsm.addition_timing import duration_seconds, is_cooling_addition
 from ..domain.efsm.brew_report import calculate_brew_report
 from ..domain.efsm.journal import restore_stage
@@ -20,11 +21,13 @@ from .export_water import (
     is_replaced_preparation_salt,
     project_non_grain_water,
     project_water,
+    water_addition,
 )
 from .factual_ibu import factual_input_basis
 from .hop_projection import effective_hops, effective_plan, same_variety
 from .process_registry import select_process, supports_planned_cooling
 from .recipe_water import recipe_targets_mg_l
+from .soda import soda_water
 
 if TYPE_CHECKING:
     from ..domain.efsm.brew_report import BrewReport, StageDuration
@@ -32,9 +35,11 @@ if TYPE_CHECKING:
         Batch,
         CalculatedProfilesMgL,
         ProcessClarification,
+        WaterPlan,
     )
     from ..models.generated.brew import IngredientAdded
     from ..models.generated.hop_plan import HopPlan
+    from ..models.generated.ions import Ions
     from ..models.generated.recipe import (
         BoilStepType,
         MiscellaneousAdditionType,
@@ -127,6 +132,19 @@ def _export(
             is_non_grain(brew) if "recipe" in brew else recipe["type"] == "extract"
         )
     targets = recipe_targets_mg_l(source)
+    if recipe["type"] == "soda":
+        if batch is not None and report is not None:
+            brew = batch["brew"]
+            if "recipe" in brew and (reading := soda_water(brew)) is not None:
+                measured = reading.to_dict()
+                recipe["batch_size"] = measured["volume"]
+                temperature = measured["temperature"]
+                notes.append(
+                    f"Prepared water measured at {temperature['value']:g} {temperature['unit']}."
+                )
+            else:
+                notes.append("Prepared-water volume and temperature were not measured.")
+        return _export_soda(recipe, targets, plan, notes, loader, report is not None)
     volumes = report.volumes if report is not None else None
     if non_grain:
         targets, replaced = project_non_grain_water(
@@ -167,18 +185,60 @@ def _export(
                 )
             )
         ]
+    return _finish_export(recipe, targets, notes, loader, report is not None)
+
+
+def _export_soda(
+    recipe: RecipeType,
+    targets: Ions,
+    plan: WaterPlan | None,
+    notes: list[str],
+    loader: DocumentLoader,
+    completed: bool,
+) -> RecipeExport:
+    """Export a water recipe without brewing metrics or session-derived targets."""
+    if all(ion in targets for ion in REQUIRED_WATER_IONS):
+        additions = recipe["ingredients"].get("water_additions", [])
+        original = additions[0] if additions else None
+        profile = water_addition(
+            original["name"] if original else "Mineral water profile",
+            targets,
+            Volume(recipe["batch_size"]).magnitude_in("l"),
+        )
+        recipe["ingredients"]["water_additions"] = [
+            {**original, **profile} if original is not None else profile
+        ]
+        notes.append("Mineral profile calculated from the recipe targets.")
+    if plan is not None and plan.get("salt_additions"):
+        notes.append(
+            "Water profile records recipe targets. Imported water agents are reference values."
+        )
+        for name, salt_doses in sorted(plan["salt_additions"].items()):
+            if (dose := salt_doses.get("mash")) is not None and dose["value"] > 0:
+                notes.append(
+                    f"Accepted preparation dose: {name}, {dose['value']:g} {dose['unit']}."
+                )
+    return _finish_export(recipe, targets, notes, loader, completed)
+
+
+def _finish_export(
+    recipe: RecipeType,
+    targets: Ions,
+    notes: list[str],
+    loader: DocumentLoader,
+    completed: bool,
+) -> RecipeExport:
     original = recipe.get("notes")
     block = "\n".join(notes)
     recipe["notes"] = f"{original}\n\n{block}" if original else block
     validated = loader.beerjson_payload(
         {"beerjson": {"version": 3.0, "recipes": [recipe]}}
     )
-    # BeerJSON interchange requires the numeric version token 3.0.
     validated["beerjson"]["version"] = 3.0
     return RecipeExport(
         validated,
         {"unit": "mg/l", "values": targets} if targets else None,
-        report is not None,
+        completed,
     )
 
 

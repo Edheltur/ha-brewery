@@ -11,6 +11,10 @@ from custom_components.brewery.domain.calculations.carbonation import (
     equilibrium_carbonation_vols,
     equilibrium_gauge_pressure,
 )
+from custom_components.brewery.domain.calculations.water_carbonation import (
+    water_equilibrium_gauge_bar,
+    water_equilibrium_vols,
+)
 from custom_components.brewery.domain.quantities import GaugePressure
 from custom_components.brewery.models.generated.batch import (
     ForcedCO2RequestInputs,
@@ -33,6 +37,7 @@ class ForcedCO2Inputs:
     initial_temperature_c: float | None = None
     initial_pressure_bar: float | None = None
     initial_co2_fraction: float | None = None
+    target_co2_fraction: float | None = None
     headspace_initial_l: float | None = None
     headspace_target_l: float | None = None
     residual_source: Literal[
@@ -45,9 +50,10 @@ class ForcedCO2Inputs:
 class ForcedCO2Calculation:
     """Unrounded signed changes and optional complete mass requirement."""
 
-    reason: Literal["unknown_headspace", "unknown_residual", "outside_model"] | None = (
-        None
-    )
+    reason: (
+        Literal["unknown_headspace", "unknown_residual", "outside_model", "unknown_gas"]
+        | None
+    ) = None
     residual_vols: float | None = None
     limited_estimate: bool = False
     liquid_delta_g: float | None = None
@@ -65,6 +71,7 @@ def _validate_inputs(inputs: ForcedCO2Inputs) -> None:
         inputs.initial_pressure_bar,
         inputs.target_vols,
         inputs.initial_co2_fraction,
+        inputs.target_co2_fraction,
         inputs.headspace_initial_l,
         inputs.headspace_target_l,
         inputs.residual_vols,
@@ -80,6 +87,10 @@ def _validate_inputs(inputs: ForcedCO2Inputs) -> None:
     if (
         min(inputs.liquid_initial_l, inputs.liquid_target_l) <= 0
         or (fraction is not None and not 0 <= fraction <= 1)
+        or (
+            inputs.target_co2_fraction is not None
+            and not 0 <= inputs.target_co2_fraction <= 1
+        )
         or (gas_initial is not None and gas_initial < 0)
         or (gas_target is not None and gas_target < 0)
         or (residual is not None and residual < 0)
@@ -87,7 +98,9 @@ def _validate_inputs(inputs: ForcedCO2Inputs) -> None:
         raise ValueError("Invalid forced carbonation balance inputs")
 
 
-def calculate_forced_co2(inputs: ForcedCO2Inputs) -> ForcedCO2Calculation:
+def calculate_forced_co2(
+    inputs: ForcedCO2Inputs, *, pure_water: bool = False
+) -> ForcedCO2Calculation:
     """Resolve the liquid balance before attempting the optional gas balance."""
     _validate_inputs(inputs)
     initial_temperature = inputs.initial_temperature_c
@@ -102,23 +115,40 @@ def calculate_forced_co2(inputs: ForcedCO2Inputs) -> ForcedCO2Calculation:
         or not 1.5 <= inputs.target_vols <= 3.2
     ):
         return ForcedCO2Calculation(reason="outside_model")
+    target_fraction = inputs.target_co2_fraction if pure_water else 1.0
+    if target_fraction is None:
+        return ForcedCO2Calculation(reason="unknown_gas")
     try:
-        target_pressure = equilibrium_gauge_pressure(
-            {"value": inputs.target_temperature_c, "unit": "C"},
-            {"value": inputs.target_vols, "unit": "vols"},
-        ).magnitude_in("bar")
+        target_pressure = (
+            water_equilibrium_gauge_bar(
+                inputs.target_temperature_c,
+                inputs.target_vols,
+                co2_fraction=target_fraction,
+            )
+            if pure_water
+            else equilibrium_gauge_pressure(
+                {"value": inputs.target_temperature_c, "unit": "C"},
+                {"value": inputs.target_vols, "unit": "vols"},
+            ).magnitude_in("bar")
+        )
         limited = False
         match inputs.residual_source:
             case "equilibrium":
                 residual = None
                 if (
-                    fraction == 1
+                    (fraction == 1 or (pure_water and fraction is not None))
                     and initial_temperature is not None
                     and initial_pressure is not None
                 ):
-                    residual = equilibrium_carbonation_vols(
-                        {"value": initial_temperature, "unit": "C"},
-                        GaugePressure({"value": initial_pressure, "unit": "bar"}),
+                    residual = (
+                        water_equilibrium_vols(
+                            initial_temperature, initial_pressure, co2_fraction=fraction
+                        )
+                        if pure_water and fraction is not None
+                        else equilibrium_carbonation_vols(
+                            {"value": initial_temperature, "unit": "C"},
+                            GaugePressure({"value": initial_pressure, "unit": "bar"}),
+                        )
                     )
                     limited = residual < 1.5
             case "unknown":
@@ -161,6 +191,7 @@ def calculate_forced_co2(inputs: ForcedCO2Inputs) -> ForcedCO2Calculation:
         )
     gas_delta = _MOLAR_MASS_OVER_GAS_CONSTANT * (
         (target_pressure + _ATMOSPHERE_BAR)
+        * target_fraction
         * gas_target
         / (inputs.target_temperature_c + 273.15)
         - initial_inventory
@@ -178,11 +209,22 @@ def calculate_forced_co2(inputs: ForcedCO2Inputs) -> ForcedCO2Calculation:
     )
 
 
-def forced_co2_preview(inputs: ForcedCO2RequestInputs) -> ForcedCO2Result:
+def forced_co2_preview(
+    inputs: ForcedCO2RequestInputs, basis: str = "beer"
+) -> ForcedCO2Result:
     """Return the versioned representation shared by preview and storage."""
-    result = calculate_forced_co2(ForcedCO2Inputs(**inputs))
+    if basis == "beer" and "target_co2_fraction" in inputs:
+        raise ValueError("A target CO₂ fraction requires forced carbonation of water")
+    if basis == "unqualified_water":
+        return {
+            "model": "forced-co2-water-weiss-v1",
+            "limited_estimate": False,
+            "reason": "unqualified_water",
+        }
+    pure_water = basis == "pure_water"
+    result = calculate_forced_co2(ForcedCO2Inputs(**inputs), pure_water=pure_water)
     response: ForcedCO2Result = {
-        "model": "forced-co2-v1",
+        "model": "forced-co2-water-weiss-v1" if pure_water else "forced-co2-v1",
         "limited_estimate": result.limited_estimate,
     }
     if result.reason is not None:

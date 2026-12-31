@@ -43,7 +43,7 @@ from ..domain.tempered_volumes import (
     TemperedVolume,
     with_temperature,
 )
-from .beerjson_import import require_yeast
+from .beerjson_import import require_yeast, validate_soda_recipe
 from .catalog_projection import batch_summary
 from .fingerprint import json_fingerprint
 from .hop_packages import HopPackageNotFoundError, HopPackages
@@ -270,6 +270,20 @@ def _water_plan(mash: float, sparge: float, reserve: float) -> WaterPlan:
 def _remove_inapplicable_prechiller(clarifications: Clarifications) -> None:
     if clarifications.get("chiller_type") == "none":
         clarifications.pop("use_prechiller", None)
+
+
+def _validate_start_recipe(
+    recipe: Recipe, volumes: tuple[float, float, float], instruments: Sequence[str]
+) -> None:
+    beerjson = recipe["beerjson"]
+    if beerjson["type"] != "soda":
+        require_yeast(beerjson, "$.beerjson")
+        return
+    validate_soda_recipe(beerjson, "$.beerjson")
+    if volumes[0] <= 0 or any(volumes[1:]):
+        raise ValueError("Mineral water requires one positive main water volume")
+    if instruments:
+        raise ValueError("Density instruments are unavailable for mineral water")
 
 
 class BatchPlanning:
@@ -865,7 +879,7 @@ class BatchPlanning:
                     original_volumes=original_volumes,
                 )
                 recipe = scale_recipe(original, scale)
-            require_yeast(recipe["beerjson"], "$.beerjson")
+            _validate_start_recipe(recipe, volumes, instruments)
             status = self._water_plan_status(recipe, plan, volumes)
             if total_water and not any(volumes):
                 batch["water_plan"] = _water_plan(*volumes)
@@ -977,7 +991,7 @@ class BatchPlanning:
         if "salt_additions" not in plan:
             return (
                 WaterPlanStatus.REQUIRED
-                if recipe.get("target_ions")
+                if recipe_targets_mg_l(recipe)
                 else WaterPlanStatus.MANUAL
             )
         if plan.get("salt_additions_basis") == self._salt_basis(recipe, volumes):

@@ -345,3 +345,76 @@ class ForcedCO2WebSocketTest(WebSocketTestCase):
         self.assertTrue(await brewery.async_setup_entry(self.hass, self.entry))
         self.assertEqual((await read())["batch"]["carbonations"], [expected, legacy])
         self.assertEqual(self.hass.states.get(cylinder.entity_id).state, "0.0105")
+
+    async def test_water_gas_fields_are_rejected_for_beer_and_mead(self):
+        self.hass.config_entries.async_entries = lambda _domain: []
+        session = {
+            "id": "forced",
+            "method": "forced",
+            "started_at": "2026-12-26T14:00:00+00:00",
+        }
+        for beverage in ("all grain", "mead"):
+            with self.subTest(beverage=beverage):
+                await self._exercise_water_gas_boundary(beverage, session)
+
+    async def _exercise_water_gas_boundary(self, beverage, session):
+        batch = completed_brew_batch()
+        batch["id"] = "gas-boundary-" + beverage.replace(" ", "-")
+        batch["brew"]["recipe"]["beerjson"]["type"] = beverage
+        batch["carbonations"] = [session]
+
+        def insert(store):
+            with store.transaction():
+                store.insert("batch", batch["id"], batch, summary=batch_summary(batch))
+
+        await self.hass.data[STORAGE].async_run(insert)
+
+        async def command(name, **kwargs):
+            return await self._command(
+                name, namespace="carbonation", batch_id=batch["id"], **kwargs
+            )
+
+        async def save(row, revision, **kwargs):
+            return await command(
+                "save",
+                session_id=session["id"],
+                session=row,
+                expected_revision=revision,
+                **kwargs,
+            )
+
+        read = await command("get")
+        self.assertTrue(read["success"], read)
+        before = read["result"]
+        expected = await command("forced_co2_preview", inputs=CLOSED)
+        self.assertTrue(expected["success"], expected)
+        self.assertAlmostEqual(expected["result"]["required_g"], 11.087145339)
+        accepted = await save(session, before["revision"], forced_co2_inputs=CLOSED)
+        self.assertTrue(accepted["success"], accepted)
+        historical = (await command("get"))["result"]
+        (stored,) = historical["batch"]["carbonations"]
+        self.assertEqual(
+            stored["forced_co2"],
+            {
+                "inputs": CLOSED,
+                "calculation": expected["result"],
+            },
+        )
+        water_inputs = {**CLOSED, "target_co2_fraction": 0}
+        rejected = await command("forced_co2_preview", inputs=water_inputs)
+        self.assertEqual(rejected["error"]["code"], "invalid_carbonation")
+        rejected = await save(
+            stored, historical["revision"], forced_co2_inputs=water_inputs
+        )
+        self.assertEqual(rejected["error"]["code"], "invalid_carbonation")
+        for fields in (
+            {"initial_co2_fraction": 0},
+            {"target_co2_fraction": 0},
+            {
+                "ended_at": "2026-12-26T16:00:00+00:00",
+                "final_measurements": {"co2_fraction": 0},
+            },
+        ):
+            rejected = await save({**stored, **fields}, historical["revision"])
+            self.assertEqual(rejected["error"]["code"], "invalid_carbonation")
+        self.assertEqual((await command("get"))["result"], historical)

@@ -113,6 +113,8 @@ function mount(
   remaining?: number,
   transferred: number | null = 30,
   initialStates?: HomeAssistant["states"],
+  soda = false,
+  finalEstimateReasons?: Record<string, "unknown_gas">,
 ) {
   registerControls(deferred);
   const fermentation = {
@@ -152,6 +154,7 @@ function mount(
     const read = () => ({
       revision,
       transferred_volume_l: transferred ?? undefined,
+      final_estimate_reasons: finalEstimateReasons,
       final_estimates_vols: Object.fromEntries(
         sessions
           .filter(
@@ -169,7 +172,7 @@ function mount(
         : [],
       batch: {
         id: request.batch_id,
-        brew: { recipe: { beerjson: {} }, journal },
+        brew: { recipe: { beerjson: soda ? { type: "soda" } : {} }, journal },
         carbonations: structuredClone(sessions),
       },
     });
@@ -2892,4 +2895,193 @@ it("uses the assignment ID for setpoints even when a valve is assigned again", a
   await ui.click(/^Manual$/);
   await vi.waitFor(() => expect(value()).toMatch(/^0(?:[.,]00)? bar$/));
   expect(setpoint()?.textContent).toContain("Recorded without a device");
+});
+
+it("scopes the water target gas to the saved session across Back and a late calculation", async () => {
+  const temperature = {
+    id: "water-t",
+    kind: "temperature_reading",
+    at: started,
+    temperature_c: 4,
+  } as const;
+  const ui = mount(
+    [
+      { ...row, method: "forced", target_vols: 3, target_co2_fraction: 1, facts: [temperature] },
+      {
+        ...row,
+        id: "other",
+        destination: "B",
+        method: "forced",
+        target_vols: 3,
+        facts: [temperature],
+      },
+    ],
+    [],
+    undefined,
+    undefined,
+    30,
+    undefined,
+    true,
+  );
+  const old = Promise.withResolvers<unknown>();
+  const implementation = ui.callWS.getMockImplementation()!;
+  const calls: unknown[] = [];
+  ui.callWS.mockImplementation((request) => {
+    if (request.type !== "brewery/carbonation/calculate") return implementation(request);
+    calls.push(request);
+    return "co2_fraction" in request
+      ? old.promise
+      : Promise.resolve({ recommendation_reason: "unknown_gas" });
+  });
+  await ui.click(/^A$/);
+  await vi.waitFor(() => expect(calls).toHaveLength(1));
+  expect(calls[0]).toMatchObject({ batch_id: "A", co2_fraction: 1 });
+  await ui.click(/^All sessions$/);
+  await ui.click(/^B$/);
+  await vi.waitFor(() => expect(calls).toHaveLength(2));
+  expect(calls[1]).not.toHaveProperty("co2_fraction");
+  old.resolve({ recommended_pressure_bar: 2.73 });
+  await nextTick();
+  expect(ui.root.textContent).not.toContain("2.73");
+  await ui.click(/^All sessions$/);
+  await ui.click(/^A$/);
+  await vi.waitFor(() => expect(calls).toHaveLength(3));
+  expect(calls[2]).toMatchObject({ co2_fraction: 1 });
+  expect(ui.writes()).toHaveLength(0);
+});
+
+it("recovers a saved zero water target fraction after a lost acknowledgement", async () => {
+  const ui = mount(
+    [{ ...row, method: "forced", target_co2_fraction: 1 }],
+    [],
+    undefined,
+    undefined,
+    30,
+    undefined,
+    true,
+  );
+  await ui.click(/^A$/);
+  await ui.selectSessionAction("edit");
+  const pending = Promise.withResolvers<never>();
+  ui.loseNext(() => pending.promise);
+  ui.input(/^Assumed target CO₂ fraction/, "0");
+  await ui.click(/^Save$/);
+  expect(ui.writes()).toHaveLength(1);
+  expect(ui.writes()[0]?.session).toMatchObject({ target_co2_fraction: 0 });
+  ui.viewId.value = "B";
+  await nextTick();
+  pending.reject({ code: "connection_lost" });
+  await nextTick();
+  expect(ui.root.querySelector('[role="alert"]')).toBeNull();
+  ui.viewId.value = "A";
+  await nextTick();
+  await ui.click(/^A$/);
+  await ui.selectSessionAction("edit");
+  expect(ui.field(/^Assumed target CO₂ fraction/).value).toBe("0");
+  expect(ui.writes()).toHaveLength(1);
+});
+
+it.each(["0", ""])(
+  "marks a saved water estimate historical after editing target gas to %j",
+  async (fraction) => {
+    const historical: ForcedSnapshot = {
+      inputs: { ...atmosphericInputs, initial_co2_fraction: undefined, target_co2_fraction: 1 },
+      calculation: { ...atmosphericResult, model: "forced-co2-water-weiss-v1" },
+    };
+    const ui = mount(
+      [
+        {
+          ...row,
+          method: "forced",
+          target_vols: historical.inputs.target_vols,
+          initial_co2_fraction: 0.4,
+          target_co2_fraction: 1,
+          forced_co2: historical,
+        },
+      ],
+      [],
+      undefined,
+      1,
+      30,
+      undefined,
+      true,
+    );
+    const mismatch = "This estimate uses a different initial water volume";
+    await ui.click(/^A$/);
+    expect(ui.root.textContent).not.toContain(mismatch);
+    await ui.selectSessionAction("edit");
+    ui.input(/^Assumed target CO₂ fraction/, fraction);
+    await ui.click(/^Save$/);
+    await vi.waitFor(() => expect(ui.root.textContent).toContain(mismatch));
+    ui.viewId.value = "B";
+    await nextTick();
+    ui.viewId.value = "A";
+    await nextTick();
+    await ui.click(/^A$/);
+    await vi.waitFor(() => expect(ui.root.textContent).toContain(mismatch));
+    const readback = (await ui.callWS({ type: "brewery/carbonation/get", batch_id: "A" })) as {
+      batch: { carbonations: Row[] };
+    };
+    expect(readback.batch.carbonations[0]?.forced_co2).toEqual(historical);
+    await ui.click(/^CO₂ mass balance$/);
+    expect(ui.field(/^Initial CO₂ mole fraction/).value).toBe("");
+    expect(ui.field(/^Assumed target CO₂ fraction/).value).toBe("1");
+    ui.root
+      .querySelector("ha-select[data-field=cylinder]")!
+      .dispatchEvent(new CustomEvent("selected", { detail: { value: "sensor.cylinder" } }));
+    await nextTick();
+    expect(ui.root.textContent).toContain("1 g");
+    expect(ui.root.textContent).not.toContain(
+      "Last known mass is below the complete theoretical estimate.",
+    );
+  },
+);
+
+it("distinguishes unknown water target gas in the balance from unknown final gas", async () => {
+  const unknown: ForcedSnapshot = {
+    inputs: { ...atmosphericInputs, target_co2_fraction: undefined },
+    calculation: {
+      model: "forced-co2-water-weiss-v1",
+      limited_estimate: false,
+      reason: "unknown_gas",
+    },
+  };
+  const ui = mount(
+    [
+      {
+        ...row,
+        method: "forced",
+        target_co2_fraction: 1,
+        target_vols: unknown.inputs.target_vols,
+        ended_at: "2026-12-01T10:30:00Z",
+        final_measurements: { pressure_bar: 1, temperature_c: 4 },
+        forced_co2: unknown,
+      },
+    ],
+    [],
+    undefined,
+    undefined,
+    30,
+    undefined,
+    true,
+    { [row.id]: "unknown_gas" },
+  );
+  const mass = "Enter the assumed target CO₂ fraction to calculate the CO₂ mass.";
+  await ui.click(/^A$/);
+  await vi.waitFor(() => expect(ui.root.textContent).toContain(mass));
+  expect(ui.root.textContent).toContain(
+    "Final estimate unavailable because the final CO₂ fraction is unknown.",
+  );
+  await ui.click(/^CO₂ mass balance$/);
+  expect(ui.field(/^Assumed target CO₂ fraction/).value).toBe("");
+  ui.preview.mockResolvedValue(unknown.calculation);
+  await ui.click(/^Calculate estimate$/);
+  await vi.waitFor(() => expect(ui.root.textContent).toContain(mass));
+  expect(ui.preview.mock.calls.at(-1)?.[0].inputs).not.toHaveProperty("target_co2_fraction");
+  expect(ui.writes()).toHaveLength(0);
+  await ui.click(/^Cancel$/);
+  await ui.click(/^Record actual mass$/);
+  ui.input(/^Actual total supplied CO₂$/, "0");
+  await ui.click(/^Save actual mass$/);
+  expect(ui.writes()[0]?.session).toMatchObject({ forced_actual_mass_g: 0 });
 });

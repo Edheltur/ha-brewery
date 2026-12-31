@@ -16,6 +16,7 @@ from ..domain.carbonation_history import AssignmentInterval
 from ..domain.efsm.transfer import fermentation_anchors
 from ..domain.storage.sqlite import RevisionConflictError, StoredDocument
 from .catalog_projection import batch_summary
+from .soda import water_carbonation_basis
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -304,13 +305,27 @@ class CarbonationSessions:
                     and "ended_at" not in candidate
                 ):
                     raise ValueError("A completed session must remain completed")
+                basis = water_carbonation_basis(batch)
+                if basis != "beer" and (
+                    candidate["method"] != "forced"
+                    or "fermentation_anchor_id" in candidate
+                ):
+                    raise ValueError("Mineral water supports only forced carbonation")
+                if (basis == "beer" or candidate["method"] != "forced") and (
+                    "initial_co2_fraction" in candidate
+                    or "target_co2_fraction" in candidate
+                    or "co2_fraction" in candidate.get("final_measurements", {})
+                ):
+                    raise ValueError(
+                        "Session CO₂ fractions require forced carbonation of water"
+                    )
                 self._validate_fermentation_anchor(batch, previous, candidate)
                 self._validate_times(candidate)
                 if candidate["method"] == "priming":
                     self._prepare_priming(previous, candidate)
                 elif "priming" in candidate:
                     raise ValueError("Priming evidence requires a priming session")
-                self._prepare_forced_co2(previous, candidate, forced_co2_inputs)
+                self._prepare_forced_co2(previous, candidate, forced_co2_inputs, basis)
                 self._validate_sources(
                     previous, candidate, available_valves, available_sensors
                 )
@@ -408,6 +423,7 @@ class CarbonationSessions:
         previous: CarbonationSession | None,
         candidate: CarbonationSession,
         inputs: ForcedCO2RequestInputs | None,
+        basis: str,
     ) -> None:
         snapshot = candidate.pop("forced_co2", None)
         actual = candidate.get("forced_actual_mass_g")
@@ -423,7 +439,7 @@ class CarbonationSessions:
                 raise ValueError("Save the forced session before accepting an estimate")
             candidate["forced_co2"] = {
                 "inputs": inputs,
-                "calculation": forced_co2_preview(inputs),
+                "calculation": forced_co2_preview(inputs, basis),
             }
         elif original is not None:
             candidate["forced_co2"] = original

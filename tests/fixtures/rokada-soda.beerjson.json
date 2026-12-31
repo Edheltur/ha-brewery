@@ -1,0 +1,94 @@
+{
+  "beerjson": {
+    "version": 3,
+    "recipes": [
+      {
+        "name": "Рокада · Нагутская-26 v0.1",
+        "author": "edheltur",
+        "type": "soda",
+        "batch_size": {
+          "value": 1,
+          "unit": "l"
+        },
+        "efficiency": {
+          "brewhouse": {
+            "value": 0,
+            "unit": "%"
+          }
+        },
+        "carbonation": 3.0,
+        "notes": "Расчётный профиль на осмосе. 3,0 vols — рабочая гипотеза. Показатель efficiency заполнен для совместимости с BeerJSON.",
+        "ingredients": {
+          "fermentable_additions": [],
+          "water_additions": [
+            {
+              "name": "Рокада · расчётный профиль",
+              "amount": {
+                "value": 1,
+                "unit": "l"
+              },
+              "sodium": {
+                "value": 1452.29,
+                "unit": "mg/l"
+              },
+              "bicarbonate": {
+                "value": 3123.09,
+                "unit": "mg/l"
+              },
+              "chloride": {
+                "value": 424.62,
+                "unit": "mg/l"
+              },
+              "calcium": {
+                "value": 23.28,
+                "unit": "mg/l"
+              },
+              "sulfate": {
+                "value": 94.76,
+                "unit": "mg/l"
+              },
+              "magnesium": {
+                "value": 9.86,
+                "unit": "mg/l"
+              }
+            }
+          ],
+          "miscellaneous_additions": [
+            {
+              "name": "sodium_bicarbonate",
+              "type": "water agent",
+              "amount": {
+                "value": 4.3,
+                "unit": "g"
+              }
+            },
+            {
+              "name": "sodium_chloride",
+              "type": "water agent",
+              "amount": {
+                "value": 0.7,
+                "unit": "g"
+              }
+            },
+            {
+              "name": "calcium_sulfate_dihydrate",
+              "type": "water agent",
+              "amount": {
+                "value": 0.1,
+                "unit": "g"
+              }
+            },
+            {
+              "name": "magnesium_sulfate_heptahydrate",
+              "type": "water agent",
+              "amount": {
+                "value": 0.1,
+                "unit": "g"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

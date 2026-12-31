@@ -23,6 +23,7 @@ CATALOG_SCHEMAS = {
     "salts.json": "salts.json",
     "instruments.json": "instruments.json",
     "processes/all_grain.json": "process.json",
+    "processes/soda.json": "process.json",
     "hops.json": "hops.json",
 }
 

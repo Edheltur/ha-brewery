@@ -304,6 +304,16 @@ class BrewJournal:
 
         state = restore_stage(brew)
         executor = self._executor(brew)
+        composition = None
+        if name == "finish_water" and brew["recipe"]["beerjson"]["type"] == "soda":
+            composition = payload.get("water_composition", "unknown")
+            if payload.keys() - {"water_composition"} or composition not in (
+                "pure_ro",
+                "modified",
+                "unknown",
+            ):
+                raise ValueError("Invalid finished water composition")
+            payload = {}
         execution = executor.execute(
             state,
             deepcopy(project_started_batch(batch, brew)),
@@ -322,6 +332,8 @@ class BrewJournal:
             }
         elif fields is None:
             fields = {"type": "transition", "to": execution.state.stage}
+            if composition is not None:
+                fields["water_composition"] = composition
         elif fields.get("type") == "transition" or (
             fields.get("type") == "operation_completed"
             and name

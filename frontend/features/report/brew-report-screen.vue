@@ -225,46 +225,58 @@ const duration = computed(() => {
           }}</ha-button>
         </ha-alert>
       </header>
-      <ReportSummary :report="snapshot.report" :duration="duration" />
-      <section v-if="anchors.length">
-        <h4>{{ i18n.t("brew.fermentation.title") }}</h4>
-        <FermentationOutlet :batch-id="batchId" :anchors="anchors" report visible />
+      <section v-if="snapshot.report.soda_water !== undefined">
+        <h3>{{ i18n.translateDynamic("process.stages.water_mineralization.title") }}</h3>
+        <p v-if="snapshot.report.soda_water">
+          {{ snapshot.report.soda_water.volume.value }}
+          {{ snapshot.report.soda_water.volume.unit }} ·
+          {{ snapshot.report.soda_water.temperature.value }}
+          {{ snapshot.report.soda_water.temperature.unit }}
+        </p>
+        <p v-else>{{ i18n.t("ui.planning.unknown") }}</p>
       </section>
-      <ReportCompleteness
-        :report="snapshot.report"
-        @focused-panel-removed="reportHeading?.focus({ preventScroll: true })"
-      />
-      <ReportTiming :report="snapshot.report" :state="snapshot.state" />
-      <ReportVolumes :report="snapshot.report" />
-      <ReportExtract :report="snapshot.report" />
-      <ReportChemistry :report="snapshot.report" :state="snapshot.state" />
-      <ReportBoil
-        v-if="
-          snapshot.report.volumes.thermal_stage != null ||
-          snapshot.report.volumes.final_output_l === undefined
-        "
-        :report="snapshot.report"
-        :state="snapshot.state"
-      />
-      <ReportCooling
-        v-if="
-          snapshot.report.volumes.thermal_stage != null ||
-          snapshot.report.volumes.final_output_l === undefined
-        "
-        :report="snapshot.report"
-        :state="snapshot.state"
-      />
-      <ReportHops
-        v-if="snapshot.report.factual_ibu || snapshot.report.planned_hops?.length"
-        :snapshot="snapshot"
-        :batch-reading="batchReading"
-        :action="action"
-        :stale="stale"
-        :calculation="calculation"
-        :notice="calculationNotice"
-        @calculate="calculate"
-      />
-      <ReportMetrology :report="snapshot.report" :state="snapshot.state" />
+      <template v-else>
+        <ReportSummary :report="snapshot.report" :duration="duration" />
+        <section v-if="anchors.length">
+          <h4>{{ i18n.t("brew.fermentation.title") }}</h4>
+          <FermentationOutlet :batch-id="batchId" :anchors="anchors" report visible />
+        </section>
+        <ReportCompleteness
+          :report="snapshot.report"
+          @focused-panel-removed="reportHeading?.focus({ preventScroll: true })"
+        />
+        <ReportTiming :report="snapshot.report" :state="snapshot.state" />
+        <ReportVolumes :report="snapshot.report" />
+        <ReportExtract :report="snapshot.report" />
+        <ReportChemistry :report="snapshot.report" :state="snapshot.state" />
+        <ReportBoil
+          v-if="
+            snapshot.report.volumes.thermal_stage != null ||
+            snapshot.report.volumes.final_output_l === undefined
+          "
+          :report="snapshot.report"
+          :state="snapshot.state"
+        />
+        <ReportCooling
+          v-if="
+            snapshot.report.volumes.thermal_stage != null ||
+            snapshot.report.volumes.final_output_l === undefined
+          "
+          :report="snapshot.report"
+          :state="snapshot.state"
+        />
+        <ReportHops
+          v-if="snapshot.report.factual_ibu || snapshot.report.planned_hops?.length"
+          :snapshot="snapshot"
+          :batch-reading="batchReading"
+          :action="action"
+          :stale="stale"
+          :calculation="calculation"
+          :notice="calculationNotice"
+          @calculate="calculate"
+        />
+        <ReportMetrology :report="snapshot.report" :state="snapshot.state" />
+      </template>
       <section class="report-chronology">
         <h3>{{ i18n.t("brew.report.chronology") }}</h3>
         <BrewJournal :state="snapshot.state" read-only />

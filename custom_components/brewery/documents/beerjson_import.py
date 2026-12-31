@@ -4,6 +4,9 @@
 # ruff: noqa: TID252
 from typing import TYPE_CHECKING
 
+from ..domain.quantities import is_mass
+from .export_water import is_replaced_preparation_salt
+from .recipe_water import water_addition_mg_l
 from .schema_loader import DocumentValidationError
 
 if TYPE_CHECKING:
@@ -20,6 +23,62 @@ def require_yeast(recipe: RecipeType, path: str) -> None:
     if not recipe["ingredients"].get("culture_additions"):
         raise MissingYeastError(
             f"{path}.ingredients.culture_additions", "Add yeast in the recipe editor"
+        )
+
+
+def validate_soda_recipe(recipe: RecipeType, path: str) -> None:
+    """Check that the imported soda uses only the mineral-water workflow."""
+    ingredients = recipe["ingredients"]
+    for field in ("fermentable_additions", "hop_additions", "culture_additions"):
+        if ingredients.get(field):
+            raise DocumentValidationError(
+                f"{path}.ingredients.{field}",
+                "Mineral water supports only water and mineral salts",
+            )
+    profiles = ingredients.get("water_additions", ())
+    if len(profiles) > 1:
+        raise DocumentValidationError(
+            f"{path}.ingredients.water_additions",
+            "Mineral water uses a single target profile",
+        )
+    for index, addition in enumerate(ingredients.get("miscellaneous_additions", ())):
+        name = addition["name"]
+        amount = addition["amount"]
+        if (
+            addition["type"] != "water agent"
+            or not is_replaced_preparation_salt(name, potassium_replaced=True)
+            or not is_mass(amount)
+            or amount["value"] < 0
+        ):
+            raise DocumentValidationError(
+                f"{path}.ingredients.miscellaneous_additions[{index}]",
+                "Mineral water supports known mineral salts by weight",
+            )
+        if amount["value"] and (not profiles or not water_addition_mg_l(profiles[0])):
+            raise DocumentValidationError(
+                f"{path}.ingredients.water_additions",
+                "Mineral salts require a representable target profile",
+            )
+    for field in (
+        "fermentation",
+        "mash",
+        "boil",
+        "original_gravity",
+        "final_gravity",
+        "ibu_estimate",
+        "style",
+        "color_estimate",
+        "alcohol_by_volume",
+        "apparent_attenuation",
+        "beer_pH",
+    ):
+        if field in recipe:
+            raise DocumentValidationError(
+                f"{path}.{field}", "This process is unavailable for mineral water"
+            )
+    if recipe.get("carbonation", 0) < 0:
+        raise DocumentValidationError(
+            f"{path}.carbonation", "Carbonation must be nonnegative"
         )
 
 
@@ -64,5 +123,9 @@ def import_recipe(
         )
 
     recipe = recipes[position]
-    require_yeast(recipe, f"$.beerjson.recipes[{position}]")
+    path = f"$.beerjson.recipes[{position}]"
+    if recipe["type"] == "soda":
+        validate_soda_recipe(recipe, path)
+    else:
+        require_yeast(recipe, path)
     return recipe

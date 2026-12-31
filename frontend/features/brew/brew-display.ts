@@ -476,7 +476,14 @@ export function journalDisplay(
   function entryLabel(row: JournalEntry) {
     const { entry } = row;
     const t = i18n.translateDynamic;
-    if (entry.type === "transition") return display.stage(entry.to);
+    if (entry.type === "transition") {
+      const stage = display.stage(entry.to);
+      return entry.water_composition
+        ? [stage, t(`carbonation.water_composition_${entry.water_composition}`)]
+            .filter(Boolean)
+            .join(" · ")
+        : stage;
+    }
     if (entry.type === "measurement" && "automatic" in entry && entry.automatic)
       return t("brew.preparation.automatic_temperature");
     if ((entry.type === "transfer" || entry.type === "fermenter_preparation") && entry.name)
@@ -488,6 +495,13 @@ export function journalDisplay(
         .filter(Boolean)
         .join(" · ");
     if (entry.type === "operation_completed") return display.command(entry.stage, entry.action);
+    if (
+      entry.type === "measurement" &&
+      (entry.stage === "water_mineralization" || entry.stage === "water_cooling") &&
+      (entry.metric === "volume" || entry.metric === "temperature")
+    ) {
+      return i18n.t(`brew.journal.fields.${entry.metric}`);
+    }
     if (entry.type === "measurement")
       return [
         i18n.translateOptional(`brew.fact_labels.${entry.metric}`) ??

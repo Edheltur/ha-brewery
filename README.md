@@ -30,6 +30,8 @@ The cards follow your Home Assistant profile language (English or Russian). [Che
 
 <a name="установка"></a>
 
+Mineral water uses the `soda` process and optional forced carbonation. Manual recording remains available when the CO₂ fraction is unknown. See the [brew day guide](docs/user/en/brew-day.md).
+
 ## Installation
 
 [![Open Brewery in the Home Assistant Marketplace](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=Edheltur&repository=ha-brewery&category=integration)

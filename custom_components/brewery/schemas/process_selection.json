@@ -12,6 +12,6 @@
   "required": ["status"],
   "additionalProperties": false,
   "$defs": {
-    "ProcessMode": {"enum": ["all_grain", "boil", "heat", "mix"]}
+    "ProcessMode": {"enum": ["all_grain", "boil", "heat", "mix", "soda"]}
   }
 }

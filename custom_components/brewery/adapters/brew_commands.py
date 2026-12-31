@@ -31,6 +31,7 @@ if TYPE_CHECKING:
     from ..documents.schema_loader import DocumentLoader
     from ..domain.storage.sqlite import DocumentStore, StoredDocument
     from ..models.generated.batch import Batch, HopCorrection
+    from ..models.generated.brew import StartedBrew
     from .hop_refinement import CurrentForecast
 
 
@@ -151,6 +152,31 @@ def _change_hop_correction(
     )
 
 
+def _command_payload(
+    offered: ActionAvailability | AvailableTransition,
+    brew: StartedBrew,
+    stage: str,
+    values: dict[str, Any],
+) -> dict[str, object]:
+    if isinstance(offered, AvailableTransition):
+        if (
+            offered.name == "finish_water"
+            and brew["recipe"]["beerjson"]["type"] == "soda"
+        ):
+            payload = values
+        elif values:
+            raise ValueError("A transition takes no input")
+        else:
+            payload = {}
+    elif offered.command is not None:
+        if offered.command.parameters.get("unavailable_reason"):
+            raise CommandUnavailable("Command is unavailable")
+        payload = action_payload(offered.command, stage, values)
+    else:
+        raise CommandUnavailable("Command is unavailable")
+    return payload
+
+
 def _mutate(
     journal: BrewJournal,
     current: StoredDocument[Batch],
@@ -173,16 +199,7 @@ def _mutate(
                 break
         else:
             raise CommandUnavailable("Unknown command")
-        if isinstance(offered, AvailableTransition):
-            if values:
-                raise ValueError("A transition takes no input")
-            payload = {}
-        elif offered.command is not None:
-            if offered.command.parameters.get("unavailable_reason"):
-                raise CommandUnavailable("Command is unavailable")
-            payload = action_payload(offered.command, stage, values)
-        else:
-            raise CommandUnavailable("Command is unavailable")
+        payload = _command_payload(offered, brew, stage, values)
         return journal.execute(
             batch_id,
             msg["action"],

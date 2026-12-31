@@ -27,9 +27,14 @@ def concentrations_mg_l(values: Ions, unit: str) -> Ions:
 def recipe_targets_mg_l(recipe: Recipe) -> Ions:
     """Return the recipe's editable targets, including explicit zeroes."""
     targets = recipe.get("target_ions")
-    if targets is None:
-        return {}
-    return concentrations_mg_l(targets["values"], targets["unit"])
+    if targets is not None:
+        return concentrations_mg_l(targets["values"], targets["unit"])
+    beerjson = recipe["beerjson"]
+    if beerjson["type"] == "soda":
+        profiles = beerjson["ingredients"].get("water_additions", ())
+        if len(profiles) == 1:
+            return water_addition_mg_l(profiles[0]) or {}
+    return {}
 
 
 def water_addition_mg_l(addition: WaterAdditionType) -> Ions | None:

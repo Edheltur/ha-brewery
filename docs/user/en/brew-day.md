@@ -47,3 +47,9 @@ The transfer screen shows total transferred volume, plan and kettle residue at 2
 3. **Finish brew day** requires at least one transfer and a yeast pitch for every transfer. [Linking Fermentation](integrations.md#fermentation) is optional. Finishing opens the [report](reports.md).
 
 For direct preparation, record yeast on the fermenter preparation. You need at least one preparation or transfer, with a yeast pitch for each fermenter.
+
+## Mineral water
+
+For mineral water, import a BeerJSON 3 recipe with type `soda`. Plan one volume of reverse-osmosis water and accept the mineral profile when the recipe specifies one. Prepare the water, container and instruments, dissolve the planned salts, and record volume and temperature. Cooling is optional. Once the water is ready, use the Carbonation tab for a forced session. The Weiss estimate is available for pure water with a known CO₂ fraction. Mineral blends such as Rokada support manual pressure, temperature and CO₂ records. The export keeps the recipe carbonation target, while the actual settings stay in the session.
+
+Choose the finished water composition at completion. Enter the target CO₂ fraction as an assumption and record actual fractions separately for the initial balance or final reading. Leave a field blank when the gas composition is unknown. Without a target fraction, the mass estimate is unavailable. Without a final fraction, the final carbonation estimate is unavailable. You can still record the actual CO₂ mass. Editing the target fraction preserves the saved estimate and flags it if its inputs differ from the current session.

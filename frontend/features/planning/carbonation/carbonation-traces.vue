@@ -52,6 +52,7 @@ type RegulatorInterval = NonNullable<
 const props = withDefaults(
   defineProps<{
     session: Session;
+    suppressRecommendation?: boolean;
     visible?: boolean;
     sourceLabel?: (id: string) => string;
     regulator: RegulatorInterval[];
@@ -317,6 +318,7 @@ watch(
       !hass.value ||
       temperaturePending.value ||
       target === undefined ||
+      props.suppressRecommendation ||
       method === "priming"
     )
       return;

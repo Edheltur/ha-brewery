@@ -910,7 +910,11 @@ function execute(
       batch_id: props.state.batch_id,
       expected_revision: revision,
       action: command.name,
-      ...(values === undefined ? {} : { values }),
+      ...(command.name === "finish_water"
+        ? { values: { water_composition: waterComposition.value } }
+        : values === undefined
+          ? {}
+          : { values }),
       ...(confirming ? { confirm_skips: true } : {}),
     },
     command.name,
@@ -919,6 +923,25 @@ function execute(
     trigger,
   );
 }
+
+const waterComposition = shallowRef("unknown");
+watch([() => props.state.batch_id, () => props.state.stage], () => {
+  waterComposition.value = "unknown";
+});
+const finishWater = computed(() =>
+  props.state.commands.some(({ name }) => name === "finish_water"),
+);
+const { state: waterCompositionControl } = useHaComponents(
+  () => (finishWater.value ? ["select"] : []),
+  () => hass.value,
+  () => surface.value,
+);
+const waterCompositionOptions = computed(() =>
+  ["unknown", "pure_ro", "modified"].map((value) => ({
+    value,
+    label: i18n.value.translateDynamic(`carbonation.water_composition_${value}`) ?? value,
+  })),
+);
 
 function choose(command: BrewCommand, target?: EventTarget | null) {
   if (
@@ -1603,6 +1626,16 @@ const showCommand = useDelayedPending(() => inFlight.value);
     </ha-alert>
     <div v-if="!draft" class="transition-actions">
       <div v-if="canBrew" class="transitions">
+        <ha-select
+          v-if="finishWater && waterCompositionControl === 'ready'"
+          :label.prop="i18n.translateDynamic('carbonation.water_composition')"
+          :options.prop="waterCompositionOptions"
+          :value.prop="waterComposition"
+          :disabled.prop="disabled"
+          @selected="
+            typeof $event.detail.value === 'string' && (waterComposition = $event.detail.value)
+          "
+        />
         <div v-for="command in primaryTransitions" :key="command.name" class="transition">
           <ContextMessage
             v-for="reason in visibleTransitionReasons(command)"
@@ -1623,7 +1656,11 @@ const showCommand = useDelayedPending(() => inFlight.value);
                 .map(({ text }) => text)
                 .join('. ')
             "
-            :disabled="disabled || Boolean(command.blocking_actions?.length)"
+            :disabled="
+              disabled ||
+              Boolean(command.blocking_actions?.length) ||
+              (command.name === 'finish_water' && waterCompositionControl !== 'ready')
+            "
             :aria-busy="inFlight === command.name"
             @click="choose(command, $event.currentTarget)"
           >
