@@ -7,6 +7,7 @@ import { createCardNavigation } from "./app/navigation/card-navigation";
 import { carbonationScreen } from "./app/navigation/card-navigation";
 import { connectNavigationHistory, type HistoryBinding } from "./app/navigation/navigation-history";
 import {
+  initialNavigationStack,
   openNavigationSession,
   restoredNavigation,
   sessionKey,
@@ -58,8 +59,12 @@ type CardContext = {
   preview?: boolean;
   history?: boolean;
   historyReady: boolean;
+  externalRoute?: boolean;
   sessionOption?: string;
 };
+
+type InitialStack = ReturnType<typeof initialNavigationStack>;
+const initialStacks = new WeakMap<HTMLElement, InitialStack>();
 
 const runtimes = new WeakMap<Document, Map<string, Set<CardRuntime>>>();
 
@@ -86,6 +91,7 @@ function compatible(a: CardContext, b: CardContext) {
     a.preview === b.preview &&
     a.history === b.history &&
     a.historyReady === b.historyReady &&
+    a.externalRoute === b.externalRoute &&
     a.sessionOption === b.sessionOption
   );
 }
@@ -120,6 +126,7 @@ class CardRuntime {
     context: CardContext,
     conflict: boolean,
     private readonly hopWrites: Map<string, HopWriteRef>,
+    initialStack?: InitialStack,
   ) {
     this.context = context;
     this.mount = context.document.createElement("div");
@@ -128,7 +135,9 @@ class CardRuntime {
       this.#session = openNavigationSession(view, context.key);
       this.#historyBinding = this.#session?.restored?.history;
     }
-    this.#navigation = this.#session ? restoredNavigation(this.#session) : createCardNavigation();
+    this.#navigation = this.#session
+      ? restoredNavigation(this.#session)
+      : createCardNavigation(initialStack);
     this.#conflict = conflict;
     this.#registration = registry(context);
     this.#registration?.group.add(this);
@@ -235,9 +244,13 @@ class CardRuntime {
       this.#history = undefined;
       return;
     }
-    const { document, user, path, type, sessionOption } = this.context;
+    const { document, user, path, type, sessionOption, externalRoute } = this.context;
     this.#historyBinding ??= { owner: crypto.getRandomValues(new Uint32Array(4)).join("-") };
-    this.#historyBinding.scope = JSON.stringify([user, path, type, sessionOption]);
+    this.#historyBinding.scope = JSON.stringify(
+      externalRoute
+        ? [user, path, type, sessionOption, "explicit"]
+        : [user, path, type, sessionOption],
+    );
     this.#history ??= connectNavigationHistory(
       document,
       this.#navigation,
@@ -501,7 +514,9 @@ class BreweryCard extends HTMLElement {
     const document = this.ownerDocument;
     const path = document.defaultView?.location.pathname;
     const user = this.#client?.user?.id;
+    const externalRoute = initialStacks.has(this);
     const key =
+      !externalRoute &&
       this.#preview === false &&
       this.#configured &&
       this.#layoutKnown &&
@@ -523,6 +538,7 @@ class BreweryCard extends HTMLElement {
       preview: this.#preview,
       history: this.#history,
       historyReady: this.#configured && this.#layoutKnown && this.#preview !== undefined,
+      externalRoute,
       sessionOption: this.#sessionOption,
     };
   }
@@ -559,7 +575,13 @@ class BreweryCard extends HTMLElement {
       });
       return;
     }
-    const runtime = new CardRuntime(context, Boolean(group && group.size), this.#hopWrites);
+    const runtime = new CardRuntime(
+      context,
+      Boolean(group && group.size),
+      this.#hopWrites,
+      initialStacks.get(this),
+    );
+    if (initialStacks.has(this)) initialStacks.set(this, undefined);
     this.#runtime = runtime;
     runtime.attach(this, client, preparation);
   }
@@ -688,6 +710,17 @@ if (!customCards.some((card) => card.type === hopPackagesType)) {
     name: "Brewery — Hop packages",
     description: "Manage hop packages.",
   });
+}
+
+// Module composition entry point for hosts that own the initial route.
+export function createBreweryCard(
+  document: Document,
+  type: typeof cardType | typeof currentBrewType | typeof hopPackagesType,
+  route: unknown,
+) {
+  const card = document.createElement(type) as BreweryCard;
+  initialStacks.set(card, initialNavigationStack(route, type));
+  return card;
 }
 
 export { default as ReportChart } from "./shared/charts/report-chart.vue";
