@@ -66,6 +66,8 @@ Use Back to return to the session list or close an editor. Switching tabs return
 
 Select a row to open the corresponding session. Expand the calculation basis, history or equipment assignments where available. To delete a session or fact, check the selected record in the Home Assistant confirmation dialog.
 
+Record pressure and temperature directly from their metric cards. The CO₂ supply card shows the last recorded regulator setting or disconnection. The spunding card shows the setpoint recorded for the current assignment, or a manual setpoint recorded without a device. Finish an active session with **Finish**. Session correction and deletion are in **More actions**.
+
 Pressure, temperature and, for spunding, SG share the session timeline. Active charts run to the current time when drawn. Completed charts show each saved final pressure or temperature at the end of the session. Tap a point to read its value.
 
 Record regulator settings, disconnections, gauge readings and CO₂ additions as they happen. A disconnection ends the regulator trace until the next setting. A CO₂ addition appears as a timed event even without pressure readings. If you have an assigned spunding valve, use **Record through Home Assistant** for the current setpoint or gauge reading. Native HA changes also go into the current assignment. If the assignment changes while a command waits to be recorded, HA rejects it. Check the assignment before retrying. Corrections in the session history leave the valve’s current values alone.

@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { useDelayedPending } from "../../../shared/components/use-delayed-pending";
+import MetricCard from "../../../shared/components/metric-card.vue";
+import MetricGrid from "../../../shared/components/metric-grid.vue";
 import MoreActions from "../../../shared/components/more-actions.vue";
 import BatchActionRow from "../batch-action-row.vue";
 import SectionPending from "../../../shared/components/section-pending.vue";
@@ -372,6 +374,7 @@ let viewEpoch = 0;
 const live = computed(
   () => session.value?.started_at && !session.value.ended_at && session.value.method !== "priming",
 );
+// At equal instants the later entry in the persisted journal takes precedence.
 const latest = computed(() =>
   (session.value?.facts ?? []).toReversed().sort((a, b) => Date.parse(b.at) - Date.parse(a.at)),
 );
@@ -383,6 +386,17 @@ const currentValve = computed(() =>
 );
 const currentSensor = computed(() =>
   session.value?.temperature_assignments?.find((row) => !row.ended_at),
+);
+const regulator = computed(() =>
+  latest.value.find(
+    (row) => row.kind === "regulator_setting" || row.kind === "regulator_disconnected",
+  ),
+);
+const spundingSetting = computed(() =>
+  latest.value.find(
+    (row) =>
+      row.kind === "spunding_setting" && row.spunding_assignment_id === currentValve.value?.id,
+  ),
 );
 const lastPressureSource = computed(() => {
   const assignment = session.value?.spunding_assignments?.find(
@@ -527,6 +541,10 @@ function matchesForcedBasis(inputs: ForcedInputs) {
     inputs.target_vols === session.value?.target_vols
   );
 }
+const forcedPartial = computed(() => {
+  const saved = session.value?.forced_co2?.calculation;
+  return saved?.required_g === undefined ? saved?.liquid_delta_g : undefined;
+});
 const forcedSnapshotMismatch = computed(() => {
   const saved = session.value?.forced_co2;
   return saved && !matchesForcedBasis(saved.inputs);
@@ -1479,10 +1497,9 @@ const removingLabel = computed(() =>
     ? `${t(factToDelete.value.kind === "co2_added" ? "co2_fact" : factToDelete.value.kind)} · ${formatTime(factToDelete.value.at)}`
     : undefined,
 );
-function confirmSessionDeletion(event: MouseEvent, item?: Fact) {
+function confirmSessionDeletion(trigger: HTMLElement, item?: Fact) {
   const row = session.value;
   if (!row || !snapshot.value || pending.value || uncertain.value || confirmDelete.value) return;
-  const trigger = event.currentTarget as HTMLElement;
   const epoch = viewEpoch;
   const isCurrent = () =>
     !deleteLifetime.signal.aborted &&
@@ -2290,278 +2307,435 @@ function acknowledgeInterrupted() {
         {{ t("back") }}
       </ha-button>
       <h4 ref="sessionHeading" tabindex="-1">{{ identity(session) }}</h4>
-      <p>{{ status(session) }}</p>
-      <p v-if="session.started_at">
-        {{ t("duration") }} · {{ duration(session.started_at, session.ended_at) }}
-      </p>
-      <p v-if="session.target_vols !== undefined">
-        {{ fieldLabel("target") }} · {{ formatNumber(session.target_vols, "vols") }} vols
-      </p>
-      <p v-if="live && currentValve && !form">
-        {{ t("spunding") }} · {{ sourceLabel(currentValve.source_id) }}
-      </p>
-      <p v-if="live && currentSensor && !currentTemperature?.entityId && !form">
-        {{ t("temperature_sensor") }} · {{ sourceLabel(currentSensor.source_id) }}
-        <template v-if="!temperatureSample"> · {{ sensorStatus() }}</template>
-      </p>
-      <p v-if="live && !form && (currentTemperature || !currentSensor)">
-        {{ fieldLabel("temperature") }} ·
-        <template v-if="currentTemperature">
-          {{ formatNumber(currentTemperature.value, "C") }} °C ·
-          {{
-            currentTemperature.entityId
-              ? sourceLabel(currentTemperature.entityId)
-              : t("manual_temperature_source")
-          }}
-          ·
-          {{
-            currentTemperature.entityId
-              ? haUpdated(currentTemperature.at)
-              : formatTime(currentTemperature.at)
-          }}
-          <template v-if="currentTemperature.cached">
-            · {{ t("linked_gravity_freshness_unknown") }}
-          </template>
-        </template>
-        <template v-else>{{ t("unknown") }}</template>
-      </p>
-      <p v-if="spunding && session.fermentation_anchor_id">
-        {{ t("fermentation_source") }} ·
-        {{
-          selectedFermentation ? linkLabel(selectedFermentation) : session.fermentation_anchor_id
-        }}
-        <template v-if="live">
-          <template v-if="linkedGravity.sg !== undefined && linkedGravity.entity">
-            · SG {{ formatNumber(linkedGravity.sg, "sg") }} ·
-            {{ sourceLabel(linkedGravity.entity) }}
-          </template>
-          · {{ t(linkedGravity.status) }}
+      <p class="session-status">
+        <ha-icon :icon="statusIcons[statusKey(session)]" aria-hidden="true" />
+        {{ status(session) }}
+        <template v-if="session.started_at">
+          · {{ t("duration") }} · {{ duration(session.started_at, session.ended_at) }}
         </template>
       </p>
-      <p v-if="live && spunding && lastGravity?.sg_20_20 !== undefined">
-        {{ t("gravity_manual") }} · {{ formatNumber(lastGravity.sg_20_20, "sg") }} ·
-        {{ formatTime(lastGravity.at) }}
-      </p>
-      <p v-if="live && lastPressure?.pressure_bar !== undefined">
-        {{ t("last_pressure") }} · {{ formatNumber(lastPressure.pressure_bar, "bar") }}
-        {{ pressureUnit }} ·
-        {{ formatTime(lastPressure.at) }}
-        <template v-if="lastPressureSource">· {{ lastPressureSource }}</template>
-      </p>
-      <p v-if="lastCo2 && live">{{ t("last_co2") }} · {{ duration(lastCo2.at) }}</p>
       <p v-if="session.ended_at">
         {{ t("ended_at") }} ·
         <time :datetime="session.ended_at">{{ formatTime(session.ended_at) }}</time>
       </p>
-      <template v-if="session.method === 'forced' && session.started_at">
-        <p v-if="forcedSnapshotMismatch">{{ t("forced_basis_mismatch") }}</p>
-        <template
-          v-if="
-            session.forced_co2 &&
-            (forcedSnapshotMismatch ||
-              session.forced_co2.inputs.liquid_initial_l !==
-                session.forced_co2.inputs.liquid_target_l)
-          "
-        >
-          <p>
-            {{ fieldLabel("forced_liquid_initial_l") }} ·
-            {{ formatNumber(session.forced_co2.inputs.liquid_initial_l, "l") }} {{ volumeUnit }}
-          </p>
-          <p
-            v-if="
-              session.forced_co2.inputs.liquid_initial_l !==
-              session.forced_co2.inputs.liquid_target_l
-            "
-          >
-            {{ fieldLabel("forced_liquid_target_l") }} ·
-            {{ formatNumber(session.forced_co2.inputs.liquid_target_l, "l") }} {{ volumeUnit }}
-          </p>
-          <p v-if="forcedSnapshotMismatch">
-            {{ fieldLabel("forced_target_vols") }} ·
-            {{ formatNumber(session.forced_co2.inputs.target_vols, "vols") }} vols
-          </p>
-        </template>
-        <p v-if="session.forced_co2">
-          {{ t("forced_required") }} ·
-          {{ forcedGrams(session.forced_co2.calculation.required_g) }}
-        </p>
-        <p v-if="session.forced_co2?.calculation.residual_vols !== undefined">
-          {{ t("forced_residual_vols") }} ·
-          {{ formatNumber(session.forced_co2.calculation.residual_vols, "vols") }}
-        </p>
-        <p v-if="session.forced_co2?.calculation.limited_estimate">
-          {{ t("forced_limited") }}
-        </p>
-        <p v-if="session.forced_co2?.calculation.liquid_delta_g !== undefined">
-          {{ t("forced_liquid") }} ·
-          {{ forcedGrams(session.forced_co2.calculation.liquid_delta_g) }}
-        </p>
-        <p v-if="session.forced_co2?.calculation.gas_delta_g !== undefined">
-          {{ t("forced_gas") }} · {{ forcedGrams(session.forced_co2.calculation.gas_delta_g) }}
-        </p>
-        <p v-if="session.forced_co2?.calculation.excess_g">
-          {{ t("forced_excess") }} · {{ forcedGrams(session.forced_co2.calculation.excess_g) }}
-        </p>
-        <p v-if="session.forced_co2?.calculation.reason">
-          {{ t("forced_" + session.forced_co2.calculation.reason) }}
-        </p>
-        <p v-if="session.forced_actual_mass_g !== undefined">
-          {{ t("forced_actual") }} · {{ forcedGrams(session.forced_actual_mass_g) }}
-        </p>
-      </template>
-      <template v-if="session.priming">
-        <p>{{ t("priming_primer") }} · {{ t(session.priming.primer) }}</p>
-        <p>{{ t("priming_dose") }} · {{ primingMass(session.priming.calculation) }}</p>
-        <p>
-          {{ t("priming_added") }} ·
-          {{
-            session.priming.actual_mass_g === undefined
-              ? t("unknown")
-              : i18n.translateDynamic("carbonation.priming_grams", {
-                  mass: quantities.number(session.priming.actual_mass_g, "g", "primingDetails"),
-                })
-          }}
-        </p>
-        <p v-if="session.priming.calculation?.reason">
-          {{ t("priming_" + session.priming.calculation.reason) }}
-        </p>
-        <ha-expansion-panel :header="t('priming_basis')">
-          <p>
-            {{ t("priming_residual") }} ·
+
+      <template v-if="!form && !fact">
+        <MetricGrid class="session-metrics">
+          <MetricCard :label="fieldLabel('target')">
             {{
-              session.priming.calculation?.residual_vols === undefined
+              session.target_vols === undefined
                 ? t("unknown")
-                : formatNumber(session.priming.calculation.residual_vols, "vols") + " vols"
+                : formatNumber(session.target_vols, "vols") + " vols"
             }}
-          </p>
-          <p>{{ t(session.priming.source) }} · {{ formatTime(session.priming.source_at) }}</p>
-          <p v-if="session.priming.temperature_c !== undefined">
-            {{ formatNumber(session.priming.temperature_c, "C") }} °C
-          </p>
-          <p v-if="session.priming.pressure_bar !== undefined">
-            {{ formatNumber(session.priming.pressure_bar, "bar") }} {{ pressureUnit }}
-          </p>
-          <p>
-            {{ session.priming.calculation?.model
-            }}<template v-if="session.priming.calculation?.factor !== undefined">
-              ·
+          </MetricCard>
+          <template v-if="detailRecommendation">
+            <MetricCard :label="t('recommendation')">
               {{
-                quantities.number(session.priming.calculation.factor, "g/(L·vol)", "primingDetails")
+                pressureCalculation?.recommended_pressure_bar === undefined
+                  ? t("unknown")
+                  : formatNumber(pressureCalculation?.recommended_pressure_bar, "bar") +
+                    " " +
+                    pressureUnit
               }}
-              g/(L·vol)</template
+              <template #hint>
+                <p
+                  v-if="
+                    pressureCalculation?.recommended_pressure_bar !== undefined &&
+                    recommendationBasis?.temperature !== undefined
+                  "
+                >
+                  {{ fieldLabel("temperature") }} ·
+                  {{ formatNumber(recommendationBasis.temperature, "C") }} °C
+                </p>
+                <p v-if="recommendationHint">{{ recommendationHint }}</p>
+                <p v-if="spunding">{{ t("spunding_equilibrium") }}</p>
+                <p
+                  v-if="
+                    pressureCalculation?.recommended_pressure_bar !== undefined &&
+                    valveDevice?.maximum_bar !== undefined &&
+                    pressureCalculation.recommended_pressure_bar > valveDevice.maximum_bar
+                  "
+                  role="status"
+                >
+                  {{ t("pressure_limit") }}
+                </p>
+              </template>
+            </MetricCard>
+            <MetricCard :label="t('last_pressure')">
+              {{
+                lastPressure?.pressure_bar === undefined
+                  ? t("unknown")
+                  : formatNumber(lastPressure?.pressure_bar, "bar") + " " + pressureUnit
+              }}
+              <template #hint>
+                <p v-if="lastPressure">
+                  {{ formatTime(lastPressure.at) }} ·
+                  {{ lastPressureSource ?? t("manual_temperature_source") }}
+                </p>
+                <p
+                  v-if="
+                    lastPressure?.pressure_bar !== undefined &&
+                    measuredCalculation?.recommended_pressure_bar !== undefined
+                  "
+                >
+                  {{ t("deviation") }} ·
+                  {{
+                    formatNumber(
+                      lastPressure.pressure_bar - measuredCalculation.recommended_pressure_bar,
+                      "bar",
+                    )
+                  }}
+                  {{ pressureUnit }}
+                </p>
+                <ha-button
+                  class="brewery-button-wrap brewery-button-wrap-roomy"
+                  :disabled.prop="blocked"
+                  @click="enterFact('pressure_reading')"
+                  >{{ t("pressure_reading") }}</ha-button
+                >
+              </template>
+            </MetricCard>
+            <MetricCard :label="fieldLabel('temperature')">
+              {{
+                currentTemperature?.value === undefined
+                  ? t("unknown")
+                  : formatNumber(currentTemperature?.value, "C") + " °C"
+              }}
+              <template #hint>
+                <p v-if="currentTemperature">
+                  {{
+                    currentTemperature.entityId
+                      ? sourceLabel(currentTemperature.entityId)
+                      : t("manual_temperature_source")
+                  }}
+                  ·
+                  {{
+                    currentTemperature.entityId
+                      ? haUpdated(currentTemperature.at)
+                      : formatTime(currentTemperature.at)
+                  }}
+                  <template v-if="currentTemperature.cached">
+                    · {{ t("linked_gravity_freshness_unknown") }}</template
+                  >
+                </p>
+                <ha-button
+                  class="brewery-button-wrap brewery-button-wrap-roomy"
+                  :disabled.prop="blocked"
+                  @click="enterFact('temperature_reading')"
+                  >{{ t("temperature_reading") }}</ha-button
+                >
+              </template>
+            </MetricCard>
+            <MetricCard v-if="spunding" :label="t('gravity_linked')">
+              {{
+                linkedGravity.sg === undefined
+                  ? t("unknown")
+                  : formatNumber(linkedGravity.sg, "sg") + ""
+              }}
+              <template #hint>
+                <p v-if="linkedGravity.entity">{{ sourceLabel(linkedGravity.entity) }}</p>
+                <p>{{ t(linkedGravity.status) }}</p>
+              </template>
+            </MetricCard>
+            <MetricCard v-if="spunding" :label="t('gravity_manual')">
+              {{
+                lastGravity?.sg_20_20 === undefined
+                  ? t("unknown")
+                  : formatNumber(lastGravity?.sg_20_20, "sg") + ""
+              }}
+              <template #hint>
+                <p v-if="lastGravity">{{ formatTime(lastGravity.at) }}</p>
+                <ha-button
+                  class="brewery-button-wrap brewery-button-wrap-roomy"
+                  :disabled.prop="blocked"
+                  @click="enterFact('gravity_reading')"
+                  >{{ t("gravity_reading") }}</ha-button
+                >
+              </template>
+            </MetricCard>
+            <MetricCard :label="t('recorded_spunding_setting')">
+              {{
+                spundingSetting?.pressure_bar === undefined
+                  ? t("unknown")
+                  : formatNumber(spundingSetting?.pressure_bar, "bar") + " " + pressureUnit
+              }}
+              <template #hint>
+                <p v-if="spundingSetting">
+                  {{ formatTime(spundingSetting.at) }} ·
+                  {{
+                    currentValve
+                      ? sourceLabel(currentValve.source_id)
+                      : t("recorded_without_device")
+                  }}
+                </p>
+                <ha-button
+                  class="brewery-button-wrap brewery-button-wrap-roomy"
+                  :disabled.prop="blocked"
+                  @click="enterFact('spunding_setting')"
+                  >{{ t("spunding_setting") }}</ha-button
+                >
+              </template>
+            </MetricCard>
+            <MetricCard v-if="!spunding" :label="t('co2_supply')">
+              <template v-if="regulator?.kind === 'regulator_disconnected'">{{
+                t("regulator_disconnected")
+              }}</template>
+              <template v-else>{{
+                regulator?.pressure_bar === undefined
+                  ? t("unknown")
+                  : formatNumber(regulator?.pressure_bar, "bar") + " " + pressureUnit
+              }}</template>
+              <template #hint>
+                <p v-if="regulator">{{ formatTime(regulator.at) }}</p>
+                <p>{{ t("last_co2") }} · {{ lastCo2 ? duration(lastCo2.at) : t("unknown") }}</p>
+                <div class="actions">
+                  <ha-button
+                    class="brewery-button-wrap brewery-button-wrap-roomy"
+                    :disabled.prop="blocked"
+                    @click="enterFact('regulator_setting')"
+                    >{{ t("regulator_setting") }}</ha-button
+                  >
+                  <ha-button
+                    class="brewery-button-wrap brewery-button-wrap-roomy"
+                    :disabled.prop="blocked"
+                    @click="enterFact('regulator_disconnected')"
+                    >{{ t("regulator_disconnected") }}</ha-button
+                  >
+                  <ha-button
+                    class="brewery-button-wrap brewery-button-wrap-roomy"
+                    :disabled.prop="blocked"
+                    @click="enterFact('co2_added')"
+                    >{{ t("co2_added") }}</ha-button
+                  >
+                </div>
+              </template>
+            </MetricCard>
+          </template>
+          <template v-if="session.started_at && session.ended_at && session.method !== 'priming'">
+            <MetricCard :label="fieldLabel('estimate')" :value="finalEstimateLabel(session)" />
+            <MetricCard :label="fieldLabel('final_pressure')">
+              {{
+                session.final_measurements?.pressure_bar === undefined
+                  ? t("unknown")
+                  : formatNumber(session.final_measurements?.pressure_bar, "bar") +
+                    " " +
+                    pressureUnit
+              }}
+            </MetricCard>
+            <MetricCard :label="fieldLabel('final_temperature')">
+              {{
+                session.final_measurements?.temperature_c === undefined
+                  ? t("unknown")
+                  : formatNumber(session.final_measurements?.temperature_c, "C") + " °C"
+              }}
+            </MetricCard>
+          </template>
+          <template v-if="session.method === 'forced' && session.started_at">
+            <MetricCard
+              :label="t(forcedPartial === undefined ? 'forced_required' : 'forced_liquid')"
             >
-          </p>
-          <p v-if="session.priming.calculation?.limited_estimate">{{ t("priming_limited") }}</p>
-        </ha-expansion-panel>
-        <p>{{ t("priming_assumptions") }}</p>
-        <p v-if="session.priming.fermentation === 'unknown'">
-          {{ t("priming_fermentation_unknown") }}
-        </p>
+              {{ forcedGrams(session.forced_co2?.calculation.required_g ?? forcedPartial) }}
+              <template #hint>
+                <p v-if="forcedSnapshotMismatch">{{ t("forced_basis_mismatch") }}</p>
+                <p v-if="session.forced_co2?.calculation.reason">
+                  {{ t("forced_" + session.forced_co2.calculation.reason) }}
+                </p>
+                <p v-if="session.forced_co2?.calculation.limited_estimate">
+                  {{ t("forced_limited") }}
+                </p>
+                <ha-button
+                  v-if="editorAvailable('forced_mass')"
+                  class="brewery-button-wrap brewery-button-wrap-roomy"
+                  :disabled.prop="blocked"
+                  @click="enterForced()"
+                >
+                  {{ t("forced_balance") }}
+                </ha-button>
+              </template>
+            </MetricCard>
+            <MetricCard
+              :label="fieldLabel('forced_actual')"
+              :value="forcedGrams(session.forced_actual_mass_g)"
+            />
+          </template>
+          <template v-if="session.priming">
+            <MetricCard :label="t('priming_residual')">
+              {{
+                session.priming.calculation?.residual_vols === undefined
+                  ? t("unknown")
+                  : formatNumber(session.priming.calculation?.residual_vols, "vols") + " vols"
+              }}
+            </MetricCard>
+            <MetricCard
+              :label="t('priming_dose')"
+              :value="primingMass(session.priming.calculation)"
+            >
+              <template #hint>
+                <p v-if="session.priming.calculation?.reason">
+                  {{ t("priming_" + session.priming.calculation.reason) }}
+                </p>
+                <p v-if="session.priming.fermentation === 'unknown'">
+                  {{ t("priming_fermentation_unknown") }}
+                </p>
+              </template>
+            </MetricCard>
+            <MetricCard :label="t('priming_added')">
+              {{
+                session.priming.actual_mass_g === undefined
+                  ? t("unknown")
+                  : i18n.translateDynamic("carbonation.priming_grams", {
+                      mass: quantities.number(session.priming.actual_mass_g, "g", "primingDetails"),
+                    })
+              }}
+              <template v-if="session.started_at" #hint>
+                <ha-button
+                  class="brewery-button-wrap brewery-button-wrap-roomy"
+                  @click="enter('priming_mass')"
+                  :disabled.prop="blocked"
+                >
+                  {{
+                    t(
+                      session.priming.actual_mass_g === undefined
+                        ? "priming_add_mass"
+                        : "priming_correct_mass",
+                    )
+                  }}
+                </ha-button>
+              </template>
+            </MetricCard>
+          </template>
+        </MetricGrid>
+
+        <template v-if="session.priming">
+          <p>{{ t("priming_primer") }} · {{ t(session.priming.primer) }}</p>
+          <ha-expansion-panel :header="t('priming_basis')">
+            <p>{{ t(session.priming.source) }} · {{ formatTime(session.priming.source_at) }}</p>
+            <p v-if="session.priming.temperature_c !== undefined">
+              {{ formatNumber(session.priming.temperature_c, "C") }} °C
+            </p>
+            <p v-if="session.priming.pressure_bar !== undefined">
+              {{ formatNumber(session.priming.pressure_bar, "bar") }} {{ pressureUnit }}
+            </p>
+            <p>
+              {{ session.priming.calculation?.model
+              }}<template v-if="session.priming.calculation?.factor !== undefined">
+                ·
+                {{
+                  quantities.number(
+                    session.priming.calculation.factor,
+                    "g/(L·vol)",
+                    "primingDetails",
+                  )
+                }}
+                g/(L·vol)</template
+              >
+            </p>
+            <p v-if="session.priming.calculation?.limited_estimate">{{ t("priming_limited") }}</p>
+          </ha-expansion-panel>
+          <p>{{ t("priming_assumptions") }}</p>
+        </template>
         <p v-if="session.final_measurements?.note">{{ session.final_measurements.note }}</p>
-      </template>
-      <template v-else-if="session.started_at && session.ended_at && session.method !== 'priming'">
-        <p v-if="session.final_measurements?.pressure_bar !== undefined">
-          {{ fieldLabel("final_pressure") }} ·
-          {{ formatNumber(session.final_measurements.pressure_bar, "bar") }} {{ pressureUnit }}
+        <p v-if="live && currentValve">
+          {{ t("spunding") }} · {{ sourceLabel(currentValve.source_id) }}
         </p>
-        <p v-if="session.final_measurements?.temperature_c !== undefined">
-          {{ fieldLabel("final_temperature") }} ·
-          {{ formatNumber(session.final_measurements.temperature_c, "C") }} °C
+        <p v-if="live && currentSensor">
+          {{ t("temperature_sensor") }} · {{ sourceLabel(currentSensor.source_id) }}
+          <template v-if="!temperatureSample"> · {{ sensorStatus() }}</template>
         </p>
-        <p>
-          {{ fieldLabel("estimate") }} ·
-          {{ finalEstimateLabel(session) }}
-        </p>
-        <p v-if="session.final_measurements?.note">{{ session.final_measurements.note }}</p>
-      </template>
-      <div v-if="!form && !fact" class="actions">
-        <ha-button
-          v-if="editorAvailable('forced_mass')"
-          @click="enterForced()"
-          :disabled.prop="blocked"
-        >
-          {{ t("forced_balance") }}
-        </ha-button>
-        <ha-button
-          v-if="session.started_at && session.priming"
-          @click="enter('priming_mass')"
-          :disabled.prop="blocked"
-        >
+
+        <p v-if="spunding && session.fermentation_anchor_id">
+          {{ t("fermentation_source") }} ·
           {{
-            t(
-              session.priming.actual_mass_g === undefined
-                ? "priming_add_mass"
-                : "priming_correct_mass",
-            )
+            selectedFermentation ? linkLabel(selectedFermentation) : session.fermentation_anchor_id
           }}
-        </ha-button>
-        <ha-button
-          v-if="editorAvailable('finish')"
-          variant="brand"
-          @click="enter('finish')"
-          :disabled.prop="blocked"
-        >
-          {{ t("finish") }}
-        </ha-button>
+        </p>
         <ha-button
           v-if="editorAvailable('equipment')"
+          class="brewery-button-wrap brewery-button-wrap-roomy"
           @click="enter('equipment')"
           :disabled.prop="blocked"
         >
           {{ t("equipment") }}
         </ha-button>
-        <ha-button v-if="editorAvailable('edit')" @click="enter('edit')" :disabled.prop="blocked">
-          {{ t("edit") }}
-        </ha-button>
-        <ha-button
-          variant="danger"
-          appearance="plain"
-          @click="confirmSessionDeletion($event)"
-          :disabled.prop="blocked"
-          >{{ t("delete") }}</ha-button
-        >
-      </div>
+        <BatchActionRow>
+          <template #primary>
+            <ha-button
+              v-if="editorAvailable('finish')"
+              class="brewery-button-wrap brewery-button-wrap-roomy"
+              appearance="filled"
+              variant="brand"
+              @click="enter('finish')"
+              :disabled.prop="blocked"
+            >
+              {{ t("finish") }}
+            </ha-button>
+          </template>
+          <template #more>
+            <MoreActions
+              :disabled="blocked"
+              @select="
+                (action, trigger) =>
+                  action === 'edit' ? enter('edit') : confirmSessionDeletion(trigger)
+              "
+            >
+              <ha-dropdown-item v-if="editorAvailable('edit')" value="edit" :disabled="blocked">{{
+                t("edit")
+              }}</ha-dropdown-item>
+              <template #danger>
+                <ha-dropdown-item value="delete" :disabled="blocked">{{
+                  t("delete")
+                }}</ha-dropdown-item>
+              </template>
+            </MoreActions>
+          </template>
+        </BatchActionRow>
+      </template>
     </template>
 
-    <p v-if="detailRecommendation && spunding">
-      {{ t("spunding_equilibrium") }}
-    </p>
-    <p v-if="detailRecommendation && pressureCalculation?.recommended_pressure_bar !== undefined">
-      {{ t("recommendation") }} ·
-      {{ formatNumber(pressureCalculation.recommended_pressure_bar, "bar") }} {{ pressureUnit }}
-    </p>
-    <p v-else-if="detailRecommendation && recommendationHint">
-      {{ recommendationHint }}
-    </p>
-    <p
+    <template v-if="form === 'forced_mass' && session?.forced_co2 && !forcedAccepted">
+      <p>
+        {{ t(forcedPartial === undefined ? "forced_required" : "forced_liquid") }} ·
+        {{ forcedGrams(session.forced_co2.calculation.required_g ?? forcedPartial) }}
+      </p>
+      <p v-if="session.forced_co2.calculation.reason">
+        {{ t("forced_" + session.forced_co2.calculation.reason) }}
+      </p>
+      <p v-if="session.forced_co2.calculation.limited_estimate">{{ t("forced_limited") }}</p>
+    </template>
+    <p v-if="form === 'forced_mass' && forcedSnapshotMismatch">{{ t("forced_basis_mismatch") }}</p>
+    <ha-expansion-panel
       v-if="
-        detailRecommendation &&
-        pressureCalculation?.recommended_pressure_bar !== undefined &&
-        valveDevice?.maximum_bar !== undefined &&
-        pressureCalculation.recommended_pressure_bar > valveDevice.maximum_bar
+        session?.forced_co2 && session.started_at && ((!form && !fact) || form === 'forced_mass')
       "
-      role="status"
+      :header="t('priming_basis')"
     >
-      {{ t("pressure_limit") }}
-    </p>
-    <p
-      v-if="
-        live &&
-        !form &&
-        !fact &&
-        lastPressure?.pressure_bar !== undefined &&
-        measuredCalculation?.recommended_pressure_bar !== undefined
-      "
-    >
-      {{ t("deviation") }} ·
-      {{
-        formatNumber(
-          lastPressure.pressure_bar - measuredCalculation.recommended_pressure_bar,
-          "bar",
-        )
-      }}
-      {{ pressureUnit }}
-    </p>
+      <p>
+        {{ fieldLabel("forced_liquid_initial_l") }} ·
+        {{ formatNumber(session.forced_co2.inputs.liquid_initial_l, "l") }} {{ volumeUnit }}
+      </p>
+      <p>
+        {{ fieldLabel("forced_liquid_target_l") }} ·
+        {{ formatNumber(session.forced_co2.inputs.liquid_target_l, "l") }} {{ volumeUnit }}
+      </p>
+      <p>
+        {{ fieldLabel("forced_target_vols") }} ·
+        {{ formatNumber(session.forced_co2.inputs.target_vols, "vols") }} vols
+      </p>
+      <p v-if="session.forced_co2?.calculation.residual_vols !== undefined">
+        {{ t("forced_residual_vols") }} ·
+        {{ formatNumber(session.forced_co2.calculation.residual_vols, "vols") }}
+      </p>
+      <p v-if="session.forced_co2?.calculation.liquid_delta_g !== undefined">
+        {{ t("forced_liquid") }} ·
+        {{ forcedGrams(session.forced_co2.calculation.liquid_delta_g) }}
+      </p>
+      <p v-if="session.forced_co2?.calculation.gas_delta_g !== undefined">
+        {{ t("forced_gas") }} · {{ forcedGrams(session.forced_co2.calculation.gas_delta_g) }}
+      </p>
+      <p v-if="session.forced_co2?.calculation.excess_g">
+        {{ t("forced_excess") }} · {{ forcedGrams(session.forced_co2.calculation.excess_g) }}
+      </p>
+    </ha-expansion-panel>
     <div v-if="form === 'forced_mass'" class="fields">
       <p>{{ t("forced_assumptions") }}</p>
       <ha-checkbox
@@ -3081,16 +3255,6 @@ function acknowledgeInterrupted() {
     </BreweryForm>
 
     <template v-if="session?.started_at && session.method !== 'priming' && !form">
-      <div v-if="live && !fact" class="actions">
-        <ha-button
-          v-for="kind in factKinds"
-          :key="kind"
-          @click="enterFact(kind)"
-          :disabled.prop="blocked"
-        >
-          {{ t(kind) }}
-        </ha-button>
-      </div>
       <form v-if="fact" class="fields" :aria-label="identity(session)" @submit.prevent="submitFact">
         <h5>{{ t(fact.kind) }}</h5>
         <p v-if="factValve">{{ t("spunding") }} · {{ sourceLabel(factValve.source_id) }}</p>
@@ -3275,7 +3439,7 @@ function acknowledgeInterrupted() {
                 variant="danger"
                 appearance="plain"
                 :disabled.prop="blocked"
-                @click="confirmSessionDeletion($event, item)"
+                @click="confirmSessionDeletion($event.currentTarget as HTMLElement, item)"
               >
                 {{ t("delete_fact") }}
               </ha-button>
@@ -3366,6 +3530,13 @@ function acknowledgeInterrupted() {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 12em), 1fr));
   gap: var(--ha-space-2, 8px);
+}
+.carbonation .session-metrics {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12em), 1fr));
+  margin: 0;
+}
+.session-status ha-icon {
+  vertical-align: middle;
 }
 .session-list-summary > span {
   display: block;

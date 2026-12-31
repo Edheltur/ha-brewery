@@ -101,10 +101,23 @@ module.exports = {
       await option.click();
       await option.waitFor({ state: "hidden" });
     }
+    const sessionMenu = editor.getByRole("button", {
+      name: await page.evaluate(() => fixture.message("brew.messages.more_actions")),
+    });
+    async function sessionAction(key) {
+      await sessionMenu.press("Enter");
+      await editor
+        .locator("ha-dropdown-item")
+        .filter({ hasText: await label(key) })
+        .click();
+    }
     async function deletePrompt(name, mode, root = editor) {
-      const trigger = await action(name, root);
-      await trigger.focus();
-      await trigger.press("Enter");
+      if (name === "delete") await sessionAction(name);
+      else {
+        const trigger = await action(name, root);
+        await trigger.focus();
+        await trigger.press("Enter");
+      }
       await dialog.and(page.locator("[data-after-show]")).waitFor({ state: "attached" });
       await dialog.getByRole("dialog").or(dialog.getByRole("alertdialog")).waitFor();
       if (mode === "escape") await (await action("cancel", dialog)).press("Escape");
@@ -118,7 +131,13 @@ module.exports = {
           dialog,
         );
       await dialog.waitFor({ state: "detached" });
-      if (mode !== "confirm") {
+      if (mode !== "confirm" && name === "delete") {
+        await page.waitForFunction(
+          () =>
+            document.querySelector("brewery-card").shadowRoot.activeElement?.localName ===
+            "ha-icon-button",
+        );
+      } else if (mode !== "confirm") {
         await page.waitForFunction(
           (label) => {
             const active = document.querySelector("brewery-card").shadowRoot.activeElement;
@@ -302,7 +321,7 @@ module.exports = {
     await deletePrompt("delete", "cancel");
     assert.equal((await writes()).length, 7);
 
-    await click("edit");
+    await sessionAction("edit");
     await noPressureGuidance();
     const destination = form.locator("ha-input").getByRole("textbox", {
       name: await label("destination"),
@@ -319,7 +338,7 @@ module.exports = {
     assert.ok(session.ended_at);
 
     await page.evaluate(() => fixture.holdCarbonationSave());
-    await click("edit");
+    await sessionAction("edit");
     await destination.fill("A pending correction");
     const destinationPosition = () =>
       destination.evaluate((input) => {

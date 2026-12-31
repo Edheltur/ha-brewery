@@ -134,7 +134,7 @@ module.exports = {
     await page.evaluate(() => registerPrimingControls());
     await click("new");
     await click("cancel");
-    await editor.getByRole("button", { name: /#forced-a/ }).click();
+    await editor.locator('[data-session-id="forced-a"]').click();
     const history = editor.locator("ha-expansion-panel").filter({
       has: page.getByText(await label("history"), { exact: true }),
     });
@@ -164,7 +164,12 @@ module.exports = {
     await choose(picker("forced-source"), "equilibrium");
     await click("forced_preview");
     const gasNeeded = language === "ru" ? /11 г/ : /11 g/;
-    const actualMass = language === "ru" ? /Фактическая.*0 г/ : /Actual total.*0 g/;
+    const metric = async (key) =>
+      editor.locator(".metric-card").filter({
+        has: page
+          .locator("dt")
+          .getByText((await label(key)).replace(/, (g|г)$/, ""), { exact: true }),
+      });
     const exact = async (key, value) =>
       editor.locator("p").getByText((await label(key)) + " · " + value, { exact: true });
     const checkBalance = async () => {
@@ -191,11 +196,19 @@ module.exports = {
     }
     await editor.getByText(gasNeeded).waitFor();
     await click("forced_accept");
-    if (enlarged) await checkBalance();
+    await (await metric("forced_required")).getByText(gasNeeded).waitFor();
+    if (enlarged) {
+      await editor.getByRole("button", { name: await label("priming_basis"), exact: true }).click();
+      await (await exact("forced_residual_vols", language === "ru" ? "2,1" : "2.1")).waitFor();
+    }
     await click("forced_balance");
     await (await field("forced_actual")).fill("0");
     await click("forced_save_actual");
-    await editor.getByText(actualMass).waitFor();
+    await (
+      await metric("forced_actual")
+    )
+      .getByText(language === "ru" ? /^0 г$/ : /^0 g$/)
+      .waitFor();
     await click("forced_balance");
     const cylinder = picker("cylinder");
     const low = editor.getByText(await label("forced_cylinder_low"), { exact: true });
@@ -232,6 +245,9 @@ module.exports = {
     await low.waitFor({ state: "hidden" });
     await balance.waitFor();
     await click("forced_accept");
+    const liquid = await metric("forced_liquid");
+    await liquid.getByText(language === "ru" ? "13 г" : "13 g", { exact: true }).waitFor();
+    assert.equal(await (await metric("forced_required")).count(), 0);
     await click("forced_balance");
     assert.equal(await cylinder.evaluate((node) => node.value), "__none__");
     await choose(cylinder, short);

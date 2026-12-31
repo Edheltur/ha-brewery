@@ -68,6 +68,21 @@ module.exports = async function runSubject(name, scenarios, url, withPage) {
     return true;
   }
 
+  if (name === "carbonation-metrics") {
+    const metrics = require("./carbonation-metrics.cjs");
+    for (const width of [320, 360]) {
+      for (const language of ["en", "ru"]) {
+        for (const dark of [false, true]) {
+          await withPage(
+            { viewport: { width: width + 24, height: 900 } },
+            (page) => metrics(page, url, width, language, dark),
+            language,
+          );
+        }
+      }
+    }
+    return true;
+  }
   if (name === "carbonation-actions") {
     for (const width of [320, 360]) {
       for (const language of ["en", "ru"]) {
