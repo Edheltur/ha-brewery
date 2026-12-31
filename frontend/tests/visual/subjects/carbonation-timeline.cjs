@@ -276,6 +276,18 @@ module.exports = async function timeline(page, url, width, language, name, profi
       ),
     );
     const label = (key) => page.evaluate((key) => fixture.message(`carbonation.${key}`), key);
+    const values = editor.locator("ha-expansion-panel.chart-values").first();
+    assert.equal(await values.locator("li").count(), 0);
+    await values
+      .getByRole("button", {
+        name: `${await label("pressure")} · ${await label("chart_values")}`,
+        exact: true,
+      })
+      .click();
+    await values
+      .locator("li")
+      .filter({ hasText: await label("recommendation_event_time") })
+      .waitFor();
     const journal = editor.getByRole("button", {
       name: `${await label("history")} (6)`,
       exact: true,

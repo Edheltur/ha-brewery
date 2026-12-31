@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, shallowRef, useTemplateRef, watch } from "vue";
+import { computed, reactive, shallowRef, useTemplateRef, watch } from "vue";
 import type ApexCharts from "apexcharts";
 import type { ApexOptions } from "apexcharts";
 import { useRecipeScreenUi } from "../../../shared/components/recipe-screen-ui";
@@ -548,6 +548,7 @@ function timestamp(x: number) {
   const iso = new Date(x).toISOString();
   return hass.value ? formatDateTime(iso, hass.value) : iso;
 }
+const expandedValues = reactive<Record<string, boolean>>({});
 const summaries = computed(() => [
   { key: "pressure", full: pressureChart.value, traces: pressure.value, unit: "bar" as const },
   {
@@ -810,8 +811,9 @@ renderTrace(gravityHost, () => gravitySeries.value, "sg");
         v-if="traces.length || (key === 'telemetry' && savedTemperatures.length)"
         :header="full ? `${t(key)} · ${t('chart_values')}` : undefined"
         class="chart-values"
+        @expanded-changed.self="expandedValues[key] = $event.detail.expanded"
       >
-        <ul>
+        <ul v-if="!full || expandedValues[key]">
           <template v-if="key === 'telemetry'">
             <li v-for="(point, index) in savedTemperatures.filter(usable)" :key="index">
               {{ savedTemperatureLabel(point) }} ·

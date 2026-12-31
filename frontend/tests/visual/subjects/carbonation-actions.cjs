@@ -77,10 +77,14 @@ module.exports = {
       has: page.locator(".journal-entry"),
     });
     const journalRow = (id) => journal.locator(`[id="carbonation-fact-${id}"]`);
-    async function factAction(id, key) {
+    const openJournal = async (count) =>
+      journal
+        .getByRole("button", { name: `${await label("history")} (${count})`, exact: true })
+        .click();
+    async function factAction(id, key, kind = "pressure_reading") {
       const row = journalRow(id);
       const name = await row.locator("ha-icon-button").evaluate((node) => node.label);
-      assert.ok(name.includes(await label("pressure_reading")));
+      assert.ok(name.includes(await label(kind)));
       const trigger = row.getByRole("button", { name, exact: true });
       await trigger.press("Enter");
       await row.getByText(await label(key), { exact: true }).click();
@@ -307,9 +311,7 @@ module.exports = {
     const fact = session.facts.at(-1);
     assert.equal(fact.pressure_bar, 0.5);
     assert.equal(new Date(fact.at).toISOString(), "2026-10-25T03:30:24.000Z");
-    await journal
-      .getByRole("button", { name: `${await label("history")} (1)`, exact: true })
-      .click();
+    await openJournal(1);
     await factAction(fact.id, "edit_reading");
     await form.waitFor();
     await click("cancel", form);
@@ -535,16 +537,15 @@ module.exports = {
       const gas = gasWrite.session.facts.at(-1);
       assert.equal(gas.pressure_before_bar, 0.8);
       assert.equal(gas.pressure_after_bar, 1.2);
-      await click("history", historyPanel);
-      const line = historyPanel.locator("li").filter({ hasText: await label("co2_fact") });
+      await openJournal(1);
+      const line = journal.locator(".journal-entry").filter({ hasText: await label("co2_fact") });
       const formatted = language === "en" ? "0,8 → 1,2 bar" : "0.8 → 1.2 бар";
       await line.getByText(formatted, { exact: false }).waitFor();
       assert.match(
         await line.locator("time").innerText(),
         language === "en" ? /^04:05$/ : /4:05.*AM/i,
       );
-      await checkLabel(await action("edit_entry", line));
-      await click("edit_entry", line);
+      await factAction(gas.id, "edit_entry", "co2_fact");
       await (await pressureField("pressure_after")).fill("0");
       await form.locator('input[type="datetime-local"]').fill("2026-10-24T05:30:24");
       const correction = await save(gasWrite.expected_revision + 1);

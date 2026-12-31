@@ -1018,7 +1018,7 @@ it("keeps an unknown sensor update and its estimate separate from the history th
   const plots = () => root.querySelectorAll('[role="img"]');
   await vi.waitFor(() => {
     expect(root.textContent).toContain(
-      "Pressure estimate at event time (HA update time unknown) · 1.2 bar",
+      "Pressure estimate from saved temperature at event time (HA update time unknown) · 1.2 bar",
     );
     expect(root.textContent).toContain("Manual beer temperature · 6 °C");
     expect(root.textContent).toContain("Cellar probe · HA update · 9 °C");
@@ -1048,7 +1048,7 @@ it("keeps an unknown sensor update and its estimate separate from the history th
   await vi.waitFor(() => {
     expect(plots()).toHaveLength(2);
     expect(last("bar")?.series).toContainEqual({
-      name: "Pressure estimate at event time (HA update time unknown)",
+      name: "Pressure estimate from saved temperature at event time (HA update time unknown)",
       type: "scatter",
       data: [{ x: Date.parse(later), y: 1.2 }],
     });

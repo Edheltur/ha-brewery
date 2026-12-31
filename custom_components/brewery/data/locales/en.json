@@ -1530,7 +1530,7 @@
     "outside_model": "The values are outside the Haffmans model range.",
     "manual_temperature_trace": "Manual beer temperature",
     "temperature_event_time": "Saved temperature at event time (HA update time unknown)",
-    "recommendation_event_time": "Pressure estimate at event time (HA update time unknown)",
+    "recommendation_event_time": "Pressure estimate from saved temperature at event time (HA update time unknown)",
     "ha_update_unknown": "HA update time unknown",
     "event_time": "Event time",
     "chart_values": "Values",
