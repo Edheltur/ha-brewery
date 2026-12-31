@@ -248,7 +248,7 @@ async function open(page, url, language, dark, mode) {
       assert.equal((await calls()).filter(({ type }) => type.endsWith("/save_hop_plan")).length, 1);
       await edit.click();
       assert.deepEqual(await fields.evaluateAll((nodes) => nodes.map((node) => node.value)), [
-        "35",
+        ru ? "31,8" : "31.8",
         "18",
       ]);
     };
