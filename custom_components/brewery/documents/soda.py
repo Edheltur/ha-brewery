@@ -34,7 +34,13 @@ def water_carbonation_basis(batch: Batch) -> str:
     ingredients = recipe["beerjson"]["ingredients"]
     plan = batch.get("water_plan", {})
     if (
-        any(recipe_targets_mg_l(recipe).values())
+        not any(
+            row["type"] == "operation_completed"
+            and row["stage"] == "water_preparation"
+            and row["action"] == "prepare_water"
+            for row in brew["journal"]
+        )
+        or any(recipe_targets_mg_l(recipe).values())
         or any(
             item["amount"]["value"]
             for item in ingredients.get("miscellaneous_additions", ())

@@ -78,7 +78,7 @@
         "title": "Water preparation",
         "commands": {
           "prepare_water": {
-            "title": "Water ready"
+            "title": "RO water ready"
           },
           "prepare_container": {
             "title": "Container ready"

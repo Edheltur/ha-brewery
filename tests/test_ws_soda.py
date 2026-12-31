@@ -115,7 +115,26 @@ class SodaWebSocketTest(WebSocketTestCase):
             await execute("mineralize_water")
             await execute("start_water_cooling")
             await execute("measure_water_temperature", value=4)
-        await execute("measure_water_volume", value=4.8, temperature=4)
+        measured = await execute("measure_water_volume", value=4.7, temperature=4)
+        entry_id = measured["journal"][-1]["entries"][-1]["entry"]["id"]
+        correction = {
+            "batch_id": batch_id,
+            "entry_id": entry_id,
+            "values": {"value": 4.8, "temperature": 4},
+        }
+        stale = await self._command(
+            "correct_entry",
+            namespace="brews",
+            expected_revision=revision - 1,
+            **correction,
+        )
+        self.assertEqual(stale["result"]["outcome"], "revision_conflict")
+        self.assertEqual(stale["result"]["state"]["revision"], revision)
+        corrected = await self._command(
+            "correct_entry", namespace="brews", expected_revision=revision, **correction
+        )
+        self.assertTrue(corrected["success"], corrected)
+        revision = corrected["result"]["state"]["revision"]
         completed = await execute("finish_water")
         self.assertEqual(completed["stage"], "completed")
         report = await self._command("report", namespace="brews", batch_id=batch_id)

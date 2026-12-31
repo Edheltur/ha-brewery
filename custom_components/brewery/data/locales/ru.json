@@ -78,7 +78,7 @@
         "title": "Подготовка воды",
         "commands": {
           "prepare_water": {
-            "title": "Вода готова"
+            "title": "Вода обратного осмоса готова"
           },
           "prepare_container": {
             "title": "Ёмкость готова"
