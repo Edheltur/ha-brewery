@@ -22,6 +22,21 @@ module.exports = {
                 this,
                 client && {
                   ...client,
+                  callWS(message) {
+                    const failure = window.journalFailure;
+                    if (
+                      failure?.armed &&
+                      message.type === "brewery/carbonation/save" &&
+                      message.session?.facts?.some(({ id }) => id === failure.factId)
+                    ) {
+                      failure.armed = false;
+                      failure.requests.push(message);
+                      return new Promise((_resolve, reject) => {
+                        failure.release = () => reject({ code: "invalid_carbonation" });
+                      });
+                    }
+                    return client.callWS(message);
+                  },
                   locale: {
                     ...client.locale,
                     number_format: language === "en" ? "decimal_comma" : "comma_decimal",
@@ -307,6 +322,22 @@ module.exports = {
     );
     await factAction(fact.id, "edit_reading");
     await pressure.fill("0");
+    if (!dark && (await card.evaluate((node) => node.getBoundingClientRect().width)) === 320) {
+      await page.evaluate((factId) => {
+        window.journalFailure = { armed: true, factId, requests: [] };
+      }, fact.id);
+      const before = (await writes()).length;
+      await click("save", form);
+      await page.waitForFunction(() => window.journalFailure?.release);
+      await page.waitForTimeout(550);
+      assert.ok(await pressure.isDisabled());
+      assert.ok(await (await action("save", form)).isDisabled());
+      assert.equal((await writes()).length, before);
+      await page.evaluate(() => window.journalFailure.release());
+      await card.getByText(await label("invalid"), { exact: true }).waitFor();
+      assert.equal(await pressure.inputValue(), "0");
+      assert.equal(await page.evaluate(() => window.journalFailure.requests.length), 1);
+    }
     const priorSession = session;
     session = await save(10);
     assert.deepEqual(session, {

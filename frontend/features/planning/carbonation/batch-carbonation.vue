@@ -365,7 +365,6 @@ watch(
 );
 
 const confirmDelete = ref(false);
-const factToDelete = shallowRef<Fact>();
 const uncertain = ref(false);
 const reviewedConflict = ref(false);
 const draftRevision = ref<number>();
@@ -1385,7 +1384,6 @@ watch(
     dateDefinition.value = undefined;
     draftRevision.value = undefined;
     confirmDelete.value = false;
-    factToDelete.value = undefined;
     reviewedConflict.value = false;
     snapshot.value = undefined;
     listRead = undefined;
@@ -1639,7 +1637,6 @@ function closeForm(confirmed = false) {
   form.value = undefined;
   fact.value = undefined;
   confirmDelete.value = false;
-  factToDelete.value = undefined;
 }
 const deleteLifetime = new AbortController();
 onScopeDispose(() => {
@@ -1648,49 +1645,49 @@ onScopeDispose(() => {
   ++entrySequence;
   deleteLifetime.abort();
 });
-const removingLabel = computed(() =>
-  factToDelete.value
-    ? `${factTitle(factToDelete.value)} · ${formatTime(factToDelete.value.at)}`
-    : undefined,
-);
 function confirmSessionDeletion(trigger: HTMLElement, item?: Fact) {
   const row = session.value;
   if (!row || !snapshot.value || pending.value || uncertain.value || confirmDelete.value) return;
   const epoch = viewEpoch;
+  const revision = snapshot.value.revision;
   const isCurrent = () =>
     !deleteLifetime.signal.aborted &&
     props.visible &&
     epoch === viewEpoch &&
     session.value?.id === row.id;
-  draftRevision.value = snapshot.value.revision;
-  factToDelete.value = item;
+  const label = item && `${factTitle(item)} · ${formatTime(item.at)}`;
   confirmDelete.value = true;
   confirmDeletion(trigger, {
     title: t(item ? "delete_fact" : "delete") ?? "",
-    text: [identity(row), removingLabel.value].filter(Boolean).join(" · "),
+    text: [identity(row), label].filter(Boolean).join(" · "),
     cancel: t("cancel") ?? "",
     confirm: t(item ? "confirm_delete_fact" : "confirm_delete") ?? "",
     signal: deleteLifetime.signal,
-    waitForHistory: Boolean(item),
+    waitForHistory: true,
     accept: () => {
-      if (isCurrent()) executeDeletion();
+      if (!isCurrent()) return;
+      draftRevision.value = revision;
+      const candidate = item
+        ? { ...row, facts: row.facts?.filter(({ id }) => id !== item.id) }
+        : undefined;
+      void mutate(row.id, candidate).then(() => {
+        if (!item || !isCurrent() || form.value || fact.value) return;
+        if (session.value?.facts?.some(({ id }) => id === item.id)) {
+          void restoreDeletionFocus(trigger, () => isCurrent() && !blocked.value);
+        } else {
+          sessionHeading.value?.focus({ preventScroll: true });
+        }
+      });
     },
     closed: (accepted) => {
-      if (accepted || !isCurrent()) return;
+      if (!isCurrent()) return;
+      confirmDelete.value = false;
+      if (accepted) return;
       journalTrigger = undefined;
       closeForm();
       void restoreDeletionFocus(trigger, () => isCurrent() && !blocked.value);
     },
   });
-}
-function executeDeletion() {
-  const row = session.value;
-  const item = factToDelete.value;
-  if (row)
-    void mutate(
-      row.id,
-      item ? { ...row, facts: row.facts?.filter((value) => value.id !== item.id) } : undefined,
-    );
 }
 async function mutate(id: string, candidate?: Session, inputs?: ForcedInputs) {
   if (!hass.value || !snapshot.value || blocked.value || pendingReadback.value?.id === id) return;
@@ -1715,20 +1712,7 @@ async function mutate(id: string, candidate?: Session, inputs?: ForcedInputs) {
     if (writeSequence === readSequence) listInvalidation.value = undefined;
     listRead = undefined;
     unconfirmed = undefined;
-    const deleted = factToDelete.value;
     confirmPosition(candidate === undefined ? undefined : id);
-    if (deleted) {
-      journalTrigger = undefined;
-      await nextTick();
-      if (
-        epoch === viewEpoch &&
-        props.visible &&
-        selected.value === id &&
-        !form.value &&
-        !fact.value
-      )
-        sessionHeading.value?.focus({ preventScroll: true });
-    }
   } catch (failure) {
     if (epoch !== viewEpoch) return;
     const code = wsErrorCode(failure);

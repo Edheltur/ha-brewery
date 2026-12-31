@@ -284,8 +284,12 @@ module.exports = async function timeline(page, url, width, language, name, profi
       name: await label("equipment_history"),
       exact: true,
     });
+    const navigation = () =>
+      page.evaluate(() => ({ state: history.state, length: history.length }));
+    const historyBefore = await navigation();
     await journal.click();
     await assignments.click();
+    assert.deepEqual(await navigation(), historyBefore);
     const rows = editor.locator(".journal-entry, .equipment-interval");
     assert.equal(await rows.count(), 8);
     assert.ok(
