@@ -722,16 +722,18 @@ it("rejects a stale forced preview and recovers the accepted estimate after a lo
   source.dispatchEvent(new CustomEvent("selected", { detail: { value: "equilibrium" } }));
   await ui.click(/^Calculate estimate$/);
   ui.input(/^Initial beer temperature/, "12");
-  await ui.click(/^Calculate estimate$/);
-  expect(ui.preview.mock.calls.map(([request]) => request.inputs)).toEqual([
-    atmosphericInputs,
-    coldInputs,
-  ]);
+  ui.input(/^Initial beer temperature/, "20");
   old.resolve(atmosphericResult);
   await old.promise;
   await nextTick();
   expect(ui.root.textContent).not.toContain("52 g");
   expect(ui.button(/^Save estimate$/)).toBeUndefined();
+  ui.input(/^Initial beer temperature/, "12");
+  await ui.click(/^Calculate estimate$/);
+  expect(ui.preview.mock.calls.map(([request]) => request.inputs)).toEqual([
+    atmosphericInputs,
+    coldInputs,
+  ]);
   current.resolve(coldResult);
   const compactBalance = () => {
     const lines = [...ui.root.querySelectorAll("fieldset.carbonation p")].map((p) =>
@@ -745,10 +747,29 @@ it("rejects a stale forced preview and recovers the accepted estimate after a lo
       expect(lines).toContain(text);
   };
   await vi.waitFor(compactBalance);
-  ui.loseNext();
-  await ui.click(/^Save estimate$/);
-  expect(ui.writes()).toHaveLength(1);
-  expect(ui.writes()[0]?.forced_co2_inputs).toEqual(coldInputs);
+  const heldSave = Promise.withResolvers<never>();
+  ui.loseNext(() => heldSave.promise);
+  vi.useFakeTimers();
+  try {
+    const save = ui.button(/^Save estimate$/) as HTMLElement & {
+      loading: boolean;
+      disabled: boolean;
+    };
+    save.click();
+    await nextTick();
+    expect(save.disabled).toBe(true);
+    await vi.advanceTimersByTimeAsync(499);
+    expect(save.loading).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(save.loading).toBe(true);
+    save.click();
+    expect(ui.writes()).toHaveLength(1);
+    expect(ui.writes()[0]?.forced_co2_inputs).toEqual(coldInputs);
+    heldSave.reject({ code: "connection_lost" });
+    await vi.advanceTimersByTimeAsync(0);
+  } finally {
+    vi.useRealTimers();
+  }
   const beforeReadback = ui.callWS.mock.calls.length;
   await ui.click(/^Read saved session$/);
   await vi.waitFor(() => expect(ui.button(/^CO₂ mass balance$/)).toBeTruthy());
@@ -766,6 +787,10 @@ it("rejects a stale forced preview and recovers the accepted estimate after a lo
   });
   expect(ui.rows.get("A")).toEqual([accepted]);
   await ui.click(/^CO₂ mass balance$/);
+  expect(ui.field(/^Initial beer temperature/).value).toBe("12");
+  expect(ui.field(/^Target carbonation$/).value).toBe("2.4");
+  await ui.click(/^Cancel$/);
+  await ui.click(/^Record actual mass$/);
   expect(ui.field(/^Actual total supplied/).value).toBe("0");
   await ui.click(/^Save actual mass$/);
   await vi.waitFor(() => expect(ui.button(/^CO₂ mass balance$/)).toBeTruthy());
@@ -774,9 +799,128 @@ it("rejects a stale forced preview and recovers the accepted estimate after a lo
   expect(ui.rows.get("A")).toEqual([accepted]);
 });
 
+it("keeps optional gas readings and the inactive target volume across source and volume changes", async () => {
+  const ui = mount();
+  await ui.click(/^A$/);
+  await ui.click(/^CO₂ mass balance$/);
+  await ui.click(/^Calculate estimate$/);
+  expect(ui.preview).not.toHaveBeenCalled();
+  expect(ui.root.textContent).toContain("Enter beer volumes, target temperature and carbonation.");
+  const source = ui.root.querySelector("ha-select[data-field=forced-source]")!;
+  const choose = async (value: string) => {
+    source.dispatchEvent(new CustomEvent("selected", { detail: { value } }));
+    await nextTick();
+  };
+  const same = ui.root.querySelector("ha-checkbox") as HTMLElement & { checked: boolean };
+  const sameVolume = async (checked: boolean) => {
+    same.checked = checked;
+    same.dispatchEvent(new Event("change"));
+    await nextTick();
+  };
+  await sameVolume(false);
+  ui.input(/^Target beer volume$/, "14,125");
+  ui.input(/^Target beer temperature$/, "4");
+  ui.input(/^Initial headspace$/, "0");
+  ui.input(/^Initial gauge pressure$/, "bad");
+  await choose("manual_measurement");
+  ui.input(/^Initial dissolved CO₂$/, "0");
+  await ui.click(/^Calculate estimate$/);
+  expect(ui.preview).not.toHaveBeenCalled();
+  const gas = ui.root.querySelector(".forced-gas") as HTMLElement & { expanded: boolean };
+  expect(gas.expanded).toBe(true);
+  ui.input(/^Initial gauge pressure$/, "0");
+  ui.input(/^Initial CO₂ mole fraction$/, "0,6");
+  ui.preview.mockResolvedValue({
+    model: "forced-co2-v1",
+    liquid_delta_g: -0.5,
+    residual_vols: 0,
+    limited_estimate: false,
+    reason: "unknown_headspace",
+  });
+  await ui.click(/^Calculate estimate$/);
+  const manual = {
+    liquid_initial_l: 15,
+    liquid_target_l: 14.125,
+    target_temperature_c: 4,
+    target_vols: 2,
+    initial_pressure_bar: 0,
+    headspace_initial_l: 0,
+    initial_co2_fraction: 0.6,
+    residual_source: "manual_measurement",
+    residual_vols: 0,
+  };
+  expect(ui.preview.mock.lastCall?.[0].inputs).toEqual(manual);
+  await choose("manual_estimate");
+  await sameVolume(true);
+  await ui.click(/^Calculate estimate$/);
+  expect(ui.preview.mock.lastCall?.[0].inputs).toEqual({
+    ...manual,
+    liquid_target_l: 15,
+    residual_source: "manual_estimate",
+  });
+  await sameVolume(false);
+  await choose("equilibrium");
+  expect(ui.field(/^Target beer volume$/).value).toBe("14,125");
+  expect(ui.field(/^Initial gauge pressure$/).value).toBe("0");
+  await ui.click(/^Calculate estimate$/);
+  expect(ui.preview.mock.lastCall?.[0].inputs).toEqual({
+    ...manual,
+    residual_source: "equilibrium",
+    residual_vols: undefined,
+  });
+  await choose("unknown");
+  await ui.click(/^Calculate estimate$/);
+  expect(ui.preview.mock.lastCall?.[0].inputs).toEqual({
+    ...manual,
+    residual_source: "unknown",
+    residual_vols: undefined,
+  });
+  expect(ui.writes()).toHaveLength(0);
+});
+
+it.each([undefined, "2026-07-14T01:00:00Z"])(
+  "edits actual CO₂ independently for a forced session ending %s",
+  async (ended_at) => {
+    const entry = {
+      ...row,
+      ended_at,
+      forced_actual_mass_g: 0,
+      forced_co2: { inputs: coldInputs, calculation: coldResult },
+      facts: [{ id: "gauge", kind: "pressure_reading" as const, at: started, pressure_bar: 0.9 }],
+    };
+    const ui = mount([entry]);
+    await ui.click(/^A$/);
+    await ui.click(/^Record actual mass$/);
+    expect(ui.field(/^Actual total supplied/).value).toBe("0");
+    expect(ui.button(/^Calculate estimate$/)).toBeUndefined();
+    ui.input(/^Actual total supplied/, "");
+    const save = ui.button(/^Save actual mass$/) as HTMLElement & { disabled: boolean };
+    await nextTick();
+    expect(save.disabled).toBe(true);
+    for (const invalid of ["-1", "invalid"]) {
+      ui.input(/^Actual total supplied/, invalid);
+      await ui.click(/^Save actual mass$/);
+      expect(ui.writes()).toHaveLength(0);
+    }
+    ui.input(/^Actual total supplied/, "1,125");
+    await ui.click(/^Cancel$/);
+    await ui.click(/^Record actual mass$/);
+    expect(ui.field(/^Actual total supplied/).value).toBe("0");
+    ui.input(/^Actual total supplied/, "1,125");
+    await ui.click(/^Save actual mass$/);
+    await ui.click(/^Record actual mass$/);
+    expect(ui.field(/^Actual total supplied/).value).toBe("1.125");
+    expect(ui.writes()).toHaveLength(1);
+    expect(ui.writes()[0]?.forced_co2_inputs).toBeUndefined();
+    expect(ui.rows.get("A")).toEqual([{ ...entry, forced_actual_mass_g: 1.125 }]);
+    expect(ui.preview).not.toHaveBeenCalled();
+  },
+);
+
 it.each([
   [100.49, 100.45, true],
   [100.45, 100.49, false],
+  [100.45, 100.45, false],
 ])(
   "compares raw required %s g to %s g even when both display as 100 g",
   async (required, remaining, shortage) => {

@@ -910,6 +910,19 @@
       "$ref": "#/$defs/message_map",
       "required": [
         "forced_balance",
+        "forced_target",
+        "forced_initial",
+        "forced_headspace",
+        "forced_pure_co2",
+        "forced_saved",
+        "forced_stale",
+        "forced_no_result",
+        "forced_calculating",
+        "forced_failed",
+        "forced_missing",
+        "forced_invalid",
+        "forced_safety",
+        "forced_edit_actual",
         "forced_assumptions",
         "forced_same_volume",
         "forced_liquid_initial_l",
@@ -1095,7 +1108,7 @@
         "before",
         "after"
       ],
-      "maxProperties": 185
+      "maxProperties": 198
     },
     "batch": {
       "type": "object",

@@ -11,6 +11,7 @@ export const sessionEditors = [
   "equipment",
   "priming_mass",
   "forced_mass",
+  "forced_actual",
 ] as const;
 export type SessionEditor = (typeof sessionEditors)[number];
 export type CarbonationEditor =

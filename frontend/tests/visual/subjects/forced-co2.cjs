@@ -106,8 +106,8 @@ module.exports = {
     });
     if (enlarged)
       await card.evaluate((node) => {
-        document.documentElement.style.fontSize = node.style.fontSize = "20px";
-        node.style.setProperty("--ha-font-size-m", "20px");
+        document.documentElement.style.fontSize = node.style.fontSize = "28px";
+        node.style.setProperty("--ha-font-size-m", "28px");
       });
     await card.locator(".batches ha-list-item-button").first().click();
     await card.locator("#batch-tab-carbonation").click();
@@ -151,6 +151,9 @@ module.exports = {
     await opener.and(history.locator('[aria-expanded="false"]')).waitFor();
     await history.getByRole("region").waitFor({ state: "hidden" });
     await click("forced_balance");
+    await choose(picker("forced-source"), "equilibrium");
+    const openGas = () => click("forced_headspace");
+    await openGas();
     for (const [key, value] of [
       ["initial_temperature_c", "12"],
       ["target_temperature_c", "4"],
@@ -161,7 +164,6 @@ module.exports = {
     ]) {
       await (await field("forced_" + key)).fill(value);
     }
-    await choose(picker("forced-source"), "equilibrium");
     await click("forced_preview");
     const gasNeeded = language === "ru" ? /11 г/ : /11 g/;
     const metric = async (key) =>
@@ -180,7 +182,7 @@ module.exports = {
       assert.ok(
         await residual.evaluate(
           (node) =>
-            parseFloat(getComputedStyle(node).fontSize) >= 20 &&
+            parseFloat(getComputedStyle(node).fontSize) >= 28 &&
             node.scrollWidth <= node.clientWidth + 1,
         ),
       );
@@ -201,7 +203,7 @@ module.exports = {
       await editor.getByRole("button", { name: await label("priming_basis"), exact: true }).click();
       await (await exact("forced_residual_vols", language === "ru" ? "2,1" : "2.1")).waitFor();
     }
-    await click("forced_balance");
+    await click("forced_edit_actual");
     await (await field("forced_actual")).fill("0");
     await click("forced_save_actual");
     await (
@@ -237,6 +239,7 @@ module.exports = {
     await choose(cylinder, short);
     await low.waitFor();
 
+    await openGas();
     const targetHeadspace = await field("forced_headspace_target_l");
     await targetHeadspace.fill("");
     await click("forced_preview");
@@ -253,6 +256,7 @@ module.exports = {
     await choose(cylinder, short);
     await incomplete.waitFor();
     await low.waitFor({ state: "hidden" });
+    await openGas();
     await targetHeadspace.fill("5");
     await click("forced_preview");
     await low.waitFor();
@@ -295,8 +299,39 @@ module.exports = {
       if (write.forced_co2_inputs) assert.equal(write.forced_co2_inputs.initial_temperature_c, 12);
     }
 
+    if (enlarged) {
+      await openGas();
+      const bounds = await editor.locator(".forced-editor").evaluate((root) => {
+        const region = root.getBoundingClientRect();
+        const controls = [
+          ...root.querySelectorAll(".decimal, .actions > ha-button, ha-select, section p"),
+        ].filter((node) => node.checkVisibility());
+        const violations = [];
+        for (const node of controls) {
+          const box = node.getBoundingClientRect();
+          if (
+            box.left < region.left - 1 ||
+            box.right > region.right + 1 ||
+            (node.clientWidth && node.scrollWidth > node.clientWidth + 1)
+          ) {
+            violations.push(node.textContent.trim());
+          }
+        }
+        const fields = controls.filter((node) => node.classList.contains("decimal"));
+        return {
+          violations,
+          fields: fields.length,
+          material: fields.every((node) => node.classList.contains("material")),
+          headingFont: getComputedStyle(fields[0].querySelector(".heading")).fontSize,
+        };
+      });
+      assert.deepEqual(bounds.violations, []);
+      assert.ok(bounds.fields >= 8 && bounds.material);
+      assert.equal(bounds.headingFont, "28px");
+    }
+
     async function check() {
-      assert.equal(await (await field("forced_actual")).inputValue(), "0");
+      assert.equal(await (await field("forced_target_temperature_c")).inputValue(), "4");
       await editor.getByText(gasNeeded).waitFor();
       await editor.getByText(await label("forced_cylinder_low"), { exact: true }).waitFor();
       const bounds = await editor.evaluate((node) => ({
@@ -305,7 +340,7 @@ module.exports = {
         font: parseFloat(getComputedStyle(node.querySelector("ha-checkbox")).fontSize),
       }));
       assert.ok(bounds.width > 0 && bounds.scroll <= bounds.width + 1, JSON.stringify(bounds));
-      assert.ok(bounds.font >= (enlarged ? 20 : 14));
+      assert.ok(bounds.font >= (enlarged ? 28 : 14));
     }
 
     await check();
