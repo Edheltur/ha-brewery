@@ -2234,8 +2234,12 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
         preview = await self._batch_command("preview_hop_calculation", **request)
         self.assertTrue(preview["success"], preview)
 
+        captured = []
+
         def only_current(draft, search, **kwargs):
-            return calculate_hop_draft(draft, search, **kwargs, current_only=True)
+            return calculate_hop_draft(
+                draft, search, **kwargs, capture_current_range=captured.append
+            )
 
         for budget in (100, 4):
             with (
@@ -2261,12 +2265,10 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
                 evaluate.assert_called_once()
                 for key in ("target", "original", "current"):
                     self.assertEqual(current["result"][key], preview["result"][key])
-                ranges = current["result"]["scenario_ranges"]
-                self.assertEqual(set(ranges), {"current"})
-                old, new = (
-                    legacy["result"]["scenario_ranges"]["current"],
-                    ranges["current"],
-                )
+                self.assertNotIn("scenario_ranges", current["result"])
+                old = legacy["result"]["scenario_ranges"]["current"]
+                [new] = captured
+                captured.clear()
                 if budget == 100:
                     self.assertEqual(new, old)
                     self.assertNotIn("reason", new)

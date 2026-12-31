@@ -408,12 +408,17 @@ async def _run(
                 if kwargs.get("range_requested")
                 else ("search" if search else "preview")
             )
+            captured = {}
             if operation == "range" and current_only:
-                kwargs["current_only"] = True
+                # Benchmark envelope only. Production WS still requires original.
+                kwargs["capture_current_range"] = lambda value: captured.update(
+                    scenario_ranges={"current": value}
+                )
             started_cpu = thread_time()
             started_wall = perf_counter()
             try:
-                return calculate(draft, search, **kwargs)
+                result = calculate(draft, search, **kwargs)
+                return {**result, **captured}
             finally:
                 cpu[draft.batch_id, operation].append(
                     (
