@@ -74,6 +74,54 @@
   },
   "process": {
     "stages": {
+      "water_preparation": {
+        "title": "Water preparation",
+        "commands": {
+          "prepare_water": {
+            "title": "Water ready"
+          },
+          "prepare_container": {
+            "title": "Container ready"
+          },
+          "prepare_instruments": {
+            "title": "Instruments ready"
+          },
+          "start_mineralization": {
+            "title": "Continue to mineralization"
+          }
+        }
+      },
+      "water_mineralization": {
+        "title": "Mineralization",
+        "commands": {
+          "mineralize_water": {
+            "title": "Dissolve mineral salts"
+          },
+          "measure_water_volume": {
+            "title": "Measure water volume and temperature"
+          },
+          "start_water_cooling": {
+            "title": "Start cooling the water"
+          },
+          "finish_water": {
+            "title": "Finish preparing water"
+          }
+        }
+      },
+      "water_cooling": {
+        "title": "Water cooling",
+        "commands": {
+          "measure_water_temperature": {
+            "title": "Measure water temperature"
+          },
+          "measure_water_volume": {
+            "title": "Measure water volume and temperature"
+          },
+          "finish_water": {
+            "title": "Finish preparing water"
+          }
+        }
+      },
       "preparation": {
         "title": "Preparation",
         "commands": {

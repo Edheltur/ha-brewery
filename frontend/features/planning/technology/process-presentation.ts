@@ -14,6 +14,6 @@ export function processPresentation(batch: Batch | undefined) {
   const mode = batch?.process_selection?.mode;
   return {
     grain: mode ? mode === "all_grain" : batch?.water_scaling_mode !== "total",
-    cooling: mode !== "mix",
+    cooling: mode !== "mix" && mode !== "soda",
   };
 }

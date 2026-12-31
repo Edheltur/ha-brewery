@@ -74,6 +74,54 @@
   },
   "process": {
     "stages": {
+      "water_preparation": {
+        "title": "Подготовка воды",
+        "commands": {
+          "prepare_water": {
+            "title": "Вода готова"
+          },
+          "prepare_container": {
+            "title": "Ёмкость готова"
+          },
+          "prepare_instruments": {
+            "title": "Приборы готовы"
+          },
+          "start_mineralization": {
+            "title": "Перейти к минерализации"
+          }
+        }
+      },
+      "water_mineralization": {
+        "title": "Минерализация",
+        "commands": {
+          "mineralize_water": {
+            "title": "Растворить минеральные соли"
+          },
+          "measure_water_volume": {
+            "title": "Измерить объём и температуру воды"
+          },
+          "start_water_cooling": {
+            "title": "Начать охлаждение воды"
+          },
+          "finish_water": {
+            "title": "Завершить подготовку воды"
+          }
+        }
+      },
+      "water_cooling": {
+        "title": "Охлаждение воды",
+        "commands": {
+          "measure_water_temperature": {
+            "title": "Измерить температуру воды"
+          },
+          "measure_water_volume": {
+            "title": "Измерить объём и температуру воды"
+          },
+          "finish_water": {
+            "title": "Завершить подготовку воды"
+          }
+        }
+      },
       "preparation": {
         "title": "Подготовка",
         "commands": {

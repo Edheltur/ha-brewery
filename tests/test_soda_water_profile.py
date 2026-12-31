@@ -3,6 +3,7 @@ from pathlib import Path
 from unittest import TestCase
 
 from custom_components.brewery.documents.beerjson_import import import_recipe
+from custom_components.brewery.documents.process_registry import select_process
 from custom_components.brewery.documents.recipe_water import recipe_targets_mg_l
 from custom_components.brewery.documents.schema_loader import (
     DocumentLoader,
@@ -70,3 +71,35 @@ class SodaWaterProfileTest(TestCase):
         with self.assertRaises(DocumentValidationError) as error:
             import_recipe(json.dumps(doc), 0, loader=loader)
         self.assertTrue(error.exception.path.endswith("miscellaneous_additions[0]"))
+
+    def test_soda_has_one_graph_with_optional_cooling(self):
+        loader = DocumentLoader()
+        beerjson = import_recipe(_FIXTURE.read_text(encoding="utf-8"), 0, loader=loader)
+        recipe = loader.recipe_payload({"id": "rokada", "beerjson": beerjson})
+        selected = select_process(loader, recipe, 1, include_preview=True)
+        self.assertEqual(selected.selection["mode"], "soda")
+        process = selected.process or selected.preview
+        self.assertIsNotNone(process)
+        stages = {stage["name"]: stage for stage in process["stages"]}
+        self.assertEqual(process["initial_stage"], "water_preparation")
+        self.assertEqual(
+            {
+                command["to"]
+                for command in stages["water_mineralization"]["commands"]
+                if "to" in command
+            },
+            {"completed", "water_cooling"},
+        )
+        self.assertIn(
+            {"name": "finish_water", "to": "completed"},
+            stages["water_cooling"]["commands"],
+        )
+        self.assertEqual(
+            select_process(
+                loader,
+                recipe,
+                1,
+                {"mode": "mix", "recipe_id": "rokada", "recipe_revision": 1},
+            ).selection,
+            {"status": "incompatible_mode", "mode": "mix"},
+        )

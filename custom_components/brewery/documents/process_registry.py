@@ -24,6 +24,7 @@ _CONFIGURATIONS: dict[ProcessMode, Path] = {
     "boil": _DIRECTORY / "boil.json",
     "heat": _DIRECTORY / "heat.json",
     "mix": _DIRECTORY / "mix.json",
+    "soda": _DIRECTORY / "soda.json",
 }
 _START_TYPES = frozenset({"all grain", "extract", "mead"})
 _NON_GRAIN: frozenset[ProcessMode] = frozenset({"boil", "heat", "mix"})
@@ -78,7 +79,7 @@ def select_process(
     """Resolve the same inputs for catalog diagnostics, planning and start."""
     beer = recipe["beerjson"]
     recipe_type = beer.get("type")
-    if recipe_type not in {"all grain", "extract", "mead"}:
+    if recipe_type not in {"all grain", "extract", "mead", "soda"}:
         return SelectedProcess({"status": "unsupported_type"})
     stale = clarification is not None and (
         clarification["recipe_id"] != recipe["id"]
@@ -87,13 +88,15 @@ def select_process(
     if stale:
         clarification = None
     explicit = clarification["mode"] if clarification is not None else None
-    if explicit is not None and explicit != "all_grain" and explicit not in _NON_GRAIN:
-        return SelectedProcess({"status": "incompatible_mode"})
     author_boil = False
-    if recipe_type == "all grain":
+    if recipe_type == "soda":
+        if explicit is not None and explicit != "soda":
+            return SelectedProcess({"status": "incompatible_mode", "mode": explicit})
+        mode: ProcessMode = "soda"
+    elif recipe_type == "all grain":
         if explicit is not None and explicit != "all_grain":
             return SelectedProcess({"status": "incompatible_mode", "mode": explicit})
-        mode: ProcessMode = "all_grain"
+        mode = "all_grain"
     else:
         boil = beer.get("boil")
         author_boil = boil is not None and duration_seconds(boil["boil_time"]) > 0

@@ -1,0 +1,100 @@
+{
+  "initial_stage": "water_preparation",
+  "stages": [
+    {
+      "name": "water_preparation",
+      "commands": [
+        {
+          "name": "prepare_water",
+          "type": "confirm_operation",
+          "on_stage_exit": "block"
+        },
+        {
+          "name": "prepare_container",
+          "type": "confirm_operation",
+          "on_stage_exit": "block"
+        },
+        {
+          "name": "prepare_instruments",
+          "type": "confirm_operation",
+          "on_stage_exit": "block"
+        },
+        {
+          "name": "start_mineralization",
+          "to": "water_mineralization"
+        }
+      ]
+    },
+    {
+      "name": "water_mineralization",
+      "commands": [
+        {
+          "name": "mineralize_water",
+          "type": "confirm_operation",
+          "applicable_when": "/water/has_salt_additions",
+          "on_stage_exit": "block"
+        },
+        {
+          "name": "measure_water_volume",
+          "type": "measurement",
+          "parameters": {
+            "metric": "volume",
+            "checkpoint": "end",
+            "temperature_input": true
+          },
+          "on_stage_exit": "warn"
+        },
+        {
+          "name": "start_water_cooling",
+          "to": "water_cooling"
+        },
+        {
+          "name": "finish_water",
+          "to": "completed"
+        }
+      ]
+    },
+    {
+      "name": "water_cooling",
+      "commands": [
+        {
+          "name": "measure_water_temperature",
+          "type": "measurement",
+          "parameters": {"metric": "temperature"},
+          "on_stage_exit": "allow"
+        },
+        {
+          "name": "measure_water_volume",
+          "type": "measurement",
+          "parameters": {
+            "metric": "volume",
+            "checkpoint": "end",
+            "temperature_input": true
+          },
+          "on_stage_exit": "allow"
+        },
+        {
+          "name": "finish_water",
+          "to": "completed"
+        }
+      ]
+    },
+    {
+      "name": "completed"
+    },
+    {
+      "name": "cancelled"
+    }
+  ],
+  "common_commands": [
+    {
+      "name": "add_note",
+      "type": "note",
+      "on_stage_exit": "allow"
+    },
+    {
+      "name": "cancel_brew",
+      "to": "cancelled"
+    }
+  ]
+}

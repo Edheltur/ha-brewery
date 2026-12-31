@@ -576,7 +576,7 @@ function restoreProcess() {
   const saved = current?.batch.clarifications?.process;
   const valid = saved?.recipe_revision === current?.recipe_revision ? saved : undefined;
   const mode = current?.process_selection?.mode;
-  processMode.value = mode && mode !== "all_grain" ? mode : "mix";
+  processMode.value = processModes.find((option) => option === mode) ?? "mix";
   const formatDecimal = decimalFormatter(language.value, numberFormat.value);
   processDuration.value =
     valid?.duration_seconds === undefined ? "" : formatDecimal(valid.duration_seconds);
