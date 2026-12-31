@@ -96,7 +96,10 @@ const { hass, i18n, language, numberFormat } = useRecipeScreenUi();
 const quantities = computed(() =>
   createQuantityFormatter(i18n.value, language.value, numberFormat.value),
 );
-const t = (key: string) => i18n.value.translateDynamic(`carbonation.${key}`);
+const t = (key: string) =>
+  soda.value && key === "temperature"
+    ? i18n.value.t("brew.journal.fields.temperature")
+    : i18n.value.translateDynamic(`carbonation.${key}`);
 const volumeUnit = computed(() => t("unit_liter"));
 const pressureUnit = computed(() => t("unit_bar"));
 const fieldLabel = (key: string) => t(key)?.replace(/, (?:bar|бар|°C|vols|L|л|g|г)$/i, "");
@@ -3156,7 +3159,9 @@ function acknowledgeInterrupted() {
       :i18n="i18n"
       :pending="pending || uncertain"
       :confirm-disabled="
-        invalidAssignmentDate || invalidPrimingTime || (newForm && methodControls !== 'ready')
+        invalidAssignmentDate ||
+        invalidPrimingTime ||
+        (newForm && !soda && methodControls !== 'ready')
       "
       :errors="invalidPrimingStart ? { started: 'brew.messages.invalid_local_time' } : undefined"
       wrap-actions
@@ -3195,7 +3200,7 @@ function acknowledgeInterrupted() {
             :invalid.prop="gasFractionText !== '' && gasFraction === undefined"
             @input="gasFractionText = String($event.target.value ?? '')"
           />
-          <template v-if="newForm">
+          <template v-if="newForm && !soda">
             <p v-if="methodControls === 'error'" role="alert">
               {{ i18n.t("ui.states.component_unavailable") }}
             </p>

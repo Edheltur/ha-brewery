@@ -107,6 +107,7 @@ def _form(
     scaling_available: bool,
     scaling_enabled: bool = False,
     total_water: bool = False,
+    soda: bool = False,
     clarifications: Clarifications | None = None,
 ) -> FormDefinition:
     fields: list[FormSchemaField] = [
@@ -137,6 +138,9 @@ def _form(
     for name, label, value in zip(
         WaterVolumeDefaults._fields, labels, volumes, strict=True
     ):
+        if soda and planned_at is not None and name != "mash_water_volume":
+            form["data"][name] = 0
+            continue
         fields.append(
             {
                 "name": name,
@@ -155,6 +159,8 @@ def _form(
         )
         if value is not None:
             form["data"][name] = value
+    if soda:
+        return form
     clarifications = clarifications or {}
     chiller_options: list[FormOption] = [
         {"value": "unspecified", "label_key": "ui.planning.chiller_unspecified"},
@@ -495,9 +501,11 @@ def _get(
                 else batch.get("recipe_scale", 1) != 1
             ),
             total_water=uses_total_water(recipe.payload),
+            soda=recipe.payload["beerjson"]["type"] == "soda",
             clarifications=batch.get("clarifications"),
         )
-        _add_kettle_residual_field(result["edit_form"], batch)
+        if recipe.payload["beerjson"]["type"] != "soda":
+            _add_kettle_residual_field(result["edit_form"], batch)
     return result
 
 
@@ -525,6 +533,8 @@ def _add_kettle_residual_field(form: FormDefinition, batch: Batch) -> None:
 def _project_kettle_volumes(
     result: BatchPlanningResult, batch: Batch, recipe: Recipe
 ) -> None:
+    if recipe["beerjson"]["type"] == "soda":
+        return
     target = recipe["beerjson"]["batch_size"]
     residual = batch.get("clarifications", {}).get("expected_kettle_residual_volume")
     try:
@@ -779,6 +789,7 @@ def _create_form(
             defaults,
             scaling_available=_scalable(*defaults[:2]),
             total_water=uses_total_water(recipe.payload),
+            soda=recipe.payload["beerjson"]["type"] == "soda",
         ),
         "recipe_name": recipe.payload["beerjson"]["name"],
         "recipe_heading": recipe_heading(recipe_id, recipe.revision, recipe.payload),

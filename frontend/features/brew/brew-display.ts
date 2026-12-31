@@ -488,6 +488,13 @@ export function journalDisplay(
         .filter(Boolean)
         .join(" · ");
     if (entry.type === "operation_completed") return display.command(entry.stage, entry.action);
+    if (
+      entry.type === "measurement" &&
+      (entry.stage === "water_mineralization" || entry.stage === "water_cooling") &&
+      (entry.metric === "volume" || entry.metric === "temperature")
+    ) {
+      return i18n.t(`brew.journal.fields.${entry.metric}`);
+    }
     if (entry.type === "measurement")
       return [
         i18n.translateOptional(`brew.fact_labels.${entry.metric}`) ??

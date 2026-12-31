@@ -88,6 +88,8 @@ def select_process(
     if stale:
         clarification = None
     explicit = clarification["mode"] if clarification is not None else None
+    if explicit is not None and explicit not in _CONFIGURATIONS:
+        return SelectedProcess({"status": "incompatible_mode"})
     author_boil = False
     if recipe_type == "soda":
         if explicit is not None and explicit != "soda":
