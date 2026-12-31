@@ -68,11 +68,20 @@ async function main() {
       const page = await browser.newPage({ viewport: { width: width + 24, height: 650 } });
       const pageErrors = [];
       const writes = [];
+      const measurementCommitted = Promise.withResolvers();
+      const releaseMeasurementAck = Promise.withResolvers();
+
       page.on("pageerror", (e) => pageErrors.push(e.stack));
       page.on("console", (m) => m.type() === "error" && console.error("console", m.text()));
       await page.exposeFunction("haRequest", async (msg) => {
         const reply = await ha(msg);
-        if (msg.type === "brewery/brews/execute") writes.push({ msg, reply });
+        if (msg.type === "brewery/brews/execute") {
+          writes.push({ msg, reply });
+          if (msg.action === "measure_water_volume") {
+            measurementCommitted.resolve();
+            await releaseMeasurementAck.promise;
+          }
+        }
         return reply;
       });
       await page.route("**/fixture.js", async (route) => {
@@ -164,6 +173,21 @@ async function main() {
         );
       }
       await card.getByRole("button", { name: ru ? "Подтвердить" : "Confirm", exact: true }).click();
+      await measurementCommitted.promise;
+      try {
+        const pending = await send("brews/get", { batch_id });
+        const measurements = pending.journal
+          .flatMap(({ entries }) => entries)
+          .map(({ entry }) => entry)
+          .filter((entry) => entry.type === "measurement" && entry.metric === "volume");
+        assert.equal(measurements.length, 1);
+        assert.equal(measurements[0].value.volume.value, 4.8);
+        assert.equal(measurements[0].value.temperature.value, 4);
+        assert.equal(writes.filter(({ msg }) => msg.action === "measure_water_volume").length, 1);
+      } finally {
+        releaseMeasurementAck.resolve();
+      }
+
       await card
         .getByRole("button", {
           name: ru ? "Завершить подготовку воды" : "Finish preparing water",
