@@ -47,7 +47,11 @@ from ..documents.beerjson_export import (
     export_recipe,
     is_completed_brew,
 )
-from ..documents.beerjson_import import MissingYeastError, load_recipes
+from ..documents.beerjson_import import (
+    MissingYeastError,
+    SodaNominalVolumeError,
+    load_recipes,
+)
 from ..documents.brew_journal import BrewJournal, BrewNotStartedError
 from ..documents.carbonation_sessions import (
     AssignmentConflict,
@@ -79,7 +83,7 @@ from ..documents.recipe_water import (
     water_addition_mg_l,
 )
 from ..documents.schema_loader import DocumentValidationError, packaged_loader
-from ..documents.soda import soda_water, water_carbonation_basis
+from ..documents.soda import soda_mixture, soda_water, water_carbonation_basis
 from ..domain.calculations.carbonation import (
     NoNonnegativeGaugePressure,
     equilibrium_carbonation_vols,
@@ -395,6 +399,15 @@ def _invalid_document(
     msg_id: int,
     error: DocumentValidationError,
 ) -> None:
+    if isinstance(error, SodaNominalVolumeError):
+        _send_error(
+            connection,
+            msg_id,
+            "soda_nominal_volume",
+            "The schorle batch size at {path} must equal the declared water and juice volumes",
+            {"path": error.path},
+        )
+        return
     _send_error(
         connection,
         msg_id,
@@ -1128,7 +1141,7 @@ async def _async_planning(
             {"ingredient": error.ingredient},
         )
         return
-    except MissingYeastError as error:
+    except (MissingYeastError, SodaNominalVolumeError) as error:
         _invalid_document(connection, msg["id"], error)
         return
     except HopPlanPassportConflictError as error:
@@ -1872,8 +1885,8 @@ async def _carbonation_basis(
 
 
 def _calculate_carbonation(msg: dict[str, Any], basis: str) -> dict[str, object]:
-    if basis == "unqualified_water":
-        return {"recommendation_reason": "unqualified_water"}
+    if basis in {"unqualified_water", "unqualified_juice"}:
+        return {"recommendation_reason": basis}
     raw_fraction = msg.get("co2_fraction")
     if basis == "pure_water":
         if raw_fraction is None:
@@ -2105,8 +2118,8 @@ def _carbonation_estimates(batch: Batch) -> tuple[dict[str, float], dict[str, st
                     {"value": final["temperature_c"], "unit": "C"},
                     GaugePressure({"value": final["pressure_bar"], "unit": "bar"}),
                 )
-            elif basis == "unqualified_water":
-                reasons[key] = "unqualified_water"
+            elif basis in {"unqualified_water", "unqualified_juice"}:
+                reasons[key] = basis
             elif (fraction := final.get("co2_fraction")) is None:
                 reasons[key] = "unknown_gas"
             else:
@@ -2148,12 +2161,12 @@ def _carbonation_volume(batch: Batch) -> dict[str, float]:
     if "recipe" not in brew:
         return {}
     if brew["recipe"]["beerjson"]["type"] == "soda":
-        reading = soda_water(brew)
+        juice = bool(brew["recipe"]["beerjson"]["ingredients"]["fermentable_additions"])
+        reading = soda_mixture(brew) if juice else soda_water(brew)
         if reading is None:
             return {}
-        return {
-            "prepared_water_l": Volume(reading.to_dict()["volume"]).magnitude_in("l")
-        }
+        key = "prepared_mixture_l" if juice else "prepared_water_l"
+        return {key: Volume(reading.to_dict()["volume"]).magnitude_in("l")}
     if len(transfers(brew)) == 1 and (volume := transferred_volume_l(brew)) is not None:
         return {"transferred_volume_l": volume}
     return {}

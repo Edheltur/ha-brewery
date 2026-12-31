@@ -79,7 +79,12 @@ function retryReport() {
 }
 const display = computed(() =>
   snapshot.value
-    ? journalDisplay(i18n.value, formatting.value, snapshot.value.state.time_zone)
+    ? journalDisplay(
+        i18n.value,
+        formatting.value,
+        snapshot.value.state.time_zone,
+        snapshot.value.report.soda_mixture !== undefined,
+      )
     : undefined,
 );
 const calendar = computed(() => {
@@ -225,7 +230,18 @@ const duration = computed(() => {
           }}</ha-button>
         </ha-alert>
       </header>
-      <section v-if="snapshot.report.soda_water !== undefined">
+      <section v-if="snapshot.report.soda_mixture !== undefined">
+        <h3>{{ i18n.translateDynamic("carbonation.mixture_measured") }}</h3>
+        <p v-if="snapshot.report.soda_mixture">
+          {{ snapshot.report.soda_mixture.volume.value }}
+          {{ snapshot.report.soda_mixture.volume.unit }}
+        </p>
+        <p v-else>{{ i18n.t("ui.planning.unknown") }}</p>
+        <ha-alert alert-type="warning">{{
+          i18n.translateDynamic("carbonation.juice_storage")
+        }}</ha-alert>
+      </section>
+      <section v-else-if="snapshot.report.soda_water !== undefined">
         <h3>{{ i18n.translateDynamic("process.stages.water_mineralization.title") }}</h3>
         <p v-if="snapshot.report.soda_water">
           {{ snapshot.report.soda_water.volume.value }}

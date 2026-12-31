@@ -1596,7 +1596,9 @@ function enter(
     volume: text(
       row
         ? row.volume_l
-        : (snapshot.value?.prepared_water_l ?? snapshot.value?.transferred_volume_l),
+        : (snapshot.value?.prepared_mixture_l ??
+            snapshot.value?.prepared_water_l ??
+            snapshot.value?.transferred_volume_l),
     ),
     target: text(row ? row.target_vols : recipeTarget),
     temperature: "",
@@ -2770,8 +2772,8 @@ function acknowledgeInterrupted() {
                 <p v-if="session.forced_co2?.calculation.reason">
                   {{
                     t(
-                      session.forced_co2.calculation.reason === "unqualified_water"
-                        ? "unqualified_water"
+                      session.forced_co2.calculation.reason.startsWith("unqualified_")
+                        ? session.forced_co2.calculation.reason
                         : "forced_" + session.forced_co2.calculation.reason,
                     )
                   }}
@@ -3028,8 +3030,8 @@ function acknowledgeInterrupted() {
           <p v-if="forcedResult.calculation.reason">
             {{
               t(
-                forcedResult.calculation.reason === "unqualified_water"
-                  ? "unqualified_water"
+                forcedResult.calculation.reason.startsWith("unqualified_")
+                  ? forcedResult.calculation.reason
                   : "forced_" + forcedResult.calculation.reason,
               )
             }}

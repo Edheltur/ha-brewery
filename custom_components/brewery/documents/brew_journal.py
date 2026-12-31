@@ -434,6 +434,13 @@ class BrewJournal:
                 occurred_at=occurred_at,
                 planned_dose=recipe_dose(project_brew(batch, brew), previous),
             )
+            if (
+                entry["type"] == "ingredient_added"
+                and entry.get("ingredient_kind") == "fermentable"
+                and brew["recipe"]["beerjson"]["type"] == "soda"
+                and cast("Mapping[str, object]", entry["amount"])["value"] == 0
+            ):
+                raise ValueError("A confirmed soda juice dose must be positive")
             if "portion_id" in changes:
                 entry.pop("portion", None)
             if previous.get("automatic") and temperature_c(

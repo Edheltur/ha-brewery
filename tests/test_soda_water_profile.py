@@ -119,3 +119,39 @@ class SodaWaterProfileTest(TestCase):
         self.assertIn(beerjson["notes"], restored["notes"])
         self.assertNotIn("original_gravity", restored)
         self.assertNotIn("final_gravity", restored)
+
+    def test_schorle_requires_positive_water_and_untimed_juice_by_volume(self):
+        loader = DocumentLoader()
+        fixture = _FIXTURE.with_name("apple-schorle.beerjson.json")
+        for invalid in (
+            {"type": "sugar"},
+            {"amount": {"unit": "l", "value": 0}},
+            {"amount": {"unit": "l", "value": -1}},
+            {"amount": {"unit": "kg", "value": 1}},
+            {"amount": None},
+            {"timing": {"use": "add_to_boil"}},
+        ):
+            with self.subTest(invalid=invalid):
+                doc = json.loads(fixture.read_text(encoding="utf-8"))
+                juice = doc["beerjson"]["recipes"][0]["ingredients"][
+                    "fermentable_additions"
+                ][0]
+                juice.update(invalid)
+                with self.assertRaises(DocumentValidationError):
+                    import_recipe(json.dumps(doc), 0, loader=loader)
+        doc = json.loads(fixture.read_text(encoding="utf-8"))
+        (source,) = doc["beerjson"]["recipes"]
+        source["carbonation"] = 0
+        source["ingredients"].pop("water_additions")
+        source["ingredients"]["fermentable_additions"][0]["amount"]["value"] = 0.25
+        recipe = import_recipe(json.dumps(doc), 0, loader=loader)
+        self.assertEqual(recipe["carbonation"], 0)
+        self.assertEqual(
+            water_volume_defaults(
+                loader.recipe_payload({"id": "schorle", "beerjson": recipe})
+            ),
+            (0.75, 0, 0),
+        )
+        source["batch_size"]["value"] = 0.25
+        with self.assertRaises(DocumentValidationError):
+            import_recipe(json.dumps(doc), 0, loader=loader)

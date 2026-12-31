@@ -31,7 +31,14 @@ const props = defineProps<{
   readSnapshot?: () => Promise<BrewState>;
 }>();
 const { hass, i18n, formatting, dark, canBrew } = useRecipeScreenUi();
-const display = computed(() => journalDisplay(i18n.value, formatting.value, props.state.time_zone));
+const display = computed(() =>
+  journalDisplay(
+    i18n.value,
+    formatting.value,
+    props.state.time_zone,
+    props.state.journal.some((row) => row.stage === "water_preparation"),
+  ),
+);
 const elapsed = useBrewClock();
 const currentDuration = computed(() => {
   const seconds = elapsed?.value;

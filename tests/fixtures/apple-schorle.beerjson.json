@@ -1,0 +1,79 @@
+{
+  "beerjson": {
+    "version": 3,
+    "recipes": [
+      {
+        "name": "Яблочный шорле",
+        "author": "edheltur",
+        "type": "soda",
+        "batch_size": {
+          "value": 1,
+          "unit": "l"
+        },
+        "efficiency": {
+          "brewhouse": {
+            "value": 0,
+            "unit": "%"
+          }
+        },
+        "carbonation": 2.5,
+        "notes": "Пастеризованный яблочный сок. Цвет и выход сока — авторские оценки для BeerJSON. 2,5 vols — экспериментальная цель.",
+        "ingredients": {
+          "fermentable_additions": [
+            {
+              "name": "Пастеризованный яблочный сок",
+              "type": "juice",
+              "amount": {
+                "unit": "l",
+                "value": 0.5
+              },
+              "color": {
+                "unit": "EBC",
+                "value": 4
+              },
+              "yield": {
+                "fine_grind": {
+                  "unit": "%",
+                  "value": 11
+                }
+              }
+            }
+          ],
+          "water_additions": [
+            {
+              "name": "Контрольная вода для шорле",
+              "amount": {
+                "value": 0.5,
+                "unit": "l"
+              },
+              "sodium": {
+                "unit": "mg/l",
+                "value": 0
+              },
+              "bicarbonate": {
+                "unit": "mg/l",
+                "value": 0
+              },
+              "chloride": {
+                "unit": "mg/l",
+                "value": 0
+              },
+              "calcium": {
+                "unit": "mg/l",
+                "value": 23.28
+              },
+              "sulfate": {
+                "unit": "mg/l",
+                "value": 55.8
+              },
+              "magnesium": {
+                "unit": "mg/l",
+                "value": 0
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}
