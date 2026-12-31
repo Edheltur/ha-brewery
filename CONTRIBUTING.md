@@ -58,10 +58,13 @@ just build check-package
 
 При открытии или обновлении PR и при push в `master` **Build brewery** и **Hassfest** пропускаются, если весь diff состоит из файлов корневого каталога `docs/` любого типа (включая SVG-макеты) и/или файлов `.md` в любых каталогах. Любой файл вне `docs/`, кроме `.md`, сохраняет запуск обеих проверок; отдельный коммит документации в PR с изменениями кода не отменяет их. При новом запуске Build, Hassfest или Chromium для того же PR GitHub отменяет предыдущий прогон этого же workflow. Прогоны на `master`, ручные запуски и проверки при выпуске друг друга не отменяют.
 
+<a name="ui-gallery"></a>
+
 ### Автономный браузерный стенд
 
 После `just setup` выполните `just build-preview` и `just serve-preview`.
-Откройте [стенд](http://127.0.0.1:4182/ha-brewery/preview/?batchNavigation)
+Для галереи откройте [локальный каталог состояний](http://127.0.0.1:4182/ha-brewery/preview/gallery/).
+Для существующих сравнений откройте [стенд](http://127.0.0.1:4182/ha-brewery/preview/?batchNavigation)
 или [сценарий измерений](http://127.0.0.1:4182/ha-brewery/preview/?brew&measurements&measurementStage=boil).
 `just serve-preview 4183` меняет порт. Сборка заменяет предыдущую копию в
 `dist/preview/ha-brewery/preview/` после подготовки ресурсов. Любой обычный
@@ -76,6 +79,20 @@ HTTP-сервер может раздавать `dist/preview/` как коре�
 и сохраните результат в `ha-chunks.json` рядом с `serve.py`. Статическая сборка
 и Chromium CI проверяют список по установленному пакету. Команды Chromium и методика
 замеров приведены в [BREW-0362](docs/tasks/BREW-0362.md).
+
+Реестр галереи находится в [gallery/scenes.js](frontend/tests/fixtures/action-menus/gallery/scenes.js).
+Сохраняйте ID опубликованных сценариев. Для нового состояния добавьте названия RU/EN,
+переиспользуйте общую фикстуру и задайте начальный стек карточки. Если нужна открытая
+форма, подготовьте её в `gallery/setup.js` после загрузки родительского экрана.
+Для проверки добавьте признак ожидаемого production DOM в `frontend/tests/visual/gallery.cjs`.
+Профили языка, темы и viewport остаются общими.
+
+После `just build-preview` выполните `bash frontend/tests/visual/gallery-check.sh`
+с `BREW_PLAYWRIGHT` и `BREW_CHROMIUM` из [инструкции Chromium](frontend/tests/visual/README.md).
+Команда поднимает две локальные раздачи на 48184 и 48185, проверяет сценарии
+и сохраняет smoke и бюджет передачи в `dist/gallery-evidence/`. Ту же команду
+запускает workflow UI gallery. Для переключения и сброса создаётся новое превью
+с собственным состоянием. Настройки из ссылки содержат только ID и профиль.
 
 ### Карточка Lovelace
 

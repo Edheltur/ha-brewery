@@ -76,7 +76,7 @@ function exportDocument() {
 
 export const recipeHandlers = {
   "brewery/recipes/list"() {
-    return brew || (buttonStyles && params.has("empty"))
+    return brew || params.has("empty")
       ? []
       : [
           { id: "stout", name: "Dry stout", revision: 1, glass: "pint" },

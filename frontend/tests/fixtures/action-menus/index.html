@@ -37,4 +37,12 @@
   }
 </style>
 <main></main>
-<script type="module" src="./fixture.js"></script>
+<script type="module">
+  import("./fixture.js").catch((error) => {
+    const message = document.createElement("p");
+    message.setAttribute("role", "alert");
+    message.textContent = error.message;
+    document.querySelector("main").prepend(message);
+    throw error;
+  });
+</script>

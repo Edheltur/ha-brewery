@@ -1,5 +1,6 @@
 import {
   params,
+  scene,
   language,
   buttonStyles,
   batchStatus,
@@ -164,12 +165,17 @@ function additionProjection(stage) {
 const spargeProgressScenario = params.has("spargeProgress");
 const sparge = (added_l) => ({ added_l, planned_l: 8, remaining_l: 8 - added_l });
 const measurementStates = params.has("measurements")
-  ? await fetch("./measurement-states.json").then((response) => response.json())
+  ? await fetch("./measurement-states.json").then((response) => {
+      if (!response.ok)
+        throw Error(`Failed to load measurement-states.json: HTTP ${response.status}`);
+      return response.json();
+    })
   : undefined;
-let state =
-  measurementStates?.[
-    params.get("measurementStage") ?? (params.has("heatMeasurements") ? "heatCooling" : "boil")
-  ] ?? snapshot("lautering");
+const measurementStage =
+  params.get("measurementStage") ?? (params.has("heatMeasurements") ? "heatCooling" : "boil");
+if (scene && measurementStates && !measurementStates[measurementStage])
+  throw Error(`Missing fixture stage in measurement-states.json: ${measurementStage}`);
+let state = measurementStates?.[measurementStage] ?? snapshot("lautering");
 if (spargeProgressScenario) state.sparge = sparge(2);
 if (params.has("spacingJournal")) {
   const common = { stage: state.stage, occurred_at: date };

@@ -1,0 +1,89 @@
+:root {
+  font:
+    1rem system-ui,
+    sans-serif;
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+body {
+  margin: 0;
+  background: Canvas;
+  color: CanvasText;
+}
+header,
+aside,
+form,
+.actions,
+#error,
+#feedback {
+  padding: 0.75rem;
+}
+header,
+aside {
+  border-block-end: 1px solid GrayText;
+}
+h1,
+#build {
+  margin: 0;
+}
+#build {
+  overflow-wrap: anywhere;
+}
+.layout {
+  display: grid;
+  grid-template-columns: minmax(12rem, 17rem) minmax(0, 1fr);
+}
+aside {
+  border-inline-end: 1px solid GrayText;
+}
+nav ul {
+  padding-inline-start: 1.25rem;
+}
+nav a {
+  display: block;
+  padding-block: 0.25rem;
+}
+nav a[aria-current="page"] {
+  font-weight: bold;
+}
+form,
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem;
+}
+form label {
+  display: grid;
+}
+button,
+select,
+input {
+  font: inherit;
+  min-height: 2rem;
+}
+#search {
+  box-sizing: border-box;
+  width: 100%;
+}
+#preview {
+  overflow: auto;
+}
+iframe {
+  display: block;
+  border: 0;
+  height: max(540px, 75dvh);
+  background: Canvas;
+  margin-inline: auto;
+}
+@media (max-width: 700px) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  nav {
+    max-height: 14rem;
+    overflow: auto;
+  }
+}
