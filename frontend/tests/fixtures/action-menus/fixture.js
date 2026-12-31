@@ -250,6 +250,7 @@ if (startHop !== null) window.fixture.request = callWS;
 const cardType = params.has("managePassports") ? "brewery-hop-packages-card" : "brewery-card";
 const initialRecipe = params.get("pocRecipe");
 const initialSession = params.get("initialCarbonation");
+const initialOverview = params.has("initialCarbonationOverview");
 const initialEntries =
   initialSession !== null
     ? [
@@ -257,7 +258,7 @@ const initialEntries =
         {
           key: 1,
           screen: { name: "planning", recipeId: "stout", batchId: "batch-1" },
-          context: { tab: "carbonation" },
+          context: { tab: initialOverview ? "overview" : "carbonation" },
         },
         {
           key: 2,
@@ -279,7 +280,7 @@ const initialEntries =
 const el = initialEntries
   ? cardModule.createBreweryCard(document, cardType, {
       entries: initialEntries,
-      cursor: initialEntries.length - 1,
+      cursor: params.has("initialCarbonationParent") ? 1 : initialEntries.length - 1,
       nextKey: initialEntries.length,
     })
   : document.createElement(cardType);
@@ -350,7 +351,24 @@ window.fixture.environment = () => ({
   dark: client.themes.darkMode,
   zone: client.config.time_zone,
 });
-document.querySelector("main").append(el);
+if (params.has("holdInitialCarbonation")) carbonationControls.holdNextCarbonationRead();
+const main = document.querySelector("main");
+main.append(el);
+if (params.has("secondInitialCard")) {
+  const second = cardModule.createBreweryCard(document, "brewery-card", {
+    entries: [
+      { key: 0, screen: { name: "catalog" } },
+      { key: 1, screen: { name: "recipe", id: "stout" } },
+    ],
+    cursor: 1,
+    nextKey: 2,
+  });
+  second.setConfig({});
+  second.layout = "panel";
+  second.preview = false;
+  second.hass = client;
+  main.append(second);
+}
 el.addEventListener("show-dialog", async ({ detail }) => {
   await detail.dialogImport();
   const dialog = document.createElement(detail.dialogTag);

@@ -560,20 +560,29 @@ it("validates and copies the explicit route independently of session restoration
   const batch = {
     key: 3,
     screen: { name: "planning" as const, recipeId: "recipe", batchId: "batch" },
-    context: { tab: "carbonation" },
+    context: { tab: "overview" },
   };
   const detail = {
     key: 5,
     screen: { ...batch.screen, planningKey: 3, carbonation: { sessionId: "session" } },
   };
   const route = { entries: [root, batch, detail], cursor: 2, nextKey: 7 };
+  const atParent = { ...route, cursor: 1 };
+  const parent = initialNavigationStack(atParent, "brewery-card");
+  expect(parent).toMatchObject(atParent);
+  const fromParent = createCardNavigation(parent);
+  expect(fromParent.state.get()).toMatchObject({ key: 3, canForward: true });
+  fromParent.forward();
+  expect(fromParent.state.get()).toMatchObject({ key: 5, screen: detail.screen });
+  fromParent.back();
+  expect(fromParent.state.get()).toMatchObject({ key: 3, context: { tab: "overview" } });
   const accepted = initialNavigationStack(route, "brewery-card");
   expect(accepted).toMatchObject(route);
   expect(accepted?.entries[2].screen).not.toBe(detail.screen);
   const first = createCardNavigation(accepted);
   const second = createCardNavigation(initialNavigationStack(route, "brewery-card"));
   first.back();
-  expect(first.state.get()).toMatchObject({ key: 3, context: { tab: "carbonation" } });
+  expect(first.state.get()).toMatchObject({ key: 3, context: { tab: "overview" } });
   expect(second.state.get()).toMatchObject({ key: 5, canBack: true });
   first.forward();
   expect(first.state.get().key).toBe(5);

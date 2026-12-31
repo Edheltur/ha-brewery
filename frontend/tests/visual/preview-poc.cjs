@@ -329,13 +329,14 @@ async function observe(context, base, scenario, profile, cache) {
 async function checkInitialCarbonation(browser, base) {
   const page = await browser.newPage();
   const url = new URL(
-    "?batch=completed&lang=en&primingVisual&carbonationActions&initialCarbonation=session-a",
+    "?batch=completed&lang=en&primingVisual&carbonationActions&initialCarbonation=session-a&initialCarbonationOverview",
     base,
   );
   const marker = () => page.evaluate(() => history.state?.["ha-brewery/navigation"]);
-  const card = page.locator("brewery-card");
+  const card = page.locator("brewery-card").first();
   const panel = card.locator("#batch-panel-carbonation");
   const tab = card.locator("#batch-tab-carbonation");
+  const overview = card.locator("#batch-tab-overview");
   const back = card.locator(".navigation ha-button").first();
   const details = panel.locator("h4").first();
   const row = panel.locator('ha-list-item-button[data-session-id="session-a"]');
@@ -357,6 +358,9 @@ async function checkInitialCarbonation(browser, base) {
     await page.goForward();
     await details.waitFor();
     await back.click();
+    assert.equal(await overview.getAttribute("aria-selected"), "true");
+    assert.equal(await details.isVisible(), false);
+    await tab.click();
     await row.waitFor();
     assert.equal(await marker(), undefined);
     await row.click();
@@ -364,8 +368,12 @@ async function checkInitialCarbonation(browser, base) {
     const opened = await marker();
     assert.equal(opened.base, 1);
     assert.equal(opened.key, 3);
-    await page.goBack();
-    await row.waitFor();
+    await overview.click();
+    await page.waitForFunction(() => history.state?.["ha-brewery/navigation"]?.key === 1);
+    await page.waitForFunction(
+      (node) => node.getAttribute("aria-selected") === "true",
+      await overview.elementHandle(),
+    );
     await page.goForward();
     await details.waitFor();
     assert.deepEqual(await marker(), opened);
@@ -373,16 +381,61 @@ async function checkInitialCarbonation(browser, base) {
 
     const missing = new URL(url);
     missing.searchParams.set("initialCarbonation", "missing-session");
+    missing.searchParams.delete("initialCarbonationOverview");
     await page.goto(missing.href);
     await row.waitFor();
     assert.equal(await marker(), undefined);
     assert.deepEqual(await page.evaluate(() => fixture.carbonationWrites), []);
-    await page.goto(url.href);
-    await details.waitFor();
+    const parent = new URL(url);
+    parent.searchParams.set("initialCarbonationParent", "");
+    await page.goto(parent.href);
+    await overview.waitFor();
+    assert.equal(await overview.getAttribute("aria-selected"), "true");
+    assert.deepEqual(await page.evaluate(() => fixture.carbonationReads), []);
+    assert.equal(await details.isVisible(), false);
     assert.equal(await marker(), undefined);
+    await tab.click();
+    await row.click();
+    await details.waitFor();
+    assert.equal((await marker()).key, 3);
+    await page.goBack();
+    await row.waitFor();
+    await page.goForward();
+    await details.waitFor();
+    assert.deepEqual(await page.evaluate(() => fixture.carbonationWrites), []);
+
+    const held = new URL(url);
+    held.searchParams.set("initialCarbonation", "second-a");
+    held.searchParams.set("holdInitialCarbonation", "");
+    held.searchParams.set("secondInitialCard", "");
+    await page.goto(held.href);
+    const second = page.locator("brewery-card").nth(1);
+    const recipe = second.getByRole("heading", { name: "Dry stout", exact: true });
+    await recipe.waitFor();
+    await page.waitForFunction(() => fixture.carbonationReads.includes("batch-1"));
+    const heldLength = await page.evaluate(() => history.length);
+    assert.equal(await details.isVisible(), false);
+    await back.click();
+    assert.equal(await overview.getAttribute("aria-selected"), "true");
+    await page.evaluate(async () => {
+      fixture.releaseCarbonationRead();
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    });
+    assert.equal(await details.isVisible(), false);
+    assert.equal(await card.getByText("Obsolete connection reply", { exact: false }).count(), 0);
+    assert.equal(await recipe.isVisible(), true);
+    await tab.click();
+    await panel.locator('[data-session-id="second-a"]').click();
+    await details.waitFor();
+    assert.doesNotMatch(await details.innerText(), /Obsolete connection reply/);
+    await second.getByRole("button", { name: "Return to catalog" }).click();
+    await second.locator(".recipes").waitFor();
+    assert.equal(await details.isVisible(), true);
+    assert.equal((await marker()).key, 3);
+    assert.equal(await page.evaluate(() => history.length), heldLength + 1);
     assert.deepEqual(await page.evaluate(() => fixture.carbonationWrites), []);
     console.log(
-      "Explicit carbonation: direct read, internal Back, browser Back/Forward, missing session and fresh instance passed",
+      "Explicit carbonation: both cursors, source tab, real Back/Forward, missing session, late GET and same-document isolation passed",
     );
   } finally {
     await page.close();

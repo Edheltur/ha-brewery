@@ -231,7 +231,6 @@ function decodeStack(
       carbonationScreen(parent) ||
       parent.batchId !== nested.batchId ||
       parent.recipeId !== nested.recipeId ||
-      (explicit && entries[root].context?.tab !== "carbonation") ||
       (nested.carbonation.sessionId && nested.carbonation.editor
         ? previousNested?.planningKey !== nested.planningKey ||
           previousNested.carbonation.sessionId !== nested.carbonation.sessionId ||
