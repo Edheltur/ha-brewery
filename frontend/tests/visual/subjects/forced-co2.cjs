@@ -70,8 +70,19 @@ module.exports = {
         ];
         return response;
       };
+      const reserve = "sensor.cylinder_c_gas_remaining_purge_station_backup_brewery";
       node.hass = {
         ...client,
+        states: {
+          ...client.states,
+          [reserve]: {
+            ...client.states[reserve],
+            entity_id: reserve,
+            attributes: {
+              friendly_name: "CO₂ Reserve Cylinder · Fermentation and Packaging Station",
+            },
+          },
+        },
         async callWS(message) {
           if (message.type === "brewery/carbonation/get") return read(message);
           if (message.type === "brewery/carbonation/forced_co2_preview") {
@@ -215,22 +226,29 @@ module.exports = {
     const cylinder = picker("cylinder");
     const low = editor.getByText(await label("forced_cylinder_low"), { exact: true });
     const freshness = await label("linked_gravity_freshness_unknown");
-    const cylinderName = await label("forced_cylinder");
     const balance = editor.locator("p").filter({ hasText: freshness });
     const short = "sensor.cylinder_a_gas_remaining";
     await choose(cylinder, short);
     await low.waitFor();
-    for (const [source, remaining] of [
-      ["sensor.cylinder_b_gas_remaining", 12],
-      ["sensor.cylinder_c_gas_remaining_purge_station_backup_brewery", 11],
+    for (const [source, remaining, name] of [
+      ["sensor.cylinder_b_gas_remaining", 12, "sensor.cylinder_b_gas_remaining"],
+      [
+        "sensor.cylinder_c_gas_remaining_purge_station_backup_brewery",
+        11,
+        "CO₂ Reserve Cylinder · Fermentation and Packaging Station",
+      ],
     ]) {
       await choose(cylinder, source);
       await low.waitFor({ state: "hidden" });
       await balance.waitFor();
       assert.equal(
         (await balance.textContent()).replace(/\s+/g, " ").trim(),
-        `${cylinderName} · ${remaining} ${language === "ru" ? "г" : "g"} · ${freshness}`,
+        `${name} · ${remaining} ${language === "ru" ? "г" : "g"} · ${freshness}`,
       );
+      const readingFits = await balance.evaluate(
+        (node) => node.scrollWidth <= node.clientWidth + 1,
+      );
+      assert.ok(readingFits);
       assert.equal(await editor.getByRole("status").count(), 0);
     }
     await choose(cylinder, "__none__");

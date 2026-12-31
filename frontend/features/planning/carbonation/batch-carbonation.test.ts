@@ -907,11 +907,17 @@ it.each([undefined, "2026-07-14T01:00:00Z"])(
     await ui.click(/^Record actual mass$/);
     expect(ui.field(/^Actual total supplied/).value).toBe("0");
     ui.input(/^Actual total supplied/, "1,125");
+    ui.callWS.mockRejectedValueOnce({ code: "invalid_carbonation" });
+    await ui.click(/^Save actual mass$/);
+    expect(ui.root.querySelector('[role="alert"]')).toBeTruthy();
+    expect(ui.rows.get("A")).toEqual([entry]);
+    expect(ui.field(/^Actual total supplied/).value).toBe("1,125");
     await ui.click(/^Save actual mass$/);
     await ui.click(/^Record actual mass$/);
     expect(ui.field(/^Actual total supplied/).value).toBe("1.125");
-    expect(ui.writes()).toHaveLength(1);
-    expect(ui.writes()[0]?.forced_co2_inputs).toBeUndefined();
+    expect(ui.writes()).toHaveLength(2);
+    expect(ui.writes()[0]).toEqual(ui.writes()[1]);
+    expect(ui.writes()[1]?.forced_co2_inputs).toBeUndefined();
     expect(ui.rows.get("A")).toEqual([{ ...entry, forced_actual_mass_g: 1.125 }]);
     expect(ui.preview).not.toHaveBeenCalled();
   },

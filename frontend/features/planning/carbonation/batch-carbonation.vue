@@ -564,11 +564,14 @@ const cylinder = ref("");
 let forcedSequence = 0;
 const gasInventory = computed(() => snapshot.value?.gas_inventory ?? []);
 const noSelection = "__none__";
+function cylinderLabel(id: string) {
+  return hass.value?.states?.[id]?.attributes?.friendly_name?.trim() || id;
+}
 const cylinderOptions = computed(() => [
   { value: noSelection, label: t("unknown") ?? "" },
   ...gasInventory.value.map(({ entity_id }) => ({
     value: entity_id,
-    label: hass.value?.states?.[entity_id]?.attributes?.friendly_name?.trim() || entity_id,
+    label: cylinderLabel(entity_id),
   })),
 ]);
 const valveOptions = computed(() => [
@@ -769,7 +772,7 @@ function saveForced() {
       if (actual === undefined || actual < 0) throw new Error("Invalid actual mass");
       void mutate(row.id, { ...row, forced_actual_mass_g: actual });
     } catch {
-      error.value = "invalid";
+      error.value = "forced_invalid";
     }
   }
 }
@@ -2963,8 +2966,8 @@ function acknowledgeInterrupted() {
           cylinder = $event.detail.value === noSelection ? '' : String($event.detail.value ?? '')
         "
       />
-      <p v-if="gasRemaining !== undefined">
-        {{ t("forced_cylinder") }} · {{ forcedGrams(gasRemaining) }} ·
+      <p v-if="gasRemaining !== undefined" class="forced-cylinder-reading">
+        {{ cylinderLabel(cylinder) }} · {{ forcedGrams(gasRemaining) }} ·
         {{ t("linked_gravity_freshness_unknown") }}
       </p>
       <p
