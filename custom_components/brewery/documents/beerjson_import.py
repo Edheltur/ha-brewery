@@ -2,10 +2,11 @@
 
 # Relative imports work in both the source tree and release ZIP.
 # ruff: noqa: TID252
+from math import isclose
 from typing import TYPE_CHECKING
 
-from ..domain.calculations.water_volumes import soda_recipe_water_l
-from ..domain.quantities import is_mass
+from ..domain.calculations.water_volumes import soda_juice_l, soda_recipe_water_l
+from ..domain.quantities import Volume, is_mass
 from .export_water import is_replaced_preparation_salt
 from .recipe_water import water_addition_mg_l
 from .schema_loader import DocumentValidationError
@@ -17,6 +18,10 @@ if TYPE_CHECKING:
 
 class MissingYeastError(DocumentValidationError):
     """The recipe lacks a culture that can be recorded at transfer."""
+
+
+class SodaNominalVolumeError(DocumentValidationError):
+    """The author's nominal volume disagrees with the declared charges."""
 
 
 def require_yeast(recipe: RecipeType, path: str) -> None:
@@ -51,16 +56,14 @@ def validate_soda_recipe(recipe: RecipeType, path: str) -> None:
                 "Soda requires a positive volume of ready-to-use pasteurized juice "
                 "without a timed addition",
             )
-    if juices and soda_recipe_water_l(recipe) <= 0:
-        raise DocumentValidationError(
-            f"{path}.batch_size", "Schorle requires a positive water charge"
-        )
     profiles = ingredients.get("water_additions", ())
     if len(profiles) > 1:
         raise DocumentValidationError(
             f"{path}.ingredients.water_additions",
             "Mineral water uses a single target profile",
         )
+    if juices:
+        _validate_soda_nominal(recipe, path)
     for index, addition in enumerate(ingredients.get("miscellaneous_additions", ())):
         name = addition["name"]
         amount = addition["amount"]
@@ -100,6 +103,23 @@ def validate_soda_recipe(recipe: RecipeType, path: str) -> None:
         raise DocumentValidationError(
             f"{path}.carbonation", "Carbonation must be nonnegative"
         )
+
+
+def _validate_soda_nominal(recipe: RecipeType, path: str) -> None:
+    profiles = recipe["ingredients"].get("water_additions", ())
+    water_l = soda_recipe_water_l(recipe)
+    if water_l <= 0:
+        raise DocumentValidationError(
+            f"{path}.batch_size", "Schorle requires a positive water charge"
+        )
+    if profiles and "amount" in profiles[0]:
+        nominal_l = Volume(recipe["batch_size"]).magnitude_in("l")
+        component_l = water_l + soda_juice_l(recipe)
+        if not isclose(nominal_l, component_l, rel_tol=1e-12):
+            raise SodaNominalVolumeError(
+                f"{path}.batch_size",
+                f"Schorle batch size ({nominal_l:g} L) must equal the declared water and juice ({component_l:g} L)",
+            )
 
 
 def _validate_text(value: object, path: str) -> None:

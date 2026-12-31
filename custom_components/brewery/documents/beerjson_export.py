@@ -189,15 +189,12 @@ def _export_soda(
     report: BrewReport | None,
 ) -> RecipeExport:
     """Export water or juice charges without session-derived targets."""
-    if recipe["ingredients"]["fermentable_additions"]:
+    schorle = bool(recipe["ingredients"]["fermentable_additions"])
+    if schorle and batch is not None:
         water_l = soda_recipe_water_l(recipe)
         if plan is not None and (water := plan.get("mash_water_volume")) is not None:
             water_l = TemperedVolume(water).liters_at(REFERENCE_TEMPERATURE_C)
-        if (
-            batch is not None
-            and report is not None
-            and "recipe" in (brew := batch["brew"])
-        ):
+        if report is not None and "recipe" in (brew := batch["brew"]):
             _apply_additions(recipe, report, None, notes, non_grain=True)
             if (mixture := soda_mixture(brew)) is not None:
                 mixture_volume = mixture.to_dict()["volume"]
@@ -211,7 +208,7 @@ def _export_soda(
         recipe["batch_size"] = {"unit": "l", "value": water_l + soda_juice_l(recipe)}
         if additions := recipe["ingredients"].get("water_additions"):
             additions[0]["amount"] = {"unit": "l", "value": water_l}
-    elif batch is not None and report is not None:
+    elif not schorle and batch is not None and report is not None:
         brew = batch["brew"]
         if "recipe" in brew and (reading := soda_water(brew)) is not None:
             measured = reading.to_dict()
@@ -228,7 +225,7 @@ def _export_soda(
         profile = water_addition(
             original["name"] if original else "Mineral water profile",
             targets,
-            soda_recipe_water_l(recipe),
+            None if schorle and batch is None else soda_recipe_water_l(recipe),
         )
         recipe["ingredients"]["water_additions"] = [
             {**original, **profile} if original is not None else profile

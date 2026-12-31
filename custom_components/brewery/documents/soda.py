@@ -27,6 +27,14 @@ def soda_water(brew: StartedBrew) -> TemperedVolume | None:
 
 def soda_mixture(brew: StartedBrew) -> TemperedVolume | None:
     """Return a finished mixture measured at the reference temperature."""
+    expected = brew["recipe"]["beerjson"]["ingredients"]["fermentable_additions"]
+    confirmed = {
+        row["recipe_addition_index"]
+        for row in brew["journal"]
+        if row["type"] == "ingredient_added" and row["ingredient_kind"] == "fermentable"
+    }
+    if not expected or not confirmed.issuperset(range(len(expected))):
+        return None
     for _, _, row in reversed(journal_order(brew)):
         if row["stage"] != "mixing":
             continue

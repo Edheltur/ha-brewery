@@ -71,6 +71,7 @@ export function brewDisplay(
   i18n: BreweryLocalization,
   preferences: DisplayPreferences,
   zone: string,
+  soda = false,
 ) {
   const format = createQuantityFormatter(i18n, preferences.language, preferences.numberFormat);
   const localize = i18n.translateOptional;
@@ -368,10 +369,12 @@ export function brewDisplay(
     temperedVolume,
     hint,
     timing,
-    stage: (name: string) =>
-      name === "mixing" || name === "heating"
+    stage: (name: string) => {
+      if (soda && name === "mixing") return requiredLabel("carbonation.juice_mixing", name);
+      return name === "mixing" || name === "heating"
         ? requiredLabel(`brew.preparation.${name}`, name)
-        : requiredLabel(`process.stages.${name}.title`, name),
+        : requiredLabel(`process.stages.${name}.title`, name);
+    },
     eventTime: (value: string) => eventTime(value) ?? "—",
     plannedTime: (value: string) =>
       Number.isFinite(Date.parse(value)) ? plannedTime.format(new Date(value)) : undefined,
@@ -390,8 +393,9 @@ export function journalDisplay(
   i18n: BreweryLocalization,
   preferences: DisplayPreferences,
   zone: string,
+  soda = false,
 ) {
-  const display = brewDisplay(i18n, preferences, zone);
+  const display = brewDisplay(i18n, preferences, zone, soda);
   // Only format the initial planned dose. BreweryForm keeps the exact number until edited.
   function plannedDoseFormatter({ entry, ingredient }: JournalEntry) {
     const plan = ingredient?.amount;

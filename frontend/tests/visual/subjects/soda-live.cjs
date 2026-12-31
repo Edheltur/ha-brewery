@@ -125,6 +125,13 @@ async function main() {
         .click({ timeout: 20000 });
       const card = page.locator("brewery-card");
       const ru = lang === "ru";
+      async function assertSchorleControls() {
+        assert.doesNotMatch(
+          await card.innerText(),
+          /\b(?:OG|FG|IBU|SG|ABV)\b|efficiency|КПД|fermenter|фермент[её]р|original gravity|final gravity|начальная плотность|конечная плотность|гидромодуль|mash ratio/i,
+        );
+        assert.equal(await card.locator("#batch-tab-fermentation").count(), 0);
+      }
       await card.locator("#batch-tab-technology").click();
       if (schorle) {
         const plan = card
@@ -135,7 +142,11 @@ async function main() {
         await plan.waitFor();
         assert.match(await plan.innerText(), /5\s*(?:l|л).*1:1/is);
         await card.getByText(ru ? /Храните в холодильнике/ : /Keep refrigerated/).waitFor();
-        assert.equal(await card.locator("#batch-tab-fermentation").count(), 0);
+        await assertSchorleControls();
+        assert.equal(
+          await plan.locator("dd").evaluate((node) => getComputedStyle(node).fontSize),
+          "28px",
+        );
       }
       await card.getByText(ru ? "Открыть варку" : "Open brew", { exact: true }).click();
       for (const label of ru
@@ -174,6 +185,10 @@ async function main() {
           })
           .click();
         await card.getByText(ru ? /Храните в холодильнике/ : /Keep refrigerated/).waitFor();
+        await card
+          .getByRole("heading", { name: ru ? "Смешивание напитка" : "Mixing the drink" })
+          .waitFor();
+        await assertSchorleControls();
         const addition = card.getByRole("checkbox", { name: /Пастеризованный яблочный сок/ });
         await addition.and(card.locator("input:not(:disabled)")).press("Space");
         await card
@@ -258,6 +273,7 @@ async function main() {
       assert.match(waterReport, /4[.,]8/);
       assert.match(waterReport, schorle ? /20\s*(?:°)?C/ : /4\s*(?:°)?C/);
       assert.doesNotMatch(waterReport, /OG|FG|IBU|efficiency|КПД/i);
+      if (schorle) await assertSchorleControls();
       await card
         .getByRole("button", { name: ru ? "Детали партии" : "Batch details", exact: true })
         .click();

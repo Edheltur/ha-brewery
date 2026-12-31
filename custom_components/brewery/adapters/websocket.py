@@ -47,7 +47,11 @@ from ..documents.beerjson_export import (
     export_recipe,
     is_completed_brew,
 )
-from ..documents.beerjson_import import MissingYeastError, load_recipes
+from ..documents.beerjson_import import (
+    MissingYeastError,
+    SodaNominalVolumeError,
+    load_recipes,
+)
 from ..documents.brew_journal import BrewJournal, BrewNotStartedError
 from ..documents.carbonation_sessions import (
     AssignmentConflict,
@@ -395,6 +399,15 @@ def _invalid_document(
     msg_id: int,
     error: DocumentValidationError,
 ) -> None:
+    if isinstance(error, SodaNominalVolumeError):
+        _send_error(
+            connection,
+            msg_id,
+            "soda_nominal_volume",
+            "The schorle batch size at {path} must equal the declared water and juice volumes",
+            {"path": error.path},
+        )
+        return
     _send_error(
         connection,
         msg_id,
@@ -1128,7 +1141,7 @@ async def _async_planning(
             {"ingredient": error.ingredient},
         )
         return
-    except MissingYeastError as error:
+    except (MissingYeastError, SodaNominalVolumeError) as error:
         _invalid_document(connection, msg["id"], error)
         return
     except HopPlanPassportConflictError as error:

@@ -79,7 +79,12 @@ function retryReport() {
 }
 const display = computed(() =>
   snapshot.value
-    ? journalDisplay(i18n.value, formatting.value, snapshot.value.state.time_zone)
+    ? journalDisplay(
+        i18n.value,
+        formatting.value,
+        snapshot.value.state.time_zone,
+        snapshot.value.report.soda_mixture !== undefined,
+      )
     : undefined,
 );
 const calendar = computed(() => {

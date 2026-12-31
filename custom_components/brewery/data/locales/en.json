@@ -1516,6 +1516,7 @@
     "mixture_measured": "Finished mixture at 20 °C",
     "mixture_nominal": "Nominal mixture",
     "juice_volume": "Juice",
+    "juice_mixing": "Mixing the drink",
     "juice_storage": "Use clean equipment and pasteurized juice. Keep refrigerated. Accidental fermentation can increase pressure even without added yeast.",
     "unqualified_juice": "CO₂ estimates are unavailable for mixtures with juice. Record forced carbonation manually.",
     "unqualified_water": "Estimate unavailable for this mineral composition. You can record carbonation manually.",

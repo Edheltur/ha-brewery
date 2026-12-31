@@ -952,6 +952,7 @@
         "unqualified_water",
         "unqualified_juice",
         "juice_storage",
+        "juice_mixing",
         "juice_volume",
         "mixture_nominal",
         "mixture_measured",
@@ -1135,7 +1136,7 @@
         "before",
         "after"
       ],
-      "maxProperties": 225
+      "maxProperties": 226
     },
     "batch": {
       "type": "object",

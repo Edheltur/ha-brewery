@@ -59,7 +59,14 @@ const props = defineProps<{
   mutate: (request: BrewRequest, isCurrent?: () => boolean) => Promise<BrewMutation>;
 }>();
 const { opening, hass, i18n, formatting, dark, canBrew } = useRecipeScreenUi();
-const display = computed(() => brewDisplay(i18n.value, formatting.value, props.state.time_zone));
+const display = computed(() =>
+  brewDisplay(
+    i18n.value,
+    formatting.value,
+    props.state.time_zone,
+    props.state.journal.some((row) => row.stage === "water_preparation"),
+  ),
+);
 const spargeVolumes = computed(() => {
   const progress = props.state.sparge;
   if (progress)
