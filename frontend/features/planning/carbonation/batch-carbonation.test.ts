@@ -1090,7 +1090,7 @@ it("keeps unavailable priming doses distinct and conditional zero explicit", asy
       return { residual_vols, reason: "fermentation_unfinished" };
     if (volume_l === undefined || residual_vols === undefined)
       return { residual_vols, reason: "missing_inputs" };
-    return { residual_vols: priming.residual_vols, mass_g: 0, reason: "target_exceeded" };
+    return { residual_vols, mass_g: 0, reason: "target_exceeded" };
   });
   const result = () => ui.root.textContent;
   await ui.click(/^New session$/);
