@@ -325,7 +325,7 @@ module.exports = async function carbonationMetrics(page, url, width, language, d
   const nextProbe = "sensor.second_long_conditioning_station_beer_temperature";
   const advance = (minute) => page.clock.setFixedTime(new Date(`2026-10-25T02:${minute}:00Z`));
   const selectProbe = (value) =>
-    form.locator('ha-selector[name="beer-temperature-sensor"]').evaluate(
+    form.locator("ha-selector").evaluate(
       (node, value) =>
         node.dispatchEvent(
           new CustomEvent("value-changed", {
@@ -382,25 +382,27 @@ module.exports = async function carbonationMetrics(page, url, width, language, d
   await advance("13");
   await (await button("finish")).click();
   const completed = await save("finish");
-  assert.equal(completed.ended_at, "2026-10-25T02:13:00.000Z");
+  assert.equal(new Date(completed.ended_at).toISOString(), "2026-10-25T02:13:00.000Z");
   assert.deepEqual(completed.facts.at(-1), captured);
   assert.equal(await (await button("equipment")).count(), 0);
 
   await back.click();
   await panel.locator('[data-session-id="active-spunding"]').click();
+  await history
+    .getByRole("button", { name: await label("equipment_history"), exact: true })
+    .click();
   const readback = await page.evaluate(() => fixture.metricsReadback());
   assert.deepEqual(
     readback.batch.carbonations.find(({ id }) => id === "active-spunding"),
     completed,
   );
-  await history
-    .getByRole("button", { name: await label("equipment_history"), exact: true })
-    .click();
   const intervals = history.locator(".equipment-interval");
   assert.equal(await intervals.count(), 3);
   assert.deepEqual(
     (
-      await intervals.locator("time").evaluateAll((nodes) => nodes.map((node) => node.dateTime))
+      await intervals
+        .locator("time")
+        .evaluateAll((nodes) => nodes.map((node) => new Date(node.dateTime).toISOString()))
     ).sort(),
     [
       "2026-10-25T02:10:00.000Z",

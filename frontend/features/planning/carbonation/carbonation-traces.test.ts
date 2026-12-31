@@ -1078,7 +1078,7 @@ it("ties the SG freshness warning to usable Recorder data independently of tempe
   ui.mount();
   const warning = "Physical sample freshness unknown";
   await vi.waitFor(() => expect(ui.root.textContent).toContain(warning));
-  expect(ui.root.querySelector('[aria-label="Gravity history"][role="img"]')).toBeNull();
+  expect(ui.root.querySelector('[aria-label="Gravity history (SG)"][role="img"]')).toBeNull();
   const reads = [ui.calls(history).length, ui.calls(stats).length, ui.calls(lookup).length];
   ui.session.value = {
     ...ui.session.value,
@@ -1086,7 +1086,7 @@ it("ties the SG freshness warning to usable Recorder data independently of tempe
   };
   await nextTick();
   expect(ui.root.textContent).toContain(warning);
-  expect(ui.root.querySelector('[role="img"]')).not.toBeNull();
+  expect(ui.root.querySelector('[aria-label="Gravity history (SG)"][role="img"]')).not.toBeNull();
   expect([ui.calls(history).length, ui.calls(stats).length, ui.calls(lookup).length]).toEqual(
     reads,
   );
