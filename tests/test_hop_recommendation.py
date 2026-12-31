@@ -324,6 +324,7 @@ class HopRecommendationTest(unittest.TestCase):
         args = search.call_args.args
         self.assertEqual(tuple(row.grams for row in args[1]), (20, 18.125, 0))
         self.assertEqual(args[2], (True, False, False))
+        self.assertEqual(result.selected, args[2])
         self.assertEqual(result.target, self.context.forecast(recipe))
         self.assertEqual(result.original.grams, (20, 15, 0))
         self.assertEqual(result.label.dose.grams, (20, 18.125, 0))

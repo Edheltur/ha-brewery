@@ -477,6 +477,7 @@ def recommend_hop_doses(
             enabled and _positive(row)
             for row, enabled in zip(recipe, selection, strict=True)
         )
+        result = replace(result, selected=selection)
         search_rows = _with_masses(
             recipe,
             tuple(

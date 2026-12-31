@@ -1606,6 +1606,29 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
     }
     editHopPlan()!.click();
     await waitForUi(() => expect(hops()?.querySelector(".bitterness")).toBeTruthy());
+    releaseSearch = undefined;
+    button("Find hop doses")!.click();
+    await waitForUi(() => expect(releaseSearch).toBeDefined());
+    const changedDose = hops()!.querySelector<HTMLInputElement>(".dose .decimal input")!;
+    changedDose.value = "21";
+    changedDose.dispatchEvent(new Event("input", { bubbles: true }));
+    await nextTick();
+    releaseSearch!();
+    await waitForUi(() =>
+      expect(callWS.mock.calls.at(-1)?.[0]).toMatchObject({
+        type: "brewery/batches/preview_hop_calculation",
+        additions: [expect.objectContaining({ grams: 21 }), expect.objectContaining({ grams: 15 })],
+      }),
+    );
+    expect(button("Apply doses")).toBeUndefined();
+    expect(callWS.mock.calls.some(([request]) => request.type.endsWith("/save_hop_plan"))).toBe(
+      false,
+    );
+    changedDose.value = "20";
+    changedDose.dispatchEvent(new Event("input", { bubbles: true }));
+    await waitForUi(() =>
+      expect(hops()?.querySelector(".bitterness")?.textContent).toContain("22.4 IBU"),
+    );
     const adjust = hops()!.querySelector<HTMLElement & { checked: boolean }>(
       ".editor .dose ha-checkbox",
     )!;
