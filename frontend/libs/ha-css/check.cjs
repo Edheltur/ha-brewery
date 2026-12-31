@@ -146,8 +146,8 @@ test("component API uses the explicit host, never its ancestors", () => {
   check([["a.css", ":where(ha-input) .child {--ha-button-height:44px}"]]);
 });
 test("registry matches pinned frontend", () => {
-  const workflow = fs.readFileSync(".github/workflows/visual-comparison.yml", "utf8");
-  assert.equal(registry.version, workflow.match(/home-assistant-frontend==([\d.]+)/)[1]);
+  const pin = fs.readFileSync("frontend/tests/fixtures/action-menus/ha-frontend.txt", "utf8");
+  assert.equal(registry.version, pin.trim().replace(/^home-assistant-frontend==/, ""));
   for (const [name, [role, value]] of Object.entries(registry.tokens)) {
     assert.match(name, /^--[\w-]+$/);
     assert.match(

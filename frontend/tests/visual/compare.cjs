@@ -336,7 +336,16 @@ async function main() {
         };
 
         report.builds = cards.map((card) => card.manifest);
-        report.versions = { chromium: browser.version(), haFrontend: "20261028.4" };
+        report.versions = {
+          chromium: browser.version(),
+          haFrontend: fs
+            .readFileSync(
+              path.resolve(__dirname, "../fixtures/action-menus/ha-frontend.txt"),
+              "utf8",
+            )
+            .trim()
+            .replace(/^home-assistant-frontend==/, ""),
+        };
         if (values.behavior || values.check)
           report.behavior = await behavior(browser, right, inputs, values.check);
         const pixelPage = await browser.newPage();

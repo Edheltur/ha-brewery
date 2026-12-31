@@ -1,19 +1,23 @@
 const assert = require("node:assert/strict");
 const { chromium } = require(process.env.BREW_PLAYWRIGHT || "playwright");
 
-async function observe(browser, base, scenario) {
-  const page = await browser.newPage({ viewport: { width: 360, height: 900 } });
+async function observe(context, base, scenario, profile, cache) {
+  const page = await context.newPage();
   page.setDefaultTimeout(20000);
   await page.addInitScript(() => performance.setResourceTimingBufferSize(10000));
-  const cdp = await page.context().newCDPSession(page);
-  await cdp.send("Network.enable");
-  await cdp.send("Network.setCacheDisabled", { cacheDisabled: true });
+  if (cache === "disabled") {
+    const cdp = await context.newCDPSession(page);
+    await cdp.send("Network.enable");
+    await cdp.send("Network.setCacheDisabled", { cacheDisabled: true });
+  }
+  const requests = [];
   const consoleMessages = [];
   const pageErrors = [];
   const requestFailed = [];
   const expectedWsDiagnostics = [];
   const responses = [];
   const sockets = [];
+  page.on("request", (request) => requests.push(request.url()));
   page.on("websocket", (socket) => sockets.push(socket.url()));
   page.on("pageerror", (error) => pageErrors.push(error.message));
   page.on("console", (log) => {
@@ -86,6 +90,8 @@ async function observe(browser, base, scenario) {
         );
       }
     }
+    url.searchParams.set("lang", profile.language);
+    if (profile.dark) url.searchParams.set("dark", "");
     if (scenario === "recipe") {
       await page.goto(priorUrl);
       responses.length = 0;
@@ -95,18 +101,20 @@ async function observe(browser, base, scenario) {
     }
     await page.goto(url.href, { waitUntil: "domcontentloaded" });
     if (scenario === "selector") {
+      const label = profile.language === "ru" ? "Упаковка дома" : "Home packaging";
+      const choice = profile.language === "ru" ? "Не указано" : "Unspecified";
       const packages = page.locator("brewery-hop-packages-card");
       await packages.locator(".passport-choice").first().click();
       picker = packages.locator(".passport-editor ha-select").filter({
-        has: page.getByText("Home packaging", { exact: true }),
+        has: page.getByText(label, { exact: true }),
       });
       await picker.locator("ha-picker-field").getByRole("button").click();
-      await picker.locator("ha-dropdown-item").getByText("Unspecified", { exact: true }).waitFor();
+      await picker.locator("ha-dropdown-item").getByText(choice, { exact: true }).waitFor();
       assert.equal(
         await picker.evaluate((node) => node.constructor === customElements.get("ha-select")),
         true,
       );
-      observations.selector = "Home packaging → Unspecified (registered ha-select)";
+      observations.selector = `${label} → ${choice} (registered ha-select)`;
     } else if (scenario === "measurement") {
       await card.locator(".batches ha-list-item-button").click();
       await card.locator("#batch-tab-technology").click();
@@ -184,6 +192,11 @@ async function observe(browser, base, scenario) {
         observations.missing = "catalog";
       }
     }
+    assert.equal(await page.locator("html").getAttribute("lang"), profile.language);
+    assert.equal(
+      await page.locator("body").evaluate((body) => body.classList.contains("dark")),
+      profile.dark,
+    );
     const scenarioReadyMs = await page.evaluate(() => Math.round(performance.now()));
     await page.waitForLoadState("networkidle");
     const network = await page.evaluate(() => {
@@ -201,6 +214,8 @@ async function observe(browser, base, scenario) {
     const result = {
       base,
       scenario,
+      profile,
+      cache,
       ...network,
       scenarioReadyMs,
       observations,
@@ -224,28 +239,66 @@ async function observe(browser, base, scenario) {
       assert.equal(page.url(), priorUrl);
       await page.goForward();
       await detail.waitFor();
+      await page.waitForLoadState("networkidle");
       result.coldBrowserBackForward = "leaves the fixture; Forward restores the same recipe";
       result.cardBackEnabledAfterForward = await back.isEnabled();
       await page.goto(new URL("?batchNavigation&lang=en&organic", url).href);
       await card.locator(".recipes").getByText("Dry stout", { exact: true }).click();
       await detail.waitFor();
+      await page.waitForLoadState("networkidle");
       await page.goBack();
       await card.locator(".recipes").waitFor();
+      await page.waitForLoadState("networkidle");
       await page.goForward();
       await detail.waitFor();
+      await page.waitForLoadState("networkidle");
       result.organicBrowserBackForward = true;
     }
+    if (process.env.BREW_PREVIEW_MATRIX && scenario === "selector") {
+      const dialogUrl = new URL(url);
+      dialogUrl.searchParams.set("passportDeletion", "");
+      await page.goto(dialogUrl.href);
+      const packages = page.locator("brewery-hop-packages-card");
+      await packages
+        .locator("li")
+        .filter({ hasText: /5[,.]01/ })
+        .locator(".passport-choice")
+        .click();
+      await packages.getByRole("button", { name: "Удалить", exact: true }).click();
+      const dialog = page.locator("brewery-delete-dialog");
+      await dialog.getByRole("button", { name: "Отмена", exact: true }).click();
+      await dialog.waitFor({ state: "detached" });
+      assert.ok(!(await readCalls()).some(({ type }) => type === "brewery/hop_packages/delete"));
+    }
+    if (process.env.BREW_PREVIEW_MATRIX && scenario === "measurement") {
+      await page.goto(new URL("?batchNavigation&staleHopStart=current", url).href);
+      await page.waitForFunction(() => Boolean(window.fixture?.request));
+      await assert.rejects(
+        page.evaluate(() => fixture.request({ type: "brewery/preview_unknown" })),
+        /brewery\/preview_unknown/,
+      );
+    }
+    await page.waitForLoadState("networkidle");
     assert.deepEqual(sockets, [], "the fixture uses in-page WS handlers");
     if (!process.env.BREW_POC_RAW) {
-      for (const key of [
+      assert.deepEqual(
+        requests.filter((href) => !href.startsWith(base)),
+        [],
+        "external requests",
+      );
+      assert.deepEqual(
+        responses.filter(([status]) => status >= 400),
+        [],
         "failedResponses",
+      );
+      assert.deepEqual(
+        responses.filter(([, href]) => !href.startsWith(base)),
+        [],
         "outsidePrefix",
-        "requestFailed",
-        "consoleMessages",
-        "pageErrors",
-      ]) {
-        assert.deepEqual(result[key], [], key);
-      }
+      );
+      assert.deepEqual(requestFailed, [], "requestFailed");
+      assert.deepEqual(consoleMessages, [], "consoleMessages");
+      assert.deepEqual(pageErrors, [], "pageErrors");
     }
     console.log(JSON.stringify(result));
   } catch (error) {
@@ -266,6 +319,44 @@ async function observe(browser, base, scenario) {
   }
 }
 
+async function checkFixtureFailures(browser, base) {
+  const page = await browser.newPage();
+  try {
+    await page.goto(base);
+    await page.locator("brewery-card").waitFor();
+    await page.evaluate(async () => {
+      const { connection } = await import(new URL("connection.js", location.href).href);
+      const stop = await connection.subscribeMessage(
+        () => {
+          throw Error("Unexpected catalog event");
+        },
+        { type: "brewery/catalog/subscribe" },
+      );
+      await stop();
+    });
+    await assert.rejects(
+      page.evaluate(async () => {
+        const { connection } = await import(new URL("connection.js", location.href).href);
+        await connection.subscribeMessage(() => {}, { type: "brewery/preview_unknown" });
+      }),
+      /Unsupported fixture subscription: brewery\/preview_unknown/,
+    );
+    const focusStyle = new URL("ha-focus.css", base).href;
+    await page.route(focusStyle, (route) =>
+      route.fulfill({ status: 404, contentType: "text/html", body: "<h1>Missing CSS</h1>" }),
+    );
+    const response = page.waitForResponse(focusStyle);
+    const error = page.waitForEvent("pageerror");
+    await page.goto(new URL("?buttonStyles", base).href);
+    assert.equal((await response).status(), 404);
+    assert.equal((await error).message, "Failed to load ha-focus.css: HTTP 404");
+    assert.equal(await page.locator("brewery-card").count(), 0);
+    console.log("Fixture smoke: catalog no-op, unknown subscription and focus CSS 404 passed");
+  } finally {
+    await page.close();
+  }
+}
+
 (async () => {
   const browser = await chromium.launch({ executablePath: process.env.BREW_CHROMIUM });
   try {
@@ -274,7 +365,32 @@ async function observe(browser, base, scenario) {
       process.env.BREW_POC_SCENARIOS ?? "recipe,selector,failure,missing,late"
     ).split(",");
     for (const base of process.argv.slice(2)) {
-      for (const scenario of scenarios) await observe(browser, base, scenario);
+      if (process.env.BREW_PREVIEW_FAILURES) {
+        await checkFixtureFailures(browser, base);
+        continue;
+      }
+      const profiles = process.env.BREW_PREVIEW_MATRIX
+        ? [
+            { scenario: "recipe", width: 360, language: "en", dark: false },
+            { scenario: "selector", width: 760, language: "ru", dark: true },
+            { scenario: "measurement", width: 360, language: "en", dark: false },
+          ]
+        : scenarios.map((scenario) => ({ scenario, width: 360, language: "en", dark: false }));
+      for (const { scenario, ...profile } of profiles) {
+        const context = await browser.newContext({
+          viewport: { width: profile.width, height: 900 },
+        });
+        try {
+          if (process.env.BREW_PREVIEW_CACHE) {
+            await observe(context, base, scenario, profile, "cold");
+            await observe(context, base, scenario, profile, "warm");
+          } else {
+            await observe(context, base, scenario, profile, "disabled");
+          }
+        } finally {
+          await context.close();
+        }
+      }
     }
   } finally {
     await browser.close();
