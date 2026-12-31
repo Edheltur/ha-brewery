@@ -280,7 +280,11 @@ module.exports = async function carbonationMetrics(page, url, width, language, d
     await checkBounds();
   }
   await open("active-spunding");
-  await (await metric("gravity_manual")).getByText(/^1[.,]0190$/).waitFor();
+  await (
+    await metric("gravity_manual")
+  )
+    .getByText(language === "ru" ? "1,0190" : "1.0190", { exact: true })
+    .waitFor();
   await (
     await metric("recorded_spunding_setting")
   )
