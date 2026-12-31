@@ -67,8 +67,11 @@ import { useRecipeScreenUi } from "../../shared/components/recipe-screen-ui";
 
 type Batch = Commands["brewery/batches/get"]["result"];
 
+import type { CarbonationNavigation } from "./carbonation/carbonation-navigation";
+
 const props = defineProps<{
   recipeId: string;
+  carbonationNavigation?: CarbonationNavigation;
   initialRead?: InitialRead;
   batchId?: string;
   technologyReview?: boolean;
@@ -391,6 +394,13 @@ const {
   },
   catalog: (uncertain) => emit("catalog", uncertain),
 });
+watch(
+  [batch, batchState, () => props.carbonationNavigation?.position],
+  ([loaded, stage, position]) => {
+    if (loaded && position && stage !== "completed") props.carbonationNavigation?.list();
+  },
+  { immediate: true, flush: "post" },
+);
 const busy = computed(
   () =>
     (running.value && !refreshing.value) ||
@@ -399,7 +409,12 @@ const busy = computed(
     attempt.value?.phase === "pending",
 );
 const pending = computed(() => busy.value || deletePending.value);
-defineExpose({ pending: computed(() => pending.value || technologyBlocked()) });
+const carbonation = useTemplateRef<InstanceType<typeof BatchCarbonation>>("carbonation");
+defineExpose({
+  pending: computed(
+    () => pending.value || technologyBlocked() || carbonation.value?.navigationBlocked,
+  ),
+});
 onScopeDispose(() => {
   if (attached()) clearStart();
 });
@@ -442,7 +457,7 @@ watch(
 
 function selectTab(name: string) {
   const item = tabs.find((entry) => entry === name);
-  if (!item || item === tab.value) return;
+  if (!item || item === tab.value || carbonation.value?.navigationBlocked) return;
   if (tab.value === "technology" && mashPhDraft.value) saveMashPh(mashPhDraft.value);
   tab.value = item;
 }
@@ -933,6 +948,9 @@ watch(technologyEditable, (editable) => {
           :id="`batch-tab-${item}`"
           slot="nav"
           :panel="item"
+          :active.prop="tab === item"
+          :tabindex="tab === item ? 0 : -1"
+          v-bind="item !== tab && carbonation?.navigationBlocked ? { disabled: true } : {}"
           :aria-controls="`batch-panel-${item}`"
         >
           {{ i18n.t(`ui.planning.tabs.${item}`) }}
@@ -1362,7 +1380,9 @@ watch(technologyEditable, (editable) => {
           v-if="batchState === 'completed'"
           :key="batch.batch.id"
           :batch-id="batch.batch.id"
-          :sessions="batch.batch.carbonations"
+          :parent="{ revision: batch.revision, sessions: batch.batch.carbonations }"
+          ref="carbonation"
+          :navigation="carbonationNavigation"
           :batch-stale="reloadRequired"
           :visible="tab === 'carbonation'"
         />

@@ -20,7 +20,7 @@ import type { PreparationSession } from "../features/planning/overview/preparati
 import type { ShoppingSession } from "../features/recipe/shopping-draft";
 import type { PlanningDrafts } from "../features/planning/session/planning-draft";
 import { useDelayedPending } from "../shared/components/use-delayed-pending";
-import type { CardNavigation, Screen } from "./navigation/card-navigation";
+import { carbonationScreen, type CardNavigation, type Screen } from "./navigation/card-navigation";
 import { useCardScroll } from "./navigation/card-scroll";
 import { missingBatchRoute } from "../features/brew/card-navigation-context";
 import {
@@ -52,6 +52,9 @@ import RecipeDetails from "../features/recipe/recipe-details.vue";
 import RecipeImport from "../features/catalog/recipe-import.vue";
 import { provideRecipeScreenUi, type CatalogFailure } from "../shared/components/recipe-screen-ui";
 
+import type { BatchTab } from "../features/planning/batch-tabs";
+import type { CarbonationNavigation } from "../features/planning/carbonation/carbonation-navigation";
+
 const props = defineProps<{
   hass?: HomeAssistant;
   client?: Ref<HomeAssistant | undefined>;
@@ -59,7 +62,7 @@ const props = defineProps<{
   navigation: CardNavigation;
   navigationIdentity?: string;
   ownsNavigationIdentity?: () => boolean;
-  back: () => void;
+  back: (key?: number) => void;
   currentBrew?: boolean;
   inView?: () => boolean;
   scrollHost?: HTMLElement;
@@ -87,7 +90,13 @@ const { i18n, opening: indicator } = provideRecipeScreenUi(
   attached,
   () => {
     const { entries, cursor } = current.value;
-    const previous = entries[cursor - 1]?.screen.name;
+    const parent = entries[cursor - 1]?.screen;
+    const nested = carbonationScreen(current.value.screen);
+    if (nested)
+      return carbonationScreen(parent)?.carbonation.sessionId
+        ? "carbonation-session"
+        : "carbonation-list";
+    const previous = parent?.name;
     if (previous === "passport-editor") return undefined;
     if (previous === "catalog" && props.currentBrew) return "active_brews";
     return previous;
@@ -97,6 +106,74 @@ const { i18n, opening: indicator } = provideRecipeScreenUi(
 );
 const missingBatch = ref(false);
 const screen = computed(() => current.value.screen);
+const carbonation = computed(() => carbonationScreen(screen.value));
+const planningKey = computed(() => carbonation.value?.planningKey ?? current.value.key);
+const planningScreen = computed(
+  () => current.value.entries.find((entry) => entry.key === planningKey.value)?.screen,
+);
+let tabReturn: { key: number; tab: BatchTab } | undefined;
+watch(
+  () => current.value.key,
+  (key) => {
+    if (tabReturn?.key !== key) return;
+    const { tab } = tabReturn;
+    tabReturn = undefined;
+    navigation.setBatchTab(tab);
+  },
+  { flush: "sync" },
+);
+function selectBatchTab(tab: BatchTab) {
+  const page = carbonation.value;
+  if (!page) navigation.setBatchTab(tab);
+  else if (!active.value?.pending) {
+    tabReturn = { key: page.planningKey, tab };
+    props.back(page.planningKey);
+  }
+}
+const carbonationRoute = computed<CarbonationNavigation | undefined>(() => {
+  const page = screen.value;
+  if (page.name !== "planning" || !page.batchId) return undefined;
+  const { batchId, recipeId } = page;
+  const originKey = planningKey.value;
+  const position = carbonation.value?.carbonation;
+  return {
+    position,
+    interrupted: needsReview.value.some(
+      (entry) => entry.kind === "batch-carbonation" && entry.id === batchId,
+    ),
+    markWrite: (pending) => navigation.markCarbonation(batchId, pending),
+    open(target) {
+      if (
+        navigation.state.get().screen !== page ||
+        !inView() ||
+        position?.editor ||
+        (position?.sessionId
+          ? target.sessionId !== position.sessionId || !target.editor
+          : Boolean(target.sessionId && target.editor))
+      )
+        return;
+      navigation.push({
+        name: "planning",
+        recipeId,
+        batchId,
+        planningKey: originKey,
+        carbonation: target,
+      });
+    },
+    back: () => props.back(),
+    list: () => props.back(originKey),
+    confirmed(sessionId) {
+      navigation.whenAttached(() => {
+        const currentPage = carbonationScreen(navigation.state.get().screen);
+        if (!currentPage || currentPage.planningKey !== originKey) return;
+        if (!sessionId) props.back(originKey);
+        else if (!currentPage.carbonation.sessionId) {
+          navigation.replace({ ...currentPage, carbonation: { sessionId } }, undefined, true);
+        } else if (currentPage.carbonation.editor) props.back();
+      });
+    },
+  };
+});
 const fermentationBatch = computed(() =>
   screen.value.name === "planning" || screen.value.name === "report"
     ? screen.value.batchId
@@ -594,7 +671,7 @@ provide(missingBatchRoute, leaveMissingBatch);
       <div v-for="marker in needsReview" :key="JSON.stringify(marker)">
         {{ i18n.t(`ui.navigation.${marker.kind}`) }}
         <ha-button
-          v-if="marker.kind !== 'batch-technology'"
+          v-if="marker.kind !== 'batch-technology' && marker.kind !== 'batch-carbonation'"
           appearance="plain"
           @click="navigation.acknowledge(marker)"
         >
@@ -651,16 +728,17 @@ provide(missingBatchRoute, leaveMissingBatch);
       <BatchPlanning
         v-else-if="screen.name === 'planning'"
         ref="active"
-        :key="`${current.key}:${screen.batchId ?? ''}`"
+        :key="`${planningKey}:${screen.batchId ?? ''}`"
         :recipe-id="screen.recipeId"
-        :initial-read="planningSeed(screen)"
-        :creation="navigation.creation(current.key, screen)"
+        :initial-read="planningSeed(planningScreen ?? screen)"
+        :creation="navigation.creation(planningKey, screen)"
         :export-lease="batchExportLease"
         :batch-id="screen.batchId"
         :technology-review="technologyNeedsReview"
         :mark-technology="navigation.markTechnology"
-        :tab="current.context?.tab"
-        @tab="navigation.setBatchTab"
+        :tab="carbonation ? 'carbonation' : current.context?.tab"
+        :carbonation-navigation="carbonationRoute"
+        @tab="selectBatchTab"
         :drafts="planningDrafts"
         :shopping-session="shoppingSession"
         :preparation-session="preparationSession"

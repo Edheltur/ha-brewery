@@ -72,9 +72,13 @@ module.exports = async function batchCarbonation(page, url, width, language) {
   await overview.click();
   await panel.waitFor({ state: "hidden" });
   await tab.click();
-  assert.equal(await destination.inputValue(), "KEG A");
+  await primary.waitFor();
+  assert.equal(await destination.count(), 0);
   assert.deepEqual(await commands(), before);
-  assert.equal(await page.evaluate(() => window.history.length), history);
+  assert.equal(await page.evaluate(() => window.history.length), history + 1);
+  await primary.press("Enter");
+  await destination.waitFor();
+  assert.equal(await destination.inputValue(), "");
   await page.evaluate(() => registerPrimingControls());
   async function chooseMethod(value) {
     const control = panel.locator(".fields > ha-selector").first().locator("ha-select");
@@ -136,11 +140,11 @@ module.exports = async function batchCarbonation(page, url, width, language) {
     .waitFor();
   await rows.first().click();
   await primary.waitFor({ state: "detached" });
-  await (await button("carbonation.back")).click();
+  await card.locator(".navigation ha-button").first().click();
   await primary.waitFor();
   await rows.last().click();
   await primary.waitFor({ state: "detached" });
-  await (await button("carbonation.back")).click();
+  await card.locator(".navigation ha-button").first().click();
   await primary.waitFor();
   const strip = card.locator(".batch-tabs .nav");
   const restoredHistory = await page.evaluate(() => window.history.length);

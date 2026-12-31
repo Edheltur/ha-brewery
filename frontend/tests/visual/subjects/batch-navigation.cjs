@@ -293,3 +293,395 @@ module.exports = async function batchNavigation(page, url, width, language) {
 };
 
 module.exports.visibleSelection = visibleSelection;
+
+module.exports.carbonation = async (page, url, language, historyEnabled) => {
+  const query = new URLSearchParams({
+    batch: "completed",
+    lang: language,
+    primingVisual: "",
+    carbonationActions: "",
+    carbonationNavigation: "",
+    ...(!historyEnabled && { carbonationHistoryOff: "" }),
+  });
+  await page.goto(new URL("?" + query, url).href);
+  const card = page.locator("brewery-card");
+  const back = card.locator(".navigation ha-button").first();
+  const panel = card.locator("#batch-panel-carbonation");
+  const tab = card.locator("#batch-tab-carbonation");
+  const overview = card.locator("#batch-tab-overview");
+  const rows = panel.locator("ha-list-item-button");
+  const form = panel.locator("form");
+  const label = (name) => page.evaluate((name) => fixture.message(`carbonation.${name}`), name);
+  const button = async (name, root = panel) =>
+    root.getByRole("button", { name: await label(name), exact: true });
+  const marker = () => page.evaluate(() => history.state?.["ha-brewery/navigation"]);
+  const waitKey = (key) =>
+    page.waitForFunction((key) => history.state?.["ha-brewery/navigation"]?.key === key, key);
+  const position = (key) =>
+    page.evaluate((key) => {
+      const storageKey = Object.keys(sessionStorage).find(
+        (key) => key.startsWith("ha-brewery/navigation:") && !key.endsWith(":drafts"),
+      );
+      const saved = JSON.parse(sessionStorage.getItem(storageKey));
+      return saved.entries.find((entry) => entry.key === key).screen.carbonation;
+    }, key);
+  const currentEntry = () =>
+    page.evaluate(() => {
+      const key = Object.keys(sessionStorage).find(
+        (key) => key.startsWith("ha-brewery/navigation:") && !key.endsWith(":drafts"),
+      );
+      const saved = JSON.parse(sessionStorage.getItem(key));
+      return saved.entries[saved.cursor];
+    });
+  const historyLength = () => page.evaluate(() => history.length);
+
+  const viewport = page.viewportSize();
+  if (historyEnabled) await page.setViewportSize({ width: viewport.width, height: 540 });
+  const initialLength = await historyLength();
+  await card.locator(".batches ha-list-item-button").first().click();
+  await tab.click();
+  await rows.nth(1).waitFor();
+  const list = await marker();
+  const listScroll = await rows.nth(1).evaluate((row) => {
+    row.scrollIntoView({ block: "center", behavior: "instant" });
+    return window.scrollY;
+  });
+  if (historyEnabled) assert.ok(listScroll > 0);
+  await rows.nth(1).click();
+  await panel.locator("h4").first().waitFor();
+  if (!historyEnabled) {
+    await (await button("edit")).click();
+    await (await button("cancel", form)).click();
+    await form.waitFor({ state: "hidden" });
+    await (await button("edit")).click();
+    await form.waitFor();
+    await overview.click();
+    await form.waitFor({ state: "hidden" });
+    await tab.click();
+    await rows.nth(1).waitFor();
+    await (await button("new")).click();
+    await form.waitFor();
+    const createEntry = await currentEntry();
+    await (await button("start", form)).click();
+    await panel.locator("h4").first().waitFor();
+    const id = await page.evaluate(() => fixture.carbonationWrites[0].session_id);
+    const resolved = await currentEntry();
+    assert.equal(resolved.key, createEntry.key);
+    assert.deepEqual(resolved.screen.carbonation, { sessionId: id });
+    assert.equal(await page.evaluate(() => fixture.carbonationWrites.length), 1);
+    await back.click();
+    await rows.nth(1).waitFor();
+    await back.click();
+    await card.locator(".batches ha-list-item-button").first().waitFor();
+    assert.equal(await marker(), undefined);
+    assert.equal(await historyLength(), initialLength);
+    return;
+  }
+  const session = await marker();
+  assert.equal((await position(session.key)).sessionId, "second-a");
+  await page.evaluate(() => history.back());
+  await waitKey(list.key);
+  await rows.nth(1).waitFor();
+  await page.waitForFunction((node) => node.matches(":focus"), await rows.nth(1).elementHandle());
+  await page.waitForFunction((scroll) => Math.abs(window.scrollY - scroll) <= 1, listScroll);
+  await page.evaluate(() => history.forward());
+  await waitKey(session.key);
+  await panel.locator("h4").first().waitFor();
+  await page.setViewportSize(viewport);
+  const length = await historyLength();
+  await overview.click();
+  await waitKey(list.key);
+  await page.waitForFunction(
+    (node) => node.getAttribute("aria-selected") === "true",
+    await overview.elementHandle(),
+  );
+  assert.equal(await historyLength(), length);
+  await page.evaluate(() => history.back());
+  await card.locator(".batches ha-list-item-button").first().waitFor();
+  await page.evaluate(() => history.forward());
+  await waitKey(list.key);
+  assert.equal(await overview.getAttribute("aria-selected"), "true");
+  await page.evaluate(() => history.forward());
+  await waitKey(session.key);
+  await panel.locator("h4").first().waitFor();
+  assert.equal(await tab.getAttribute("aria-selected"), "true");
+
+  await (await button("edit")).click();
+  await form.waitFor();
+  const editor = await marker();
+  const destination = form
+    .locator("ha-input")
+    .getByRole("textbox", { name: await label("destination"), exact: true });
+  await destination.fill("Unsubmitted draft");
+  await overview.click();
+  await waitKey(list.key);
+  await form.waitFor({ state: "hidden" });
+  await tab.click();
+  await rows.nth(1).waitFor();
+  if (language === "en") {
+    const beforeBack = await page.evaluate(() => fixture.carbonationReads.length);
+    await page.evaluate(() => fixture.holdNextCarbonationRead());
+    await page.evaluate(() => history.go(2));
+    await waitKey(editor.key);
+    await page.waitForFunction((count) => fixture.carbonationReads.length > count, beforeBack);
+    await page.evaluate(() => history.go(-2));
+    await waitKey(list.key);
+    await rows.nth(1).waitFor();
+    await page.evaluate(() => fixture.releaseCarbonationRead());
+    const readCount = await page.evaluate(() => fixture.carbonationReads.length);
+    await page.evaluate(() => fixture.holdNextCarbonationRead());
+    await page.evaluate(() => history.go(2));
+    await waitKey(editor.key);
+    await page.waitForFunction((count) => fixture.carbonationReads.length > count, readCount);
+    await page.evaluate(() => fixture.reconnect());
+    await form.waitFor();
+    assert.equal((await position(editor.key)).sessionId, "second-a");
+    const fresh = await destination.inputValue();
+    assert.doesNotMatch(fresh, /Unsubmitted draft|Obsolete connection reply/);
+    await page.evaluate(() => fixture.releaseCarbonationRead());
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    assert.equal(await destination.inputValue(), fresh);
+    await page.evaluate(() => history.back());
+    await waitKey(session.key);
+    await page.evaluate(() => history.back());
+    await waitKey(list.key);
+    assert.equal(await historyLength(), length + 1);
+    assert.equal(await page.evaluate(() => fixture.carbonationWrites.length), 0);
+  }
+  await page.evaluate(() => history.go(2));
+  await waitKey(editor.key);
+  await form.waitFor();
+  assert.notEqual(await destination.inputValue(), "Unsubmitted draft");
+  await (await button("cancel", form)).click();
+  await waitKey(session.key);
+  await back.click();
+  await waitKey(list.key);
+
+  await (await button("new")).click();
+  await form.waitFor();
+  const create = await marker();
+  await destination.fill("Held create ACK");
+  await page.evaluate(() => {
+    fixture.holdCarbonationSave();
+    window.carbonationPopKeys = [];
+    addEventListener("popstate", (event) => {
+      carbonationPopKeys.push(event.state?.["ha-brewery/navigation"]?.key);
+    });
+  });
+  await (await button("start", form)).click();
+  await page.waitForFunction(() => fixture.carbonationWrites.length === 1);
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 550)));
+  assert.equal(await form.getAttribute("aria-busy"), "true");
+  assert.ok(await (await button("start", form)).isDisabled());
+  await page.evaluate(() => history.back());
+  await page.waitForFunction(
+    ({ list, create }) =>
+      window.carbonationPopKeys.slice(-2).join() === [list, create].join() &&
+      history.state?.["ha-brewery/navigation"]?.key === create,
+    { list: list.key, create: create.key },
+  );
+  assert.deepEqual(await marker(), create);
+  assert.ok(await form.isVisible());
+  await overview.scrollIntoViewIfNeeded();
+  const bounds = await overview.boundingBox();
+  assert.ok(bounds);
+  await page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+  assert.equal(await tab.getAttribute("aria-selected"), "true");
+  assert.deepEqual(await marker(), create);
+
+  const id = await page.evaluate(() => fixture.carbonationWrites[0].session_id);
+  await page.evaluate(() => fixture.releaseCarbonationSave());
+  await panel.getByRole("heading", { name: /Held create ACK/ }).waitFor();
+  assert.deepEqual(await marker(), create);
+  assert.deepEqual(await position(create.key), { sessionId: id });
+  await page.evaluate(() => history.back());
+  await waitKey(list.key);
+  await rows.filter({ hasText: "Held create ACK" }).waitFor();
+  await page.evaluate(() => fixture.refuseNextCarbonationRead());
+  await page.evaluate(() => history.forward());
+  await waitKey(create.key);
+  const retry = await button("retry", card);
+  await retry.waitFor();
+  const reads = await page.evaluate(() => fixture.carbonationReads.length);
+  await retry.click();
+  await panel.getByRole("heading", { name: /Held create ACK/ }).waitFor();
+  assert.equal(await page.evaluate(() => fixture.carbonationReads.length), reads + 1);
+  assert.equal(await page.evaluate(() => fixture.carbonationWrites.length), 1);
+  assert.deepEqual(await position(create.key), { sessionId: id });
+
+  if (language === "en") {
+    await back.click();
+    await waitKey(list.key);
+    await rows.nth(1).click();
+    await panel.locator("h4").first().waitFor();
+    const stable = await marker();
+    const remove = await button("delete");
+    await remove.focus();
+    await remove.press("Enter");
+    await page.waitForFunction(() => history.state?.dialog === "brewery-delete-dialog");
+    await page.evaluate(() => history.back());
+    await waitKey(stable.key);
+    await page.locator("brewery-delete-dialog").waitFor({ state: "detached" });
+    await page.waitForFunction((node) => node.matches(":focus"), await remove.elementHandle());
+
+    await (await button("edit")).click();
+    await form.waitFor();
+    await destination.fill("Saved while detached");
+    const detachedEditor = await marker();
+    await page.evaluate(() => fixture.holdCarbonationSave());
+    await (await button("save", form)).click();
+    await page.waitForFunction(() => fixture.carbonationWrites.length === 2);
+    await card.evaluate((node) => {
+      const parent = node.parentElement;
+      node.remove();
+      window.reattachCarbonation = () => parent.append(node);
+      fixture.releaseCarbonationSave();
+    });
+    await page.waitForFunction(() => fixture.carbonationAckCount === 2);
+    assert.deepEqual(await marker(), detachedEditor);
+    await page.evaluate(() => window.reattachCarbonation());
+    await waitKey(stable.key);
+    await panel.getByRole("heading", { name: /Saved while detached/ }).waitFor();
+
+    await (await button("edit")).click();
+    await form.waitFor();
+    await destination.fill("Cold editor draft");
+    const storedMarker = () =>
+      page.evaluate(() => {
+        const storageKey = Object.keys(sessionStorage).find(
+          (key) => key.startsWith("ha-brewery/navigation:") && !key.endsWith(":drafts"),
+        );
+        return JSON.parse(sessionStorage.getItem(storageKey)).writes.some(
+          (write) => write.kind === "batch-carbonation" && write.id === "batch-1",
+        );
+      });
+    async function reloadInterrupted(failRead = false) {
+      await page.evaluate((failRead) => {
+        const storageKey = Object.keys(sessionStorage).find(
+          (key) => key.startsWith("ha-brewery/navigation:") && !key.endsWith(":drafts"),
+        );
+        const saved = JSON.parse(sessionStorage.getItem(storageKey));
+        saved.writes.push({ kind: "batch-carbonation", id: "batch-1" });
+        sessionStorage.setItem(storageKey, JSON.stringify(saved));
+        if (failRead) sessionStorage.setItem("fail-carbonation-on-reload", "1");
+      }, failRead);
+      const cdp = await page.context().newCDPSession(page);
+      try {
+        await cdp.send("Network.enable");
+        await cdp.send("Network.setCacheDisabled", { cacheDisabled: true });
+        await page.reload();
+      } finally {
+        await cdp.detach();
+      }
+    }
+    await reloadInterrupted(true);
+    await waitKey(stable.key);
+    const verified = card.getByRole("button", { name: "I checked the result", exact: true });
+    const retry = await button("retry", card);
+    await retry.waitFor();
+    assert.ok(await storedMarker());
+    assert.equal(await verified.count(), 0);
+    await retry.click();
+    await panel.locator("h4").first().waitFor();
+    await verified.waitFor();
+    assert.equal((await position(stable.key)).sessionId, "second-a");
+    assert.ok(await storedMarker());
+    assert.ok(await panel.locator("fieldset").evaluate((node) => node.disabled));
+    await page.evaluate(() => fixture.reconnect());
+    await verified.waitFor({ state: "hidden" });
+    assert.ok(await storedMarker());
+    await retry.click();
+    await verified.click();
+    await verified.waitFor({ state: "hidden" });
+    assert.equal(await storedMarker(), false);
+    assert.equal(await page.evaluate(() => fixture.carbonationWrites.length), 0);
+
+    async function openFreshList() {
+      await page.evaluate(() => sessionStorage.clear());
+      const cdp = await page.context().newCDPSession(page);
+      try {
+        await cdp.send("Network.enable");
+        await cdp.send("Network.setCacheDisabled", { cacheDisabled: true });
+        await page.goto(new URL("?" + query, url).href);
+      } finally {
+        await cdp.detach();
+      }
+      await card.locator(".batches ha-list-item-button").first().click();
+      await tab.click();
+      await rows.first().waitFor();
+    }
+    await openFreshList();
+    await rows.first().click();
+    await panel.locator("h4").first().waitFor();
+    const nativeSession = await marker();
+    const openPressure = async () => {
+      await (await button("pressure_reading")).click();
+      const native = form.getByRole("checkbox", { name: await label("live_pressure") });
+      assert.ok(await native.isChecked());
+      await form.getByRole("textbox", { name: /^Gauge pressure$/ }).fill("0.5");
+    };
+    await openPressure();
+    await page.evaluate(() => fixture.refuseNextPressureReadback());
+    await (await button("save", form)).click();
+    await waitKey(nativeSession.key);
+    const unavailable = card.locator("ha-alert").filter({
+      hasText: await label("saved_readback_unavailable"),
+    });
+    await unavailable.waitFor();
+    const beforeRetry = await page.evaluate(() => fixture.carbonationReads.length);
+    await retry.click();
+    await unavailable.waitFor({ state: "hidden" });
+    assert.equal(await page.evaluate(() => fixture.carbonationReads.length), beforeRetry + 1);
+    assert.equal(await page.evaluate(() => fixture.pressureWrites.length), 1);
+    assert.equal((await position(nativeSession.key)).sessionId, "session-a");
+
+    await openPressure();
+    const uncertainEditor = await marker();
+    await page.evaluate(() => fixture.loseNextPressureAck());
+    await (await button("save", form)).click();
+    await retry.waitFor();
+    assert.ok(await storedMarker());
+    await page.evaluate(() => {
+      window.carbonationPopKeys = [];
+      window.addEventListener("popstate", (event) => {
+        window.carbonationPopKeys.push(event.state?.["ha-brewery/navigation"]?.key);
+      });
+      history.back();
+    });
+    await page.waitForFunction(
+      ({ session, editor }) =>
+        window.carbonationPopKeys.slice(-2).join() === [session, editor].join(),
+      { session: nativeSession.key, editor: uncertainEditor.key },
+    );
+    await waitKey(uncertainEditor.key);
+    assert.ok(await form.isVisible());
+    assert.ok(await overview.evaluate((node) => node.disabled));
+    await retry.click();
+    await waitKey(nativeSession.key);
+    await form.waitFor({ state: "hidden" });
+    assert.equal(await storedMarker(), false);
+    assert.equal(await page.evaluate(() => fixture.pressureWrites.length), 2);
+    assert.equal(await page.evaluate(() => fixture.carbonationWrites.length), 0);
+
+    for (const kind of ["new", "historical"]) {
+      await openFreshList();
+      if (kind === "new") await (await button("new")).click();
+      else {
+        const more = await page.evaluate(() => fixture.message("brew.messages.more_actions"));
+        await panel.getByRole("button", { name: more, exact: true }).click();
+        await panel.getByText(await label("historical"), { exact: true }).click();
+      }
+      await form.waitFor();
+      await reloadInterrupted();
+      await rows.first().waitFor();
+      assert.equal((await currentEntry()).screen.carbonation, undefined);
+      assert.equal(await form.count(), 0);
+      assert.ok(await storedMarker());
+      assert.equal(await verified.count(), 0);
+      await retry.click();
+      await verified.click();
+      assert.equal(await storedMarker(), false);
+      assert.equal(await page.evaluate(() => fixture.carbonationWrites.length), 0);
+    }
+  }
+};

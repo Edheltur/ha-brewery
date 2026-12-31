@@ -1,5 +1,6 @@
 import {
   createCardNavigation,
+  carbonationScreen,
   type ScreenContext,
   type CardNavigation,
   type Screen,
@@ -15,6 +16,41 @@ import type {
 } from "../../features/planning/start/start-brew-draft";
 import type { PreparationSession } from "../../features/planning/overview/preparation-draft";
 import type { HistoryBinding } from "./navigation-history";
+
+import {
+  sessionEditors,
+  type CarbonationPosition,
+} from "../../features/planning/carbonation/carbonation-navigation";
+
+const factKinds = [
+  "pressure_reading",
+  "temperature_reading",
+  "gravity_reading",
+  "regulator_setting",
+  "regulator_disconnected",
+  "spunding_setting",
+  "co2_added",
+] as const;
+
+function safeCarbonation(value: unknown): CarbonationPosition | undefined {
+  const position = object(value);
+  const editor = object(position?.editor);
+  if (!id(position?.sessionId)) {
+    if (
+      position?.sessionId === undefined &&
+      (editor?.kind === "new" || editor?.kind === "historical")
+    )
+      return { editor: { kind: editor.kind } };
+    return;
+  }
+  const { sessionId } = position;
+  if (position.editor === undefined) return { sessionId };
+  const kind = sessionEditors.find((kind) => kind === editor?.kind);
+  if (kind) return { sessionId, editor: { kind } };
+  const factKind = factKinds.find((kind) => kind === editor?.factKind);
+  if (editor?.kind === "fact" && factKind && (editor.factId === undefined || id(editor.factId)))
+    return { sessionId, editor: { kind: "fact", factKind, factId: editor.factId } };
+}
 
 const version = 1;
 // To-do outcomes stay in memory, scoped to the open batch and navigation identity.
@@ -48,12 +84,17 @@ function safeScreen(value: unknown, hasDraft: (recipeId: string) => boolean): Sc
       if (id(screen.id)) return { name: "recipe", id: screen.id };
       break;
     case "planning":
-      if (id(screen.recipeId) && id(screen.batchId))
-        return {
-          name: "planning",
+      if (id(screen.recipeId) && id(screen.batchId)) {
+        const base = {
+          name: "planning" as const,
           recipeId: screen.recipeId,
           batchId: screen.batchId,
         };
+        const position = safeCarbonation(screen.carbonation);
+        if (position && index(screen.planningKey))
+          return { ...base, planningKey: screen.planningKey, carbonation: position };
+        return base;
+      }
       if (id(screen.recipeId) && screen.batchId === undefined && hasDraft(screen.recipeId))
         return { name: "planning", recipeId: screen.recipeId };
       break;
@@ -85,6 +126,7 @@ function writeMarker(value: unknown): WriteMarker | undefined {
   switch (marker?.kind) {
     case "import":
       return { kind: "import" };
+    case "batch-carbonation":
     case "batch-technology":
     case "reimport":
     case "create-batch":
@@ -119,6 +161,13 @@ function decode(
     const entry = object(value);
     const screen = safeScreen(entry?.screen, () => true);
     if (!screen || !index(entry?.key) || entry.key <= previous || entry.key >= data.nextKey) return;
+    const savedScreen = object(entry.screen);
+    if (
+      savedScreen?.name === "planning" &&
+      "carbonation" in savedScreen &&
+      !carbonationScreen(screen)
+    )
+      break;
     previous = entry.key;
     const context = safeContext(screen, entry.context);
     entries.push({ key: entry.key, screen, ...(context && { context }) });
@@ -136,7 +185,37 @@ function decode(
     ({ screen }) => screen.name === "planning" && !screen.batchId && !hasDraft(screen.recipeId),
   );
   if (missingDraft >= 0) entries.length = missingDraft;
-  const cursor = Math.min(data.cursor, entries.length - 1);
+  for (const [offset, entry] of entries.entries()) {
+    const nested = carbonationScreen(entry.screen);
+    if (!nested) continue;
+    const root = entries.findIndex(({ key }) => key === nested.planningKey);
+    const parent = entries[root]?.screen;
+    const previous = entries[offset - 1]?.screen;
+    const previousNested = previous && carbonationScreen(previous);
+    if (
+      root < 0 ||
+      root >= offset ||
+      parent?.name !== "planning" ||
+      carbonationScreen(parent) ||
+      parent.batchId !== nested.batchId ||
+      parent.recipeId !== nested.recipeId ||
+      (nested.carbonation.sessionId && nested.carbonation.editor
+        ? previousNested?.planningKey !== nested.planningKey ||
+          previousNested.carbonation.sessionId !== nested.carbonation.sessionId ||
+          previousNested.carbonation.editor !== undefined
+        : root !== offset - 1)
+    ) {
+      entries.length = offset;
+      break;
+    }
+  }
+  const savedCursor = Math.min(data.cursor, entries.length - 1);
+  const positionScreen = carbonationScreen(entries[savedCursor].screen);
+  const cursor = positionScreen?.carbonation.editor ? savedCursor - 1 : savedCursor;
+  if (cursor !== savedCursor && !carbonationScreen(entries[cursor].screen)) {
+    const entry = entries[cursor];
+    entries[cursor] = { ...entry, context: { ...entry.context, tab: "carbonation" as const } };
+  }
 
   const saved = object(data.history);
   const position = object(saved?.position);
@@ -147,15 +226,19 @@ function decode(
     position &&
     owner &&
     position.owner === owner &&
-    position.key === entries[cursor].key &&
+    position.key === entries[savedCursor].key &&
     index(position.key) &&
     index(position.base) &&
     entries.some(({ key }) => key === position.base) &&
-    position.base <= position.key &&
+    position.base <= entries[cursor].key &&
     index(position.chain)
   ) {
     const { key, base, chain } = position;
-    history = { owner, disconnected: { url, position: { owner, key, base, chain } } };
+    history = {
+      owner,
+      disconnected: { url, position: { owner, key, base, chain } },
+      ...(cursor === savedCursor ? {} : { restoreOffset: cursor - savedCursor }),
+    };
   }
   return { stack: { entries, cursor, nextKey: data.nextKey }, writes, history };
 }
