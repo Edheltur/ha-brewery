@@ -314,6 +314,7 @@ module.exports.carbonation = async (page, url, language, historyEnabled) => {
   const label = (name) => page.evaluate((name) => fixture.message(`carbonation.${name}`), name);
   const button = async (name, root = panel) =>
     root.getByRole("button", { name: await label(name), exact: true });
+  await page.waitForFunction(() => typeof window.fixture?.message === "function");
   const sessionMenu = panel.getByRole("button", {
     name: await page.evaluate(() => fixture.message("brew.messages.more_actions")),
     exact: true,
