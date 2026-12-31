@@ -126,10 +126,13 @@ module.exports = {
             ({ type, batch_id }) => type === "brewery/carbonation/get" && batch_id === "batch-1",
           ).length,
       );
+      const sessionRow = editor.locator(`[data-session-id="${sessionId}"]`);
+      await card.locator(".navigation ha-button").first().click();
+      await sessionRow.waitFor();
       await card.locator(".navigation ha-button").first().click();
       await card.locator(".batches ha-list-item-button").first().click();
       await card.locator("#batch-tab-carbonation").click();
-      await editor.getByRole("button", { name: new RegExp("#" + sessionId) }).click();
+      await sessionRow.click();
       assert.ok(
         (await page.evaluate(
           () =>
