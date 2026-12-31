@@ -203,6 +203,7 @@ module.exports = {
     }
     await form.locator('[data-form-field="started"] input').fill("2026-10-23T12:15:23");
     await form.locator('[data-form-field="ended"] input').fill("2026-10-23T13:30:56");
+    await form.getByText(await label("equipment_group"), { exact: true }).click();
     await valveTrigger.click();
     assert.equal(await busy.evaluate((node) => node.disabled), false);
     await choose(busy);
@@ -301,8 +302,11 @@ module.exports = {
     await page.evaluate(() => fixture.holdCarbonationSave());
     await click("edit");
     await destination.fill("A pending correction");
+    const beforeHold = await destination.boundingBox();
     await click("save", form);
     await awaitWrite(14);
+    await page.waitForTimeout(550);
+    assert.deepEqual(await destination.boundingBox(), beforeHold);
     await destination.isDisabled().then(assert.ok);
     assert.ok(await form.locator("ha-textarea").getByRole("textbox").isDisabled());
     assert.ok(await (await action("save", form)).isDisabled());

@@ -21,6 +21,7 @@ module.exports = async function batchCarbonation(page, url, width, language) {
   async function open(state, multiple = false) {
     const params = new URLSearchParams({ batch: state, lang: language, primingVisual: "" });
     if (multiple) params.set("carbonationActions", "");
+    if (language === "ru") params.set("dark", "");
     await page.goto(new URL("?" + params, url).href);
     await card.locator(".batches ha-list-item-button").first().click();
     await overview.waitFor();
@@ -118,6 +119,13 @@ module.exports = async function batchCarbonation(page, url, width, language) {
     (await commands()).map(({ type }) => type),
     ["brewery/carbonation/get", "brewery/carbonation/priming_preview"],
   );
+  const volume = panel.locator(".paired-fields .decimal").first();
+  const amount = volume.getByRole("textbox");
+  await amount.focus();
+  const heldBox = await volume.boundingBox();
+  await page.waitForTimeout(550);
+  assert.deepEqual(await volume.boundingBox(), heldBox);
+  assert.equal(await amount.evaluate((input) => input.matches(":focus")), true);
   await cancel.press("Enter");
   await primary.press("Enter");
   await destination.fill("KEG B");
@@ -141,6 +149,10 @@ module.exports = async function batchCarbonation(page, url, width, language) {
       "brewery/carbonation/priming_preview",
     ],
   );
+  await amount.fill("15");
+  assert.equal(await amount.inputValue(), "15");
+  await amount.fill("");
+  assert.equal(await amount.inputValue(), "");
   await cancel.press("Enter");
   await panel.locator(".batch-actions ha-button:focus").waitFor();
 

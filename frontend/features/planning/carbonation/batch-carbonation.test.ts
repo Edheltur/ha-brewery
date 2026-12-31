@@ -1082,6 +1082,32 @@ it("shows a confirmed zero dose after correcting a late evidence timestamp", asy
   expect(ui.rows.get("A")?.[0]?.priming?.residual_vols).toBe(2.5);
 });
 
+it("reports nonexistent wall times on their own priming fields", async () => {
+  const ui = mount([]);
+  ui.client.value = {
+    ...ui.client.value,
+    config: { ...ui.client.value.config, time_zone: "America/New_York" },
+  } as HomeAssistant;
+  await ui.click(/^New session$/);
+  await selectPriming(ui, "method", "priming");
+  await selectPriming(ui, "source", "manual_measurement");
+  ui.input(/^Evidence time$/, "2026-03-08T01:57:00");
+  ui.input(/^Started/, "2026-03-08T02:30:00");
+  await nextTick();
+  expect(ui.field(/^Started/).getAttribute("aria-invalid")).toBe("true");
+  expect(ui.field(/^Evidence time$/).hasAttribute("aria-invalid")).toBe(false);
+  expect(ui.root.textContent).not.toContain("no later than");
+  ui.input(/^Started/, "2026-03-08T03:30:00");
+  ui.input(/^Evidence time$/, "2026-03-08T02:30:00");
+  await nextTick();
+  expect(ui.field(/^Started/).getAttribute("aria-invalid")).toBe("false");
+  const source = ui.field(/^Evidence time$/);
+  expect(source.getAttribute("aria-invalid")).toBe("true");
+  expect(document.getElementById(source.getAttribute("aria-describedby")!)?.textContent).toContain(
+    "unambiguous time",
+  );
+});
+
 it.each([undefined, "2026-12-26T09:00:00Z"])(
   "keeps legacy priming read-only with ending %s",
   async (ended_at) => {

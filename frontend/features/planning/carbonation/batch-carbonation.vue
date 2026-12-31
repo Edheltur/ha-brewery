@@ -5,6 +5,7 @@ import BatchActionRow from "../batch-action-row.vue";
 import SectionPending from "../../../shared/components/section-pending.vue";
 import {
   computed,
+  nextTick,
   inject,
   onScopeDispose,
   ref,
@@ -339,7 +340,7 @@ const pending = ref(false);
 const error = ref<string>();
 const equipmentPanel =
   useTemplateRef<HTMLElementTagNameMap["ha-expansion-panel"]>("equipmentPanel");
-const valveControl = useTemplateRef<HTMLElementTagNameMap["ha-select"]>("valveControl");
+const valveControl = useTemplateRef<HTMLElement>("valveControl");
 watch(
   error,
   async (reason) => {
@@ -2535,6 +2536,8 @@ function acknowledgeInterrupted() {
     <p
       v-if="
         live &&
+        !form &&
+        !fact &&
         lastPressure?.pressure_bar !== undefined &&
         measuredCalculation?.recommended_pressure_bar !== undefined
       "
