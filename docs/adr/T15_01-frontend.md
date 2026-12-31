@@ -40,7 +40,7 @@
 | --- | --- |
 | Пакеты | npm, один `package-lock.json`, установка через `npm ci`. |
 | Сборка | Vite и `@vitejs/plugin-vue`, локальный ES-модуль с CSS карточки в Shadow DOM. |
-| Типы | TypeScript `7.1.0-dev.20261202.1` в режиме `strict` и официальный `@vue/content-mapper@4.0.0-alpha.7` для `.vue`. Проверка — `tsc --runExternalCode --noEmit`. |
+| Типы | TypeScript `7.1.2` в режиме `strict` и официальный `@vue/content-mapper@4.0.0-alpha.7` для `.vue`. Проверка — `tsc --runExternalCode --noEmit`. |
 | Тесты | Vitest с Happy DOM для тестов адаптера Lovelace и с окружением Node.js для тестов без DOM. При необходимости изолированных тестов Vue-компонентов подключаем `@vue/test-utils`. Браузерную интеграцию с Lovelace проверяем в HA. |
 | Линтинг | Oxlint с плагином Vue проверяет TypeScript и скрипты SFC. Типы в шаблонах проверяет `tsc` с Vue content mapper. Отдельный [линтинг шаблонов Vue](https://oxc.rs/compatibility) в текущем наборе инструментов отсутствует. |
 | Форматирование | [Oxfmt](https://oxc.rs/docs/guide/usage/formatter/language-support) со стандартными настройками в каталоге фронтенда. Поддерживает SFC, TS и CSS. |
@@ -51,7 +51,7 @@
 
 Mapper документных типов — `frontend/libs/document-mapper`; точки входа — `frontend/domain/models/`, `frontend/websocket/`. Конфигурация задаёт каталоги схем, включая [общий снимок BeerJSON](../../custom_components/brewery/schemas/vendor/beerjson/). Ссылки разрешаются локально по схемам и `$id`, граф передаётся `json-schema-to-typescript`; `vscode-jsonrpc` через stdin/stdout. Публичные типы — `import type`; TypeScript проверяет варианты журнала и закрытые словари локализации, JSON Schema — ограничения значений. `RecipeResult` генерируется для обеих сторон из `schemas/websocket.json`. Каталог валидирует при чтении и до записи в потоке хранилища; адаптер возвращает типизированный рецепт и ревизию.
 
-Сборка TypeScript от 2 декабря включает [исправление инвалидирования Content Mapper при сохранении открытой зависимости](https://github.com/microsoft/TypeScript/issues/65084). В `7.1.0-beta` языковой сервер в этом сценарии сохранял устаревшие типы. `tsc --watch` и языковой сервер получают список наблюдаемых схем от mapper. Виртуальный модуль использует расширение `.ts`, поскольку закреплённый компилятор отклоняет `.d.ts` в ответе mapper с TS18069.
+При обновлении TypeScript важно сохранить [исправление инвалидирования Content Mapper при сохранении открытой зависимости](https://github.com/microsoft/TypeScript/issues/65084). В `7.1.0-beta` языковой сервер в этом сценарии сохранял устаревшие типы. `tsc --watch` и языковой сервер получают список наблюдаемых схем от mapper. Виртуальный модуль использует расширение `.ts`, поскольку закреплённый компилятор отклоняет `.d.ts` в ответе mapper с TS18069.
 
 ## 7. Поставка карточки
 
