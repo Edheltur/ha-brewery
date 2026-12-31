@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 from unittest import TestCase
 
+from custom_components.brewery.documents.beerjson_export import export_recipe
 from custom_components.brewery.documents.beerjson_import import import_recipe
 from custom_components.brewery.documents.process_registry import select_process
 from custom_components.brewery.documents.recipe_water import recipe_targets_mg_l
@@ -103,3 +104,18 @@ class SodaWaterProfileTest(TestCase):
             ).selection,
             {"status": "incompatible_mode", "mode": "mix"},
         )
+
+    def test_rokada_catalog_export_and_reimport(self):
+        loader = DocumentLoader()
+        beerjson = import_recipe(_FIXTURE.read_text(encoding="utf-8"), 0, loader=loader)
+        recipe = loader.recipe_payload({"id": "rokada", "beerjson": beerjson})
+        export = export_recipe(recipe, loader=loader)
+        self.assertEqual(export.document["beerjson"]["version"], 3.0)
+        restored = import_recipe(json.dumps(export.document), 0, loader=loader)
+        self.assertEqual(restored["type"], "soda")
+        self.assertEqual(restored["batch_size"], beerjson["batch_size"])
+        self.assertEqual(restored["carbonation"], beerjson["carbonation"])
+        self.assertEqual(restored["ingredients"], beerjson["ingredients"])
+        self.assertIn(beerjson["notes"], restored["notes"])
+        self.assertNotIn("original_gravity", restored)
+        self.assertNotIn("final_gravity", restored)

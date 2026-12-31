@@ -78,9 +78,8 @@ def _reconcile(targets: Ions, calculated: Ions) -> Ions:
     return result
 
 
-def _water_addition(
-    name: str, profile: Ions, volume: float | None
-) -> WaterAdditionType:
+def water_addition(name: str, profile: Ions, volume: float | None) -> WaterAdditionType:
+    """Encode a complete profile as a single BeerJSON water addition."""
     result: WaterAdditionType = {
         "name": name,
         "calcium": {"unit": "mg/l", "value": profile["calcium"]},
@@ -160,7 +159,7 @@ def project_water(
         selected.append(profile)
         if all(ion in profile for ion in REQUIRED_WATER_IONS):
             additions.append(
-                _water_addition(f"{vessel.capitalize()} water", profile, volume)
+                water_addition(f"{vessel.capitalize()} water", profile, volume)
             )
         else:
             incomplete = True
@@ -230,7 +229,7 @@ def project_non_grain_water(
 
     if all(ion in targets for ion in REQUIRED_WATER_IONS):
         ingredients["water_additions"] = [
-            _water_addition("Recipe water target", targets, volume)
+            water_addition("Recipe water target", targets, volume)
         ]
         return targets, volume > 0
     if profiles and (len(profiles) == 1 or volume == 0):
@@ -290,7 +289,7 @@ def _non_grain_profiles(
         if "potassium" not in concentration:
             profile.pop("potassium", None)
         name = "Main water" if vessel == "mash" else "Dilution or reserve water"
-        additions.append((_water_addition(name, profile, volume), profile))
+        additions.append((water_addition(name, profile, volume), profile))
     return additions, complete
 
 
@@ -340,7 +339,7 @@ def _apply_catalog_water(recipe: RecipeType, targets: Ions, notes: list[str]) ->
             "Original water additions retained because their volumes cannot be assigned to one shared target."
         )
         return False
-    addition = _water_addition("Recipe water target", targets, None)
+    addition = water_addition("Recipe water target", targets, None)
     if original and "amount" in original[0]:
         addition["amount"] = original[0]["amount"]
     ingredients["water_additions"] = [addition]
