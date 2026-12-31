@@ -151,7 +151,11 @@ export function useHopDraft() {
   ) {
     for (const [index, row] of (rows.value ?? []).entries()) {
       const proposed = grams[index];
-      if (proposed != null && !row.dose.unsupported_amount) {
+      if (
+        proposed != null &&
+        !row.dose.unsupported_amount &&
+        proposed !== parseDecimal(row.grams)
+      ) {
         row.grams = format(proposed);
         row.editedGrams = false;
       }

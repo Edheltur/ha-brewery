@@ -11,6 +11,7 @@ async function open(page, url, language, dark, mode) {
     nativeControlFont: "",
     lang: language,
   });
+  if (mode === "recommendation") params.set("fixedHopDose", "");
   if (dark) params.set("dark", "");
   if (unavailable) params.set("unavailableHopResult", "");
   params.set("refreshHopBasis", "");
@@ -82,7 +83,7 @@ async function open(page, url, language, dark, mode) {
         assert.deepEqual(await calls(), ["preview_hop_calculation"]);
         await search.click();
         await result
-          .getByText(ru ? "Альтернативные навески недоступны" : "Alternatives unavailable")
+          .getByText(ru ? "Нет рекомендации по навескам" : "No dose recommendation")
           .waitFor();
         await check();
         const range = card.getByRole("button", {
@@ -149,15 +150,110 @@ async function open(page, url, language, dark, mode) {
     name: ru ? "Подобрать навески" : "Find hop doses",
   });
   const apply = card.getByRole("button", {
-    name: ru ? "Применить по этикетке" : "Apply label doses",
+    name: ru ? "Применить навески" : "Apply doses",
   });
   const basis = card.locator(".calculation ha-expansion-panel");
   await basis.getByText(/smph-1/).waitFor({ state: "attached" });
+  if (mode === "recommendation") {
+    await card.locator(".editor .dose .decimal input").nth(1).fill("18");
+    await page.waitForFunction(
+      () => window.fixture.hopCalculation?.draft.additions[1].grams === 18,
+    );
+  }
   await search.click();
   const searchResult = await page.waitForFunction(
     () => window.fixture.hopCalculation?.comparison_id === "search-comparison",
   );
   await searchResult.dispose();
+  if (mode === "recommendation") {
+    const proposal = card.locator(".recommendation");
+    const save = card.getByRole("button", { name: ru ? "Сохранить" : "Save", exact: true });
+    const check = async () => {
+      await card.evaluate((node) => {
+        document.documentElement.style.fontSize = node.style.fontSize = "28px";
+        node.style.setProperty("--ha-font-size-m", "28px");
+      });
+      await apply.waitFor();
+      assert.equal(await proposal.getByRole("button").count(), 1);
+      const geometry = await proposal.evaluate((node) => {
+        const bounds = node.getBoundingClientRect();
+        const lines = [...node.querySelectorAll("p, li, ha-button")];
+        return {
+          font: getComputedStyle(node.querySelector("p")).fontSize,
+          fits: lines.every((line) => {
+            const rect = line.getBoundingClientRect();
+            const text = document.createRange();
+            text.selectNodeContents(line);
+            return (
+              rect.width > 0 &&
+              rect.left >= bounds.left - 1 &&
+              rect.right <= bounds.right + 1 &&
+              [...text.getClientRects()].every(
+                (part) => part.left >= rect.left - 1 && part.right <= rect.right + 1,
+              )
+            );
+          }),
+          ordered: [...node.children].every(
+            (child, index, siblings) =>
+              !index ||
+              child.getBoundingClientRect().top >=
+                siblings[index - 1].getBoundingClientRect().bottom - 1,
+          ),
+        };
+      });
+      assert.deepEqual(geometry, { font: "28px", fits: true, ordered: true });
+      const calls = () =>
+        page.evaluate(() =>
+          window.calls.filter(({ type }) =>
+            /\/(?:preview_hop_calculation|search_hop_calculation|save_hop_plan)$/.test(type),
+          ),
+        );
+      assert.equal(
+        (await calls()).filter(({ type }) => type.endsWith("/search_hop_calculation")).length,
+        1,
+      );
+      assert.equal(
+        (await calls()).some(({ type }) => type.endsWith("/save_hop_plan")),
+        false,
+      );
+      await apply.click();
+      await proposal.waitFor({ state: "detached" });
+      assert.equal(
+        await card
+          .locator(".calculation h4")
+          .evaluate((node) => node.getRootNode().activeElement === node),
+        true,
+      );
+      await page.waitForFunction(
+        () => window.fixture.hopCalculation?.draft.additions[0].grams === 31.8,
+      );
+      assert.equal(
+        (await calls()).some(({ type }) => type.endsWith("/save_hop_plan")),
+        false,
+      );
+      await save.click();
+      await edit.waitFor();
+      const writes = (await calls()).filter(({ type }) => type.endsWith("/save_hop_plan"));
+      assert.deepEqual(
+        writes.map(({ additions }) => additions.map(({ grams }) => grams)),
+        [[31.8, 18]],
+      );
+      await edit.click();
+      const fields = card.locator(".editor .dose .decimal input");
+      const doses = await fields.evaluateAll((nodes) => nodes.map((node) => node.value));
+      assert.deepEqual(doses, [ru ? "31,8" : "31.8", "18"]);
+      await fields.nth(1).fill("11");
+      await card.getByRole("button", { name: ru ? "Отмена" : "Cancel", exact: true }).click();
+      await edit.waitFor();
+      assert.equal((await calls()).filter(({ type }) => type.endsWith("/save_hop_plan")).length, 1);
+      await edit.click();
+      assert.deepEqual(await fields.evaluateAll((nodes) => nodes.map((node) => node.value)), [
+        ru ? "31,8" : "31.8",
+        "18",
+      ]);
+    };
+    return { card, check };
+  }
   if (unknown) {
     await apply.waitFor();
     await range.click();
@@ -1012,6 +1108,9 @@ const editorQa = {
 module.exports = {
   open,
   editorQa,
+  recommendation: {
+    open: (page, url, language, dark) => open(page, url, language, dark, "recommendation"),
+  },
   noPackages: {
     open: (page, url, language, dark) => open(page, url, language, dark, "no-packages"),
   },

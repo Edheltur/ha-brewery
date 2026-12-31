@@ -836,6 +836,43 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
                 assert_shared_limits(prepared, bounds, columns=2)
                 self.assertEqual(search["label"]["status"], "confirmed")
                 self.assertEqual(search["aged"]["status"], "confirmed")
+            if minute == 20:
+                proposal = search["recommendation"]
+                self.assertEqual(
+                    proposal,
+                    {
+                        "status": "confirmed",
+                        "basis": "aged",
+                        "grams": [32.3],
+                        "actual_forecast": search["aged"]["forecast"],
+                    },
+                )
+                before_save = await batch("get", batch_id=batch_id)
+                self.assertNotIn("hop_plan", before_save["batch"])
+                applied = {
+                    **request,
+                    "additions": [
+                        {**request["additions"][0], "grams": proposal["grams"][0]}
+                    ],
+                }
+                refreshed = await batch("preview_hop_calculation", **applied)
+                self.assertEqual(refreshed["current"], proposal["actual_forecast"])
+                saved = await batch(
+                    "save_hop_plan",
+                    confirmation_id=refreshed["confirmation_id"],
+                    **applied,
+                )
+                readback = await batch("get", batch_id=batch_id)
+                self.assertEqual(
+                    readback["batch"]["hop_plan"], saved["batch"]["hop_plan"]
+                )
+                self.assertEqual(
+                    [
+                        row["grams"]
+                        for row in readback["batch"]["hop_plan"]["additions"]
+                    ],
+                    [32.3],
+                )
         assert search is not None
         aging = search["draft"]["packages"][package_id]["aging"]
         self.assertAlmostEqual(aging["factor"], 0.9918086788310664, places=12)
@@ -987,6 +1024,97 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
         self.assertEqual(
             reset_state["hop_refinement"]["current"], before_search["current"]
         )
+
+        self.client = self._connect(admin=True)
+        recipe["ingredients"]["hop_additions"].append(
+            {
+                "name": "East Kent Golding",
+                "form": "pellet",
+                "alpha_acid": {"value": 5, "unit": "%"},
+                "amount": {"value": 13.8, "unit": "g"},
+                "timing": {"use": "add_to_boil", "time": {"value": 10, "unit": "min"}},
+            }
+        )
+        imported = await self._command(
+            "import", document=self._document(recipe), position=0
+        )
+        self.assertTrue(imported["success"], imported)
+        ekg = await self._command(
+            "create",
+            namespace="hop_packages",
+            facts={
+                **package["package"]["facts"],
+                "name": "East Kent Golding",
+                "declared_aa_pct": 5,
+            },
+        )
+        self.assertTrue(ekg["success"], ekg)
+        ekg_package = ekg["result"]
+        ekg_id = ekg_package["package"]["id"]
+        request = {
+            **request,
+            "package_revisions": {
+                package_id: package["revision"],
+                ekg_id: ekg_package["revision"],
+            },
+            "additions": [
+                request["additions"][0],
+                {
+                    "recipe_addition_index": 1,
+                    "grams": 15,
+                    "variety": "East Kent Golding",
+                    "package_id": ekg_id,
+                    "in_correction_group": False,
+                },
+            ],
+        }
+        for fixed, magnum in ((18, 31.8), (11, 33.0), (0, 34.9)):
+            with self.subTest(fixed=fixed):
+                self.client = self._connect(admin=True)
+                batch_id, revision = await create_plan("2026-12-30T04:22:00Z")
+                request.update(batch_id=batch_id, expected_revision=revision)
+                self.client = self._connect(admin=False)
+                baseline = await batch("preview_hop_calculation", **request)
+                before = await batch("get", batch_id=batch_id)
+                draft = {
+                    **request,
+                    "additions": [
+                        request["additions"][0],
+                        {**request["additions"][1], "grams": fixed},
+                    ],
+                }
+                found = await batch("search_hop_calculation", **draft)
+                self.assertEqual(found["target"], baseline["target"])
+                proposal = found["recommendation"]
+                self.assertEqual(proposal["status"], "confirmed", found)
+                self.assertEqual(proposal["grams"], [magnum, fixed])
+                self.assertNotEqual(found[proposal["basis"]]["factor"], 1)
+                applied = {
+                    **draft,
+                    "additions": [
+                        {**row, "grams": mass}
+                        for row, mass in zip(
+                            draft["additions"], proposal["grams"], strict=True
+                        )
+                    ],
+                }
+                preview = await batch("preview_hop_calculation", **applied)
+                self.assertEqual(preview["current"], proposal["actual_forecast"])
+                self.assertEqual(await batch("get", batch_id=batch_id), before)
+                saved = await batch(
+                    "save_hop_plan",
+                    **applied,
+                    confirmation_id=preview["confirmation_id"],
+                )
+                readback = await batch("get", batch_id=batch_id)
+                self.assertEqual(readback["batch"], saved["batch"])
+                self.assertEqual(
+                    [
+                        row["grams"]
+                        for row in readback["batch"]["hop_plan"]["additions"]
+                    ],
+                    proposal["grams"],
+                )
 
     async def test_brew_state_forecast_failure_after_commit_keeps_reply_and_event(self):
         storage, batch_id, revision = await self._started_refinement()
@@ -1949,6 +2077,7 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
         self.assertEqual(preview["result"]["target"]["status"], "available")
         self.assertEqual(preview["result"]["current"]["status"], "available")
         self.assertNotIn("label", preview["result"])
+        self.assertNotIn("recommendation", preview["result"])
         self.assertEqual(preview["result"]["draft"]["basis"]["scale"], 2)
         package = next(iter(preview["result"]["draft"]["packages"].values()))
         aging = package["aging"]
@@ -1991,6 +2120,10 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
             search = await self._batch_command("search_hop_calculation", **request)
         self.assertTrue(search["success"], search)
         self.assertEqual(search["result"]["label"]["status"], "budget")
+        self.assertEqual(
+            search["result"]["recommendation"],
+            {"status": "unavailable", "reason": "budget"},
+        )
         for key in ("target", "original", "current"):
             self.assertEqual(search["result"][key], preview["result"][key])
         with patch(

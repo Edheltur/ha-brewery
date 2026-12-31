@@ -85,6 +85,13 @@ class Column:
     reason: SearchUnavailable | ForecastUnavailable | None = None
     improved_at_limit: bool = False
 
+    @property
+    def applicable(self) -> bool:
+        """A certified solution or a proved improvement at the mass limit."""
+        return self.reason is None or (
+            self.reason == SearchUnavailable.UNREACHABLE and self.improved_at_limit
+        )
+
 
 @dataclass(frozen=True, slots=True)
 class Recommendation:
@@ -98,6 +105,35 @@ class Recommendation:
     label: Column | None = None
     aged: Column | None = None
     direction: AgingDirection | None = None
+
+    @property
+    def preferred_basis(self) -> Literal["label", "aged"] | None:
+        """Select a proved candidate, allowing a conditional label with absent aging."""
+        label, aged = self.label, self.aged
+        if label is None or not label.applicable:
+            return None
+        if (
+            aged is not None
+            and aged.applicable
+            and self.direction
+            in (
+                AgingDirection.INCREASE,
+                AgingDirection.DECREASE,
+            )
+        ):
+            return "aged"
+        if aged is not None and aged.applicable:
+            if self.direction == AgingDirection.NEUTRAL:
+                return "label"
+            return None
+        if (
+            label.reason is None
+            and aged is not None
+            and aged.reason
+            in (SearchUnavailable.MISSING_INPUT, SearchUnavailable.UNCONFIRMED)
+        ):
+            return "label"
+        return None
 
     @property
     def suggested(self) -> Dose:
@@ -414,6 +450,7 @@ def recommend_hop_doses(
     cell_budget: int | WorkBudget = 100_000,
     author_ibu: float | None = None,
     selected: tuple[bool, ...] | None = None,
+    draft_grams: Masses | None = None,
 ) -> Recommendation:
     """Compute the recipe target and compare the two base recommendation columns."""
     actual = _package_rows(recipe, packages)
@@ -433,18 +470,39 @@ def recommend_hop_doses(
     if not weight or not isinstance(target, BatchForecast) or context.profile is None:
         return result
 
+    search_rows = recipe
+    fallback = original
+    if draft_grams is not None:
+        selection = tuple(
+            enabled and _positive(row)
+            for row, enabled in zip(recipe, selection, strict=True)
+        )
+        result = replace(result, selected=selection)
+        search_rows = _with_masses(
+            recipe,
+            tuple(
+                row.grams if enabled or row.grams is None else grams
+                for row, enabled, grams in zip(
+                    recipe, selection, draft_grams, strict=True
+                )
+            ),
+        )
+        if search_rows != recipe:
+            actual = _package_rows(search_rows, packages)
+            fallback = context._dose(actual, tuple(row.grams for row in search_rows))
+
     _, volume = kettle_inputs(context.profile)
     limit = weight + Fraction(str(volume))
     comparison = _Comparison(
         context,
         actual,
-        _Dosing(recipe, selection, limit),
+        _Dosing(search_rows, selection, limit),
         target.ibu_42,
         limit / weight,
         WorkBudget(budget) if isinstance(budget, int) else budget,
         WorkBudget(cell_budget) if isinstance(cell_budget, int) else cell_budget,
     )
-    label_rows = _package_rows(recipe, packages, as_labeled=True)
+    label_rows = _package_rows(search_rows, packages, as_labeled=True)
     recipe_anchor = _Scale.point(Fraction(1))
     anchor: _Scale | None
     if label_rows == target_rows:
@@ -453,13 +511,13 @@ def recommend_hop_doses(
         grams = comparison.dosing.rounded(recipe_anchor.anchor)
         forecast = context.forecast(_with_masses(label_rows, grams))
         if isinstance(forecast, ForecastUnavailable):
-            label = Column(None, original, target, forecast)
+            label = Column(None, fallback, target, forecast)
             anchor = None
         else:
             label = Column(1, context._dose(actual, grams), forecast)
             anchor = recipe_anchor
     else:
-        label, anchor = comparison.column(label_rows, recipe_anchor, original)
+        label, anchor = comparison.column(label_rows, recipe_anchor, fallback)
     result = replace(result, limit_grams=float(limit), label=label)
     if anchor is None:
         return result

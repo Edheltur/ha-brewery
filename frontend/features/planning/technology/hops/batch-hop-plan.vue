@@ -205,7 +205,6 @@ function confirmPin(row: Row) {
 const resultHeading = useTemplateRef<HTMLElement>("resultHeading");
 const basisPanel = useTemplateRef<HTMLElement>("basisPanel");
 const comparisonActions = useTemplateRef<HTMLElement>("comparisonActions");
-const saveButton = useTemplateRef<HTMLElement>("saveButton");
 const calculationRequest = computed(() => {
   const snapshot = base.value;
   if (
@@ -233,6 +232,7 @@ const {
   calculationError,
   calculationStale,
   searchResult,
+  recommendation,
   previewScheduled,
   calculationPending,
   calculate,
@@ -278,7 +278,7 @@ const basisVisible = computed(() =>
     rows.value?.some((row) => row.source.correctable),
   ),
 );
-watch([calculation, basisVisible], () => {
+watch([calculation, basisVisible, recommendation], () => {
   const root = resultHeading.value?.getRootNode() as Document | ShadowRoot | undefined;
   const active = root?.activeElement;
   if (!active) return;
@@ -312,12 +312,47 @@ const usesPelletAssumption = computed(() => {
   );
 });
 
-function applyColumn(kind: "label" | "aged") {
-  const draft = rows.value;
-  const column = calculation.value?.[kind];
-  if (!draft || !column || blocked.value || !applicable(kind, column)) return;
-  saveButton.value?.focus({ preventScroll: true });
-  applyGrams(column.grams, format.value);
+const canApplyRecommendation = computed(() => {
+  const proposal = recommendation.value;
+  const grams = proposal?.grams;
+  return Boolean(
+    grams &&
+    proposal.status !== "unchanged" &&
+    proposal.status !== "unavailable" &&
+    grams.length === rows.value?.length &&
+    rows.value.every((row, index) => row.dose.unsupported_amount || grams[index] != null),
+  );
+});
+
+const recommendationChanges = computed(
+  () =>
+    rows.value?.flatMap((row, index) => {
+      const grams = recommendation.value?.grams?.[index];
+      const current = parseDecimal(row.grams);
+      if (
+        row.dose.unsupported_amount ||
+        grams == null ||
+        current === undefined ||
+        grams === current
+      )
+        return [];
+      return [
+        {
+          index: row.dose.recipe_addition_index,
+          name: row.dose.variety,
+          timing: timing(row.source.original),
+          before: quantities.value.quantity({ unit: "g", value: current }, "ingredientDose"),
+          after: quantities.value.quantity({ unit: "g", value: grams }, "ingredientDose"),
+        },
+      ];
+    }) ?? [],
+);
+
+function applyRecommendation() {
+  const grams = recommendation.value?.grams;
+  if (!grams || !canApplyRecommendation.value || blocked.value || calculationPending.value) return;
+  resultHeading.value?.focus();
+  applyGrams(grams, format.value);
 }
 
 function proposed(column: Column) {
@@ -871,6 +906,50 @@ const showCalculation = useDelayedPending(() => calculationPending.value);
               {{ t(`hop_plan.${reason}`) }}
             </p>
 
+            <div v-if="recommendation" ref="comparisonActions" class="recommendation">
+              <p role="status">
+                <strong>{{ t(`hop_plan.recommendation_${recommendation.status}`) }}</strong>
+                <template v-if="recommendation.basis">
+                  · {{ t(`hop_plan.${recommendation.basis}`) }}
+                </template>
+                <template v-if="recommendation.reason">
+                  · {{ t(`hop_plan.${recommendation.reason}`) }}
+                </template>
+              </p>
+              <p v-if="recommendation.actual_forecast" class="forecast-line">
+                <span>{{ t("hop_plan.real_forecast") }}</span>
+                <strong>{{
+                  recommendation.actual_forecast.status !== "available"
+                    ? t(`hop_plan.${recommendation.actual_forecast.status}`)
+                    : forecastText(recommendation.actual_forecast)
+                }}</strong>
+              </p>
+              <p v-if="recommendation.label_forecast?.ibu_42 !== undefined" class="forecast-line">
+                <span>{{ t("hop_plan.conditional") }}</span>
+                <strong>{{ forecastText(recommendation.label_forecast) }}</strong>
+              </p>
+              <p v-if="recommendation.at_limit">{{ t("hop_plan.recommendation_at_limit") }}</p>
+              <p v-if="recommendation.residual_ibu !== undefined">
+                {{
+                  t("hop_plan.recommendation_residual", {
+                    ibu: ibuText(Math.abs(recommendation.residual_ibu)),
+                  })
+                }}
+              </p>
+              <ul v-if="recommendationChanges.length">
+                <li v-for="change in recommendationChanges" :key="change.index">
+                  {{ change.name }} · {{ change.timing }} · {{ change.before }} → {{ change.after }}
+                </li>
+              </ul>
+              <ha-button
+                v-if="canApplyRecommendation"
+                type="button"
+                appearance="outlined"
+                :disabled.prop="blocked || Boolean(calculationPending)"
+                @click="applyRecommendation"
+                >{{ t("hop_plan.apply_recommendation") }}</ha-button
+              >
+            </div>
             <p v-for="status in suppressedSearchStatuses" :key="status">
               {{ t("hop_plan.search_status", { status: t(`hop_plan.${status}`) ?? status }) }}
             </p>
@@ -880,6 +959,7 @@ const showCalculation = useDelayedPending(() => calculationPending.value);
             <p
               v-if="
                 searchResult &&
+                !recommendation &&
                 !calculationError &&
                 !alternatives.length &&
                 !suppressedSearchStatuses.length
@@ -1032,18 +1112,6 @@ const showCalculation = useDelayedPending(() => calculationPending.value);
               </tr>
             </tbody>
           </table>
-          <div ref="comparisonActions" class="actions comparison-actions">
-            <template v-for="kind in alternatives" :key="kind">
-              <ha-button
-                v-if="calculation?.[kind] && applicable(kind, calculation[kind])"
-                type="button"
-                appearance="outlined"
-                :disabled.prop="blocked"
-                @click="applyColumn(kind)"
-                >{{ t(`hop_plan.apply_${kind}`) }}</ha-button
-              >
-            </template>
-          </div>
           <ha-expansion-panel
             v-if="basisVisible || basisPresented"
             v-show="basisVisible"
@@ -1138,7 +1206,6 @@ const showCalculation = useDelayedPending(() => calculationPending.value);
         </div>
         <div class="actions">
           <ha-button
-            ref="saveButton"
             type="button"
             appearance="filled"
             variant="brand"
@@ -1308,6 +1375,20 @@ ha-checkbox.correction::part(label) {
 .calculation :is(h4, h5, p) {
   margin: 0;
 }
+.recommendation {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  display: grid;
+  gap: var(--ha-space-2, 8px);
+  justify-items: start;
+}
+.recommendation .forecast-line {
+  inline-size: 100%;
+}
+.recommendation ul {
+  margin: 0;
+  padding-inline-start: var(--ha-space-5, 20px);
+}
 .calculation h5 {
   font-size: inherit;
 }
@@ -1365,8 +1446,7 @@ ha-checkbox.correction::part(label) {
 .dose-comparison .current_dose {
   font-weight: bold;
 }
-.dose-label,
-.comparison-actions:empty {
+.dose-label {
   display: none;
 }
 @container (width < 34rem) {
