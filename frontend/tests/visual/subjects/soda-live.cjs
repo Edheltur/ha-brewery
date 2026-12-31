@@ -143,7 +143,25 @@ async function main() {
         ["value", ru ? "4,8" : "4.8"],
         ["temperature", "4"],
       ]) {
-        await card.locator(`[data-form-field="${field}"] input`).fill(value);
+        const input = card.locator(`[data-form-field="${field}"] input`);
+        await input.fill(value);
+        const geometry = await input.evaluate((node) => {
+          const field = node.getRootNode().host;
+          const inputBox = node.getBoundingClientRect();
+          const controlBox = field.getBoundingClientRect();
+          return {
+            font: getComputedStyle(node).fontSize,
+            width: inputBox.width,
+            contained:
+              inputBox.left >= controlBox.left - 1 && inputBox.right <= controlBox.right + 1,
+            clipped: node.scrollWidth > node.clientWidth + 1,
+          };
+        });
+        assert.equal(geometry.font, "28px");
+        assert.ok(
+          geometry.width > 0 && geometry.contained && !geometry.clipped,
+          JSON.stringify(geometry),
+        );
       }
       await card.getByRole("button", { name: ru ? "Подтвердить" : "Confirm", exact: true }).click();
       await card
@@ -153,7 +171,10 @@ async function main() {
         })
         .click();
       await card.locator("article.report").waitFor({ timeout: 15000 });
-      assert.match(await card.locator("article.report > section").first().innerText(), /4[.,]8/);
+      const waterReport = await card.locator("article.report > section").first().innerText();
+      assert.match(waterReport, /4[.,]8/);
+      assert.match(waterReport, /4\s*(?:°)?C/);
+      assert.doesNotMatch(waterReport, /OG|FG|IBU|efficiency|КПД/i);
       await card
         .getByRole("button", { name: ru ? "Детали партии" : "Batch details", exact: true })
         .click();

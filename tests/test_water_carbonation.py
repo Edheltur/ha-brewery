@@ -72,5 +72,12 @@ class TestWaterCarbonation(unittest.TestCase):
                 )
                 self.assertGreaterEqual(result, 0)
                 self.assertLessEqual(result, 3.2)
+                if fraction > 0:
+                    self.assertEqual(
+                        water_equilibrium_gauge_bar(
+                            temperature, result, co2_fraction=fraction
+                        ),
+                        gauge,
+                    )
         with self.assertRaises(OutsideEquilibriumRange):
             water_equilibrium_vols(25, 3.5 + 1e-10, co2_fraction=0.8)

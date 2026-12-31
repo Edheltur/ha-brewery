@@ -24,6 +24,59 @@ class SodaWebSocketTest(WebSocketTestCase):
             with self.subTest(mineral=mineral, liters=liters):
                 await self._exercise(mineral, liters)
 
+    async def test_cancelled_water_is_readable_and_cannot_carbonate(self):
+        document = json.loads(await asyncio.to_thread(_FIXTURE.read_text))
+        (recipe,) = document["beerjson"]["recipes"]
+        recipe["ingredients"] = {"fermentable_additions": []}
+        imported = await self._command(
+            "import", document=json.dumps(document), position=0
+        )
+        created = await self._batch_command(
+            "create",
+            recipe_id=imported["result"]["recipe"]["id"],
+            planned_at="2026-12-10T12:15:00Z",
+            mash_water_volume=1,
+            sparge_water_volume=0,
+            sparge_water_reserve_volume=0,
+            expected_recipe_revision=1,
+        )
+        batch_id = created["result"]["batch"]["id"]
+        started = await self._batch_command(
+            "start",
+            batch_id=batch_id,
+            expected_revision=created["result"]["revision"],
+            expected_recipe_revision=1,
+        )
+        self.assertTrue(started["success"], started)
+        cancelled = await self._execute_brew(
+            batch_id,
+            "cancel_brew",
+            expected_revision=started["result"]["revision"],
+            confirm_skips=True,
+            values={},
+        )
+        self.assertTrue(cancelled["success"], cancelled)
+        self.client = self._connect(admin=True)
+        recovered = await self._command("get", namespace="brews", batch_id=batch_id)
+        self.assertEqual(recovered["result"]["stage"], "cancelled")
+        self.assertEqual(
+            recovered["result"]["revision"], cancelled["result"]["state"]["revision"]
+        )
+        report = await self._command("report", namespace="brews", batch_id=batch_id)
+        self.assertTrue(report["success"], report)
+        self.assertIsNone(report["result"]["soda_water"])
+        recommendation = await self._command(
+            "calculate",
+            namespace="carbonation",
+            batch_id=batch_id,
+            temperature_c=4,
+            target_vols=3,
+            co2_fraction=1,
+        )
+        self.assertEqual(
+            recommendation["result"], {"recommendation_reason": "unqualified_water"}
+        )
+
     async def _exercise(self, mineral, liters):
         document = json.loads(await asyncio.to_thread(_FIXTURE.read_text))
         (recipe,) = document["beerjson"]["recipes"]
@@ -245,3 +298,25 @@ class SodaWebSocketTest(WebSocketTestCase):
         )
         self.assertTrue(reimported["success"], reimported)
         self.assertEqual(reimported["result"]["recipe"]["beerjson"], export_recipe)
+        if mineral:
+            replanned = await self._batch_command(
+                "create",
+                recipe_id=reimported["result"]["recipe"]["id"],
+                planned_at="2026-12-10T12:15:00Z",
+                mash_water_volume=measured_l,
+                sparge_water_volume=0,
+                sparge_water_reserve_volume=0,
+                expected_recipe_revision=1,
+            )
+            self.assertTrue(replanned["success"], replanned)
+            repeating = await self._batch_command(
+                "preview_water_plan",
+                batch_id=replanned["result"]["batch"]["id"],
+                expected_revision=replanned["result"]["revision"],
+                calculation=calculation,
+            )
+            self.assertTrue(repeating["success"], repeating)
+            self.assertAlmostEqual(
+                repeating["result"]["mash"]["masses_g"]["sodium_bicarbonate"],
+                round(4.3 * measured_l, 2),
+            )

@@ -26,7 +26,7 @@ def water_equilibrium_vols(
     factor = _vols_per_bar(temperature_c)
     if not 0 <= gauge_pressure_bar <= _MAX_GAUGE_BAR or not 0 <= co2_fraction <= 1:
         raise OutsideEquilibriumRange("Pressure or CO₂ fraction is outside the range")
-    vols = factor * (gauge_pressure_bar + _ATMOSPHERE_BAR) * co2_fraction
+    vols = (factor * co2_fraction) * (gauge_pressure_bar + _ATMOSPHERE_BAR)
     if vols > nextafter(_MAX_VOLS, inf):
         raise OutsideEquilibriumRange("Carbonation is above 3.2 vols")
     return min(vols, _MAX_VOLS)
@@ -45,6 +45,6 @@ def water_equilibrium_gauge_bar(
     gauge_bar = (target_vols - factor * _ATMOSPHERE_BAR) / factor
     if gauge_bar < 0:
         raise NoNonnegativeGaugePressure("Target requires negative gauge pressure")
-    if gauge_bar > _MAX_GAUGE_BAR:
+    if target_vols > factor * (_MAX_GAUGE_BAR + _ATMOSPHERE_BAR):
         raise OutsideEquilibriumRange("Gauge pressure must be within 0–3.5 bar")
-    return gauge_bar
+    return min(gauge_bar, _MAX_GAUGE_BAR)
