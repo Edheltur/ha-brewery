@@ -88,6 +88,7 @@ def prepare(root, frontend, card, numeric_rows, measurement_states):
         "connection.js": fixture / "connection.js",
         "data": fixture / "data",
         "fixture.js": fixture / "fixture.js",
+        "gallery": fixture / "gallery",
         "recipe-notes.json": fixture.parent / "recipe-notes.json",
         "index.html": fixture / "index.html",
         "card": card.resolve(strict=True) if card else repo / "dist/card",
@@ -205,6 +206,20 @@ def export(root, destination, asset_prefix, frontend, replace):
         staged = Path(stage) / "preview"
         shutil.copytree(root, staged)
         shutil.copyfile(license_file, staged / marker)
+        repo = Path(__file__).resolve().parents[4]
+        git = shutil.which("git")
+        if git is None:
+            raise RuntimeError("Git is required to identify the static build")
+        sha = subprocess.check_output(  # noqa: S603 - fixed Git command
+            [git, "rev-parse", "HEAD"], cwd=repo, text=True
+        )
+        dirty = subprocess.check_output(  # noqa: S603 - fixed Git command
+            [git, "status", "--porcelain"], cwd=repo, text=True
+        )
+        (staged / "gallery" / "build.json").write_text(
+            json.dumps({"sha": sha.strip(), "dirty": bool(dirty), "ha": _HA_VERSION})
+            + "\n"
+        )
         if asset_prefix:
             scripts = (staged / "ha").glob("*.js")
             for script in (staged / "runtime.js", *scripts):

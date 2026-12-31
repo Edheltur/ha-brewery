@@ -299,7 +299,15 @@ def _project_process_and_diagnostics(
     if selected.selection["status"] == "ready":
         result["start_form"] = {
             "schema": [
-                instrument_field(instrument_profiles(loader).values(), multiple=True)
+                *(
+                    [
+                        instrument_field(
+                            instrument_profiles(loader).values(), multiple=True
+                        )
+                    ]
+                    if original["beerjson"]["type"] != "soda"
+                    else []
+                )
             ],
             "data": {"instruments": []},
         }
@@ -307,7 +315,7 @@ def _project_process_and_diagnostics(
     if effective is None:
         return
     plan = result["batch"].get("water_plan", {})
-    if process is not None and uses_total_water(effective):
+    if process is not None and effective["beerjson"]["type"] in {"extract", "mead"}:
         main = plan.get("mash_water_volume")
         dilution = plan.get("sparge_water_volume")
         initial, final = non_grain_planned_ratios(

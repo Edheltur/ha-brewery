@@ -1,9 +1,13 @@
 import "./modules.js";
 import { load } from "./runtime.js";
 import * as cardModule from "./card/brewery-card.js";
+import { navigationSeed } from "./gallery/scenes.js";
+import { setupScene } from "./gallery/setup.js";
 import { connection } from "./connection.js";
 import {
   params,
+  scene,
+  galleryProfile,
   language,
   buttonStyles,
   batchShopping,
@@ -56,6 +60,7 @@ document.documentElement.style.fontSize = params.has("nativeControlFont")
     ? "200%"
     : "";
 document.body.classList.toggle("dark", params.has("dark"));
+if (galleryProfile?.size === "28") document.documentElement.style.fontSize = "28px";
 // The standalone fixture has no HA theme provider. Supply the missing theme
 // inputs for both builds, without styling the controls or their shadow roots.
 if (params.has("operationRows") || params.has("technologyInline")) {
@@ -247,7 +252,8 @@ const callWS = async (msg) => {
   return handlers[msg.type](msg);
 };
 if (startHop !== null) window.fixture.request = callWS;
-const cardType = params.has("managePassports") ? "brewery-hop-packages-card" : "brewery-card";
+const cardType =
+  scene?.card ?? (params.has("managePassports") ? "brewery-hop-packages-card" : "brewery-card");
 const initialRecipe = params.get("pocRecipe");
 const initialSession = params.get("initialCarbonation");
 const initialOverview = params.has("initialCarbonationOverview");
@@ -277,14 +283,19 @@ const initialEntries =
           { key: 1, screen: { name: "recipe", id: initialRecipe } },
         ]
       : undefined;
-const el = initialEntries
-  ? cardModule.createBreweryCard(document, cardType, {
-      entries: initialEntries,
-      cursor: params.has("initialCarbonationParent") ? 1 : initialEntries.length - 1,
-      nextKey: initialEntries.length,
-    })
-  : document.createElement(cardType);
-el.setConfig(params.has("carbonationHistoryOff") ? { navigation_history: false } : {});
+const el = scene
+  ? cardModule.createBreweryCard(document, cardType, navigationSeed(scene))
+  : initialEntries
+    ? cardModule.createBreweryCard(document, cardType, {
+        entries: initialEntries,
+        cursor: params.has("initialCarbonationParent") ? 1 : initialEntries.length - 1,
+        nextKey: initialEntries.length,
+      })
+    : document.createElement(cardType);
+const setupWithoutHistory = scene?.setup === "new-session";
+el.setConfig(
+  setupWithoutHistory || params.has("carbonationHistoryOff") ? { navigation_history: false } : {},
+);
 if (assignedRange) el.layout = "masonry";
 else if (!params.has("ordinaryCard")) el.layout = "panel";
 if (blockerScenario || (brewHopRefinement && params.has("large"))) {
@@ -323,20 +334,34 @@ const client = {
     },
   }),
   ...(batchShopping && { states: { "todo.groceries": { state: "0" } } }),
-  user: {
-    ...((waterPlanning ||
-      carbonationActions ||
-      batchShopping ||
-      params.has("batchNavigation") ||
-      initialEntries) && {
-      id: "fixture-user",
-    }),
-    is_admin: !hopReport && !params.has("viewer"),
-  },
+  user:
+    scene?.id === "read-only"
+      ? undefined
+      : {
+          ...((waterPlanning ||
+            carbonationActions ||
+            batchShopping ||
+            params.has("batchNavigation") ||
+            initialEntries ||
+            scene) && {
+            id: scene ? "gallery-user" : "fixture-user",
+          }),
+          is_admin: !hopReport && !params.has("viewer"),
+        },
   config: { time_zone: timeZone },
   themes: { darkMode: params.has("dark") },
 };
 el.hass = client;
+if (params.has("carbonationMetrics")) {
+  window.fixture.publishBeerTemperature = (entity, value, at) => {
+    client.states[entity] = {
+      ...client.states["sensor.north_cellar_conditioning_station_beer_temperature"],
+      state: value,
+      last_updated: at,
+    };
+    el.hass = { ...client, states: { ...client.states } };
+  };
+}
 if (params.has("coldPassport")) {
   window.fixture.setPassportLanguage = (language) => {
     el.hass = { ...client, language };
@@ -415,3 +440,9 @@ el.addEventListener("show-dialog", async ({ detail }) => {
     );
   }
 });
+
+if (scene) {
+  await setupScene(el, scene.setup);
+  if (setupWithoutHistory) el.setConfig({});
+  document.documentElement.dataset.scene = scene.id;
+}

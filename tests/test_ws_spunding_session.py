@@ -1,6 +1,8 @@
 """Directed spunding history through registered Home Assistant WebSocket commands."""
 
+import asyncio
 from datetime import UTC, datetime, timedelta
+from unittest.mock import patch
 
 from brew_fixtures import completed_brew_batch
 from ws_support import WebSocketTestCase
@@ -142,6 +144,40 @@ class SpundingSessionTest(WebSocketTestCase):
         self.assertEqual(
             (await save(spunding, revision))["error"]["code"], "revision_conflict"
         )
+        # Keep a second reading in the same display minute while deleting its peer.
+        revision = saved["result"]["revision"]
+        gauge = spunding["facts"][-1]
+        second = {**gauge, "id": "second-gauge", "pressure_bar": 0.9}
+        with_second = {**spunding, "facts": [*spunding["facts"], second]}
+        saved = await save(with_second, revision)
+        self.assertTrue(saved["success"], saved)
+        store = self.hass.data[STORAGE]
+        run = store.async_run
+        entered = asyncio.Event()
+        release = asyncio.Event()
+
+        async def hold(*args, **kwargs):
+            entered.set()
+            await release.wait()
+            return await run(*args, **kwargs)
+
+        with patch.object(type(store), "async_run", side_effect=hold):
+            async with asyncio.TaskGroup() as group:
+                stale = group.create_task(save(spunding, revision))
+                try:
+                    await asyncio.wait_for(entered.wait(), 2)
+                    self.assertFalse(stale.done())
+                finally:
+                    release.set()
+        self.assertEqual(stale.result()["error"]["code"], "revision_conflict")
+        self.assertEqual((await command("get"))["result"], saved["result"])
+        revision = saved["result"]["revision"]
+        saved = await save(spunding, revision)
+        self.assertTrue(saved["success"], saved)
+        readback = (await command("get"))["result"]
+        self.assertEqual(readback["revision"], revision + 1)
+        self.assertEqual(readback["batch"]["carbonations"], [legacy, spunding])
+
         revision = saved["result"]["revision"]
         spunding["ended_at"] = finished
         spunding["final_measurements"] = {"note": "Cooled before switching CO₂ source"}

@@ -314,6 +314,18 @@ module.exports.carbonation = async (page, url, language, historyEnabled) => {
   const label = (name) => page.evaluate((name) => fixture.message(`carbonation.${name}`), name);
   const button = async (name, root = panel) =>
     root.getByRole("button", { name: await label(name), exact: true });
+  await page.waitForFunction(() => typeof window.fixture?.message === "function");
+  const sessionMenu = panel.getByRole("button", {
+    name: await page.evaluate(() => fixture.message("brew.messages.more_actions")),
+    exact: true,
+  });
+  async function sessionAction(key) {
+    await sessionMenu.press("Enter");
+    await panel
+      .locator("ha-dropdown-item")
+      .getByText(await label(key), { exact: true })
+      .click();
+  }
   const marker = () => page.evaluate(() => history.state?.["ha-brewery/navigation"]);
   const waitKey = (key) =>
     page.waitForFunction((key) => history.state?.["ha-brewery/navigation"]?.key === key, key);
@@ -350,10 +362,10 @@ module.exports.carbonation = async (page, url, language, historyEnabled) => {
   await rows.nth(1).click();
   await panel.locator("h4").first().waitFor();
   if (!historyEnabled) {
-    await (await button("edit")).click();
+    await sessionAction("edit");
     await (await button("cancel", form)).click();
     await form.waitFor({ state: "hidden" });
-    await (await button("edit")).click();
+    await sessionAction("edit");
     await form.waitFor();
     await overview.click();
     await form.waitFor({ state: "hidden" });
@@ -406,7 +418,7 @@ module.exports.carbonation = async (page, url, language, historyEnabled) => {
   await panel.locator("h4").first().waitFor();
   assert.equal(await tab.getAttribute("aria-selected"), "true");
 
-  await (await button("edit")).click();
+  await sessionAction("edit");
   await form.waitFor();
   const editor = await marker();
   const destination = form
@@ -515,16 +527,14 @@ module.exports.carbonation = async (page, url, language, historyEnabled) => {
     await rows.nth(1).click();
     await panel.locator("h4").first().waitFor();
     const stable = await marker();
-    const remove = await button("delete");
-    await remove.focus();
-    await remove.press("Enter");
+    await sessionAction("delete");
     await page.waitForFunction(() => history.state?.dialog === "brewery-delete-dialog");
     await page.evaluate(() => history.back());
     await waitKey(stable.key);
     await page.locator("brewery-delete-dialog").waitFor({ state: "detached" });
-    await page.waitForFunction((node) => node.matches(":focus"), await remove.elementHandle());
+    await page.waitForFunction((node) => node.matches(":focus"), await sessionMenu.elementHandle());
 
-    await (await button("edit")).click();
+    await sessionAction("edit");
     await form.waitFor();
     await destination.fill("Saved while detached");
     const detachedEditor = await marker();
@@ -543,7 +553,7 @@ module.exports.carbonation = async (page, url, language, historyEnabled) => {
     await waitKey(stable.key);
     await panel.getByRole("heading", { name: /Saved while detached/ }).waitFor();
 
-    await (await button("edit")).click();
+    await sessionAction("edit");
     await form.waitFor();
     await destination.fill("Cold editor draft");
     const storedMarker = () =>

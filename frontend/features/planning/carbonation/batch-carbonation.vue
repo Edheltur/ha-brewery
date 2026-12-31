@@ -123,6 +123,23 @@ const { state: methodControls } = useHaComponents(
   () => hass.value,
 );
 const snapshot = shallowRef<Result>();
+const soda = computed(() => {
+  const brew = snapshot.value?.batch.brew;
+  return brew && "recipe" in brew && brew.recipe.beerjson.type === "soda";
+});
+const gasFractionText = ref("");
+const gasFraction = computed(() => {
+  const value = parseDecimal(gasFractionText.value);
+  return value !== undefined && value >= 0 && value <= 1 ? value : undefined;
+});
+watch(
+  () => props.batchId,
+  () => {
+    gasFractionText.value = "";
+  },
+);
+
+const noRegulatorIntervals: never[] = [];
 const parentSnapshot = shallowRef(props.parent);
 const parentRevisionFloor = computed(() =>
   Math.max(props.parent.revision, parentSnapshot.value.revision),
@@ -364,7 +381,6 @@ watch(
 );
 
 const confirmDelete = ref(false);
-const factToDelete = shallowRef<Fact>();
 const uncertain = ref(false);
 const reviewedConflict = ref(false);
 const draftRevision = ref<number>();
@@ -718,6 +734,7 @@ async function previewForced() {
   try {
     const calculation = await callBreweryWS(hass.value, {
       type: "brewery/carbonation/forced_co2_preview",
+      ...(soda.value ? { batch_id: props.batchId } : {}),
       inputs,
     });
     if (sequence !== forcedSequence || epoch !== viewEpoch) return;
@@ -810,10 +827,10 @@ const primingControls = computed(() => {
       name: "method",
       value: method.value,
       label: t("priming_method"),
-      config: options(["forced", "priming", "spunding"]),
+      config: options(soda.value ? ["forced"] : ["forced", "priming", "spunding"]),
       change: (value: string) => {
         if (
-          (value === "forced" || value === "priming" || value === "spunding") &&
+          (value === "forced" || (!soda.value && (value === "priming" || value === "spunding"))) &&
           value !== method.value
         ) {
           method.value = value;
@@ -1081,6 +1098,52 @@ function sourceLabel(id: string) {
   return `${name} (${unique ? context : id})`;
 }
 
+const factIcons: Record<FactKind, string> = {
+  pressure_reading: "mdi:gauge",
+  temperature_reading: "mdi:thermometer",
+  gravity_reading: "mdi:water-percent",
+  regulator_setting: "mdi:tune",
+  regulator_disconnected: "mdi:connection",
+  spunding_setting: "mdi:valve",
+  co2_added: "mdi:gas-cylinder",
+};
+const equipmentHistory = computed(() =>
+  [
+    ...(session.value?.spunding_assignments ?? []).map((item) => ({ ...item, type: "spunding" })),
+    ...(session.value?.temperature_assignments ?? []).map((item) => ({
+      ...item,
+      type: "temperature_sensor",
+    })),
+  ].sort((a, b) => Date.parse(b.started_at) - Date.parse(a.started_at)),
+);
+function factTitle(item: Fact) {
+  if (item.kind === "co2_added") return t("co2_fact");
+  if (item.kind === "gravity_reading") return t("gravity_manual");
+  return t(item.kind);
+}
+function factContext(item: Fact) {
+  const others = latest.value.filter(
+    (row) => row.kind === item.kind && formatTime(row.at) === formatTime(item.at),
+  );
+  return [
+    factTitle(item),
+    ...(item.pressure_bar === undefined
+      ? []
+      : [`${formatNumber(item.pressure_bar, "bar")} ${pressureUnit.value}`]),
+    formatTime(item.at),
+    ...(others.length > 1 ? [item.id] : []),
+  ].join(" · ");
+}
+function factMenuLabel(item: Fact) {
+  return `${i18n.value.t("brew.messages.more_actions")} · ${factContext(item)}`;
+}
+let journalTrigger: { id: string; node: HTMLElement } | undefined;
+function journalAction(action: string, trigger: HTMLElement, item: Fact) {
+  journalTrigger = { id: item.id, node: trigger };
+  if (action === "edit") enterFact(item.kind, item);
+  else confirmSessionDeletion(trigger, item);
+}
+
 function haUpdated(at: string, compact = false) {
   const calendar = createCalendarDateFormatter(timeZone.value);
   const sameDay =
@@ -1120,7 +1183,9 @@ const factValve = computed(() => {
 const editedTemperatureOrigin = computed(() => {
   const item = editedFact.value;
   if (!item || fact.value?.temperatureEdited || item.temperature_c === undefined) return undefined;
-  const assignment = factAssignments(item).find((row) => row.id === item.temperature_assignment_id);
+  const assignment = session.value?.temperature_assignments?.find(
+    ({ id }) => id === item.temperature_assignment_id,
+  );
   return assignment && { label: sourceLabel(assignment.source_id), at: item.temperature_at };
 });
 
@@ -1135,14 +1200,11 @@ function sensorStatus() {
 }
 
 function factAssignments(item: Fact) {
+  const row = session.value;
   return [
-    ...(session.value?.spunding_assignments ?? []),
-    ...(session.value?.temperature_assignments ?? []),
-  ].filter(
-    (assignment) =>
-      assignment.id === item.spunding_assignment_id ||
-      assignment.id === item.temperature_assignment_id,
-  );
+    row?.spunding_assignments?.find(({ id }) => id === item.spunding_assignment_id),
+    row?.temperature_assignments?.find(({ id }) => id === item.temperature_assignment_id),
+  ].filter((assignment) => assignment !== undefined);
 }
 
 function statusKey(row: Session) {
@@ -1344,7 +1406,6 @@ watch(
     dateDefinition.value = undefined;
     draftRevision.value = undefined;
     confirmDelete.value = false;
-    factToDelete.value = undefined;
     reviewedConflict.value = false;
     snapshot.value = undefined;
     listRead = undefined;
@@ -1426,7 +1487,16 @@ watch(
         } else void restoreDeletionFocus(trigger, isCurrent);
       }
     } else if (id && !mode && !reading && (previousMode || previousReading)) {
-      sessionHeading.value?.focus({ preventScroll: true });
+      const trigger = journalTrigger;
+      journalTrigger = undefined;
+      if (previousReading?.id === trigger?.id && trigger?.node.isConnected) {
+        void restoreDeletionFocus(
+          trigger.node,
+          () => props.visible && selected.value === id && !form.value && !fact.value,
+        );
+      } else {
+        sessionHeading.value?.focus({ preventScroll: true });
+      }
     } else if (
       (!previousId && id) ||
       (!previousMode && (mode === "forced_mass" || mode === "forced_actual")) ||
@@ -1515,7 +1585,11 @@ function enter(
     ended: localDate(row?.ended_at ?? now()),
     destination: row?.destination ?? "",
     fermentationAnchor: row?.fermentation_anchor_id ?? "manual",
-    volume: text(row ? row.volume_l : snapshot.value?.transferred_volume_l),
+    volume: text(
+      row
+        ? row.volume_l
+        : (snapshot.value?.prepared_water_l ?? snapshot.value?.transferred_volume_l),
+    ),
     target: text(row ? row.target_vols : recipeTarget),
     temperature: "",
     sensor: currentSensor.value?.source_id ?? "",
@@ -1589,7 +1663,6 @@ function closeForm(confirmed = false) {
   form.value = undefined;
   fact.value = undefined;
   confirmDelete.value = false;
-  factToDelete.value = undefined;
 }
 const deleteLifetime = new AbortController();
 onScopeDispose(() => {
@@ -1598,47 +1671,49 @@ onScopeDispose(() => {
   ++entrySequence;
   deleteLifetime.abort();
 });
-const removingLabel = computed(() =>
-  factToDelete.value
-    ? `${t(factToDelete.value.kind === "co2_added" ? "co2_fact" : factToDelete.value.kind)} · ${formatTime(factToDelete.value.at)}`
-    : undefined,
-);
 function confirmSessionDeletion(trigger: HTMLElement, item?: Fact) {
   const row = session.value;
   if (!row || !snapshot.value || pending.value || uncertain.value || confirmDelete.value) return;
   const epoch = viewEpoch;
+  const revision = snapshot.value.revision;
   const isCurrent = () =>
     !deleteLifetime.signal.aborted &&
     props.visible &&
     epoch === viewEpoch &&
     session.value?.id === row.id;
-  draftRevision.value = snapshot.value.revision;
-  factToDelete.value = item;
+  const label = item && factContext(item);
   confirmDelete.value = true;
   confirmDeletion(trigger, {
     title: t(item ? "delete_fact" : "delete") ?? "",
-    text: [identity(row), removingLabel.value].filter(Boolean).join(" · "),
+    text: [identity(row), label].filter(Boolean).join(" · "),
     cancel: t("cancel") ?? "",
     confirm: t(item ? "confirm_delete_fact" : "confirm_delete") ?? "",
     signal: deleteLifetime.signal,
+    waitForHistory: true,
     accept: () => {
-      if (isCurrent()) executeDeletion();
+      if (!isCurrent()) return;
+      draftRevision.value = revision;
+      const candidate = item
+        ? { ...row, facts: row.facts?.filter(({ id }) => id !== item.id) }
+        : undefined;
+      void mutate(row.id, candidate).then(() => {
+        if (!item || !isCurrent() || form.value || fact.value) return;
+        if (session.value?.facts?.some(({ id }) => id === item.id)) {
+          void restoreDeletionFocus(trigger, () => isCurrent() && !blocked.value);
+        } else {
+          sessionHeading.value?.focus({ preventScroll: true });
+        }
+      });
     },
     closed: (accepted) => {
-      if (accepted || !isCurrent()) return;
+      if (!isCurrent()) return;
+      confirmDelete.value = false;
+      if (accepted) return;
+      journalTrigger = undefined;
       closeForm();
       void restoreDeletionFocus(trigger, () => isCurrent() && !blocked.value);
     },
   });
-}
-function executeDeletion() {
-  const row = session.value;
-  const item = factToDelete.value;
-  if (row)
-    void mutate(
-      row.id,
-      item ? { ...row, facts: row.facts?.filter((value) => value.id !== item.id) } : undefined,
-    );
 }
 async function mutate(id: string, candidate?: Session, inputs?: ForcedInputs) {
   if (!hass.value || !snapshot.value || blocked.value || pendingReadback.value?.id === id) return;
@@ -2020,7 +2095,7 @@ const recommendationInputs = computed(() =>
 function calculationKey(temperature?: number, target?: number) {
   return temperature === undefined || target === undefined
     ? undefined
-    : JSON.stringify([temperature, target]);
+    : JSON.stringify([temperature, target, gasFraction.value]);
 }
 const measuredInputs = computed(() =>
   props.visible && live.value
@@ -2080,6 +2155,12 @@ watch(
       const [temperature_c, target_vols] = JSON.parse(key) as [number, number];
       void callBreweryWS(owner, {
         type: "brewery/carbonation/calculate",
+        ...(soda.value
+          ? {
+              batch_id: props.batchId,
+              ...(gasFraction.value === undefined ? {} : { co2_fraction: gasFraction.value }),
+            }
+          : {}),
         temperature_c,
         target_vols,
       }).then(
@@ -2461,6 +2542,18 @@ function acknowledgeInterrupted() {
                   {{ fieldLabel("temperature") }} ·
                   {{ formatNumber(recommendationBasis.temperature, "C") }} °C
                 </p>
+                <ha-input
+                  v-if="soda"
+                  appearance="material"
+                  inputmode="decimal"
+                  type="text"
+                  :required.prop="false"
+                  :disabled.prop="blocked"
+                  :label.prop="t('water_gas_fraction')"
+                  :value.prop="gasFractionText"
+                  :invalid.prop="gasFractionText !== '' && gasFraction === undefined"
+                  @input="gasFractionText = String($event.target.value ?? '')"
+                />
                 <p v-if="recommendationHint">{{ recommendationHint }}</p>
                 <p v-if="spunding">{{ t("spunding_equilibrium") }}</p>
                 <p
@@ -2652,7 +2745,13 @@ function acknowledgeInterrupted() {
               <template #hint>
                 <p v-if="forcedSnapshotMismatch">{{ t("forced_basis_mismatch") }}</p>
                 <p v-if="session.forced_co2?.calculation.reason">
-                  {{ t("forced_" + session.forced_co2.calculation.reason) }}
+                  {{
+                    t(
+                      session.forced_co2.calculation.reason === "unqualified_water"
+                        ? "unqualified_water"
+                        : "forced_" + session.forced_co2.calculation.reason,
+                    )
+                  }}
                 </p>
                 <p v-if="session.forced_co2?.calculation.limited_estimate">
                   {{ t("forced_limited") }}
@@ -2759,28 +2858,41 @@ function acknowledgeInterrupted() {
           <p>{{ t("priming_assumptions") }}</p>
         </template>
         <p v-if="session.final_measurements?.note">{{ session.final_measurements.note }}</p>
-        <p v-if="live && currentValve">
-          {{ t("spunding") }} · {{ sourceLabel(currentValve.source_id) }}
-        </p>
-        <p v-if="live && currentSensor">
-          {{ t("temperature_sensor") }} · {{ sourceLabel(currentSensor.source_id) }}
-          <template v-if="!temperatureSample"> · {{ sensorStatus() }}</template>
-        </p>
-
-        <p v-if="spunding && session.fermentation_anchor_id">
-          {{ t("fermentation_source") }} ·
-          {{
-            selectedFermentation ? linkLabel(selectedFermentation) : session.fermentation_anchor_id
-          }}
-        </p>
-        <ha-button
-          v-if="editorAvailable('equipment')"
-          class="brewery-button-wrap brewery-button-wrap-roomy"
-          @click="enter('equipment')"
-          :disabled.prop="blocked"
+        <section
+          v-if="
+            session.method !== 'priming' &&
+            ((live && (currentValve || currentSensor)) ||
+              (spunding && session.fermentation_anchor_id) ||
+              editorAvailable('equipment'))
+          "
+          class="equipment-summary"
         >
-          {{ t("equipment") }}
-        </ha-button>
+          <p v-if="live && currentValve">
+            {{ t("spunding") }} · {{ sourceLabel(currentValve.source_id) }}
+            <template v-if="!valveDevice"> · {{ t("sensor_unavailable") }}</template>
+          </p>
+          <p v-if="live && currentSensor">
+            {{ t("temperature_sensor") }} · {{ sourceLabel(currentSensor.source_id) }}
+            <template v-if="!temperatureSample"> · {{ sensorStatus() }}</template>
+          </p>
+
+          <p v-if="spunding && session.fermentation_anchor_id">
+            {{ t("fermentation_source") }} ·
+            {{
+              selectedFermentation
+                ? linkLabel(selectedFermentation)
+                : session.fermentation_anchor_id
+            }}
+          </p>
+          <ha-button
+            v-if="editorAvailable('equipment')"
+            class="brewery-button-wrap brewery-button-wrap-roomy"
+            @click="enter('equipment')"
+            :disabled.prop="blocked"
+          >
+            {{ t("equipment") }}
+          </ha-button>
+        </section>
         <BatchActionRow>
           <template #primary>
             <ha-button
@@ -2849,6 +2961,7 @@ function acknowledgeInterrupted() {
     </ha-expansion-panel>
     <div v-if="form === 'forced_mass'" class="fields forced-editor">
       <section :aria-label="t('forced_balance')">
+        <p v-if="soda">{{ t("water_target_gas") }}</p>
         <p v-if="!forcedAccepted && !forcedPreviewState">
           {{
             t(
@@ -2888,7 +3001,13 @@ function acknowledgeInterrupted() {
             {{ formatNumber(forcedResult.calculation.residual_vols, "vols") }}
           </p>
           <p v-if="forcedResult.calculation.reason">
-            {{ t("forced_" + forcedResult.calculation.reason) }}
+            {{
+              t(
+                forcedResult.calculation.reason === "unqualified_water"
+                  ? "unqualified_water"
+                  : "forced_" + forcedResult.calculation.reason,
+              )
+            }}
           </p>
           <p v-if="forcedResult.calculation.limited_estimate">{{ t("forced_limited") }}</p>
         </template>
@@ -3064,6 +3183,18 @@ function acknowledgeInterrupted() {
     >
       <template #before-fields>
         <div class="fields">
+          <ha-input
+            v-if="soda && form === 'new'"
+            appearance="material"
+            inputmode="decimal"
+            type="text"
+            :required.prop="false"
+            :disabled.prop="blocked"
+            :label.prop="t('water_gas_fraction')"
+            :value.prop="gasFractionText"
+            :invalid.prop="gasFractionText !== '' && gasFraction === undefined"
+            @input="gasFractionText = String($event.target.value ?? '')"
+          />
           <template v-if="newForm">
             <p v-if="methodControls === 'error'" role="alert">
               {{ i18n.t("ui.states.component_unavailable") }}
@@ -3557,89 +3688,112 @@ function acknowledgeInterrupted() {
         v-if="snapshot"
         :visible="visible"
         :session="session"
+        :suppress-recommendation="Boolean(soda)"
         :source-label="sourceLabel"
         :fermentation-id="selectedFermentation?.fermentation_batch_id"
         :fermentations="fermentationData.batches"
         :recheck-fermentation="recheckFermentation"
         :recorder="fermentationRecorder"
-        :regulator="snapshot?.regulator_intervals?.[session.id] ?? []"
+        :regulator="snapshot?.regulator_intervals?.[session.id] ?? noRegulatorIntervals"
       />
-      <ha-expansion-panel v-if="latest.length" :header="t('history')">
+      <ha-expansion-panel v-if="latest.length" :header="`${t('history')} (${latest.length})`">
         <p v-if="journalDate">{{ journalDate }}</p>
-        <ul>
-          <li v-for="item in latest" :key="item.id">
-            <time :datetime="item.at">{{ journalTime(item.at) }}</time> ·
-            {{ t(item.kind === "co2_added" ? "co2_fact" : item.kind) }}
-            <template v-if="item.sg_20_20 !== undefined">
-              · {{ formatNumber(item.sg_20_20, "sg") }}
-            </template>
-            <template v-if="item.pressure_bar !== undefined">
-              · {{ formatNumber(item.pressure_bar, "bar") }} {{ pressureUnit }}</template
-            >
-            <template v-if="item.temperature_c !== undefined">
-              · {{ formatNumber(item.temperature_c, "C") }} °C</template
-            >
-            <template
-              v-if="item.pressure_before_bar !== undefined && item.pressure_after_bar !== undefined"
-            >
-              · {{ formatNumber(item.pressure_before_bar, "bar") }} →
-              {{ formatNumber(item.pressure_after_bar, "bar") }} {{ pressureUnit }}
-            </template>
-            <template v-else-if="item.pressure_before_bar !== undefined">
-              · {{ t("before") }} {{ formatNumber(item.pressure_before_bar, "bar") }}
-              {{ pressureUnit }}
-            </template>
-            <template v-else-if="item.pressure_after_bar !== undefined">
-              · {{ t("after") }} {{ formatNumber(item.pressure_after_bar, "bar") }}
-              {{ pressureUnit }}
-            </template>
-            <template v-for="assignment in factAssignments(item)" :key="assignment.id">
-              · {{ sourceLabel(assignment.source_id) }}
+        <ul class="journal">
+          <li
+            v-for="item in latest"
+            :key="item.id"
+            class="journal-entry"
+            :id="'carbonation-fact-' + item.id"
+          >
+            <ha-icon :icon="factIcons[item.kind]" aria-hidden="true" />
+            <div class="journal-content">
+              <strong>{{ factTitle(item) }}</strong>
+              <time :datetime="item.at">{{ journalTime(item.at) }}</time>
+              <template v-if="item.sg_20_20 !== undefined">
+                · {{ formatNumber(item.sg_20_20, "sg") }} SG
+              </template>
+              <template v-if="item.pressure_bar !== undefined">
+                · {{ formatNumber(item.pressure_bar, "bar") }} {{ pressureUnit }}</template
+              >
+              <template v-if="item.temperature_c !== undefined">
+                · {{ formatNumber(item.temperature_c, "C") }} °C</template
+              >
               <template
                 v-if="
-                  assignment.id === item.temperature_assignment_id &&
-                  item.temperature_at &&
-                  Date.parse(item.temperature_at) !== Date.parse(item.at)
+                  item.pressure_before_bar !== undefined && item.pressure_after_bar !== undefined
+                "
+              >
+                · {{ formatNumber(item.pressure_before_bar, "bar") }} →
+                {{ formatNumber(item.pressure_after_bar, "bar") }} {{ pressureUnit }}
+              </template>
+              <template v-else-if="item.pressure_before_bar !== undefined">
+                · {{ t("before") }} {{ formatNumber(item.pressure_before_bar, "bar") }}
+                {{ pressureUnit }}
+              </template>
+              <template v-else-if="item.pressure_after_bar !== undefined">
+                · {{ t("after") }} {{ formatNumber(item.pressure_after_bar, "bar") }}
+                {{ pressureUnit }}
+              </template>
+              <template v-if="item.temperature_c !== undefined && !item.temperature_assignment_id">
+                · {{ t("manual_temperature_source") }}
+              </template>
+              <template v-for="(assignment, index) in factAssignments(item)" :key="index">
+                · {{ sourceLabel(assignment.source_id) }}
+              </template>
+              <template v-if="item.temperature_assignment_id && !item.temperature_at">
+                · {{ t("ha_update_unknown") }}
+              </template>
+              <template
+                v-else-if="
+                  item.temperature_at && Date.parse(item.temperature_at) !== Date.parse(item.at)
                 "
               >
                 · {{ haUpdated(item.temperature_at, true) }}
               </template>
-            </template>
-            <div class="actions">
-              <ha-button @click="enterFact(item.kind, item)" :disabled.prop="blocked">{{
-                t(
-                  ["pressure_reading", "temperature_reading", "gravity_reading"].includes(item.kind)
-                    ? "edit_reading"
-                    : "edit_entry",
-                )
-              }}</ha-button>
-              <ha-button
-                variant="danger"
-                appearance="plain"
-                :disabled.prop="blocked"
-                @click="confirmSessionDeletion($event.currentTarget as HTMLElement, item)"
-              >
-                {{ t("delete_fact") }}
-              </ha-button>
             </div>
+            <MoreActions
+              :label="factMenuLabel(item)"
+              :disabled="blocked"
+              @select="(action, trigger) => journalAction(action, trigger, item)"
+            >
+              <ha-dropdown-item value="edit" :disabled="blocked">
+                {{
+                  t(
+                    ["pressure_reading", "temperature_reading", "gravity_reading"].includes(
+                      item.kind,
+                    )
+                      ? "edit_reading"
+                      : "edit_entry",
+                  )
+                }}
+              </ha-dropdown-item>
+              <template #danger>
+                <ha-dropdown-item value="delete" variant="danger" :disabled="blocked">
+                  {{ t("delete_fact") }}
+                </ha-dropdown-item>
+              </template>
+            </MoreActions>
           </li>
         </ul>
       </ha-expansion-panel>
-      <ha-expansion-panel
-        v-if="session.spunding_assignments?.length || session.temperature_assignments?.length"
-        :header="t('equipment_history')"
-      >
-        <ul>
+      <ha-expansion-panel v-if="equipmentHistory.length" :header="t('equipment_history')">
+        <ul class="journal">
           <li
-            v-for="item in [
-              ...(session.spunding_assignments ?? []),
-              ...(session.temperature_assignments ?? []),
-            ]"
-            :key="item.id"
+            v-for="item in equipmentHistory"
+            :key="`${item.type}:${item.id}`"
+            class="equipment-interval"
           >
-            {{ sourceLabel(item.source_id) }}
-            · {{ formatTime(item.started_at) }}
-            <template v-if="item.ended_at">– {{ formatTime(item.ended_at) }}</template>
+            <strong>{{ t(item.type) }} · {{ sourceLabel(item.source_id) }}</strong>
+            <span>
+              <time :datetime="item.started_at">{{ formatTime(item.started_at) }}</time>
+              <template v-if="item.ended_at ?? session.ended_at">
+                –
+                <time :datetime="item.ended_at ?? session.ended_at">{{
+                  formatTime((item.ended_at ?? session.ended_at)!)
+                }}</time>
+              </template>
+              <template v-else> · {{ t("status_active") }}</template>
+            </span>
           </li>
         </ul>
       </ha-expansion-panel>
@@ -3648,6 +3802,36 @@ function acknowledgeInterrupted() {
 </template>
 
 <style scoped>
+.equipment-summary,
+.equipment-interval {
+  display: grid;
+  gap: var(--ha-space-2, 8px);
+}
+.journal {
+  list-style: none;
+  padding: 0;
+  margin-block: 0;
+}
+.journal > li {
+  padding-block: var(--ha-space-2, 8px);
+}
+.journal-entry {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  column-gap: var(--ha-space-2, 8px);
+  align-items: start;
+}
+.journal-entry :deep(.more-actions) {
+  grid-column: 3;
+}
+.journal-content {
+  min-inline-size: 0;
+}
+.journal-content strong,
+.journal-content time {
+  display: block;
+}
+
 .carbonation {
   border: 0;
   padding: 0;

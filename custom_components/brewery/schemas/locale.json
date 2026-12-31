@@ -949,6 +949,10 @@
         "forced_unknown_headspace",
         "forced_unknown_residual",
         "forced_outside_model",
+        "unqualified_water",
+        "unknown_gas",
+        "water_gas_fraction",
+        "water_target_gas",
         "forced_cylinder",
         "forced_basis_mismatch",
         "forced_cylinder_low",
@@ -1027,6 +1031,14 @@
         "negative_pressure",
         "outside_model",
         "manual_temperature_trace",
+        "temperature_event_time",
+        "recommendation_event_time",
+        "ha_update_unknown",
+        "event_time",
+        "chart_values",
+        "final_pressure_value",
+        "final_temperature_value",
+        "temperature_ha_time",
         "no_statistics",
         "recorder_detail",
         "recorder_hourly",
@@ -1109,7 +1121,7 @@
         "before",
         "after"
       ],
-      "maxProperties": 199
+      "maxProperties": 211
     },
     "batch": {
       "type": "object",

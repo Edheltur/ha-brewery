@@ -393,7 +393,7 @@ def recipe_diagnostics(
         and process_boil_time(process, beer) is None
     ):
         result.append({"code": "boil_time", "severity": "info"})
-    if target_density(beer) is None:
+    if beer["type"] != "soda" and target_density(beer) is None:
         result.append({"code": "original_gravity", "severity": "info"})
     if planned_efficiency(beer) is None and "mashing" in stages:
         result.append({"code": "efficiency", "severity": "info"})

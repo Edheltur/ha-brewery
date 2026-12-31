@@ -79,6 +79,7 @@ from ..documents.recipe_water import (
     water_addition_mg_l,
 )
 from ..documents.schema_loader import DocumentValidationError, packaged_loader
+from ..documents.soda import soda_water, water_carbonation_basis
 from ..domain.calculations.carbonation import (
     NoNonnegativeGaugePressure,
     equilibrium_carbonation_vols,
@@ -94,13 +95,17 @@ from ..domain.calculations.recipe_style import (
     resolve_bjcp_style,
 )
 from ..domain.calculations.salt_optimization import SaltOptimizationError
+from ..domain.calculations.water_carbonation import (
+    water_equilibrium_gauge_bar,
+    water_equilibrium_vols,
+)
 from ..domain.calculations.water_diagnostics import water_diagnostics
 from ..domain.calculations.water_reachability import unreachable_ions
 from ..domain.calculations.water_volumes import UnsupportedMashError
 from ..domain.carbonation_history import RegulatorSetting, regulator_segments
 from ..domain.efsm import CommandUnavailable
 from ..domain.efsm.transfer import transferred_volume_l, transfers
-from ..domain.quantities import GaugePressure
+from ..domain.quantities import GaugePressure, Volume
 from ..domain.storage.sqlite import (
     RevisionConflictError,
     StorageFormatError,
@@ -1844,16 +1849,50 @@ async def _async_hop_package(
 _admin_delete_hop_package = websocket_api.require_admin(_async_hop_package)
 
 
+async def _carbonation_basis(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> str | None:
+    if "batch_id" not in msg:
+        return "beer"
+    if (storage := _storage(hass, connection, msg["id"])) is None:
+        return None
+
+    def read(store: DocumentStore) -> str | None:
+        document = store.read("batch", msg["batch_id"])
+        return (
+            water_carbonation_basis(packaged_loader().batch_payload(document.payload))
+            if document is not None
+            else None
+        )
+
+    basis = await storage.async_run(read)
+    if basis is None:
+        connection.send_error(msg["id"], "batch_not_found", "Batch was not found")
+    return basis
+
+
 @websocket_api.async_response
 async def _async_carbonation_calculate(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
 ) -> None:
+    basis = await _carbonation_basis(hass, connection, msg)
+    if basis is None:
+        return
+
     def calculate() -> dict[str, object]:
+        if basis == "unqualified_water":
+            return {"recommendation_reason": "unqualified_water"}
+        raw_fraction = msg.get("co2_fraction")
+        if basis == "pure_water" and raw_fraction is None:
+            return {"recommendation_reason": "unknown_gas"}
+        fraction = float(raw_fraction) if raw_fraction is not None else 0.0
         result: dict[str, object] = {}
         target = msg.get("target_vols")
         value = msg.get("temperature_c")
 
         def recommend(celsius: float, vols: float) -> float:
+            if basis == "pure_water":
+                return water_equilibrium_gauge_bar(celsius, vols, co2_fraction=fraction)
             return equilibrium_gauge_pressure(
                 {"value": celsius, "unit": "C"},
                 {"value": vols, "unit": "vols"},
@@ -1878,9 +1917,15 @@ async def _async_carbonation_calculate(
             result["pressure_series_bar"] = pressures
         if value is not None and "pressure_bar" in msg:
             with suppress(TypeError, ValueError):
-                result["equilibrium_estimate_vols"] = equilibrium_carbonation_vols(
-                    {"value": value, "unit": "C"},
-                    GaugePressure({"value": msg["pressure_bar"], "unit": "bar"}),
+                result["equilibrium_estimate_vols"] = (
+                    water_equilibrium_vols(
+                        value, msg["pressure_bar"], co2_fraction=fraction
+                    )
+                    if basis == "pure_water"
+                    else equilibrium_carbonation_vols(
+                        {"value": value, "unit": "C"},
+                        GaugePressure({"value": msg["pressure_bar"], "unit": "bar"}),
+                    )
                 )
         return result
 
@@ -1891,8 +1936,13 @@ async def _async_carbonation_calculate(
 async def _async_forced_co2_preview(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
 ) -> None:
+    basis = await _carbonation_basis(hass, connection, msg)
+    if basis is None:
+        return
     try:
-        result = await hass.async_add_executor_job(forced_co2_preview, msg["inputs"])
+        result = await hass.async_add_executor_job(
+            forced_co2_preview, msg["inputs"], basis
+        )
     except (TypeError, ValueError, OverflowError) as error:
         connection.send_error(msg["id"], "invalid_carbonation", str(error))
         return
@@ -2031,6 +2081,8 @@ def _regulator_intervals(batch: Batch) -> dict[str, list[dict[str, object]]]:
 
 
 def _carbonation_estimates(batch: Batch) -> dict[str, float]:
+    if water_carbonation_basis(batch) != "beer":
+        return {}
     estimates: dict[str, float] = {}
     for session in batch.get("carbonations", ()):
         final = session.get("final_measurements")
@@ -2071,6 +2123,22 @@ def _gas_inventory(
             if 0 <= mass_g < float("inf"):
                 inventory.append({"entity_id": state.entity_id, "mass_g": mass_g})
     return inventory
+
+
+def _carbonation_volume(batch: Batch) -> dict[str, float]:
+    brew = batch["brew"]
+    if "recipe" not in brew:
+        return {}
+    if brew["recipe"]["beerjson"]["type"] == "soda":
+        reading = soda_water(brew)
+        if reading is None:
+            return {}
+        return {
+            "prepared_water_l": Volume(reading.to_dict()["volume"]).magnitude_in("l")
+        }
+    if len(transfers(brew)) == 1 and (volume := transferred_volume_l(brew)) is not None:
+        return {"transferred_volume_l": volume}
+    return {}
 
 
 @websocket_api.async_response
@@ -2131,10 +2199,7 @@ async def _async_carbonation(
             "revision": document.revision,
             "devices": list(devices.values()),
         }
-        brew = document.payload["brew"]
-        if "recipe" in brew and len(transfers(brew)) == 1:
-            if (volume := transferred_volume_l(brew)) is not None:
-                result["transferred_volume_l"] = volume
+        result.update(_carbonation_volume(document.payload))
         return result
 
     try:

@@ -543,6 +543,13 @@ const savedRecipe = computed(() => {
   const brew = batch.value?.batch.brew;
   return batch.value?.effective_recipe ?? (brew && "recipe" in brew ? brew.recipe : undefined);
 });
+const sodaPlanning = computed(() => savedRecipe.value?.beerjson.type === "soda");
+const applicableTabs = computed(() =>
+  sodaPlanning.value ? tabs.filter((item) => item !== "fermentation") : tabs,
+);
+watch(sodaPlanning, (soda) => {
+  if (soda && tab.value === "fermentation") selectTab("overview");
+});
 const nonGrainPlanning = computed(
   () =>
     (savedRecipe.value?.beerjson.type === "extract" ||
@@ -943,7 +950,7 @@ watch(technologyEditable, (editable) => {
         @wa-tab-show="selectTab($event.detail.name)"
       >
         <ha-tab-group-tab
-          v-for="item in tabs"
+          v-for="item in applicableTabs"
           :key="item"
           :id="`batch-tab-${item}`"
           slot="nav"
@@ -1354,7 +1361,7 @@ watch(technologyEditable, (editable) => {
         "
       />
       <div
-        v-if="batch"
+        v-if="batch && !sodaPlanning"
         v-show="tab === 'fermentation'"
         id="batch-panel-fermentation"
         role="tabpanel"

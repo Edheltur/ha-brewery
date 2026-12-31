@@ -5,6 +5,7 @@ from dataclasses import asdict
 from typing import TYPE_CHECKING, cast
 
 from ..documents.factual_ibu import project_factual_ibu
+from ..documents.soda import soda_water
 from ..domain.efsm.brew_report import calculate_brew_report
 from ..domain.efsm.journal import restore_stage
 from ..domain.efsm.non_grain import is_non_grain
@@ -32,7 +33,10 @@ def report_result(
         "has_unattributed_added_water",
     ):
         del payload["volumes"][field]
-    if not is_non_grain(brew):
+    if brew["recipe"]["beerjson"]["type"] == "soda":
+        reading = soda_water(brew)
+        payload["soda_water"] = reading.to_dict() if reading is not None else None
+    elif not is_non_grain(brew):
         for field in (
             "thermal_stage",
             "has_transfer",

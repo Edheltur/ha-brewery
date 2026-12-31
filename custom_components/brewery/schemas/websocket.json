@@ -1091,6 +1091,7 @@
         "elapsed_seconds": {"type": "number"},
         "stages": {"type": "array", "items": {"$ref": "#/$defs/BrewReportStageDuration"}},
         "volumes": {"$ref": "#/$defs/BrewReportVolumeBalance"},
+        "soda_water": {"oneOf": [{"$ref": "tempered_volume.json"}, {"type": "null"}]},
         "extract": {"$ref": "#/$defs/BrewReportExtractBalance"},
         "use_prechiller": {"type": ["boolean", "null"]},
         "cooling_c_per_minute": {"type": ["number", "null"]},
@@ -1290,6 +1291,7 @@
               "title": "ForcedCO2PreviewRequest",
               "type": "object",
               "properties": {
+                "batch_id": {"type": "string"},
                 "inputs": {
                   "$ref": "batch.json#/properties/carbonations/items/properties/forced_co2/properties/inputs"
                 }
@@ -1350,6 +1352,8 @@
             "request": {
               "type": "object",
               "properties": {
+                "batch_id": {"type": "string"},
+                "co2_fraction": {"type": "number"},
                 "temperature_c": {"type": "number"},
                 "temperatures_c": {"$ref": "#/$defs/CarbonationTemperatureSeries"},
                 "target_vols": {"type": "number"},
@@ -1362,7 +1366,7 @@
               "type": "object",
               "properties": {
                 "recommended_pressure_bar": {"type": "number"},
-                "recommendation_reason": {"enum": ["missing_inputs", "negative_pressure", "outside_model"]},
+                "recommendation_reason": {"enum": ["missing_inputs", "negative_pressure", "outside_model", "unqualified_water", "unknown_gas"]},
                 "pressure_series_bar": {"type": "array", "items": {"type": ["number", "null"]}},
                 "equilibrium_estimate_vols": {"type": "number"}
               },
@@ -3035,6 +3039,7 @@
         "batch": {"$ref": "batch.json"},
         "revision": {"type": "integer"},
         "transferred_volume_l": {"type": "number"},
+        "prepared_water_l": {"type": "number"},
         "gas_inventory": {
           "type": "array",
           "items": {

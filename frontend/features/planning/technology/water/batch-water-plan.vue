@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { useTemplateRef } from "vue";
+import { computed, useTemplateRef } from "vue";
 import { useDelayedPending } from "../../../../shared/components/use-delayed-pending";
 import BreweryForm from "../../../../shared/forms/brewery-form.vue";
 import ContextMessage from "../../../../shared/components/context-message.vue";
@@ -123,6 +123,7 @@ function focusRecoveryOwner() {
   return Boolean(heading.value);
 }
 defineExpose({ focusRecoveryOwner });
+const soda = computed(() => props.savedRecipe?.beerjson.type === "soda");
 </script>
 
 <template>
@@ -162,10 +163,10 @@ defineExpose({ focusRecoveryOwner });
         <span v-for="(volume, index) in waterSegments" :key="index" :style="{ flexGrow: volume }" />
       </div>
       <dl v-if="entry !== 'volumes'" class="water-volumes">
-        <div v-for="(name, index) in volumes" :key="name">
+        <div v-for="(name, index) in soda ? volumes.slice(0, 1) : volumes" :key="name">
           <dt>
             <span v-if="waterSegments" aria-hidden="true" />
-            {{ i18n.t(waterVolumeLabels[index]) }}
+            {{ i18n.t(soda ? "ui.planning.water_total" : waterVolumeLabels[index]) }}
           </dt>
           <dd>
             {{

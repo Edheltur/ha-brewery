@@ -381,6 +381,12 @@ function mount(
   };
 }
 
+function selectFactAction(entry: Element, value: "edit" | "delete") {
+  const dropdown = entry.querySelector("ha-dropdown");
+  expect(dropdown).toBeTruthy();
+  dropdown!.dispatchEvent(new CustomEvent("wa-select", { detail: { item: { value } } }));
+}
+
 it("waits for HA controls, reports registration failure and recovers on late definition", async () => {
   vi.useFakeTimers();
   try {
@@ -1604,9 +1610,8 @@ it.each([
       expect(entry?.textContent).toContain(label);
       if (name) expect(entry?.textContent).toContain(name);
       else expect(entry?.textContent).not.toMatch(/retained-a|Valve/);
-      const edit = entry?.querySelector<HTMLElement>("ha-button");
-      expect(edit).toBeTruthy();
-      edit!.click();
+      expect(entry).toBeTruthy();
+      selectFactAction(entry!, "edit");
       await nextTick();
       if (name) expect(form()?.textContent).toContain(`Spunding valve · ${name}`);
       else expect(form()?.textContent).not.toContain("Spunding valve ·");
@@ -2232,13 +2237,15 @@ it("recomputes the manual temperature after correcting time and deleting a fact"
     metric(ui.root, "Beer temperature")?.textContent?.replace(/\s+/g, " ").trim();
   await vi.waitFor(() => expect(summary()).toMatch(/Beer temperature4 °C Manual reading/));
   const correction = () =>
-    [...ui.root.querySelectorAll("li")].find((item) => item.textContent?.includes("20 °C"));
-  correction()!.querySelector<HTMLElement>("ha-button")!.click();
+    [...ui.root.querySelectorAll(".journal-entry")].find((item) =>
+      item.textContent?.includes("20 °C"),
+    );
+  selectFactAction(correction()!, "edit");
   await nextTick();
   ui.input(/^Time of action$/, "2026-12-26T14:04");
   await ui.click(/^Save$/);
   await vi.waitFor(() => expect(summary()).toMatch(/Beer temperature20 °C Manual reading/));
-  correction()!.querySelectorAll<HTMLElement>("ha-button")[1]!.click();
+  selectFactAction(correction()!, "delete");
   await ui.click(/^Confirm entry deletion$/);
   await vi.waitFor(() => expect(summary()).toMatch(/Beer temperature4 °C Manual reading/));
 });
@@ -2642,15 +2649,20 @@ it.each([undefined, "valve-assignment"])(
     };
     await ui.click(/^A$/);
     const event = (index: number) =>
-      ui.root.querySelectorAll("li")[index]!.textContent!.replace(/\s+/g, " ").trim();
+      ui.root.querySelectorAll(".journal-content")[index]!.textContent!.replace(/\s+/g, " ").trim();
     await vi.waitFor(() => expect(ui.root.textContent).toContain("16 min"));
     expect(metricValue(ui.root, "Target")).toBe("1,9 vols");
     expect(metricValue(ui.root, "Final gauge pressure")).toBe("0,6 bar");
-    expect(event(0)).toMatch(/^14:30 · CO₂ added · 0,8 → 1,2 bar/);
-    expect(event(1)).toMatch(/^14:27 · CO₂ added Correct entry/);
+    expect(event(0)).toMatch(/^CO₂ added14:30 · 0,8 → 1,2 bar/);
+    expect(event(1)).toMatch(/^CO₂ added14:27$/);
     expect(event(2)).toContain("after 0,6 bar");
     expect(event(3)).toContain("before 0 bar");
-    await ui.click(/^Correct reading$/);
+    const entryMenu = ui.root.querySelectorAll(".journal-entry")[4]!;
+    expect(entryMenu.querySelector("ha-icon-button")?.getAttribute("label")).toMatch(
+      /Pressure reading.*14:24/,
+    );
+    selectFactAction(entryMenu, "edit");
+    await nextTick();
     expect(ui.field(/^Time of action$/).value).toBe("2026-12-26T14:24:37");
     ui.input(/^Gauge pressure$/, "0.9");
     ui.loseNext();
@@ -2811,15 +2823,15 @@ it("projects equal-time regulator facts and updates the setting after correcting
   await ui.click(/^A$/);
   await vi.waitFor(() => expect(value()).toBe("Regulator disconnected"));
   const settingEntry = () =>
-    [...ui.root.querySelectorAll("li")].find((item) =>
+    [...ui.root.querySelectorAll(".journal-entry")].find((item) =>
       item.textContent?.includes("Regulator setting"),
     )!;
-  settingEntry().querySelector<HTMLElement>("ha-button")!.click();
+  selectFactAction(settingEntry(), "edit");
   await nextTick();
   ui.input(/^Time of action$/, "2026-12-26T12:02");
   await ui.click(/^Save$/);
   await vi.waitFor(() => expect(value()).toBe("0 bar"));
-  settingEntry().querySelectorAll<HTMLElement>("ha-button")[1]!.click();
+  selectFactAction(settingEntry(), "delete");
   await ui.click(/^Confirm entry deletion$/);
   await vi.waitFor(() => expect(value()).toBe("Regulator disconnected"));
 });

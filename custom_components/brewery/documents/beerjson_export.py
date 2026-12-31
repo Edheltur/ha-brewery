@@ -27,6 +27,7 @@ from .factual_ibu import factual_input_basis
 from .hop_projection import effective_hops, effective_plan, same_variety
 from .process_registry import select_process, supports_planned_cooling
 from .recipe_water import recipe_targets_mg_l
+from .soda import soda_water
 
 if TYPE_CHECKING:
     from ..domain.efsm.brew_report import BrewReport, StageDuration
@@ -132,6 +133,15 @@ def _export(
         )
     targets = recipe_targets_mg_l(source)
     if recipe["type"] == "soda":
+        if batch is not None and report is not None:
+            brew = batch["brew"]
+            if "recipe" in brew and (reading := soda_water(brew)) is not None:
+                measured = reading.to_dict()
+                recipe["batch_size"] = measured["volume"]
+                temperature = measured["temperature"]
+                notes.append(
+                    f"Prepared water measured at {temperature['value']:g} {temperature['unit']}."
+                )
         return _export_soda(recipe, targets, plan, notes, loader, report is not None)
     volumes = report.volumes if report is not None else None
     if non_grain:
@@ -187,12 +197,14 @@ def _export_soda(
     """Export a water recipe without brewing metrics or session-derived targets."""
     if all(ion in targets for ion in REQUIRED_WATER_IONS):
         additions = recipe["ingredients"].get("water_additions", [])
+        original = additions[0] if additions else None
+        profile = water_addition(
+            original["name"] if original else "Mineral water profile",
+            targets,
+            Volume(recipe["batch_size"]).magnitude_in("l"),
+        )
         recipe["ingredients"]["water_additions"] = [
-            water_addition(
-                additions[0]["name"] if additions else "Mineral water profile",
-                targets,
-                Volume(recipe["batch_size"]).magnitude_in("l"),
-            )
+            {**original, **profile} if original is not None else profile
         ]
         notes.append("Mineral profile calculated from the recipe targets.")
         if plan is not None and plan.get("salt_additions"):

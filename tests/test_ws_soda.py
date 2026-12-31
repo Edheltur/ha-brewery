@@ -1,0 +1,198 @@
+"""Exercise the soda workflow using registered Home Assistant WebSocket commands."""
+
+import asyncio
+import json
+from pathlib import Path
+from unittest.mock import AsyncMock
+
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
+from test_ws_forced_co2 import CLOSED
+from ws_support import WebSocketTestCase
+
+_FIXTURE = Path(__file__).with_name("fixtures") / "rokada-soda.beerjson.json"
+
+
+class SodaWebSocketTest(WebSocketTestCase):
+    async def test_prepared_water_and_carbonation(self):
+        self.hass.config_entries.async_wait_initialized = AsyncMock()
+        self.hass.config_entries.async_entries = lambda _domain: []
+        dr.async_setup(self.hass)
+        await dr.async_load(self.hass, load_empty=True)
+        await er.async_load(self.hass, load_empty=True)
+        for mineral in (True, False):
+            with self.subTest(mineral=mineral):
+                await self._exercise(mineral)
+
+    async def _exercise(self, mineral):
+        document = json.loads(await asyncio.to_thread(_FIXTURE.read_text))
+        (recipe,) = document["beerjson"]["recipes"]
+        if not mineral:
+            recipe["ingredients"] = {"fermentable_additions": []}
+            recipe["name"] = "Pure water"
+        imported = await self._command(
+            "import", document=json.dumps(document), position=0
+        )
+        self.assertTrue(imported["success"], imported)
+        created = await self._batch_command(
+            "create",
+            recipe_id=imported["result"]["recipe"]["id"],
+            planned_at="2026-12-10T12:15:00Z",
+            mash_water_volume=5,
+            sparge_water_volume=0,
+            sparge_water_reserve_volume=0,
+            recipe_scale=5,
+            expected_recipe_revision=1,
+        )
+        self.assertTrue(created["success"], created)
+        batch_id = created["result"]["batch"]["id"]
+        revision = created["result"]["revision"]
+        if mineral:
+            rejected = await self._batch_command(
+                "start",
+                batch_id=batch_id,
+                expected_revision=revision,
+                expected_recipe_revision=1,
+            )
+            self.assertFalse(rejected["success"], rejected)
+            calculation = {
+                "preferred_forms": [
+                    addition["name"]
+                    for addition in recipe["ingredients"]["miscellaneous_additions"]
+                ]
+            }
+            preview = await self._batch_command(
+                "preview_water_plan",
+                batch_id=batch_id,
+                expected_revision=revision,
+                calculation=calculation,
+            )
+            self.assertTrue(preview["success"], preview)
+            accepted = await self._batch_command(
+                "accept_water_plan",
+                batch_id=batch_id,
+                expected_revision=revision,
+                calculation=calculation,
+                confirmation=preview["result"]["confirmation"],
+            )
+            self.assertTrue(accepted["success"], accepted)
+            revision = accepted["result"]["revision"]
+
+        started = await self._batch_command(
+            "start",
+            batch_id=batch_id,
+            expected_revision=revision,
+            expected_recipe_revision=1,
+        )
+        self.assertTrue(started["success"], started)
+        revision = started["result"]["revision"]
+
+        async def execute(name, *, valid=True, **values):
+            nonlocal revision
+            reply = await self._command(
+                "execute",
+                namespace="brews",
+                batch_id=batch_id,
+                action=name,
+                expected_revision=revision,
+                values=values,
+                confirm_skips=True,
+            )
+            self.assertEqual(reply["success"], valid, (name, reply))
+            if valid:
+                revision = reply["result"]["state"]["revision"]
+                return reply["result"]["state"]
+            return None
+
+        await execute("start_mineralization", valid=False)
+        await execute("record_transfer_yeast", valid=False)
+        await execute("prepare_water")
+        await execute("prepare_container")
+        await execute("prepare_instruments")
+        await execute("start_mineralization")
+        if mineral:
+            await execute("finish_water", valid=False)
+            await execute("mineralize_water")
+            await execute("start_water_cooling")
+            await execute("measure_water_temperature", value=4)
+        await execute("measure_water_volume", value=4.8, temperature=4)
+        completed = await execute("finish_water")
+        self.assertEqual(completed["stage"], "completed")
+        report = await self._command("report", namespace="brews", batch_id=batch_id)
+        self.assertTrue(report["success"], report)
+        self.assertEqual(report["result"]["soda_water"]["volume"]["value"], 4.8)
+
+        async def recommend(**fields):
+            reply = await self._command(
+                "calculate",
+                namespace="carbonation",
+                batch_id=batch_id,
+                target_vols=3,
+                temperature_c=4,
+                **fields,
+            )
+            self.assertTrue(reply["success"], reply)
+            return reply["result"]
+
+        if mineral:
+            self.assertEqual(
+                await recommend(co2_fraction=1),
+                {"recommendation_reason": "unqualified_water"},
+            )
+        else:
+            self.assertEqual(
+                await recommend(), {"recommendation_reason": "unknown_gas"}
+            )
+            self.assertAlmostEqual(
+                (await recommend(co2_fraction=1))["recommended_pressure_bar"],
+                1.032,
+                places=3,
+            )
+
+        row = {
+            "id": "water",
+            "method": "forced",
+            "started_at": "2026-12-27T12:00:00Z",
+            "volume_l": 4.8,
+            "target_vols": 0,
+        }
+        rejected = await self._command(
+            "save",
+            namespace="carbonation",
+            batch_id=batch_id,
+            session_id="water",
+            expected_revision=revision,
+            session={**row, "method": "spunding"},
+        )
+        self.assertFalse(rejected["success"], rejected)
+        saved = await self._command(
+            "save",
+            namespace="carbonation",
+            batch_id=batch_id,
+            session_id="water",
+            expected_revision=revision,
+            session=row,
+        )
+        self.assertTrue(saved["success"], saved)
+        self.assertEqual(saved["result"]["prepared_water_l"], 4.8)
+        self.assertEqual(saved["result"]["batch"]["carbonations"][0]["target_vols"], 0)
+        preview = await self._command(
+            "forced_co2_preview",
+            namespace="carbonation",
+            batch_id=batch_id,
+            inputs=CLOSED,
+        )
+        self.assertTrue(preview["success"], preview)
+        self.assertEqual(preview["result"]["model"], "forced-co2-water-weiss-v1")
+        if mineral:
+            self.assertEqual(preview["result"]["reason"], "unqualified_water")
+        else:
+            self.assertIn("required_g", preview["result"])
+        exported = await self._batch_command("export", batch_id=batch_id)
+        self.assertTrue(exported["success"], exported)
+        (export_recipe,) = json.loads(exported["result"]["document"])["beerjson"][
+            "recipes"
+        ]
+        self.assertEqual(export_recipe["carbonation"], 3)
+        self.assertEqual(export_recipe["batch_size"]["value"], 4.8)
+        self.assertNotIn("original_gravity", export_recipe)

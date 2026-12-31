@@ -1,5 +1,16 @@
+import { findScene, profile } from "../gallery/scenes.js";
+
 // Every page has its own ES module instances and mutable recipe.
-export const params = new URLSearchParams(location.search);
+const query = new URLSearchParams(location.search);
+const sceneId = query.get("scene");
+export const scene = findScene(sceneId);
+if (sceneId !== null && !scene) throw Error(`Unknown gallery scene: ${sceneId}`);
+export const galleryProfile = scene && profile(query);
+export const params = scene ? new URLSearchParams(scene.fixture) : query;
+if (galleryProfile) {
+  params.set("lang", galleryProfile.lang);
+  if (galleryProfile.theme === "dark") params.set("dark", "");
+}
 export const language = params.get("lang") || "en";
 export const buttonStyles = params.has("buttonStyles");
 export const batchShopping = params.has("batchShopping");

@@ -1,4 +1,4 @@
-import { params, primingVisual, recipe } from "./scenario.js";
+import { params, scene, primingVisual, recipe } from "./scenario.js";
 const matchesPrecisionPriming = ({ priming, volume_l, target_vols }) =>
   priming?.source === "atmospheric" &&
   priming.temperature_c === 20 &&
@@ -99,6 +99,16 @@ let loseNextPressureAck = false;
 let refusePressureReadback = false;
 const pressureWrites = [];
 const carbonationBatches = createBatches(primingPrecision);
+if (params.has("sameMinuteReadings")) {
+  carbonationBatches.get("batch-1").carbonations[0].facts = [
+    {
+      id: "original-pressure",
+      kind: "pressure_reading",
+      at: "2026-10-25T03:30:12.000Z",
+      pressure_bar: 0.25,
+    },
+  ];
+}
 if (params.has("carbonationMetrics")) {
   const started = "2026-10-25T01:00:00Z";
   const ended = "2026-10-25T02:00:00Z";
@@ -194,6 +204,14 @@ if (params.has("carbonationNavigation")) {
   const rows = carbonationBatches.get("batch-1").carbonations;
   rows[1] = { ...structuredClone(rows[0]), id: rows[1].id, spunding_assignments: [] };
 }
+if (scene?.id === "priming-saved") {
+  const { default: savedPriming } = await import("../gallery/priming-saved.json", {
+    with: { type: "json" },
+  });
+  carbonationBatches.get("batch-1").carbonations.push(savedPriming);
+}
+// A cold gallery scene starts without the navigation test's reload fault.
+if (scene) failNextRead = false;
 export const carbonationSnapshot = (id) => snapshot(id, carbonationBatches, recipe);
 let holdCarbonationAck;
 let heldPrimingPreview;

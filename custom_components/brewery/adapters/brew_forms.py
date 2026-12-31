@@ -270,7 +270,9 @@ def _measurement_form(params: Mapping[str, object], stage: str) -> FormDefinitio
             params.get("suggested_volume"),
             temperature=params.get("default_temperature"),
         )
-        if stage == "lautering" and "rows" not in form:
+        if (
+            stage == "lautering" or params.get("temperature_input")
+        ) and "rows" not in form:
             _quantity(form, "temperature", None, "C", "units.temperature")
             _volume_temperature_rows(form, "value", edit=False)
     elif metric == "wort_observation":

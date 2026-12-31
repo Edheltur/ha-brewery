@@ -314,6 +314,140 @@ module.exports = async function carbonationMetrics(page, url, width, language, d
     await panel.getByText(await label("status_legacy"), { exact: true }).waitFor();
     assert.equal(await (await button("finish")).count(), 0);
   }
+  // Continue in the existing active portion without equipment.
+  if (crossMethods) await open("active-spunding");
+  const form = panel.locator("form");
+  const equipment = panel.locator(".equipment-summary");
+  const history = panel.locator("ha-expansion-panel").filter({
+    has: page.locator(".equipment-interval"),
+  });
+  const firstProbe = "sensor.north_cellar_conditioning_station_beer_temperature";
+  const nextProbe = "sensor.second_long_conditioning_station_beer_temperature";
+  const advance = (minute) => page.clock.setFixedTime(new Date(`2026-10-25T02:${minute}:00Z`));
+  const selectProbe = (value) =>
+    form.locator("ha-selector").evaluate(
+      (node, value) =>
+        node.dispatchEvent(
+          new CustomEvent("value-changed", {
+            bubbles: true,
+            detail: { value },
+          }),
+        ),
+      value,
+    );
+  const lastWrite = () => page.evaluate(() => fixture.carbonationWrites.at(-1));
+  async function save(key = "save") {
+    await (await button(key, form)).click();
+    await form.waitFor({ state: "detached" });
+    return (await lastWrite()).session;
+  }
+  assert.equal(await equipment.locator("p").count(), 0);
+  assert.equal(await history.count(), 0);
+  await advance("10");
+  await (await button("equipment")).click();
+  const valve = form.locator('ha-select[data-field="valve"]');
+  await valve.locator("ha-picker-field").getByRole("button").click();
+  await valve.getByText("Free valve", { exact: true }).click();
+  await selectProbe(firstProbe);
+  const assigned = await save();
+  const original = assigned.temperature_assignments[0];
+  const valveAssignment = assigned.spunding_assignments[0];
+  assert.equal(original.source_id, firstProbe);
+  assert.equal(valveAssignment.source_id, "free");
+  await equipment.getByText(await label("sensor_waiting"), { exact: false }).waitFor();
+
+  await advance("11");
+  await page.evaluate(
+    (id) => fixture.publishBeerTemperature(id, "18.75", new Date().toISOString()),
+    firstProbe,
+  );
+  await (await value("temperature")).getByText(/18[.,]8 °C/).waitFor();
+  await (await button("temperature_reading", grid)).click();
+  const captured = (await save()).facts.at(-1);
+  assert.equal(captured.temperature_assignment_id, original.id);
+  assert.equal(captured.temperature_c, 18.75);
+
+  await advance("12");
+  await (await button("equipment")).click();
+  await valve.locator("ha-picker-field").getByRole("button").click();
+  await valve.getByText(await label("none"), { exact: true }).click();
+  await selectProbe(nextProbe);
+  const replaced = await save();
+  assert.equal(replaced.temperature_assignments[0].ended_at, "2026-10-25T02:12:00.000Z");
+  assert.equal(replaced.spunding_assignments[0].id, valveAssignment.id);
+  assert.equal(replaced.spunding_assignments[0].ended_at, "2026-10-25T02:12:00.000Z");
+  assert.equal(replaced.temperature_assignments[1].source_id, nextProbe);
+  await equipment.getByText(await label("sensor_unavailable"), { exact: false }).waitFor();
+
+  await advance("13");
+  await (await button("finish")).click();
+  const completed = await save("finish");
+  assert.equal(new Date(completed.ended_at).toISOString(), "2026-10-25T02:13:00.000Z");
+  assert.deepEqual(completed.facts.at(-1), captured);
+  assert.equal(await (await button("equipment")).count(), 0);
+
+  await back.click();
+  await panel.locator('[data-session-id="active-spunding"]').click();
+  await history
+    .getByRole("button", { name: await label("equipment_history"), exact: true })
+    .click();
+  const readback = await page.evaluate(() => fixture.metricsReadback());
+  assert.deepEqual(
+    readback.batch.carbonations.find(({ id }) => id === "active-spunding"),
+    completed,
+  );
+  const intervals = history.locator(".equipment-interval");
+  assert.equal(await intervals.count(), 3);
+  assert.deepEqual(
+    (
+      await intervals
+        .locator("time")
+        .evaluateAll((nodes) => nodes.map((node) => new Date(node.dateTime).toISOString()))
+    ).sort(),
+    [
+      "2026-10-25T02:10:00.000Z",
+      "2026-10-25T02:10:00.000Z",
+      "2026-10-25T02:12:00.000Z",
+      "2026-10-25T02:12:00.000Z",
+      "2026-10-25T02:12:00.000Z",
+      "2026-10-25T02:13:00.000Z",
+    ],
+  );
+  const journal = panel
+    .locator("ha-expansion-panel")
+    .filter({ has: page.locator(".journal-entry") });
+  await journal
+    .getByRole("button", {
+      name: `${await label("history")} (${completed.facts.length})`,
+      exact: true,
+    })
+    .click();
+  const entry = journal.locator(`[id="carbonation-fact-${captured.id}"]`);
+  await entry.getByText(/NorthCellarConditioningStationPrecisionBeerTemperatureProbe/).waitFor();
+  const clipping = await panel
+    .locator(".equipment-interval time, .equipment-interval strong, .journal-content")
+    .evaluateAll((nodes) =>
+      nodes
+        .filter((node) => {
+          const row = node.closest("li").getBoundingClientRect();
+          const bounds = node.getBoundingClientRect();
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          const menu = node.closest("li").querySelector("ha-icon-button")?.getBoundingClientRect();
+          return [...range.getClientRects()].some(
+            (rect) =>
+              rect.width &&
+              (rect.left < Math.max(row.left, bounds.left) - 1 ||
+                rect.right > Math.min(row.right, bounds.right) + 1 ||
+                (menu &&
+                  rect.right > menu.left + 1 &&
+                  rect.top < menu.bottom - 1 &&
+                  rect.bottom > menu.top + 1)),
+          );
+        })
+        .map((node) => node.textContent),
+    );
+  assert.deepEqual(clipping, []);
   console.log(
     "carbonation-metrics",
     width,
