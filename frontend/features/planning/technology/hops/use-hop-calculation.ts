@@ -1,5 +1,5 @@
 import { computed, onScopeDispose, ref, shallowRef, watch, type Ref } from "vue";
-import { readPassportDeadline } from "../../../hops/hop-passport";
+import { PassportReadTimeout, readPassportDeadline } from "../../../hops/hop-passport";
 import { useRecipeScreenUi } from "../../../../shared/components/recipe-screen-ui";
 import { callBreweryWS, wsErrorCode } from "../../../../websocket/home-assistant";
 import type { Commands } from "../../../../websocket/models.jsonschema";
@@ -8,6 +8,7 @@ import type { HopWriteRef } from "./hop-write-receipt";
 
 type Batch = Commands["brewery/batches/get"]["result"];
 type Calculation = Commands["brewery/batches/preview_hop_calculation"];
+type Range = Commands["brewery/batches/calculate_current_hop_range"];
 type Request = Omit<Calculation["request"], "type">;
 
 export function useHopCalculation(
@@ -25,7 +26,24 @@ export function useHopCalculation(
   const searchResult = ref(false);
   const recommendation = shallowRef<Calculation["result"]["recommendation"]>();
   const previewScheduled = ref(false);
-  const calculationPending = ref<"preview" | "search" | "range">();
+  const calculationPending = ref<"preview" | "search">();
+  const currentRange = shallowRef<Range["result"]>();
+  const rangePending = ref(false);
+  const rangeError = ref<"failed" | "timeout" | "busy" | "expired">();
+  let rangeSequence = 0;
+  let activeRange: { cancel: () => void } | undefined;
+
+  function cancelRange(clear = true) {
+    const active = activeRange;
+    activeRange = undefined;
+    rangePending.value = false;
+    active?.cancel();
+    if (clear) {
+      currentRange.value = undefined;
+      rangeError.value = undefined;
+    }
+  }
+
   const calculationKey = computed(() => {
     if (!calculationRequest.value) return undefined;
     return JSON.stringify([calculationRequest.value, hass.value?.user?.id]);
@@ -36,6 +54,7 @@ export function useHopCalculation(
   let writeGeneration = 0;
   function beginWrite() {
     writeGeneration++;
+    cancelRange(false);
   }
 
   function rejectConfirmation(refresh: boolean) {
@@ -51,6 +70,7 @@ export function useHopCalculation(
     [calculationKey, () => hass.value?.connection, () => base.value],
     () => {
       generation++;
+      cancelRange();
       requestedKey.value = undefined;
       calculation.value = undefined;
       searchResult.value = false;
@@ -61,9 +81,13 @@ export function useHopCalculation(
     },
     { flush: "sync" },
   );
-  watch(blocked, schedulePreview);
+  watch(blocked, (value) => {
+    if (value) cancelRange(false);
+    schedulePreview();
+  });
   onScopeDispose(() => {
     disposed = true;
+    cancelRange();
     generation++;
     clearTimeout(previewTimer);
   });
@@ -87,6 +111,7 @@ export function useHopCalculation(
   }
 
   function invalidateCalculation() {
+    cancelRange();
     calculation.value = undefined;
     searchResult.value = false;
     recommendation.value = undefined;
@@ -94,13 +119,14 @@ export function useHopCalculation(
     calculationStale.value = true;
   }
 
-  async function calculate(search: boolean, range = false) {
+  async function calculate(search: boolean) {
     const client = hass.value;
     const request = calculationRequest.value;
     const key = calculationKey.value;
     if (!client || !request || !key || calculationPending.value || attempted.value || blocked.value)
       return;
-    if (!search && !range && requestedKey.value === key) return;
+    if (!search && requestedKey.value === key) return;
+    cancelRange();
     requestedKey.value = key;
     const editorGeneration = generation;
     const writeAtRequest = writeGeneration;
@@ -112,22 +138,15 @@ export function useHopCalculation(
       editorGeneration === generation &&
       key === calculationKey.value;
     if (search) recommendation.value = undefined;
-    calculationPending.value = range ? "range" : search ? "search" : "preview";
-    const previous = calculation.value;
+    calculationPending.value = search ? "search" : "preview";
     try {
       const response = await readPassportDeadline(
-        range
-          ? callBreweryWS(client, {
-              type: "brewery/batches/range_hop_calculation",
-              ...request,
-              ...(previous?.comparison_id && { comparison_id: previous.comparison_id }),
-            })
-          : callBreweryWS(client, {
-              type: search
-                ? "brewery/batches/search_hop_calculation"
-                : "brewery/batches/preview_hop_calculation",
-              ...request,
-            }),
+        callBreweryWS(client, {
+          type: search
+            ? "brewery/batches/search_hop_calculation"
+            : "brewery/batches/preview_hop_calculation",
+          ...request,
+        }),
       );
       if (
         !current() ||
@@ -141,10 +160,8 @@ export function useHopCalculation(
       calculationError.value = undefined;
       calculationStale.value = false;
       calculation.value = response;
-      if (!range) {
-        searchResult.value = search;
-        recommendation.value = search ? response.recommendation : undefined;
-      }
+      searchResult.value = search;
+      recommendation.value = search ? response.recommendation : undefined;
     } catch (error) {
       if (!current() || writeAtRequest !== writeGeneration) return;
       const code = wsErrorCode(error);
@@ -160,6 +177,65 @@ export function useHopCalculation(
     } finally {
       calculationPending.value = undefined;
       schedulePreview();
+    }
+  }
+
+  const canCalculateRange = computed(
+    () =>
+      !blocked.value &&
+      !attempted.value &&
+      !calculationPending.value &&
+      !rangePending.value &&
+      !searchResult.value &&
+      Boolean(calculation.value?.confirmation_id) &&
+      rangeError.value !== "expired" &&
+      (!currentRange.value || currentRange.value.current.reason === "budget"),
+  );
+
+  async function calculateRange() {
+    const client = hass.value;
+    const token = calculation.value?.confirmation_id;
+    if (!client || !token || !canCalculateRange.value) return;
+    const request = { preview_id: token, request_id: String(++rangeSequence) };
+    const epoch = session.connectionEpoch;
+    const operation = {
+      cancel: () => {
+        if (epoch === session.connectionEpoch) {
+          void callBreweryWS(client, {
+            type: "brewery/batches/cancel_hop_range",
+            ...request,
+          }).catch(() => undefined);
+        }
+      },
+    };
+    activeRange = operation;
+    if (currentRange.value?.range_id) currentRange.value = { current: currentRange.value.current };
+    rangePending.value = true;
+    rangeError.value = undefined;
+    try {
+      const result = await readPassportDeadline(
+        callBreweryWS(client, { type: "brewery/batches/calculate_current_hop_range", ...request }),
+      );
+      if (activeRange === operation && epoch === session.connectionEpoch)
+        currentRange.value = result;
+    } catch (error) {
+      if (activeRange !== operation || epoch !== session.connectionEpoch) return;
+      const code = wsErrorCode(error);
+      if (code === "planning_conflict") requireReadback();
+      rangeError.value =
+        code === "hop_calculation_busy"
+          ? "busy"
+          : code === "hop_calculation_timeout" || error instanceof PassportReadTimeout
+            ? "timeout"
+            : code === "hop_confirmation_stale"
+              ? "expired"
+              : "failed";
+      operation.cancel();
+    } finally {
+      if (activeRange === operation) {
+        activeRange = undefined;
+        rangePending.value = false;
+      }
     }
   }
 
@@ -180,6 +256,11 @@ export function useHopCalculation(
     previewScheduled,
     calculationPending,
     calculate,
+    currentRange,
+    rangePending,
+    rangeError,
+    calculateRange,
+    canCalculateRange,
     saveWaitingForPreview,
     beginWrite,
     rejectConfirmation,

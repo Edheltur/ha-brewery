@@ -280,11 +280,12 @@ def _calculate_ranges(
     comparison: HopCalculation | None,
     *,
     capture_current_range: Callable[[HopScenarioRange], None] | None,
+    checkpoint: Callable[[], None] | None,
 ) -> None:
     plan = result["draft"]
     packages = {key: _range_package(value) for key, value in plan["packages"].items()}
     package_ids = tuple(row.get("package_id", "") for row in plan["additions"])
-    budget = WorkBudget(_SEARCH_EVALUATIONS)
+    budget = WorkBudget(_SEARCH_EVALUATIONS, checkpoint=checkpoint)
 
     original_grams = tuple(row.grams for row in rows)
     columns = comparison or result
@@ -437,6 +438,7 @@ def calculate_hop_draft(
     range_requested: bool = False,
     comparison: HopCalculation | None = None,
     capture_current_range: Callable[[HopScenarioRange], None] | None = None,
+    checkpoint: Callable[[], None] | None = None,
 ) -> HopCalculation:
     """Return read-only results. The manual draft remains independently saveable."""
     original = draft.original_recipe
@@ -548,7 +550,7 @@ def calculate_hop_draft(
     packages = tuple(
         _chemistry(plan["packages"].get(row.get("package_id", ""))) for row in additions
     )
-    budget = WorkBudget(_KINETIC_WORK)
+    budget = WorkBudget(_KINETIC_WORK, checkpoint=checkpoint)
     try:
         # Count input boundaries before building the profile or its integrations.
         budget.spend(len(rows) + len(sugar.boil_additions))
@@ -603,6 +605,7 @@ def calculate_hop_draft(
             grams,
             comparison,
             capture_current_range=capture_current_range,
+            checkpoint=checkpoint,
         )
         return result
     original_grams = tuple(row.grams for row in rows)
@@ -652,6 +655,9 @@ class HopConfirmation:
     result: HopCalculation
     session_current: Callable[[], bool]
     active: bool = True
+    is_preview: bool = False
+    ready_range: tuple[str, HopScenarioRange] | None = None
+    selected_range: HopScenarioRange | None = None
 
     def __call__(self) -> None:
         """Invalidate a confirmation on disconnect, including queued saves."""
@@ -672,8 +678,10 @@ class HopConfirmation:
             return None
         scenario_ranges = self.result.get("scenario_ranges")
         accepted_range: HopPlanRange | None = None
-        if scenario_ranges is not None:
+        current = self.selected_range
+        if current is None and scenario_ranges is not None:
             current = scenario_ranges["current"]
+        if current is not None:
             accepted_range = {"coverage": current["coverage"]}
             if (bounds := current.get("bounds")) is not None:
                 accepted_range["lower_ibu"] = bounds["lower_ibu"]

@@ -208,6 +208,7 @@ const comparisonActions = useTemplateRef<HTMLElement>("comparisonActions");
 const calculationRequest = computed(() => {
   const snapshot = base.value;
   if (
+    !editing.value ||
     !snapshot ||
     snapshot.recipe_revision === undefined ||
     !additions.value ||
@@ -236,6 +237,11 @@ const {
   previewScheduled,
   calculationPending,
   calculate,
+  currentRange,
+  rangePending,
+  rangeError,
+  calculateRange,
+  canCalculateRange,
   saveWaitingForPreview,
   beginWrite,
   rejectConfirmation,
@@ -602,6 +608,7 @@ function submit() {
   submitWrite(
     calculationRequest.value,
     calculation.value,
+    currentRange.value,
     saveWaitingForPreview.value,
     beginWrite,
     rejectConfirmation,
@@ -678,6 +685,7 @@ function invalidGrams(row: Row) {
   return value === undefined || value < 0;
 }
 const showCalculation = useDelayedPending(() => calculationPending.value);
+const showRange = useDelayedPending(() => rangePending.value);
 </script>
 
 <template>
@@ -848,18 +856,22 @@ const showCalculation = useDelayedPending(() => calculationPending.value);
             >
           </div>
         </div>
-        <div class="calculation" :aria-busy="previewUpdating || Boolean(calculationPending)">
+        <div
+          class="calculation"
+          :aria-busy="previewUpdating || Boolean(calculationPending) || rangePending"
+        >
           <h4 ref="resultHeading" tabindex="-1">{{ t("hop_plan.editor_bitterness") }}</h4>
           <div class="actions">
             <ha-button
               type="button"
               appearance="outlined"
-              :disabled.prop="blocked || Boolean(calculationPending) || !calculationRequest"
-              :loading.prop="showCalculation && calculationPending === 'range'"
-              @click="calculate(false, true)"
+              :disabled.prop="!canCalculateRange"
+              :loading.prop="showRange"
+              @click="calculateRange"
               >{{ t("hop_plan.range_action") }}</ha-button
             >
           </div>
+          <p v-if="rangeError" role="status">{{ t(`hop_plan.range_${rangeError}`) }}</p>
           <p v-if="calculationStale" role="status">{{ t("hop_plan.expired") }}</p>
           <p v-if="calculationError" role="status">{{ t(`hop_plan.${calculationError}`) }}</p>
           <p v-if="previewUpdating" role="status">
@@ -877,8 +889,8 @@ const showCalculation = useDelayedPending(() => calculationPending.value);
               <span>{{ t("hop_plan.current_comparison") }}</span>
               <strong>{{ forecastText(calculation.current) }}</strong>
             </div>
-            <small v-if="calculation.scenario_ranges?.current.bounds" class="current-range">
-              {{ rangeText(calculation.scenario_ranges.current) }}
+            <small v-if="currentRange?.current.bounds" class="current-range">
+              {{ rangeText(currentRange.current) }}
             </small>
           </div>
           <p
@@ -953,8 +965,9 @@ const showCalculation = useDelayedPending(() => calculationPending.value);
             <p v-for="status in suppressedSearchStatuses" :key="status">
               {{ t("hop_plan.search_status", { status: t(`hop_plan.${status}`) ?? status }) }}
             </p>
-            <p v-if="calculation.scenario_ranges && !calculation.scenario_ranges.current.bounds">
+            <p v-if="currentRange && !currentRange.current.bounds">
               {{ t("hop_plan.current_range_unavailable") }}
+              {{ currentRange.current.reason ? t(`hop_plan.${currentRange.current.reason}`) : "" }}
             </p>
             <p
               v-if="
@@ -1147,7 +1160,9 @@ const showCalculation = useDelayedPending(() => calculationPending.value);
               <p v-for="{ coverage, labels } in rangeDetails" :key="coverage">
                 {{ labels.join(" / ") }} · {{ coverage }}
               </p>
-              <p v-if="calculation.scenario_ranges">{{ t("hop_plan.range_explanation") }}</p>
+              <p v-if="currentRange">
+                {{ t("hop_plan.range_explanation") }} · {{ currentRange.current.coverage }}
+              </p>
               <p v-if="calculation.post_boil_l !== undefined">
                 {{ t("hop_plan.kettle_volume") }} ·
                 {{

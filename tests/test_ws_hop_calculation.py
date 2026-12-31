@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from threading import Event
+from time import perf_counter, sleep, thread_time
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -2284,6 +2285,295 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
                     self.assertGreaterEqual(
                         new["bounds"]["upper_ibu"], old["bounds"]["upper_ibu"]
                     )
+
+    async def test_current_range_save_selects_exact_result_and_rejects_foreign_ids(
+        self,
+    ):
+        request, _ = await self._draft(pre_boil_l=31.5)
+        preview = await self._batch_command("preview_hop_calculation", **request)
+        token = preview["result"]["confirmation_id"]
+        primary, replies = self.client, self.replies
+        query = {"preview_id": token, "request_id": "first"}
+        self.client = self._connect(admin=False)
+        foreign = await self._batch_command("calculate_current_hop_range", **query)
+        self.assertEqual(foreign["error"]["code"], "hop_confirmation_stale")
+        self.client, self.replies = primary, replies
+
+        first = await self._batch_command("calculate_current_hop_range", **query)
+        self.assertTrue(first["success"], first)
+        second = await self._batch_command(
+            "calculate_current_hop_range", **{**query, "request_id": "second"}
+        )
+        self.assertTrue(second["success"], second)
+        self.assertNotEqual(first["result"]["range_id"], second["result"]["range_id"])
+        stale = await self._batch_command(
+            "save_hop_plan",
+            **request,
+            confirmation_id=token,
+            range_id=first["result"]["range_id"],
+        )
+        self.assertEqual(stale["error"]["code"], "hop_confirmation_stale")
+        saved = await self._batch_command(
+            "save_hop_plan",
+            **request,
+            confirmation_id=token,
+            range_id=second["result"]["range_id"],
+        )
+        self.assertTrue(saved["success"], saved)
+        got = await self._batch_command("get", batch_id=request["batch_id"])
+        self.assertEqual(got["result"]["batch"], saved["result"]["batch"])
+        plan = saved["result"]["batch"]["hop_plan"]
+        self.assertEqual(saved["result"]["revision"], request["expected_revision"] + 1)
+        self.assertEqual(
+            plan["forecast"]["range"], second["result"]["current"]["bounds"]
+        )
+        self.assertEqual(plan["target_ibu"], preview["result"]["target"]["ibu_42"])
+
+    async def test_save_and_preview_do_not_wait_for_held_current_range(self):
+        request, _ = await self._draft(pre_boil_l=31.5)
+        preview = await self._batch_command("preview_hop_calculation", **request)
+        token = preview["result"]["confirmation_id"]
+        loop = asyncio.get_running_loop()
+        entered, release = asyncio.Event(), Event()
+
+        def held(draft, search, **kwargs):
+            if checkpoint := kwargs.get("checkpoint"):
+                loop.call_soon_threadsafe(entered.set)
+                if not release.wait(5):
+                    raise AssertionError("Range was not released")
+                checkpoint()
+            return calculate_hop_draft(draft, search, **kwargs)
+
+        with patch.object(websocket, "calculate_hop_draft", side_effect=held):
+            msg_id = self.client.last_id + 1
+            self.client.async_handle(
+                {
+                    "id": msg_id,
+                    "type": "brewery/batches/calculate_current_hop_range",
+                    "preview_id": token,
+                    "request_id": "held",
+                }
+            )
+            try:
+                await asyncio.wait_for(entered.wait(), 5)
+                live = self.hass.data[websocket._HOP_RANGE_WORKER]
+                fresh = await self._batch_command("preview_hop_calculation", **request)
+                self.assertTrue(fresh["success"], fresh)
+                saved = await self._batch_command(
+                    "save_hop_plan",
+                    **request,
+                    confirmation_id=fresh["result"]["confirmation_id"],
+                )
+                self.assertTrue(saved["success"], saved)
+                self.assertNotIn(
+                    "range", saved["result"]["batch"]["hop_plan"]["forecast"]
+                )
+                self.assertFalse(live.job.done())
+                self.assertTrue(live.stop.is_set())
+            finally:
+                release.set()
+            late = await receive(self.replies)
+            self.assertEqual(late["id"], msg_id)
+            self.assertEqual(late["error"]["code"], "hop_calculation_stale")
+        got = await self._batch_command("get", batch_id=request["batch_id"])
+        self.assertEqual(got["result"]["revision"], request["expected_revision"] + 1)
+        self.assertEqual(got["result"]["batch"], saved["result"]["batch"])
+
+    async def test_current_range_cancel_requires_exact_request_and_keeps_base(self):
+        request, _ = await self._draft(pre_boil_l=31.5)
+        preview = await self._batch_command("preview_hop_calculation", **request)
+        token = preview["result"]["confirmation_id"]
+        loop = asyncio.get_running_loop()
+        entered, release = asyncio.Event(), Event()
+
+        def held(draft, search, **kwargs):
+            if checkpoint := kwargs.get("checkpoint"):
+                loop.call_soon_threadsafe(entered.set)
+                if not release.wait(5):
+                    raise AssertionError("Range was not released")
+                checkpoint()
+            return calculate_hop_draft(draft, search, **kwargs)
+
+        with patch.object(websocket, "calculate_hop_draft", side_effect=held):
+            msg_id = self.client.last_id + 1
+            query = {"preview_id": token, "request_id": "pending"}
+            self.client.async_handle(
+                {
+                    "id": msg_id,
+                    "type": "brewery/batches/calculate_current_hop_range",
+                    **query,
+                }
+            )
+            try:
+                await asyncio.wait_for(entered.wait(), 5)
+                live = self.hass.data[websocket._HOP_RANGE_WORKER]
+                other = await self._batch_command(
+                    "cancel_hop_range", **{**query, "request_id": "other"}
+                )
+                self.assertTrue(other["success"], other)
+                self.assertFalse(live.stop.is_set())
+                cancelled = await self._batch_command("cancel_hop_range", **query)
+                self.assertTrue(cancelled["success"], cancelled)
+                self.assertTrue(live.stop.is_set())
+                self.assertFalse(live.job.done())
+            finally:
+                release.set()
+            late = await receive(self.replies)
+            self.assertEqual(late["id"], msg_id)
+            self.assertEqual(late["error"]["code"], "hop_calculation_stale")
+            self.assertTrue(live.job.done())
+        saved = await self._batch_command(
+            "save_hop_plan", **request, confirmation_id=token
+        )
+        self.assertTrue(saved["success"], saved)
+        self.assertNotIn("range", saved["result"]["batch"]["hop_plan"]["forecast"])
+
+    async def test_current_range_timeout_keeps_worker_slot_until_exit(self):
+        request, _ = await self._draft(pre_boil_l=31.5)
+        preview = await self._batch_command("preview_hop_calculation", **request)
+        token = preview["result"]["confirmation_id"]
+        loop = asyncio.get_running_loop()
+        entered, release = asyncio.Event(), Event()
+
+        def held(draft, search, **kwargs):
+            loop.call_soon_threadsafe(entered.set)
+            if not release.wait(5):
+                raise AssertionError("Range was not released")
+            kwargs["checkpoint"]()
+            return calculate_hop_draft(draft, search, **kwargs)
+
+        with (
+            patch.object(websocket, "_HOP_CALCULATION_TIMEOUT", 0.25),
+            patch.object(websocket, "calculate_hop_draft", side_effect=held),
+        ):
+            pending = asyncio.create_task(
+                self._batch_command(
+                    "calculate_current_hop_range", preview_id=token, request_id="timed"
+                )
+            )
+            try:
+                await asyncio.wait_for(entered.wait(), 5)
+                live = self.hass.data[websocket._HOP_RANGE_WORKER]
+                reply = await pending
+                self.assertEqual(reply["error"]["code"], "hop_calculation_timeout")
+                self.assertTrue(live.stop.is_set())
+                self.assertFalse(live.job.done())
+                retry = await self._batch_command(
+                    "calculate_current_hop_range", preview_id=token, request_id="busy"
+                )
+                self.assertEqual(retry["error"]["code"], "hop_calculation_busy")
+            finally:
+                release.set()
+            with self.assertRaises(websocket.HopCalculationStaleError):
+                await live.job
+        ready = await self._batch_command(
+            "calculate_current_hop_range", preview_id=token, request_id="retry"
+        )
+        self.assertTrue(ready["success"], ready)
+        self.assertIn("range_id", ready["result"])
+
+    async def test_clarification_preempts_range_across_connections_and_disconnect(self):
+        request, _ = await self._draft(pre_boil_l=31.5)
+        _, brew_id, revision = await self._started_refinement()
+        for disconnect in (False, True):
+            with self.subTest(disconnect=disconnect):
+                await self._check_range_priority(request, brew_id, revision, disconnect)
+
+    async def _check_range_priority(self, request, brew_id, revision, disconnect):
+        client_b, replies_b = self.client, self.replies
+        loop = asyncio.get_running_loop()
+        self.client = self._connect(admin=False)
+        client_c, replies_c = self.client, self.replies
+        other = await self._batch_command("preview_hop_calculation", **request)
+        other_token = other["result"]["confirmation_id"]
+        self.client = self._connect(admin=False)
+        client_a, replies_a = self.client, self.replies
+        preview = await self._batch_command("preview_hop_calculation", **request)
+        token = preview["result"]["confirmation_id"]
+        entered = asyncio.Event()
+        timestamps = {}
+
+        def slow(draft, search, **kwargs):
+            if original := kwargs.get("checkpoint"):
+                started_cpu = thread_time()
+
+                def checkpoint():
+                    if "started" not in timestamps:
+                        timestamps["started"] = perf_counter()
+                        loop.call_soon_threadsafe(entered.set)
+                    original()
+                    # Deliberately slow every real budget checkpoint.
+                    sleep(0.005)
+
+                kwargs["checkpoint"] = checkpoint
+                try:
+                    return calculate_hop_draft(draft, search, **kwargs)
+                finally:
+                    timestamps["exit"] = perf_counter()
+                    timestamps["cpu_ms"] = 1000 * (thread_time() - started_cpu)
+            return calculate_hop_draft(draft, search, **kwargs)
+
+        def clarification(snapshot):
+            timestamps["clarification"] = perf_counter()
+            return calculate_refinement(snapshot)
+
+        calculate_refinement = websocket.hop_refinement.calculate_refinement
+        with (
+            patch.object(websocket, "calculate_hop_draft", side_effect=slow),
+            patch.object(
+                websocket.hop_refinement,
+                "calculate_refinement",
+                side_effect=clarification,
+            ),
+        ):
+            client_a.async_handle(
+                {
+                    "id": client_a.last_id + 1,
+                    "type": "brewery/batches/calculate_current_hop_range",
+                    "preview_id": token,
+                    "request_id": "slow",
+                }
+            )
+            await asyncio.wait_for(entered.wait(), 5)
+            slot = self.hass.data[websocket._HOP_RANGE_WORKER]
+            self.client, self.replies = client_c, replies_c
+            duplicate = await self._batch_command(
+                "calculate_current_hop_range",
+                preview_id=other_token,
+                request_id="duplicate",
+            )
+            self.assertEqual(duplicate["error"]["code"], "hop_calculation_busy")
+            timestamps["priority"] = perf_counter()
+            if disconnect:
+                client_a.async_handle_close()
+            self.client, self.replies = client_b, replies_b
+            response = await self._command(
+                "calculate_hop_refinement",
+                namespace="brews",
+                batch_id=brew_id,
+                expected_revision=revision,
+            )
+            timestamps["reply"] = perf_counter()
+            self.assertTrue(response["success"], response)
+            self.assertTrue(slot.job.done())
+            self.assertLessEqual(timestamps["exit"], timestamps["clarification"])
+            self.assertNotIn(websocket._HOP_RANGE_WORKER, self.hass.data)
+            if not disconnect:
+                late = await receive(replies_a)
+                self.assertEqual(late["error"]["code"], "hop_calculation_stale")
+            self._logger.info(
+                "Current range priority timings: %s",
+                {
+                    "disconnect": disconnect,
+                    "range_thread_cpu_ms": round(timestamps["cpu_ms"], 2),
+                    "range_worker_exit_ms": round(
+                        1000 * (timestamps["exit"] - timestamps["priority"]), 2
+                    ),
+                    "clarification_ws_ms": round(
+                        1000 * (timestamps["reply"] - timestamps["priority"]), 2
+                    ),
+                },
+            )
 
     async def test_range_base_uses_positive_portions_and_preserves_partial_snapshot(
         self,

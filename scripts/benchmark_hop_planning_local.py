@@ -271,7 +271,9 @@ class _Setup:
         }
 
 
-async def _measure_held_range(url: str, token: str, case: dict) -> None:
+async def _measure_held_range(
+    url: str, token: str, case: dict, *, current_protocol: bool
+) -> None:
     loop = asyncio.get_running_loop()
     entered, release = asyncio.Event(), Event()
     calculate = websocket.calculate_hop_draft
@@ -289,27 +291,21 @@ async def _measure_held_range(url: str, token: str, case: dict) -> None:
         _, base = await _request(socket, 1, preview)
         token = base["result"]["confirmation_id"]
         with patch.object(websocket, "calculate_hop_draft", hold):
-            await socket.send_json(
-                {**preview, "type": "brewery/batches/range_hop_calculation", "id": 2}
+            range_command = (
+                {
+                    "type": "brewery/batches/calculate_current_hop_range",
+                    "preview_id": token,
+                    "request_id": "held",
+                }
+                if current_protocol
+                else {**preview, "type": "brewery/batches/range_hop_calculation"}
             )
+            await socket.send_json({**range_command, "id": 2})
             try:
                 await asyncio.wait_for(entered.wait(), 5)
                 results = {}
-                for ident, (operation, command) in enumerate(
-                    (
-                        ("preview", preview),
-                        ("search", case["search"]),
-                        (
-                            "save",
-                            {
-                                **preview,
-                                "type": "brewery/batches/save_hop_plan",
-                                "confirmation_id": token,
-                            },
-                        ),
-                    ),
-                    start=3,
-                ):
+
+                async def timed(ident, operation, command):
                     elapsed, reply = await _request(socket, ident, command)
                     results[operation] = {
                         "wall_ms": round(elapsed, 2),
@@ -317,8 +313,23 @@ async def _measure_held_range(url: str, token: str, case: dict) -> None:
                             "ok" if reply["success"] else reply["error"]["code"]
                         ),
                     }
-                    if operation == "save":
-                        saved = reply["result"]["batch"]
+                    return reply
+
+                fresh = await timed(3, "preview", preview)
+                if fresh["success"]:
+                    token = fresh["result"]["confirmation_id"]
+                if not current_protocol:
+                    await timed(4, "search", case["search"])
+                reply = await timed(
+                    5,
+                    "save",
+                    {
+                        **preview,
+                        "type": "brewery/batches/save_hop_plan",
+                        "confirmation_id": token,
+                    },
+                )
+                saved = reply["result"]["batch"]
             finally:
                 release.set()
             late = await asyncio.wait_for(socket.receive_json(), 5)
@@ -351,6 +362,7 @@ async def _run(
     recipe: dict,
     magnum: bool,
     current_only: bool,
+    current_protocol: bool,
 ) -> None:
     hass = HomeAssistant(directory)
     entry = ConfigEntry(
@@ -452,10 +464,10 @@ async def _run(
             patch.object(BatchPlanning, "draft_hop_plan", timed_snapshot),
             patch.object(BatchPlanning, "check_hop_plan_draft", timed_recheck),
         ):
-            await measure(url, cases, repeats, token)
+            await measure(url, cases, repeats, token, current_protocol=current_protocol)
         for case in cases:
             batch_id = case["preview"]["batch_id"]
-            for phase in ("draft", "recheck"):
+            for phase in () if current_protocol else ("draft", "recheck"):
                 samples = stages[batch_id, phase]
                 for index, operation in enumerate(OPERATIONS):
                     measured = samples[index * repeats : (index + 1) * repeats]
@@ -490,7 +502,9 @@ async def _run(
                         )
                     )
         if magnum and not current_only:
-            await _measure_held_range(url, token, cases[0])
+            await _measure_held_range(
+                url, token, cases[0], current_protocol=current_protocol
+            )
     finally:
         if hasattr(entry, "runtime_data"):
             with patch.object(
@@ -506,7 +520,9 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=18971)
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--magnum", action="store_true")
-    parser.add_argument("--current-only", action="store_true")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--current-only", action="store_true")
+    modes.add_argument("--current-protocol", action="store_true")
     options = parser.parse_args()
     if options.repeats < 1:
         parser.error("repeats must be positive")
@@ -521,6 +537,7 @@ def main() -> None:
                 recipe,
                 options.magnum,
                 options.current_only,
+                options.current_protocol,
             )
         )
 

@@ -89,30 +89,8 @@ async function open(page, url, language, dark, mode) {
         const range = card.getByRole("button", {
           name: ru ? "Рассчитать диапазон IBU" : "Calculate IBU range",
         });
-        await range.click();
-        await page.waitForFunction(() => Boolean(window.fixture.finishRange));
-        assert.equal(await result.getAttribute("aria-busy"), "true");
-        assert.equal(
-          await result
-            .getByText(/Диапазон IBU для текущих навесок недоступен|Current IBU range unavailable/)
-            .count(),
-          0,
-        );
-        await page.evaluate(() => window.fixture.finishRange());
-        await result
-          .getByText(/Диапазон IBU для текущих навесок недоступен|Current IBU range unavailable/)
-          .waitFor();
-        await check();
-        assert.equal(await result.getByText(/0\/\?/).filter({ visible: true }).count(), 0);
-        const heading = result.locator("ha-expansion-panel [part=summary]");
-        await heading.press("Enter");
-        await result.getByText(/0\/\?/).filter({ visible: true }).waitFor();
-        assert.equal(await result.getByText(/0\/\?/).count(), 1);
-        assert.deepEqual(await calls(), [
-          "preview_hop_calculation",
-          "search_hop_calculation",
-          "range_hop_calculation",
-        ]);
+        assert.equal(await range.isDisabled(), true);
+        assert.deepEqual(await calls(), ["preview_hop_calculation", "search_hop_calculation"]);
         const draft = await page.evaluate(() => window.fixture.hopCalculation.draft);
         assert.deepEqual(
           draft.additions.map(({ grams }) => grams),
@@ -160,11 +138,13 @@ async function open(page, url, language, dark, mode) {
       () => window.fixture.hopCalculation?.draft.additions[1].grams === 18,
     );
   }
-  await search.click();
-  const searchResult = await page.waitForFunction(
-    () => window.fixture.hopCalculation?.comparison_id === "search-comparison",
-  );
-  await searchResult.dispose();
+  if (mode === "recommendation" || unknown) {
+    await search.click();
+    const searchResult = await page.waitForFunction(
+      () => window.fixture.hopCalculation?.comparison_id === "search-comparison",
+    );
+    await searchResult.dispose();
+  }
   if (mode === "recommendation") {
     const proposal = card.locator(".recommendation");
     const save = card.getByRole("button", { name: ru ? "Сохранить" : "Save", exact: true });
@@ -256,28 +236,8 @@ async function open(page, url, language, dark, mode) {
   }
   if (unknown) {
     await apply.waitFor();
-    await range.click();
-    await page.waitForFunction(() => Boolean(window.fixture.finishRange));
-    await page.evaluate(() => window.fixture.finishRange());
-    const conditional = card.getByText(ru ? /Условный диапазон:.*F=1/ : /Conditional range:.*F=1/);
-    await conditional.waitFor();
-    const before = await page.evaluate(() => ({
-      calculation: window.fixture.hopCalculation,
-      searchAndRange: window.calls.filter(({ type }) =>
-        /(?:search|range)_hop_calculation$/.test(type),
-      ),
-    }));
-    assert.deepEqual(
-      before.searchAndRange.map(({ type, comparison_id }) => [
-        type.split("/").at(-1),
-        comparison_id,
-      ]),
-      [
-        ["search_hop_calculation", undefined],
-        ["range_hop_calculation", "search-comparison"],
-      ],
-    );
-    const result = before.calculation;
+    assert.equal(await range.isDisabled(), true);
+    const result = await page.evaluate(() => window.fixture.hopCalculation);
     const first = result.draft.additions[0];
     assert.equal(first.grams, 31.5);
     assert.equal("aging" in result.draft.packages[first.package_id], false);
@@ -290,10 +250,6 @@ async function open(page, url, language, dark, mode) {
     const display = card.locator(".calculation");
     const fmt = ru ? "36,1 IBU" : "36.1 IBU";
     assert.deepEqual(await display.locator(".bitterness strong").allTextContents(), [fmt, "—"]);
-    assert.equal(
-      await conditional.locator("..").locator(".forecast-line strong").last().innerText(),
-      fmt,
-    );
     assert.equal(await display.locator(".dose-comparison td.aged").count(), 0);
     await display
       .getByText(
@@ -302,7 +258,6 @@ async function open(page, url, language, dark, mode) {
       )
       .filter({ visible: true })
       .waitFor();
-    assert.equal(await display.getByText(/0\/\?/).count(), 1);
     await display.locator("h4").scrollIntoViewIfNeeded();
     return {
       card,
@@ -335,7 +290,8 @@ async function open(page, url, language, dark, mode) {
     .filter({ visible: true });
   const expandedCalls = () =>
     page.evaluate(
-      () => window.calls.filter((call) => call.type.endsWith("/range_hop_calculation")).length,
+      () =>
+        window.calls.filter((call) => call.type.endsWith("/calculate_current_hop_range")).length,
     );
   const fore = card.locator(".forecasts");
   const heading = basis.locator("[part=summary]");
@@ -399,35 +355,14 @@ async function open(page, url, language, dark, mode) {
     assert.equal(before.focus, true);
     assert.equal(before.expanded, "true");
     assert.ok(before.scrollTop > 0);
-    assert.deepEqual(before.disabled, [pending, pending]);
+    assert.deepEqual(before.disabled, [!forecastVisible && pending, pending]);
     for (const snapshot of state) assert.deepEqual(snapshot, before);
     for (const handle of handles) await handle?.dispose();
   }
   await stableChurn(true, true);
   await page.evaluate(() => window.fixture.finishRange());
   await result.waitFor();
-  const conditional = card.getByText(ru ? /Условный диапазон:.*F=1/ : /Conditional range:.*F=1/);
-  const labelColumn = conditional.locator("..");
-  await conditional.waitFor();
-  const lines = await labelColumn.locator("p").allTextContents();
-  assert.ok(!(await conditional.textContent()).includes("9/9"));
-  assert.ok(
-    lines.findIndex((line) => line.includes("36")) <
-      lines.findIndex(
-        (line) =>
-          line.includes("F=1") && line.includes(ru ? "Условный диапазон:" : "Conditional range:"),
-      ),
-  );
-  assert.ok(
-    lines.findIndex(
-      (line) =>
-        line.includes("F=1") && line.includes(ru ? "Условный диапазон:" : "Conditional range:"),
-    ) <
-      lines.findIndex((line) =>
-        line.includes(ru ? "Прогноз на выбранном сырье" : "Forecast with selected hops"),
-      ),
-  );
-  assert.match(lines.at(-1), /25[.,]4/);
+  assert.equal(await card.getByText(ru ? /Условный диапазон:/ : /Conditional range:/).count(), 0);
   assert.equal(await expandedCalls(), 1);
   assert.ok(await fore.evaluate((node) => node.scrollWidth <= node.clientWidth));
   await stableChurn(false, true);
@@ -484,9 +419,15 @@ async function open(page, url, language, dark, mode) {
       assert.ok((await evaluated.textContent()).includes(`F ${expected.displayFactor}`));
       if (redesigned) {
         assert.equal(await row.locator("ha-input[appearance=outlined]").count(), 0);
-        const dose = row.locator(".decimal ha-input");
-        assert.equal(await dose.getAttribute("appearance"), "material");
-        assert.ok((await dose.boundingBox()).height >= 44);
+        const decimal = row.locator(".decimal");
+        const material = decimal.locator("ha-input");
+        if (await material.count()) {
+          assert.equal(await material.getAttribute("appearance"), "material");
+          assert.ok((await material.boundingBox()).height >= 44);
+        } else {
+          assert.equal(await decimal.locator("input").count(), 1);
+          assert.ok((await decimal.boundingBox()).height >= 44);
+        }
         assert.equal(await row.locator(".variety-field").count(), 0);
       }
       assert.ok(!(await row.innerText()).includes(expected.id));
@@ -1105,9 +1046,74 @@ const editorQa = {
   },
 };
 
+async function currentRangeRace(page, url, language, dark, width, late) {
+  const params = new URLSearchParams({
+    batch: "planned",
+    hopRange: "",
+    assignedHopRange: "",
+    nativeControlFont: "",
+    lang: language,
+  });
+  if (dark) params.set("dark", "");
+  await page.goto(new URL("?" + params, url).href);
+  const card = page.locator("brewery-card");
+  const ru = language === "ru";
+  await card.locator(".batches ha-list-item-button").click();
+  await card.locator("#batch-tab-technology").click();
+  await card
+    .getByRole("button", { name: ru ? "Изменить план охмеления" : "Edit hop plan" })
+    .click();
+  await card.evaluate((node) => {
+    document.documentElement.style.fontSize = node.style.fontSize = "28px";
+    node.style.setProperty("--ha-font-size-m", "28px");
+  });
+  const calculation = card.locator(".calculation");
+  const range = card.getByRole("button", {
+    name: ru ? "Рассчитать диапазон IBU" : "Calculate IBU range",
+  });
+  const save = card.getByRole("button", { name: ru ? "Сохранить" : "Save", exact: true });
+  const search = card.getByRole("button", { name: ru ? "Подобрать навески" : "Find hop doses" });
+  const calls = () => page.evaluate(() => window.calls);
+  assert.equal(
+    (await calls()).filter(({ type }) => type.endsWith("/calculate_current_hop_range")).length,
+    0,
+  );
+  await range.click();
+  await page.waitForFunction(() => Boolean(window.fixture.finishRange));
+  assert.equal(await save.isEnabled(), true);
+  assert.equal(await search.isEnabled(), true);
+  assert.equal(await calculation.getAttribute("aria-busy"), "true");
+  const geometry = await calculation.evaluate((node) => {
+    const card = node.getRootNode().host;
+    return [
+      card.getBoundingClientRect().width,
+      getComputedStyle(card).fontSize,
+      node.scrollWidth <= node.clientWidth,
+    ];
+  });
+  assert.deepEqual(geometry, [width, "28px", true]);
+  if (!late) {
+    await page.evaluate(() => window.fixture.finishRange());
+    const result = card.locator(".current-range");
+    await result.waitFor();
+    assert.match(await result.innerText(), /3\/27/);
+  }
+  await save.click();
+  await card.locator(".hop-summary .summary-bitterness").waitFor();
+  if (late) await page.evaluate(() => window.fixture.finishRange());
+  const commands = await calls();
+  const request = commands.find(({ type }) => type.endsWith("/calculate_current_hop_range"));
+  const write = commands.find(({ type }) => type.endsWith("/save_hop_plan"));
+  assert.equal(write.confirmation_id, request.preview_id);
+  assert.equal(Boolean(write.range_id), !late);
+  const readback = await page.evaluate(() => window.fixture.rangeReadback);
+  assert.equal(Boolean(readback.forecast.range), !late);
+}
+
 module.exports = {
   open,
   editorQa,
+  currentRangeRace,
   recommendation: {
     open: (page, url, language, dark) => open(page, url, language, dark, "recommendation"),
   },

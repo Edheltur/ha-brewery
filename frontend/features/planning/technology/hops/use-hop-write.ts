@@ -146,11 +146,13 @@ export function useHopWrite(
   function submit(
     request: SaveRequest | undefined,
     result: Calculation | undefined,
+    range: Commands["brewery/batches/calculate_current_hop_range"]["result"] | undefined,
     waitingForPreview: boolean,
     beginWrite: () => void,
     rejectConfirmation: (refresh: boolean) => void,
   ) {
     const confirmationId = result?.confirmation_id;
+    const rangeId = confirmationId ? range?.range_id : undefined;
     if (blocked.value || !request || waitingForPreview) return;
     void props.session.run(async (client) => {
       const epoch = props.session.connectionEpoch;
@@ -168,6 +170,7 @@ export function useHopWrite(
         additions: request.additions,
         batchId: request.batch_id,
         calculation: confirmationId && result?.current.status === "available" ? result : undefined,
+        selectedRange: rangeId ? range?.current : undefined,
         revision: request.expected_revision,
         basis: result?.draft.basis,
         packages: result?.draft.packages,
@@ -178,6 +181,7 @@ export function useHopWrite(
             type: "brewery/batches/save_hop_plan",
             ...request,
             ...(confirmationId && { confirmation_id: confirmationId }),
+            ...(rangeId && { range_id: rangeId }),
           }),
         );
         if (attempted.value !== receipt) return;

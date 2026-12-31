@@ -34,7 +34,14 @@ async def _request(
 OPERATIONS = ("preview", "search", "range")
 
 
-async def measure(url: str, cases: list[dict], repeats: int, token: str) -> None:
+async def measure(
+    url: str,
+    cases: list[dict],
+    repeats: int,
+    token: str,
+    *,
+    current_protocol: bool = False,
+) -> None:
     """Measure live request latency and ping responsiveness on another connection."""
     async with (
         ClientSession() as session,
@@ -59,6 +66,16 @@ async def measure(url: str, cases: list[dict], repeats: int, token: str) -> None
                 probes = []
                 outcomes = []
                 for _ in range(repeats):
+                    if current_protocol and operation == "range":
+                        _, before = await _request(socket, msg_id, case["preview"])
+                        if not before["success"]:
+                            raise RuntimeError(f"Range setup failed: {before}")
+                        msg_id += 1
+                        command = {
+                            "type": "brewery/batches/calculate_current_hop_range",
+                            "preview_id": before["result"]["confirmation_id"],
+                            "request_id": str(msg_id),
+                        }
                     async with asyncio.TaskGroup() as tasks:
                         request = tasks.create_task(_request(socket, msg_id, command))
                         while not request.done():
@@ -80,10 +97,14 @@ async def measure(url: str, cases: list[dict], repeats: int, token: str) -> None
                             {
                                 field: payload[field]["status"]
                                 for field in ("current", "target", "label", "aged")
-                                if field in payload
+                                if field in payload and "status" in payload[field]
                             }
                             | (
-                                {"scenario_ranges": payload.get("scenario_ranges")}
+                                {
+                                    "scenario_ranges": payload.get("scenario_ranges")
+                                    if not current_protocol
+                                    else {"current": payload["current"]}
+                                }
                                 if operation == "range"
                                 else {}
                             )
