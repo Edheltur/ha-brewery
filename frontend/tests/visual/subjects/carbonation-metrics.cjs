@@ -280,8 +280,12 @@ module.exports = async function carbonationMetrics(page, url, width, language, d
     await checkBounds();
   }
   await open("active-spunding");
-  await (await metric("gravity_manual")).getByText("1.0190", { exact: true }).waitFor();
-  await (await metric("recorded_spunding_setting")).getByText("0 bar", { exact: true }).waitFor();
+  await (await metric("gravity_manual")).getByText(/^1[.,]0190$/).waitFor();
+  await (
+    await metric("recorded_spunding_setting")
+  )
+    .getByText(`0 ${await label("unit_bar")}`, { exact: true })
+    .waitFor();
   assert.equal(await (await metric("co2_supply")).count(), 0);
 
   if (crossMethods) {
@@ -298,7 +302,7 @@ module.exports = async function carbonationMetrics(page, url, width, language, d
     assert.equal(await (await button("finish")).count(), 0);
 
     await open("partial-final-forced");
-    await grid.getByText("0 bar", { exact: true }).waitFor();
+    await grid.getByText(`0 ${await label("unit_bar")}`, { exact: true }).waitFor();
     await grid.getByText(await label("estimate_missing"), { exact: true }).waitFor();
     assert.equal(await (await button("pressure_reading", grid)).count(), 0);
 
