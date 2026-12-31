@@ -26,7 +26,7 @@ class WaterVolumeDefaults(NamedTuple):
 
 def uses_total_water(recipe: Recipe) -> bool:
     """Identify recipes whose water allocation can be edited independently."""
-    return recipe["beerjson"]["type"] in {"extract", "mead"}
+    return recipe["beerjson"]["type"] in {"extract", "mead", "soda"}
 
 
 def extract_main_water_required(recipe: Recipe, main_l: float | None) -> bool:
@@ -48,6 +48,9 @@ def has_juice_base(recipe: Recipe) -> bool:
 
 def water_volume_defaults(recipe: Recipe) -> WaterVolumeDefaults:
     """Derive complete water volume suggestions in liters from the recipe."""
+    if recipe["beerjson"]["type"] == "soda":
+        volume = Volume(recipe["beerjson"]["batch_size"]).magnitude_in("l")
+        return WaterVolumeDefaults(volume if volume > 0 else None, 0, 0)
     if uses_total_water(recipe):
         additions = recipe["beerjson"]["ingredients"].get("water_additions", [])
         amounts = []

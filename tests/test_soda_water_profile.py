@@ -1,26 +1,34 @@
+import json
 from pathlib import Path
 from unittest import TestCase
 
-from custom_components.brewery.documents.beerjson_import import load_recipes
-from custom_components.brewery.documents.recipe_water import water_addition_mg_l
-from custom_components.brewery.documents.schema_loader import DocumentLoader
+from custom_components.brewery.documents.beerjson_import import import_recipe
+from custom_components.brewery.documents.recipe_water import recipe_targets_mg_l
+from custom_components.brewery.documents.schema_loader import (
+    DocumentLoader,
+    DocumentValidationError,
+)
 from custom_components.brewery.domain.calculations.water_reachability import (
     unreachable_ions,
 )
+from custom_components.brewery.domain.calculations.water_volumes import (
+    water_volume_defaults,
+)
 from custom_components.brewery.domain.quantities import Volume
+
+_FIXTURE = Path(__file__).with_name("fixtures") / "rokada-soda.beerjson.json"
 
 
 class SodaWaterProfileTest(TestCase):
     def test_rokada_profile_matches_catalog_salts_and_is_reachable(self):
         loader = DocumentLoader()
-        fixture = Path(__file__).with_name("fixtures") / "rokada-soda.beerjson.json"
-        (recipe,) = load_recipes(fixture.read_text(encoding="utf-8"), loader=loader)
+        recipe = import_recipe(_FIXTURE.read_text(encoding="utf-8"), 0, loader=loader)
         self.assertEqual(recipe["type"], "soda")
         self.assertEqual(recipe["carbonation"], 3)
         ingredients = recipe["ingredients"]
-        (water,) = ingredients["water_additions"]
-        targets = water_addition_mg_l(water)
-        self.assertIsNotNone(targets)
+        loaded = loader.recipe_payload({"id": "rokada", "beerjson": recipe})
+        self.assertEqual(water_volume_defaults(loaded), (1, 0, 0))
+        targets = recipe_targets_mg_l(loaded)
         salts = loader.salts(
             Path("custom_components/brewery/data/salts.json").read_text(
                 encoding="utf-8"
@@ -39,3 +47,26 @@ class SodaWaterProfileTest(TestCase):
             with self.subTest(liters=liters):
                 volume = Volume({"value": liters, "unit": "l"})
                 self.assertEqual(unreachable_ions(targets, salts, volume), {})
+
+    def test_plain_water_preserves_missing_and_zero_carbonation(self):
+        loader = DocumentLoader()
+        doc = json.loads(_FIXTURE.read_text(encoding="utf-8"))
+        (raw,) = doc["beerjson"]["recipes"]
+        raw["ingredients"] = {"fermentable_additions": []}
+        del raw["carbonation"]
+        self.assertNotIn(
+            "carbonation", import_recipe(json.dumps(doc), 0, loader=loader)
+        )
+        raw["carbonation"] = 0
+        self.assertEqual(
+            import_recipe(json.dumps(doc), 0, loader=loader)["carbonation"], 0
+        )
+
+    def test_water_agent_does_not_make_an_unknown_ingredient_a_salt(self):
+        loader = DocumentLoader()
+        doc = json.loads(_FIXTURE.read_text(encoding="utf-8"))
+        (raw,) = doc["beerjson"]["recipes"]
+        raw["ingredients"]["miscellaneous_additions"][0]["name"] = "Lactic acid"
+        with self.assertRaises(DocumentValidationError) as error:
+            import_recipe(json.dumps(doc), 0, loader=loader)
+        self.assertTrue(error.exception.path.endswith("miscellaneous_additions[0]"))
