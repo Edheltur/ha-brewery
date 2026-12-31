@@ -59,7 +59,19 @@ def validate_soda_recipe(recipe: RecipeType, path: str) -> None:
                 f"{path}.ingredients.water_additions",
                 "Mineral salts require a representable target profile",
             )
-    for field in ("fermentation", "mash", "boil"):
+    for field in (
+        "fermentation",
+        "mash",
+        "boil",
+        "original_gravity",
+        "final_gravity",
+        "ibu_estimate",
+        "style",
+        "color_estimate",
+        "alcohol_by_volume",
+        "apparent_attenuation",
+        "beer_pH",
+    ):
         if field in recipe:
             raise DocumentValidationError(
                 f"{path}.{field}", "This process is unavailable for mineral water"

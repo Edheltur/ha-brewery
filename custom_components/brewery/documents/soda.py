@@ -2,6 +2,7 @@
 
 from typing import TYPE_CHECKING
 
+from ..domain.efsm.journal import restore_stage  # noqa: TID252
 from ..domain.efsm.report_measurements import journal_order  # noqa: TID252
 from ..domain.tempered_volumes import TemperedVolume  # noqa: TID252
 from .recipe_water import recipe_targets_mg_l
@@ -34,7 +35,8 @@ def water_carbonation_basis(batch: Batch) -> str:
     ingredients = recipe["beerjson"]["ingredients"]
     plan = batch.get("water_plan", {})
     if (
-        not any(
+        restore_stage(brew).stage != "completed"
+        or not any(
             row["type"] == "operation_completed"
             and row["stage"] == "water_preparation"
             and row["action"] == "prepare_water"

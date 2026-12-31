@@ -142,6 +142,8 @@ def _export(
                 notes.append(
                     f"Prepared water measured at {temperature['value']:g} {temperature['unit']}."
                 )
+            else:
+                notes.append("Prepared-water volume and temperature were not measured.")
         return _export_soda(recipe, targets, plan, notes, loader, report is not None)
     volumes = report.volumes if report is not None else None
     if non_grain:
@@ -207,11 +209,15 @@ def _export_soda(
             {**original, **profile} if original is not None else profile
         ]
         notes.append("Mineral profile calculated from the recipe targets.")
-        if plan is not None and plan.get("salt_additions"):
-            notes.append(
-                "Accepted mineralization is represented by the water profile. "
-                "Imported salt quantities are reference values."
-            )
+    if plan is not None and plan.get("salt_additions"):
+        notes.append(
+            "Water profile records recipe targets. Imported water agents are reference values."
+        )
+        for name, additions in sorted(plan["salt_additions"].items()):
+            if (dose := additions.get("mash")) is not None and dose["value"] > 0:
+                notes.append(
+                    f"Accepted preparation dose: {name}, {dose['value']:g} {dose['unit']}."
+                )
     return _finish_export(recipe, targets, notes, loader, completed)
 
 

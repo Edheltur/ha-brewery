@@ -1,6 +1,6 @@
 """Equilibrium of dissolved CO₂ in pure water, using Weiss (1974), S=0."""
 
-from math import exp, log
+from math import exp, inf, log, nextafter
 
 from .carbonation import NoNonnegativeGaugePressure, OutsideEquilibriumRange
 
@@ -27,9 +27,9 @@ def water_equilibrium_vols(
     if not 0 <= gauge_pressure_bar <= _MAX_GAUGE_BAR or not 0 <= co2_fraction <= 1:
         raise OutsideEquilibriumRange("Pressure or CO₂ fraction is outside the range")
     vols = factor * (gauge_pressure_bar + _ATMOSPHERE_BAR) * co2_fraction
-    if vols > _MAX_VOLS:
+    if vols > nextafter(_MAX_VOLS, inf):
         raise OutsideEquilibriumRange("Carbonation is above 3.2 vols")
-    return vols
+    return min(vols, _MAX_VOLS)
 
 
 def water_equilibrium_gauge_bar(

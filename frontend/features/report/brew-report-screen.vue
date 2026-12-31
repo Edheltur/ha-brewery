@@ -233,6 +233,7 @@ const duration = computed(() => {
           {{ snapshot.report.soda_water.temperature.value }}
           {{ snapshot.report.soda_water.temperature.unit }}
         </p>
+        <p v-else>{{ i18n.t("ui.planning.unknown") }}</p>
       </section>
       <template v-else>
         <ReportSummary :report="snapshot.report" :duration="duration" />

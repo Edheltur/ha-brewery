@@ -20,11 +20,11 @@ class SodaWebSocketTest(WebSocketTestCase):
         dr.async_setup(self.hass)
         await dr.async_load(self.hass, load_empty=True)
         await er.async_load(self.hass, load_empty=True)
-        for mineral in (True, False):
-            with self.subTest(mineral=mineral):
-                await self._exercise(mineral)
+        for mineral, liters in ((True, 1), (True, 5), (False, 5)):
+            with self.subTest(mineral=mineral, liters=liters):
+                await self._exercise(mineral, liters)
 
-    async def _exercise(self, mineral):
+    async def _exercise(self, mineral, liters):
         document = json.loads(await asyncio.to_thread(_FIXTURE.read_text))
         (recipe,) = document["beerjson"]["recipes"]
         if not mineral:
@@ -34,14 +34,15 @@ class SodaWebSocketTest(WebSocketTestCase):
             "import", document=json.dumps(document), position=0
         )
         self.assertTrue(imported["success"], imported)
+        measured_l = 4.8 if liters == 5 else 0.96
         created = await self._batch_command(
             "create",
             recipe_id=imported["result"]["recipe"]["id"],
             planned_at="2026-12-10T12:15:00Z",
-            mash_water_volume=5,
+            mash_water_volume=liters,
             sparge_water_volume=0,
             sparge_water_reserve_volume=0,
-            recipe_scale=5,
+            recipe_scale=liters,
             expected_recipe_revision=1,
         )
         self.assertTrue(created["success"], created)
@@ -77,6 +78,8 @@ class SodaWebSocketTest(WebSocketTestCase):
             )
             self.assertTrue(accepted["success"], accepted)
             revision = accepted["result"]["revision"]
+            doses = accepted["result"]["batch"]["water_plan"]["salt_additions"]
+            self.assertEqual(doses["sodium_bicarbonate"]["mash"]["value"], 4.3 * liters)
 
         started = await self._batch_command(
             "start",
@@ -107,6 +110,17 @@ class SodaWebSocketTest(WebSocketTestCase):
         await execute("start_mineralization", valid=False)
         await execute("record_transfer_yeast", valid=False)
         await execute("prepare_water")
+        unfinished = await self._command(
+            "calculate",
+            namespace="carbonation",
+            batch_id=batch_id,
+            temperature_c=4,
+            target_vols=3,
+            co2_fraction=1,
+        )
+        self.assertEqual(
+            unfinished["result"], {"recommendation_reason": "unqualified_water"}
+        )
         await execute("prepare_container")
         await execute("prepare_instruments")
         await execute("start_mineralization")
@@ -120,7 +134,7 @@ class SodaWebSocketTest(WebSocketTestCase):
         correction = {
             "batch_id": batch_id,
             "entry_id": entry_id,
-            "values": {"value": 4.8, "temperature": 4},
+            "values": {"value": measured_l, "temperature": 4},
         }
         stale = await self._command(
             "correct_entry",
@@ -139,7 +153,7 @@ class SodaWebSocketTest(WebSocketTestCase):
         self.assertEqual(completed["stage"], "completed")
         report = await self._command("report", namespace="brews", batch_id=batch_id)
         self.assertTrue(report["success"], report)
-        self.assertEqual(report["result"]["soda_water"]["volume"]["value"], 4.8)
+        self.assertEqual(report["result"]["soda_water"]["volume"]["value"], measured_l)
 
         async def recommend(**fields):
             reply = await self._command(
@@ -172,18 +186,23 @@ class SodaWebSocketTest(WebSocketTestCase):
             "id": "water",
             "method": "forced",
             "started_at": "2026-12-27T12:00:00Z",
-            "volume_l": 4.8,
+            "volume_l": measured_l,
             "target_vols": 0,
         }
-        rejected = await self._command(
-            "save",
-            namespace="carbonation",
-            batch_id=batch_id,
-            session_id="water",
-            expected_revision=revision,
-            session={**row, "method": "spunding"},
-        )
-        self.assertFalse(rejected["success"], rejected)
+        for invalid in (
+            {**row, "method": "spunding"},
+            {**row, "method": "priming"},
+            {**row, "fermentation_anchor_id": "fermentation"},
+        ):
+            rejected = await self._command(
+                "save",
+                namespace="carbonation",
+                batch_id=batch_id,
+                session_id="water",
+                expected_revision=revision,
+                session=invalid,
+            )
+            self.assertFalse(rejected["success"], rejected)
         saved = await self._command(
             "save",
             namespace="carbonation",
@@ -193,7 +212,7 @@ class SodaWebSocketTest(WebSocketTestCase):
             session=row,
         )
         self.assertTrue(saved["success"], saved)
-        self.assertEqual(saved["result"]["prepared_water_l"], 4.8)
+        self.assertEqual(saved["result"]["prepared_water_l"], measured_l)
         self.assertEqual(saved["result"]["batch"]["carbonations"][0]["target_vols"], 0)
         preview = await self._command(
             "forced_co2_preview",
@@ -213,5 +232,16 @@ class SodaWebSocketTest(WebSocketTestCase):
             "recipes"
         ]
         self.assertEqual(export_recipe["carbonation"], 3)
-        self.assertEqual(export_recipe["batch_size"]["value"], 4.8)
+        self.assertEqual(export_recipe["batch_size"]["value"], measured_l)
         self.assertNotIn("original_gravity", export_recipe)
+        if mineral:
+            self.assertIn(
+                f"Accepted preparation dose: sodium_bicarbonate, {4.3 * liters:g} g.",
+                export_recipe["notes"],
+            )
+            self.assertNotIn("represented by the water profile", export_recipe["notes"])
+        reimported = await self._command(
+            "import", document=exported["result"]["document"], position=0
+        )
+        self.assertTrue(reimported["success"], reimported)
+        self.assertEqual(reimported["result"]["recipe"]["beerjson"], export_recipe)

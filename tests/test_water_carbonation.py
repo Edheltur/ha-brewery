@@ -57,3 +57,20 @@ class TestWaterCarbonation(unittest.TestCase):
             water_equilibrium_vols(0, 3, co2_fraction=1)
         with self.assertRaises(OutsideEquilibriumRange):
             water_equilibrium_vols(26, 0, co2_fraction=1)
+
+    def test_round_trip_at_water_limit(self):
+        pressure = water_equilibrium_gauge_bar(0.5, 3.2, co2_fraction=1)
+        self.assertEqual(water_equilibrium_vols(0.5, pressure, co2_fraction=1), 3.2)
+        with self.assertRaises(OutsideEquilibriumRange):
+            water_equilibrium_vols(0.5, pressure + 1e-10, co2_fraction=1)
+        with self.assertRaises(OutsideEquilibriumRange):
+            water_equilibrium_gauge_bar(0.5, 3.2 + 1e-10, co2_fraction=1)
+        for temperature, gauge, fraction in ((0, 0, 1), (25, 3.5, 0.8), (25, 3.5, 0)):
+            with self.subTest(temperature=temperature, gauge=gauge, fraction=fraction):
+                result = water_equilibrium_vols(
+                    temperature, gauge, co2_fraction=fraction
+                )
+                self.assertGreaterEqual(result, 0)
+                self.assertLessEqual(result, 3.2)
+        with self.assertRaises(OutsideEquilibriumRange):
+            water_equilibrium_vols(25, 3.5 + 1e-10, co2_fraction=0.8)
