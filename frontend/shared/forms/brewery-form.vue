@@ -549,6 +549,7 @@ function confirm() {
     <p v-if="!validDefinition" role="alert">{{ t("ui.form.invalid_definition") }}</p>
     <template v-else>
       <p v-if="errors?.base" role="alert">{{ translateDynamic(errors.base) }}</p>
+      <slot name="before-fields" />
       <div
         v-for="group in layout"
         :key="group.key"

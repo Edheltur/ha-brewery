@@ -5,6 +5,7 @@ import BatchActionRow from "../batch-action-row.vue";
 import SectionPending from "../../../shared/components/section-pending.vue";
 import {
   computed,
+  nextTick,
   inject,
   onScopeDispose,
   ref,
@@ -16,6 +17,7 @@ import {
 } from "vue";
 import BreweryForm from "../../../shared/forms/brewery-form.vue";
 import type { FormDefinition, FormValues } from "../../../shared/forms/models.jsonschema";
+import { formControl } from "../../../shared/forms/field-control";
 import { parseDecimal } from "../../../shared/forms/form-values";
 import DecimalInput from "../../../shared/forms/decimal-input.vue";
 import {
@@ -337,6 +339,30 @@ const fact = ref<{
 }>();
 const pending = ref(false);
 const error = ref<string>();
+const equipmentPanel = useTemplateRef<
+  HTMLElementTagNameMap["ha-expansion-panel"] & { updateComplete?: Promise<unknown> }
+>("equipmentPanel");
+const valveControl = useTemplateRef<HTMLElement>("valveControl");
+watch(
+  error,
+  async (reason) => {
+    if (reason !== "occupied") return;
+    const panel = equipmentPanel.value;
+    if (panel && form.value !== "equipment") {
+      panel.expanded = true;
+      await panel.updateComplete;
+    }
+    await nextTick();
+    const host = valveControl.value;
+    const control = host && (await formControl(host));
+    if (error.value === reason && control?.isConnected && valveControl.value === host) {
+      control.focus({ preventScroll: true });
+      host?.scrollIntoView({ block: "center", inline: "nearest" });
+    }
+  },
+  { flush: "post" },
+);
+
 const confirmDelete = ref(false);
 const factToDelete = shallowRef<Fact>();
 const uncertain = ref(false);
@@ -366,6 +392,9 @@ const lastPressureSource = computed(() => {
 });
 const valveDevice = computed(() =>
   snapshot.value?.devices.find((device) => device.id === currentValve.value?.source_id),
+);
+const draftValve = computed(() =>
+  snapshot.value?.devices.find((device) => device.id === fields.value?.valve),
 );
 const explicitVolume = ref(false);
 const volumeFromTransfer = computed(
@@ -737,19 +766,44 @@ const primingControls = computed(() => {
   }
   return controls;
 });
-const invalidPrimingTime = computed(() => {
-  const { at, source } = primingDraft.value;
-  if (!newForm.value || method.value !== "priming" || source === "unknown" || !at || !fields.value)
-    return false;
+const invalidPrimingStart = computed(() => {
+  if (!newForm.value || method.value !== "priming" || !fields.value?.started) return false;
   try {
-    const latest = fields.value.started ? Date.parse(iso(fields.value.started)) : Date.now();
-    return Date.parse(iso(at)) > Math.min(latest, Date.now());
+    iso(fields.value.started);
+    return false;
   } catch {
     return true;
   }
 });
+const primingSourceTimeIssue = computed(() => {
+  const { at, source } = primingDraft.value;
+  if (!newForm.value || method.value !== "priming" || source === "unknown" || !at || !fields.value)
+    return undefined;
+  let sourceTime: number;
+  try {
+    sourceTime = Date.parse(iso(at));
+  } catch {
+    return { kind: "wall" } as const;
+  }
+  if (invalidPrimingStart.value) return undefined;
+  const current = Date.now();
+  const start = fields.value.started ? Date.parse(iso(fields.value.started)) : current;
+  const latest = Math.min(start, current);
+  if (sourceTime > latest) {
+    return {
+      kind: "late",
+      limit: localDate(new Date(latest).toISOString()).replace("T", " "),
+    } as const;
+  }
+  return undefined;
+});
+const invalidPrimingTime = computed(
+  () => invalidPrimingStart.value || Boolean(primingSourceTimeIssue.value),
+);
 const primingTimeError = computed(
-  () => invalidPrimingTime.value || primingPreview.value?.reason === "invalid_source_time",
+  () =>
+    Boolean(primingSourceTimeIssue.value) ||
+    (!invalidPrimingStart.value && primingPreview.value?.reason === "invalid_source_time"),
 );
 const primingTimeErrorId = useId();
 
@@ -837,7 +891,7 @@ function formatTime(value?: string) {
 function visibleIdentity(row: Session) {
   const values = [
     t(row.method === "spunding" ? "spunding_method" : row.method),
-    row.destination,
+    row.destination?.trim(),
     row.volume_l === undefined
       ? undefined
       : `${formatNumber(row.volume_l, "l")} ${volumeUnit.value ?? ""}`,
@@ -846,12 +900,12 @@ function visibleIdentity(row: Session) {
   return values.filter(Boolean).join(" · ");
 }
 
-function identity(row: Session) {
+function identitySuffix(row: Session) {
   const label = visibleIdentity(row);
   const peers = sessions.value.filter(
     (peer) => peer.id !== row.id && visibleIdentity(peer) === label,
   );
-  if (!peers.length) return label;
+  if (!peers.length) return "";
   let length = 4;
   while (
     length < row.id.length &&
@@ -859,7 +913,26 @@ function identity(row: Session) {
   ) {
     length++;
   }
-  return `${label} · #${row.id.slice(0, length)}`;
+  return ` · #${row.id.slice(0, length)}`;
+}
+
+function identity(row: Session) {
+  return visibleIdentity(row) + identitySuffix(row);
+}
+
+function listEquipment(row: Session) {
+  if (!row.started_at) return "";
+  const current = (assignment: { ended_at?: string }) => row.ended_at || !assignment.ended_at;
+  const valve = row.spunding_assignments?.findLast(current);
+  const sensor = row.temperature_assignments?.findLast(current);
+  const device = snapshot.value?.devices.find((item) => item.id === valve?.source_id);
+  return [
+    device?.name ?? valve?.source_id,
+    sensor &&
+      (hass.value?.states?.[sensor.source_id]?.attributes?.friendly_name || sensor.source_id),
+  ]
+    .filter(Boolean)
+    .join(" · ");
 }
 
 const sourceNames = computed(() => {
@@ -952,8 +1025,18 @@ function factAssignments(item: Fact) {
   );
 }
 
+function statusKey(row: Session) {
+  return !row.started_at ? "status_legacy" : row.ended_at ? "status_finished" : "status_active";
+}
+
+const statusIcons = {
+  status_active: "mdi:progress-clock",
+  status_finished: "mdi:check-circle-outline",
+  status_legacy: "mdi:help-circle-outline",
+} as const;
+
 function status(row: Session) {
-  return t(row.ended_at ? "status_finished" : row.started_at ? "status_active" : "status_legacy");
+  return t(statusKey(row));
 }
 function newSessionId() {
   const existing = snapshot.value?.batch.carbonations ?? [];
@@ -1789,13 +1872,13 @@ const currentTemperature = computed(() => {
     ? undefined
     : { value: manual.temperature_c, at: manual.at, entityId: undefined, cached: false };
 });
-const recommendationVisible = computed(
-  () =>
-    props.visible &&
-    (newForm.value
-      ? method.value !== "priming" && form.value !== "historical"
-      : Boolean(live.value)),
+const detailRecommendation = computed(
+  () => props.visible && !form.value && !fact.value && Boolean(live.value),
 );
+const newRecommendation = computed(
+  () => props.visible && form.value === "new" && method.value !== "priming",
+);
+const recommendationVisible = computed(() => detailRecommendation.value || newRecommendation.value);
 const recommendationBasis = computed(() => {
   if (!recommendationVisible.value) return undefined;
   try {
@@ -2135,19 +2218,40 @@ function acknowledgeInterrupted() {
           :disabled.prop="blocked"
           @click="openSession(row.id)"
         >
-          <span slot="headline">{{ identity(row) }}</span>
-          <span slot="supporting-text">
-            {{ status(row) }}
-            <template v-if="row.started_at">
-              · {{ duration(row.started_at, row.ended_at) }}</template
-            >
-            <template v-if="row.target_vols !== undefined">
-              · {{ fieldLabel("target") }} ·
-              {{ formatNumber(row.target_vols, "vols") }} vols</template
-            >
-            <template v-if="row.ended_at && row.method !== 'priming'">
-              · {{ fieldLabel("estimate") }} · {{ finalEstimateLabel(row) }}</template
-            >
+          <ha-icon slot="start" :icon="statusIcons[statusKey(row)]" aria-hidden="true" />
+          <span slot="headline">
+            {{
+              row.destination?.trim() ||
+              t(row.method === "spunding" ? "spunding_method" : row.method)
+            }}{{ identitySuffix(row) }}
+          </span>
+          <span slot="supporting-text" class="session-list-summary">
+            <span>
+              <template v-if="row.destination?.trim()">
+                {{ t(row.method === "spunding" ? "spunding_method" : row.method) }}
+              </template>
+              <template v-if="row.volume_l !== undefined">
+                {{ row.destination?.trim() ? " · " : "" }}{{ formatNumber(row.volume_l, "l") }}
+                {{ volumeUnit }}
+              </template>
+              <template v-if="row.target_vols !== undefined">
+                {{ row.destination?.trim() || row.volume_l !== undefined ? " · " : "" }}
+                {{ fieldLabel("target") }} · {{ formatNumber(row.target_vols, "vols") }} vols
+              </template>
+            </span>
+            <span>
+              {{ status(row) }}
+              <template v-if="row.started_at">
+                · {{ formatTime(row.started_at) }} · {{ duration(row.started_at, row.ended_at) }}
+              </template>
+              <template v-else-if="row.ended_at">
+                · {{ t("ended_at") }} · {{ formatTime(row.ended_at) }}
+              </template>
+            </span>
+            <span v-if="listEquipment(row)">{{ listEquipment(row) }}</span>
+            <span v-if="row.started_at && row.ended_at && row.method !== 'priming'">
+              {{ fieldLabel("estimate") }} · {{ finalEstimateLabel(row) }}
+            </span>
           </span>
           <ha-icon slot="end" icon="mdi:chevron-right" aria-hidden="true" />
         </ha-list-item-button>
@@ -2355,7 +2459,7 @@ function acknowledgeInterrupted() {
         </p>
         <p v-if="session.final_measurements?.note">{{ session.final_measurements.note }}</p>
       </template>
-      <template v-else-if="session.ended_at && session.method !== 'priming'">
+      <template v-else-if="session.started_at && session.ended_at && session.method !== 'priming'">
         <p v-if="session.final_measurements?.pressure_bar !== undefined">
           {{ fieldLabel("final_pressure") }} ·
           {{ formatNumber(session.final_measurements.pressure_bar, "bar") }} {{ pressureUnit }}
@@ -2419,19 +2523,19 @@ function acknowledgeInterrupted() {
       </div>
     </template>
 
-    <p v-if="recommendationVisible && (form ? method === 'spunding' : spunding)">
+    <p v-if="detailRecommendation && spunding">
       {{ t("spunding_equilibrium") }}
     </p>
-    <p v-if="recommendationVisible && pressureCalculation?.recommended_pressure_bar !== undefined">
+    <p v-if="detailRecommendation && pressureCalculation?.recommended_pressure_bar !== undefined">
       {{ t("recommendation") }} ·
       {{ formatNumber(pressureCalculation.recommended_pressure_bar, "bar") }} {{ pressureUnit }}
     </p>
-    <p v-else-if="recommendationHint">
+    <p v-else-if="detailRecommendation && recommendationHint">
       {{ recommendationHint }}
     </p>
     <p
       v-if="
-        recommendationVisible &&
+        detailRecommendation &&
         pressureCalculation?.recommended_pressure_bar !== undefined &&
         valveDevice?.maximum_bar !== undefined &&
         pressureCalculation.recommended_pressure_bar > valveDevice.maximum_bar
@@ -2443,6 +2547,8 @@ function acknowledgeInterrupted() {
     <p
       v-if="
         live &&
+        !form &&
+        !fact &&
         lastPressure?.pressure_bar !== undefined &&
         measuredCalculation?.recommended_pressure_bar !== undefined
       "
@@ -2581,6 +2687,7 @@ function acknowledgeInterrupted() {
       :confirm-disabled="
         invalidAssignmentDate || invalidPrimingTime || (newForm && methodControls !== 'ready')
       "
+      :errors="invalidPrimingStart ? { started: 'brew.messages.invalid_local_time' } : undefined"
       wrap-actions
       :confirm-label="
         t(
@@ -2603,14 +2710,14 @@ function acknowledgeInterrupted() {
       @confirm="submit"
       @cancel="cancelEditor()"
     >
-      <template #before-actions>
+      <template #before-fields>
         <div class="fields">
           <template v-if="newForm">
             <p v-if="methodControls === 'error'" role="alert">
               {{ i18n.t("ui.states.component_unavailable") }}
             </p>
             <SectionPending v-else-if="methodControls === 'loading'" />
-            <template v-for="control in primingControls" :key="control.name">
+            <template v-for="control in primingControls.slice(0, 1)" :key="control.name">
               <ha-selector
                 :name="control.name"
                 :hass.prop="hass"
@@ -2627,7 +2734,7 @@ function acknowledgeInterrupted() {
           </template>
           <template v-if="form !== 'finish' && form !== 'equipment' && form !== 'priming_mass'">
             <ha-input
-              appearance="outlined"
+              appearance="material"
               type="text"
               :label.prop="t('destination')"
               :invalid.prop="false"
@@ -2636,16 +2743,27 @@ function acknowledgeInterrupted() {
               :disabled.prop="blocked"
               @input="fields.destination = ($event.currentTarget as HTMLInputElement).value"
             />
-            <DecimalInput
-              :value="fields.volume"
-              :label="fieldLabel('volume')"
-              :unit="volumeUnit"
-              :disabled="blocked"
-              @input="
-                fields.volume = $event;
-                explicitVolume = true;
-              "
-            />
+            <div class="paired-fields">
+              <DecimalInput
+                appearance="material"
+                :value="fields.volume"
+                :label="fieldLabel('volume')"
+                :unit="volumeUnit"
+                :disabled="blocked"
+                @input="
+                  fields.volume = $event;
+                  explicitVolume = true;
+                "
+              />
+              <DecimalInput
+                appearance="material"
+                :value="fields.target"
+                :label="fieldLabel('target')"
+                unit="vols"
+                :disabled="blocked"
+                @input="fields.target = $event"
+              />
+            </div>
             <p
               v-if="newForm && method === 'priming' && snapshot?.transferred_volume_l !== undefined"
             >
@@ -2657,13 +2775,7 @@ function acknowledgeInterrupted() {
             </p>
             <p v-else-if="volumeFromTransfer">{{ t("volume_source") }}</p>
             <DecimalInput
-              :value="fields.target"
-              :label="fieldLabel('target')"
-              unit="vols"
-              :disabled="blocked"
-              @input="fields.target = $event"
-            />
-            <DecimalInput
+              appearance="material"
               v-if="newForm && method !== 'priming'"
               :value="fields.temperature"
               :label="fieldLabel('temperature')"
@@ -2673,6 +2785,46 @@ function acknowledgeInterrupted() {
               @input="fields.temperature = $event"
             />
           </template>
+          <template v-if="newForm">
+            <template v-for="control in primingControls.slice(1)" :key="control.name">
+              <ha-selector
+                :name="control.name"
+                :hass.prop="hass"
+                :label.prop="control.label"
+                :selector.prop="control.config"
+                :value.prop="control.value"
+                :required.prop="true"
+                :disabled.prop="blocked || methodControls !== 'ready'"
+                @value-changed="
+                  typeof $event.detail.value === 'string' && control.change($event.detail.value)
+                "
+              />
+            </template>
+          </template>
+          <p v-if="newRecommendation && method === 'spunding'">
+            {{ t("spunding_equilibrium") }}
+          </p>
+          <p
+            v-if="newRecommendation && pressureCalculation?.recommended_pressure_bar !== undefined"
+          >
+            {{ t("recommendation") }} ·
+            {{ formatNumber(pressureCalculation.recommended_pressure_bar, "bar") }}
+            {{ pressureUnit }}
+          </p>
+          <p v-else-if="newRecommendation && recommendationHint">
+            {{ recommendationHint }}
+          </p>
+          <p
+            v-if="
+              newRecommendation &&
+              pressureCalculation?.recommended_pressure_bar !== undefined &&
+              draftValve?.maximum_bar !== undefined &&
+              pressureCalculation.recommended_pressure_bar > draftValve.maximum_bar
+            "
+            role="status"
+          >
+            {{ t("pressure_limit") }}
+          </p>
           <template v-if="newForm && method === 'priming'">
             <template v-if="primingDraft.source !== 'unknown'">
               <p>{{ t("priming_own_portion") }}</p>
@@ -2689,9 +2841,18 @@ function acknowledgeInterrupted() {
               </label>
             </template>
             <p v-if="primingTimeError" :id="primingTimeErrorId" role="alert">
-              {{ t("priming_invalid_source_time") }}
+              {{
+                primingSourceTimeIssue?.kind === "wall"
+                  ? i18n.t("brew.messages.invalid_local_time")
+                  : primingSourceTimeIssue?.kind === "late"
+                    ? i18n.translateDynamic("carbonation.priming_latest_source_time", {
+                        limit: primingSourceTimeIssue.limit,
+                      })
+                    : t("priming_invalid_source_time")
+              }}
             </p>
             <DecimalInput
+              appearance="material"
               v-if="manualResidual"
               :value="primingDraft.residual"
               :label="t('priming_residual')"
@@ -2701,6 +2862,7 @@ function acknowledgeInterrupted() {
             />
             <template v-if="equilibriumResidual">
               <DecimalInput
+                appearance="material"
                 :value="primingDraft.temperature"
                 :label="
                   t(
@@ -2717,6 +2879,7 @@ function acknowledgeInterrupted() {
               <p v-if="primingDraft.source === 'atmospheric'">{{ t("priming_cold_crash") }}</p>
             </template>
             <DecimalInput
+              appearance="material"
               v-if="primingDraft.source === 'closed'"
               :value="primingDraft.pressure"
               :label="t('priming_measured_pressure')"
@@ -2738,7 +2901,22 @@ function acknowledgeInterrupted() {
                 · {{ formatNumber(previewRequest.volume_l, "l") }} {{ volumeUnit }}</template
               >
             </p>
-            <p v-if="primingPreviewFailed">{{ t("invalid") }}</p>
+            <p v-if="primingPreviewFailed" role="status">{{ t("calculation_failed") }}</p>
+            <p
+              v-if="
+                primingPreview?.reason === 'target_exceeded' &&
+                primingPreview.mass_g === 0 &&
+                primingDraft.fermentation !== 'unfinished'
+              "
+            >
+              {{
+                t(
+                  primingDraft.fermentation === "finished"
+                    ? "priming_no_primer"
+                    : "priming_no_primer_conditional",
+                )
+              }}
+            </p>
             <p v-if="primingPreview?.reason && primingPreview.reason !== 'invalid_source_time'">
               {{ t("priming_" + primingPreview.reason) }}
             </p>
@@ -2749,7 +2927,9 @@ function acknowledgeInterrupted() {
             </p>
           </template>
           <template v-if="form === 'priming_mass'">
+            <p>{{ t("priming_dose") }} · {{ primingMass(session?.priming?.calculation) }}</p>
             <DecimalInput
+              appearance="material"
               :value="primingDraft.actualMass"
               :label="t('priming_added')"
               unit="g"
@@ -2788,45 +2968,60 @@ function acknowledgeInterrupted() {
               </label>
             </fieldset>
           </template>
-          <template
+          <component
+            :is="form === 'equipment' ? 'div' : 'ha-expansion-panel'"
+            ref="equipmentPanel"
             v-if="method !== 'priming' && ['new', 'historical', 'equipment'].includes(form)"
-          >
-            <ha-select
-              v-bind="{ 'data-field': 'valve' }"
-              :label.prop="t('spunding')"
-              :options.prop="valveOptions"
-              :value.prop="fields.valve || noSelection"
-              :disabled.prop="blocked"
-              @selected="chooseValve($event.detail.value)"
-            />
-            <ha-selector
-              v-if="hass"
-              name="beer-temperature-sensor"
-              :disabled.prop="blocked"
-              :required.prop="false"
-              :hass.prop="hass"
-              :selector.prop="thermostat"
-              :value.prop="fields.sensor || undefined"
-              :label.prop="t('temperature_sensor')"
-              @value-changed="chooseTemperature($event.detail.value)"
-            />
-            <p
-              v-if="
-                newTemperatureSample?.cached ||
-                (fields.sensor === currentSensor?.source_id && temperatureSample?.cached)
-              "
-            >
-              {{ t("linked_gravity_freshness_unknown") }}
-            </p>
-            <p v-if="missingStatistics" role="status">{{ t("no_statistics") }}</p>
-          </template>
-          <template
-            v-if="
-              method !== 'priming' &&
-              (form === 'historical' || form === 'finish' || session?.ended_at)
+            v-bind="
+              form === 'equipment'
+                ? {}
+                : {
+                    header: t('equipment_group'),
+                    secondary: [fields.valve, fields.sensor]
+                      .filter(Boolean)
+                      .map(sourceLabel)
+                      .join(' · '),
+                  }
             "
           >
+            <div class="fields">
+              <ha-select
+                ref="valveControl"
+                v-bind="{ 'data-field': 'valve' }"
+                :label.prop="t('spunding')"
+                :options.prop="valveOptions"
+                :value.prop="fields.valve || noSelection"
+                :disabled.prop="blocked"
+                @selected="chooseValve($event.detail.value)"
+              />
+              <ha-selector
+                v-if="hass"
+                name="beer-temperature-sensor"
+                :disabled.prop="blocked"
+                :required.prop="false"
+                :hass.prop="hass"
+                :selector.prop="thermostat"
+                :value.prop="fields.sensor || undefined"
+                :label.prop="t('temperature_sensor')"
+                @value-changed="chooseTemperature($event.detail.value)"
+              />
+              <p
+                v-if="
+                  newTemperatureSample?.cached ||
+                  (fields.sensor === currentSensor?.source_id && temperatureSample?.cached)
+                "
+              >
+                {{ t("linked_gravity_freshness_unknown") }}
+              </p>
+              <p v-if="missingStatistics" role="status">{{ t("no_statistics") }}</p>
+            </div>
+          </component>
+          <div
+            v-if="method !== 'priming' && (form === 'historical' || form === 'finish')"
+            class="paired-fields"
+          >
             <DecimalInput
+              appearance="material"
               :value="fields.finalPressure"
               :label="fieldLabel('final_pressure')"
               :unit="pressureUnit"
@@ -2834,6 +3029,7 @@ function acknowledgeInterrupted() {
               @input="fields.finalPressure = $event"
             />
             <DecimalInput
+              appearance="material"
               :value="fields.finalTemperature"
               :label="fieldLabel('final_temperature')"
               unit="°C"
@@ -2841,7 +3037,33 @@ function acknowledgeInterrupted() {
               :disabled="blocked"
               @input="fields.finalTemperature = $event"
             />
-          </template>
+          </div>
+        </div>
+      </template>
+      <template #before-actions>
+        <div class="fields">
+          <div
+            v-if="method !== 'priming' && form === 'edit' && session?.ended_at"
+            class="paired-fields"
+          >
+            <DecimalInput
+              appearance="material"
+              :value="fields.finalPressure"
+              :label="fieldLabel('final_pressure')"
+              :unit="pressureUnit"
+              :disabled="blocked"
+              @input="fields.finalPressure = $event"
+            />
+            <DecimalInput
+              appearance="material"
+              :value="fields.finalTemperature"
+              :label="fieldLabel('final_temperature')"
+              unit="°C"
+              signed
+              :disabled="blocked"
+              @input="fields.finalTemperature = $event"
+            />
+          </div>
           <template
             v-if="
               form === 'historical' || form === 'finish' || (form === 'edit' && session?.ended_at)
@@ -2895,16 +3117,8 @@ function acknowledgeInterrupted() {
           "
           >{{ t("current_measurement") }}</ha-checkbox
         >
-        <label v-if="!fact.current && !fact.useNative"
-          >{{
-            t("fact_at")
-          }}<!-- ha-native-allow input[type=datetime-local] | T15 native local date and time for the measurement fact --><input
-            v-model="fact.at"
-            type="datetime-local"
-            step="1"
-            required
-        /></label>
         <DecimalInput
+          appearance="material"
           v-if="['pressure_reading', 'regulator_setting', 'spunding_setting'].includes(fact.kind)"
           :value="fact.pressure"
           :label="fieldLabel('pressure')"
@@ -2914,6 +3128,7 @@ function acknowledgeInterrupted() {
           @input="fact.pressure = $event"
         />
         <DecimalInput
+          appearance="material"
           v-if="fact.kind === 'gravity_reading'"
           :value="fact.gravity"
           :label="t('gravity_manual')"
@@ -2921,8 +3136,9 @@ function acknowledgeInterrupted() {
           required
           @input="fact.gravity = $event"
         />
-        <template v-if="fact.kind === 'co2_added'">
+        <div class="paired-fields" v-if="fact.kind === 'co2_added'">
           <DecimalInput
+            appearance="material"
             :value="fact.before"
             :label="fieldLabel('pressure_before')"
             :unit="pressureUnit"
@@ -2930,14 +3146,16 @@ function acknowledgeInterrupted() {
             @input="fact.before = $event"
           />
           <DecimalInput
+            appearance="material"
             :value="fact.after"
             :label="fieldLabel('pressure_after')"
             :unit="pressureUnit"
             :disabled="blocked"
             @input="fact.after = $event"
           />
-        </template>
+        </div>
         <DecimalInput
+          appearance="material"
           v-if="['pressure_reading', 'temperature_reading', 'co2_added'].includes(fact.kind)"
           :value="suggestedTemperature ? text(suggestedTemperature.value) : fact.temperature"
           :label="fieldLabel('temperature')"
@@ -2971,6 +3189,15 @@ function acknowledgeInterrupted() {
               : t("sensor_temperature_unavailable")
           }}
         </p>
+        <label v-if="!fact.current && !fact.useNative"
+          >{{
+            t("fact_at")
+          }}<!-- ha-native-allow input[type=datetime-local] | T15 native local date and time for the measurement fact --><input
+            v-model="fact.at"
+            type="datetime-local"
+            step="1"
+            required
+        /></label>
         <div class="actions">
           <ha-button variant="brand" :disabled.prop="blocked" @click="submitHaForm($event)">{{
             t(
@@ -3134,6 +3361,14 @@ function acknowledgeInterrupted() {
 .actions > ha-button::part(label) {
   white-space: normal;
   overflow-wrap: anywhere;
+}
+.paired-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12em), 1fr));
+  gap: var(--ha-space-2, 8px);
+}
+.session-list-summary > span {
+  display: block;
 }
 ha-list-item-button::part(headline),
 ha-list-item-button::part(supporting-text) {

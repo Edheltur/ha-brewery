@@ -967,6 +967,67 @@ class SpundingTest(_SpundingTestCase):
             calculation["result"]["equilibrium_estimate_vols"],
         )
 
+    async def test_conflicting_carbonation_save_can_retry_without_the_valve(self):
+        started = await self._start_brew_for_ws()
+        batch_id = started["batch"]["id"]
+        valve = await self.add_valve(name="Occupied valve", initial_setpoint=1)
+        revision = await self._complete_for_carbonation(batch_id)
+        begins = dt_util.utcnow().isoformat()
+        owner = {
+            "id": "owner",
+            "method": "spunding",
+            "started_at": begins,
+            "spunding_assignments": [
+                {
+                    "id": "owner-valve",
+                    "source_id": valve.subentry_id,
+                    "started_at": begins,
+                }
+            ],
+        }
+
+        async def command(name, **values):
+            return await self._command(
+                name, namespace="carbonation", batch_id=batch_id, **values
+            )
+
+        async def save(session, revision):
+            return await command(
+                "save",
+                session_id=session["id"],
+                session=session,
+                expected_revision=revision,
+            )
+
+        created = await save(owner, revision)
+        self.assertTrue(created["success"], created)
+        revision = created["result"]["revision"]
+        draft = {
+            **owner,
+            "id": "draft",
+            "spunding_assignments": [
+                {**owner["spunding_assignments"][0], "id": "draft-valve"}
+            ],
+        }
+        refused = await save(draft, revision)
+        self.assertEqual(refused["error"]["code"], "spunding_assignment_conflict")
+        snapshot = (await command("get"))["result"]
+        self.assertEqual(snapshot["revision"], revision)
+        self.assertEqual(
+            [row["id"] for row in snapshot["batch"]["carbonations"]], ["owner"]
+        )
+
+        saved = await save({**draft, "spunding_assignments": []}, revision)
+        self.assertTrue(saved["success"], saved)
+        readback = (await command("get"))["result"]
+        self.assertEqual(readback["revision"], revision + 1)
+        original, corrected = readback["batch"]["carbonations"]
+        self.assertEqual(
+            original["spunding_assignments"], owner["spunding_assignments"]
+        )
+        self.assertEqual(corrected["id"], "draft")
+        self.assertFalse(corrected.get("spunding_assignments"))
+
     async def test_recovers_committed_pressure_only_for_current_assignment(self):
         self.original["carbonation"] = 2.4
         started = await self._start_brew_for_ws()

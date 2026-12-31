@@ -69,6 +69,20 @@ module.exports = {
     });
     const form = editor.locator("form");
 
+    async function noPressureGuidance() {
+      await form.waitFor();
+      for (const key of [
+        "recommendation",
+        "missing_inputs",
+        "missing_temperature",
+        "missing_target",
+        "spunding_equilibrium",
+        "pressure_limit",
+      ]) {
+        assert.equal(await editor.getByText(await label(key), { exact: false }).count(), 0, key);
+      }
+    }
+
     const awaitWrite = (revision) =>
       page.waitForFunction(
         (revision) =>
@@ -192,6 +206,7 @@ module.exports = {
     const more = await page.evaluate(() => fixture.message("brew.messages.more_actions"));
     await editor.getByRole("button", { name: more, exact: true }).click();
     await editor.getByText(await label("historical"), { exact: true }).click();
+    await noPressureGuidance();
     if (fontSize) {
       const submit = await action("historical", form);
       const bounds = await submit.boundingBox();
@@ -203,6 +218,7 @@ module.exports = {
     }
     await form.locator('[data-form-field="started"] input').fill("2026-10-23T12:15:23");
     await form.locator('[data-form-field="ended"] input').fill("2026-10-23T13:30:56");
+    await form.getByText(await label("equipment_group"), { exact: true }).click();
     await valveTrigger.click();
     assert.equal(await busy.evaluate((node) => node.disabled), false);
     await choose(busy);
@@ -214,6 +230,7 @@ module.exports = {
     await row("session-a").click();
 
     await click("equipment");
+    await noPressureGuidance();
     await valveTrigger.click();
     await busy.getByText("Another portion in the conditioning cellar").waitFor();
     assert.ok(await busy.evaluate((node) => node.disabled));
@@ -235,6 +252,7 @@ module.exports = {
     assert.equal(session.spunding_assignments.at(-1).source_id, "own");
 
     await click("pressure_reading");
+    await noPressureGuidance();
     const native = form.locator("ha-checkbox").getByRole("checkbox", {
       name: await label("live_pressure"),
     });
@@ -285,6 +303,7 @@ module.exports = {
     assert.equal((await writes()).length, 7);
 
     await click("edit");
+    await noPressureGuidance();
     const destination = form.locator("ha-input").getByRole("textbox", {
       name: await label("destination"),
       exact: true,
@@ -293,6 +312,7 @@ module.exports = {
     session = await save(12);
     assert.equal(session.destination, "Corrected Cornelius A");
     await click("finish");
+    await noPressureGuidance();
     await form.locator("ha-textarea").getByRole("textbox").fill("Chilled overnight.\nTwo bottles.");
     session = await save(13, "finish");
     assert.equal(session.final_measurements.note, "Chilled overnight.\nTwo bottles.");
@@ -301,8 +321,19 @@ module.exports = {
     await page.evaluate(() => fixture.holdCarbonationSave());
     await click("edit");
     await destination.fill("A pending correction");
+    const destinationPosition = () =>
+      destination.evaluate((input) => {
+        const bounds = input.getBoundingClientRect();
+        let host = input;
+        while (!host.closest("form")) host = host.getRootNode().host;
+        const editor = host.closest("form").getBoundingClientRect();
+        return [bounds.x - editor.x, bounds.y - editor.y, bounds.width, bounds.height];
+      });
+    const beforeHold = await destinationPosition();
     await click("save", form);
     await awaitWrite(14);
+    await page.waitForTimeout(550);
+    assert.deepEqual(await destinationPosition(), beforeHold);
     await destination.isDisabled().then(assert.ok);
     assert.ok(await form.locator("ha-textarea").getByRole("textbox").isDisabled());
     assert.ok(await (await action("save", form)).isDisabled());

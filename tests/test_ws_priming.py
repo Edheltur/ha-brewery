@@ -201,3 +201,29 @@ class PrimingWebSocketTest(WebSocketTestCase):
         self.assertNotIn("facts", first)
         attempted = await save({**first, "volume_l": 27}, snapshot["revision"])
         self.assertEqual(attempted["error"]["code"], "invalid_carbonation")
+
+        zero_portion = {
+            **portion,
+            "id": "C",
+            "priming": {
+                "primer": "dextrose_monohydrate",
+                "fermentation": "finished",
+                "source": "manual_measurement",
+                "residual_vols": 2.5,
+                "source_at": "2026-12-26T14:00:17Z",
+            },
+        }
+        late = await save(zero_portion, snapshot["revision"])
+        self.assertEqual(late["error"]["code"], "invalid_carbonation")
+        self.assertEqual((await read())["revision"], snapshot["revision"])
+
+        zero_portion["priming"]["source_at"] = STARTED
+        estimate = await self.preview(zero_portion["priming"])
+        self.assertEqual(estimate["reason"], "target_exceeded")
+        self.assertEqual(estimate["mass_g"], 0)
+        saved = await save(zero_portion, snapshot["revision"])
+        self.assertTrue(saved["success"], saved)
+        self.client = self._connect(admin=True)
+        persisted = (await read())["batch"]["carbonations"][-1]
+        self.assertEqual(persisted["id"], "C")
+        self.assertEqual(persisted["priming"]["calculation"], estimate)

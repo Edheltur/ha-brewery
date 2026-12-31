@@ -46,7 +46,20 @@ module.exports = {
     await choose("source", "atmospheric");
     await editor.getByLabel(language === "ru" ? "Объём" : "Volume", { exact: true }).fill("15");
     await editor.getByLabel(language === "ru" ? "Цель" : "Target", { exact: true }).fill("2.4");
-    await editor.getByLabel(messages.priming_source_at, { exact: true }).fill("2026-01-01T10:00");
+    const evidence = editor.getByLabel(messages.priming_source_at, { exact: true });
+    if (enlarged) {
+      await evidence.fill("2026-10-25T04:05:17");
+      const sourceError = editor.getByRole("alert").filter({ hasText: "2026-10-25 04:05:00" });
+      await sourceError.waitFor();
+      assert.equal(await evidence.getAttribute("aria-invalid"), "true");
+      assert.equal(
+        await evidence.getAttribute("aria-describedby"),
+        await sourceError.getAttribute("id"),
+      );
+      const start = await page.evaluate(() => fixture.message("carbonation.start"));
+      assert.ok(await editor.getByRole("button", { name: start, exact: true }).isDisabled());
+    }
+    await evidence.fill("2026-01-01T10:00");
     await editor.getByLabel(messages.priming_effective_temperature, { exact: true }).fill("20");
     const label = (name) => page.evaluate((name) => fixture.message("carbonation." + name), name);
     const line = async (name, value, within = editor) =>
@@ -113,10 +126,13 @@ module.exports = {
             ({ type, batch_id }) => type === "brewery/carbonation/get" && batch_id === "batch-1",
           ).length,
       );
+      const sessionRow = editor.locator(`[data-session-id="${sessionId}"]`);
+      await card.locator(".navigation ha-button").first().click();
+      await sessionRow.waitFor();
       await card.locator(".navigation ha-button").first().click();
       await card.locator(".batches ha-list-item-button").first().click();
       await card.locator("#batch-tab-carbonation").click();
-      await editor.getByRole("button", { name: new RegExp("#" + sessionId) }).click();
+      await sessionRow.click();
       assert.ok(
         (await page.evaluate(
           () =>

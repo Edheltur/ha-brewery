@@ -985,6 +985,9 @@
         "priming_fermentation_unfinished",
         "priming_target_reached",
         "priming_target_exceeded",
+        "priming_latest_source_time",
+        "priming_no_primer",
+        "priming_no_primer_conditional",
         "priming_invalid_source_time",
         "priming_limited",
         "priming_assumptions",
@@ -1039,6 +1042,7 @@
         "save",
         "finish",
         "equipment",
+        "equipment_group",
         "equipment_history",
         "history",
         "fact_at",
@@ -1087,7 +1091,7 @@
         "before",
         "after"
       ],
-      "maxProperties": 177
+      "maxProperties": 181
     },
     "batch": {
       "type": "object",
