@@ -109,7 +109,14 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
   const mixed = scenario === "independent label and limited aged columns";
   const neutralEqual = scenario === "equal confirmed neutral doses";
   const unsupported = scenario === "zero and unsupported measures";
-  let agedOutcome: "limit" | "unconfirmed" | "decrease" | "label-only" = "limit";
+  let agedOutcome:
+    | "limit"
+    | "unconfirmed"
+    | "decrease"
+    | "label-only"
+    | "unchanged-cap"
+    | "reserve-increase"
+    | "reserve-neutral" = "limit";
   let distinctLabelRange = false;
   let rangeError: string | undefined;
   let failSearch = false;
@@ -712,6 +719,28 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
                 ...result,
                 recommendation: { status: "unavailable", reason: "no_correction_group" },
               };
+            if (agedOutcome === "unchanged-cap") {
+              return {
+                ...result,
+                recommendation: {
+                  status: "unchanged",
+                  at_limit: true,
+                  basis: "aged",
+                  grams: [20, 15],
+                  actual_forecast: result.current,
+                  residual_ibu: -4,
+                },
+              };
+            }
+            if (agedOutcome === "reserve-increase" || agedOutcome === "reserve-neutral") {
+              return {
+                ...result,
+                label: { ...comparison.label, status: "unreachable" },
+                aged: { ...comparison.aged, status: "confirmed", improved_at_limit: false },
+                direction: agedOutcome === "reserve-increase" ? "increase" : "neutral",
+                recommendation: { status: "unavailable", reason: "unreachable" },
+              };
+            }
             if (agedOutcome === "label-only") {
               return {
                 ...result,
@@ -1648,6 +1677,16 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
     adjust.checked = true;
     adjust.dispatchEvent(new Event("change", { bubbles: true }));
     await nextTick();
+    for (const outcome of ["reserve-increase", "reserve-neutral", "unchanged-cap"] as const) {
+      agedOutcome = outcome;
+      await runSearch();
+      const recommendation = hops()?.querySelector(".recommendation");
+      expect(recommendation?.textContent).toContain(
+        outcome === "unchanged-cap" ? "Improvement at the +1 g/L limit" : "Target is unreachable",
+      );
+      if (outcome === "unchanged-cap") expect(recommendation?.textContent).toContain("4 IBU");
+      expect(button("Apply doses")).toBeUndefined();
+    }
     agedOutcome = "label-only";
     await runSearch();
     expect(doseCells()).toEqual([

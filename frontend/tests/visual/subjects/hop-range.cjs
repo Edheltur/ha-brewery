@@ -11,6 +11,7 @@ async function open(page, url, language, dark, mode) {
     nativeControlFont: "",
     lang: language,
   });
+  if (mode === "recommendation") params.set("fixedHopDose", "");
   if (dark) params.set("dark", "");
   if (unavailable) params.set("unavailableHopResult", "");
   params.set("refreshHopBasis", "");
@@ -153,6 +154,12 @@ async function open(page, url, language, dark, mode) {
   });
   const basis = card.locator(".calculation ha-expansion-panel");
   await basis.getByText(/smph-1/).waitFor({ state: "attached" });
+  if (mode === "recommendation") {
+    await card.locator(".editor .dose .decimal input").nth(1).fill("18");
+    await page.waitForFunction(
+      () => window.fixture.hopCalculation?.draft.additions[1].grams === 18,
+    );
+  }
   await search.click();
   const searchResult = await page.waitForFunction(
     () => window.fixture.hopCalculation?.comparison_id === "search-comparison",
@@ -218,7 +225,7 @@ async function open(page, url, language, dark, mode) {
         true,
       );
       await page.waitForFunction(
-        () => window.fixture.hopCalculation?.draft.additions[0].grams === 35,
+        () => window.fixture.hopCalculation?.draft.additions[0].grams === 31.8,
       );
       assert.equal(
         (await calls()).some(({ type }) => type.endsWith("/save_hop_plan")),
@@ -229,12 +236,21 @@ async function open(page, url, language, dark, mode) {
       const writes = (await calls()).filter(({ type }) => type.endsWith("/save_hop_plan"));
       assert.deepEqual(
         writes.map(({ additions }) => additions.map(({ grams }) => grams)),
-        [[35, 15]],
+        [[31.8, 18]],
       );
       await edit.click();
       const fields = card.locator(".editor .dose .decimal input");
       const doses = await fields.evaluateAll((nodes) => nodes.map((node) => node.value));
-      assert.deepEqual(doses, ["35", "15"]);
+      assert.deepEqual(doses, [ru ? "31,8" : "31.8", "18"]);
+      await fields.nth(1).fill("11");
+      await card.getByRole("button", { name: ru ? "Отмена" : "Cancel", exact: true }).click();
+      await edit.waitFor();
+      assert.equal((await calls()).filter(({ type }) => type.endsWith("/save_hop_plan")).length, 1);
+      await edit.click();
+      assert.deepEqual(await fields.evaluateAll((nodes) => nodes.map((node) => node.value)), [
+        "35",
+        "18",
+      ]);
     };
     return { card, check };
   }

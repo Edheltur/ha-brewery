@@ -8,6 +8,7 @@ from fractions import Fraction
 from math import inf, nextafter
 from unittest.mock import patch
 
+from custom_components.brewery.adapters.hop_calculation import _recommendation
 from custom_components.brewery.domain.calculations._smph_ibu_bounds import Enclosure
 from custom_components.brewery.domain.calculations._smph_interval import Interval
 from custom_components.brewery.domain.calculations._smph_model import WorkBudget
@@ -121,6 +122,63 @@ class HopRecommendationTest(unittest.TestCase):
             budget=200,
             **options,
         )
+
+    def test_serialized_recommendation_status_and_basis(self):
+        target = self.context.forecast((_HOPS,))
+        lower = self.context.forecast((replace(_HOPS, grams=1),))
+        dose = Dose((1,), lower)
+        label = Column(1, dose, lower)
+        reserve = replace(label, reason=SearchUnavailable.UNREACHABLE)
+        result = Recommendation(None, target, (True,), 45, dose, label)
+        for direction in (AgingDirection.NEUTRAL, AgingDirection.INCREASE):
+            with self.subTest(direction=direction):
+                rejected = replace(
+                    result, label=reserve, aged=label, direction=direction
+                )
+                self.assertEqual(
+                    _recommendation(rejected, (20,)),
+                    {"status": "unavailable", "reason": "unreachable"},
+                )
+
+        cap = replace(reserve, improved_at_limit=True)
+        for direction, basis in (
+            (AgingDirection.NEUTRAL, "label"),
+            (AgingDirection.INCREASE, "aged"),
+        ):
+            with self.subTest(direction=direction):
+                limited = replace(result, label=cap, aged=cap, direction=direction)
+                changed = _recommendation(limited, (20,))
+                self.assertEqual(changed["status"], "at_limit")
+                self.assertEqual(changed["basis"], basis)
+                self.assertAlmostEqual(
+                    changed["residual_ibu"], lower.ibu_42 - target.ibu_42
+                )
+                self.assertEqual(
+                    _recommendation(limited, (1,)),
+                    {
+                        **changed,
+                        "status": "unchanged",
+                        "at_limit": True,
+                    },
+                )
+
+        unknown = ForecastUnavailable.MISSING_INPUT
+        conditional = replace(
+            result, aged=Column(None, Dose((1,), unknown), unknown, unknown)
+        )
+        response = _recommendation(conditional, (20,))
+        self.assertEqual(response["status"], "conditional")
+        self.assertEqual(response["reason"], "missing_input")
+        self.assertNotIn("actual_forecast", response)
+        for reason in (SearchUnavailable.BUDGET, SearchUnavailable.UNCONFIRMED):
+            rejected = replace(result, label=replace(label, reason=reason))
+            self.assertEqual(
+                _recommendation(rejected, (20,)),
+                {
+                    "status": "unavailable",
+                    "reason": reason.value,
+                },
+            )
 
     def test_magnum_with_fixed_late_addition(self):
         for grams, alpha, expected in (

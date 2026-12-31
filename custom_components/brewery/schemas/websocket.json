@@ -163,6 +163,7 @@
         },
         "actual_forecast": {"$ref": "#/$defs/HopCalculationForecast"},
         "label_forecast": {"$ref": "#/$defs/HopCalculationForecast"},
+        "at_limit": {"const": true},
         "residual_ibu": {"type": "number"},
         "reason": {"$ref": "#/$defs/HopDoseRecommendationReason"}
       },

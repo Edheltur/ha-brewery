@@ -110,6 +110,8 @@ class Recommendation:
     def preferred_basis(self) -> Literal["label", "aged"] | None:
         """Select a proved candidate, allowing a conditional label with absent aging."""
         label, aged = self.label, self.aged
+        if label is None or not label.applicable:
+            return None
         if (
             aged is not None
             and aged.applicable
@@ -120,8 +122,6 @@ class Recommendation:
             )
         ):
             return "aged"
-        if label is None or not label.applicable:
-            return None
         if aged is not None and aged.applicable:
             if self.direction == AgingDirection.NEUTRAL:
                 return "label"

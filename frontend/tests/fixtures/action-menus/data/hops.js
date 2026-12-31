@@ -340,7 +340,9 @@ async function calculateHops(msg) {
     };
   } else if (search && !hasMissingInputs && !missingPackage && !changedDose) {
     const label = {
-      grams: msg.additions.map(({ grams }, index) => (index === 0 ? 35 : grams)),
+      grams: msg.additions.map(({ grams }, index) =>
+        index === 0 ? (params.has("fixedHopDose") ? 31.8 : 35) : grams,
+      ),
       status: "confirmed",
       factor: 1.75,
       scenario_forecast: target,

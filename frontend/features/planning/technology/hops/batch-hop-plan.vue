@@ -928,6 +928,7 @@ const showCalculation = useDelayedPending(() => calculationPending.value);
                 <span>{{ t("hop_plan.conditional") }}</span>
                 <strong>{{ forecastText(recommendation.label_forecast) }}</strong>
               </p>
+              <p v-if="recommendation.at_limit">{{ t("hop_plan.recommendation_at_limit") }}</p>
               <p v-if="recommendation.residual_ibu !== undefined">
                 {{
                   t("hop_plan.recommendation_residual", {

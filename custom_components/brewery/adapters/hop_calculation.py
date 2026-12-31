@@ -168,13 +168,19 @@ def _recommendation(result: Recommendation, grams: Masses) -> HopDoseRecommendat
     column = (
         result.label if basis == "label" else result.aged if basis == "aged" else None
     )
-    failure = result.aged or result.label
+    failure = (
+        result.label
+        if result.label is not None and not result.label.applicable
+        else result.aged or result.label
+    )
     reason = failure.reason.value if failure and failure.reason else None
     if basis is None or column is None:
         if reason is None:
             target = _forecast(result.target)
             reason = (
                 "no_correction_group"
+                if target["status"] == "available" and result.limit_grams is None
+                else "unconfirmed"
                 if target["status"] == "available"
                 else target["status"]
             )
@@ -205,6 +211,8 @@ def _recommendation(result: Recommendation, grams: Masses) -> HopDoseRecommendat
     if conditional and reason is not None:
         proposal["reason"] = cast("HopDoseRecommendationReason", reason)
     if column.improved_at_limit:
+        if proposal["status"] == "unchanged":
+            proposal["at_limit"] = True
         expected = proposal.get("label_forecast", actual).get("ibu_42")
         target_ibu = _forecast(result.target).get("ibu_42")
         if expected is not None and target_ibu is not None:
