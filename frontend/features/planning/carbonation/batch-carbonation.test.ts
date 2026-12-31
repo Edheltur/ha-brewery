@@ -828,7 +828,19 @@ it("keeps optional gas readings and the inactive target volume across source and
   expect(ui.preview).not.toHaveBeenCalled();
   const gas = ui.root.querySelector(".forced-gas") as HTMLElement & { expanded: boolean };
   expect(gas.expanded).toBe(true);
+  expect(
+    ui
+      .field(/^Initial gauge pressure/)
+      .closest(".decimal")
+      ?.classList.contains("invalid"),
+  ).toBe(true);
+  expect(ui.root.querySelector(".forced-gas-summary")?.textContent).toContain(
+    "Initial gauge pressure · Invalid value",
+  );
   ui.input(/^Initial gauge pressure$/, "0");
+  await nextTick();
+  expect(ui.root.querySelector(".forced-gas .decimal.invalid")).toBeNull();
+  expect(ui.root.querySelector(".forced-gas-summary")?.textContent).not.toContain("Invalid value");
   ui.input(/^Initial CO₂ mole fraction$/, "0,6");
   ui.preview.mockResolvedValue({
     model: "forced-co2-v1",
@@ -875,7 +887,39 @@ it("keeps optional gas readings and the inactive target volume across source and
     residual_source: "unknown",
     residual_vols: undefined,
   });
+  gas.expanded = false;
+  ui.preview.mockResolvedValue({ model: "forced-co2-v1", reason: "outside_model" });
+  ui.input(/^Target beer temperature$/, "30");
+  await ui.click(/^Calculate estimate$/);
+  await vi.waitFor(() =>
+    expect(ui.root.textContent).toContain("Values outside the equilibrium model range."),
+  );
+  expect(gas.expanded).toBe(false);
+  expect(ui.button(/^Save estimate$/)).toBeTruthy();
   expect(ui.writes()).toHaveLength(0);
+});
+
+it("reuses exact tiny stored amounts as decimal inputs", async () => {
+  const inputs = { ...coldInputs, headspace_initial_l: 1e-7 };
+  const entry = {
+    ...row,
+    forced_co2: { inputs, calculation: coldResult },
+    forced_actual_mass_g: 1e-7,
+  };
+  const ui = mount([entry]);
+  await ui.click(/^A$/);
+  await ui.click(/^CO₂ mass balance$/);
+  expect(ui.field(/^Initial headspace$/).value).toBe("0.0000001");
+  ui.preview.mockResolvedValue(coldResult);
+  await ui.click(/^Calculate estimate$/);
+  expect(ui.preview.mock.lastCall?.[0].inputs).toEqual(inputs);
+  await ui.click(/^Cancel$/);
+  await ui.click(/^Record actual mass$/);
+  expect(ui.field(/^Actual total supplied/).value).toBe("0.0000001");
+  await ui.click(/^Save actual mass$/);
+  expect(ui.writes()).toHaveLength(1);
+  expect(ui.writes()[0]?.session?.forced_actual_mass_g).toBe(1e-7);
+  expect(ui.rows.get("A")).toEqual([entry]);
 });
 
 it.each([undefined, "2026-07-14T01:00:00Z"])(
@@ -907,8 +951,28 @@ it.each([undefined, "2026-07-14T01:00:00Z"])(
     await ui.click(/^Record actual mass$/);
     expect(ui.field(/^Actual total supplied/).value).toBe("0");
     ui.input(/^Actual total supplied/, "1,125");
-    ui.callWS.mockRejectedValueOnce({ code: "invalid_carbonation" });
-    await ui.click(/^Save actual mass$/);
+    const reply = Promise.withResolvers<never>();
+    ui.callWS.mockReturnValueOnce(reply.promise);
+    vi.useFakeTimers();
+    try {
+      const action = ui.button(/^Save actual mass$/) as HTMLElement & {
+        loading: boolean;
+        disabled: boolean;
+      };
+      action.click();
+      await nextTick();
+      expect(action.disabled).toBe(true);
+      await vi.advanceTimersByTimeAsync(499);
+      expect(action.loading).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(action.loading).toBe(true);
+      action.click();
+      expect(ui.writes()).toHaveLength(1);
+      reply.reject({ code: "invalid_carbonation" });
+      await vi.advanceTimersByTimeAsync(0);
+    } finally {
+      vi.useRealTimers();
+    }
     expect(ui.root.querySelector('[role="alert"]')).toBeTruthy();
     expect(ui.rows.get("A")).toEqual([entry]);
     expect(ui.field(/^Actual total supplied/).value).toBe("1,125");

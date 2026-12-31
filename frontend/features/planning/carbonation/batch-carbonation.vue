@@ -469,6 +469,11 @@ function numeric(value?: string) {
   return result;
 }
 const text = (value?: number) => (value === undefined ? "" : String(value));
+const forcedDraftNumber = new Intl.NumberFormat("en-US", {
+  useGrouping: false,
+  maximumSignificantDigits: 17,
+});
+const forcedText = (value?: number) => (value === undefined ? "" : forcedDraftNumber.format(value));
 const forcedUnits = {
   liquid_initial_l: "L",
   liquid_target_l: "L",
@@ -548,10 +553,11 @@ const forcedGasSummary = computed(
   () =>
     (forcedGroups.value[2]?.fields ?? [])
       .map((field) => {
+        const name = fieldLabel("forced_" + field);
+        if (forcedInvalidFields.value.includes(field))
+          return `${name} · ${t("forced_invalid_field")}`;
         const value = forcedDraft.value[field]?.trim();
-        return value
-          ? [fieldLabel("forced_" + field), value, forcedUnit(field)].filter(Boolean).join(" ")
-          : undefined;
+        return value ? [name, value, forcedUnit(field)].filter(Boolean).join(" ") : undefined;
       })
       .filter(Boolean)
       .join(" · ") || t("unknown"),
@@ -625,7 +631,12 @@ watch(
   [forcedDraft, forcedResidual, sameVolume],
   () => {
     forcedDraftChanged.value = true;
+    const validating = forcedInvalidFields.value.length > 0;
     invalidateForcedPreview();
+    if (validating) {
+      forcedInvalidFields.value = forcedInputs().invalidFields;
+      if (forcedInvalidFields.value.length) forcedPreviewState.value = "invalid";
+    }
   },
   {
     deep: true,
@@ -710,14 +721,6 @@ async function previewForced() {
       inputs,
     });
     if (sequence !== forcedSequence || epoch !== viewEpoch) return;
-    if (
-      calculation.reason === "outside_model" &&
-      forcedGasPanel &&
-      forcedResidual.value !== "equilibrium" &&
-      (inputs.initial_temperature_c !== undefined || inputs.initial_pressure_bar !== undefined)
-    ) {
-      forcedGasPanel.expanded = true;
-    }
     forcedAccepted.value = { inputs, calculation };
     forcedPreviewState.value = undefined;
   } catch {
@@ -740,15 +743,15 @@ function enterForced(kind: "forced_mass" | "forced_actual", routed = false) {
   )
     return;
   if (kind === "forced_actual") {
-    forcedActual.value = text(row.forced_actual_mass_g);
+    forcedActual.value = forcedText(row.forced_actual_mass_g);
   } else {
     const inputs = row.forced_co2?.inputs;
     forcedDraft.value = Object.fromEntries(
-      forcedFields.map((field) => [field, text(inputs?.[field])]),
+      forcedFields.map((field) => [field, forcedText(inputs?.[field])]),
     );
     if (!inputs) {
-      forcedDraft.value.liquid_initial_l = text(row.volume_l);
-      forcedDraft.value.target_vols = text(row.target_vols);
+      forcedDraft.value.liquid_initial_l = forcedText(row.volume_l);
+      forcedDraft.value.target_vols = forcedText(row.target_vols);
     }
     sameVolume.value = !inputs || inputs.liquid_initial_l === inputs.liquid_target_l;
     forcedResidual.value = inputs?.residual_source ?? "unknown";
@@ -2931,13 +2934,16 @@ function acknowledgeInterrupted() {
               :value="forcedDraft[field] ?? ''"
               :label="fieldLabel('forced_' + field)"
               :unit="forcedUnit(field)"
+              :error="forcedInvalidFields.includes(field) ? t('forced_invalid_field') : undefined"
               signed
               :disabled="blocked"
               @input="forcedDraft[field] = $event"
             />
           </div>
         </component>
-        <p v-if="group.key === 'forced_headspace'">{{ forcedGasSummary }}</p>
+        <p v-if="group.key === 'forced_headspace'" class="forced-gas-summary" aria-live="polite">
+          {{ forcedGasSummary }}
+        </p>
       </template>
       <ha-expansion-panel :header="t('priming_basis')">
         <p>{{ t("forced_assumptions") }}</p>
@@ -3000,7 +3006,7 @@ function acknowledgeInterrupted() {
       </div>
     </div>
 
-    <div v-if="form === 'forced_actual'" class="fields">
+    <div v-if="form === 'forced_actual'" class="fields forced-actual-editor">
       <DecimalInput
         appearance="material"
         stack-label
@@ -3011,7 +3017,11 @@ function acknowledgeInterrupted() {
         @input="forcedActual = $event"
       />
       <div class="actions">
-        <ha-button :disabled.prop="blocked || !forcedActual.trim()" @click="saveForced">
+        <ha-button
+          :disabled.prop="blocked || !forcedActual.trim()"
+          :loading.prop="showForcedSave"
+          @click="saveForced"
+        >
           {{ t("forced_save_actual") }}
         </ha-button>
         <ha-button :disabled.prop="blocked" @click="cancelEditor()">

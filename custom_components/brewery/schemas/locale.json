@@ -921,6 +921,7 @@
         "forced_failed",
         "forced_missing",
         "forced_invalid",
+        "forced_invalid_field",
         "forced_safety",
         "forced_edit_actual",
         "forced_assumptions",
@@ -1108,7 +1109,7 @@
         "before",
         "after"
       ],
-      "maxProperties": 198
+      "maxProperties": 199
     },
     "batch": {
       "type": "object",

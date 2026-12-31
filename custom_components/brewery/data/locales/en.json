@@ -1421,6 +1421,7 @@
     "forced_calculating": "Calculating estimate…",
     "forced_failed": "Could not calculate the estimate. Try again.",
     "forced_missing": "Enter beer volumes, target temperature and carbonation.",
+    "forced_invalid_field": "Invalid value",
     "forced_invalid": "Check the numbers and ranges in the input fields.",
     "forced_safety": "Theoretical estimate only. It does not establish a safe operating pressure or the actual gas needed.",
     "forced_edit_actual": "Record actual mass",
