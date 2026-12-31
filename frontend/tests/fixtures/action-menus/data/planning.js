@@ -203,11 +203,12 @@ export const planningHandlers = {
       failBatchRead = false;
       throw { code: "unauthorized" };
     }
+    const carbonation = carbonationActions ? carbonationSnapshot(msg.batch_id) : undefined;
     return {
       batch: {
         id: hopReport || carbonationActions ? msg.batch_id : "batch-1",
         ...(carbonationActions && {
-          carbonations: carbonationSnapshot(msg.batch_id).batch.carbonations,
+          carbonations: carbonation?.batch.carbonations,
         }),
         ...(extractProcess && { clarifications: { process: extractProcess } }),
         ...(meadPlanning && {
@@ -264,7 +265,7 @@ export const planningHandlers = {
         ? preparationRevision
         : extractPlanning || meadPlanning
           ? extractRevision
-          : hopPlanRevision,
+          : (carbonation?.revision ?? hopPlanRevision),
       ...((extractPlanning || meadPlanning) && {
         effective_recipe: {
           ...recipe,

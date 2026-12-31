@@ -1380,7 +1380,7 @@ watch(technologyEditable, (editable) => {
           v-if="batchState === 'completed'"
           :key="batch.batch.id"
           :batch-id="batch.batch.id"
-          :sessions="batch.batch.carbonations"
+          :parent="{ revision: batch.revision, sessions: batch.batch.carbonations }"
           ref="carbonation"
           :navigation="carbonationNavigation"
           :batch-stale="reloadRequired"

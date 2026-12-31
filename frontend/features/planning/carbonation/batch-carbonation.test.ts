@@ -6,6 +6,7 @@ import { formatDateTime } from "../../../shared/formatting/date-time-format";
 import type { Commands } from "../../../websocket/models.jsonschema";
 import type { HomeAssistant } from "../../../websocket/home-assistant";
 import BatchCarbonation from "./batch-carbonation.vue";
+import type { CarbonationNavigation } from "./carbonation-navigation";
 
 // The chart has independent trace and Chromium checks. Keep form timing deterministic here.
 vi.mock("./carbonation-traces.vue", () => ({ default: { render: () => null } }));
@@ -124,7 +125,9 @@ function mount(
   };
   const viewId = shallowRef("A");
   const visible = shallowRef(true);
-  const listedSessions = shallowRef<Row[]>();
+  const navigation = shallowRef<CarbonationNavigation>();
+  const carbonation = shallowRef<InstanceType<typeof BatchCarbonation>>();
+  const listedSessions = shallowRef<{ revision: number; sessions: Row[] }>();
   const rows = new Map<string, Row[]>([
     ["A", structuredClone(records)],
     ["B", []],
@@ -242,9 +245,11 @@ function mount(
       provideRecipeScreenUi(() => client.value);
       return () =>
         h(BatchCarbonation, {
+          ref: carbonation,
           batchId: viewId.value,
           visible: visible.value,
-          sessions: listedSessions.value ?? rows.get(viewId.value),
+          navigation: navigation.value,
+          parent: listedSessions.value ?? { revision, sessions: rows.get(viewId.value) },
         });
     },
   });
@@ -320,7 +325,12 @@ function mount(
     field,
     viewId,
     visible,
+    navigation,
+    carbonation,
     listedSessions,
+    publishSessions() {
+      listedSessions.value = { revision, sessions: structuredClone(rows.get("A")!) };
+    },
     client,
     fermentation,
     holdFermentation: (gate: Promise<void>) => {
@@ -1293,7 +1303,7 @@ it("refreshes the authoritative list once after reconnecting on the same connect
   });
   const ended = "2026-12-27T18:00:00Z";
   ui.setConcurrent({ ended_at: ended });
-  ui.listedSessions.value = structuredClone(ui.rows.get("A")!);
+  ui.publishSessions();
   await vi.waitFor(() => expect(reads()).toHaveLength(3));
   ui.visible.value = false;
   await nextTick();
@@ -1302,7 +1312,7 @@ it("refreshes the authoritative list once after reconnecting on the same connect
   ui.rows.get("A")!.push({ ...row, id: "created-remotely", destination: "Remote keg" });
   connection.connected = true;
   connection.dispatchEvent(new Event("ready"));
-  ui.listedSessions.value = structuredClone(ui.rows.get("A")!);
+  ui.publishSessions();
   await nextTick();
   expect(reads()).toHaveLength(3);
 
@@ -1330,7 +1340,8 @@ it.each(["return", "new", "historical"])(
     ui.visible.value = false;
     await nextTick();
     ui.rows.get("A")!.push({ ...row, id: "remote", destination: "Fresh portion" });
-    ui.listedSessions.value = structuredClone(ui.rows.get("A")!);
+    ui.setConcurrent({});
+    ui.publishSessions();
     ui.callWS.mockRejectedValueOnce({ code: "connection_lost" });
     ui.visible.value = true;
     await vi.waitFor(() => expect(ui.root.querySelector('[role="alert"]')).toBeTruthy());
@@ -1452,7 +1463,7 @@ it("ignores a held priming preview across tab and method changes and reconciles 
 
   connection.connected = false;
   connection.dispatchEvent(new Event("disconnected"));
-  ui.listedSessions.value = structuredClone(ui.rows.get("A")!);
+  ui.publishSessions();
   connection.connected = true;
   connection.dispatchEvent(new Event("ready"));
   ui.visible.value = true;
@@ -1969,7 +1980,7 @@ it.each(["before opening", "during the opening read", "with a changed assignment
           { ...previous, id: "replacement", started_at: at },
         ],
       });
-      ui.listedSessions.value = structuredClone(ui.rows.get("A")!);
+      ui.publishSessions();
       ui.client.value = { ...ui.client.value, states: previousStates };
     }
     if (timing === "during the opening read") {
@@ -2338,5 +2349,92 @@ it.each([
       "Dec 31, 2026 23:59",
     ]);
     await vi.waitFor(() => expect(ui.root.textContent).toContain(duration));
+  },
+);
+
+it.each(["editor", "verify"] as const)(
+  "rejects a held %s GET superseded by a newer parent revision on the same connection",
+  async (kind) => {
+    const ui = mount();
+    const reads = () =>
+      ui.callWS.mock.calls.filter(([request]) => request.type === "brewery/carbonation/get");
+    const release = Promise.withResolvers<void>();
+    const implementation = ui.callWS.getMockImplementation()!;
+    const markWrite = vi.fn();
+    const list = vi.fn();
+    const confirmed = vi.fn();
+    const interrupted = kind === "verify";
+    await vi.waitFor(() => expect(ui.button(/ · A · /)).toBeTruthy());
+    if (interrupted) {
+      ui.navigation.value = {
+        interrupted,
+        position: { sessionId: row.id },
+        markWrite,
+        list,
+        confirmed,
+        open: vi.fn(),
+        back: vi.fn(),
+      };
+      await vi.waitFor(() => expect(ui.root.querySelector("h4")).toBeTruthy());
+    }
+    const before = reads().length;
+    const historyLength = history.length;
+    ui.callWS.mockImplementationOnce(async (request) => {
+      expect(request.type).toBe("brewery/carbonation/get");
+      const response = (await implementation(request)) as { batch: { carbonations: Row[] } };
+      if (!interrupted) response.batch.carbonations = [];
+      await release.promise;
+      return response;
+    });
+    if (interrupted) await ui.click(/^Read saved session$/);
+    else
+      ui.navigation.value = {
+        interrupted,
+        position: { sessionId: row.id, editor: { kind: "edit" } },
+        markWrite,
+        list,
+        confirmed,
+        open: vi.fn(),
+        back: vi.fn(),
+      };
+    await vi.waitFor(() => expect(reads()).toHaveLength(before + 1));
+    expect(ui.carbonation.value?.navigationBlocked).toBe(interrupted);
+    ui.setConcurrent({ destination: "Fresh revision" });
+    ui.publishSessions();
+    const latest = ui.listedSessions.value!;
+    await nextTick();
+    release.resolve();
+    await vi.waitFor(() => {
+      const retry = ui.button(/^Read saved session$/);
+      expect(retry).toBeTruthy();
+      expect(retry?.disabled).not.toBe(true);
+    });
+    expect(ui.root.querySelector("form, h4")).toBeNull();
+    expect(ui.button(/^I checked the result$/)).toBeUndefined();
+    expect(markWrite).not.toHaveBeenCalled();
+    ui.listedSessions.value = { ...latest };
+    await nextTick();
+    ui.listedSessions.value = { revision: latest.revision - 1, sessions: [] };
+    await nextTick();
+    expect(reads()).toHaveLength(before + 1);
+    await ui.click(/^Read saved session$/);
+    await vi.waitFor(() => {
+      if (interrupted) {
+        expect(ui.root.querySelector("h4")?.textContent).toContain("Fresh revision");
+        expect(ui.button(/^I checked the result$/)).toBeTruthy();
+      } else {
+        expect(ui.field(/^Portion or vessel$/).value).toBe("Fresh revision");
+      }
+    });
+    expect(reads()).toHaveLength(before + 2);
+    expect(markWrite).not.toHaveBeenCalled();
+    if (interrupted) {
+      await ui.click(/^I checked the result$/);
+      expect(markWrite).toHaveBeenCalledExactlyOnceWith(false);
+    }
+    expect(list).not.toHaveBeenCalled();
+    expect(confirmed).not.toHaveBeenCalled();
+    expect(ui.writes()).toHaveLength(0);
+    expect(history.length).toBe(historyLength);
   },
 );

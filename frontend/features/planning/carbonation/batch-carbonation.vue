@@ -85,7 +85,7 @@ const props = defineProps<{
   visible: boolean;
   navigation?: CarbonationNavigation;
   batchStale?: boolean;
-  sessions?: Session[];
+  parent: { revision: number; sessions?: Session[] };
 }>();
 const missingBatch = inject(missingBatchRoute, undefined);
 const { hass, i18n, language, numberFormat } = useRecipeScreenUi();
@@ -121,6 +121,7 @@ const { state: methodControls } = useHaComponents(
   () => hass.value,
 );
 const snapshot = shallowRef<Result>();
+const parentSnapshot = shallowRef(props.parent);
 const blocked = computed(
   () => pending.value || uncertain.value || Boolean(props.navigation?.interrupted),
 );
@@ -190,7 +191,9 @@ function confirmPosition(id?: string) {
 
 const selected = ref<string>();
 const sessions = computed(
-  () => snapshot.value?.batch.carbonations ?? (snapshot.value ? [] : (props.sessions ?? [])),
+  () =>
+    snapshot.value?.batch.carbonations ??
+    (snapshot.value ? [] : (parentSnapshot.value.sessions ?? [])),
 );
 const session = computed(() => sessions.value.find((row) => row.id === selected.value));
 function hasReadback(receipt: NonNullable<typeof pendingReadback.value>) {
@@ -974,12 +977,15 @@ function valveAssignmentKey(row?: Session) {
   return assignment && JSON.stringify([assignment.id, assignment.source_id, assignment.started_at]);
 }
 function listedValves() {
-  return new Map(props.sessions?.map((row) => [row.id, valveAssignmentKey(row)]));
+  return new Map(parentSnapshot.value.sessions?.map((row) => [row.id, valveAssignmentKey(row)]));
 }
 let listRead: { states: HaStates; valves: ReturnType<typeof listedValves> } | undefined;
 
 function listReadIsStale(id: string, receipt: NonNullable<typeof listRead>) {
-  if (receipt.valves.get(id) !== valveAssignmentKey(props.sessions?.find((row) => row.id === id)))
+  if (
+    receipt.valves.get(id) !==
+    valveAssignmentKey(parentSnapshot.value.sessions?.find((row) => row.id === id))
+  )
     return true;
   const assignment = activeValve(sessions.value.find((row) => row.id === id));
   const device = snapshot.value?.devices.find((device) => device.id === assignment?.source_id);
@@ -1029,12 +1035,14 @@ watch(
   { immediate: true, flush: "sync" },
 );
 watch(
-  () => stableJson(props.sessions ?? []),
-  (received) => {
-    if (!snapshot.value || received !== stableJson(snapshot.value.batch.carbonations ?? []))
+  [() => props.batchId, () => props.parent],
+  ([batchId, parent], [previousBatchId]) => {
+    if (batchId === previousBatchId && parent.revision <= parentSnapshot.value.revision) return;
+    parentSnapshot.value = parent;
+    if (batchId !== previousBatchId || parent.revision > (snapshot.value?.revision ?? -1))
       invalidateList();
   },
-  { flush: "sync" },
+  { flush: "pre" },
 );
 function read(mode: "regular" | "refresh" | "reconcile" = "regular") {
   const clearDraft = mode === "reconcile";
@@ -1067,6 +1075,7 @@ async function readSnapshot(
   sequence: number,
   clearDraft: boolean,
 ) {
+  const parentRevision = parentSnapshot.value.revision;
   const receipt =
     !selected.value && !clearDraft ? { states: owner.states, valves: listedValves() } : undefined;
   try {
@@ -1075,6 +1084,14 @@ async function readSnapshot(
       batch_id: props.batchId,
     });
     if (sequence !== readSequence) return;
+    // Both endpoints read the same versioned batch document.
+    if (
+      result.revision <
+      Math.max(props.parent.revision, parentSnapshot.value.revision, snapshot.value?.revision ?? 0)
+    ) {
+      error.value = "failed";
+      return;
+    }
     snapshot.value = result;
     if (!clearDraft && listInvalidation.value) {
       listInvalidation.value = undefined;
@@ -1099,7 +1116,12 @@ async function readSnapshot(
     return true;
   } catch (failure) {
     if (sequence === readSequence) {
-      if (wsErrorCode(failure) === "batch_not_found" && !clearDraft && !pending.value)
+      if (
+        wsErrorCode(failure) === "batch_not_found" &&
+        !clearDraft &&
+        !pending.value &&
+        parentSnapshot.value.revision === parentRevision
+      )
         missingBatch?.(props.batchId);
       else error.value = "failed";
     }
@@ -1146,8 +1168,9 @@ watch(
       online &&
       dirty &&
       !busy &&
+      !routeRead.value &&
       revision === undefined &&
-      (snapshot.value || props.sessions?.length)
+      (snapshot.value || parentSnapshot.value.sessions?.length)
     )
       void read();
   },
