@@ -1555,6 +1555,8 @@
     "manual_temperature_source": "Ручной замер",
     "temperature_reading": "Замер температуры",
     "regulator_setting": "Настройка редуктора",
+    "co2_supply": "Подача CO₂",
+    "recorded_without_device": "Записано без устройства",
     "regulator_disconnected": "Редуктор отключён",
     "spunding_setting": "Порог шпунта",
     "co2_added": "Записать подачу CO₂",

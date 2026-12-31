@@ -64,6 +64,15 @@ module.exports = {
     const label = (name) => page.evaluate((name) => fixture.message("carbonation." + name), name);
     const line = async (name, value, within = editor) =>
       within.locator("p").getByText((await label(name)) + " · " + value, { exact: true });
+    const metric = async (name, value) =>
+      editor
+        .locator(".metric-card")
+        .filter({
+          has: page.locator("dt").getByText(await label(name), { exact: true }),
+        })
+        .locator("dd")
+        .first()
+        .filter({ hasText: value });
     const action = async (name) =>
       editor.getByRole("button", { name: await label(name), exact: true });
     const ru = language === "ru";
@@ -108,17 +117,17 @@ module.exports = {
       assert.ok(size.width >= 24 && size.height >= 24);
       await save.click();
       await editor.locator("form").waitFor({ state: "hidden" });
-      await (await line("priming_added", await label("unknown"))).waitFor();
+      await (await metric("priming_added", await label("unknown"))).waitFor();
       await (await action("priming_add_mass")).click();
       const amount = editor.getByLabel(await label("priming_added"), { exact: true });
       await amount.fill("0");
       await (await action("save")).click();
-      await (await line("priming_added", ru ? "0 г" : "0 g")).waitFor();
+      await (await metric("priming_added", ru ? "0 г" : "0 g")).waitFor();
       await (await action("priming_correct_mass")).click();
       assert.equal(await amount.inputValue(), "0");
       await amount.fill("123.456789");
       await (await action("save")).click();
-      await (await line("priming_added", ru ? "123,5 г" : "123.5 g")).waitFor();
+      await (await metric("priming_added", ru ? "123,5 г" : "123.5 g")).waitFor();
       const sessionId = await page.evaluate(() => fixture.carbonationWrites[0].session.id);
       const readsBefore = await page.evaluate(
         () =>
@@ -189,16 +198,16 @@ module.exports = {
         .waitFor();
       await basis.locator("p").getByText("20 °C", { exact: true }).waitFor();
       await basis.locator("p").getByText(limited, { exact: true }).waitFor();
-      await (await line("priming_residual", small, basis)).waitFor();
+      await (await metric("priming_residual", small)).waitFor();
       await basis.getByText(ru ? /4,433 g\/\(L·vol\)/ : /4\.433 g\/\(L·vol\)/).waitFor();
-      await (await line("priming_dose", less)).waitFor();
+      await (await metric("priming_dose", less)).waitFor();
     } else {
       await editor.getByText(ru ? /0,8 vols/ : /0\.8 vols/).waitFor();
       await editor.getByText(ru ? /104 г/ : /104 g/).waitFor();
     }
     async function check() {
       if (enlarged) {
-        const mass = await line("priming_added", ru ? "123,5 г" : "123.5 g");
+        const mass = await metric("priming_added", ru ? "123,5 г" : "123.5 g");
         assert.ok(
           await mass.evaluate(
             (node) =>
