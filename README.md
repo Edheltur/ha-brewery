@@ -72,6 +72,8 @@ Prepare recipes in an external editor. Supported mash steps are `infusion`, `tem
 
 [Development](CONTRIBUTING.md) · [Releases](docs/release.md) · [Functional specification](docs/ha-brewery.md) (in Russian)
 
+The [local UI gallery](CONTRIBUTING.md#ui-gallery) opens the shipped Lovelace card and pinned HA controls with sample data. Its interactions are limited to the fixture scenarios.
+
 <a name="лицензия"></a>
 
 ## License

@@ -1,7 +1,15 @@
-import { params, language, exportDates, batchStatus, endedAt, buttonStyles } from "./scenario.js";
+import {
+  params,
+  scene,
+  language,
+  exportDates,
+  batchStatus,
+  endedAt,
+  buttonStyles,
+} from "./scenario.js";
 export function fermentationJournal() {
   if (params.has("fermentationPair")) {
-    const linked = sessionStorage.getItem("fixture-fermentation-linked");
+    const linked = !scene && sessionStorage.getItem("fixture-fermentation-linked");
     const names =
       language === "ru" ? ["Корнелиус №1", "Корнелиус №2"] : ["Cornelius #1", "Cornelius #2"];
     return names.map((name, index) => ({

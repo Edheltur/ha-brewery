@@ -1,0 +1,100 @@
+name: UI gallery
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/ui-gallery.yml'
+      - 'frontend/**'
+      - 'custom_components/brewery/**'
+      - 'package*.json'
+      - '.python-version'
+      - 'pyproject.toml'
+      - 'uv.lock'
+      - 'justfile'
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the checked master snapshot to GitHub Pages
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.event_name == 'workflow_dispatch' && inputs.publish && 'ui-gallery-pages' || format('ui-gallery-{0}', github.event_name == 'pull_request' && github.ref || github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install Just
+        run: |
+          version=1.59.0
+          archive="just-${version}-x86_64-unknown-linux-musl.tar.gz"
+          install_dir=$(mktemp -d "${RUNNER_TEMP}/just.XXXXXX")
+          cd "$install_dir"
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://github.com/casey/just/releases/download/${version}/${archive}" \
+            --output "$archive"
+          printf '%s  %s\n' '409044617b6f06517c1035e55ca38c8c856ff8b650e41bc2aa1ef82d5903a23e' "$archive" | sha256sum --check
+          tar -xzf "$archive" just
+          printf '%s\n' "$install_dir" >> "$GITHUB_PATH"
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: '0.13.6'
+          enable-cache: true
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '26'
+          cache: npm
+      - run: just setup build-preview
+      - run: npm install --prefix "$RUNNER_TEMP/gallery-browser" --no-save 'playwright@1.57.0'
+      - name: Check static gallery in Chromium
+        env:
+          BREW_PLAYWRIGHT: ${{ runner.temp }}/gallery-browser/node_modules/playwright
+        run: |
+          export BREW_CHROMIUM=$(command -v google-chrome)
+          bash frontend/tests/visual/gallery-check.sh
+      - name: Upload Pages artifact
+        if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/master' && github.repository == 'Edheltur/ha-brewery'
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: dist/preview/ha-brewery
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: ui-gallery-evidence
+          path: dist/gallery-evidence
+          retention-days: 7
+
+  deploy:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/master' && github.repository == 'Edheltur/ha-brewery'
+    needs: smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Verify the tested SHA is still master
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/master" --jq .object.sha)
+          test "$current" = "$GITHUB_SHA" || {
+            echo "::error::Master moved since this run started. Dispatch on the current master."
+            exit 1
+          }
+      - name: Publish Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

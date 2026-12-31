@@ -38,7 +38,8 @@ async function observe(context, base, scenario, profile, cache) {
   try {
     const url = new URL(base);
     let picker;
-    const priorUrl = new URL("process.json", url).href;
+    // Give Back a previous document without fetching a site resource.
+    const priorUrl = "data:text/html," + encodeURIComponent('<link rel="icon" href="data:,">');
     const card = page.locator("brewery-card");
     const detail = card.getByText("Pale malt", { exact: true });
     const readCalls = () =>

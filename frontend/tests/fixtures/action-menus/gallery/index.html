@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link rel="icon" href="data:," />
+  <title>ha-brewery UI gallery</title>
+  <link rel="stylesheet" href="./gallery.css" />
+  <header>
+    <h1>ha-brewery</h1>
+    <p id="build"></p>
+  </header>
+  <div class="layout">
+    <aside>
+      <label id="search-label" for="search">Find a scenario</label>
+      <input id="search" type="search" />
+      <nav id="scenes"></nav>
+    </aside>
+    <main>
+      <form id="profile">
+        <label
+          ><span id="language-label">Language</span>
+          <select name="lang">
+            <option value="en">English</option>
+            <option value="ru">Русский</option>
+          </select>
+        </label>
+        <label
+          ><span id="theme-label">Theme</span>
+          <select name="theme">
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+          </select>
+        </label>
+        <label
+          ><span id="width-label">Viewport</span>
+          <select name="width">
+            <option value="free">Free</option>
+            <option value="320">320 px</option>
+            <option value="360">360 px</option>
+            <option value="760">760 px</option>
+          </select>
+        </label>
+        <label
+          ><span id="size-label">Text</span>
+          <select name="size">
+            <option value="normal">Default</option>
+            <option value="28">28 px</option>
+          </select>
+        </label>
+      </form>
+      <div class="actions">
+        <button id="reset" type="button">Reset</button>
+        <button id="copy" type="button">Copy link</button>
+        <a id="direct" target="_blank" rel="noopener">Preview only</a>
+        <span id="viewport"></span>
+      </div>
+      <p id="feedback" role="status" hidden></p>
+      <p id="error" role="alert" hidden></p>
+      <div id="preview"></div>
+    </main>
+  </div>
+  <script type="module" src="./gallery.js"></script>
+</html>
