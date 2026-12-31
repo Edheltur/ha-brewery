@@ -23,6 +23,7 @@ export function useHopCalculation(
   const calculationError = ref<"failed" | "timeout">();
   const calculationStale = ref(false);
   const searchResult = ref(false);
+  const recommendation = shallowRef<Calculation["result"]["recommendation"]>();
   const previewScheduled = ref(false);
   const calculationPending = ref<"preview" | "search" | "range">();
   const calculationKey = computed(() => {
@@ -53,6 +54,7 @@ export function useHopCalculation(
       requestedKey.value = undefined;
       calculation.value = undefined;
       searchResult.value = false;
+      recommendation.value = undefined;
       calculationError.value = undefined;
       calculationStale.value = false;
       schedulePreview();
@@ -87,6 +89,7 @@ export function useHopCalculation(
   function invalidateCalculation() {
     calculation.value = undefined;
     searchResult.value = false;
+    recommendation.value = undefined;
     calculationError.value = undefined;
     calculationStale.value = true;
   }
@@ -108,6 +111,7 @@ export function useHopCalculation(
       epoch === session.connectionEpoch &&
       editorGeneration === generation &&
       key === calculationKey.value;
+    if (search) recommendation.value = undefined;
     calculationPending.value = range ? "range" : search ? "search" : "preview";
     const previous = calculation.value;
     try {
@@ -137,7 +141,10 @@ export function useHopCalculation(
       calculationError.value = undefined;
       calculationStale.value = false;
       calculation.value = response;
-      if (!range) searchResult.value = search;
+      if (!range) {
+        searchResult.value = search;
+        recommendation.value = search ? response.recommendation : undefined;
+      }
     } catch (error) {
       if (!current() || writeAtRequest !== writeGeneration) return;
       const code = wsErrorCode(error);
@@ -169,6 +176,7 @@ export function useHopCalculation(
     calculationError,
     calculationStale,
     searchResult,
+    recommendation,
     previewScheduled,
     calculationPending,
     calculate,

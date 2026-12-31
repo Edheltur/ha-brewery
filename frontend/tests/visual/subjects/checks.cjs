@@ -238,6 +238,29 @@ module.exports = async function runSubject(name, scenarios, url, withPage) {
     }
     return true;
   }
+  if (name === "hop-recommendation") {
+    const { recommendation } = require("./hop-range.cjs");
+    for (const width of [320, 360]) {
+      for (const language of ["en", "ru"]) {
+        for (const dark of [false, true]) {
+          await withPage(
+            { viewport: { width: width + 24, height: 900 } },
+            async (page) => {
+              const { card, check } = await recommendation.open(page, url, language, dark);
+              assert.equal(
+                await card.evaluate((node) => node.getBoundingClientRect().width),
+                width,
+              );
+              await check();
+            },
+            language,
+          );
+          console.log(name, width, language, dark ? "dark" : "light", "28px passed");
+        }
+      }
+    }
+    return true;
+  }
   if (name === "hop-editor-qa") {
     const { editorQa: scenario, noPackages } = require("./hop-range.cjs");
     for (const [width, language, dark, fontSize] of [

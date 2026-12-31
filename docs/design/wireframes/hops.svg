@@ -211,8 +211,9 @@
 <text x="16" y="420" class="b">Magnum · 60 мин</text>
 <text x="16" y="438" class="m">Рецепт</text><text x="148" y="438" text-anchor="end">20 г</text><text x="192" y="438" class="m">По этикетке</text><text x="344" y="438" text-anchor="end">23 г</text>
 <text x="16" y="456" class="m">Со старением</text><text x="148" y="456" text-anchor="end">30 г</text><text x="192" y="456" class="m">Текущая</text><text x="344" y="456" class="b" text-anchor="end">20 г</text>
-<rect x="16" y="469" width="328" height="32" rx="16" fill="#fff" stroke="#007c9e"/><text x="180" y="490" style="fill:#007c9e" text-anchor="middle">Применить по этикетке</text>
-<rect x="16" y="507" width="328" height="32" rx="16" fill="#fff" stroke="#007c9e"/><text x="180" y="528" style="fill:#007c9e" text-anchor="middle">Применить со старением</text>
+<text x="16" y="484" class="b">Рекомендуемые навески · со старением</text>
+<text x="16" y="500" class="m">Magnum · 20 → 30 г</text>
+<rect x="16" y="507" width="328" height="32" rx="16" fill="#fff" stroke="#007c9e"/><text x="180" y="528" style="fill:#007c9e" text-anchor="middle">Применить навески</text>
 <text x="16" y="561" class="b">Основания расчёта</text><path d="M326 553l5 5 5-5" fill="none" stroke="#666" stroke-width="1.5"/>
 </g>
 <g transform="translate(10 2320)"><rect width="360" height="570" rx="12" fill="#fff" stroke="#ddd"/><text x="16" y="28" class="h">Редактор · ручной выбор</text>

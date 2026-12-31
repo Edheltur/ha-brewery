@@ -340,7 +340,7 @@ async function calculateHops(msg) {
     };
   } else if (search && !hasMissingInputs && !missingPackage && !changedDose) {
     const label = {
-      grams: assignedRange ? [35, 15] : [35],
+      grams: msg.additions.map(({ grams }, index) => (index === 0 ? 35 : grams)),
       status: "confirmed",
       factor: 1.75,
       scenario_forecast: target,
@@ -350,12 +350,9 @@ async function calculateHops(msg) {
       id: "search-comparison",
       additions,
       label,
-      aged: {
-        ...label,
-        status: unknownRangeF ? "missing_input" : "budget",
-        factor: null,
-        scenario_forecast: label.forecast,
-      },
+      aged: unknownRangeF
+        ? { ...label, status: "missing_input", factor: null, scenario_forecast: label.forecast }
+        : label,
     };
   } else {
     rangeComparison = comparison ? { ...comparison, id: "range-comparison" } : undefined;
@@ -363,6 +360,20 @@ async function calculateHops(msg) {
   if (rangeComparison) {
     const { id, label, aged } = rangeComparison;
     Object.assign(result, { comparison_id: id, label, aged });
+  }
+  if (search) {
+    const label = rangeComparison?.label;
+    result.recommendation =
+      label?.status === "confirmed"
+        ? {
+            status: unknownRangeF ? "conditional" : "confirmed",
+            basis: "label",
+            grams: label.grams,
+            label_forecast: label.scenario_forecast,
+            ...(unknownRangeF ? { reason: "missing_input" } : { actual_forecast: label.forecast }),
+          }
+        : { status: "unavailable", reason: "missing_input" };
+    if (label?.status === "confirmed" && !unknownRangeF) result.direction = "neutral";
   }
   rangeConfirmation =
     current.status === "available"

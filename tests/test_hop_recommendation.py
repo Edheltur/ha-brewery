@@ -21,8 +21,11 @@ from custom_components.brewery.domain.calculations.hop_aging import (
 )
 from custom_components.brewery.domain.calculations.hop_recommendation import (
     AgingDirection,
+    Column,
+    Dose,
     PackageChemistry,
     PlanningForecast,
+    Recommendation,
     _direction,
     _Dosing,
     _Scale,
@@ -50,6 +53,47 @@ from tests.test_smph_forecast import _HOPS
 
 _MODULE = "custom_components.brewery.domain.calculations.hop_recommendation"
 _PACKAGE = PackageChemistry(0.1, 0.0475, 0.35, 1, _HOPS.form)
+
+
+class HopRecommendationSelectionTest(unittest.TestCase):
+    def test_selects_only_a_supported_basis(self):
+        unknown = ForecastUnavailable.MISSING_INPUT
+        dose = Dose((20.0, 0.0), unknown)
+        label = Column(1, dose, unknown)
+        result = Recommendation(None, unknown, (True, False), 45, dose, label)
+        cases = (
+            (AgingDirection.INCREASE, label, "aged"),
+            (AgingDirection.DECREASE, label, "aged"),
+            (AgingDirection.NEUTRAL, label, "label"),
+            (None, replace(label, reason=unknown), "label"),
+            (None, replace(label, reason=SearchUnavailable.UNCONFIRMED), "label"),
+            (None, replace(label, reason=SearchUnavailable.BUDGET), None),
+            (None, replace(label, reason=SearchUnavailable.OUTSIDE_MODEL), None),
+            (
+                AgingDirection.NEUTRAL,
+                replace(label, reason=SearchUnavailable.UNREACHABLE),
+                None,
+            ),
+            (
+                AgingDirection.INCREASE,
+                replace(
+                    label, reason=SearchUnavailable.UNREACHABLE, improved_at_limit=True
+                ),
+                "aged",
+            ),
+            (None, None, None),
+        )
+        for direction, aged, expected in cases:
+            with self.subTest(direction=direction, aged=aged):
+                self.assertEqual(
+                    replace(result, aged=aged, direction=direction).preferred_basis,
+                    expected,
+                )
+
+        rejected = replace(label, reason=SearchUnavailable.UNREACHABLE)
+        self.assertIsNone(
+            replace(result, label=rejected, aged=rejected).preferred_basis
+        )
 
 
 def _root(k, bounds=None):
@@ -260,6 +304,33 @@ class HopRecommendationTest(unittest.TestCase):
         result = self.recommend((whirlpool, *recipe), selected=(True,) * 6)
         self.assertFalse(result.selected[0])
         self.assertEqual(result.target, ForecastUnavailable.UNSUPPORTED_ADDITION)
+
+    def test_search_uses_manual_fixed_rows_and_the_recipe_target(self):
+        recipe = (
+            replace(_HOPS, grams=20, minute=0),
+            replace(_HOPS, grams=15, minute=30),
+            replace(_HOPS, grams=0, minute=30),
+        )
+        packages = (_PACKAGE,) * len(recipe)
+        with patch(
+            f"{_MODULE}.find_closest_hop_scale", return_value=_root(1)
+        ) as search:
+            result = self.recommend(
+                recipe,
+                packages,
+                selected=(True, False, True),
+                draft_grams=(25, 18.125, 0),
+            )
+        args = search.call_args.args
+        self.assertEqual(tuple(row.grams for row in args[1]), (20, 18.125, 0))
+        self.assertEqual(args[2], (True, False, False))
+        self.assertEqual(result.target, self.context.forecast(recipe))
+        self.assertEqual(result.original.grams, (20, 15, 0))
+        self.assertEqual(result.label.dose.grams, (20, 18.125, 0))
+        self.assertEqual(
+            result.label.dose.forecast,
+            self.context.manual(recipe, packages, (20, 18.125, 0)).forecast,
+        )
 
     def test_empty_and_zero_selection_keep_forecast_without_search(self):
         recipe = (_HOPS, replace(_HOPS, minute=10, grams=0))

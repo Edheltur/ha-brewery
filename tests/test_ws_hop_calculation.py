@@ -836,6 +836,43 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
                 assert_shared_limits(prepared, bounds, columns=2)
                 self.assertEqual(search["label"]["status"], "confirmed")
                 self.assertEqual(search["aged"]["status"], "confirmed")
+            if minute == 20:
+                proposal = search["recommendation"]
+                self.assertEqual(
+                    proposal,
+                    {
+                        "status": "confirmed",
+                        "basis": "aged",
+                        "grams": [32.3],
+                        "actual_forecast": search["aged"]["forecast"],
+                    },
+                )
+                before_save = await batch("get", batch_id=batch_id)
+                self.assertNotIn("hop_plan", before_save["batch"])
+                applied = {
+                    **request,
+                    "additions": [
+                        {**request["additions"][0], "grams": proposal["grams"][0]}
+                    ],
+                }
+                refreshed = await batch("preview_hop_calculation", **applied)
+                self.assertEqual(refreshed["current"], proposal["actual_forecast"])
+                saved = await batch(
+                    "save_hop_plan",
+                    confirmation_id=refreshed["confirmation_id"],
+                    **applied,
+                )
+                readback = await batch("get", batch_id=batch_id)
+                self.assertEqual(
+                    readback["batch"]["hop_plan"], saved["batch"]["hop_plan"]
+                )
+                self.assertEqual(
+                    [
+                        row["grams"]
+                        for row in readback["batch"]["hop_plan"]["additions"]
+                    ],
+                    [32.3],
+                )
         assert search is not None
         aging = search["draft"]["packages"][package_id]["aging"]
         self.assertAlmostEqual(aging["factor"], 0.9918086788310664, places=12)
@@ -1949,6 +1986,7 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
         self.assertEqual(preview["result"]["target"]["status"], "available")
         self.assertEqual(preview["result"]["current"]["status"], "available")
         self.assertNotIn("label", preview["result"])
+        self.assertNotIn("recommendation", preview["result"])
         self.assertEqual(preview["result"]["draft"]["basis"]["scale"], 2)
         package = next(iter(preview["result"]["draft"]["packages"].values()))
         aging = package["aging"]
@@ -1991,6 +2029,10 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
             search = await self._batch_command("search_hop_calculation", **request)
         self.assertTrue(search["success"], search)
         self.assertEqual(search["result"]["label"]["status"], "budget")
+        self.assertEqual(
+            search["result"]["recommendation"],
+            {"status": "unavailable", "reason": "budget"},
+        )
         for key in ("target", "original", "current"):
             self.assertEqual(search["result"][key], preview["result"][key])
         with patch(

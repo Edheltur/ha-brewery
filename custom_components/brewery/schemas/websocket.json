@@ -145,6 +145,33 @@
       "required": ["current", "original"],
       "additionalProperties": false
     },
+    "HopDoseRecommendationReason": {
+      "type": "string",
+      "enum": ["missing_input", "unsupported_addition", "outside_model", "ambiguous_gravity", "budget", "unreachable", "unconfirmed", "no_correction_group"]
+    },
+    "HopDoseRecommendation": {
+      "title": "HopDoseRecommendation",
+      "type": "object",
+      "properties": {
+        "status": {
+          "enum": ["confirmed", "conditional", "at_limit", "unchanged", "unavailable"]
+        },
+        "basis": {"enum": ["label", "aged"]},
+        "grams": {
+          "type": "array",
+          "items": {"type": ["number", "null"], "minimum": 0}
+        },
+        "actual_forecast": {"$ref": "#/$defs/HopCalculationForecast"},
+        "label_forecast": {"$ref": "#/$defs/HopCalculationForecast"},
+        "residual_ibu": {"type": "number"},
+        "reason": {"$ref": "#/$defs/HopDoseRecommendationReason"}
+      },
+      "required": ["status"],
+      "additionalProperties": false,
+      "if": {"properties": {"status": {"const": "unavailable"}}},
+      "then": {"required": ["reason"], "not": {"required": ["grams"]}},
+      "else": {"required": ["basis", "grams"]}
+    },
     "HopCalculation": {
       "title": "HopCalculation",
       "type": "object",
@@ -164,6 +191,7 @@
         },
         "confirmation_id": {"type": "string"},
         "comparison_id": {"type": "string"},
+        "recommendation": {"$ref": "#/$defs/HopDoseRecommendation"},
         "scenario_ranges": {"$ref": "#/$defs/HopScenarioRanges"},
         "missing_inputs": {
           "type": "array",

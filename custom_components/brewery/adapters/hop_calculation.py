@@ -55,7 +55,12 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
     from ..documents.batch_planning import HopPlanDraft
-    from ..domain.calculations.hop_recommendation import Column, Forecast
+    from ..domain.calculations.hop_recommendation import (
+        Column,
+        Forecast,
+        Masses,
+        Recommendation,
+    )
     from ..models.generated.hop_plan import HopPlanPackage, HopPlanRange
     from ..models.generated.recipe import Recipe
     from ..models.generated.vendor.beerjson.hop import HopAdditionType
@@ -66,6 +71,8 @@ if TYPE_CHECKING:
         HopCalculationColumnStatus,
         HopCalculationForecast,
         HopCalculationMissingInput,
+        HopDoseRecommendation,
+        HopDoseRecommendationReason,
         HopScenarioRange,
     )
 
@@ -154,6 +161,55 @@ def _column(value: Column) -> HopCalculationColumn:
         "scenario_forecast": _forecast(value.scenario_forecast),
         "improved_at_limit": value.improved_at_limit,
     }
+
+
+def _recommendation(result: Recommendation, grams: Masses) -> HopDoseRecommendation:
+    basis = result.preferred_basis
+    column = (
+        result.label if basis == "label" else result.aged if basis == "aged" else None
+    )
+    failure = result.aged or result.label
+    reason = failure.reason.value if failure and failure.reason else None
+    if basis is None or column is None:
+        if reason is None:
+            target = _forecast(result.target)
+            reason = (
+                "no_correction_group"
+                if target["status"] == "available"
+                else target["status"]
+            )
+        return {
+            "status": "unavailable",
+            "reason": cast("HopDoseRecommendationReason", reason),
+        }
+
+    conditional = basis == "label" and result.direction is None
+    actual = _forecast(column.dose.forecast)
+    proposal: HopDoseRecommendation = {
+        "status": (
+            "unchanged"
+            if grams == column.dose.grams
+            else "conditional"
+            if conditional
+            else "at_limit"
+            if column.improved_at_limit
+            else "confirmed"
+        ),
+        "basis": basis,
+        "grams": list(column.dose.grams),
+    }
+    if not conditional:
+        proposal["actual_forecast"] = actual
+    if basis == "label":
+        proposal["label_forecast"] = _forecast(column.scenario_forecast)
+    if conditional and reason is not None:
+        proposal["reason"] = cast("HopDoseRecommendationReason", reason)
+    if column.improved_at_limit:
+        expected = proposal.get("label_forecast", actual).get("ibu_42")
+        target_ibu = _forecast(result.target).get("ibu_42")
+        if expected is not None and target_ibu is not None:
+            proposal["residual_ibu"] = expected - target_ibu
+    return proposal
 
 
 @dataclass(frozen=True)
@@ -335,10 +391,15 @@ def _empty_ranges(result: HopCalculation, effective: Recipe) -> None:
 
 
 def _unavailable_calculation(
-    result: HopCalculation, effective: Recipe, range_requested: bool
+    result: HopCalculation, effective: Recipe, range_requested: bool, search: bool
 ) -> HopCalculation:
     if range_requested:
         _empty_ranges(result, effective)
+    elif search:
+        result["recommendation"] = {
+            "status": "unavailable",
+            "reason": cast("HopDoseRecommendationReason", result["target"]["status"]),
+        }
     return result
 
 
@@ -371,7 +432,7 @@ def calculate_hop_draft(
         result["target"] = result["current"] = result["original"] = {
             "status": "outside_model"
         }
-        return _unavailable_calculation(result, effective, range_requested)
+        return _unavailable_calculation(result, effective, range_requested, search)
     boil = recipe.get("boil")
     gravity = recipe.get("original_gravity")
     chiller = plan["basis"]["conditions"].get("chiller_type")
@@ -395,10 +456,10 @@ def calculate_hop_draft(
             ("extract_contribution", extract_contribution),
         )
         result["missing_inputs"] = [reason for reason, absent in missing if absent]
-        return _unavailable_calculation(result, effective, range_requested)
+        return _unavailable_calculation(result, effective, range_requested, search)
     if sugar.cooling.liters and chiller in ("plate", "counterflow"):
         result["missing_inputs"] = ["cooling_sugar_distribution"]
-        return _unavailable_calculation(result, effective, range_requested)
+        return _unavailable_calculation(result, effective, range_requested, search)
     kettle_l = planned_post_boil_l(
         recipe["batch_size"],
         plan["basis"]["conditions"].get("expected_kettle_residual_volume"),
@@ -409,7 +470,7 @@ def calculate_hop_draft(
     malt_sg = hot_malt_gravity(volume, og, sugar)
     if malt_sg is None or evaporation is None:
         result["missing_inputs"] = ["extract_contribution"]
-        return _unavailable_calculation(result, effective, range_requested)
+        return _unavailable_calculation(result, effective, range_requested, search)
     terminal = sugar.terminal_volumes
     rows = tuple(
         _recipe_portion(recipe, row, minutes)
@@ -419,7 +480,7 @@ def calculate_hop_draft(
         result["target"] = result["current"] = result["original"] = {
             "status": "unsupported_addition"
         }
-        return _unavailable_calculation(result, effective, range_requested)
+        return _unavailable_calculation(result, effective, range_requested, search)
     additions = plan["additions"]
     grams = tuple(
         Mass(amount).magnitude_in("g") if is_mass(amount) else None
@@ -446,12 +507,12 @@ def calculate_hop_draft(
         kinetics = prepare_hot_kinetics(profile, budget=budget)
     except BudgetExhausted:
         result["target"] = result["current"] = result["original"] = {"status": "budget"}
-        return _unavailable_calculation(result, effective, range_requested)
+        return _unavailable_calculation(result, effective, range_requested, search)
     except ValueError, ProfileUnavailable, OverflowError:
         result["target"] = result["current"] = result["original"] = {
             "status": "outside_model"
         }
-        return _unavailable_calculation(result, effective, range_requested)
+        return _unavailable_calculation(result, effective, range_requested, search)
     result["post_boil_l"] = volume
     result["evaporation_l"] = evaporation
     if terminal or sugar.boil_additions or sugar.boil_extract_kg:
@@ -475,7 +536,9 @@ def calculate_hop_draft(
             budget=WorkBudget(_SEARCH_EVALUATIONS),
             cell_budget=budget,
             selected=tuple(row["in_correction_group"] for row in additions),
+            draft_grams=grams,
         )
+        result["recommendation"] = _recommendation(recommendation, grams)
         result["target"] = _forecast(recommendation.target)
         result["original"] = _forecast(recommendation.original.forecast)
         if recommendation.label is not None:
