@@ -6,6 +6,10 @@ default:
 [parallel]
 setup: setup-backend setup-frontend
 
+# Install with a trusted, same-filesystem uv cache shared by local checkouts.
+setup-shared cache:
+    UV_CACHE_DIR={{quote(cache)}} UV_LINK_MODE=hardlink just setup
+
 # Install locked Python development dependencies.
 setup-backend:
     uv sync --locked --no-progress
@@ -121,3 +125,14 @@ _ci-check: _ci-backend _ci-frontend
 
 # Validate both stacks, then package and smoke-test the fresh outputs.
 ci: _ci-check build check-package
+
+# Build the static browser fixture with the same card and pinned HA as Chromium.
+build-preview: generate build-frontend
+    rm -rf -- dist/preview-ha
+    uv pip install --python .venv/bin/python --target dist/preview-ha -r frontend/tests/fixtures/action-menus/ha-frontend.txt
+    PYTHONPATH=.:tests uv run --no-sync python frontend/tests/fixtures/action-menus/measurement-states.py dist/preview-measurement-states.json
+    uv run --no-sync python frontend/tests/fixtures/action-menus/serve.py dist/preview-ha/hass_frontend --export dist/preview/ha-brewery/preview --replace-export --asset-prefix /ha-brewery/preview --measurement-states dist/preview-measurement-states.json
+
+# Serve the already-built browser fixture over ordinary HTTP.
+serve-preview port="4182":
+    python -m http.server {{quote(port)}} --bind 127.0.0.1 --directory dist/preview

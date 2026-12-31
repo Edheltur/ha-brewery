@@ -2,9 +2,13 @@
 
 import argparse
 import json
+from contextlib import ExitStack
+from datetime import UTC, datetime, timedelta
+from itertools import count
 from pathlib import Path
 from unittest import TextTestRunner
 from unittest.mock import patch
+from uuid import UUID
 
 from test_ws_measurements import MeasurementWebSocketTest
 from ws_support import _START_MASH
@@ -306,20 +310,52 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
-    states = {}
-    for mode in (
-        "capture",
-        "capture_automatic_only",
-        "capture_heat",
-        "capture_mix",
-        "capture_extract_boil",
-        "capture_correction",
-        "capture_mash_cards",
-    ):
-        case = MeasurementSnapshots(mode)
-        if not TextTestRunner().run(case).wasSuccessful():
-            raise SystemExit(1)
-        states.update(case.states)
+    instants = count()
+    ids = count(1)
+
+    class SnapshotClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            # Preserve action order with a deterministic clock.
+            instant = datetime(2026, 12, 29, 12, tzinfo=UTC) + timedelta(
+                seconds=next(instants)
+            )
+            return instant.astimezone(tz) if tz else instant.replace(tzinfo=None)
+
+    def snapshot_id():
+        return UUID(int=next(ids), version=4)
+
+    with ExitStack() as capture:
+        for module in (
+            "adapters.brew_commands",
+            "adapters.planning",
+            "adapters.websocket",
+            "documents.batch_planning",
+            "documents.brew_journal",
+        ):
+            capture.enter_context(
+                patch(f"custom_components.brewery.{module}.datetime", SnapshotClock)
+            )
+        for module in ("batch_planning", "brew_journal", "recipe_catalog"):
+            capture.enter_context(
+                patch(
+                    f"custom_components.brewery.documents.{module}.uuid4", snapshot_id
+                )
+            )
+        states = {}
+        for mode in (
+            "capture",
+            "capture_automatic_only",
+            "capture_heat",
+            "capture_mix",
+            "capture_extract_boil",
+            "capture_correction",
+            "capture_mash_cards",
+        ):
+            case = MeasurementSnapshots(mode)
+            if not TextTestRunner().run(case).wasSuccessful():
+                raise SystemExit(1)
+            states.update(case.states)
     args.output.write_text(json.dumps(states), encoding="utf-8")
 
 

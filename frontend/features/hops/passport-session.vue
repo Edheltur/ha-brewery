@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onScopeDispose, ref, shallowRef, useTemplateRef, watch } from "vue";
+import type { HopCatalogEvent } from "../../websocket/models.jsonschema";
 import { callBreweryWS, wsErrorCode, type HomeAssistant } from "../../websocket/home-assistant";
 import { useI18n } from "../../shared/localization/localization";
 import { confirmDeletion, restoreDeletionFocus } from "../../shared/ha/ha-confirm-deletion";
@@ -146,6 +147,7 @@ function listReadCode(error: unknown): ListReadCode {
 }
 const listCurrent = ref(false);
 const retrying = ref(false);
+const retryButton = useTemplateRef<HTMLElement>("retryButton");
 const showRetry = useDelayedPending(() => retrying.value);
 const connected = ref(props.hass.connection?.connected ?? true);
 const canWrite = computed(() => Boolean(client().user && props.writable !== false));
@@ -170,9 +172,25 @@ function acknowledgeWriteReview() {
 }
 const listBlocked = computed(() => blocked.value || !connected.value || !listCurrent.value);
 
+const showRetryButton = computed(() =>
+  Boolean((attempt.value && !pending.value) || failedRead.value || retrying.value),
+);
+watch(showRetryButton, async (show) => {
+  const button = retryButton.value;
+  const root = button?.getRootNode();
+  if (show || !button || !(root instanceof Document || root instanceof ShadowRoot)) return;
+  if (root.activeElement !== button) return;
+  await nextTick();
+  if (!(root.activeElement instanceof HTMLElement) || root.activeElement === document.body)
+    (newButton.value ?? host.value)?.focus({ preventScroll: true });
+});
+
 let timer: ReturnType<typeof setTimeout> | undefined;
 let live = true;
 let readVersion = 0;
+let snapshotVersion = 0;
+let restartSubscription: ((reconcileWrite?: boolean) => void) | undefined;
+let subscriptionCurrent = false;
 let writeVersion = 0;
 onScopeDispose(() => {
   live = false;
@@ -207,12 +225,78 @@ watch(
       writeVersion++;
       setUncertain();
     }
-    const ready = () => {
+    let subscription: Promise<() => Promise<void>> | undefined;
+    let subscriptionVersion = 0;
+    let firstEventTimer: ReturnType<typeof setTimeout>;
+    function stop() {
+      subscriptionVersion++;
+      subscriptionCurrent = false;
+      clearTimeout(firstEventTimer);
+      const closing = subscription;
+      subscription = undefined;
+      void closing?.then((unsubscribe) => unsubscribe()).catch(() => undefined);
+    }
+    function start(reconcileWrite = false) {
       connected.value = true;
-      if ((!attempt.value || managing.value) && !listCurrent.value) void load();
-    };
+      if (!connection || subscription) return;
+      const version = ++subscriptionVersion;
+      const interrupted =
+        (reconcileWrite || managing.value) && !pending.value ? attempt.value : undefined;
+      let acknowledged = false;
+      let firstSnapshot: HopCatalogEvent | undefined;
+      loading.value = !attempt.value || managing.value;
+      const accept = ({ packages, error }: HopCatalogEvent) => {
+        clearTimeout(firstEventTimer);
+        subscriptionCurrent = true;
+        snapshotVersion++;
+        if (!retrying.value) loading.value = false;
+        if (packages === null) {
+          listCurrent.value = false;
+          failedRead.value = { version: readVersion, code: error ?? "unknown_error" };
+        } else {
+          passports.value = packages;
+          listCurrent.value = true;
+          failedRead.value = undefined;
+          if (interrupted && interrupted === attempt.value) reconcile(interrupted, packages);
+        }
+      };
+      firstEventTimer = setTimeout(() => {
+        if (version !== subscriptionVersion) return;
+        stop();
+        listCurrent.value = false;
+        loading.value = false;
+        failedRead.value = { version: readVersion, code: "local_timeout" };
+      }, passportTimeoutMs);
+      subscription = connection.subscribeMessage<HopCatalogEvent>(
+        (snapshot) => {
+          if (version !== subscriptionVersion) return;
+          if (acknowledged) accept(snapshot);
+          else firstSnapshot = snapshot;
+        },
+        { type: "brewery/hop_packages/subscribe" },
+        { resubscribe: false },
+      );
+      void subscription.then(
+        () => {
+          if (version !== subscriptionVersion) return;
+          acknowledged = true;
+          if (firstSnapshot) accept(firstSnapshot);
+          firstSnapshot = undefined;
+        },
+        (error: unknown) => {
+          if (version !== subscriptionVersion) return;
+          stop();
+          listCurrent.value = false;
+          loading.value = false;
+          failedRead.value = { version: readVersion, code: listReadCode(error) };
+        },
+      );
+    }
+    const ready = () => start();
+    restartSubscription = start;
     const disconnected = () => {
       const interruptedRead = loading.value;
+      stop();
       invalidateRead();
       connected.value = false;
       if (managing.value) writeVersion++;
@@ -224,6 +308,8 @@ watch(
     connection?.addEventListener("disconnected", disconnected);
     if (connected.value) ready();
     cleanup(() => {
+      stop();
+      restartSubscription = undefined;
       connection?.removeEventListener("ready", ready);
       connection?.removeEventListener("disconnected", disconnected);
     });
@@ -240,6 +326,7 @@ function invalidateRead() {
 async function load(explicit = false) {
   if (refreshDisabled.value) return;
   const version = ++readVersion;
+  const snapshot = snapshotVersion;
   const unknown = attempt.value;
   loading.value = true;
   retrying.value = explicit;
@@ -248,13 +335,15 @@ async function load(explicit = false) {
       callBreweryWS(client(), { type: "brewery/hop_packages/list" }),
     );
     if (!live || version !== readVersion) return;
-    if (unknown && unknown !== attempt.value) return;
-    listCurrent.value = true;
-    failedRead.value = undefined;
-    passports.value = current;
-    if (unknown && unknown === attempt.value) reconcile(unknown, current);
+    if (subscriptionCurrent && snapshot === snapshotVersion) {
+      listCurrent.value = true;
+      failedRead.value = undefined;
+      passports.value = current;
+    }
+    if (unknown && unknown === attempt.value && listCurrent.value)
+      reconcile(unknown, passports.value);
   } catch (error) {
-    if (live && version === readVersion) {
+    if (live && version === readVersion && snapshot === snapshotVersion) {
       listCurrent.value = false;
       if (!(error instanceof DOMException && error.name === "AbortError"))
         failedRead.value = { version, code: listReadCode(error) };
@@ -263,6 +352,7 @@ async function load(explicit = false) {
     if (live && version === readVersion) {
       loading.value = false;
       retrying.value = false;
+      if (explicit) restartSubscription?.(true);
     }
   }
 }
@@ -328,10 +418,6 @@ function completeAttempt() {
   pending.value = false;
   failure.value = undefined;
 }
-function replace(row: HopPassport) {
-  const index = passports.value.findIndex((item) => item.package.id === row.package.id);
-  passports.value = index < 0 ? [...passports.value, row] : passports.value.with(index, row);
-}
 async function write(change: Change) {
   if (listBlocked.value || !canWrite.value || (change.kind === "delete" && !canDelete.value))
     return;
@@ -351,28 +437,26 @@ async function write(change: Change) {
         expected_revision: change.previous.revision,
       });
       if (!isCurrent()) return;
-      passports.value = passports.value.filter((row) => row.package.id !== id);
       settle();
       closeConfirmation();
       finishEditor();
     } else {
       const selection = change.selection === undefined ? {} : { selection: change.selection };
-      const row =
-        change.kind === "create"
-          ? await callBreweryWS(client(), {
-              type: "brewery/hop_packages/create",
-              facts: change.facts,
-              ...selection,
-            })
-          : await callBreweryWS(client(), {
-              type: "brewery/hop_packages/update",
-              package_id: change.previous.package.id,
-              expected_revision: change.previous.revision,
-              facts: change.facts,
-              ...selection,
-            });
+      if (change.kind === "create")
+        await callBreweryWS(client(), {
+          type: "brewery/hop_packages/create",
+          facts: change.facts,
+          ...selection,
+        });
+      else
+        await callBreweryWS(client(), {
+          type: "brewery/hop_packages/update",
+          package_id: change.previous.package.id,
+          expected_revision: change.previous.revision,
+          facts: change.facts,
+          ...selection,
+        });
       if (!isCurrent()) return;
-      replace(row);
       settle();
       finishEditor();
     }
@@ -434,7 +518,7 @@ function closeEditor() {
   if (attempt.value || !editor.value) return;
   editor.value = undefined;
   finishing.value = false;
-  if (!listCurrent.value && failedRead.value === undefined) void load();
+
   void nextTick(() => {
     const trigger = focusReturn.value?.isConnected ? focusReturn.value : newButton.value;
     if (trigger) void restoreDeletionFocus(trigger, () => live && !editor.value);
@@ -540,6 +624,7 @@ function save(facts: HopFacts, selection: HopSelection) {
 <template>
   <section
     ref="host"
+    tabindex="-1"
     class="passports"
     :aria-busy="loading || components.state.value === 'loading'"
     :aria-label="locale.t('hop_passport.title')"
@@ -562,13 +647,8 @@ function save(facts: HopFacts, selection: HopSelection) {
       </ha-button>
     </div>
     <ha-button
-      v-if="
-        (managing && !editor) ||
-        (attempt && !pending) ||
-        failedRead ||
-        retrying ||
-        (connected && !listCurrent && !loading)
-      "
+      v-if="showRetryButton"
+      ref="retryButton"
       type="button"
       appearance="outlined"
       :disabled.prop="!managing && refreshDisabled"
@@ -576,13 +656,7 @@ function save(facts: HopFacts, selection: HopSelection) {
       @click="load(true)"
       :loading.prop="showRetry"
     >
-      {{
-        locale.t(
-          managing && !failedRead && !writeUnresolved
-            ? "ui.actions.refresh"
-            : "hop_passport.reload",
-        )
-      }}
+      {{ locale.t("hop_passport.reload") }}
     </ha-button>
 
     <div v-if="editor">

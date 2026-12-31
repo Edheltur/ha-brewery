@@ -42,7 +42,7 @@ Requires **Home Assistant 2026.11.0 or later** and an administrator for setup. O
 
 ## Dashboard
 
-Add **Brewery** for the catalog. **Brewery — Current brew** gives quick access on brew day, and **Brewery — Hop packages** manages hop passports independently. Select the growing country in the Home Assistant picker. For countries with a defined hemisphere, the form fills it automatically and hides the field. See [setup, Panel example and YAML resources](docs/user/en/installation.md#cards).
+Add **Brewery** for the catalog. **Brewery — Current brew** gives quick access on brew day, and **Brewery — Hop packages** manages hop passports independently and updates automatically. Add a [native Hops tile with the passport count](docs/user/en/hopping.md#manage-hop-packages). Select the growing country in the Home Assistant picker. For countries with a defined hemisphere, the form fills it automatically and hides the field. See [setup, Panel example and YAML resources](docs/user/en/installation.md#cards).
 
 <a name="первая-варка"></a>
 

@@ -27,6 +27,17 @@ just build check-package
 
 Запускайте команды из корня репозитория. `just --list` показывает назначение рецептов, `just --dry-run check build check-package` выводит команды общего графа.
 
+Для нескольких доверенных checkout одного пользователя на одном томе используйте
+`just setup-shared /путь/к/общему/кэшу-uv` вместо `just setup` с одинаковым
+абсолютным путём вне checkout. В общем Work с доступным для записи томом
+`/workspace` договорённость проекта — `just setup-shared /workspace/.ha-brewery-uv`.
+Путь задаётся явно. На другом томе выберите свой каталог или используйте обычный
+`just setup`, как в CI. Для одного backend эквивалентен
+`UV_CACHE_DIR=/workspace/.ha-brewery-uv UV_LINK_MODE=hardlink just setup-backend`.
+Не редактируйте установленные файлы на месте. Для уже заполненной копиями
+`.venv` обычный sync не перелинкует неизменённые пакеты. Используйте режим со
+следующего нового окружения. [Замеры, ограничения и обслуживание](docs/inodes/README.md#maintenance).
+
 | Рецепт | Назначение |
 | --- | --- |
 | `setup-backend`, `check-backend` | Подготовка и проверки Python без Node.js. |
@@ -46,6 +57,25 @@ just build check-package
 `just test-backend-parallel` распределяет модули unittest между процессами (до трёх по числу доступных CPU). Вложенные пакеты входят в общий discovery. Состав и порядок внутри модуля должны совпадать при отдельной загрузке. Тесты не должны зависеть от порядка запуска разных модулей. Для последовательной диагностики сохранены `just test-backend` и `just check`.
 
 При открытии или обновлении PR и при push в `master` **Build brewery** и **Hassfest** пропускаются, если весь diff состоит из файлов корневого каталога `docs/` любого типа (включая SVG-макеты) и/или файлов `.md` в любых каталогах. Любой файл вне `docs/`, кроме `.md`, сохраняет запуск обеих проверок; отдельный коммит документации в PR с изменениями кода не отменяет их. При новом запуске Build, Hassfest или Chromium для того же PR GitHub отменяет предыдущий прогон этого же workflow. Прогоны на `master`, ручные запуски и проверки при выпуске друг друга не отменяют.
+
+### Автономный браузерный стенд
+
+После `just setup` выполните `just build-preview` и `just serve-preview`.
+Откройте [стенд](http://127.0.0.1:4182/ha-brewery/preview/?batchNavigation)
+или [сценарий измерений](http://127.0.0.1:4182/ha-brewery/preview/?brew&measurements&measurementStage=boil).
+`just serve-preview 4183` меняет порт. Сборка заменяет предыдущую копию в
+`dist/preview/ha-brewery/preview/` после подготовки ресурсов. Любой обычный
+HTTP-сервер может раздавать `dist/preview/` как корень сайта. При просмотре
+используются локальные сценарные данные и настоящий UI карточки и HA.
+
+Версия Home Assistant Frontend общая со сравнением Chromium и закреплена в
+[ha-frontend.txt](frontend/tests/fixtures/action-menus/ha-frontend.txt).
+При смене пина проверьте ID фабрик, динамические импорты, URL ресурсов и
+прохождение локального и статического стендов. Пересчитайте список файлов
+предзагрузки командой `python frontend/tests/fixtures/action-menus/serve.py /path/to/hass_frontend --print-ha-graph`
+и сохраните результат в `ha-chunks.json` рядом с `serve.py`. Статическая сборка
+и Chromium CI проверяют список по установленному пакету. Команды Chromium и методика
+замеров приведены в [BREW-0362](docs/tasks/BREW-0362.md).
 
 ### Карточка Lovelace
 

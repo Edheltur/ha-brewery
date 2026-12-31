@@ -25,6 +25,7 @@ import {
   assignedRange,
   startHop,
   installPassportControls,
+  subscribePassports,
 } from "./data/hops.js";
 import {
   carbonationHandlers,
@@ -118,6 +119,15 @@ if (primingVisual) {
     };
   }
 }
+if (params.has("hopPassport")) {
+  const { load } = await import("./runtime.js");
+  const { D5: i18nContext } = load(97403);
+  // The standalone fixture has no HA shell to provide the country picker's locale.
+  document.addEventListener("context-request", (event) => {
+    if (event.context === i18nContext && event.composedPath()[0]?.localName === "ha-country-picker")
+      event.callback({ locale: { language }, localize: () => undefined });
+  });
+}
 let failBrewSubscription = false;
 window.fixture = {
   ...brewControls,
@@ -170,6 +180,10 @@ const calls = [];
 window.calls = calls;
 
 connection.subscribeMessage = async (cb, msg) => {
+  if (msg.type === "brewery/hop_packages/subscribe") {
+    calls.push(msg);
+    return subscribePassports(cb);
+  }
   if (msg.type === "brewery/brews/subscribe") {
     if (blockerScenario || params.has("visualEvidence")) calls.push(msg);
     if (failBrewSubscription) {
@@ -178,8 +192,18 @@ connection.subscribeMessage = async (cb, msg) => {
     }
 
     subscribeBrew(cb, msg.batch_id);
+    return async () => {};
   }
-  return async () => {};
+  // These fixture projections are static and deliberately emit no subscription events.
+  if (
+    msg.type === "brewery/catalog/subscribe" ||
+    msg.type === "brewery/brews/subscribe_active" ||
+    msg.type === "config_entries/subscribe" ||
+    msg.type === "config_entries/flow/subscribe"
+  ) {
+    return async () => {};
+  }
+  throw Error(`Unsupported fixture subscription: ${msg.type}`);
 };
 const handlers = {
   ...recipeHandlers,
@@ -191,10 +215,34 @@ const handlers = {
   ...carbonationHandlers,
   ...brewHandlers,
 };
+let heldPreviewRecipe;
 const callWS = async (msg) => {
   if (waterPlanning) msg.id = ++waterMessageId;
   calls.push(msg);
 
+  if (
+    params.has("previewPocLateRecipe") &&
+    msg.type === "brewery/recipes/get" &&
+    !heldPreviewRecipe
+  ) {
+    const current = handlers[msg.type](msg);
+    return new Promise((resolve) => {
+      heldPreviewRecipe = window.fixture.releasePreviewRecipe = () =>
+        resolve({
+          ...current,
+          recipe: {
+            ...current.recipe,
+            beerjson: { ...current.recipe.beerjson, name: "Stale recipe" },
+          },
+        });
+    });
+  }
+  if (params.has("previewPocRejectRecipe") && msg.type === "brewery/recipes/get") {
+    throw { code: "unauthorized" };
+  }
+  if (msg.type === "brewery/recipes/get" && msg.recipe_id === "preview-poc-missing") {
+    throw { code: "recipe_not_found" };
+  }
   if (!Object.hasOwn(handlers, msg.type)) throw Error(msg.type);
   return handlers[msg.type](msg);
 };
@@ -212,7 +260,9 @@ if (blockerScenario || (brewHopRefinement && params.has("large"))) {
 if (buttonStyles) {
   // Load the focus declarations verbatim from the pinned HA frontend bundle.
   const sheet = new CSSStyleSheet();
-  sheet.replaceSync(await fetch("./ha-focus.css").then((response) => response.text()));
+  const response = await fetch("./ha-focus.css");
+  if (!response.ok) throw Error(`Failed to load ha-focus.css: HTTP ${response.status}`);
+  sheet.replaceSync(await response.text());
   document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
 }
 if (numericEditors || buttonStyles) {

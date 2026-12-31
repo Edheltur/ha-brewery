@@ -117,6 +117,8 @@ from .hop_calculation import (
     HopConfirmationStaleError,
     calculate_hop_draft,
 )
+from .hop_catalog import SIGNAL as HOP_CATALOG_SIGNAL
+from .hop_catalog import Snapshot, package_result
 from .instruments import SampleFormError
 from .planning import BatchNotFoundError, active_brews, run_planning_command
 from .preparation import async_send_preparation, selected_preparation
@@ -142,7 +144,6 @@ if TYPE_CHECKING:
     from ..models.generated.batch import Batch, HopCorrection
     from ..models.generated.beer_glassware import BeerGlass
     from ..models.generated.bjcp import BjcpCatalog, Style
-    from ..models.generated.hop_package import HopPackage
     from ..models.generated.hop_plan import HopPlanPackage
     from ..models.generated.ions import Ions
     from ..models.generated.recipe import Recipe
@@ -1701,21 +1702,49 @@ async def _async_search_hop_packages(
     connection.send_result(msg["id"], result)
 
 
-def _hop_package_result(document: StoredDocument[HopPackage]) -> HopPackageResult:
-    return {
-        "package": document.payload,
-        "revision": document.revision,
-        "presets": {
-            "home_temperature_c": -18,
-            "retail_packaging": "vacuum",
-            "home_packaging": "vacuum",
-        },
-    }
+@callback
+def _async_subscribe_hop_packages(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    msg_id = msg["id"]
+    task: asyncio.Task[None] | None = None
+
+    async def publish(storage: BreweryStorage | None) -> None:
+        snapshot = (
+            Snapshot(None, "hop_packages_unavailable")
+            if storage is None
+            else await storage.hop_catalog.snapshot()
+        )
+        if storage is hass.data.get(STORAGE):
+            connection.send_event(
+                msg_id, {"packages": snapshot.packages, "error": snapshot.error}
+            )
+
+    @callback
+    def refresh() -> None:
+        nonlocal task
+        if task is not None:
+            task.cancel()
+        task = hass.async_create_task(
+            publish(hass.data.get(STORAGE)), eager_start=False
+        )
+
+    remove_listener = async_dispatcher_connect(hass, HOP_CATALOG_SIGNAL, refresh)
+
+    @callback
+    def unsubscribe() -> None:
+        remove_listener()
+        if task is not None:
+            task.cancel()
+
+    connection.subscriptions[msg_id] = unsubscribe
+    connection.send_result(msg_id)
+    refresh()
 
 
 def _hop_package_command(
     store: DocumentStore, msg: dict[str, Any]
-) -> HopPackageResult | list[HopPackageResult] | HopPlanPackage | None:
+) -> HopPackageResult | HopPlanPackage | None:
     packages = HopPackages(store, packaged_loader())
     match msg["type"]:
         case "brewery/hop_packages/preview":
@@ -1726,14 +1755,10 @@ def _hop_package_command(
                 selection=msg.get("selection"),
                 preserve_selection="selection" not in msg,
             )
-        case "brewery/hop_packages/list":
-            return [_hop_package_result(document) for document in packages.list()]
         case "brewery/hop_packages/get":
-            return _hop_package_result(packages.get(msg["package_id"]))
+            return package_result(packages.get(msg["package_id"]))
         case "brewery/hop_packages/create":
-            return _hop_package_result(
-                packages.create(msg["facts"], msg.get("selection"))
-            )
+            return package_result(packages.create(msg["facts"], msg.get("selection")))
         case "brewery/hop_packages/update":
             document = packages.update(
                 msg["package_id"],
@@ -1742,7 +1767,7 @@ def _hop_package_command(
                 selection=msg.get("selection"),
                 preserve_selection="selection" not in msg,
             )
-            return _hop_package_result(document)
+            return package_result(document)
         case "brewery/hop_packages/delete":
             packages.delete(msg["package_id"], int(msg["expected_revision"]))
             return None
@@ -1762,6 +1787,17 @@ async def _async_hop_package(
             "hop_packages_unavailable",
             "Hop package storage is unavailable",
         )
+        return
+    if msg["type"] == "brewery/hop_packages/list":
+        snapshot = await storage.hop_catalog.snapshot(refresh=True)
+        if storage is not hass.data.get(STORAGE):
+            connection.send_error(
+                msg_id, "hop_packages_unavailable", "Catalog was unloaded"
+            )
+        elif snapshot.error is not None:
+            connection.send_error(msg_id, snapshot.error, "Could not read hop catalog")
+        else:
+            connection.send_result(msg_id, snapshot.packages)
         return
     try:
         result = await storage.async_run(partial(_hop_package_command, msg=msg))
@@ -1796,6 +1832,12 @@ async def _async_hop_package(
     except StorageFormatError as error:
         connection.send_error(msg_id, "invalid_storage", str(error))
     else:
+        if storage is hass.data.get(STORAGE) and msg["type"] in (
+            "brewery/hop_packages/create",
+            "brewery/hop_packages/update",
+            "brewery/hop_packages/delete",
+        ):
+            storage.hop_catalog.invalidate()
         connection.send_result(msg_id, result)
 
 
@@ -2308,6 +2350,7 @@ async def async_register_commands(hass: HomeAssistant) -> None:
         "brewery/hop_packages/search": _async_search_hop_packages,
         "brewery/hop_packages/preview": _async_hop_package,
         "brewery/hop_packages/list": _async_hop_package,
+        "brewery/hop_packages/subscribe": _async_subscribe_hop_packages,
         "brewery/hop_packages/get": _async_hop_package,
         "brewery/hop_packages/create": _async_hop_package,
         "brewery/hop_packages/update": _async_hop_package,
