@@ -302,11 +302,19 @@ module.exports = {
     await page.evaluate(() => fixture.holdCarbonationSave());
     await click("edit");
     await destination.fill("A pending correction");
-    const beforeHold = await destination.boundingBox();
+    const destinationPosition = () =>
+      destination.evaluate((input) => {
+        const bounds = input.getBoundingClientRect();
+        let host = input;
+        while (!host.closest("form")) host = host.getRootNode().host;
+        const editor = host.closest("form").getBoundingClientRect();
+        return [bounds.x - editor.x, bounds.y - editor.y, bounds.width, bounds.height];
+      });
+    const beforeHold = await destinationPosition();
     await click("save", form);
     await awaitWrite(14);
     await page.waitForTimeout(550);
-    assert.deepEqual(await destination.boundingBox(), beforeHold);
+    assert.deepEqual(await destinationPosition(), beforeHold);
     await destination.isDisabled().then(assert.ok);
     assert.ok(await form.locator("ha-textarea").getByRole("textbox").isDisabled());
     assert.ok(await (await action("save", form)).isDisabled());
