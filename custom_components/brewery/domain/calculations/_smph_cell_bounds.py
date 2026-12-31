@@ -1,5 +1,6 @@
 """Bounds for one kinetic cell with a monotone volume and bounded rates."""
 
+import logging
 from dataclasses import dataclass
 
 from ._smph_interval import Interval
@@ -12,6 +13,7 @@ from ._smph_model import (
     compose,
 )
 
+_LOGGER = logging.getLogger(__name__)
 _ZERO = Interval.point(0)
 _ONE = Interval.point(1)
 _KELVIN_OFFSET = Interval.point("273.15")
@@ -150,21 +152,60 @@ def immersion_cell_bounds(
     right: ImmersionNode,
     *,
     weight_convex: bool,
+    tight: bool = False,
 ) -> tuple[TransitionBounds, Interval]:
     """Integrate convex Arrhenius rates on a no-withdrawal immersion cell."""
     two = Interval.point(2)
 
-    def integral(first: Interval, mid: Interval, last: Interval) -> Interval:
-        return duration * Interval(mid.low, ((first + last) / two).high)
+    left_kelvin = left.temperature + _KELVIN_OFFSET
+    right_kelvin = right.temperature + _KELVIN_OFFSET
+    left_delta = left.temperature - Interval.point(20)
+    right_delta = right.temperature - Interval.point(20)
 
-    a = (_ZERO - integral(left.k1, middle.k1, right.k1)).exp()
-    d = (_ZERO - integral(left.k2, middle.k2, right.k2)).exp()
-    k1 = Interval(right.k1.low, left.k1.high)
-    k2 = Interval(right.k2.low, left.k2.high)
-    decay = duration * duration / two * k1 * k2 * Interval((a * d).low, _ONE.high)
+    def integral(
+        first: Interval, mid: Interval, last: Interval, energy: int
+    ) -> Interval:
+        trapezoid = (first + last) / two
+        ordinary = duration * Interval(mid.low, trapezoid.high)
+        if not tight or right_delta.low <= 0:
+            return ordinary
+        # The trapezoid for 1/x bounds log(delta_left / delta_right).
+        rate_step = (
+            (left_delta - right_delta) * (_ONE / left_delta + _ONE / right_delta) / two
+        )
+        derivative_change = first * left_delta / (
+            left_kelvin * left_kelvin
+        ) - last * right_delta / (right_kelvin * right_kelvin)
+        correction = rate_step * Interval.point(energy) * derivative_change
+        hermite = duration * (
+            trapezoid
+            - Interval(_ZERO.low, max(_ZERO.high, correction.high)) / Interval.point(12)
+        )
+        simpson = (
+            duration * (first + Interval.point(4) * mid + last) / Interval.point(6)
+        )
+        low, high = max(ordinary.low, hermite.low), min(ordinary.high, simpson.high)
+        if low <= high:
+            return Interval(low, high)
+        _LOGGER.warning("Disjoint SMPH immersion integral bounds for energy %d", energy)
+        return ordinary
+
+    aa = integral(left.k1, middle.k1, right.k1, AA_ARRHENIUS[1])
+    iaa = integral(left.k2, middle.k2, right.k2, IAA_ARRHENIUS[1])
+    a, d = (_ZERO - aa).exp(), (_ZERO - iaa).exp()
+    if tight:
+        # J is the ordered cross integral of k1(s) and k2(t).
+        # With q the endpoint ratio of k2/k1, q*J' <= J <= J'.
+        q = right.k2 * left.k1 / (right.k1 * left.k2)
+        ordered = aa * iaa * Interval((q / (_ONE + q)).low, (_ONE / two).high)
+        decay = ordered * Interval((a * d).low, _ONE.high)
+    else:
+        k1 = Interval(right.k1.low, left.k1.high)
+        k2 = Interval(right.k2.low, left.k2.high)
+        decay = duration * duration / two * k1 * k2 * Interval((a * d).low, _ONE.high)
     b = _fraction(_ONE - a - decay)
     elapsed = (
-        integral(left.weight, middle.weight, right.weight)
+        integral(left.weight, middle.weight, right.weight, CONTACT_ARRHENIUS[1])
         if weight_convex
         else duration * Interval(right.weight.low, left.weight.high)
     )

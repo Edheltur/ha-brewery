@@ -30,6 +30,28 @@ class Interval:
         )
 
     def __mul__(self, other: Interval) -> Interval:
+        if self.low >= 0:
+            if other.low >= 0:
+                return Interval(
+                    _DOWN.multiply(self.low, other.low),
+                    _UP.multiply(self.high, other.high),
+                )
+            if other.high <= 0:
+                return Interval(
+                    _DOWN.multiply(self.high, other.low),
+                    _UP.multiply(self.low, other.high),
+                )
+        elif self.high <= 0:
+            if other.low >= 0:
+                return Interval(
+                    _DOWN.multiply(self.low, other.high),
+                    _UP.multiply(self.high, other.low),
+                )
+            if other.high <= 0:
+                return Interval(
+                    _DOWN.multiply(self.high, other.high),
+                    _UP.multiply(self.low, other.low),
+                )
         corners = (
             (self.low, other.low),
             (self.low, other.high),
@@ -54,7 +76,7 @@ class Interval:
         # Decimal exp is correctly rounded to nearest, including subnormal
         # results. Its adjacent context values enclose the exact result.
         lower = _NEAREST.exp(self.low)
-        upper = _NEAREST.exp(self.high)
+        upper = lower if self.low == self.high else _NEAREST.exp(self.high)
         return Interval(max(Decimal(0), _DOWN.next_minus(lower)), _UP.next_plus(upper))
 
     def ln(self) -> Interval:

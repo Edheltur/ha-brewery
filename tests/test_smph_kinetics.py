@@ -16,7 +16,9 @@ from custom_components.brewery.domain.calculations.hot_wort_profile import (
 )
 
 
-def _reference(profile: HotProfile, start: float) -> tuple[float, ...]:
+def _reference(
+    profile: HotProfile, start: float, *, step_limit: float = 0.001
+) -> tuple[float, ...]:
     # RK4 on AA and IAA concentrations, expressed per initial liter. With
     # zero evaporation the dilution term cancels, including at depletion.
     aa, iaa, withdrawn, time = 1.0, 0.0, 0.0, 0.0
@@ -27,7 +29,7 @@ def _reference(profile: HotProfile, start: float) -> tuple[float, ...]:
         if beginning >= curve.end:
             continue
         volume = span.volume_l(beginning)
-        steps = ceil((curve.end - beginning) / 0.001)
+        steps = ceil((curve.end - beginning) / step_limit)
         h = (curve.end - beginning) / steps
 
         def slope(
@@ -61,7 +63,8 @@ def _reference(profile: HotProfile, start: float) -> tuple[float, ...]:
             iaa += di
             withdrawn += dout
             time += du
-        retained *= span.volume_l(curve.end) / volume
+        if span.flow_l_min:
+            retained *= span.volume_l(curve.end) / volume
     return aa * retained, iaa * retained, withdrawn, time
 
 

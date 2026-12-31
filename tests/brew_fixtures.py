@@ -4,10 +4,9 @@ import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from schema_support import stock_example
-
 from custom_components.brewery.domain.tempered_volumes import recalculate_volume_l
 from scripts.catalog_validation.schemas import SCHEMAS
+from tests.schema_support import stock_example
 
 
 def measurement_process() -> dict:
@@ -267,3 +266,90 @@ def completed_brew_with_mash_water_on_heating() -> dict:
         ),
     )
     return batch
+
+
+def magnum_reconstruction_recipe(recipe):
+    """Populate the shared recipe for the Magnum calculation reconstruction."""
+    temperature = {"unit": "C", "value": 65}
+    recipe["mash"] = {
+        "name": "Mash",
+        "grain_temperature": temperature,
+        "mash_steps": [
+            {
+                "name": kind,
+                "type": kind,
+                "step_temperature": temperature,
+                "step_time": {"value": 10, "unit": "min"},
+                "amount": {"value": volume, "unit": "l"},
+            }
+            for kind, volume in (("infusion", 23), ("sparge", 17))
+        ],
+    }
+    recipe.update(
+        name="Magnum reconstruction",
+        type="all grain",
+        batch_size={"value": 25, "unit": "l"},
+        original_gravity={"value": 1.072, "unit": "sg"},
+        boil={
+            "boil_time": {"value": 60, "unit": "min"},
+            "pre_boil_size": {"value": 31.5, "unit": "l"},
+        },
+    )
+    recipe["ingredients"]["hop_additions"] = [
+        {
+            "name": "Magnum",
+            "form": "pellet",
+            "alpha_acid": {"value": 13.1, "unit": "%"},
+            "amount": {"value": 29.5, "unit": "g"},
+            "timing": {
+                "use": "add_to_boil",
+                "time": {"value": 60, "unit": "min"},
+            },
+        }
+    ]
+    recipe["ingredients"]["fermentable_additions"].append(
+        {
+            "name": "Lactose",
+            "color": {"value": 0, "unit": "EBC"},
+            "type": "sugar",
+            "amount": {"value": 560, "unit": "g"},
+            "yield": {"fine_grind": {"value": 100, "unit": "%"}},
+            "timing": {
+                "use": "add_to_boil",
+                "time": {"value": 10, "unit": "min"},
+            },
+        }
+    )
+    return recipe
+
+
+def magnum_reconstruction_package():
+    """Return the Magnum package inputs used for planning and refinement."""
+    dates = {
+        field: {
+            "value": f"2026-{month}",
+            "precision": "month",
+            "source": "reported",
+        }
+        for field, month in (
+            ("industrial_packed", "10"),
+            ("retail_repacked", "11"),
+        )
+    }
+    return {
+        "name": "Magnum",
+        "observed_on": "2026-12-30",
+        "declared_aa_pct": 13.1,
+        "form": {"kind": "pellet", "source": "reported"},
+        "growing_origin": {"country_code": "DE"},
+        # Synthetic exact day reproducing the former Dec 1–30 midpoint.
+        "purchased": {
+            "value": "2026-12-15",
+            "precision": "day",
+            "source": "reported",
+        },
+        "harvest_year": {"value": 2026, "source": "reported"},
+        "retail_storage": {"temperature_c": 4},
+        "home_storage": {"temperature_c": -18, "packaging": "vacuum"},
+        **dates,
+    }

@@ -9,6 +9,25 @@ from custom_components.brewery.domain.calculations._smph_interval import Interva
 
 
 class TestCellBounds(TestCase):
+    def test_outward_products_include_all_corners_for_each_sign(self) -> None:
+        intervals = (
+            Interval(Decimal("-3.481196261242542117233321932513912"), Decimal("-1")),
+            Interval(Decimal("-2"), Decimal("0")),
+            Interval.point(0),
+            Interval(Decimal("0"), Decimal("2")),
+            Interval(Decimal("1"), Decimal("2.17974413521451062192105131644256")),
+            Interval(Decimal("-2"), Decimal("3")),
+        )
+        with localcontext() as context:
+            context.prec = 80
+            for first in intervals:
+                for second in intervals:
+                    output = first * second
+                    for a in (first.low, first.high):
+                        for b in (second.low, second.high):
+                            self.assertLessEqual(output.low, a * b)
+                            self.assertGreaterEqual(output.high, a * b)
+
     def test_equal_rate_isothermal_composition_contains_analytic_solution(self) -> None:
         rate = Interval.point("0.12")
         cell = cell_bounds(Interval.point(1), rate, rate, Interval.point(1))

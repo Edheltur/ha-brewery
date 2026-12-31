@@ -24,6 +24,7 @@ from .smph_kinetic_bounds import (
     BoundsFailure,
     HotKineticBounds,
     prepare_hot_kinetic_bounds,
+    supports_tight_immersion,
 )
 from .smph_kinetics import HotKinetics, prepare_hot_kinetics
 
@@ -643,6 +644,15 @@ class _GridContinuation:
         return replace(narrowed, regrid=self)
 
 
+def _support_densities(
+    profile: HotProfile, initial: int, refinement: tuple[int, ...]
+) -> tuple[int, ...]:
+    densities = (initial, *refinement)
+    if initial == 32 and supports_tight_immersion(profile):
+        return (4, *densities)
+    return densities
+
+
 def find_closest_hop_scale(
     profile: HotProfile | None,
     portions: tuple[HopPortion, ...],
@@ -723,7 +733,9 @@ def find_closest_hop_scale(
 
     support = _Anchor(anchor, anchor_bounds, narrow_anchor)
 
-    support_densities = (cells_per_minute, *refine_cells_per_minute)
+    support_densities = _support_densities(
+        profile, cells_per_minute, refine_cells_per_minute
+    )
     densities = support_densities
     if kinetic_bounds:
         # Reuse the tightest completed pass first for the next chemistry.

@@ -36,7 +36,7 @@ from ._smph_profile_bounds import (
     exact_temperatures,
     rational_bounds,
 )
-from .hot_wort_profile import HotProfile, HotProfileInputs, span_times
+from .hot_wort_profile import CoolingMethod, HotProfile, HotProfileInputs, span_times
 
 
 class BoundsFailure(StrEnum):
@@ -138,6 +138,22 @@ def _integration_times(
     return start, stop
 
 
+def supports_tight_immersion(profile: HotProfile) -> bool:
+    """Check the Arrhenius derivative assumptions over the whole modeled span."""
+    inputs = profile.inputs
+    if (
+        inputs is None
+        or inputs.method != CoolingMethod.IMMERSION
+        or inputs.samples
+        or any(span.flow_l_min for span in profile.spans)
+        or inputs.boiling_c <= 50
+    ):
+        return False
+    # The model cools monotonically from boiling_c to 50 C in a 20 C bath.
+    hottest = P(inputs.boiling_c) + P("273.15")
+    return (P(CONTACT_ARRHENIUS[1]) / hottest).low >= 12
+
+
 def _integrate_piece(
     law: ExactTemperature,
     start: Interval,
@@ -150,6 +166,7 @@ def _integrate_piece(
     depletion: Interval | None,
     grid: int,
     budget: WorkBudget,
+    tight: bool = False,
 ) -> _Piece:
     if law.boiling and not flow.high:
         temperature = law.at(start)
@@ -231,6 +248,7 @@ def _integrate_piece(
                     node,
                     midpoint,
                     next_node,
+                    tight=tight,
                     weight_convex=temperature.high <= THETA.low
                     and kelvin.high < CONTACT_ARRHENIUS[1] / 2,
                 )
@@ -271,6 +289,7 @@ def _prepare(
     profile: HotProfile, inputs: HotProfileInputs, grid: int, budget: WorkBudget
 ) -> HotKineticBounds:
     laws = exact_temperatures(inputs)
+    tight = supports_tight_immersion(profile)
     evaporation = P(inputs.evaporation_l_hour) / P(60)
     volume = P(inputs.post_boil_l)
     intervals = []
@@ -322,6 +341,7 @@ def _prepare(
                 depletion=depletion,
                 grid=grid,
                 budget=budget,
+                tight=tight,
             )
             intervals.append(
                 KineticBounds(first, last, piece.transition, piece.elapsed)
