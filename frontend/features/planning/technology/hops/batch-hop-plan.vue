@@ -205,7 +205,6 @@ function confirmPin(row: Row) {
 const resultHeading = useTemplateRef<HTMLElement>("resultHeading");
 const basisPanel = useTemplateRef<HTMLElement>("basisPanel");
 const comparisonActions = useTemplateRef<HTMLElement>("comparisonActions");
-const saveButton = useTemplateRef<HTMLElement>("saveButton");
 const calculationRequest = computed(() => {
   const snapshot = base.value;
   if (
@@ -352,7 +351,7 @@ const recommendationChanges = computed(
 function applyRecommendation() {
   const grams = recommendation.value?.grams;
   if (!grams || !canApplyRecommendation.value || blocked.value || calculationPending.value) return;
-  saveButton.value?.focus({ preventScroll: true });
+  resultHeading.value?.focus();
   applyGrams(grams, format.value);
 }
 
@@ -1206,7 +1205,6 @@ const showCalculation = useDelayedPending(() => calculationPending.value);
         </div>
         <div class="actions">
           <ha-button
-            ref="saveButton"
             type="button"
             appearance="filled"
             variant="brand"

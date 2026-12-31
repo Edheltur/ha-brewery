@@ -211,6 +211,12 @@ async function open(page, url, language, dark, mode) {
       );
       await apply.click();
       await proposal.waitFor({ state: "detached" });
+      assert.equal(
+        await card
+          .locator(".calculation h4")
+          .evaluate((node) => node.getRootNode().activeElement === node),
+        true,
+      );
       await page.waitForFunction(
         () => window.fixture.hopCalculation?.draft.additions[0].grams === 35,
       );
