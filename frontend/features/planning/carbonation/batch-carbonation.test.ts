@@ -2654,7 +2654,7 @@ it("uses the assignment ID for setpoints even when a valve is assigned again", a
   ]);
   const setpoint = () =>
     [...ui.root.querySelectorAll(".metric-card")].find(
-      (card) => card.querySelector("dt")?.textContent === "Spunding setpoint",
+      (card) => card.querySelector("dt")?.textContent === "Recorded spunding setpoint",
     );
   const value = () => setpoint()?.querySelector("dd")?.textContent?.trim();
   await ui.click(/^A$/);

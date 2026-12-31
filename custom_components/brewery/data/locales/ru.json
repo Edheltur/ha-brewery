@@ -1555,6 +1555,8 @@
     "manual_temperature_source": "Ручной замер",
     "temperature_reading": "Замер температуры",
     "regulator_setting": "Настройка редуктора",
+    "gravity_linked": "SG связанного брожения",
+    "recorded_spunding_setting": "Записанный порог шпунта",
     "co2_supply": "Подача CO₂",
     "recorded_without_device": "Записано без устройства",
     "regulator_disconnected": "Редуктор отключён",

@@ -1555,6 +1555,8 @@
     "manual_temperature_source": "Manual reading",
     "temperature_reading": "Temperature reading",
     "regulator_setting": "Regulator setting",
+    "gravity_linked": "Linked fermentation SG",
+    "recorded_spunding_setting": "Recorded spunding setpoint",
     "co2_supply": "CO₂ supply",
     "recorded_without_device": "Recorded without a device",
     "regulator_disconnected": "Regulator disconnected",

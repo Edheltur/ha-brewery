@@ -134,7 +134,7 @@ module.exports = {
     await page.evaluate(() => registerPrimingControls());
     await click("new");
     await click("cancel");
-    await editor.getByRole("button", { name: /#forced-a/ }).click();
+    await editor.locator('[data-session-id="forced-a"]').click();
     const history = editor.locator("ha-expansion-panel").filter({
       has: page.getByText(await label("history"), { exact: true }),
     });
@@ -245,6 +245,9 @@ module.exports = {
     await low.waitFor({ state: "hidden" });
     await balance.waitFor();
     await click("forced_accept");
+    const liquid = await metric("forced_liquid");
+    await liquid.getByText(language === "ru" ? "13 г" : "13 g", { exact: true }).waitFor();
+    assert.equal(await (await metric("forced_required")).count(), 0);
     await click("forced_balance");
     assert.equal(await cylinder.evaluate((node) => node.value), "__none__");
     await choose(cylinder, short);

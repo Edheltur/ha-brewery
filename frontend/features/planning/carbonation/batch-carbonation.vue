@@ -2426,7 +2426,7 @@ function acknowledgeInterrupted() {
                 >
               </template>
             </MetricCard>
-            <MetricCard v-if="spunding" :label="t('fermentation_source')">
+            <MetricCard v-if="spunding" :label="t('gravity_linked')">
               {{
                 linkedGravity.sg === undefined
                   ? t("unknown")
@@ -2453,7 +2453,7 @@ function acknowledgeInterrupted() {
                 >
               </template>
             </MetricCard>
-            <MetricCard :label="t('spunding_setting')">
+            <MetricCard :label="t('recorded_spunding_setting')">
               {{
                 spundingSetting?.pressure_bar === undefined
                   ? t("unknown")
@@ -2692,6 +2692,16 @@ function acknowledgeInterrupted() {
       </template>
     </template>
 
+    <template v-if="form === 'forced_mass' && session?.forced_co2 && !forcedAccepted">
+      <p>
+        {{ t(forcedPartial === undefined ? "forced_required" : "forced_liquid") }} ·
+        {{ forcedGrams(session.forced_co2.calculation.required_g ?? forcedPartial) }}
+      </p>
+      <p v-if="session.forced_co2.calculation.reason">
+        {{ t("forced_" + session.forced_co2.calculation.reason) }}
+      </p>
+      <p v-if="session.forced_co2.calculation.limited_estimate">{{ t("forced_limited") }}</p>
+    </template>
     <p v-if="form === 'forced_mass' && forcedSnapshotMismatch">{{ t("forced_basis_mismatch") }}</p>
     <ha-expansion-panel
       v-if="
