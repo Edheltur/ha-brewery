@@ -76,8 +76,8 @@ module.exports = {
         states: {
           ...client.states,
           [reserve]: {
-            ...client.states[reserve],
             entity_id: reserve,
+            state: "11.0871453394",
             attributes: {
               friendly_name: "CO₂ Reserve Cylinder · Fermentation and Packaging Station",
             },
