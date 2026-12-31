@@ -28,6 +28,7 @@ const signatures = {
 
 function monitor(page, origin) {
   const failures = [];
+  const headers = [];
   page.on("pageerror", (error) => failures.push(error.message));
   page.on("console", (log) => {
     if (log.type() === "error") failures.push(log.text());
@@ -40,13 +41,21 @@ function monitor(page, origin) {
   page.on("request", (request) => {
     if (!request.url().startsWith(origin)) failures.push(request.url());
     const url = new URL(request.url());
-    if (url.username || url.password || "authorization" in request.headers())
-      failures.push("Credentials in gallery request");
+    if (url.username || url.password) failures.push("Credentials in gallery URL");
+    headers.push(
+      request.allHeaders().then((values) => {
+        if ("authorization" in values || "cookie" in values)
+          failures.push("Credentials in gallery request");
+      }),
+    );
   });
   page.on("response", (response) => {
     if (response.status() >= 400) failures.push(response.status() + " " + response.url());
   });
-  return failures;
+  return async () => {
+    await Promise.all(headers);
+    return failures;
+  };
 }
 
 function route(id, mode = "", params = "") {
@@ -65,6 +74,17 @@ async function assertReadOnlyBoot(card) {
       /^(brewery\/.+\/(get|list|subscribe|report|preview_grain)|fermentation\/batches)$/,
     );
   }
+}
+
+async function expectMetric(session, label, value) {
+  const metricValue = session.locator(
+    `.metric-card:has(dt:text-is("${label}")) > dd:first-of-type`,
+  );
+  const line = session.getByText(`${label} · ${value}`, { exact: true });
+  const display = metricValue.or(line);
+  await display.waitFor();
+  const text = (await display.innerText()).replace(/\s+/g, " ").trim();
+  assert.equal(text, (await metricValue.count()) ? value : `${label} · ${value}`);
 }
 
 async function assertScene(frame, id) {
@@ -90,22 +110,12 @@ async function assertScene(frame, id) {
       assert.equal(await card.locator("fieldset.carbonation ha-list-item-button").count(), 2);
     if (id === "priming-saved") {
       const session = card.locator("fieldset.carbonation");
-      const expectMetric = async (label, value) => {
-        const metricValue = session.locator(
-          `.metric-card:has(dt:text-is("${label}")) > dd:first-of-type`,
-        );
-        const line = session.getByText(`${label} · ${value}`, { exact: true });
-        const display = metricValue.or(line);
-        await display.waitFor();
-        const text = (await display.innerText()).replace(/\s+/g, " ").trim();
-        assert.equal(text, (await metricValue.count()) ? value : `${label} · ${value}`);
-      };
-      await expectMetric("Calculated dose", "104 g");
-      await expectMetric("Added", "0 g");
+      await expectMetric(session, "Calculated dose", "104 g");
+      await expectMetric(session, "Added", "0 g");
       await session.getByRole("button", { name: "Calculation details", exact: true }).click();
       await session.getByText(/^Atmospheric fermentation estimate · /).waitFor();
       await session.getByText("20 °C", { exact: true }).waitFor();
-      await expectMetric("Residual CO₂", "0.8 vols");
+      await expectMetric(session, "Residual CO₂", "0.8 vols");
       assert.equal(await session.evaluate(() => fixture.carbonationWrites.length), 0);
     }
     if (id === "read-only") {
@@ -173,7 +183,11 @@ async function parity(browser, reference, id, query, selector) {
       .waitFor();
     const build = await page.locator("#build").innerText();
     if (process.env.BREW_PREVIEW_SHA && process.env.BREW_PREVIEW_HA) {
-      assert.equal(build, `${process.env.BREW_PREVIEW_SHA} · ${process.env.BREW_PREVIEW_HA}`);
+      const sha = process.env.BREW_PREVIEW_SHA;
+      const label = ` · ${process.env.BREW_PREVIEW_HA}`;
+      const expected = [sha + label];
+      if (!process.env.CI) expected.push(sha + " (working tree)" + label);
+      assert.ok(expected.includes(build), `Unexpected build metadata: ${build}`);
       console.log(JSON.stringify({ build }));
     }
     for (const id of registration) {
@@ -187,9 +201,8 @@ async function parity(browser, reference, id, query, selector) {
     await page.reload();
     const primingFrame = page.frameLocator("iframe");
     const russianPriming = primingFrame.locator("fieldset.carbonation");
-    await russianPriming.getByText(/^Расчётная навеска(?: · 104 г)?$/).waitFor();
-    await russianPriming.getByText(/^(?:Расчётная навеска · )?104 г$/).waitFor();
-    await russianPriming.getByText(/^(?:Внесено · )?0 г$/).waitFor();
+    await expectMetric(russianPriming, "Расчётная навеска", "104 г");
+    await expectMetric(russianPriming, "Внесено", "0 г");
     assert.deepEqual(
       await primingFrame.locator('html[data-scene="priming-saved"]').evaluate((root) => ({
         width: innerWidth,
@@ -245,7 +258,7 @@ async function parity(browser, reference, id, query, selector) {
     await bare.goForward();
     await bare.getByRole("heading", { name: "Dry stout" }).waitFor();
     await bare.waitForLoadState("networkidle");
-    assert.deepEqual(bareFailures, []);
+    assert.deepEqual(await bareFailures(), []);
 
     await page.goto(route("carbonation-new", "gallery/"));
     frame = page.frameLocator("iframe");
@@ -295,7 +308,7 @@ async function parity(browser, reference, id, query, selector) {
     await assertScene(frame, "priming-saved");
     assert.equal(await priming.evaluate(() => fixture.carbonationWrites.length), 0);
     await page.waitForLoadState("networkidle");
-    assert.deepEqual(failures, []);
+    assert.deepEqual(await failures(), []);
 
     await page.goto(route("unknown", "gallery/"));
     await page.getByRole("alert").getByText("Unknown scenario: unknown", { exact: true }).waitFor();
