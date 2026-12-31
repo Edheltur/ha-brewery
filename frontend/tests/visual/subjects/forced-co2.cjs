@@ -249,9 +249,12 @@ module.exports = {
     await click("cancel");
     await editor.locator('[data-session-id="forced-a"]').click();
     const history = editor.locator("ha-expansion-panel").filter({
-      has: page.getByText(await label("history"), { exact: true }),
+      has: page.locator(".journal-entry"),
     });
-    const opener = history.getByRole("button", { name: await label("history"), exact: true });
+    const opener = history.getByRole("button", {
+      name: `${await label("history")} (1)`,
+      exact: true,
+    });
     await opener.focus();
     await opener.press("Enter");
     await opener.and(history.locator('[aria-expanded="true"]')).waitFor();

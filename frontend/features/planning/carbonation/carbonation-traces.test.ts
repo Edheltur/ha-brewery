@@ -60,10 +60,13 @@ it("keeps a CO₂ marker with and without numeric pressure and keeps the regulat
   expect(root.querySelector('[role="img"]')).toBeNull();
   expect(draw).not.toHaveBeenCalled();
 
-  const off = "2026-12-26T07:10:00Z";
   const on = "2026-12-26T07:30:00Z";
+  regulator.value = [{ started_at: started, ended_at: started, pressure_bar: 0 }];
+  await nextTick();
+  expect(root.querySelector('[role="img"]')).toBeNull();
+  expect(root.textContent).toContain("Regulator setting · 0 bar");
   regulator.value = [
-    { started_at: started, ended_at: off, pressure_bar: 1.5 },
+    { started_at: started, ended_at: started, pressure_bar: 0 },
     { started_at: on, ended_at: "2026-12-26T08:00:00Z", pressure_bar: 2 },
   ];
   await vi.waitFor(() => expect(draw).toHaveBeenCalled());
@@ -74,9 +77,8 @@ it("keeps a CO₂ marker with and without numeric pressure and keeps the regulat
   expect(chart.series).toEqual([
     expect.objectContaining({
       data: [
-        { x: Date.parse(started), y: 1.5 },
-        { x: Date.parse(off), y: 1.5 },
-        { x: Date.parse(off), y: null },
+        { x: Date.parse(started), y: 0 },
+        { x: Date.parse(started), y: null },
         { x: Date.parse(on), y: 2 },
         { x: Date.parse("2026-12-26T08:00:00Z"), y: 2 },
       ],
@@ -87,6 +89,28 @@ it("keeps a CO₂ marker with and without numeric pressure and keeps the regulat
   await nextTick();
   expect(root.querySelector('[role="img"]')).toBeNull();
   expect(root.querySelector("time")?.dateTime).toBe("2026-12-26T07:20:00.000Z");
+  draw.mockClear();
+  session.value = {
+    id: "spunding",
+    method: "spunding",
+    started_at: started,
+    ended_at: started,
+    facts: [{ id: "setting", kind: "spunding_setting", at: started, pressure_bar: 0 }],
+  };
+  await nextTick();
+  expect(root.querySelector('[role="img"]')).toBeNull();
+  expect(root.textContent).toContain("Spunding setpoint · 0 bar");
+  session.value = { ...session.value, ended_at: on };
+  await vi.waitFor(() =>
+    expect(draw.mock.lastCall?.[0].series).toEqual([
+      expect.objectContaining({
+        data: [
+          { x: Date.parse(started), y: 0 },
+          { x: Date.parse(on), y: 0 },
+        ],
+      }),
+    ]),
+  );
 });
 
 type Session = NonNullable<Commands["brewery/carbonation/save"]["request"]["session"]>;
@@ -97,10 +121,11 @@ const entity = "sensor.a_sg";
 const history = "history/history_during_period";
 const stats = "recorder/statistics_during_period";
 const lookup = "fermentation/batches";
+const manualAt = "2026-12-26T07:25:00.000Z";
 const manual = {
   name: "Manual SG 20/20",
   type: "scatter",
-  data: [{ x: Date.parse(at), y: 1.021 }],
+  data: [{ x: Date.parse(manualAt), y: 1.021 }],
 };
 const detailed = {
   name: "Recorded states",
@@ -146,7 +171,7 @@ function mountGravity(independentContext = false, keepMounted = false) {
     id: "spunding",
     method: "spunding",
     started_at: start,
-    facts: [{ id: "manual", kind: "gravity_reading", sg_20_20: 1.021, at }],
+    facts: [{ id: "manual", kind: "gravity_reading", sg_20_20: 1.021, at: manualAt }],
   });
   const visible = shallowRef(true);
   const root = document.body.appendChild(document.createElement("main"));
@@ -189,6 +214,13 @@ function mountGravity(independentContext = false, keepMounted = false) {
   const calls = (type: string) =>
     callWS.mock.calls.map(([request]) => request).filter((request) => request.type === type);
   const series = () => draw.mock.lastCall?.[0].series;
+  const expectManualOnly = () => {
+    expect(root.textContent).not.toContain("Physical sample freshness unknown");
+    expect(root.querySelector('[role="img"]')).toBeNull();
+    expect(root.querySelector(".chart-values")?.textContent).toMatch(
+      /Manual SG 20\/20.*1\.021.*SG/,
+    );
+  };
   const state = (id: string, value: string, last_updated = at) => {
     client.value = {
       ...client.value,
@@ -210,6 +242,7 @@ function mountGravity(independentContext = false, keepMounted = false) {
     connection,
     calls,
     series,
+    expectManualOnly,
     state,
   };
 }
@@ -246,7 +279,7 @@ it("rechecks the exact permission after empty History before it requests Statist
   pending.resolve({});
   await vi.waitFor(() => expect(ui.calls(lookup)).toHaveLength(3));
   expect(ui.calls(stats)).toEqual([]);
-  await vi.waitFor(() => expect(ui.series()).toEqual([manual]));
+  await vi.waitFor(() => ui.expectManualOnly());
 });
 
 async function settleChart() {
@@ -277,11 +310,11 @@ it.each([false, true])(
     pending.resolve({ [entity]: [bucket] });
     const lookups = fixedProps ? 3 : 4;
     await vi.waitFor(() => expect(ui.calls(lookup)).toHaveLength(lookups));
-    await vi.waitFor(() => expect(ui.series()).toEqual([manual]));
+    await vi.waitFor(() => ui.expectManualOnly());
     const before = draw.mock.calls.length;
     finalGate.resolve({ batches: [], recorder: true });
     await settleChart();
-    await vi.waitFor(() => expect(ui.series()).toEqual([manual]));
+    await vi.waitFor(() => ui.expectManualOnly());
     expect(
       draw.mock.calls
         .slice(before)
@@ -340,7 +373,7 @@ it.each(["legacy", "duplicate", "missing", "no recorder"] as const)(
     if (reason === "no recorder") ui.authorized.recorder = false;
     ui.mount();
     await vi.waitFor(() => {
-      expect(ui.series()).toEqual([manual]);
+      ui.expectManualOnly();
       expect(ui.calls(lookup)).toHaveLength(reason === "legacy" ? 0 : 1);
     });
     expect(ui.calls(history)).toEqual([]);
@@ -488,8 +521,10 @@ it.each(["same", "denied", "shorter"] as const)(
     held.resolve(old);
     await settleChart();
 
-    const expected = change === "denied" ? [manual] : [manual, detailed];
-    await vi.waitFor(() => expect(ui.series()).toEqual(expected));
+    await vi.waitFor(() => {
+      if (change === "denied") ui.expectManualOnly();
+      else expect(ui.series()).toEqual([manual, detailed]);
+    });
     expect(ui.calls(history)).toEqual([
       expect.objectContaining({ entity_ids: [entity], start_time: start, end_time: finish }),
       ...(change === "shorter"
@@ -612,13 +647,9 @@ it("shares the session interval and plots edited finals independently of late hi
     final_measurements: { temperature_c: 5 },
   };
   await vi.waitFor(() => expect(chart("°C")?.xaxis).toMatchObject(range(corrected)));
-  expect(chart("bar")?.xaxis).toMatchObject(range(corrected));
-  expect(chart("bar")?.series).toEqual([trace(reading, 0.8)]);
+  expect(root.querySelectorAll('[role="img"]')).toHaveLength(1);
+  await vi.waitFor(() => expect(root.textContent).toContain("Замер давления · 0,8 бар"));
   expect(chart("°C")?.series).toContainEqual(trace(corrected, 5));
-  expect(chart("bar")?.yaxis).toMatchObject({
-    min: expect.closeTo(0.75),
-    max: expect.closeTo(0.85),
-  });
 
   callWS.mockClear();
   draw.mockClear();
@@ -636,11 +667,9 @@ it("shares the session interval and plots edited finals independently of late hi
     final_measurements: { pressure_bar: 0 },
   };
   await vi.waitFor(() =>
-    expect(chart("bar")).toMatchObject({
-      xaxis: { min: Date.parse(ended) - 60_000, max: Date.parse(ended) + 60_000 },
-      series: [trace(ended, 0)],
-    }),
+    expect(root.textContent).toContain("Итоговое избыточное давление · 0 бар"),
   );
+  expect(draw).not.toHaveBeenCalled();
 
   const opened = Date.now();
   session.value = {
@@ -649,6 +678,8 @@ it("shares the session interval and plots edited finals independently of late hi
     facts: [
       { id: "first", kind: "temperature_reading", at: started, temperature_c: 20 },
       { id: "sg", kind: "gravity_reading", at: reading, sg_20_20: 1.015 },
+      { id: "sg-2", kind: "gravity_reading", at: gas, sg_20_20: 1.015 },
+      { id: "t-2", kind: "temperature_reading", at: gas, temperature_c: 20 },
     ],
   };
   await vi.waitFor(() => expect(chart("SG")?.xaxis).toMatchObject({ min: Date.parse(started) }));
@@ -662,7 +693,7 @@ it("shares the session interval and plots edited finals independently of late hi
   });
 });
 
-it("takes a shared current-time snapshot on display redraws and late calculations", async () => {
+it("keeps a shared interval on display redraws and late calculations", async () => {
   draw.mockClear();
   const started = Date.parse("2026-12-26T14:15:00Z");
   const halfHour = 30 * 60_000;
@@ -690,6 +721,24 @@ it("takes a shared current-time snapshot on display redraws and late calculation
       },
       { id: "p", kind: "pressure_reading", at: new Date(started).toISOString(), pressure_bar: 0.8 },
       { id: "sg", kind: "gravity_reading", at: new Date(started).toISOString(), sg_20_20: 1.02 },
+      {
+        id: "sg-2",
+        kind: "gravity_reading",
+        at: new Date(started + 1000).toISOString(),
+        sg_20_20: 1.02,
+      },
+      {
+        id: "t-2",
+        kind: "temperature_reading",
+        at: new Date(started + 1000).toISOString(),
+        temperature_c: 20,
+      },
+      {
+        id: "p-2",
+        kind: "pressure_reading",
+        at: new Date(started + 1000).toISOString(),
+        pressure_bar: 0.8,
+      },
     ],
   });
   const regulator: never[] = [];
@@ -714,7 +763,8 @@ it("takes a shared current-time snapshot on display redraws and late calculation
       for (const chart of charts) expect(chart.xaxis).toMatchObject({ min: started, max: end });
     });
   }
-  await check(clock);
+  const snapshot = clock;
+  await check(snapshot);
   for (const update of [
     { language: "ru" },
     { themes: { darkMode: true } },
@@ -722,12 +772,12 @@ it("takes a shared current-time snapshot on display redraws and late calculation
   ]) {
     clock += halfHour;
     hass.value = { ...hass.value, ...update };
-    await check(clock);
+    await check(snapshot);
     expect(callWS).toHaveBeenCalledTimes(1);
   }
   clock += halfHour;
-  pending.resolve({ pressure_series_bar: [1.4] });
-  await check(clock);
+  pending.resolve({ pressure_series_bar: [1.4, 1.4] });
+  await check(snapshot);
   expect(callWS).toHaveBeenCalledTimes(1);
 
   const ended = clock - 60_000;
@@ -838,18 +888,9 @@ it.each(["visible sample", "reconnect", "replacement"])(
       await settleChart();
       expect(requests(history).at(-1)?.end_time).toBe(new Date(clock).toISOString());
       expect(requests(calculate).at(-1)?.temperatures_c).toEqual([7]);
-      const charts = draw.mock.calls.map(([chart]) => chart);
-      for (const [unit, y] of [
-        ["°C", 7],
-        ["bar", 0.7],
-      ] as const) {
-        expect(
-          charts.findLast(({ yaxis }) => !Array.isArray(yaxis) && yaxis?.title?.text === unit),
-        ).toMatchObject({
-          xaxis: { min: started, max: clock },
-          series: [expect.objectContaining({ data: [{ x: clock - 1000, y }] })],
-        });
-      }
+      expect(root.textContent).toMatch(/Recorded states.*7 °C/);
+      expect(root.textContent).toMatch(/0\.7 bar/);
+      expect(draw).not.toHaveBeenCalled();
       visible.value = false;
       await settleChart();
       clock += step;
@@ -897,26 +938,156 @@ it.each(["visible sample", "reconnect", "replacement"])(
     expect(callWS.mock.calls).toHaveLength(5);
 
     visible.value = true;
-    const point = { x: clock - 1000, y: 8 };
     await vi.waitFor(() => expect(requests(calculate)).toHaveLength(2));
     expect(requests(history).at(-1)?.end_time).toBe(new Date(clock).toISOString());
     expect(requests(calculate).at(-1)?.temperatures_c).toEqual([8]);
     held.resolve({ [sensor]: [{ lu: (started + step) / 1000, s: "7" }] });
     await settleChart();
-    const charts = draw.mock.calls.map(([chart]) => chart);
-    const last = (unit: string) =>
-      charts.findLast(({ yaxis }) => !Array.isArray(yaxis) && yaxis?.title?.text === unit);
-    expect(last("°C")).toMatchObject({
-      xaxis: { min: started, max: clock },
-      series: [expect.objectContaining({ data: [point] })],
-    });
-    expect(last("bar")).toMatchObject({
-      xaxis: { min: started, max: clock },
-      series: [expect.objectContaining({ data: [{ ...point, y: 0.8 }] })],
-    });
+    expect(root.textContent).toMatch(/Recorded states.*8 °C/);
+    expect(root.textContent).toMatch(/0\.8 bar/);
+    expect(root.textContent).not.toMatch(/Recorded states.*7 °C/);
+    expect(draw).not.toHaveBeenCalled();
     expect(requests(history)).toHaveLength(3);
     expect(requests(stats)).toHaveLength(3);
     expect(refreshedClient).toHaveBeenCalledTimes(3);
     expect(requests(calculate)).toHaveLength(2);
   },
 );
+
+it("keeps an unknown sensor update and its estimate separate from the history threshold", async () => {
+  draw.mockClear();
+  const id = "probe";
+  const source = "sensor.probe";
+  const later = "2026-12-26T07:40:00.000Z";
+  const callWS = vi.fn(async (request: { type: string; temperatures_c?: number[] }) =>
+    request.type === "brewery/carbonation/calculate"
+      ? { pressure_series_bar: request.temperatures_c?.map((value) => value / 10) }
+      : {},
+  );
+  const client = shallowRef<HomeAssistant>({
+    language: "en",
+    callWS: callWS as HomeAssistant["callWS"],
+  });
+  const session = shallowRef<Session>({
+    id: "sparse",
+    method: "forced",
+    target_vols: 2.4,
+    started_at: start,
+    ended_at: finish,
+    temperature_assignments: [{ id, source_id: source, started_at: start, ended_at: finish }],
+    facts: [
+      { id: "manual", kind: "temperature_reading", at: start, temperature_c: 6 },
+      {
+        id: "known",
+        kind: "temperature_reading",
+        at,
+        temperature_c: 9,
+        temperature_assignment_id: id,
+        temperature_at: start,
+      },
+      {
+        id: "unknown",
+        kind: "temperature_reading",
+        at: later,
+        temperature_c: 12,
+        temperature_assignment_id: id,
+      },
+      { id: "gauge", kind: "pressure_reading", at: start, pressure_bar: 1.4 },
+      { id: "gas", kind: "co2_added", at },
+    ],
+  });
+  const original = session.value;
+  const root = document.body.appendChild(document.createElement("main"));
+  const app = createApp({
+    setup() {
+      provideRecipeScreenUi(() => client.value);
+      return () =>
+        h(CarbonationTraces, {
+          session: session.value,
+          regulator: [],
+          sourceLabel: () => "Cellar probe",
+        });
+    },
+  });
+  app.mount(root);
+  onTestFinished(() => {
+    app.unmount();
+    root.remove();
+  });
+  const plots = () => root.querySelectorAll('[role="img"]');
+  await vi.waitFor(() => {
+    expect(root.textContent).toContain(
+      "Pressure estimate from saved temperature at event time (HA update time unknown) · 1.2 bar",
+    );
+    expect(root.textContent).toContain("Manual beer temperature · 6 °C");
+    expect(root.textContent).toContain("Cellar probe · HA update · 9 °C");
+    expect(root.textContent).toContain(
+      "Cellar probe · Saved temperature at event time (HA update time unknown) · 12 °C",
+    );
+  });
+  expect(plots()).toHaveLength(0);
+  expect(draw).not.toHaveBeenCalled();
+  expect(
+    callWS.mock.calls.findLast(
+      ([request]) => request.type === "brewery/carbonation/calculate",
+    )?.[0],
+  ).toMatchObject({ temperatures_c: [6, 9, 12], target_vols: 2.4 });
+
+  session.value = {
+    ...original,
+    facts: [
+      ...original.facts!,
+      { id: "independent", kind: "temperature_reading", at, temperature_c: 6 },
+    ],
+  };
+  const last = (unit: string) =>
+    draw.mock.calls.findLast(
+      ([{ yaxis }]) => !Array.isArray(yaxis) && yaxis?.title?.text === unit,
+    )?.[0];
+  await vi.waitFor(() => {
+    expect(plots()).toHaveLength(2);
+    expect(last("bar")?.series).toContainEqual({
+      name: "Pressure estimate from saved temperature at event time (HA update time unknown)",
+      type: "scatter",
+      data: [{ x: Date.parse(later), y: 1.2 }],
+    });
+    expect(last("°C")?.series).toContainEqual({
+      name: "Cellar probe · Saved temperature at event time (HA update time unknown)",
+      type: "scatter",
+      data: [{ x: Date.parse(later), y: 12 }],
+    });
+  });
+  const interval = { min: Date.parse(start), max: Date.parse(finish) };
+  expect(last("bar")?.xaxis).toMatchObject(interval);
+  expect(last("°C")?.xaxis).toMatchObject(interval);
+  expect(last("bar")?.annotations?.xaxis).toHaveLength(1);
+  const calls = callWS.mock.calls.length;
+  client.value = { ...client.value, language: "ru", themes: { darkMode: true } };
+  await settleChart();
+  expect(callWS).toHaveBeenCalledTimes(calls);
+  session.value = original;
+  await vi.waitFor(() => expect(plots()).toHaveLength(0));
+});
+
+it("ties the SG freshness warning to usable Recorder data independently of temperature", async () => {
+  const ui = mountGravity();
+  ui.session.value = {
+    ...ui.session.value,
+    facts: [{ id: "thermometer", kind: "temperature_reading", at: start, temperature_c: 5 }],
+  };
+  ui.mount();
+  const warning = "Physical sample freshness unknown";
+  await vi.waitFor(() => expect(ui.root.textContent).toContain(warning));
+  expect(ui.root.querySelector('[aria-label="Gravity history (SG)"][role="img"]')).toBeNull();
+  const reads = [ui.calls(history).length, ui.calls(stats).length, ui.calls(lookup).length];
+  ui.session.value = {
+    ...ui.session.value,
+    facts: [{ id: "manual", kind: "gravity_reading", sg_20_20: 1.021, at: manualAt }],
+  };
+  await nextTick();
+  expect(ui.root.textContent).toContain(warning);
+  expect(ui.root.querySelector('[aria-label="Gravity history (SG)"][role="img"]')).not.toBeNull();
+  expect([ui.calls(history).length, ui.calls(stats).length, ui.calls(lookup).length]).toEqual(
+    reads,
+  );
+});

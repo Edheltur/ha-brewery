@@ -1027,6 +1027,14 @@
         "negative_pressure",
         "outside_model",
         "manual_temperature_trace",
+        "temperature_event_time",
+        "recommendation_event_time",
+        "ha_update_unknown",
+        "event_time",
+        "chart_values",
+        "final_pressure_value",
+        "final_temperature_value",
+        "temperature_ha_time",
         "no_statistics",
         "recorder_detail",
         "recorder_hourly",
@@ -1109,7 +1117,7 @@
         "before",
         "after"
       ],
-      "maxProperties": 199
+      "maxProperties": 207
     },
     "batch": {
       "type": "object",

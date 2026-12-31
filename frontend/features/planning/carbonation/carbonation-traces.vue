@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, shallowRef, useTemplateRef, watch } from "vue";
+import { computed, reactive, shallowRef, useTemplateRef, watch } from "vue";
 import type ApexCharts from "apexcharts";
 import type { ApexOptions } from "apexcharts";
 import { useRecipeScreenUi } from "../../../shared/components/recipe-screen-ui";
@@ -19,7 +19,33 @@ import {
 } from "./carbonation-history";
 
 type Session = NonNullable<Commands["brewery/carbonation/save"]["request"]["session"]>;
-type Trace = { name: string; data: Point[]; type: "line" | "scatter" };
+type Evidence = Point & { source?: string; eventTime?: boolean };
+type Trace = {
+  name: string;
+  data: Evidence[];
+  type: "line" | "scatter";
+  eventTime?: boolean;
+  estimate?: boolean;
+};
+type SavedTemperature = Evidence & { at: string };
+
+function usable({ x, y }: Point): boolean {
+  return Number.isFinite(x) && y !== null && Number.isFinite(y);
+}
+
+function hasHistory(traces: Trace[]): boolean {
+  const moments = new Set<number>();
+  for (const trace of traces) {
+    if (trace.eventTime) continue;
+    const valid = trace.data.filter(usable);
+    if (trace.estimate && new Set(valid.map(({ x }) => x)).size < 2) continue;
+    for (const point of valid) {
+      moments.add(point.x);
+      if (moments.size >= 2) return true;
+    }
+  }
+  return false;
+}
 type RegulatorInterval = NonNullable<
   Commands["brewery/carbonation/get"]["result"]["regulator_intervals"]
 >[string][number];
@@ -206,17 +232,50 @@ const temperatureHost = useTemplateRef<HTMLElement>("temperatureHost");
 const temperatures = shallowRef<
   { source: string; kind: "recorder_detail" | "recorder_hourly"; data: Point[] }[]
 >([]);
-const manualTemperatures = computed(() =>
-  (props.session.facts ?? []).flatMap((fact) =>
-    fact.temperature_c === undefined
-      ? []
-      : [{ x: Date.parse(fact.temperature_at ?? fact.at), y: fact.temperature_c }],
-  ),
+const savedTemperatures = computed<SavedTemperature[]>(() =>
+  (props.session.facts ?? []).flatMap((fact) => {
+    if (fact.temperature_c === undefined) return [];
+    const assignment = props.session.temperature_assignments?.find(
+      ({ id }) => id === fact.temperature_assignment_id,
+    );
+    return [
+      {
+        x: Date.parse(fact.temperature_at ?? fact.at),
+        y: fact.temperature_c,
+        at: fact.at,
+        source: assignment?.source_id ?? fact.temperature_assignment_id,
+        eventTime: Boolean(fact.temperature_assignment_id && !fact.temperature_at),
+      },
+    ];
+  }),
 );
-const temperaturePoints = computed(() => [
-  ...manualTemperatures.value,
-  ...temperatures.value.flatMap(({ data }) => data),
+const temperaturePoints = computed<Evidence[]>(() => [
+  ...savedTemperatures.value,
+  ...temperatures.value.flatMap(({ source, data }) => data.map((point) => ({ ...point, source }))),
 ]);
+function savedTemperatureLabel(point: SavedTemperature) {
+  if (!point.source) return t("manual_temperature_trace");
+  const source = props.sourceLabel?.(point.source) ?? point.source;
+  return `${source} · ${t(point.eventTime ? "temperature_event_time" : "temperature_ha_time")}`;
+}
+const savedTemperatureSeries = computed(() => {
+  const groups = new Map<string, Trace>();
+  for (const point of savedTemperatures.value) {
+    const key = JSON.stringify([point.source, point.eventTime]);
+    let trace = groups.get(key);
+    if (!trace) {
+      trace = {
+        name: savedTemperatureLabel(point),
+        type: "scatter",
+        eventTime: point.eventTime,
+        data: [],
+      };
+      groups.set(key, trace);
+    }
+    trace.data.push({ x: point.x, y: point.y });
+  }
+  return [...groups.values()];
+});
 function finalTrace(key: "pressure_bar" | "temperature_c", label: string): Trace {
   const value = props.session.final_measurements?.[key];
   return {
@@ -227,17 +286,17 @@ function finalTrace(key: "pressure_bar" | "temperature_c", label: string): Trace
 }
 const temperatureSeries = computed<Trace[]>(() =>
   [
-    { name: t("manual_temperature_trace"), data: manualTemperatures.value, type: "scatter" },
+    ...savedTemperatureSeries.value,
     ...temperatures.value.map(({ source, kind, data }) => ({
       name: `${props.sourceLabel?.(source) ?? source} · ${t(kind)}`,
       data,
       type: "scatter" as const,
     })),
-    finalTrace("temperature_c", "final_temperature"),
+    finalTrace("temperature_c", "final_temperature_value"),
   ].filter((trace): trace is Trace => trace.data.length > 0),
 );
 const temperaturePending = shallowRef(false);
-const recommendations = shallowRef<Point[]>([]);
+const recommendations = shallowRef<Evidence[]>([]);
 watch(
   [
     temperaturePoints,
@@ -262,7 +321,7 @@ watch(
     )
       return;
     const sorted = points
-      .filter((point): point is { x: number; y: number } => point.y !== null)
+      .filter((point): point is Evidence & { y: number } => usable(point))
       .sort((a, b) => a.x - b.x);
     if (!sorted.length) return;
     let active = true;
@@ -284,8 +343,10 @@ watch(
       }).then(
         (result) => {
           if (active && result.pressure_series_bar)
-            recommendations.value = picked.map(({ x }, index) => ({
+            recommendations.value = picked.map(({ x, eventTime, source }, index) => ({
               x,
+              eventTime,
+              source,
               y: result.pressure_series_bar?.[index] ?? null,
             }));
         },
@@ -296,6 +357,9 @@ watch(
   { immediate: true },
 );
 
+const disconnections = computed(() =>
+  (props.session.facts ?? []).filter(({ kind }) => kind === "regulator_disconnected"),
+);
 const additions = computed(() =>
   (props.session.facts ?? []).flatMap((fact) =>
     fact.kind === "co2_added" ? [{ x: Date.parse(fact.at), label: { text: t("co2_fact") } }] : [],
@@ -308,6 +372,12 @@ const pressure = computed<Trace[]>(() => {
   const thresholds = facts.filter(
     (fact) => fact.kind === "spunding_setting" && fact.pressure_bar !== undefined,
   );
+  function pressureSource(id?: string) {
+    return (
+      props.session.spunding_assignments?.find((assignment) => assignment.id === id)?.source_id ??
+      id
+    );
+  }
   return [
     {
       name: t("regulator_setting"),
@@ -316,7 +386,7 @@ const pressure = computed<Trace[]>(() => {
         const next = props.regulator[index + 1];
         const span: Point[] = [
           { x: Date.parse(interval.started_at), y: interval.pressure_bar },
-          { x, y: interval.pressure_bar },
+          ...(x > Date.parse(interval.started_at) ? [{ x, y: interval.pressure_bar }] : []),
         ];
         if (next && Date.parse(next.started_at) > x) span.push({ x, y: null });
         return span;
@@ -326,7 +396,7 @@ const pressure = computed<Trace[]>(() => {
     {
       name: t("spunding_setting"),
       type: "line",
-      data: thresholds.flatMap((fact, index): Point[] => {
+      data: thresholds.flatMap((fact, index): Evidence[] => {
         const x = Date.parse(fact.at);
         const end = props.session.spunding_assignments?.find(
           (assignment) => assignment.id === fact.spunding_assignment_id,
@@ -335,7 +405,12 @@ const pressure = computed<Trace[]>(() => {
         const nextAt = next ? Date.parse(next.at) : sessionEnd.value;
         const until = Math.min(end ? Date.parse(end) : sessionEnd.value, nextAt);
         const y = fact.pressure_bar!;
-        return [{ x, y }, { x: until, y }, ...(until < nextAt ? [{ x: until, y: null }] : [])];
+        const source = pressureSource(fact.spunding_assignment_id);
+        return [
+          { x, y, source },
+          ...(until > x ? [{ x: until, y, source }] : []),
+          ...(until >= x && until < nextAt ? [{ x: until, y: null }] : []),
+        ];
       }),
     },
     {
@@ -343,12 +418,24 @@ const pressure = computed<Trace[]>(() => {
       type: "scatter",
       data: facts.flatMap((fact) =>
         fact.kind === "pressure_reading" && fact.pressure_bar !== undefined
-          ? [{ x: Date.parse(fact.at), y: fact.pressure_bar }]
+          ? [
+              {
+                x: Date.parse(fact.at),
+                y: fact.pressure_bar,
+                source: pressureSource(fact.spunding_assignment_id),
+              },
+            ]
           : [],
       ),
     },
-    finalTrace("pressure_bar", "final_pressure"),
-    { name: t("recommendation"), type: "scatter", data: recommendations.value },
+    finalTrace("pressure_bar", "final_pressure_value"),
+    ...([false, true] as const).map((eventTime) => ({
+      name: t(eventTime ? "recommendation_event_time" : "recommendation"),
+      type: "scatter" as const,
+      eventTime,
+      estimate: true,
+      data: recommendations.value.filter((point) => Boolean(point.eventTime) === eventTime),
+    })),
   ].filter((series): series is Trace => series.data.some((point) => point.y !== null));
 });
 const assignmentIntervals = computed(() =>
@@ -442,25 +529,65 @@ const chartContext = computed(() => ({
   zone: timeZone.value,
   numberFormat: numberFormat.value,
   localization: i18n.value,
-  end: props.session.ended_at ? Date.parse(props.session.ended_at) : Date.now(),
-  // Each redraw trigger participates in the same snapshot, including chart host
-  // changes and a calculation resolving after the measurements were drawn.
-  data: [props.session, props.regulator, temperatures.value, gravity.value, recommendations.value],
-  hosts: [pressureHost.value, temperatureHost.value, gravityHost.value],
 }));
-const sessionEnd = computed(() => chartContext.value.end);
+// Presentation-only changes cannot extend a setting interval.
+const sessionEnd = computed(() => {
+  const { ended_at, started_at, facts } = props.session;
+  if (ended_at) return Date.parse(ended_at);
+  const latest = (facts ?? []).reduce((end, { at }) => Math.max(end, Date.parse(at)), 0);
+  return Math.max(Date.now(), latest, started_at ? Date.parse(started_at) : 0);
+});
 
-const timeRange = computed(() => {
-  const end = sessionEnd.value;
-  // With no recorded start, show the earliest available evidence on every chart.
-  const start = props.session.started_at
-    ? Date.parse(props.session.started_at)
-    : [pressure.value, temperatureSeries.value, gravitySeries.value].flat().reduce(
-        (earliest, trace) => trace.data.reduce((min, point) => Math.min(min, point.x), earliest),
-        additions.value.reduce((min, mark) => Math.min(min, mark.x), end),
-      );
-  const padding = start === end ? 60_000 : 0;
-  return { min: start - padding, max: end + padding };
+const pressureChart = computed(() => hasHistory(pressure.value));
+const temperatureChart = computed(() => hasHistory(temperatureSeries.value));
+const hasRecorderGravity = computed(() =>
+  Boolean(gravity.value?.raw.some(usable) || gravity.value?.hourly.some(usable)),
+);
+const gravityChart = computed(() => hasHistory(gravitySeries.value));
+const quantities = computed(() =>
+  createQuantityFormatter(i18n.value, language.value, numberFormat.value),
+);
+function timestamp(x: number) {
+  const iso = new Date(x).toISOString();
+  return hass.value ? formatDateTime(iso, hass.value) : iso;
+}
+const expandedValues = reactive<Record<string, boolean>>({});
+const summaries = computed(() => [
+  { key: "pressure", full: pressureChart.value, traces: pressure.value, unit: "bar" as const },
+  {
+    key: "telemetry",
+    full: temperatureChart.value,
+    traces: temperatureSeries.value.slice(savedTemperatureSeries.value.length),
+    unit: "C" as const,
+  },
+  ...(props.session.method === "spunding"
+    ? [
+        {
+          key: "gravity_history",
+          full: gravityChart.value,
+          traces: gravitySeries.value,
+          unit: "sg" as const,
+        },
+      ]
+    : []),
+]);
+
+const timeRange = computed<{ min: number; max: number }>((previous) => {
+  let max = sessionEnd.value;
+  let min = props.session.started_at ? Date.parse(props.session.started_at) : max;
+  for (const { x } of [pressure.value, temperatureSeries.value, gravitySeries.value]
+    .flat()
+    .flatMap(({ data }) => data)
+    .concat(additions.value.map(({ x }) => ({ x, y: null })))) {
+    if (!Number.isFinite(x)) continue;
+    min = Math.min(min, x);
+    max = Math.max(max, x);
+  }
+  if (min === max) {
+    min -= 60_000;
+    max += 60_000;
+  }
+  return previous?.min === min && previous.max === max ? previous : { min, max };
 });
 
 let apexModule: Promise<typeof import("./carbonation-apex")> | undefined;
@@ -572,7 +699,11 @@ function renderTrace(
             theme: { mode: dark ? "dark" : "light" },
             dataLabels: { enabled: false },
             legend: { showForSingleSeries: true },
-            series: data,
+            series: data.map(({ name, type, data }) => ({
+              name,
+              type,
+              data: data.map(({ x, y }) => ({ x, y })),
+            })),
             annotations: { xaxis: annotations },
             xaxis: {
               // Use epoch milliseconds with explicit ticks. The datetime scale can
@@ -597,7 +728,14 @@ function renderTrace(
               fixed: { enabled: true, position: "topLeft" },
               style: { fontSize: "inherit" },
               y: { formatter: formatY },
-              x: { formatter: (timestamp) => clock.format(Number(timestamp)) },
+              x: {
+                formatter: (timestamp, options) => {
+                  const time = clock.format(Number(timestamp));
+                  return data[options?.seriesIndex ?? -1]?.eventTime
+                    ? `${time} · ${t("temperature_event_time")}`
+                    : time;
+                },
+              },
             },
           };
           chart = new Apex(plot, config);
@@ -622,8 +760,8 @@ renderTrace(gravityHost, () => gravitySeries.value, "sg");
 
 <template>
   <template v-if="session.method !== 'priming'">
-    <div v-if="pressure.length" ref="pressureHost" :aria-label="t('pressure')" role="img"></div>
-    <ul v-else-if="additions.length">
+    <div v-if="pressureChart" ref="pressureHost" :aria-label="t('pressure')" role="img"></div>
+    <ul v-if="!pressureChart && (additions.length || disconnections.length)">
       <li v-for="(addition, index) in additions" :key="index">
         {{ addition.label.text }} ·
         <time :datetime="new Date(addition.x).toISOString()">
@@ -634,16 +772,21 @@ renderTrace(gravityHost, () => gravitySeries.value, "sg");
           }}
         </time>
       </li>
+      <li v-for="item in disconnections" :key="item.id">
+        {{ t("regulator_disconnected") }} · {{ timestamp(Date.parse(item.at)) }}
+      </li>
     </ul>
-    <p v-else>{{ t("pressure_data_missing") }}</p>
+    <p v-if="!pressure.length && !additions.length && !disconnections.length">
+      {{ t("pressure_data_missing") }}
+    </p>
     <h5>{{ t("telemetry") }}</h5>
     <div
-      v-if="temperatureSeries.length"
+      v-if="temperatureChart"
       ref="temperatureHost"
       :aria-label="t('telemetry')"
       role="img"
     ></div>
-    <p v-else>
+    <p v-if="!temperatureSeries.length">
       {{
         t(
           session.temperature_assignments?.length
@@ -655,20 +798,60 @@ renderTrace(gravityHost, () => gravitySeries.value, "sg");
     <section v-if="session.method === 'spunding'">
       <h5>{{ t("gravity_history") }}</h5>
       <div
-        v-if="gravitySeries.length"
+        v-if="gravityChart"
         ref="gravityHost"
         :aria-label="t('gravity_history')"
         role="img"
       ></div>
-      <p v-if="!gravity?.raw.length && !gravity?.hourly.length">
+      <p v-if="!hasRecorderGravity">
         {{ t("gravity_history_missing") }}
       </p>
       <p v-else>{{ t("linked_gravity_freshness_unknown") }}</p>
     </section>
+    <template v-for="{ key, full, traces, unit } in summaries" :key="key">
+      <component
+        :is="full ? 'ha-expansion-panel' : 'section'"
+        v-if="traces.length || (key === 'telemetry' && savedTemperatures.length)"
+        :header="full ? `${t(key)} · ${t('chart_values')}` : undefined"
+        class="chart-values"
+        @expanded-changed.self="expandedValues[key] = $event.detail.expanded"
+      >
+        <ul v-if="!full || expandedValues[key]">
+          <template v-if="key === 'telemetry'">
+            <li v-for="(point, index) in savedTemperatures.filter(usable)" :key="index">
+              {{ savedTemperatureLabel(point) }} ·
+              {{ quantities.number(point.y!, "C", "carbonation") }} °C ·
+              {{ timestamp(point.x) }}
+              <template v-if="point.source && !point.eventTime && point.x !== Date.parse(point.at)">
+                · {{ t("event_time") }} {{ timestamp(Date.parse(point.at)) }}
+              </template>
+            </li>
+          </template>
+          <template v-for="trace in traces" :key="trace.name">
+            <li v-for="(point, index) in trace.data.filter(usable)" :key="index">
+              {{ trace.name }} · {{ quantities.number(point.y!, unit, "carbonation") }}
+              {{ { bar: t("unit_bar"), C: "°C", sg: "SG" }[unit] }} · {{ timestamp(point.x) }}
+              <template v-if="point.source">
+                · {{ sourceLabel?.(point.source) ?? point.source }}</template
+              >
+            </li>
+          </template>
+        </ul>
+      </component>
+    </template>
   </template>
 </template>
 
 <style scoped>
+.chart-values {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.chart-values ul {
+  margin-block: 0;
+  padding-inline-start: var(--ha-space-5, 20px);
+}
+
 :deep(.apexcharts-canvas) {
   touch-action: pan-y;
 }

@@ -99,6 +99,16 @@ let loseNextPressureAck = false;
 let refusePressureReadback = false;
 const pressureWrites = [];
 const carbonationBatches = createBatches(primingPrecision);
+if (params.has("sameMinuteReadings")) {
+  carbonationBatches.get("batch-1").carbonations[0].facts = [
+    {
+      id: "original-pressure",
+      kind: "pressure_reading",
+      at: "2026-10-25T03:30:12.000Z",
+      pressure_bar: 0.25,
+    },
+  ];
+}
 if (params.has("carbonationMetrics")) {
   const started = "2026-10-25T01:00:00Z";
   const ended = "2026-10-25T02:00:00Z";

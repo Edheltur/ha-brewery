@@ -7,6 +7,8 @@ module.exports = {
       lang: language,
       primingVisual: "",
       carbonationActions: "",
+      carbonationNavigation: "",
+      sameMinuteReadings: "",
     });
     if (dark) query.set("dark", "");
     await page.addInitScript((language) => {
@@ -21,6 +23,21 @@ module.exports = {
                 this,
                 client && {
                   ...client,
+                  callWS(message) {
+                    const failure = window.journalFailure;
+                    if (
+                      failure?.armed &&
+                      message.type === "brewery/carbonation/save" &&
+                      message.session?.facts?.some(({ id }) => id === failure.factId)
+                    ) {
+                      failure.armed = false;
+                      failure.requests.push(message);
+                      return new Promise((_resolve, reject) => {
+                        failure.release = () => reject({ code: "invalid_carbonation" });
+                      });
+                    }
+                    return client.callWS(message);
+                  },
                   locale: {
                     ...client.locale,
                     number_format: language === "en" ? "decimal_comma" : "comma_decimal",
@@ -49,14 +66,7 @@ module.exports = {
       root.getByRole("button", { name: await label(key), exact: true });
     const click = async (key, root = editor) => (await action(key, root)).click();
     const writes = () => page.evaluate(() => fixture.carbonationWrites);
-    const row = (id) =>
-      editor.getByRole("button", {
-        name: {
-          "session-a": /North cellar|Corrected Cornelius A/,
-          "second-a": /Second portion/,
-          "session-b": /Portion B/,
-        }[id],
-      });
+    const row = (id) => editor.locator(`[data-session-id="${id}"]`);
     const valve = editor.locator('ha-select[data-field="valve"]');
     const valveTrigger = valve.locator("ha-picker-field").getByRole("button");
     const choices = valve.locator("ha-dropdown-item");
@@ -64,9 +74,22 @@ module.exports = {
     const own = choices.filter({ hasText: "Own valve" });
     const free = choices.filter({ hasText: "Free valve" });
     const dialog = page.locator("brewery-delete-dialog");
-    const historyPanel = editor.locator("ha-expansion-panel").filter({
-      has: page.getByText(await label("history"), { exact: true }),
+    const journal = editor.locator("ha-expansion-panel").filter({
+      has: page.locator(".journal-entry"),
     });
+    const journalRow = (id) => journal.locator(`[id="carbonation-fact-${id}"]`);
+    const openJournal = async (count) =>
+      journal
+        .getByRole("button", { name: `${await label("history")} (${count})`, exact: true })
+        .click();
+    async function factAction(id, key, kind = "pressure_reading") {
+      const row = journalRow(id);
+      const name = await row.locator("ha-icon-button").evaluate((node) => node.label);
+      assert.ok(name.includes(await label(kind)));
+      const trigger = row.getByRole("button", { name, exact: true });
+      await trigger.press("Enter");
+      await row.getByText(await label(key), { exact: true }).click();
+    }
     const form = editor.locator("form");
 
     async function noPressureGuidance() {
@@ -103,6 +126,7 @@ module.exports = {
     }
     const sessionMenu = editor.getByRole("button", {
       name: await page.evaluate(() => fixture.message("brew.messages.more_actions")),
+      exact: true,
     });
     async function sessionAction(key) {
       await sessionMenu.press("Enter");
@@ -111,17 +135,17 @@ module.exports = {
         .filter({ hasText: await label(key) })
         .click();
     }
-    async function deletePrompt(name, mode, root = editor) {
-      if (name === "delete") await sessionAction(name);
-      else {
-        const trigger = await action(name, root);
-        await trigger.focus();
-        await trigger.press("Enter");
-      }
+    async function deletePrompt(name, mode, id, verify) {
+      if (id) await factAction(id, name);
+      else await sessionAction(name);
       await dialog.and(page.locator("[data-after-show]")).waitFor({ state: "attached" });
       await dialog.getByRole("dialog").or(dialog.getByRole("alertdialog")).waitFor();
+      if (verify) await verify(await dialog.locator("p").innerText());
       if (mode === "escape") await (await action("cancel", dialog)).press("Escape");
-      else
+      else if (mode === "back") {
+        assert.equal(await page.evaluate(() => history.state?.dialog), "brewery-delete-dialog");
+        await page.evaluate(() => history.back());
+      } else
         await click(
           mode === "cancel"
             ? "cancel"
@@ -131,25 +155,14 @@ module.exports = {
           dialog,
         );
       await dialog.waitFor({ state: "detached" });
-      if (mode !== "confirm" && name === "delete") {
-        await page.waitForFunction(
-          () =>
-            document.querySelector("brewery-card").shadowRoot.activeElement?.localName ===
-            "ha-icon-button",
-        );
-      } else if (mode !== "confirm") {
-        await page.waitForFunction(
-          (label) => {
-            const active = document.querySelector("brewery-card").shadowRoot.activeElement;
-            return (
-              active?.localName === "ha-button" &&
-              active.textContent.trim() === label &&
-              active.isConnected &&
-              !active.disabled
-            );
-          },
-          await label(name),
-        );
+      if (mode !== "confirm") {
+        await page.waitForFunction((factId) => {
+          const active = document.querySelector("brewery-card").shadowRoot.activeElement;
+          return (
+            active?.localName === "ha-icon-button" &&
+            (!factId || active.closest(".journal-entry")?.id === `carbonation-fact-${factId}`)
+          );
+        }, id);
       }
     }
     async function releaseAck(count) {
@@ -300,10 +313,35 @@ module.exports = {
     const fact = session.facts.at(-1);
     assert.equal(fact.pressure_bar, 0.5);
     assert.equal(new Date(fact.at).toISOString(), "2026-10-25T03:30:24.000Z");
-    const history = await action("history", historyPanel);
-    await history.click();
-    await click("edit_reading", historyPanel);
+    await openJournal(2);
+    await factAction(fact.id, "edit_reading");
+    await form.waitFor();
+    await click("cancel", form);
+    await form.waitFor({ state: "hidden" });
+    await page.waitForFunction(
+      (id) =>
+        document.querySelector("brewery-card").shadowRoot.activeElement?.closest(".journal-entry")
+          ?.id === `carbonation-fact-${id}`,
+      fact.id,
+    );
+    await factAction(fact.id, "edit_reading");
     await pressure.fill("0");
+    if (!dark && (await card.evaluate((node) => node.getBoundingClientRect().width)) === 320) {
+      await page.evaluate((factId) => {
+        window.journalFailure = { armed: true, factId, requests: [] };
+      }, fact.id);
+      const before = (await writes()).length;
+      await click("save", form);
+      await page.waitForFunction(() => window.journalFailure?.release);
+      await page.waitForTimeout(550);
+      assert.ok(await pressure.isDisabled());
+      assert.ok(await (await action("save", form)).isDisabled());
+      assert.equal((await writes()).length, before);
+      await page.evaluate(() => window.journalFailure.release());
+      await card.getByText(await label("invalid"), { exact: true }).waitFor();
+      assert.equal(await pressure.inputValue(), "0");
+      assert.equal(await page.evaluate(() => window.journalFailure.requests.length), 1);
+    }
     const priorSession = session;
     session = await save(10);
     assert.deepEqual(session, {
@@ -312,11 +350,29 @@ module.exports = {
     });
     assert.equal(session.facts.at(-1).id, fact.id);
     assert.equal(session.facts.at(-1).pressure_bar, 0);
-    await deletePrompt("delete_fact", "cancel", historyPanel);
+    const [original] = session.facts;
+    const valueA = language === "en" ? "0,25 bar" : "0.25 бар";
+    let labelA;
+    await deletePrompt("delete_fact", "back", original.id, (text) => {
+      labelA = text;
+      assert.ok(text.includes(valueA));
+      assert.ok(text.includes(original.id));
+    });
+    const checkB = (text) => {
+      assert.notEqual(text, labelA);
+      assert.ok(text.includes(`0 ${language === "en" ? "bar" : "бар"}`));
+      assert.ok(text.includes(fact.id));
+    };
+    await deletePrompt("delete_fact", "back", fact.id, checkB);
     assert.equal((await writes()).length, 6);
-    await deletePrompt("delete_fact", "confirm", historyPanel);
+    await deletePrompt("delete_fact", "confirm", fact.id, checkB);
     await awaitWrite(11);
-    assert.deepEqual((await writes()).at(-1).session.facts, []);
+    assert.deepEqual((await writes()).at(-1).session.facts, [original]);
+    await journalRow(fact.id).waitFor({ state: "detached" });
+    await journalRow(original.id).waitFor({ state: "attached" });
+    await page.waitForFunction(() =>
+      document.querySelector("brewery-card").shadowRoot.activeElement?.matches("h4[tabindex='-1']"),
+    );
     await deletePrompt("delete", "escape");
     await deletePrompt("delete", "cancel");
     assert.equal((await writes()).length, 7);
@@ -498,16 +554,15 @@ module.exports = {
       const gas = gasWrite.session.facts.at(-1);
       assert.equal(gas.pressure_before_bar, 0.8);
       assert.equal(gas.pressure_after_bar, 1.2);
-      await click("history", historyPanel);
-      const line = historyPanel.locator("li").filter({ hasText: await label("co2_fact") });
+      await openJournal(1);
+      const line = journal.locator(".journal-entry").filter({ hasText: await label("co2_fact") });
       const formatted = language === "en" ? "0,8 → 1,2 bar" : "0.8 → 1.2 бар";
       await line.getByText(formatted, { exact: false }).waitFor();
       assert.match(
         await line.locator("time").innerText(),
         language === "en" ? /^04:05$/ : /4:05.*AM/i,
       );
-      await checkLabel(await action("edit_entry", line));
-      await click("edit_entry", line);
+      await factAction(gas.id, "edit_entry", "co2_fact");
       await (await pressureField("pressure_after")).fill("0");
       await form.locator('input[type="datetime-local"]').fill("2026-10-24T05:30:24");
       const correction = await save(gasWrite.expected_revision + 1);
