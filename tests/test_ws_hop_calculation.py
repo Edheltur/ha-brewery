@@ -2299,6 +2299,12 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
         self.assertEqual(foreign["error"]["code"], "hop_confirmation_stale")
         self.client, self.replies = primary, replies
 
+        refreshed = await self._batch_command("preview_hop_calculation", **request)
+        expired = await self._batch_command("calculate_current_hop_range", **query)
+        self.assertEqual(expired["error"]["code"], "hop_confirmation_stale")
+        token = refreshed["result"]["confirmation_id"]
+        query["preview_id"] = token
+
         first = await self._batch_command("calculate_current_hop_range", **query)
         self.assertTrue(first["success"], first)
         second = await self._batch_command(
@@ -2434,6 +2440,13 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
         token = preview["result"]["confirmation_id"]
         loop = asyncio.get_running_loop()
         entered, release = asyncio.Event(), Event()
+        timeout = asyncio.timeout
+        deadlines = []
+
+        def capture(delay):
+            deadline = timeout(delay)
+            deadlines.append(deadline)
+            return deadline
 
         def held(draft, search, **kwargs):
             loop.call_soon_threadsafe(entered.set)
@@ -2443,7 +2456,7 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
             return calculate_hop_draft(draft, search, **kwargs)
 
         with (
-            patch.object(websocket, "_HOP_CALCULATION_TIMEOUT", 0.25),
+            patch.object(websocket.asyncio, "timeout", capture),
             patch.object(websocket, "calculate_hop_draft", side_effect=held),
         ):
             pending = asyncio.create_task(
@@ -2454,6 +2467,7 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
             try:
                 await asyncio.wait_for(entered.wait(), 5)
                 live = self.hass.data[websocket._HOP_RANGE_WORKER]
+                deadlines[0].reschedule(loop.time() - 1)
                 reply = await pending
                 self.assertEqual(reply["error"]["code"], "hop_calculation_timeout")
                 self.assertTrue(live.stop.is_set())

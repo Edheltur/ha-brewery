@@ -584,12 +584,11 @@ async function open(page, url, language, dark, mode) {
     await heading.and(card.locator('[aria-expanded="true"]')).waitFor();
     await basis.getByText(/smph-1/).waitFor();
     const previews = await countPreviews();
-    await card
-      .locator(".editor .dose")
-      .nth(0)
-      .locator("ha-checkbox")
-      .getByRole("checkbox")
-      .press("Space");
+    const adjustment = card.locator(".editor .dose").first().locator("ha-checkbox");
+    await adjustment.evaluate((node) => {
+      node.checked = false;
+      node.dispatchEvent(new Event("change", { bubbles: true }));
+    });
     await heading.focus();
     await page.waitForFunction(() => Boolean(window.fixture.finishBasisPreview));
     await basis.getByText(/smph-1/).waitFor({ state: "detached" });
@@ -697,8 +696,8 @@ async function open(page, url, language, dark, mode) {
       ),
     );
     assert.deepEqual(cells, [
-      [`20 ${unit}`, `35 ${unit}`, `35 ${unit}`, `${ru ? "31,5" : "31.5"} ${unit}`],
-      Array(4).fill(`15 ${unit}`),
+      [`20 ${unit}`, `${ru ? "31,5" : "31.5"} ${unit}`],
+      Array(2).fill(`15 ${unit}`),
     ]);
     await rows
       .nth(1)
@@ -706,7 +705,6 @@ async function open(page, url, language, dark, mode) {
       .waitFor();
     assert.match(await rows.nth(0).locator("th").innerText(), /60/);
     assert.match(await rows.nth(1).locator("th").innerText(), /10/);
-    await apply.waitFor();
 
     const viewport = page.viewportSize();
     if (viewport.width !== 384 || ru) return;

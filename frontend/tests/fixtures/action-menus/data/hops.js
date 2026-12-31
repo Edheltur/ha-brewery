@@ -378,8 +378,7 @@ async function calculateHops(msg) {
     if (label?.status === "confirmed" && !unknownRangeF) result.direction = "neutral";
   }
   rangeConfirmation =
-    current.status === "available" ||
-    (!search && Object.keys(currentRangePackages(msg.additions)).length)
+    current.status === "available"
       ? { id: rangeComparison?.id ?? (expanded ? "expanded" : "basic"), additions }
       : undefined;
   if (rangeConfirmation) result.confirmation_id = rangeConfirmation.id;
