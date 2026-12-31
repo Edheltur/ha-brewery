@@ -7,6 +7,7 @@ module.exports = {
       lang: language,
       primingVisual: "",
       carbonationActions: "",
+      carbonationNavigation: "",
     });
     if (dark) query.set("dark", "");
     await page.addInitScript((language) => {
@@ -49,14 +50,7 @@ module.exports = {
       root.getByRole("button", { name: await label(key), exact: true });
     const click = async (key, root = editor) => (await action(key, root)).click();
     const writes = () => page.evaluate(() => fixture.carbonationWrites);
-    const row = (id) =>
-      editor.getByRole("button", {
-        name: {
-          "session-a": /North cellar|Corrected Cornelius A/,
-          "second-a": /Second portion/,
-          "session-b": /Portion B/,
-        }[id],
-      });
+    const row = (id) => editor.locator(`[data-session-id="${id}"]`);
     const valve = editor.locator('ha-select[data-field="valve"]');
     const valveTrigger = valve.locator("ha-picker-field").getByRole("button");
     const choices = valve.locator("ha-dropdown-item");
@@ -127,8 +121,10 @@ module.exports = {
       await dialog.and(page.locator("[data-after-show]")).waitFor({ state: "attached" });
       await dialog.getByRole("dialog").or(dialog.getByRole("alertdialog")).waitFor();
       if (mode === "escape") await (await action("cancel", dialog)).press("Escape");
-      else if (mode === "back") await page.goBack();
-      else
+      else if (mode === "back") {
+        assert.equal(await page.evaluate(() => history.state?.dialog), "brewery-delete-dialog");
+        await page.evaluate(() => history.back());
+      } else
         await click(
           mode === "cancel"
             ? "cancel"
@@ -324,6 +320,9 @@ module.exports = {
     await deletePrompt("delete_fact", "confirm", fact.id);
     await awaitWrite(11);
     assert.deepEqual((await writes()).at(-1).session.facts, []);
+    await page.waitForFunction(() =>
+      document.querySelector("brewery-card").shadowRoot.activeElement?.matches("h4[tabindex='-1']"),
+    );
     await deletePrompt("delete", "escape");
     await deletePrompt("delete", "cancel");
     assert.equal((await writes()).length, 7);

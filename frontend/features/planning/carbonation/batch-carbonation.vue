@@ -123,6 +123,7 @@ const { state: methodControls } = useHaComponents(
   () => hass.value,
 );
 const snapshot = shallowRef<Result>();
+const noRegulatorIntervals: never[] = [];
 const parentSnapshot = shallowRef(props.parent);
 const parentRevisionFloor = computed(() =>
   Math.max(props.parent.revision, parentSnapshot.value.revision),
@@ -1670,6 +1671,7 @@ function confirmSessionDeletion(trigger: HTMLElement, item?: Fact) {
     cancel: t("cancel") ?? "",
     confirm: t(item ? "confirm_delete_fact" : "confirm_delete") ?? "",
     signal: deleteLifetime.signal,
+    waitForHistory: Boolean(item),
     accept: () => {
       if (isCurrent()) executeDeletion();
     },
@@ -2833,7 +2835,7 @@ function acknowledgeInterrupted() {
         >
           <p v-if="live && currentValve">
             {{ t("spunding") }} · {{ sourceLabel(currentValve.source_id) }}
-            <template v-if="!valveDevice"> · {{ t("unavailable") }}</template>
+            <template v-if="!valveDevice"> · {{ t("sensor_unavailable") }}</template>
           </p>
           <p v-if="live && currentSensor">
             {{ t("temperature_sensor") }} · {{ sourceLabel(currentSensor.source_id) }}
@@ -3638,7 +3640,7 @@ function acknowledgeInterrupted() {
         :fermentations="fermentationData.batches"
         :recheck-fermentation="recheckFermentation"
         :recorder="fermentationRecorder"
-        :regulator="snapshot?.regulator_intervals?.[session.id] ?? []"
+        :regulator="snapshot?.regulator_intervals?.[session.id] ?? noRegulatorIntervals"
       />
       <ha-expansion-panel v-if="latest.length" :header="`${t('history')} (${latest.length})`">
         <p v-if="journalDate">{{ journalDate }}</p>

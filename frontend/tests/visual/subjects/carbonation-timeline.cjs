@@ -237,11 +237,38 @@ module.exports = async function timeline(page, url, width, language, name, profi
       ["bar", 1.2],
       ["°C", 12],
     ]) {
-      const match = config[unit].series.find(({ data }) =>
+      const seriesIndex = config[unit].series.findIndex(({ data }) =>
         data.some((point) => point.x === eventTime && point.y === y),
       );
-      assert.equal(match.type, "scatter");
-      assert.deepEqual(match.data, [{ x: eventTime, y }]);
+      const series = config[unit].series[seriesIndex];
+      assert.equal(series.type, "scatter");
+      assert.deepEqual(series.data, [{ x: eventTime, y }]);
+      const plot = unit === "bar" ? pressure : temperature;
+      const legend = plot.locator(".apexcharts-legend-text").filter({ hasText: series.name });
+      assert.ok(
+        await legend.evaluate((node) => {
+          const bounds = node.closest(".apexcharts-legend").getBoundingClientRect();
+          const text = document.createRange();
+          text.selectNodeContents(node);
+          return [...text.getClientRects()].every(
+            (rect) => rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1,
+          );
+        }),
+      );
+      await plot.scrollIntoViewIfNeeded();
+      const marker = plot
+        .locator(`.apexcharts-series[rel="${seriesIndex + 1}"] .apexcharts-marker`)
+        .first();
+      await marker.waitFor({ state: "visible" });
+      const position = await marker.boundingBox();
+      assert.ok(position?.width && position.height);
+      await page.touchscreen.tap(position.x + position.width / 2, position.y + position.height / 2);
+      const tooltip = await activeTooltip(page, plot);
+      assert.ok(tooltip.inside);
+      assert.match(
+        tooltip.text,
+        language === "en" ? /update time unknown/ : /время обновления HA неизвестно/i,
+      );
     }
     const calls = await page.evaluate(() =>
       window.timelineCalls.filter((type) =>
@@ -285,6 +312,20 @@ module.exports = async function timeline(page, url, width, language, name, profi
     const names = await duplicateMenus.evaluateAll((nodes) => nodes.map((node) => node.label));
     assert.equal(new Set(names).size, 2);
     assert.ok(names.every((name) => name.includes("gas")));
+    const duplicateMenu = editor.getByRole("button", { name: names[0], exact: true });
+    await duplicateMenu.press("Enter");
+    const option = editor
+      .locator('[id^="carbonation-fact-gas"]')
+      .getByText(await label("edit_entry"), { exact: true })
+      .filter({ visible: true });
+    await option.waitFor();
+    assert.ok(
+      await option.evaluate((node) => {
+        const bounds = node.getBoundingClientRect();
+        return bounds.left >= 0 && bounds.right <= innerWidth && bounds.width >= 24;
+      }),
+    );
+    await duplicateMenu.press("Escape");
     assert.match(
       await editor.locator(".equipment-interval").first().innerText(),
       /reserve beer temperature/,
@@ -323,19 +364,20 @@ module.exports = async function timeline(page, url, width, language, name, profi
     () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
   );
   const final = pressure.locator(".apexcharts-series .apexcharts-marker").last();
+  await final.waitFor({ state: "visible" });
   const point = await final.boundingBox();
   assert.ok(point?.width && point?.height, "Final pressure has a visible marker");
   await page.touchscreen.tap(point.x + point.width / 2 - 1, point.y + point.height / 2);
-  const tip = pressure.locator(".apexcharts-tooltip.apexcharts-active");
+  let tip;
   try {
-    await tip.waitFor({ timeout: 5000 });
+    tip = await activeTooltip(page, pressure);
   } catch (error) {
     await pressure.screenshot({
       path: path.join(dir, `${width}-${language}-${name}-tap-failure.png`),
     });
     throw error;
   }
-  assert.match(await tip.innerText(), /0[.,]6\b/);
+  assert.match(tip.text, /0[.,]6\b/);
   await pressure.screenshot({ path: path.join(dir, `${width}-${language}-${name}.png`) });
 
   if (name === "session") {
@@ -364,3 +406,21 @@ module.exports = async function timeline(page, url, width, language, name, profi
   }
   console.log("carbonation-timeline", width, language, name, pressureTicks.join(" | "), "passed");
 };
+
+async function activeTooltip(page, plot) {
+  const snapshot = await page.waitForFunction(
+    (node) => {
+      const tip = node.querySelector(".apexcharts-tooltip.apexcharts-active");
+      if (!tip?.innerText) return false;
+      const frame = node.getBoundingClientRect();
+      const bounds = tip.getBoundingClientRect();
+      return {
+        text: tip.innerText,
+        inside: bounds.left >= frame.left - 1 && bounds.right <= frame.right + 1,
+      };
+    },
+    await plot.elementHandle(),
+    { timeout: 5000 },
+  );
+  return snapshot.jsonValue();
+}
