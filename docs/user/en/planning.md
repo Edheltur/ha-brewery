@@ -8,6 +8,10 @@ The batch opens on **Overview**, where you can open a recipe created from the ba
 
 Open the recipe, select **Plan a batch**, enter the planned start and supply any missing water volumes. Select **Create batch**. The initial scale factor is ×1. Valid suggestions from the recipe, including zero, may be hidden during creation. Check them under **Brewing** in the saved batch.
 
+In **Batch metrics**, switch between **Recipe** and the recorded fermenters. For a fermenter, the card shows the linked fermentation’s original gravity, current or final gravity, and estimated alcohol. A dash marks an unavailable reading. Bitterness comes from the recipe in **Recipe** mode. For a fermenter, or when there are no recorded portions, it shows the accepted batch forecast when available and identifies the source. The bitterness range and target are on **Brewing**. Recipe diagnostics still refer to the saved recipe.
+
+![Batch metrics with the first fermenter selected](images/batch-metrics.png)
+
 ## Fermentation
 
 The tab shows **No fermenters** until a transfer or direct preparation in a fermenter is recorded.

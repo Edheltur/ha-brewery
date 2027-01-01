@@ -123,7 +123,7 @@ export const groups = [
       {
         id: "fermentation",
         title: ["Two prepared fermenters", "Две подготовленные ёмкости"],
-        fixture: "batch=completed&fermentationPair",
+        fixture: "batch=completed&fermentationPair&overviewMetrics",
         entries: [planning("fermentation")],
       },
     ],

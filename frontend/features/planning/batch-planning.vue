@@ -29,6 +29,7 @@ import { vDescribe } from "../../shared/ha/ha-button-description";
 import BatchOverviewActions from "./overview/batch-overview-actions.vue";
 import BatchOverview from "./overview/batch-overview.vue";
 import FermentationOutlet from "../fermentation/fermentation-outlet.vue";
+import type { FermentationData } from "../fermentation/fermentation-data";
 import { fermentationPortions } from "../fermentation/fermentation-portions";
 import BatchCarbonation from "./carbonation/batch-carbonation.vue";
 import BatchCreationForm from "./creation/batch-creation-form.vue";
@@ -72,6 +73,7 @@ import type { CarbonationNavigation } from "./carbonation/carbonation-navigation
 
 const props = defineProps<{
   recipeId: string;
+  fermentationData: FermentationData;
   carbonationNavigation?: CarbonationNavigation;
   initialRead?: InitialRead;
   batchId?: string;
@@ -411,11 +413,6 @@ const busy = computed(
 );
 const pending = computed(() => busy.value || deletePending.value);
 const carbonation = useTemplateRef<InstanceType<typeof BatchCarbonation>>("carbonation");
-defineExpose({
-  pending: computed(
-    () => pending.value || technologyBlocked() || carbonation.value?.navigationBlocked,
-  ),
-});
 onScopeDispose(() => {
   if (attached()) clearStart();
 });
@@ -430,6 +427,16 @@ const tab = computed({
 const portions = computed(() => {
   const brew = batch.value?.batch.brew;
   return brew && "journal" in brew ? fermentationPortions(brew.journal) : [];
+});
+defineExpose({
+  overviewFermentation: computed(() => ({
+    batchId: id,
+    portions: portions.value,
+    visible: tab.value === "overview",
+  })),
+  pending: computed(
+    () => pending.value || technologyBlocked() || carbonation.value?.navigationBlocked,
+  ),
 });
 const tablist = useTemplateRef<HTMLElement>("tablist");
 
@@ -1010,6 +1017,9 @@ watch(technologyEditable, (editable) => {
       <BatchOverview
         v-if="batch"
         :visible="tab === 'overview'"
+        :portions="portions"
+        :fermentation-data="fermentationData"
+        :soda="sodaPlanning"
         :batch="batch"
         :saved-recipe="savedRecipe"
         :terminal="isTerminalStage(batchState)"

@@ -9,6 +9,7 @@ import {
   hasFermentation,
   resolveFermentation,
   useFermentationLookup,
+  type FermentationData,
 } from "./fermentation-data";
 import type { FermentationAnchor } from "./fermentation-portions";
 import { useRecipeScreenUi } from "../../shared/components/recipe-screen-ui";
@@ -17,6 +18,7 @@ import { createQuantityFormatter } from "../../shared/formatting/quantity-format
 const props = defineProps<{
   batchId: string;
   anchors: readonly FermentationAnchor[];
+  lookupData?: FermentationData;
   report?: boolean;
   visible: boolean;
   stale?: boolean;
@@ -63,11 +65,12 @@ watch([() => props.visible, () => props.onLinked, onlineContext], refreshConfirm
 watch([() => props.batchId, () => hass.value?.user?.id, admin], () => confirmed.clear(), {
   flush: "sync",
 });
-const { data } = useFermentationLookup(
-  () => props.anchors,
+const { data: localData } = useFermentationLookup(
+  () => (props.lookupData ? [] : props.anchors),
   false,
   () => props.visible,
 );
+const data = computed(() => props.lookupData ?? localData.value);
 const quantity = computed(() =>
   createQuantityFormatter(i18n.value, formatting.value.language, formatting.value.numberFormat),
 );

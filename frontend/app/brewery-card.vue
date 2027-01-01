@@ -36,6 +36,7 @@ import {
   reconcileActiveFermentationBatch,
   watchActiveFermentationBatch,
 } from "../features/fermentation/fermentation-return";
+import { useFermentationLookup } from "../features/fermentation/fermentation-data";
 import FermentationPortionList from "../features/fermentation/fermentation-portion-list.vue";
 import {
   fermentationOutletKey,
@@ -85,7 +86,7 @@ watch(
   () => waterWrites.clear(),
   { flush: "sync" },
 );
-const { i18n, opening: indicator } = provideRecipeScreenUi(
+const ui = provideRecipeScreenUi(
   () => hass.value,
   attached,
   () => {
@@ -104,6 +105,7 @@ const { i18n, opening: indicator } = provideRecipeScreenUi(
   props.navigationIdentity,
   props.ownsNavigationIdentity,
 );
+const { i18n, opening: indicator } = ui;
 const missingBatch = ref(false);
 const screen = computed(() => current.value.screen);
 const carbonation = computed(() => carbonationScreen(screen.value));
@@ -276,7 +278,25 @@ watch(
   },
   { flush: "post" },
 );
-const active = useTemplateRef<{ pending: boolean; state?: BrewState }>("active");
+const active = useTemplateRef<{
+  pending: boolean;
+  state?: BrewState;
+  overviewFermentation?: InstanceType<typeof BatchPlanning>["overviewFermentation"];
+}>("active");
+const planningFermentation = computed(() => {
+  const overview = active.value?.overviewFermentation;
+  return overview?.batchId === fermentationBatch.value ? overview : undefined;
+});
+const { data: fermentationData } = useFermentationLookup(
+  () =>
+    planningFermentation.value?.portions ??
+    (fermentationOwner.value?.batchId === fermentationBatch.value
+      ? (fermentationOwner.value?.anchors ?? [])
+      : []),
+  false,
+  () => Boolean(planningFermentation.value?.visible || activeFermentationOutlet.value),
+  { ui, batchId: () => fermentationBatch.value },
+);
 onScopeDispose(
   onSet(navigation.state, ({ newValue, abort }) => {
     if (
@@ -732,6 +752,7 @@ provide(missingBatchRoute, leaveMissingBatch);
         :recipe-id="screen.recipeId"
         :initial-read="planningSeed(planningScreen ?? screen)"
         :creation="navigation.creation(planningKey, screen)"
+        :fermentation-data="fermentationData"
         :export-lease="batchExportLease"
         :batch-id="screen.batchId"
         :technology-review="technologyNeedsReview"
@@ -798,6 +819,7 @@ provide(missingBatchRoute, leaveMissingBatch);
         <FermentationPortionList
           :batch-id="fermentationOwner.batchId"
           :anchors="fermentationOwner.anchors"
+          :lookup-data="fermentationData"
           :report="fermentationOwner.report"
           :stale="activeFermentationOutlet?.stale"
           :visible="Boolean(activeFermentationOutlet)"

@@ -2147,6 +2147,16 @@
         "completed": "Brew completed",
         "cancelled": "Cancelled"
       },
+      "metrics": {
+        "title": "Batch metrics",
+        "recipe": "Recipe",
+        "forecast": "Accepted forecast",
+        "planned": "Planned values",
+        "active": "Fermentation in progress",
+        "ended": "Fermentation complete",
+        "current_gravity": "Current gravity",
+        "stale": "Fermentation data may be out of date"
+      },
       "recipe_targets": "Recipe targets",
       "mash_ph_target": "Target pH",
       "mash_ph_lower": "Minimum",

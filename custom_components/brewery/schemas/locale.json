@@ -1395,6 +1395,21 @@
               "required": ["planned", "active", "completed", "cancelled"],
               "additionalProperties": false
             },
+            "metrics": {
+              "type": "object",
+              "properties": {
+                "title": {"type": "string"},
+                "recipe": {"type": "string"},
+                "forecast": {"type": "string"},
+                "planned": {"type": "string"},
+                "active": {"type": "string"},
+                "ended": {"type": "string"},
+                "current_gravity": {"type": "string"},
+                "stale": {"type": "string"}
+              },
+              "required": ["title", "recipe", "forecast", "planned", "active", "ended", "current_gravity", "stale"],
+              "additionalProperties": false
+            },
             "recipe_targets": {"type": "string"},
             "mash_ph_target": {"type": "string"},
             "mash_ph_lower": {"type": "string"},
@@ -1550,6 +1565,7 @@
             "process_confirmation_required",
             "tabs",
             "batch_states",
+            "metrics",
             "recipe_targets",
             "cooling",
             "mash_ph_target",

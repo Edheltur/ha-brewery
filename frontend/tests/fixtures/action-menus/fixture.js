@@ -38,7 +38,7 @@ import {
   carbonationAckCount,
 } from "./data/carbonation.js";
 import { shoppingHandlers, shoppingControls } from "./data/shopping.js";
-import { fermentationHandlers } from "./data/fermentation.js";
+import { fermentationHandlers, fermentationMetricStates } from "./data/fermentation.js";
 import { waterHandlers, installCoolingControls } from "./data/water.js";
 import { brewHandlers, subscribeBrew, brewControls, setHopForecasts } from "./data/brew.js";
 import {
@@ -338,6 +338,7 @@ const client = {
   callWS,
   connection,
   language,
+  ...(fermentationMetricStates && { states: fermentationMetricStates }),
   ...(params.has("carbonationMetrics") && {
     states: {
       "sensor.north_cellar_conditioning_station_beer_temperature": {
