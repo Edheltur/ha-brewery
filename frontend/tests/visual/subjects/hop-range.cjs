@@ -409,11 +409,20 @@ const editorQa = {
         JSON.stringify(layout),
       );
       assert.equal(layout[1].font, `${fontSize}px`);
-      if (layout[1].x > layout[0].x) {
-        assert.equal(layout[0].top, layout[1].top);
-        assert.equal(layout[0].bottom, layout[1].bottom, JSON.stringify(layout));
+      assert.ok(
+        layout.every(({ top, bottom }) => bottom - top >= 44),
+        JSON.stringify(layout),
+      );
+      const [detail, massColumn] = await first
+        .locator(".dose-fields")
+        .evaluate((fields) =>
+          [...fields.children].map((element) => element.getBoundingClientRect().toJSON()),
+        );
+      if (massColumn.left > detail.left) {
+        assert.equal(detail.top, massColumn.top);
+        assert.ok(detail.right <= massColumn.left);
       } else {
-        assert.ok(layout[1].top >= layout[0].bottom);
+        assert.ok(massColumn.top >= detail.bottom);
       }
       for (const control of [variety, dose, assigned]) {
         const box = await control.boundingBox();
