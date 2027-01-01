@@ -26,21 +26,29 @@ it("opens the same readiness program from the catalog and the current brew card"
   mash.rests.push({ name: "Mash-out", seconds: 600, temperature: { value: 76, unit: "C" } });
   const base = program.boil!.additions[0]!;
   program.boil!.additions = [
-    { name: "Magnum", kind: "hop" as const, command: "add_hop", mass: 20.3, start: 0 },
+    { name: "Magnum", kind: "hop" as const, command: "add_hop", mass: 20.3, start: 0, index: 0 },
     {
       name: "Lactose",
       kind: "fermentable" as const,
       command: "add_fermentable",
       mass: 625,
       start: 50,
+      index: 3,
     },
-    { name: "East Kent Golding", kind: "hop" as const, command: "add_hop", mass: 15, start: 50 },
-  ].map(({ name, kind, command, mass, start }, index) => ({
+    {
+      name: "East Kent Golding",
+      kind: "hop" as const,
+      command: "add_hop",
+      mass: 15,
+      start: 50,
+      index: 1,
+    },
+  ].map(({ name, kind, command, mass, start, index }, row) => ({
     ...base,
     kind,
     command,
     index,
-    number: index + 1,
+    number: row + 1,
     name,
     amount: { value: mass, unit: "g" },
     from_start_seconds: start * 60,
@@ -54,7 +62,7 @@ it("opens the same readiness program from the catalog and the current brew card"
           ...base,
           kind: "fermentable",
           command: "add_fermentable",
-          index: 1,
+          index: 2,
           number: 1,
           name: "Dextrose",
           phase: "mash" as const,
@@ -77,6 +85,15 @@ it("opens the same readiness program from the catalog and the current brew card"
       ],
     },
   ];
+  const additions = [...program.other_additions[0]!.additions, ...program.boil!.additions];
+  // Malt and other fermentables share the same source array, across stages.
+  expect(
+    additions
+      .filter(({ kind }) => kind === "malt" || kind === "fermentable")
+      .map(({ index }) => index)
+      .sort((a, b) => a - b),
+  ).toEqual([0, 1, 2, 3]);
+  expect(additions.filter(({ kind }) => kind === "hop").map(({ index }) => index)).toEqual([0, 1]);
   program.incomplete_additions = true;
   const catalog = brewFixture(snapshot, () => {
     throw new Error("Unexpected write");
@@ -92,6 +109,11 @@ it("opens the same readiness program from the catalog and the current brew card"
     expect(root.querySelector(".readiness-count")?.textContent).toContain("Ready: 0 of 1");
     expect(currentButton(card, "Start heating mash water")).toHaveProperty("disabled", true);
     const group = root.querySelector<ExpansionPanel>(".operations ha-expansion-panel")!;
+    expect(group.expanded).toBe(false);
+    group.shadowRoot!.querySelector("button")!.click();
+    expect(group.expanded).toBe(true);
+    expect(group.querySelectorAll(".addition-program")).toHaveLength(2);
+    group.shadowRoot!.querySelector("button")!.click();
     expect(group.expanded).toBe(false);
     group.shadowRoot!.querySelector("button")!.click();
     expect(group.expanded).toBe(true);
@@ -126,15 +148,12 @@ it("opens the same readiness program from the catalog and the current brew card"
     ).toEqual(["70 min", "60 min"]);
     expect(group.querySelector("ul")).toBeNull();
     expect(group.textContent).toContain("Some recipe additions");
-    group.shadowRoot!.querySelector("button")!.click();
-    expect(group.expanded).toBe(false);
-    group.shadowRoot!.querySelector("button")!.click();
-    expect(group.expanded).toBe(true);
-    expect(group.querySelectorAll(".addition-program")).toHaveLength(2);
   }
-  expect(currentEntry.callWS.mock.calls.map(([message]) => message.type)).not.toContain(
-    "brewery/brews/execute",
-  );
+  for (const { callWS } of [catalog, currentEntry]) {
+    expect(callWS.mock.calls.map(([message]) => message.type)).not.toContain(
+      "brewery/brews/execute",
+    );
+  }
 });
 
 it.each(["mix", "boil"] as const)(
