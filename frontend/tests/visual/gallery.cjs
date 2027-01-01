@@ -226,6 +226,163 @@ async function assertLimit(card, ru) {
   });
 }
 
+async function openPanel(page, id) {
+  const panel = page.locator(`#${id}`);
+  if (!(await panel.isVisible())) await page.locator(`#${id}-toggle`).click();
+}
+
+async function pickScene(page, id) {
+  await openPanel(page, "catalog");
+  await page.locator(`#scenes a[href*="scene=${id}&"]`).click();
+}
+
+async function checkShell(browser) {
+  const context = await browser.newContext({
+    viewport: { width: 360, height: 800 },
+    hasTouch: true,
+    colorScheme: "dark",
+  });
+  const page = await context.newPage();
+  const evidence = "dist/gallery-evidence/shell";
+  require("node:fs").mkdirSync(evidence, { recursive: true });
+  const screenshot = (name) => page.screenshot({ path: `${evidence}/${name}.png` });
+  const frame = page.frameLocator("iframe");
+  try {
+    await page.goto(route("catalog", "gallery/"));
+    await assertScene(frame, "catalog");
+    assert.equal(await page.locator("#previous").isDisabled(), true);
+    await screenshot("mobile-closed");
+    await page.locator("#catalog-toggle").tap();
+    assert.equal(
+      await page.locator("#search").evaluate((node) => node === document.activeElement),
+      false,
+    );
+    await pickScene(page, "dry-stout");
+    await assertScene(frame, "dry-stout");
+    await openPanel(page, "catalog");
+    await page.locator('#scenes [aria-current="page"]').getByText("Dry stout").waitFor();
+    await screenshot("mobile-catalog");
+    const historyBefore = await page.evaluate(() => history.length);
+    await page.locator("iframe").evaluate((node) => {
+      node.dataset.retained = "true";
+    });
+    await page.locator("#search").fill("no-such-story");
+    await page.locator("#no-results").waitFor();
+    await page.keyboard.press("Escape");
+    assert.equal(
+      await page.locator("#catalog-toggle").evaluate((node) => node === document.activeElement),
+      true,
+    );
+    await openPanel(page, "catalog");
+    assert.equal(await page.locator("#search").inputValue(), "no-such-story");
+    await page.locator("#clear").click();
+    await pickScene(page, "dry-stout");
+    assert.equal(await page.locator("iframe").getAttribute("data-retained"), "true");
+    assert.equal(await page.evaluate(() => history.length), historyBefore);
+    await openPanel(page, "settings");
+    const header = page.locator("#toolbar");
+    const shellStyle = () =>
+      header.evaluate((node) => [node.offsetHeight, getComputedStyle(node).color]);
+    const originalStyle = await shellStyle();
+    for (const [field, value] of [
+      ["lang", "ru"],
+      ["theme", "dark"],
+      ["width", "360"],
+      ["size", "28"],
+    ]) {
+      await page.locator(`[name=${field}]`).selectOption(value);
+      assert.equal(await page.locator("#settings").isVisible(), true);
+    }
+    await frame.locator('html[data-scene="dry-stout"]').waitFor();
+    assert.deepEqual(await shellStyle(), originalStyle);
+    await screenshot("mobile-settings");
+    await page.locator("#settings-close").click();
+    await frame.locator("brewery-card").getByRole("heading", { name: "Dry stout" }).waitFor();
+    await screenshot("mobile-story");
+    await page.locator("#next").click();
+    await frame.locator('html[data-scene="water-plan"]').waitFor();
+    await page.goBack();
+    await frame.locator('html[data-scene="dry-stout"]').waitFor();
+    await page.goForward();
+    await frame.locator('html[data-scene="water-plan"]').waitFor();
+    await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { value: undefined }));
+    await page.locator("#copy").tap();
+    await page.locator("#copy-url").waitFor();
+    assert.equal(await page.locator("#copy-url").inputValue(), page.url());
+    await page.locator("#notice-close").click();
+    const geometry = [];
+    for (const [width, height] of [
+      [320, 640],
+      [360, 800],
+      [740, 360],
+      [800, 600],
+      [1024, 768],
+      [1280, 800],
+    ]) {
+      await page.setViewportSize({ width, height });
+      await page.goto(route("dry-stout", "gallery/", "&width=760&theme=dark&size=28"));
+      await frame.locator('html[data-scene="dry-stout"]').waitFor();
+      const bounds = await header.boundingBox();
+      if (width <= 360) {
+        assert.ok(bounds.height <= 96, `Toolbar at ${width}px: ${bounds.height}px`);
+        for (const id of [
+          "info-toggle",
+          "copy",
+          "settings-toggle",
+          "previous",
+          "catalog-toggle",
+          "next",
+        ]) {
+          const control = await page.locator(`#${id}`).boundingBox();
+          assert.ok(control.width >= 44 && control.height >= 44, id);
+        }
+      }
+      assert.deepEqual(
+        await page.locator("html").evaluate((node) => [node.scrollWidth, node.scrollHeight]),
+        [width, height],
+      );
+      assert.equal(await frame.locator("html").evaluate(() => innerWidth), 760);
+      const preview = page.locator("#preview");
+      const overflow = await preview.evaluate((node) => node.scrollWidth - node.clientWidth);
+      assert.equal(overflow, Math.max(0, 760 - (width >= 1008 ? width - 248 : width)));
+      if (overflow) {
+        assert.equal(await preview.evaluate((node) => node.firstElementChild.offsetLeft), 0);
+        assert.equal(
+          await preview.evaluate((node) => {
+            node.scrollLeft = 9999;
+            return node.scrollLeft;
+          }),
+          overflow,
+        );
+      }
+      geometry.push({ width, height, toolbar: bounds.height, overflow });
+    }
+    await page.emulateMedia({ colorScheme: "light" });
+    assert.equal(await page.locator("#profile").isVisible(), true);
+    assert.equal(
+      await frame.locator("body").evaluate((node) => node.classList.contains("dark")),
+      true,
+    );
+    await screenshot("desktop-light");
+    await page.setViewportSize({ width: 360, height: 300 });
+    await openPanel(page, "settings");
+    await page.locator("#direct").scrollIntoViewIfNeeded();
+    assert.equal(await page.locator("#settings-close").isVisible(), true);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.locator("#settings").waitFor({ state: "hidden" });
+    assert.equal(await page.locator("#profile").isVisible(), true);
+    await page.route("**/build.json", (request) => request.fulfill({ status: 503 }));
+    await page.reload();
+    await openPanel(page, "info");
+    await page.getByText("Build information unavailable").waitFor();
+    await page.keyboard.press("Escape");
+    await frame.locator('html[data-scene="dry-stout"]').waitFor();
+    console.log(JSON.stringify({ shell: geometry }));
+  } finally {
+    await context.close();
+  }
+}
+
 async function checkHopFlow(page) {
   await page.goto(route("hop-plan-recommendation", "gallery/"));
   const card = page.frameLocator("iframe").locator(cardSelector);
@@ -275,7 +432,9 @@ async function checkHopFlow(page) {
   assert.equal(result.plan.target_ibu, 36.1);
   assert.equal(result.plan.forecast.baseline_ibu, 25.4);
   assert.equal(result.plan.forecast.range.coverage, "27/27");
+  await openPanel(page, "settings");
   await page.locator("#reset").click();
+  await page.locator("#settings-close").click();
   await apply.waitFor();
   assert.deepEqual(await doses.evaluateAll((fields) => fields.map((field) => field.value)), [
     "31.5",
@@ -325,12 +484,15 @@ async function parity(browser, reference, id, query, selector) {
     const page = await context.newPage();
     const failures = monitor(page, base);
     await page.goto(shellUrl);
+    await openPanel(page, "catalog");
     await page.locator("#scenes a").first().waitFor();
     const registration = await page
       .locator("#scenes a")
       .evaluateAll((links) => links.map((link) => new URL(link.href).searchParams.get("scene")));
     assert.equal(registration.length, 28);
     assert.deepEqual([...registration].sort(), Object.keys(signatures).sort());
+    await page.locator("#catalog-close").click();
+    await openPanel(page, "info");
     await page
       .locator("#build")
       .filter({ hasText: /[0-9a-f]{40}.*20261028\.4/ })
@@ -470,12 +632,14 @@ async function parity(browser, reference, id, query, selector) {
       { width: 320, lang: "ru", dark: true, font: "28px" },
     );
     assert.equal(await page.locator("body").evaluate((body) => body.scrollWidth), 360);
+    await openPanel(page, "settings");
     await page.locator("[name=width]").selectOption("760");
     await frame.locator('html[data-scene="dry-stout"]').waitFor();
     assert.equal(await frame.locator("html").evaluate(() => innerWidth), 760);
     await page.locator("[name=width]").selectOption("free");
     await frame.locator('html[data-scene="dry-stout"]').waitFor();
     assert.equal(await frame.locator("html").evaluate(() => innerWidth), 360);
+    await openPanel(page, "catalog");
     await page.locator("#search").fill("priming");
     assert.equal(await page.locator("#scenes a").count(), 1);
     await page.locator("#search").clear();
@@ -511,14 +675,28 @@ async function parity(browser, reference, id, query, selector) {
       .locator("fieldset.carbonation form")
       .getByRole("textbox", { name: "Portion or vessel" });
     await input.fill("Transient portion");
+    const beforePanels = await page.evaluate(() => history.length);
+    await openPanel(page, "catalog");
+    await page.locator("#search").fill("carbonation-new");
+    await pickScene(page, "carbonation-new");
+    await openPanel(page, "catalog");
+    await page.locator("#clear").click();
+    await page.keyboard.press("Escape");
+    await openPanel(page, "info");
+    await page.keyboard.press("Escape");
+    await page.setViewportSize({ width: 365, height: 800 });
+    assert.equal(await input.inputValue(), "Transient portion");
+    assert.equal(await page.evaluate(() => history.length), beforePanels);
+    await openPanel(page, "settings");
     await page.locator("#reset").click();
+    await page.locator("#settings-close").click();
     await assertScene(frame, "carbonation-new");
     assert.equal(await input.inputValue(), "");
-    await page.locator('#scenes a[href*="scene=forced-active"]').click();
+    await pickScene(page, "forced-active");
     await assertScene(frame, "forced-active");
     await frame.getByRole("button", { name: "Back to carbonation sessions" }).click();
     await frame.locator("fieldset.carbonation ha-list-item-button").nth(1).waitFor();
-    await page.locator('#scenes a[href*="scene=priming-saved"]').click();
+    await pickScene(page, "priming-saved");
     await assertScene(frame, "priming-saved");
     const priming = frame.locator("fieldset.carbonation");
     await priming.evaluate(() => fixture.holdCarbonationSave());
@@ -545,9 +723,9 @@ async function parity(browser, reference, id, query, selector) {
     assert.equal(await priming.evaluate(() => fixture.carbonationAckCount), 0);
     // The mock has accepted the write and is holding its response. A fresh iframe
     // starts from the original projection while that request is still pending.
-    await page.getByRole("link", { name: "Carbonation sessions", exact: true }).click();
+    await pickScene(page, "carbonation");
     await assertScene(frame, "carbonation");
-    await page.locator('#scenes a[href*="scene=priming-saved"]').click();
+    await pickScene(page, "priming-saved");
     await assertScene(frame, "priming-saved");
     assert.equal(await priming.evaluate(() => fixture.carbonationWrites.length), 0);
     await page.waitForLoadState("networkidle");
@@ -562,6 +740,7 @@ async function parity(browser, reference, id, query, selector) {
       .filter({ hasText: /measurement-states/ })
       .waitFor();
 
+    await checkShell(browser);
     await parity(browser, fixtureBase, "dry-stout", "?pocRecipe=stout", ".screen-content");
     await parity(
       browser,

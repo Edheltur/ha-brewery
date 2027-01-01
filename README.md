@@ -78,7 +78,7 @@ Prepare recipes in an external editor. Supported mash steps are `infusion`, `tem
 
 [Development](CONTRIBUTING.md) · [Releases](docs/release.md) · [Functional specification](docs/ha-brewery.md) (in Russian)
 
-The [public UI gallery](https://edheltur.github.io/ha-brewery/preview/gallery/) opens the shipped Lovelace card and pinned HA controls with sample data. Its interactions are limited to the fixture scenarios.
+The [public UI gallery](https://edheltur.github.io/ha-brewery/preview/gallery/) opens the shipped Lovelace card and pinned HA controls with sample data. Its interactions are limited to the fixture scenarios. On narrow screens, open the scenario catalog from the current title and use the profile button for preview settings. On wide screens, the same controls are inline. Build information is under ⓘ.
 
 <a name="лицензия"></a>
 
