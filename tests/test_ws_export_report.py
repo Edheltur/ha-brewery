@@ -340,7 +340,7 @@ class ExportReportWebSocketTest(WebSocketTestCase):
         self.assertEqual(
             recipe["beerjson"]["final_gravity"], {"unit": "sg", "value": 1.030}
         )
-        self.assertNotIn("glass", result)
+        self.assertEqual(result["glass"], "mead_glass")
         self.assertEqual(
             result["bjcp_style"],
             {

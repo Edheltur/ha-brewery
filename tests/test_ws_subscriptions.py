@@ -425,6 +425,7 @@ class SubscriptionWebSocketTest(WebSocketTestCase):
             summary,
             {
                 "name": source["name"],
+                "drink": {"drink_type": "all grain"},
                 "style": {
                     "bjcp_family": "beer",
                     **{

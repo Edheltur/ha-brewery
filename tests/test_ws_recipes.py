@@ -634,7 +634,7 @@ class RecipeWebSocketTest(WebSocketTestCase):
         self.assertNotIn("mead_m00", by_name)
 
     async def test_mead_style_requires_consistent_beerjson_family(self) -> None:
-        for style_type in ("beer", "mead"):
+        for style_type in (None, "beer", "mead"):
             with self.subTest(style_type=style_type):
                 style = {
                     "type": style_type,
@@ -651,6 +651,8 @@ class RecipeWebSocketTest(WebSocketTestCase):
                     "style": style,
                     "final_gravity": {"value": 1.02, "unit": "sg"},
                 }
+                if style_type is None:
+                    recipe.pop("style")
                 recipe.pop("boil", None)
                 imported = await self._command(
                     "import", document=self._document(recipe), position=0
@@ -661,8 +663,13 @@ class RecipeWebSocketTest(WebSocketTestCase):
                 )
                 self.assertTrue(response["success"], response)
                 result = response["result"]
-                self.assertEqual(result["recipe"]["beerjson"]["style"], style)
-                if style_type == "beer":
+                self.assertEqual(result["glass"], "mead_glass")
+                self.assertNotIn("carbonated", result)
+                self.assertEqual(
+                    result["recipe"]["beerjson"].get("style"),
+                    style if style_type else None,
+                )
+                if style_type != "mead":
                     self.assertNotIn("bjcp_style", result)
                     self.assertNotIn("style_ranges", result)
                 else:

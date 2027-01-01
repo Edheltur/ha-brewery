@@ -11,9 +11,14 @@ from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, Mock, patch
 
 from custom_components.brewery import async_setup_entry, async_unload_entry
+from custom_components.brewery.adapters.websocket import (
+    _read_recipe_result,
+    _recipe_list,
+)
 from custom_components.brewery.backup import async_post_backup, async_pre_backup
 from custom_components.brewery.documents.batch_planning import BatchPlanning
 from custom_components.brewery.documents.catalog_projection import batch_summary
+from custom_components.brewery.documents.recipe_catalog import RecipeCatalog
 from custom_components.brewery.documents.schema_loader import (
     DocumentLoader,
     DocumentValidationError,
@@ -92,32 +97,225 @@ class StorageLifecycleTest(IsolatedAsyncioTestCase):
         self.assertEqual(path.read_bytes(), before)
         self.assertFalse(path.with_suffix(".sqlite3.v9.bak").exists())
 
-    async def test_invalid_migrated_document_blocks_setup(self) -> None:
+    async def test_v11_projection_migration_preserves_rows_and_rolls_back(self) -> None:
         path = self.root / ".storage" / "brewery" / "brewery.sqlite3"
         path.parent.mkdir(parents=True)
-        with open_document_store(path) as store:
-            store.insert("recipe", "id", {"name": "Legacy"}, summary={})
+        with open_document_store(path):
+            pass
+        fixture = Path(__file__).with_name("fixtures") / "apple-schorle.beerjson.json"
+        [source] = json.loads(fixture.read_text())["beerjson"]["recipes"]
+        [beer_example] = json.loads((SCHEMAS / "recipe.json").read_text())["examples"]
+        beer = beer_example["beerjson"]
+        legacy = {**beer, "name": "Legacy soda", "type": "soda", "carbonation": 2.5}
+        water = {
+            **source,
+            "name": "Water",
+            "ingredients": {"fermentable_additions": []},
+        }
+        style = {
+            "type": "beer",
+            "name": "American Light Lager",
+            "category": "Standard American Beer",
+            "style_guide": "BJCP 2021",
+            "category_number": 1,
+            "style_letter": "A",
+        }
+        authored = {
+            "beer": {**beer, "style": style},
+            "legacy": legacy,
+            "legacy-grain": {
+                **legacy,
+                "ingredients": {
+                    "fermentable_additions": beer["ingredients"][
+                        "fermentable_additions"
+                    ],
+                },
+            },
+            "legacy-hops": {
+                **source,
+                "ingredients": {
+                    **source["ingredients"],
+                    "hop_additions": [
+                        {
+                            "name": "Cascade",
+                            "alpha_acid": {"unit": "%", "value": 6},
+                            "amount": {"unit": "g", "value": 10},
+                            "timing": {
+                                "use": "add_to_boil",
+                                "time": {"unit": "min", "value": 30},
+                            },
+                        }
+                    ],
+                },
+            },
+            "mead": {
+                **beer,
+                "type": "mead",
+                "style": {
+                    **style,
+                    "type": "mead",
+                    "name": "Dry Mead",
+                    "category": "Traditional Mead",
+                    "style_guide": "BJCP Mead 2026",
+                },
+            },
+            "mead-beer-style": {**beer, "type": "mead", "style": style},
+            "schorle": source,
+            "water": water,
+        }
+        brew = json.loads((SCHEMAS / "brew.json").read_text())["examples"][0]
+        self.assertTrue(brew["journal"])
+        batch = DocumentLoader().batch_payload({"id": "batch", "brew": brew})
+        rows = [
+            ("batch", "batch", json.dumps(batch), json.dumps(batch_summary(batch)), 7)
+        ]
+        for recipe_id, drink in authored.items():
+            summary = {"name": drink["name"]}
+            if "style" in drink:
+                summary["style"] = {
+                    key: drink["style"][key]
+                    for key in (
+                        "name",
+                        "style_guide",
+                        "category_number",
+                        "style_letter",
+                    )
+                }
+            rows.append(
+                (
+                    "recipe",
+                    recipe_id,
+                    json.dumps(
+                        {"id": recipe_id, "beerjson": drink},
+                        indent=2,
+                        ensure_ascii=False,
+                    ),
+                    json.dumps(summary, ensure_ascii=False),
+                    4,
+                )
+            )
+
+        def read_database(file):
+            with closing(sqlite3.connect(file)) as connection:
+                return (
+                    connection.execute("PRAGMA user_version").fetchone()[0],
+                    connection.execute(
+                        "SELECT * FROM documents ORDER BY document_type, document_id"
+                    ).fetchall(),
+                )
+
+        # A corrupt batch fails validation after the recipe summary was rewritten.
+        invalid = [(*rows[0][:2], "{}", *rows[0][3:]), *rows[1:]]
         with closing(sqlite3.connect(path, autocommit=True)) as connection:
+            connection.executemany(
+                "INSERT INTO documents VALUES (?, ?, ?, ?, ?)", invalid
+            )
             connection.execute("PRAGMA user_version = 11")
-
-        def migrate(connection: sqlite3.Connection) -> None:
-            connection.execute("UPDATE documents SET payload = '{}'")
-
-        with (
-            patch.dict(sqlite._MIGRATIONS, {12: migrate}),
-            self.assertRaises(DocumentValidationError),
-        ):
+        with self.assertRaises(DocumentValidationError):
             await async_setup_entry(self.hass, self.entry)
         self.assertFalse(hasattr(self.entry, "runtime_data"))
+        backup = path.with_suffix(".sqlite3.v11.bak")
+        self.assertEqual(read_database(path), (11, invalid))
+        self.assertEqual(read_database(backup), (11, invalid))
 
-        with closing(sqlite3.connect(path)) as connection:
-            self.assertEqual(
-                connection.execute("PRAGMA user_version").fetchone(), (11,)
+        with closing(sqlite3.connect(path, autocommit=True)) as connection:
+            connection.execute(
+                "UPDATE documents SET payload = ? WHERE document_type = 'batch'",
+                (rows[0][2],),
             )
-        with closing(sqlite3.connect(path)) as connection:
-            document = DocumentStore(connection).read("recipe", "id")
-            self.assertIsNotNone(document)
-            self.assertEqual(document.payload, {"name": "Legacy"})
+        self.assertTrue(await async_setup_entry(self.hass, self.entry))
+        version, migrated = read_database(path)
+        self.assertEqual(version, 12)
+        self.assertEqual(migrated[0], rows[0])
+        for current, previous in zip(migrated[1:], rows[1:], strict=True):
+            self.assertEqual((*current[:3], current[4]), (*previous[:3], previous[4]))
+        summaries = {row[1]: json.loads(row[3]) for row in migrated[1:]}
+        for recipe_id in ("legacy", "legacy-grain", "legacy-hops"):
+            self.assertEqual(summaries[recipe_id]["drink"], {"drink_type": "soda"})
+        self.assertEqual(
+            summaries["schorle"]["drink"],
+            {"drink_type": "soda", "has_juice": True, "authored_carbonated": True},
+        )
+        self.assertEqual(
+            summaries["water"]["drink"],
+            {"drink_type": "soda", "has_juice": False, "authored_carbonated": True},
+        )
+        self.assertEqual(summaries["beer"]["style"]["bjcp_family"], "beer")
+        self.assertEqual(summaries["mead"]["style"]["bjcp_family"], "mead")
+        self.assertIsNone(summaries["mead-beer-style"]["style"]["bjcp_family"])
+        with closing(sqlite3.connect(path, autocommit=True)) as connection:
+            connection.set_authorizer(
+                lambda action, table, column, *_: (
+                    sqlite3.SQLITE_DENY
+                    if (action, table, column)
+                    == (sqlite3.SQLITE_READ, "documents", "payload")
+                    else sqlite3.SQLITE_OK
+                )
+            )
+            listed = _recipe_list(DocumentStore(connection))
+        self.assertEqual([row["id"] for row in listed], list(authored))
+        self.assertTrue(all(row["revision"] == 4 for row in listed))
+        self.assertEqual(
+            [row["glass"] for row in listed],
+            [
+                "pilsner",
+                "unknown",
+                "unknown",
+                "unknown",
+                "mead_glass",
+                "mead_glass",
+                "highball",
+                "tumbler",
+            ],
+        )
+        for row in listed[1:4]:
+            self.assertNotIn("carbonated", row)
+
+        self.assertEqual(read_database(backup), (11, rows))
+        await async_unload_entry(self.hass, self.entry)
+        with patch.dict(sqlite._MIGRATIONS, {11: sqlite._initialize}, clear=True):
+            with (
+                self.assertRaisesRegex(sqlite.StorageFormatError, "version 12"),
+                open_document_store(path),
+            ):
+                self.fail("v11 binary opened v12")
+            with open_document_store(backup) as old:
+                self.assertEqual(
+                    list(old.list_summaries("recipe")),
+                    [(row[1], 4, json.loads(row[3])) for row in rows[1:]],
+                )
+        self.assertEqual(read_database(path), (12, migrated))
+
+        with open_document_store(path) as store:
+            loader = DocumentLoader()
+            result = _read_recipe_result(store, "legacy")
+            self.assertIsNotNone(result)
+            self.assertEqual(result["glass"], "unknown")
+            self.assertNotIn("carbonated", result)
+            catalog = RecipeCatalog(store, loader)
+            document = json.dumps({"beerjson": {"version": 3, "recipes": [legacy]}})
+            with self.assertRaisesRegex(
+                DocumentValidationError, "Soda does not support hops or cultures"
+            ):
+                catalog.import_new(document, 0)
+            planning = BatchPlanning(store, loader)
+            planned = planning.create(
+                "legacy",
+                "2090-01-01T10:00:00Z",
+                mash_water_volume=10,
+                sparge_water_volume=0,
+                sparge_water_reserve_volume=0,
+                expected_recipe_revision=4,
+            )
+            with self.assertRaisesRegex(
+                DocumentValidationError, "Soda does not support hops or cultures"
+            ):
+                planning.start(
+                    planned.payload["id"],
+                    expected_revision=1,
+                    expected_recipe_revision=4,
+                )
+            self.assertEqual(planning.read(planned.payload["id"]), planned)
 
     async def test_backup_restores_started_batch_and_its_revision(self) -> None:
         await async_setup_entry(self.hass, self.entry)

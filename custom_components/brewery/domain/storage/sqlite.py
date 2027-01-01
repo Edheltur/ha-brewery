@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 
 from ...serialization import strict_json  # noqa: TID252
 
-type _Migration = Callable[[sqlite3.Connection], None]
+type _Migration = Callable[[sqlite3.Connection, DocumentValidator | None], None]
 type SummaryChanges = Mapping[tuple[str, str], tuple[str | None, str | None]]
 type PrepareSummaryCommit = Callable[
     [DocumentStore, SummaryChanges], Callable[[], None] | None
@@ -17,7 +17,7 @@ type PrepareSummaryCommit = Callable[
 type ObserveBatchCommit = Callable[
     [Mapping[str, tuple[str | None, str | None]]], AbstractContextManager[None]
 ]
-type DocumentValidator = Callable[[str, str], None]
+type DocumentValidator = Callable[[str, str], str | None]
 
 
 class StorageFormatError(ValueError):
@@ -358,7 +358,7 @@ def _migrate(
             _backup_before_migration(path, version)
 
         for step in steps:
-            _MIGRATIONS[step](connection)
+            _MIGRATIONS[step](connection, validate_document)
 
         for document_type, payload in connection.execute(
             "SELECT document_type, payload FROM documents"
@@ -423,7 +423,9 @@ def _read_version(connection: sqlite3.Connection) -> int:
     return int(version)
 
 
-def _initialize(connection: sqlite3.Connection) -> None:
+def _initialize(
+    connection: sqlite3.Connection, _validate_document: DocumentValidator | None
+) -> None:
     if connection.execute("SELECT 1 FROM sqlite_schema LIMIT 1").fetchone():
         raise StorageFormatError("Unversioned database is not empty")
 
@@ -441,8 +443,27 @@ def _initialize(connection: sqlite3.Connection) -> None:
     )
 
 
+def _refresh_recipe_summaries(
+    connection: sqlite3.Connection, validate_document: DocumentValidator | None
+) -> None:
+    rows = connection.execute(
+        "SELECT document_id, payload FROM documents WHERE document_type = 'recipe'"
+    ).fetchall()
+    for document_id, payload in rows:
+        if validate_document is None:
+            raise StorageFormatError("Document validation is required for migration")
+        summary = validate_document("recipe", payload)
+        if summary is None:
+            raise StorageFormatError("Recipe summary is required for migration")
+        connection.execute(
+            "UPDATE documents SET summary = ? WHERE document_type = 'recipe' AND document_id = ?",
+            (summary, document_id),
+        )
+
+
 _FIRST_SUPPORTED_VERSION = 11
 
 _MIGRATIONS: dict[int, _Migration] = {
     _FIRST_SUPPORTED_VERSION: _initialize,
+    12: _refresh_recipe_summaries,
 }

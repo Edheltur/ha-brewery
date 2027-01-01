@@ -34,6 +34,8 @@ Mineral water uses the `soda` process and optional forced carbonation. Manual re
 
 Schorle uses the same `soda` process with a separately measured charge of pasteurized juice and optional manual forced carbonation.
 
+The catalog uses a tall glass for schorle, a faceted tumbler for mineral water, and a stemmed tasting glass for mead. Bubbles in these icons indicate planned carbonation.
+
 ## Installation
 
 [![Open Brewery in the Home Assistant Marketplace](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=Edheltur&repository=ha-brewery&category=integration)

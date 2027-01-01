@@ -409,6 +409,7 @@ function fermentationLine(batch: Batch) {
             <span slot="start" class="recipe-glass" aria-hidden="true">
               <RecipeGlass
                 :glass="entry.glass"
+                :carbonated="entry.carbonated"
                 :fill="entry.color_estimate && colorSwatch(entry.color_estimate)"
               />
             </span>

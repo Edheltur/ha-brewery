@@ -16,7 +16,10 @@ from ..documents.batch_planning import (
     validate_milling_selection,
 )
 from ..documents.beerjson_export import is_completed_brew
-from ..documents.catalog_projection import batch_summaries
+from ..documents.catalog_projection import (
+    batch_summaries,
+    recipe_drink_facts,
+)
 from ..documents.hop_plan import HopPlanStatus, hop_plan_status
 from ..documents.hop_projection import effective_hops, effective_plan, project_recipe
 from ..documents.instruments import instrument_profiles
@@ -60,6 +63,7 @@ from .recipe_diagnostics import (
     recipe_diagnostics,
     style_diagnostics,
 )
+from .recipe_glass import beverage_glass
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -362,6 +366,11 @@ def _project_style(
 ) -> Style | None:
     if recipe is None:
         return None
+    glass, carbonated = beverage_glass(recipe_drink_facts(recipe))
+    if glass is not None:
+        result["glass"] = glass
+    if carbonated is not None:
+        result["carbonated"] = carbonated
     beerjson = recipe["beerjson"]
     style = beerjson.get("style")
     if style is None or not (family := bjcp_family(beerjson["type"], style["type"])):

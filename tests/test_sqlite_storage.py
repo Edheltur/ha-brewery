@@ -40,7 +40,7 @@ class TestDocumentStore(TestCase):
 
         with closing(sqlite3.connect(self.path)) as connection:
             self.assertEqual(
-                connection.execute("PRAGMA user_version").fetchone(), (11,)
+                connection.execute("PRAGMA user_version").fetchone(), (12,)
             )
 
     def test_only_one_command_can_update_the_same_revision(self) -> None:
@@ -332,17 +332,17 @@ class TestDocumentStore(TestCase):
 
     def test_rejects_newer_format(self) -> None:
         with closing(sqlite3.connect(self.path, autocommit=True)) as connection:
-            connection.execute("PRAGMA user_version = 12")
+            connection.execute("PRAGMA user_version = 13")
 
         with (
-            self.assertRaisesRegex(StorageFormatError, "version 12"),
+            self.assertRaisesRegex(StorageFormatError, "version 13"),
             open_document_store(self.path),
         ):
             self.fail("Opened an unsupported format")
 
         with closing(sqlite3.connect(self.path)) as connection:
             self.assertEqual(
-                connection.execute("PRAGMA user_version").fetchone(), (12,)
+                connection.execute("PRAGMA user_version").fetchone(), (13,)
             )
             self.assertIsNone(
                 connection.execute("SELECT 1 FROM sqlite_schema LIMIT 1").fetchone()
@@ -417,7 +417,7 @@ class TestStorageMigrations(TestCase):
         )
 
     @staticmethod
-    def _upgrade_to_v3(connection: sqlite3.Connection) -> None:
+    def _upgrade_to_v3(connection: sqlite3.Connection, _validate_document) -> None:
         connection.execute("ALTER TABLE documents ADD COLUMN migrated INTEGER")
         connection.execute(
             """UPDATE documents SET payload = '{"name":"Updated"}', migrated = 1"""
@@ -450,7 +450,7 @@ class TestStorageMigrations(TestCase):
             )
 
     def test_error_rolls_back_the_chain_and_allows_retry(self) -> None:
-        def fail(connection: sqlite3.Connection) -> None:
+        def fail(connection: sqlite3.Connection, _validate_document) -> None:
             connection.execute("DELETE FROM documents")
             raise RuntimeError("migration failed")
 

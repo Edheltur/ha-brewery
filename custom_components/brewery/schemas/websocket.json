@@ -2729,6 +2729,13 @@
       ],
       "additionalProperties": false
     },
+    "RecipeGlass": {
+      "title": "RecipeGlass",
+      "anyOf": [
+        { "$ref": "beer-glassware.json#/$defs/BeerGlass" },
+        { "enum": ["highball", "tumbler", "mead_glass", "unknown"] }
+      ]
+    },
     "RecipeListEntry": {
       "title": "RecipeListEntry",
       "type": "object",
@@ -2737,7 +2744,8 @@
         "revision": { "type": "integer", "minimum": 1 },
         "name": { "type": "string" },
         "style": { "type": "string" },
-        "glass": { "$ref": "beer-glassware.json#/$defs/BeerGlass" },
+        "glass": { "$ref": "#/$defs/RecipeGlass" },
+        "carbonated": { "type": "boolean" },
         "alcohol_by_volume": {"$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/PercentType"},
         "ibu": {"$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/BitternessType"},
         "color_estimate": {"$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/ColorType"}
@@ -3093,7 +3101,8 @@
           "minimum": 1
         },
         "water": { "$ref": "#/$defs/RecipeWaterOptions" },
-        "glass": { "$ref": "beer-glassware.json#/$defs/BeerGlass" },
+        "glass": { "$ref": "#/$defs/RecipeGlass" },
+        "carbonated": { "type": "boolean" },
         "bjcp_style": { "$ref": "#/$defs/RecipeBjcpStyle" },
         "normalized_ingredients": { "type": "array", "items": { "$ref": "#/$defs/NormalizedIngredient" } },
         "diagnostics": { "type": "array", "items": { "$ref": "#/$defs/RecipeDiagnostic" } },
@@ -3263,7 +3272,8 @@
         "revision": { "type": "integer" },
         "recipe_revision": { "type": "integer" },
         "completed_brew": { "type": "boolean" },
-        "glass": { "$ref": "beer-glassware.json#/$defs/BeerGlass" },
+        "glass": { "$ref": "#/$defs/RecipeGlass" },
+        "carbonated": { "type": "boolean" },
         "bjcp_style": { "$ref": "#/$defs/RecipeBjcpStyle" },
         "recipe_name": { "type": "string" },
         "water_scaling_mode": {"const": "total"},

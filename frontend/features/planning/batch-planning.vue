@@ -890,7 +890,10 @@ watch(technologyEditable, (editable) => {
     @back="leavePlanning"
   >
     <template v-if="batch && recipeName" #heading>
-      <RecipeHeading :glass="batch.glass" :color="savedRecipe?.beerjson.color_estimate"
+      <RecipeHeading
+        :glass="batch.glass"
+        :carbonated="batch.carbonated"
+        :color="savedRecipe?.beerjson.color_estimate"
         ><h2 ref="batchHeading" tabindex="-1">{{ recipeName }}</h2></RecipeHeading
       >
     </template>
@@ -979,6 +982,7 @@ watch(technologyEditable, (editable) => {
       v-if="creationPlan"
       class="creation-heading"
       :glass="creationHeading?.glass"
+      :carbonated="creationHeading?.carbonated"
       :color="creationHeading?.color_estimate"
     >
       <h2 ref="creationHeadingView" tabindex="-1">{{ creationPlan.recipe_name }}</h2>

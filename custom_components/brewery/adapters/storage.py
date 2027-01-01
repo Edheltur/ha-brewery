@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from homeassistant.util.hass_dict import HassKey
 
+from ..documents.catalog_projection import recipe_summary  # noqa: TID252
 from ..documents.schema_loader import packaged_loader  # noqa: TID252
 from ..domain.storage.sqlite import (  # noqa: TID252
     DocumentStore,
@@ -207,14 +208,20 @@ class BreweryStorage:
         await self._access.async_drain()
 
 
-def _validate_document(document_type: str, payload: str) -> None:
+def _validate_document(document_type: str, payload: str) -> str | None:
+    """Validate a migrated payload and return the encoded recipe projection."""
     loader = packaged_loader()
     match document_type:
         case "recipe":
-            loader.recipe(payload)
+            recipe = loader.recipe(payload)
+            summary = recipe_summary(recipe)
+            if not loader.recipe_summary_validator().is_valid(summary):
+                raise StorageFormatError("Invalid generated recipe summary")
+            return strict_json.dumps(summary)
         case "batch":
             loader.batch(payload)
         case "hop_package":
             loader.hop_package(payload)
         case _:
             raise StorageFormatError(f"Unknown stored document type {document_type!r}")
+    return None
