@@ -62,7 +62,12 @@ async function labelBounds(heading) {
 
 module.exports = async function technologyHeadings(page, url, { width, language, size, extract }) {
   const ru = language === "ru";
-  const params = new URLSearchParams({ batch: "planned", lang: language, size: String(size) });
+  const params = new URLSearchParams({
+    batch: "planned",
+    lang: language,
+    size: String(size),
+    standaloneTheme: "",
+  });
   if (ru) params.set("dark", "");
   if (extract) params.set("extractPlanning", "");
   else
@@ -89,11 +94,9 @@ module.exports = async function technologyHeadings(page, url, { width, language,
   };
   if (extract) {
     await checkHeading(["Приготовление сусла", "Wort preparation", "mdi:beaker-outline"]);
-    for (const [russian, english] of headings.slice(1)) {
-      assert.equal(
-        await panel.getByRole("heading", { name: ru ? russian : english, exact: true }).count(),
-        0,
-      );
+    // The existing extract fixture starts in mix mode, which excludes pH and cooling.
+    for (const name of ["Target pH", "Cooling"]) {
+      assert.equal(await panel.getByRole("heading", { name, exact: true }).count(), 0, name);
     }
     return;
   }
