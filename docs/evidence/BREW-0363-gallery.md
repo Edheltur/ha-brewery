@@ -122,3 +122,19 @@ Cold-медианы рецепта, HA-селектора и замера сос
 проверка условий и прав workflow и `git diff --check`. Проверки GitHub
 Actions для локальных коммитов ожидают их переноса в #513. Live и физический
 Android остаются пунктами приёмки после публикации.
+
+## Проверка публичной галереи
+
+[Запуск Pages 53111183550](https://github.com/Edheltur/ha-brewery/actions/runs/53111183550)
+на `master` завершился успешно для `smoke` и `deploy`.
+Публичный [build.json](https://edheltur.github.io/ha-brewery/preview/gallery/build.json)
+вернул SHA `b7fe735b7bc7c935e37231e49f0fe0cef3b947ae`, `dirty=false` и
+`home-assistant-frontend==20261028.4`.
+
+Координатор проверил 26 ссылок в [публичной галерее](https://edheltur.github.io/ha-brewery/preview/gallery/)
+и два сценария после перезагрузки в RU, тёмной теме, при viewport 360 CSS px и тексте 28 px.
+
+- [priming-saved](https://edheltur.github.io/ha-brewery/preview/gallery/?scene=priming-saved&lang=ru&theme=dark&width=360&size=28) показал расчётную дозу 104 г и фактически внесённые 0 г.
+- [hop-plan-limit](https://edheltur.github.io/ha-brewery/preview/gallery/?scene=hop-plan-limit&lang=ru&theme=dark&width=360&size=28) показал переход Magnum с 31,5 до 45 г при применении предложения, прогноз 26,4 IBU и невязку −9,7 IBU.
+
+Физическая ручная приёмка владельцем на Android отложена по решению от 14.12 и ещё не пройдена.
