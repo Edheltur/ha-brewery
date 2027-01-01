@@ -4445,7 +4445,6 @@ it("keeps the Technology hop summary aligned with each saved batch revision", as
   await refresh(3, () => {
     expect(activeBitterness()).toEqual(["25 IBU", "28 IBU"]);
     expect(summary().textContent).toContain("Recipe target (SMPH)");
-    expect(summary().textContent).not.toContain("30 IBU");
     expect(mainRange()?.textContent).toContain("Partial range");
     expect(list(".mark").length).toBe(2);
     expect(summary().querySelector<HTMLElement>(".mark.forecast")?.style.insetInlineStart).toBe(

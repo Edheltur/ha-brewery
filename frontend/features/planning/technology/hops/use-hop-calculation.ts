@@ -144,6 +144,15 @@ export function useHopCalculation(
     calculationStale.value = true;
   }
 
+  // The server replaces its single confirmation ticket even for an unchanged search.
+  function refreshPreviewAfterSearch() {
+    if (calculation.value && currentRange.value)
+      previousRange = { preview: calculation.value, result: currentRange.value };
+    calculation.value = undefined;
+    currentRange.value = undefined;
+    requestedKey.value = undefined;
+  }
+
   async function calculate(search: boolean) {
     const client = hass.value;
     const request = calculationRequest.value;
@@ -176,21 +185,14 @@ export function useHopCalculation(
           ...request,
         }),
       );
-      // The server replaces its single confirmation ticket even for an unchanged search.
-      // Keep completed bounds only for the same preview facts, without their old range ID.
       if (
         search &&
         response &&
         editorGeneration === generation &&
         epoch === session.connectionEpoch &&
         writeAtRequest === writeGeneration
-      ) {
-        if (calculation.value && currentRange.value)
-          previousRange = { preview: calculation.value, result: currentRange.value };
-        calculation.value = undefined;
-        currentRange.value = undefined;
-        requestedKey.value = undefined;
-      }
+      )
+        refreshPreviewAfterSearch();
       if (
         !current() ||
         writeAtRequest !== writeGeneration ||
@@ -238,6 +240,8 @@ export function useHopCalculation(
             code === "hop_calculation_timeout" || error instanceof PassportReadTimeout;
           const failure = timeout ? "timeout" : "failed";
           if (search) {
+            // A lost response leaves the server ticket unknown.
+            if (error instanceof PassportReadTimeout) refreshPreviewAfterSearch();
             searchError.value = failure;
             rangeInterrupted.value = interruptedRange;
           } else calculationError.value = failure;
