@@ -278,6 +278,13 @@ export function hopPlanningFields(rangeReadback) {
     }),
   };
 }
+function limitSceneInputs() {
+  const { batch_size, ingredients } = recipe.beerjson;
+  const recipeGrams = ingredients.hop_additions[0].amount.value;
+  const { scale } = rangeBasis;
+  return { recipeGrams, scale, batchLiters: batch_size.value };
+}
+
 async function calculateHops(msg) {
   if (!hopRange) throw Error(msg.type);
   if (
@@ -319,7 +326,11 @@ async function calculateHops(msg) {
   const missingPackage =
     hopEditorQa && msg.additions.some(({ grams, package_id }) => grams > 0 && !package_id);
   const target = { status: "available", ibu_42: noHopPackages ? 15.8 : 36.1 };
-  const appliedProposal = hopGallery && msg.additions[0]?.grams === 35;
+  const limitInputs = hopGallery === "limit" ? limitSceneInputs() : undefined;
+  const limitGrams = limitInputs
+    ? limitInputs.recipeGrams * limitInputs.scale + limitInputs.batchLiters
+    : undefined;
+  const appliedProposal = hopGallery && msg.additions[0]?.grams === (limitGrams ?? 35);
   const current =
     unknownRangeF || hasMissingInputs || missingPackage
       ? missing
@@ -367,7 +378,7 @@ async function calculateHops(msg) {
         index === 0 ? (params.has("fixedHopDose") || hopGallery === "limit" ? 31.8 : 35) : grams,
       ),
       status: "confirmed",
-      factor: hopGallery === "limit" ? 31.8 / msg.additions[0].grams : 1.75,
+      factor: limitInputs ? 31.8 / (limitInputs.recipeGrams * limitInputs.scale) : 1.75,
       scenario_forecast: target,
       forecast: unknownRangeF ? missing : { status: "available", ibu_42: 25.4 },
     };
@@ -399,19 +410,20 @@ async function calculateHops(msg) {
           }
         : { status: "unavailable", reason: "missing_input" };
     if (label?.status === "confirmed" && !unknownRangeF) result.direction = "neutral";
-    if (hopGallery === "limit" && label && result.recommendation?.grams) {
+    if (limitInputs && limitGrams !== undefined && label && result.recommendation?.grams) {
       const aged = {
         ...label,
-        factor: 35 / msg.additions[0].grams,
+        factor: limitGrams / (limitInputs.recipeGrams * limitInputs.scale),
         status: "unreachable",
         improved_at_limit: true,
-        grams: [35, ...label.grams.slice(1)],
+        grams: [limitGrams, ...label.grams.slice(1)],
         forecast: { status: "available", ibu_42: 26.4 },
         scenario_forecast: { status: "available", ibu_42: 26.4 },
       };
       result.aged = aged;
       result.direction = "increase";
-      result.limit_grams = 35;
+      result.limit_grams = limitGrams;
+      window.fixture.hopLimitInputs = limitInputs;
       result.recommendation = {
         status: "at_limit",
         basis: "aged",
@@ -586,7 +598,9 @@ export const hopHandlers = {
         ? hopGallery && hopGallery !== "partial-range"
           ? preview.ibu === 25.4
             ? { ...galleryRange, bounds: { lower_ibu: 24.7, upper_ibu: 26.2 } }
-            : galleryRange
+            : hopGallery === "limit" && preview.ibu === 26.4
+              ? { ...galleryRange, bounds: { lower_ibu: 25.6, upper_ibu: 27.1 } }
+              : galleryRange
           : { bounds: rangeBounds, coverage: "3/27", reason: "budget" }
         : { coverage: "0/?", reason: "missing_input" };
     if (preview === rangeConfirmation && current.bounds) {
@@ -595,6 +609,8 @@ export const hopHandlers = {
         coverage: current.coverage,
         ...(current.reason && { reason: current.reason }),
       };
+      if (hopGallery === "limit")
+        window.fixture.hopLimitRange = { ...current, preview_id: msg.preview_id };
       preview.rangeId = `result:${msg.request_id}`;
       return { current, range_id: preview.rangeId };
     }

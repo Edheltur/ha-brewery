@@ -194,15 +194,34 @@ async function assertLimit(card, ru) {
   );
   assert.match(
     await recommendation.locator("li").innerText(),
-    ru ? /Magnum.*31,5 г → 35 г/ : /Magnum.*31.5 g → 35 g/,
+    ru ? /Magnum.*31,5 г → 45 г/ : /Magnum.*31.5 g → 45 g/,
   );
-  const fixed = await card.evaluate(() => ({
-    before: fixture.hopCalculation.draft.additions[1].grams,
-    after: fixture.hopCalculation.recommendation.grams[1],
-    status: fixture.hopCalculation.recommendation.status,
-    residual: fixture.hopCalculation.recommendation.residual_ibu,
-  }));
-  assert.deepEqual(fixed, { before: 15, after: 15, status: "at_limit", residual: 26.4 - 36.1 });
+  const evidence = await card.evaluate(() => {
+    const { draft, label, aged, limit_grams, recommendation } = fixture.hopCalculation;
+    return {
+      inputs: fixture.hopLimitInputs,
+      limit: limit_grams,
+      draft: draft.additions.map(({ grams, in_correction_group }) => [grams, in_correction_group]),
+      label: [label.factor, label.grams],
+      aged: [aged.factor, aged.grams],
+      proposal: recommendation.grams,
+      status: recommendation.status,
+      residual: recommendation.residual_ibu,
+    };
+  });
+  assert.deepEqual(evidence, {
+    inputs: { recipeGrams: 20, scale: 1, batchLiters: 25 },
+    limit: 45,
+    draft: [
+      [31.5, true],
+      [15, false],
+    ],
+    label: [31.8 / 20, [31.8, 15]],
+    aged: [45 / 20, [45, 15]],
+    proposal: [45, 15],
+    status: "at_limit",
+    residual: 26.4 - 36.1,
+  });
 }
 
 async function checkHopFlow(page) {
@@ -340,7 +359,34 @@ async function parity(browser, reference, id, query, selector) {
       const card = page.locator(cardSelector);
       await page.locator(`html[data-scene="${id}"]`).waitFor();
       await card.locator(selector).waitFor();
-      if (id === "hop-plan-limit") await assertLimit(card, true);
+      if (id === "hop-plan-limit") {
+        await assertLimit(card, true);
+        await assertReadOnlyBoot(card, id);
+        await card.getByRole("button", { name: "Применить навески", exact: true }).click();
+        await card
+          .locator(".current-range")
+          .filter({ hasText: /25,6.*27,1/ })
+          .waitFor();
+        await card.locator(".bitterness").getByText("26,4 IBU", { exact: true }).waitFor();
+        const applied = await card.evaluate(() => ({
+          grams: fixture.hopCalculation.draft.additions.map(({ grams }) => grams),
+          range: fixture.hopLimitRange,
+          previewId: fixture.hopCalculation.confirmation_id,
+          writes: calls.filter(({ type }) => type.endsWith("/save_hop_plan")).length,
+        }));
+        assert.ok(applied.previewId);
+        assert.deepEqual(applied, {
+          grams: [45, 15],
+          range: {
+            coverage: "27/27",
+            bounds: { lower_ibu: 25.6, upper_ibu: 27.1 },
+            preview_id: applied.previewId,
+          },
+          previewId: applied.previewId,
+          writes: 0,
+        });
+        continue;
+      }
       assert.equal(await card.evaluate((node) => getComputedStyle(node).fontSize), "28px");
       await assertReadOnlyBoot(card, id);
     }
