@@ -4,6 +4,7 @@ import IngredientIcon from "../recipe/ingredient-icon.vue";
 import { instrumentType } from "../../shared/formatting/instrument-display";
 import { computed, useId } from "vue";
 import type { BrewState } from "../../websocket/models.jsonschema";
+import BrewProgramAdditions from "./brew-program-additions.vue";
 import BrewNoteBody from "./brew-note-body.vue";
 import BrewNoteTrigger from "./brew-note-trigger.vue";
 import { useBrewNoteReading } from "./brew-note-reading";
@@ -40,6 +41,15 @@ const rests = computed(() =>
   })),
 );
 const display = computed(() => brewDisplay(i18n.value, formatting.value, props.timeZone));
+const mashAdditions = computed(
+  () => props.program.other_additions?.find(({ stage }) => stage === "mashing")?.additions ?? [],
+);
+const otherAdditions = computed(() =>
+  props.program.other_additions?.filter(
+    ({ stage, additions }) =>
+      additions.length && stage !== "mashing" && (stage !== "boil" || !props.program.boil),
+  ),
+);
 </script>
 
 <template>
@@ -124,7 +134,9 @@ const display = computed(() => brewDisplay(i18n.value, formatting.value, props.t
   </MetricGrid>
   <dl
     v-if="
-      section === 'brewery' || (section === 'heating' && program.initial_other_additions?.length)
+      (section === 'brewery' &&
+        (program.mash_water || program.heating_temperature || program.initial_grain)) ||
+      ((section === 'brewery' || section === 'heating') && program.initial_other_additions?.length)
     "
   >
     <template v-if="section === 'brewery' && program.mash_water">
@@ -193,88 +205,36 @@ const display = computed(() => brewDisplay(i18n.value, formatting.value, props.t
     </table>
   </template>
 
+  <BrewProgramAdditions
+    v-if="section === 'brewery'"
+    :additions="mashAdditions"
+    :label="display.stage('mashing')"
+    mode="mash"
+    :time-zone="timeZone"
+  />
+
   <template v-if="section === 'brewery' && program.boil">
     <h4>
       {{ i18n.t("brew.preparation.boil") }}
       <span>{{ display.programTime(program.boil.seconds).label }}</span>
     </h4>
-    <div v-if="program.boil.additions.length" class="boil-layout">
-      <table role="table" class="boil-program" :aria-label="i18n.t('brew.preparation.boil')">
-        <thead role="rowgroup">
-          <tr role="row">
-            <th scope="col" role="columnheader" colspan="2">
-              {{ i18n.t("brew.preparation.additions") }}, {{ display.programMinuteUnit }}
-            </th>
-            <th
-              v-for="direction in ['from_start', 'to_end'] as const"
-              :key="direction"
-              scope="col"
-              role="columnheader"
-              class="quantity"
-              :aria-label="`${i18n.t(`brew.preparation.${direction}`)}, ${display.programMinuteUnit}`"
-            >
-              {{ i18n.t(`brew.preparation.${direction}`) }}
-            </th>
-          </tr>
-        </thead>
-        <tbody role="rowgroup">
-          <tr
-            role="row"
-            v-for="addition in program.boil.additions"
-            :key="`${addition.kind}:${addition.index}`"
-          >
-            <th scope="row" role="rowheader">
-              <span class="ingredient-name"
-                ><IngredientIcon
-                  :kind="additionAppearanceKind(addition)"
-                  :color="addition.color"
-                /><span>{{ addition.number }}. {{ addition.name }}</span></span
-              >
-            </th>
-            <td role="cell" class="quantity">
-              {{ display.additionAmount(addition)?.replace(/ (?=\S+$)/, " ") }}
-            </td>
-            <template
-              v-if="
-                !addition.author_condition &&
-                addition.from_start_seconds !== null &&
-                addition.to_end_seconds !== null
-              "
-            >
-              <td
-                v-for="(elapsed, index) in [addition.from_start_seconds, addition.to_end_seconds]"
-                :key="index"
-                role="cell"
-                class="quantity elapsed"
-                :aria-label="display.programTime(elapsed).label"
-              >
-                {{ display.programTime(elapsed).compact }}
-              </td>
-            </template>
-            <td v-else role="cell" colspan="2" class="condition">
-              {{ display.additionCondition(addition) }}
-            </td>
-          </tr>
-        </tbody>
-      </table>
-    </div>
-    <template v-for="group in program.other_additions" :key="group.stage">
+    <BrewProgramAdditions
+      :additions="program.boil.additions"
+      :label="i18n.t('brew.preparation.boil') ?? display.stage('boil')"
+      mode="boil"
+      :time-zone="timeZone"
+    />
+  </template>
+
+  <template v-if="section === 'brewery'">
+    <template v-for="group in otherAdditions" :key="group.stage">
       <h4>{{ display.stage(group.stage) }}</h4>
-      <ul>
-        <li v-for="addition in group.additions" :key="`${addition.kind}:${addition.index}`">
-          <span class="ingredient-name"
-            ><IngredientIcon
-              :kind="additionAppearanceKind(addition)"
-              :color="addition.color"
-            /><span
-              >{{ addition.number }}. {{ addition.name }} · {{ display.additionAmount(addition) }}
-              <template v-if="display.additionCondition(addition)">
-                · {{ display.additionCondition(addition) }}
-              </template></span
-            ></span
-          >
-        </li>
-      </ul>
+      <BrewProgramAdditions
+        :additions="group.additions"
+        :label="display.stage(group.stage) ?? group.stage"
+        :mode="group.stage === 'boil' ? 'boil' : 'condition'"
+        :time-zone="timeZone"
+      />
     </template>
     <p v-if="program.incomplete_additions">{{ i18n.t("brew.preparation.incomplete_additions") }}</p>
   </template>
@@ -376,62 +336,6 @@ td.quantity {
 }
 th {
   text-align: start;
-}
-.boil-layout {
-  container-type: inline-size;
-}
-.boil-program thead th,
-.boil-program .condition {
-  overflow-wrap: normal;
-}
-.boil-program th.quantity {
-  width: 1%;
-  white-space: nowrap;
-}
-.boil-program tbody th {
-  font-weight: normal;
-}
-@container (max-width: 17em) {
-  .boil-program,
-  .boil-program thead,
-  .boil-program tbody {
-    display: block;
-  }
-  .boil-program tr {
-    display: grid;
-    grid-template-columns: minmax(0, 1.2fr) repeat(2, minmax(0, 1fr));
-  }
-  .boil-program thead th:first-child {
-    grid-column: 1 / -1;
-  }
-  .boil-program th.quantity {
-    width: auto;
-    white-space: normal;
-    font-size: var(--ha-font-size-s, 12px);
-    padding-inline: 0;
-  }
-  .boil-program th.quantity:nth-child(2) {
-    grid-column: 2;
-  }
-  .boil-program tbody th {
-    grid-column: 1 / -1;
-  }
-  .boil-program .condition {
-    grid-column: span 2;
-    text-align: end;
-    overflow-wrap: anywhere;
-  }
-  .boil-program td.quantity {
-    padding-inline: 0;
-    white-space: normal;
-  }
-  .boil-program td.elapsed {
-    white-space: nowrap;
-  }
-}
-.boil-program td:last-child,
-.boil-program th:last-child {
-  padding-inline-end: 0;
 }
 .hint {
   color: var(--secondary-text-color);

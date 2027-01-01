@@ -383,7 +383,7 @@ it("keeps seconds in the reference table and active boil rows with regional form
   await fixture.open();
   const group = fixture.root.querySelector<ExpansionPanel>(".operations ha-expansion-panel")!;
   group.shadowRoot!.querySelector("button")!.click();
-  const table = group.querySelector(".boil-program")!;
+  const table = group.querySelector('table[aria-label="Boil program"]')!;
   const cells = [...table.querySelectorAll("tbody td")];
   expect(cells.map((cell) => normalize(cell.textContent))).toEqual(["12,5 g", "15:01", "59:59"]);
   expect(cells.slice(1).map((cell) => normalize(cell.getAttribute("aria-label")))).toEqual([

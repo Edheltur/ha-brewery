@@ -8,6 +8,7 @@ const signatures = {
   catalog: (card) => card.locator(".recipes").getByText("Other recipe", { exact: true }),
   "dry-stout": (card) => card.getByText("Pale malt", { exact: true }),
   "water-plan": (card) => card.locator(".water-total").filter({ hasText: "40" }),
+  "brew-preparation": (card) => card.locator("table.addition-program.mash"),
   "mash-heating": (card) => card.locator(".heating-metrics"),
   boiling: (card) =>
     card.locator("form").getByRole("textbox", { name: "Temperature", exact: true }),
@@ -118,6 +119,24 @@ async function assertScene(frame, id) {
     await frame.locator(`html[data-scene="${id}"]`).waitFor();
     await signatures[id](card).waitFor();
     if (id === "hop-plan-limit") await assertLimit(card, false);
+    if (id === "brew-preparation") {
+      assert.deepEqual(
+        await card
+          .locator("table.addition-program:is(.mash, .boil) tbody tr")
+          .evaluateAll((rows) =>
+            rows.map((row) =>
+              [...row.cells].map((cell) => cell.innerText.trim().replace(/\s+/g, " ")),
+            ),
+          ),
+        [
+          ["1. Chocolate Malt", "250 g", "45"],
+          ["2. Roasted Barley", "250 g", "45"],
+          ["1. Magnum", "20.3 g", "0", "60"],
+          ["2. Lactose", "625 g", "50", "10"],
+          ["3. East Kent Golding", "15 g", "50", "10"],
+        ],
+      );
+    }
     if (id === "mash-heating") {
       const metrics = card.locator(".heating-metrics");
       await expectMetric(metrics, "Mash water", "25 L");
@@ -577,7 +596,7 @@ async function parity(browser, reference, id, query, selector) {
     const registration = await page
       .locator("#scenes a")
       .evaluateAll((links) => links.map((link) => new URL(link.href).searchParams.get("scene")));
-    assert.equal(registration.length, 29);
+    assert.equal(registration.length, 30);
     assert.deepEqual([...registration].sort(), Object.keys(signatures).sort());
     await page.locator("#catalog-close").click();
     await openPanel(page, "info");
@@ -600,6 +619,47 @@ async function parity(browser, reference, id, query, selector) {
       await assertScene(frame, id);
       assert.equal(await frame.locator("html").evaluate(() => innerWidth), 360);
       console.log(JSON.stringify({ scene: id, width: 360, language: "en", theme: "light" }));
+    }
+    for (const [width, lang, theme, size] of [
+      [320, "en", "light", 28],
+      [320, "ru", "dark", 28],
+      [360, "en", "dark", 14],
+      [360, "ru", "light", 14],
+    ]) {
+      const id = "brew-preparation";
+      await page.goto(route(id, "", `&lang=${lang}&theme=${theme}&width=${width}&size=${size}`));
+      const card = page.locator(cardSelector);
+      await signatures[id](card).waitFor();
+      const tables = card.getByRole("table").filter({ has: page.locator(".ingredient-name") });
+      const additions = card.locator("table.addition-program");
+      assert.equal(await card.evaluate((node) => getComputedStyle(node).fontSize), `${size}px`);
+      assert.equal(await additions.count(), 3);
+      assert.equal(await tables.count(), 3);
+      assert.deepEqual(
+        (await additions.locator("thead .quantity").allTextContents()).map((text) => text.trim()),
+        lang === "ru"
+          ? ["От начала", "От начала", "До конца"]
+          : ["From start", "From start", "To end"],
+      );
+      const condition = additions.locator(".condition").last();
+      assert.match(await condition.innerText(), lang === "ru" ? /10\sмин/ : /10\smin/);
+      const overflow = await additions.evaluateAll((tables) =>
+        tables.flatMap((table) => {
+          const panel = table.closest(".content").getBoundingClientRect();
+          return [...table.querySelectorAll("th, td")]
+            .filter((cell) => {
+              const range = new Range();
+              range.selectNodeContents(cell);
+              return [...range.getClientRects()].some(
+                (rect) => rect.left < panel.left - 1 || rect.right > panel.right + 1,
+              );
+            })
+            .map((cell) => cell.textContent.trim());
+        }),
+      );
+      assert.deepEqual(overflow, []);
+      await assertReadOnlyBoot(card, id);
+      console.log(JSON.stringify({ preparation: { width, lang, theme, size } }));
     }
     for (const [id, selector] of [
       ["hop-plan-recommendation", ".recommendation"],

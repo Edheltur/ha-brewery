@@ -9,6 +9,9 @@ An unavailable action shows its known reason below the action name in place of t
 ## From preparation to cooling
 
 1. **Preparation.** Check manual additions, weigh ingredients, and condition and mill the grain as planned. Mark the grain, brewery and instruments ready. If using salts, weigh them separately for each vessel and confirm **Add water salts** once all water is ready.
+
+   Open **Brewery ready** to review additions in process order. Mash additions appear after the rests and show the time from mash start or the recipe condition. The boil table shows both times when available. Extract and mead processes show their applicable stages, including mixing.
+
 2. **Heating mash water → Mashing.** The heating cards show the water volume and initial grain charge. If the recipe specifies a heating temperature, it appears below. Refine the actual water volume, mash in and follow the rest schedule. During mashing, use the pH cards and the rest schedule. Record samples and any acid additions.
 3. **Lautering and sparging → Pre-boil.** Record the water portions actually added. Once the wort is collected, enter [pre-boil readings](measurements.md#checkpoints). [Refine hop doses](hopping.md#refine) if needed.
 4. **Boiling.** Confirm each addition separately. Record any top-up water. Take end-of-boil readings after the final top-up and thorough mixing.
