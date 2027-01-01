@@ -168,10 +168,7 @@ async function assertScene(frame, id) {
         true,
       );
       if (editable)
-        assert.equal(
-          await card.getByRole("button", { name: "Save", exact: true }).isEnabled(),
-          true,
-        );
+        await card.getByRole("button", { name: "Save", exact: true, disabled: false }).waitFor();
       if (id === "hop-plan-updating")
         assert.equal(await card.locator(".hop-search").isEnabled(), true);
     }
