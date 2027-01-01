@@ -23,6 +23,7 @@ export interface FermentationOutlet {
   target: HTMLElement;
   anchors: readonly FermentationAnchor[];
   report: boolean;
+  stale?: boolean;
   onLinked?: (ids: readonly string[]) => void;
 }
 

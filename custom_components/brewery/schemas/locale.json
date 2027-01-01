@@ -307,7 +307,7 @@
           "required": ["title", "volume", "density", "ph", "plan", "balance", "sample", "default", "hop", "current", "proposed", "target", "current_forecast", "saved_forecast", "accepted", "inputs", "check_failed", "proposed_forecast", "calculate", "save", "unknown", "search", "apply", "leave", "reset", "stop_waiting", "abandoned", "check", "cooling", "failed", "reasons"],
           "additionalProperties": false
         },
-        "fermentation": {"$ref": "#/$defs/message_map", "required": ["title", "create", "cancel", "created", "device", "name_first", "failed", "no_data", "unlinked", "no_start", "waiting", "active", "ended", "extract", "delta", "days", "hours", "minutes", "next_step", "final_extract", "recover", "continue", "reopen", "awaiting_link", "unknown", "unavailable", "checking", "offline", "status_failed", "working", "empty"], "maxProperties": 31},
+        "fermentation": {"$ref": "#/$defs/message_map", "required": ["title", "create", "cancel", "created", "device", "name_first", "failed", "no_data", "unlinked", "no_start", "waiting", "active", "ended", "extract", "delta", "days", "hours", "minutes", "next_step", "final_extract", "recover", "continue", "reopen", "awaiting_link", "unknown", "unavailable", "checking", "offline", "status_failed", "working", "empty", "empty_description"], "maxProperties": 32},
         "preparation": {"type": "object", "required": ["ready", "weighing", "weighing_milling", "total_grain", "milling_mass", "conditioning", "mash_water", "sparge_water", "brewery_hint", "heating_temperature", "rests", "boil", "from_start", "to_end", "instrument_hint", "common_instruments", "initial_grain", "chiller_installed", "automatic_temperature", "heating_hint", "incomplete_additions", "milling_selected", "additions", "confirm_readiness", "clear_readiness", "manual_step", "manual_duration", "manual_continuous", "manual_timing", "manual_unknown_phase", "manual_operation", "manual_grain", "manual_at_boil_end", "manual_before_boil_end", "mixing", "heating", "manual_incompatible_phase", "manual_incompatible_mash_step", "interpreted_mash"], "maxProperties": 39, "additionalProperties": {"$ref": "#/$defs/message"}},
         "report": {
           "type": "object",
@@ -1061,6 +1061,7 @@
         "heading",
         "empty",
         "unavailable",
+        "unavailable_description",
         "new",
         "historical",
         "forced",
@@ -1136,7 +1137,7 @@
         "before",
         "after"
       ],
-      "maxProperties": 226
+      "maxProperties": 227
     },
     "batch": {
       "type": "object",

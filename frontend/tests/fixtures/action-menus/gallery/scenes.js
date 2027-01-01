@@ -96,6 +96,18 @@ export const groups = [
         card: "brewery-hop-packages-card",
       },
       {
+        id: "hop-packages-empty",
+        title: ["Empty hop packages card", "Пустая карточка упаковок хмеля"],
+        fixture: "hopPassport&managePassports&emptyHopPackages",
+        card: "brewery-hop-packages-card",
+      },
+      {
+        id: "fermentation-empty",
+        title: ["Empty fermentation tab", "Пустая вкладка ферментации"],
+        fixture: "batch=completed",
+        entries: [planning("fermentation")],
+      },
+      {
         id: "fermentation",
         title: ["Two prepared fermenters", "Две подготовленные ёмкости"],
         fixture: "batch=completed&fermentationPair",

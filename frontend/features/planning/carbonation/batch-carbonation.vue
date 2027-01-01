@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import BreweryEmptyState from "../../../shared/components/brewery-empty-state.vue";
 import { useDelayedPending } from "../../../shared/components/use-delayed-pending";
 import MetricCard from "../../../shared/components/metric-card.vue";
 import MetricGrid from "../../../shared/components/metric-grid.vue";
@@ -213,6 +214,10 @@ const sessions = computed(
     (snapshot.value ? [] : (parentSnapshot.value.sessions ?? [])),
 );
 const session = computed(() => sessions.value.find((row) => row.id === selected.value));
+// A newer batch projection supersedes the last detailed read as evidence of emptiness.
+const emptyListConfirmed = computed(
+  () => !snapshot.value || snapshot.value.revision >= parentRevisionFloor.value,
+);
 function hasReadback(receipt: NonNullable<typeof pendingReadback.value>) {
   return sessions.value
     .find((row) => row.id === receipt.id)
@@ -2500,7 +2505,12 @@ function acknowledgeInterrupted() {
           <ha-icon slot="end" icon="mdi:chevron-right" aria-hidden="true" />
         </ha-list-item-button>
       </ha-list-base>
-      <p v-else>{{ t("empty") }}</p>
+      <BreweryEmptyState
+        v-else-if="emptyListConfirmed && connectionOnline && !batchStale && !error && !blocked"
+        section
+        icon="mdi:chart-bubble"
+        :heading="t('empty')"
+      />
       <BatchActionRow ref="listActions">
         <template #primary>
           <ha-button

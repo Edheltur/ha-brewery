@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import BreweryEmptyState from "../../shared/components/brewery-empty-state.vue";
 import { computed, watch } from "vue";
 import FermentationAction from "./fermentation-action.vue";
 import { reconcileFermentationReturn } from "./fermentation-return";
@@ -18,6 +19,7 @@ const props = defineProps<{
   anchors: readonly FermentationAnchor[];
   report?: boolean;
   visible: boolean;
+  stale?: boolean;
   onLinked?: (ids: readonly string[]) => void;
 }>();
 const { i18n, formatting, hass, admin, onlineContext, navigationIdentity, ownsNavigationIdentity } =
@@ -101,7 +103,12 @@ const temperatures = computed(() =>
 </script>
 
 <template>
-  <p v-if="!report && !anchors.length">{{ i18n.t("brew.fermentation.empty") }}</p>
+  <BreweryEmptyState
+    v-if="!report && !anchors.length && !stale && onlineContext"
+    icon="mdi:flask-empty-outline"
+    :heading="i18n.t('brew.fermentation.empty')"
+    :description="i18n.t('brew.fermentation.empty_description')"
+  />
   <div v-for="(link, index) in anchors" :key="link.id" class="fermentation-row">
     <strong v-if="!hasFermentation(link)">{{ label(link, index) }}</strong>
     <FermentationAction

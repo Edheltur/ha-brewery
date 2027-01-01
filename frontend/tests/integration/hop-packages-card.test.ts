@@ -455,9 +455,14 @@ it("reuses the live editor and reconciles a sent update once after reconnect", a
 
 it("keeps revisions from each instance and refreshes the other after update and delete", async () => {
   const dialog = manageDeleteDialog(onTestFinished);
-  let rows = [passport("id", "Northern Brewer")];
+  let rows: HopPassport[] = [];
   const respond = (message: Record<string, unknown>) => {
     if (message.type === list) return rows;
+    if (message.type === create) {
+      const row = passport("id", (message.facts as HopPassport["package"]["facts"]).name);
+      rows = [row];
+      return row;
+    }
     const row = rows[0]!;
     if (message.expected_revision !== row.revision) throw { code: "revision_conflict" };
     if (message.type === remove) {
@@ -475,8 +480,19 @@ it("keeps revisions from each instance and refreshes the other after update and 
   };
   const first = mount(respond, { admin: true });
   const second = mount(respond);
+  const empty = (card: typeof first) => card.root.querySelector(".empty-state");
+  for (const card of [first, second]) {
+    await waitForUi(() => expect(empty(card)?.textContent).toContain("No saved packages"));
+  }
+  await first.click("New passport");
+  await first.name("Northern Brewer");
+  await first.click("Save");
+  await waitForUi(() => expect(first.root.querySelector(".passport-choice")).toBeTruthy());
+  expect(rows).toHaveLength(1);
+  second.connection.publish(rows);
   for (const card of [first, second]) {
     await waitForUi(() => expect(card.root.textContent).toContain("Northern Brewer"));
+    expect(empty(card)).toBeNull();
     card.root.querySelector<HTMLElement>(".passport-choice")!.click();
   }
   expect(second.button("Delete")).toBeUndefined();
@@ -495,7 +511,11 @@ it("keeps revisions from each instance and refreshes the other after update and 
   first.root.querySelector<HTMLElement>(".passport-choice")!.click();
   await first.click("Delete");
   await confirmRemove(dialog);
-  await waitForUi(() => expect(first.root.querySelector(".passport-choice")).toBeNull());
+  await waitForUi(() => {
+    expect(empty(first)?.textContent).toContain("No saved packages");
+    expect(first.root.activeElement).toBe(first.button("New passport"));
+  });
+  expect(first.root.querySelector(".passport-choice")).toBeNull();
   expect(first.request).toHaveBeenLastCalledWith({
     type: remove,
     package_id: "id",
@@ -503,7 +523,8 @@ it("keeps revisions from each instance and refreshes the other after update and 
   });
   expect(second.root.textContent).toContain("Cascade");
   second.connection.publish(rows);
-  await waitForUi(() => expect(second.root.querySelector(".passport-choice")).toBeNull());
+  await waitForUi(() => expect(empty(second)?.textContent).toContain("No saved packages"));
+  expect(second.root.querySelector(".passport-choice")).toBeNull();
   expect(second.request.mock.calls.map(([message]) => message.type)).toEqual([list, update, list]);
 });
 

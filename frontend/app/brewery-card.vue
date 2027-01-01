@@ -799,6 +799,7 @@ provide(missingBatchRoute, leaveMissingBatch);
           :batch-id="fermentationOwner.batchId"
           :anchors="fermentationOwner.anchors"
           :report="fermentationOwner.report"
+          :stale="activeFermentationOutlet?.stale"
           :visible="Boolean(activeFermentationOutlet)"
           :on-linked="activeFermentationOutlet?.onLinked"
         />

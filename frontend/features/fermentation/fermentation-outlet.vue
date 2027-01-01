@@ -8,6 +8,7 @@ const props = defineProps<{
   anchors: readonly FermentationAnchor[];
   report?: boolean;
   visible: boolean;
+  stale?: boolean;
   onLinked?: (ids: readonly string[]) => void;
 }>();
 const register = inject(fermentationOutletKey, undefined);
@@ -15,11 +16,18 @@ const outlet = useTemplateRef<HTMLElement>("outlet");
 
 if (register) {
   watch(
-    [outlet, () => props.visible, () => props.batchId, () => props.anchors],
-    ([target, visible, batchId, anchors], _, cleanup) => {
+    [outlet, () => props.visible, () => props.batchId, () => props.anchors, () => props.stale],
+    ([target, visible, batchId, anchors, stale], _, cleanup) => {
       if (target && visible)
         cleanup(
-          register({ target, batchId, anchors, report: !!props.report, onLinked: props.onLinked }),
+          register({
+            target,
+            batchId,
+            anchors,
+            stale,
+            report: !!props.report,
+            onLinked: props.onLinked,
+          }),
         );
     },
     { flush: "post" },

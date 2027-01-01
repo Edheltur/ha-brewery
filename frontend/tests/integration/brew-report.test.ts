@@ -23,6 +23,66 @@ import { brewFixture } from "../fixtures/active-brew";
 
 installBreweryCardFixture();
 
+it("updates the mounted fermentation outlet when the last transfer appears and is removed", async () => {
+  const snapshot = brewSnapshot();
+  const fixture = brewFixture(snapshot, ({ type, action }) => {
+    if (type === "brewery/brews/fermentation" && action === "status")
+      return { status: "unconfirmed" };
+    if (type === "fermentation/batches") return { batches: [] };
+    throw new Error(String(type));
+  });
+  const transfer = {
+    id: "transfer-tank",
+    type: "transfer",
+    stage: "transfer",
+    occurred_at: brewObserved,
+    name: "Tank",
+    volume: { volume: { value: 12, unit: "l" }, temperature: { value: 26, unit: "C" } },
+  } as const;
+  let journal: (typeof transfer)[] = [];
+  let revision = snapshot.revision;
+  const { callWS } = fixture.client;
+  fixture.card.hass = {
+    ...fixture.client,
+    async callWS<T>(request: Parameters<HomeAssistant["callWS"]>[0]): Promise<T> {
+      const result = await callWS<T>(request);
+      if (request.type === "brewery/batches/get") {
+        const batch = result as { batch: { brew: object }; revision: number };
+        Object.assign(batch.batch.brew, { journal });
+        batch.revision = revision;
+      }
+      return result;
+    },
+  };
+  await fixture.openBatch();
+  const tab = () => fixture.root.getElementById("batch-tab-fermentation");
+  await waitForUi(() => expect(tab()).toBeTruthy());
+  tab()!.click();
+  const panel = fixture.root.getElementById("batch-panel-fermentation")!;
+  const outlet = panel.firstElementChild!;
+  const empty = () => outlet.querySelector(".empty-state");
+  const row = () => outlet.querySelector(".fermentation-row");
+  await waitForUi(() => expect(empty()?.textContent).toContain("No fermenters"));
+  expect(row()).toBeNull();
+
+  function refresh(entries: (typeof transfer)[]) {
+    journal = entries;
+    revision++;
+    fixture.disconnect();
+    fixture.socket.connected = true;
+    fixture.socket.dispatchEvent(new Event("ready"));
+  }
+  refresh([transfer]);
+  await waitForUi(() => expect(row()?.textContent).toContain("Tank · 12"));
+  expect(empty()).toBeNull();
+
+  refresh([]);
+  await waitForUi(() => expect(empty()?.textContent).toContain("No fermenters"));
+  expect(row()).toBeNull();
+  expect(fixture.root.getElementById("batch-panel-fermentation")?.firstElementChild).toBe(outlet);
+  expect(tab()?.getAttribute("aria-selected")).toBe("true");
+});
+
 it("shows non-grain output in the summary and leaves transfer as a separate fact", async () => {
   const report = brewReport(1);
   Object.assign(report.volumes, {

@@ -10,6 +10,8 @@ Open the recipe, select **Plan a batch**, enter the planned start and supply any
 
 ## Fermentation
 
+The tab shows **No fermenters** until a transfer or direct preparation in a fermenter is recorded.
+
 Open **Fermentation** in the batch after recording a transfer or preparing wort directly in a fermenter. Each portion shows its recorded volume when available. Linked devices supply fermentation metrics and temperature when available. Administrators can set up or recover a link for each fermenter.
 
 <a name="extract"></a>
