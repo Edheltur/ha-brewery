@@ -25,7 +25,7 @@ The current stage shows measurements and targets together. Mash pH includes the 
 - In new all-grain batches, sugar, lactose, honey and malt extracts with a mass and a supported addition stage need individual confirmation, even when added at mash-in. Without confirmation, dependent estimates remain unknown and the export retains the original plan with an explanation.
 - **After v1.2.0.** A reference row for a manual addition gives the batch dose and recipe condition during preparation and brewing. These rows have no separate confirmation.
 
-**After v1.2.0.** The notes icon in the header opens the full notes from the recipe snapshot. The header also contains the mash, sparge and boil profile notes. Rest descriptions are available beside schedule entries. **Finish reading** takes you back to where you opened the notes. Use the batch plan for current amounts.
+**After v1.2.0.** The notes icon to the right of the title opens the full notes from the recipe snapshot. The header also contains the mash, sparge and boil profile notes. Rest descriptions are available beside schedule entries. **Finish reading** takes you back to where you opened the notes. On a narrow card, the Back button is shown as an arrow. Use the batch plan for current amounts.
 
 ## Wort preparation with mix, heat, and boil
 

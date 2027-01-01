@@ -68,7 +68,7 @@ export const groups = [
       {
         id: "brew-preparation",
         title: ["Mash and boil additions", "Внесения при затирании и кипячении"],
-        fixture: "brew&brewPreparation",
+        fixture: "brew&brewPreparation&brewHeaderNotes",
         entries: [planning("technology"), brew("brew")],
         setup: "preparation",
       },

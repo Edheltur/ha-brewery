@@ -429,6 +429,17 @@ module.exports = async function runSubject(name, scenarios, url, withPage) {
     }
     return true;
   }
+  if (name === "active-brew-header") {
+    const { activeBrewHeader } = require("./recipe-notes.cjs");
+    for (const lang of ["ru", "en"]) {
+      await withPage(
+        { viewport: { width: 384, height: 900 }, hasTouch: lang === "en" },
+        (page) => activeBrewHeader(page, url, lang),
+        lang,
+      );
+    }
+    return true;
+  }
   if (name === "recipe-notes") {
     const run = require("./recipe-notes.cjs");
     for (const options of [

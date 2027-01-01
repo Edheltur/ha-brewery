@@ -300,3 +300,96 @@ async function closeAndCheck(page, header, close, position) {
   await close.waitFor({ state: "hidden" });
   assert.ok(Math.abs((await header.boundingBox()).y - position.y) < 4);
 }
+
+module.exports.activeBrewHeader = async (page, url, lang) => {
+  const ru = lang === "ru";
+  const title = ru ? "Варочный день" : "Brew day";
+  const notesName = ru ? "Примечания рецепта" : "Recipe notes";
+  const backName = ru ? "Вернуться к партии" : "Return to batch";
+  await page.goto(
+    new URL(`?scene=brew-preparation&lang=${lang}&width=360&theme=${ru ? "dark" : "light"}`, url)
+      .href,
+  );
+  const card = page.locator("brewery-card");
+  const header = card.locator(".adaptive-header > .navigation");
+  const heading = header.getByRole("heading", { name: title, exact: true });
+  const notes = header.getByRole("button", { name: notesName });
+  const back = header.getByRole("button", { name: backName });
+  await notes.waitFor();
+  assert.equal(await notes.count(), 1);
+  assert.equal(await heading.innerText(), title);
+  const original = await back.elementHandle();
+  await back.focus();
+
+  for (const [width, size] of [
+    [360, 14],
+    [760, 14],
+    [320, 28],
+    [760, 28],
+    [360, 14],
+  ]) {
+    await page.setViewportSize({ width: width + 24, height: 900 });
+    await card.evaluate(
+      (node, { width, size }) => {
+        node.style.width = width + "px";
+        node.style.setProperty("--ha-font-size-m", size + "px");
+      },
+      { width, size },
+    );
+    assert.equal(
+      await back.evaluate((el, original) => el === original && el.matches(":focus"), original),
+      true,
+    );
+    const [left, middle, right, row] = await Promise.all(
+      [back, heading, notes, header].map((element) => element.boundingBox()),
+    );
+    for (const button of [left, right]) {
+      assert.ok(button.width >= 44 && button.height >= 44, JSON.stringify(button));
+      assert.ok(Math.abs(button.y + button.height / 2 - (row.y + row.height / 2)) <= 1);
+    }
+    assert.ok(left.x + left.width <= middle.x && middle.x + middle.width <= right.x);
+    assert.ok(Math.abs(right.x + right.width - row.x - row.width) <= 1);
+    assert.equal(await header.evaluate((el) => el.scrollWidth <= el.clientWidth), true);
+    assert.equal(
+      await back.evaluate(
+        (el) =>
+          getComputedStyle(el.getRootNode().querySelector('[part~="label"]')).display === "none",
+      ),
+      width < 440,
+    );
+  }
+
+  await page.keyboard.press("Tab");
+  assert.equal(await notes.evaluate((el) => el.matches(":focus")), true);
+  if (ru) await notes.press("Enter");
+  else await notes.tap();
+  assert.equal(await notes.getAttribute("aria-expanded"), "true");
+  await notes.press("Enter");
+  assert.equal(await notes.getAttribute("aria-expanded"), "false");
+  await back.press("Enter");
+  await header.waitFor({ state: "detached" });
+  assert.equal(await card.locator(".adaptive-header").count(), 0);
+
+  const longTitle = "QA-R5-A · Кармелита " + "Кармелита".repeat(12);
+  const query = new URLSearchParams({
+    brew: "",
+    ordinaryCard: "",
+    brewHeaderList: longTitle,
+    lang,
+  });
+  await page.goto(new URL("?" + query, url).href);
+  const active = page.locator("brewery-current-brew-card");
+  const entry = active.getByRole("button", { name: new RegExp(longTitle) });
+  await entry.click();
+  const activeHeader = active.locator(".adaptive-header > .navigation");
+  const longHeading = activeHeader.getByRole("heading", { name: longTitle, exact: true });
+  await longHeading.waitFor();
+  assert.equal(await longHeading.evaluate((el) => el.scrollWidth <= el.clientWidth), true);
+  assert.equal(await activeHeader.getByRole("button", { name: notesName }).count(), 0);
+  await activeHeader
+    .getByRole("button", {
+      name: ru ? "Вернуться к списку активных варок" : "Return to the list of active brews",
+    })
+    .click();
+  await entry.waitFor();
+};
