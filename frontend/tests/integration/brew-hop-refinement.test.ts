@@ -86,6 +86,21 @@ const corrected = brewSnapshot({
     calculated_at: heating.observed_at,
   },
 });
+const startDose = {
+  kind: "hop",
+  index: 0,
+  number: 1,
+  name: "East Kent Golding",
+  amount: { value: 31.5, unit: "g" },
+  command: "add_hop",
+  phase: "boil",
+  from_start_seconds: 0,
+  to_end_seconds: 3600,
+  temperature: null,
+  step: null,
+  step_offset_seconds: null,
+} satisfies NonNullable<BrewState["additions"]>[number];
+const refinedDose = { ...startDose, amount: { ...startDose.amount, value: 35 } };
 const calculate = "brewery/brews/calculate_hop_refinement";
 const apply = "brewery/brews/apply_hop_refinement";
 const reset = "brewery/brews/reset_hop_refinement";
@@ -305,9 +320,10 @@ it("discards a late proposal after a newer fact and resets accepted doses after 
   const delayed = Promise.withResolvers<typeof proposal>();
   const noControl: BrewState = {
     ...corrected,
+    additions: [refinedDose],
     hop_refinement: { ...corrected.hop_refinement, reason: "no_control" },
   };
-  const fixture = brewFixture(heating, (request) => {
+  const fixture = brewFixture({ ...heating, additions: [startDose] }, (request) => {
     if (request.type === calculate) return delayed.promise;
     if (request.type === reset)
       return {
@@ -315,6 +331,7 @@ it("discards a late proposal after a newer fact and resets accepted doses after 
         state: {
           ...noControl,
           revision: 3,
+          additions: [startDose],
           hop_correction: undefined,
           hop_refinement: { ...context, reason: "no_control" },
         },
@@ -329,8 +346,13 @@ it("discards a late proposal after a newer fact and resets accepted doses after 
     expect(fixture.button("Refine hop doses")).toHaveProperty("disabled", true),
   );
   expect(fixture.button("Apply")).toBeUndefined();
+  expect(fixture.root.querySelector(".additions .addition-amount")?.textContent).toBe("35 g");
   await fixture.click("Restore start-plan doses");
-  await waitForUi(() => expect(fixture.button("Restore start-plan doses")).toBeUndefined());
+  await waitForUi(() => {
+    expect(fixture.root.querySelector(".additions .addition-amount")?.textContent).toBe("31.5 g");
+    expect(fixture.button("Restore start-plan doses")).toBeUndefined();
+  });
+  expect(fixture.button("Apply")).toBeUndefined();
   expect(fixture.root.querySelector(".refinement .proposal-card")).toBeNull();
   expect(fixture.callWS.mock.calls.filter(([r]) => r.type === reset)).toEqual([
     [{ type: reset, batch_id: heating.batch_id, expected_revision: 2 }],
@@ -339,21 +361,7 @@ it("discards a late proposal after a newer fact and resets accepted doses after 
 });
 
 it("reconciles an apply with lost acknowledgement from live revision and proposal identity", async () => {
-  const position = {
-    kind: "hop",
-    index: 0,
-    number: 1,
-    name: "East Kent Golding",
-    amount: { value: 31.5, unit: "g" },
-    command: "add_hop",
-    phase: "boil",
-    from_start_seconds: 0,
-    to_end_seconds: 3600,
-    temperature: null,
-    step: null,
-    step_offset_seconds: null,
-  } satisfies NonNullable<BrewState["additions"]>[number];
-  const fixture = brewFixture({ ...heating, additions: [position] }, (request) => {
+  const fixture = brewFixture({ ...heating, additions: [startDose] }, (request) => {
     if (request.type === calculate) return proposal;
     if (request.type === apply) throw new Error("Connection lost");
     throw new Error(String(request.type));
@@ -386,7 +394,7 @@ it("reconciles an apply with lost acknowledgement from live revision and proposa
   expect(fixture.root.querySelector(".additions")?.textContent).toContain("31.5");
   fixture.push({
     ...corrected,
-    additions: [{ ...position, amount: { ...position.amount, value: 35 } }],
+    additions: [refinedDose],
   });
   await waitForUi(() => expect(fixture.button("Check saved doses")).toBeUndefined());
   expect(fixture.root.querySelector(".refinement")?.textContent).toContain("Hop doses refined");
@@ -610,7 +618,9 @@ it("ignores an abandoned ACK, then accepts the later authoritative revision duri
   const oldWrite = Promise.withResolvers<{ outcome: "applied"; state: BrewState }>();
   const newSearch = Promise.withResolvers<typeof proposal>();
   let searches = 0;
-  const fixture = brewFixture(heating, (request) => {
+  const start = { ...heating, additions: [startDose] };
+  const authoritative = { ...corrected, additions: [refinedDose] };
+  const fixture = brewFixture(start, (request) => {
     if (request.type === calculate) return ++searches === 1 ? proposal : newSearch.promise;
     if (request.type === apply) return oldWrite.promise;
     throw new Error(String(request.type));
@@ -626,21 +636,31 @@ it("ignores an abandoned ACK, then accepts the later authoritative revision duri
   expect(fixture.button("Check saved doses")).toBeUndefined();
   fixture.disconnect();
   await fixture.readyWithoutSnapshot();
-  fixture.push(heating);
+  fixture.push(start);
   await waitForUi(() => expect(fixture.button("Check saved doses")).toBeDefined());
   await fixture.click("Check saved doses");
   await fixture.click("Stop waiting");
   await fixture.click("Refine hop doses");
-  oldWrite.resolve({ outcome: "applied", state: corrected });
+  oldWrite.resolve({ outcome: "applied", state: authoritative });
   await new Promise<void>((resolve) => setTimeout(resolve, 0));
-  expect(fixture.root.querySelector(".refinement .proposal-card")).toBeNull();
-  expect(fixture.root.querySelector(".refinement")?.getAttribute("aria-busy")).toBe("true");
-  fixture.push(corrected);
+  const amount = () => fixture.root.querySelector(".additions .addition-amount")?.textContent;
+  const panel = () => fixture.root.querySelector(".refinement");
+  expect(amount()).toBe("31.5 g");
+  expect(panel()?.querySelector(".proposal-card")).toBeNull();
+  expect(panel()?.getAttribute("aria-busy")).toBe("true");
+
+  fixture.push(authoritative);
+  await waitForUi(() => {
+    expect(amount()).toBe("35 g");
+    expect(panel()?.textContent).toContain("Hop doses refined");
+    expect(panel()?.getAttribute("aria-busy")).toBe("false");
+  });
   newSearch.resolve({ ...proposal, proposal_id: "new-proposal" });
-  await waitForUi(() =>
-    expect(fixture.root.querySelector(".refinement .proposal-card")).toBeNull(),
-  );
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  expect(panel()?.querySelector(".proposal-card")).toBeNull();
+  expect(amount()).toBe("35 g");
   expect(fixture.button("Apply")).toBeUndefined();
+  expect(fixture.callWS.mock.calls.filter(([r]) => r.type === calculate)).toHaveLength(2);
   expect(fixture.callWS.mock.calls.filter(([r]) => r.type === apply)).toHaveLength(1);
 });
 
