@@ -137,6 +137,7 @@ function mount(
   };
   const viewId = shallowRef("A");
   const visible = shallowRef(true);
+  const batchStale = shallowRef(false);
   const navigation = shallowRef<CarbonationNavigation>();
   const carbonation = shallowRef<InstanceType<typeof BatchCarbonation>>();
   const listedSessions = shallowRef<{ revision: number; sessions: Row[] }>();
@@ -261,6 +262,7 @@ function mount(
           ref: carbonation,
           batchId: viewId.value,
           visible: visible.value,
+          batchStale: batchStale.value,
           navigation: navigation.value,
           parent: listedSessions.value ?? { revision, sessions: rows.get(viewId.value) },
         });
@@ -358,6 +360,7 @@ function mount(
     navigation,
     carbonation,
     listedSessions,
+    batchStale,
     publishSessions() {
       listedSessions.value = { revision, sessions: structuredClone(rows.get("A")!) };
     },
@@ -370,6 +373,10 @@ function mount(
     preview,
     rows,
     callWS,
+    addConcurrent(row: Row) {
+      rows.get("A")!.push(row);
+      revision++;
+    },
     setConcurrent(update: Partial<Row>) {
       Object.assign(rows.get("A")![0]!, update);
       revision++;
@@ -1633,6 +1640,84 @@ it.each([
     expect(ui.writes()).toHaveLength(1 + 2 * readings.length);
   },
 );
+
+it("waits for a current carbonation list after an empty snapshot is superseded", async () => {
+  const ui = mount([]);
+  const host = document.createElement("div");
+  const shadow = host.attachShadow({ mode: "open" });
+  document.body.append(host);
+  shadow.append(ui.root);
+  onTestFinished(() => host.remove());
+  const connection = Object.assign(new EventTarget(), {
+    connected: true,
+    subscribeMessage: async () => async () => {},
+  });
+  ui.client.value = { ...ui.client.value, connection };
+  const empty = () => ui.root.querySelector(".empty-state");
+  const reads = () =>
+    ui.callWS.mock.calls.filter(([{ type }]) => type === "brewery/carbonation/get");
+  await vi.waitFor(() => expect(empty()?.textContent).toContain("No carbonation sessions"));
+  expect(reads()).toHaveLength(0);
+  await ui.click(/^New session$/);
+  await vi.waitFor(() => expect(ui.root.querySelector("form")).toBeTruthy());
+  expect(empty()).toBeNull();
+  await ui.click(/^Cancel$/);
+  await vi.waitFor(() => expect(empty()).toBeTruthy());
+  expect(reads()).toHaveLength(1);
+  expect(ui.writes()).toHaveLength(0);
+
+  const held = Promise.withResolvers<never>();
+  ui.callWS.mockImplementationOnce(() => held.promise);
+  connection.connected = false;
+  connection.dispatchEvent(new Event("disconnected"));
+  ui.batchStale.value = true;
+  await nextTick();
+  expect(empty()).toBeNull();
+
+  ui.addConcurrent({ ...row, destination: "Remote keg" });
+  connection.connected = true;
+  connection.dispatchEvent(new Event("ready"));
+  ui.publishSessions();
+  await nextTick();
+  expect(reads()).toHaveLength(1);
+  ui.batchStale.value = false;
+  await vi.waitFor(() => expect(reads()).toHaveLength(2));
+  expect(empty()).toBeNull();
+  expect(ui.button(/^Remote keg$/)).toBeUndefined();
+
+  held.reject({ code: "unauthorized" });
+  await vi.waitFor(() => expect(ui.root.querySelector('[role="alert"]')).toBeTruthy());
+  expect(empty()).toBeNull();
+  expect(reads()).toHaveLength(2);
+
+  ui.visible.value = false;
+  await nextTick();
+  ui.visible.value = true;
+  await vi.waitFor(() => expect(ui.button(/^Remote keg$/)).toBeTruthy());
+  expect(reads()).toHaveLength(3);
+  expect(empty()).toBeNull();
+  expect(ui.root.querySelector('[role="alert"]')).toBeNull();
+  expect(ui.writes()).toHaveLength(0);
+
+  await ui.click(/^Remote keg$/);
+  await ui.selectSessionAction("delete");
+  await ui.click(/^Confirm session deletion$/);
+  await vi.waitFor(() => {
+    expect(empty()?.textContent).toContain("No carbonation sessions");
+    expect(shadow.activeElement).toBe(ui.button(/^New session$/));
+  });
+  expect(ui.button(/^Remote keg$/)).toBeUndefined();
+  expect(ui.rows.get("A")).toEqual([]);
+  expect(ui.writes()).toEqual([
+    {
+      type: "brewery/carbonation/save",
+      batch_id: "A",
+      session_id: row.id,
+      expected_revision: 2,
+    },
+  ]);
+  expect(reads()).toHaveLength(3);
+});
 
 it("refreshes the authoritative list once after reconnecting on the same connection", async () => {
   const ui = mount();

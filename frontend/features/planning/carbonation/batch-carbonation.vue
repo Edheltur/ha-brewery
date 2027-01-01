@@ -214,6 +214,10 @@ const sessions = computed(
     (snapshot.value ? [] : (parentSnapshot.value.sessions ?? [])),
 );
 const session = computed(() => sessions.value.find((row) => row.id === selected.value));
+// A newer batch projection supersedes the last detailed read as evidence of emptiness.
+const emptyListConfirmed = computed(
+  () => !snapshot.value || snapshot.value.revision >= parentRevisionFloor.value,
+);
 function hasReadback(receipt: NonNullable<typeof pendingReadback.value>) {
   return sessions.value
     .find((row) => row.id === receipt.id)
@@ -2502,7 +2506,7 @@ function acknowledgeInterrupted() {
         </ha-list-item-button>
       </ha-list-base>
       <BreweryEmptyState
-        v-else-if="connectionOnline && !batchStale && !error && !blocked"
+        v-else-if="emptyListConfirmed && connectionOnline && !batchStale && !error && !blocked"
         section
         icon="mdi:chart-bubble"
         :heading="t('empty')"
