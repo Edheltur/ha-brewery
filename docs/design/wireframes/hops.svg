@@ -321,6 +321,6 @@
 <circle cx="47" cy="69" r="18" fill="#e2f1e7"/>
 <path d="M47 58c-1 5-7 6-7 13 0 5 7 9 7 9s7-4 7-9c0-7-6-8-7-13zm-6 10 6 4 6-4m-10 7 4 3 4-3m-7-12 3 3 3-3" fill="none" stroke="#34684a" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
 <text x="76" y="66" class="b">Хмель</text>
-<text x="76" y="84" class="m">5 упак.</text>
+<text x="76" y="84" class="m">5 шт</text>
 </g>
 </svg>

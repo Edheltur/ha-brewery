@@ -179,7 +179,7 @@
     "sensor": {
       "hop_packages_count": {
         "name": "Hop packages",
-        "unit_of_measurement": "packages"
+        "unit_of_measurement": "pc"
       },
       "spunding_reading": {
         "name": "Manual gauge reading",

@@ -179,7 +179,7 @@
     "sensor": {
       "hop_packages_count": {
         "name": "Упаковки хмеля",
-        "unit_of_measurement": "упак."
+        "unit_of_measurement": "шт"
       },
       "spunding_reading": {
         "name": "Показание манометра",
