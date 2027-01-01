@@ -323,7 +323,10 @@ async function calculateHops(msg) {
   const current =
     unknownRangeF || hasMissingInputs || missingPackage
       ? missing
-      : { status: "available", ibu_42: appliedProposal ? 25.4 : 22.8 };
+      : {
+          status: "available",
+          ibu_42: appliedProposal ? (hopGallery === "limit" ? 26.4 : 25.4) : 22.8,
+        };
   const original =
     unknownRangeF || hasMissingInputs || missingPackage
       ? missing
@@ -361,10 +364,10 @@ async function calculateHops(msg) {
   } else if (search && !hasMissingInputs && !missingPackage && !changedDose) {
     const label = {
       grams: msg.additions.map(({ grams }, index) =>
-        index === 0 ? (params.has("fixedHopDose") ? 31.8 : 35) : grams,
+        index === 0 ? (params.has("fixedHopDose") || hopGallery === "limit" ? 31.8 : 35) : grams,
       ),
       status: "confirmed",
-      factor: 1.75,
+      factor: hopGallery === "limit" ? 31.8 / msg.additions[0].grams : 1.75,
       scenario_forecast: target,
       forecast: unknownRangeF ? missing : { status: "available", ibu_42: 25.4 },
     };
@@ -397,12 +400,25 @@ async function calculateHops(msg) {
         : { status: "unavailable", reason: "missing_input" };
     if (label?.status === "confirmed" && !unknownRangeF) result.direction = "neutral";
     if (hopGallery === "limit" && label && result.recommendation?.grams) {
-      label.status = "unreachable";
-      label.improved_at_limit = true;
+      const aged = {
+        ...label,
+        factor: 35 / msg.additions[0].grams,
+        status: "unreachable",
+        improved_at_limit: true,
+        grams: [35, ...label.grams.slice(1)],
+        forecast: { status: "available", ibu_42: 26.4 },
+        scenario_forecast: { status: "available", ibu_42: 26.4 },
+      };
+      result.aged = aged;
+      result.direction = "increase";
       result.limit_grams = 35;
-      result.recommendation.at_limit = true;
-      result.recommendation.reason = "unreachable";
-      result.recommendation.residual_ibu = 36.1 - label.forecast.ibu_42;
+      result.recommendation = {
+        status: "at_limit",
+        basis: "aged",
+        grams: aged.grams,
+        actual_forecast: aged.forecast,
+        residual_ibu: aged.forecast.ibu_42 - target.ibu_42,
+      };
     }
   }
   rangeConfirmation =

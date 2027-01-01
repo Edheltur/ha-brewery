@@ -118,6 +118,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
     | "reserve-increase"
     | "reserve-neutral" = "limit";
   let rangeError: string | undefined;
+  let searchError: string | undefined;
   let failSearch = false;
   const readConflict = scenario === "read conflict";
   const collisions = scenario === "colliding package assignments";
@@ -658,6 +659,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
             },
           };
           await new Promise<void>((resolve) => (releaseSearch = resolve));
+          if (searchError) throw { code: searchError };
           if (mixed) {
             if (!request.additions?.some(({ in_correction_group }) => in_correction_group))
               return {
@@ -1922,12 +1924,48 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
         await advance();
         expect(previewRequests().slice(count)).toEqual([expectedPreview(20, 2, 3)]);
       }
+      const currentRangeRequests = () =>
+        callWS.mock.calls.flatMap(([request]) =>
+          request.type.endsWith("/calculate_current_hop_range") ? [request] : [],
+        );
+      for (const [grams, error, wait] of [
+        ["26", "hop_calculation_busy", 500],
+        ["27", "hop_calculation_timeout", 200],
+      ] as const) {
+        await changeDose(grams);
+        await vi.advanceTimersByTimeAsync(wait);
+        const preview = callWS.mock.calls.findLastIndex(([request]) =>
+          request.type.endsWith("/preview_hop_calculation"),
+        );
+        const token = (await callWS.mock.results[preview]!.value).confirmation_id;
+        searchError = error;
+        button("Find hop doses")!.click();
+        await vi.advanceTimersByTimeAsync(0);
+        releaseSearch!();
+        await vi.advanceTimersByTimeAsync(1000);
+        const beforeRetry = attempts();
+        expect(hops()?.textContent).toContain("22.8 IBU");
+        expect(button("Save")).toHaveProperty("disabled", false);
+        expect(button("Calculate IBU range")).toHaveProperty("disabled", false);
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(attempts()).toBe(beforeRetry);
+        button("Calculate IBU range")!.click();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(attempts()).toBe(beforeRetry + 1);
+        expect(currentRangeRequests().at(-1)).toMatchObject({ preview_id: token });
+        releaseRange!();
+        await vi.advanceTimersByTimeAsync(0);
+      }
+      searchError = undefined;
+      await changeDose("20");
+      await vi.advanceTimersByTimeAsync(200);
       rangeError = "hop_confirmation_stale";
       await vi.advanceTimersByTimeAsync(300);
       releaseRange!();
       await vi.advanceTimersByTimeAsync(0);
       expect(hops()?.textContent).toContain("The estimate is no longer current");
       expect(hops()?.querySelector(".bitterness")).toBeNull();
+      expect(button("Calculate IBU range")).toBeUndefined();
       expect(button("Save")).toHaveProperty("disabled", false);
       const afterStale = attempts();
       await vi.advanceTimersByTimeAsync(16_000);

@@ -16,7 +16,7 @@ const signatures = {
   "hop-plan-ready": (card) => card.locator(".current-range").filter({ hasText: /21.3.*23.8/ }),
   "hop-plan-recommendation": (card) =>
     card.locator(".recommendation").filter({ hasText: /Recommended doses.*25.4/s }),
-  "hop-plan-limit": (card) => card.locator(".recommendation").filter({ hasText: /limit.*10.7/s }),
+  "hop-plan-limit": (card) => card.locator(".recommendation").filter({ hasText: /limit.*9.7/s }),
   "hop-plan-no-packages": (card) => card.locator(".current-range").filter({ hasText: "0/?" }),
   "hop-plan-unknown-aging": (card) =>
     card.locator(".recommendation").filter({ hasText: "Conditional recommendation" }),
@@ -114,6 +114,7 @@ async function assertScene(frame, id) {
   try {
     await frame.locator(`html[data-scene="${id}"]`).waitFor();
     await signatures[id](card).waitFor();
+    if (id === "hop-plan-limit") await assertLimit(card, false);
     if (id === "boiling") {
       assert.equal(await signatures.boiling(card).inputValue(), "100");
       assert.equal(await card.locator(".stage h3").innerText(), "Boiling");
@@ -170,6 +171,38 @@ async function assertScene(frame, id) {
   } catch (error) {
     throw Error(`${id}: ${error.message}\n${await card.innerText().catch(() => "")}`);
   }
+}
+
+async function assertLimit(card, ru) {
+  const recommendation = card.locator(".recommendation");
+  await recommendation
+    .getByText(ru ? "Улучшение на пределе +1 г/л" : "Improvement at the +1 g/L limit", {
+      exact: false,
+    })
+    .waitFor();
+  await recommendation
+    .getByText(ru ? "Отклонение от цели: -9,7 IBU" : "Difference from target: -9.7 IBU", {
+      exact: true,
+    })
+    .waitFor();
+  await recommendation.getByText(ru ? "26,4 IBU" : "26.4 IBU", { exact: true }).waitFor();
+  assert.equal(
+    await recommendation
+      .getByRole("button", { name: ru ? "Применить навески" : "Apply doses", exact: true })
+      .count(),
+    1,
+  );
+  assert.match(
+    await recommendation.locator("li").innerText(),
+    ru ? /Magnum.*31,5 г → 35 г/ : /Magnum.*31.5 g → 35 g/,
+  );
+  const fixed = await card.evaluate(() => ({
+    before: fixture.hopCalculation.draft.additions[1].grams,
+    after: fixture.hopCalculation.recommendation.grams[1],
+    status: fixture.hopCalculation.recommendation.status,
+    residual: fixture.hopCalculation.recommendation.residual_ibu,
+  }));
+  assert.deepEqual(fixed, { before: 15, after: 15, status: "at_limit", residual: 26.4 - 36.1 });
 }
 
 async function checkHopFlow(page) {
@@ -297,6 +330,7 @@ async function parity(browser, reference, id, query, selector) {
     }
     for (const [id, selector] of [
       ["hop-plan-recommendation", ".recommendation"],
+      ["hop-plan-limit", ".recommendation"],
       ["hop-plan-partial-range", ".current-range"],
       ["hop-plan-updating", ".range-pending"],
       ["hop-plan-outdated", ".hop-summary"],
@@ -306,6 +340,7 @@ async function parity(browser, reference, id, query, selector) {
       const card = page.locator(cardSelector);
       await page.locator(`html[data-scene="${id}"]`).waitFor();
       await card.locator(selector).waitFor();
+      if (id === "hop-plan-limit") await assertLimit(card, true);
       assert.equal(await card.evaluate((node) => getComputedStyle(node).fontSize), "28px");
       await assertReadOnlyBoot(card, id);
     }

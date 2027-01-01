@@ -241,6 +241,7 @@ const {
   currentRange,
   rangePending,
   rangeError,
+  rangeInterrupted,
   calculateRange,
   canCalculateRange,
   saveWaitingForPreview,
@@ -764,7 +765,10 @@ const showRange = useDelayedPending(() => rangePending.value);
               :aria-label="t('hop_plan.preview_updating')"
             />
             <ha-button
-              v-show="!rangePending && (rangeError || currentRange?.current.reason === 'budget')"
+              v-show="
+                !rangePending &&
+                (rangeInterrupted || rangeError || currentRange?.current.reason === 'budget')
+              "
               type="button"
               appearance="outlined"
               :disabled.prop="!canCalculateRange"
@@ -979,7 +983,7 @@ const showRange = useDelayedPending(() => rangePending.value);
               <p v-if="recommendation.residual_ibu !== undefined">
                 {{
                   t("hop_plan.recommendation_residual", {
-                    ibu: ibuText(Math.abs(recommendation.residual_ibu)),
+                    ibu: ibuText(recommendation.residual_ibu),
                   })
                 }}
               </p>
