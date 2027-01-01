@@ -32,7 +32,7 @@ withCards([process.argv[2]], async (browser, [{ url }]) => {
           const tile = document.createElement("hui-tile-card");
           tile.setConfig(config);
           tile.id = "hop-tile";
-          const unit = language === "ru" ? "шт" : "packages";
+          const unit = language === "ru" ? "шт" : "pc";
           const unavailable = language === "ru" ? "Недоступно" : "Unavailable";
           const localize = (key) => (key.endsWith(".unavailable") ? unavailable : key);
           const formatEntityState = (entity) =>
@@ -72,10 +72,10 @@ withCards([process.argv[2]], async (browser, [{ url }]) => {
       const stateDisplay = tile.locator("state-display");
       const labels =
         language === "ru"
-          ? ["0 шт", "5 шт", "Недоступно"]
-          : ["0 packages", "5 packages", "Unavailable"];
+          ? ["0 шт", "1 шт", "5 шт", "Недоступно"]
+          : ["0 pc", "1 pc", "5 pc", "Unavailable"];
       const states = [];
-      for (const [index, state] of ["0", "5", "unavailable"].entries()) {
+      for (const [index, state] of ["0", "1", "5", "unavailable"].entries()) {
         await page.evaluate((value) => window.renderHopCount(value), state);
         const label = stateDisplay.getByText(labels[index], { exact: true });
         await label.waitFor();

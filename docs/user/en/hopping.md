@@ -12,7 +12,7 @@ When the card confirms the package list is empty, it shows **No saved packages**
 
 Add **Brewery — Hop packages** to a dashboard or Panel. Select a row to edit it, or use **New passport**. Administrators can delete a passport after confirming. The catalog and the package picker update when another session saves changes or when the connection returns. A passport already assigned to an addition keeps its saved details. If a change could not be verified and you return in the same recoverable card session, read the current passports and confirm that you checked the outcome before making another change.
 
-Use a native Home Assistant tile to open the existing `hops` dashboard view from an ingredients section. The sensor counts registered passports. The English interface displays the count as `5 packages` (Russian: `5 шт`), `0 packages` for an empty catalog, and Home Assistant’s unavailable state when the catalog cannot be read. If you renamed the entity or Home Assistant added a suffix, select its actual entity ID in the tile.
+Use a native Home Assistant tile to open the existing `hops` dashboard view from an ingredients section. The sensor counts registered passports. The English interface displays the count in pieces (`5 pc`), `0 pc` for an empty catalog, and Home Assistant’s unavailable state when the catalog cannot be read. If you renamed the entity or Home Assistant added a suffix, select its actual entity ID in the tile.
 
 ```yaml
 type: tile
