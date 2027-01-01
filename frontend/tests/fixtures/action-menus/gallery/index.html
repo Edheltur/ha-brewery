@@ -8,13 +8,23 @@
   <header id="toolbar">
     <div class="brand">
       <h1>ha-brewery</h1>
-      <button id="info-toggle" class="icon" aria-controls="info" aria-expanded="false">ⓘ</button>
+      <button id="info-toggle" class="icon" aria-controls="info" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="12" cy="12" r="9" />
+          <path d="M12 11v5m0-8h.01" />
+        </svg>
+      </button>
     </div>
     <div id="inline"></div>
     <button id="settings-toggle" aria-controls="settings" aria-expanded="false">
       <span id="summary"></span><span id="summary-width"></span>
     </button>
-    <button id="copy" class="icon"><span aria-hidden="true">⧉</span></button>
+    <button id="copy" class="icon">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <rect x="8" y="8" width="12" height="12" rx="2" />
+        <path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" />
+      </svg>
+    </button>
     <div class="story">
       <button id="previous" class="icon"><span aria-hidden="true">‹</span></button>
       <h2 id="story-heading"></h2>

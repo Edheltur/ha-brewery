@@ -236,6 +236,91 @@ async function pickScene(page, id) {
   await page.locator(`#scenes a[href*="scene=${id}&"]`).click();
 }
 
+async function checkClipboard(page) {
+  const copy = page.locator("#copy");
+  const frame = page.frameLocator("iframe");
+  await page.evaluate(() => {
+    window.clipboardWrites = [];
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText(url) {
+          const pending = Promise.withResolvers();
+          window.clipboardWrites.push({ url, ...pending });
+          return pending.promise;
+        },
+      },
+    });
+  });
+  const settle = (index, reject = false) =>
+    page.evaluate(
+      async ({ index, reject }) => {
+        const write = window.clipboardWrites[index];
+        if (reject) write.reject(new Error("Clipboard unavailable"));
+        else write.resolve();
+        await write.promise.catch(() => {});
+      },
+      { index, reject },
+    );
+  const snapshot = () =>
+    page.evaluate(() => ({
+      url: location.href,
+      history: history.length,
+      focus: document.activeElement.id || document.activeElement.name,
+      panels: [...document.querySelectorAll("#settings, #catalog, #info, #notice")]
+        .filter((panel) => !panel.hidden)
+        .map(({ id }) => id),
+      feedback: document.querySelector("#feedback").textContent,
+      fallback: document.querySelector("#copy-url").hidden,
+      fallbackUrl: document.querySelector("#copy-url").value,
+    }));
+  async function expectUnchanged(index, reject) {
+    const iframe = await page.locator("iframe").elementHandle();
+    const before = await snapshot();
+    await settle(index, reject);
+    assert.deepEqual(await snapshot(), before);
+    assert.equal(await iframe.evaluate((node) => node === document.querySelector("iframe")), true);
+    await iframe.dispose();
+  }
+
+  await copy.click();
+  await openPanel(page, "settings");
+  await expectUnchanged(0);
+
+  await copy.click();
+  await page.locator("[name=theme]").selectOption("light");
+  await expectUnchanged(1, true);
+  await page.locator("#settings-close").click();
+
+  await copy.click();
+  await page.locator("#previous").click();
+  await frame.locator('html[data-scene="dry-stout"]').waitFor();
+  await expectUnchanged(2, true);
+
+  await copy.click();
+  await page.goBack();
+  await frame.locator('html[data-scene="water-plan"]').waitFor();
+  await expectUnchanged(3);
+  await copy.click();
+  await page.goForward();
+  await frame.locator('html[data-scene="dry-stout"]').waitFor();
+  await expectUnchanged(4, true);
+
+  await copy.click();
+  await copy.click();
+  await settle(6);
+  await page.locator("#feedback").getByText("Ссылка скопирована").waitFor();
+  assert.equal(await page.locator("#copy-url").isHidden(), true);
+  await expectUnchanged(5, true);
+  await page.locator("#notice-close").click();
+
+  await copy.click();
+  await settle(7, true);
+  await page.locator("#copy-url").waitFor();
+  assert.equal(await page.locator("#copy-url").inputValue(), page.url());
+  await page.locator("#notice-close").click();
+  console.log(JSON.stringify({ heldClipboard: true }));
+}
+
 async function checkShell(browser) {
   const context = await browser.newContext({
     viewport: { width: 360, height: 800 },
@@ -305,11 +390,7 @@ async function checkShell(browser) {
     await frame.locator('html[data-scene="dry-stout"]').waitFor();
     await page.goForward();
     await frame.locator('html[data-scene="water-plan"]').waitFor();
-    await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { value: undefined }));
-    await page.locator("#copy").tap();
-    await page.locator("#copy-url").waitFor();
-    assert.equal(await page.locator("#copy-url").inputValue(), page.url());
-    await page.locator("#notice-close").click();
+    await checkClipboard(page);
     const geometry = [];
     for (const [width, height] of [
       [320, 640],

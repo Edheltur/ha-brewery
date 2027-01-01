@@ -14,6 +14,7 @@ let sidebar;
 let inline;
 let measuredWidth;
 let build;
+let copyRevision = 0;
 
 function syncPanels() {
   for (const id of panels) {
@@ -23,6 +24,7 @@ function syncPanels() {
 }
 
 function showPanel(next, restore = true) {
+  copyRevision++;
   const previous = panel;
   panel = next;
   syncPanels();
@@ -42,6 +44,7 @@ function layout() {
   const nextSidebar = width >= Math.max(900, preset + 248);
   const nextInline = width >= 1100;
   if (sidebar === nextSidebar && inline === nextInline) return;
+  copyRevision++;
   const active = document.activeElement;
   const catalogFocused = get("catalog").contains(active);
   const settingsFocused =
@@ -174,6 +177,7 @@ function renderList() {
 }
 
 function render() {
+  copyRevision++;
   const { id, settings } = current;
   const ru = settings.lang === "ru";
   document.documentElement.lang = settings.lang;
@@ -305,17 +309,25 @@ form.addEventListener("change", () =>
 );
 get("reset").addEventListener("click", render);
 get("copy").addEventListener("click", async () => {
+  const revision = ++copyRevision;
+  const focused = document.activeElement;
   const url = urlFor(current.id, current.settings).href;
   const ru = current.settings.lang === "ru";
-  const field = get("copy-url");
-  field.hidden = true;
+  let copied = false;
   try {
     await navigator.clipboard.writeText(url);
-    feedback.textContent = ru ? "Ссылка скопирована" : "Link copied";
+    copied = true;
   } catch {
+    // The URL field is the fallback when the clipboard is unavailable.
+  }
+  if (revision !== copyRevision || focused !== document.activeElement) return;
+  const field = get("copy-url");
+  field.hidden = copied;
+  if (copied) {
+    feedback.textContent = ru ? "Ссылка скопирована" : "Link copied";
+  } else {
     feedback.textContent = ru ? "Выделите и скопируйте ссылку" : "Select and copy the link";
     field.value = url;
-    field.hidden = false;
   }
   showPanel("notice");
   if (!field.hidden) {
