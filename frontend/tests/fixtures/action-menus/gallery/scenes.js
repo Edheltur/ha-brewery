@@ -66,6 +66,12 @@ export const groups = [
         entries: [planning("technology")],
       },
       {
+        id: "mash-heating",
+        title: ["Heating mash water", "Нагрев заторной воды"],
+        fixture: "brew&mashHeating",
+        entries: [planning("technology"), brew("brew")],
+      },
+      {
         id: "boiling",
         title: ["Boiling with measurement form", "Кипячение с формой замера"],
         fixture: measurements,

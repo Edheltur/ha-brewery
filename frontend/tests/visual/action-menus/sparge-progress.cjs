@@ -10,10 +10,15 @@ async function check(browser, reducedMotion) {
     const card = page.locator("brewery-card");
     await card.locator(".batches ha-list-item-button").click();
     await card.locator("#batch-tab-technology").click();
-    await card.getByText("Open brew", { exact: true }).click();
+    const openBrew = card.getByText("Open brew", { exact: true });
+    await openBrew.click();
     const progress = card.getByRole("progressbar", { name: "Sparge water added" });
     const add = card.locator(".commands ha-button", { hasText: "Add 2 L" });
     await progress.waitFor();
+    assert.deepEqual(await card.locator(".sparge-progress dt").allTextContents(), [
+      "Added",
+      "Remaining",
+    ]);
     const read = () =>
       progress.evaluate((track) => {
         const section = track.closest(".sparge-progress");
@@ -30,11 +35,13 @@ async function check(browser, reducedMotion) {
         };
       });
     const checkIdle = async (value) => {
-      assert.deepEqual(await read(), {
-        ratio: value / 8,
+      const { ratio, ...metrics } = await read();
+      // Chromium serializes computed transform coefficients with limited precision.
+      assert.ok(Math.abs(ratio - value / 15) < 1e-6);
+      assert.deepEqual(metrics, {
         value,
-        total: `${value}/ 8 L`,
-        remaining: `${8 - value} L`,
+        total: `${value}/ 15 L`,
+        remaining: `${15 - value} L`,
         animations: 0,
       });
     };
@@ -69,19 +76,19 @@ async function check(browser, reducedMotion) {
       ).jsonValue();
       if (reducedMotion === "reduce") {
         assert.equal(transition.count, 0);
-        assert.equal(transition.ratio, after / 8);
+        assert.ok(Math.abs(transition.ratio - after / 15) < 1e-6);
       } else {
         assert.equal(transition.count, 1);
         assert.equal(transition.property, "transform");
         assert.equal(transition.duration, 250);
         assert.equal(transition.easing, "ease-out");
-        assert.ok(transition.ratio > Math.min(before, after) / 8);
-        assert.ok(transition.ratio < Math.max(before, after) / 8);
+        assert.ok(transition.ratio > Math.min(before, after) / 15);
+        assert.ok(transition.ratio < Math.max(before, after) / 15);
       }
       const numbers = await read();
       assert.equal(numbers.value, after);
-      assert.equal(numbers.total, `${after}/ 8 L`);
-      assert.equal(numbers.remaining, `${8 - after} L`);
+      assert.equal(numbers.total, `${after}/ 15 L`);
+      assert.equal(numbers.remaining, `${15 - after} L`);
       await progress.evaluate((track) => track.firstElementChild.getAnimations()[0]?.finish());
       await checkIdle(after);
     };
@@ -120,6 +127,14 @@ async function check(browser, reducedMotion) {
         action: "add_sparge_water",
       })),
     );
+    await checkChange(2, 0, () => page.evaluate(() => window.fixture.publishSparge(0)));
+    await checkChange(0, 15, () => page.evaluate(() => window.fixture.publishSparge(15)));
+    await card
+      .locator(".navigation")
+      .getByRole("button", { name: "Return to batch", exact: true })
+      .click();
+    await openBrew.click();
+    await checkIdle(15);
     console.log(`Sparge progress passed (${reducedMotion})`);
   } finally {
     await page.close();

@@ -1,4 +1,9 @@
 // Presentation fields from measurement-states.py. Replay supplies fixed event times.
+const mashCharge = {
+  mash_water: { value: 25, unit: "l" },
+  initial_grain: { value: 5.75, unit: "kg" },
+};
+
 export const activeMetrics = {
   heatActive: {
     stage: "heating",
@@ -26,19 +31,24 @@ export const activeMetrics = {
   mashHeating: {
     stage: "mash_water_heating",
     stage_program: {
-      mash_water: {
-        value: 10.1,
-        unit: "l",
-      },
-      heating_temperature: {
-        unit: "C",
-        value: 72,
-      },
-      initial_grain: {
-        unit: "kg",
-        value: 4.5,
-      },
+      ...mashCharge,
+      heating_temperature: { value: 73, unit: "C" },
       initial_other_additions: [],
+    },
+  },
+  mashHeatingWithoutTemperature: {
+    stage: "mash_water_heating",
+    stage_program: mashCharge,
+  },
+  mashHeatingWithoutWater: {
+    stage: "mash_water_heating",
+    stage_program: { initial_grain: mashCharge.initial_grain },
+  },
+  mashHeatingWithoutGrain: {
+    stage: "mash_water_heating",
+    stage_program: {
+      mash_water: mashCharge.mash_water,
+      heating_temperature: { value: 73, unit: "C" },
     },
   },
   mashEmpty: {

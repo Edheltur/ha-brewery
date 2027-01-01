@@ -399,6 +399,10 @@ it("records a planned sparge portion with one tap and confirms skipped operation
     ),
   );
   const progress = fixture.root.querySelector(".sparge-progress")!;
+  expect([...progress.querySelectorAll("dt")].map((item) => item.textContent)).toEqual([
+    "Added",
+    "Remaining",
+  ]);
   expect(progress.querySelector(".sparge-total")?.textContent).toBe("1.95/ 6 L");
   expect(progress.querySelector(".sparge-remaining dd")?.textContent).toBe("4.05 L");
   expect(progress.textContent?.match(/20 °C/g)).toHaveLength(1);

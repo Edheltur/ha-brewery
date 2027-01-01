@@ -1854,9 +1854,9 @@ async function actionDetailsMatrix(fixtureUrl, withPage) {
               page.evaluate((name) => window.fixture.setActiveMetrics(name), name);
             await showMetrics("mashHeating");
             const heating = card.locator(".heating-metrics");
-            await heating.locator("dd").nth(1).waitFor();
-            assert.match(await heating.locator("dd").first().innerText(), /10[.,]1\s[лL]/);
-            assert.match(await heating.locator("dd").last().innerText(), /72\s°C/);
+            await heating.locator("dd").nth(2).waitFor();
+            assert.match(await heating.locator("dd").first().innerText(), /25\s[лL]/);
+            assert.match(await heating.locator("dd").last().innerText(), /73\s°C/);
             await transferTextBounds(heating.locator("dt, dd"));
             await showMetrics("heatActive");
             const heat = card.locator(".heat-summary");
@@ -1904,6 +1904,10 @@ async function actionDetailsMatrix(fixtureUrl, withPage) {
               card.locator(
                 ".sparge-progress .metric-card dt, .sparge-progress .metric-card dd, .sparge-line h4",
               ),
+            );
+            assert.deepEqual(
+              await card.locator(".sparge-progress dt").allTextContents(),
+              lang === "ru" ? ["Внесено", "Осталось"] : ["Added", "Remaining"],
             );
             assert.match(
               await card.locator(".sparge-total").innerText(),

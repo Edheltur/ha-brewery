@@ -1269,7 +1269,7 @@ const showCommand = useDelayedPending(() => inFlight.value);
         </span>
       </div>
       <MetricGrid>
-        <MetricCard :label="i18n.t('brew.fields.sparge_water_added')">
+        <MetricCard :label="i18n.t('brew.fields.sparge_added')">
           <span class="sparge-total">
             <strong>{{ spargeVolumes.actual }}</strong
             ><span class="sparge-secondary">/ {{ spargeVolumes.planned }}</span>
