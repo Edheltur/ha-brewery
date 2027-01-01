@@ -1,6 +1,21 @@
 const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
+const path = require("node:path");
 const { withCards } = require("../fixture.cjs");
+
+const tileModule = 86316;
+const tileChunks = JSON.parse(
+  execFileSync(
+    process.execPath,
+    [
+      path.join(__dirname, "../../fixtures/action-menus/ha-chunks.cjs"),
+      path.join(process.env.BREW_HA_FRONTEND, "frontend_latest"),
+      "app.b5128a74bf2d8376.js",
+      String(tileModule),
+    ],
+    { encoding: "utf8" },
+  ),
+);
 
 const entries = ["en", "ru"].map((lang) => [
   lang,
@@ -24,10 +39,16 @@ withCards([process.argv[2]], async (browser, [{ url }]) => {
       page.on("pageerror", (error) => console.error(error));
       await page.goto(url);
       await page.evaluate(
-        async ({ config, language }) => {
+        async ({ config, language, tileChunks, tileModule }) => {
           await import("/modules.js");
           const { load } = await import("/runtime.js");
-          await load(86316);
+          const chunks = await Promise.all(tileChunks.map((name) => import("/ha/" + name)));
+          for (const chunk of chunks) {
+            for (const [id, factory] of Object.entries(chunk.__webpack_modules__)) {
+              load.m[id] ??= factory;
+            }
+          }
+          load(tileModule);
           await customElements.whenDefined("hui-tile-card");
           const tile = document.createElement("hui-tile-card");
           tile.setConfig(config);
@@ -65,7 +86,7 @@ withCards([process.argv[2]], async (browser, [{ url }]) => {
           };
           document.querySelector("main").replaceChildren(tile);
         },
-        { config, language },
+        { config, language, tileChunks, tileModule },
       );
 
       const tile = page.locator("#hop-tile");
