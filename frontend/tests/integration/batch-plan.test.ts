@@ -164,6 +164,9 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
   let releaseRange: (() => void) | undefined;
   let releasePreview: (() => void) | undefined;
   let holdPreview = stateChurn;
+  let loseSearchResponse = false;
+  let latestTicket: string | undefined;
+  let ticketSequence = 0;
   let recipeRevision = 1;
   const previewFirstPin = scenario.startsWith("previewed first pin");
   const partialAckMismatch = scenario === "previewed first pin with a mismatching ACK and readback";
@@ -522,7 +525,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
             batch_revision: revision,
             recipe_revision: recipeRevision,
             confirmation_id: stateChurn
-              ? `preview:${revision}:${recipeRevision}:${request.additions?.[0]?.grams}`
+              ? `preview:${revision}:${recipeRevision}:${++ticketSequence}`
               : String(request.additions?.[0]?.grams),
             model: "smph-1",
             target: { status: "available", ibu_42: 26.4 },
@@ -608,6 +611,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
               holdPreview = false;
               await new Promise<void>((resolve) => (releasePreview = resolve));
             }
+            if (stateChurn) latestTicket = result.confirmation_id;
             return structuredClone(result);
           }
           if (neutralEqual) {
@@ -660,6 +664,10 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
           };
           await new Promise<void>((resolve) => (releaseSearch = resolve));
           if (searchError) throw { code: searchError };
+          if (stateChurn) {
+            latestTicket = result.confirmation_id;
+            if (loseSearchResponse) return new Promise<never>(() => {});
+          }
           if (mixed) {
             if (!request.additions?.some(({ in_correction_group }) => in_correction_group))
               return {
@@ -760,14 +768,15 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
           return {
             ...result,
             label,
-            recommendation: neutral
-              ? {
-                  status: "confirmed",
-                  basis: "label",
-                  grams: label.grams,
-                  actual_forecast: label.forecast,
-                }
-              : { status: "unavailable", reason: "budget" },
+            recommendation:
+              neutral || stateChurn
+                ? {
+                    status: "confirmed",
+                    basis: "label",
+                    grams: label.grams,
+                    actual_forecast: label.forecast,
+                  }
+                : { status: "unavailable", reason: "budget" },
             limit_grams: stateChurn ? 60.1234567 : 48,
             ...(neutral && { direction: "neutral" }),
             aged: neutral
@@ -776,6 +785,19 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
           };
         }
         case "brewery/batches/save_hop_plan": {
+          if (stateChurn) {
+            if (!latestTicket || request.confirmation_id !== latestTicket) {
+              throw { code: "hop_confirmation_stale" };
+            }
+            saved = {
+              additions: request.additions!,
+              packages: initialPins,
+              basis,
+              forecast,
+              target_ibu: 26.4,
+            };
+            return { batch: { ...batch, hop_plan: saved }, revision: ++revision };
+          }
           if (manualRace) {
             await finishWrite.promise;
             saved = { additions: request.additions!, packages: {} };
@@ -1688,10 +1710,8 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
       expect(hops()?.querySelector(".calculation ha-expansion-panel")).toBeNull();
 
       const oldRevision = await holdDose();
-      const replacement = Object.assign(new EventTarget(), {
-        connected: true,
-        subscribeMessage: socket.subscribeMessage,
-      });
+      const replacement = new PassportSubscription();
+      replacement.read = callWS;
       revision = 2;
       recipeRevision = 3;
       const newPin = {
@@ -1784,6 +1804,9 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
         releaseSearch!();
         await vi.advanceTimersByTimeAsync(1000);
         const beforeRetry = attempts();
+        expect(hops()?.textContent).toContain(
+          error === "hop_calculation_timeout" ? "Calculation timed out" : "Calculation unavailable",
+        );
         expect(hops()?.textContent).toContain("22.8 IBU");
         expect(button("Save")).toHaveProperty("disabled", false);
         expect(button("Calculate IBU range")).toHaveProperty("disabled", false);
@@ -1817,7 +1840,129 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
       releaseRange!();
       await vi.advanceTimersByTimeAsync(0);
       expect(hops()?.querySelector(".current-range")).toBeTruthy();
-      expect(callWS.mock.calls.filter(([r]) => r.type.includes("save_hop"))).toHaveLength(0);
+      const commands = (name: string) =>
+        callWS.mock.calls.flatMap(([request]) => (request.type.endsWith(name) ? [request] : []));
+      const writes = () => commands("/save_hop_plan");
+      const searches = () => commands("/search_hop_calculation");
+      const startSearch = async () => {
+        releaseSearch = undefined;
+        expect(button("Find hop doses")).toHaveProperty("disabled", false);
+        button("Find hop doses")!.click();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(releaseSearch).toBeDefined();
+        return releaseSearch!;
+      };
+      const picker = () => hops()!.querySelector<HTMLElement>("section.passports");
+      const openPicker = async () => {
+        hops()!.querySelector<HTMLElement>(".dose .package-details ha-icon-button")!.click();
+        await advance();
+        expect(picker()?.querySelector('.passport-choice[aria-current="true"]')).toBeTruthy();
+        // These are the picker's two plain actions, in template order.
+        const [clearPackage, closePicker] = picker()!.querySelectorAll<HTMLElement>(
+          '.actions ha-button[appearance="plain"]',
+        );
+        return { clearPackage, closePicker };
+      };
+      const beforeRaces = searches().length;
+      const packageResponse = await startSearch();
+      const { clearPackage } = await openPicker();
+      expect(clearPackage).toHaveProperty("disabled", false);
+      clearPackage.click();
+      await nextTick();
+      packageResponse();
+      await advance();
+      expect(doseValues()).toEqual(["25", "15"]);
+      expect(previewRequests().at(-1)?.additions).toEqual([
+        { ...dose, grams: 25, package_id: undefined },
+        ekgDose,
+      ]);
+
+      const reconnectResponse = await startSearch();
+      replacement.connected = false;
+      replacement.dispatchEvent(new Event("disconnected"));
+      revision++;
+      recipeRevision++;
+      replacement.connected = true;
+      replacement.dispatchEvent(new Event("ready"));
+      await advance();
+      expect(button("Keep draft with current batch")).toBeTruthy();
+      const beforeReconnectPreview = previews().length;
+      reconnectResponse();
+      await advance();
+      expect(previews()).toHaveLength(beforeReconnectPreview);
+      expect(doseValues()).toEqual(["25", "15"]);
+      expect(hops()?.querySelector(".recommendation")).toBeNull();
+      button("Keep draft with current batch")!.click();
+      await advance();
+      expect(previews()).toHaveLength(beforeReconnectPreview + 1);
+      expect(previewRequests().at(-1)).toMatchObject({
+        expected_revision: 3,
+        expected_recipe_revision: 4,
+      });
+
+      const previousUserResponse = await startSearch();
+      card.hass = {
+        ...context,
+        connection: replacement,
+        user: { id: "brewer-c", is_admin: false },
+      };
+      await advance();
+      expect(grams()).toBeFalsy();
+      await openTechnology();
+      editHopPlan()!.click();
+      await advance();
+      expect(doseValues()).toEqual(["20", "15"]);
+      const userPreview = latestTicket;
+      const beforePreviousUserResponse = previews().length;
+      previousUserResponse();
+      await advance();
+      expect(doseValues()).toEqual(["20", "15"]);
+      expect(previews()).toHaveLength(beforePreviousUserResponse);
+      expect(hops()?.querySelector(".recommendation")).toBeNull();
+
+      // The discarded response belongs to a different server session. Restore its
+      // independent ticket slot in this shared WS fixture.
+      latestTicket = userPreview;
+      const lostResponse = await startSearch();
+      expect(button("Save")).toHaveProperty("disabled", true);
+      button("Save")!.click();
+      expect(writes()).toHaveLength(0);
+      const { closePicker } = await openPicker();
+      closePicker.click();
+      await nextTick();
+      expect(picker()).toBeNull();
+      expect(doseValues()).toEqual(["20", "15"]);
+      const beforeRecovery = previews().length;
+      loseSearchResponse = true;
+      lostResponse();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(latestTicket).not.toBe(userPreview);
+      const lostTicket = latestTicket;
+      await vi.advanceTimersByTimeAsync(15_210);
+      expect(previews()).toHaveLength(beforeRecovery + 1);
+      expect(previewRequests().at(-1)).toEqual(expectedPreview(20, 3, 4));
+      const recoveredTicket = latestTicket;
+      expect(recoveredTicket).toBeDefined();
+      expect(recoveredTicket).not.toBe(userPreview);
+      expect(recoveredTicket).not.toBe(lostTicket);
+      expect(doseValues()).toEqual(["20", "15"]);
+      expect(hops()?.querySelector(".recommendation")).toBeNull();
+      expect(hops()?.textContent).not.toMatch(/timed out|Calculation unavailable/i);
+      expect(searches()).toHaveLength(beforeRaces + 4);
+      expect(writes()).toHaveLength(0);
+      expect(button("Save")).toHaveProperty("disabled", false);
+      button("Save")!.click();
+      await advance();
+      expect(writes()).toEqual([
+        expect.objectContaining({
+          additions: [dose, ekgDose],
+          confirmation_id: recoveredTicket,
+          expected_revision: 3,
+          expected_recipe_revision: 4,
+        }),
+      ]);
+      expect(grams()).toBeFalsy();
+      expect(searches()).toHaveLength(beforeRaces + 4);
     } finally {
       vi.useRealTimers();
     }

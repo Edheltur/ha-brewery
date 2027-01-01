@@ -167,12 +167,15 @@ export function useHopCalculation(
     const editorGeneration = generation;
     const writeAtRequest = writeGeneration;
     const epoch = session.connectionEpoch;
-    const current = () =>
+    const currentCalculation = () =>
       !disposed &&
       !session.disposed &&
       epoch === session.connectionEpoch &&
       editorGeneration === generation &&
-      key === calculationKey.value &&
+      writeAtRequest === writeGeneration &&
+      key === calculationKey.value;
+    const current = () =>
+      currentCalculation() &&
       (!search || (!blocked.value && canSearch.value && searchAtRequest === searchGeneration));
     if (search) recommendation.value = undefined;
     calculationPending.value = search ? "search" : "preview";
@@ -185,17 +188,9 @@ export function useHopCalculation(
           ...request,
         }),
       );
-      if (
-        search &&
-        response &&
-        editorGeneration === generation &&
-        epoch === session.connectionEpoch &&
-        writeAtRequest === writeGeneration
-      )
-        refreshPreviewAfterSearch();
+      if (search && response && currentCalculation()) refreshPreviewAfterSearch();
       if (
         !current() ||
-        writeAtRequest !== writeGeneration ||
         !response ||
         response.batch_id !== request.batch_id ||
         response.batch_revision !== request.expected_revision ||
@@ -228,7 +223,10 @@ export function useHopCalculation(
         } else if (response.confirmation_id) scheduleRange();
       }
     } catch (error) {
-      if (!current() || writeAtRequest !== writeGeneration) return;
+      const responseLost = error instanceof PassportReadTimeout;
+      // The server may have replaced the ticket while the picker was open.
+      if (search && responseLost && currentCalculation()) refreshPreviewAfterSearch();
+      if (!current()) return;
       const code = wsErrorCode(error);
       if (code === "planning_conflict") {
         requireReadback();
@@ -236,12 +234,9 @@ export function useHopCalculation(
         if (code === "hop_calculation_stale" || code === "hop_confirmation_stale") {
           invalidateCalculation();
         } else {
-          const timeout =
-            code === "hop_calculation_timeout" || error instanceof PassportReadTimeout;
+          const timeout = code === "hop_calculation_timeout" || responseLost;
           const failure = timeout ? "timeout" : "failed";
           if (search) {
-            // A lost response leaves the server ticket unknown.
-            if (error instanceof PassportReadTimeout) refreshPreviewAfterSearch();
             searchError.value = failure;
             rangeInterrupted.value = interruptedRange;
           } else calculationError.value = failure;
