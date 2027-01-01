@@ -94,12 +94,14 @@ export const startHopPlan = {
 export const assignedRange = params.has("assignedHopRange");
 const noHopPackages = params.has("noHopPackages");
 export const hopEditorQa = params.has("hopEditorQa") || noHopPackages;
+const compactProposal = hopGallery === "recommendation" || params.has("fixedHopDose");
+const proposalGrams = compactProposal ? 20.3 : 35;
 const rangeRows = [
   [
-    hopEditorQa || hopGallery
+    hopEditorQa || hopGallery || compactProposal
       ? "Magnum"
       : "Magnum · Northern growing region with a long package description",
-    noHopPackages ? 16 : hopEditorQa ? 32.06521739130434 : 31.5,
+    noHopPackages ? 16 : compactProposal ? 20 : hopEditorQa ? 32.06521739130434 : 31.5,
     "e2f765c2-8732-44c8-be52-70738d619bb1",
     "day",
     "2026-11-15",
@@ -107,7 +109,7 @@ const rangeRows = [
     0.9773345336599928,
   ],
   [
-    hopEditorQa || hopGallery
+    hopEditorQa || hopGallery || compactProposal
       ? "East Kent Golding"
       : "East Kent Golding · Long English retail label for the aroma addition",
     noHopPackages ? 12 : 15,
@@ -286,6 +288,8 @@ function limitSceneInputs() {
   return { recipeGrams, scale, batchLiters: batch_size.value };
 }
 
+let previewSequence = 0;
+
 async function calculateHops(msg) {
   if (!hopRange) throw Error(msg.type);
   if (
@@ -326,18 +330,29 @@ async function calculateHops(msg) {
     throw Error("Hop calculation needs the batch volume");
   const missingPackage =
     hopEditorQa && msg.additions.some(({ grams, package_id }) => grams > 0 && !package_id);
-  const target = { status: "available", ibu_42: noHopPackages ? 15.8 : 36.1 };
+  const target = {
+    status: "available",
+    ibu_42: noHopPackages ? 15.8 : compactProposal ? 16.3 : 36.1,
+  };
   const limitInputs = hopGallery === "limit" ? limitSceneInputs() : undefined;
   const limitGrams = limitInputs
     ? limitInputs.recipeGrams * limitInputs.scale + limitInputs.batchLiters
     : undefined;
-  const appliedProposal = hopGallery && msg.additions[0]?.grams === (limitGrams ?? 35);
+  const appliedProposal = msg.additions[0]?.grams === (limitGrams ?? proposalGrams);
   const current =
     unknownRangeF || hasMissingInputs || missingPackage
       ? missing
       : {
           status: "available",
-          ibu_42: appliedProposal ? (hopGallery === "limit" ? 26.4 : 25.4) : 22.8,
+          ibu_42: appliedProposal
+            ? hopGallery === "limit"
+              ? 26.4
+              : compactProposal
+                ? 16.2
+                : 25.4
+            : compactProposal
+              ? 16
+              : 22.8,
         };
   const original =
     unknownRangeF || hasMissingInputs || missingPackage
@@ -352,7 +367,7 @@ async function calculateHops(msg) {
       basis: rangeBasis,
       additions: msg.additions,
       packages: currentRangePackages(msg.additions),
-      ...((missingHopInputs || hopEditorQa || hopGallery) && {
+      ...((missingHopInputs || hopEditorQa || hopGallery || compactProposal) && {
         author_ibu: { value: { value: 28, unit: "IBU" } },
       }),
     },
@@ -376,10 +391,12 @@ async function calculateHops(msg) {
   } else if (search && !hasMissingInputs && !missingPackage && !changedDose) {
     const label = {
       grams: msg.additions.map(({ grams }, index) =>
-        index === 0 ? (params.has("fixedHopDose") || hopGallery === "limit" ? 31.8 : 35) : grams,
+        index === 0 ? (hopGallery === "limit" ? 31.8 : proposalGrams) : grams,
       ),
       status: "confirmed",
-      factor: limitInputs ? 31.8 / (limitInputs.recipeGrams * limitInputs.scale) : 1.75,
+      factor: limitInputs
+        ? 31.8 / (limitInputs.recipeGrams * limitInputs.scale)
+        : proposalGrams / 20,
       scenario_forecast: target,
       forecast: unknownRangeF ? missing : { status: "available", ibu_42: 25.4 },
     };
@@ -437,7 +454,8 @@ async function calculateHops(msg) {
   rangeConfirmation =
     current.status === "available"
       ? {
-          id: rangeComparison?.id ?? (expanded ? "expanded" : "basic"),
+          id:
+            search || expanded ? (rangeComparison?.id ?? "search") : `preview:${++previewSequence}`,
           additions,
           ibu: current.ibu_42,
         }
@@ -473,6 +491,7 @@ async function calculateHops(msg) {
     const { bounds, coverage, reason } = result.scenario_ranges.current;
     rangeConfirmation.range = { ...bounds, coverage, ...(reason && { reason }) };
   }
+  if (search) window.fixture.hopSearch = structuredClone(result);
   window.fixture.hopCalculation = structuredClone(result);
   return result;
 }
@@ -594,16 +613,19 @@ export const hopHandlers = {
     if (!hopGallery || hopGallery === "updating") {
       await new Promise((resolve) => (window.fixture.finishRange = resolve));
     }
+    const bounds = compactProposal
+      ? preview.ibu === 16.2
+        ? { lower_ibu: 16.1, upper_ibu: 16.4 }
+        : { lower_ibu: 15.9, upper_ibu: 16.2 }
+      : hopGallery === "limit" && preview.ibu === 26.4
+        ? { lower_ibu: 25.6, upper_ibu: 27.1 }
+        : undefined;
     const current =
-      window.fixture.hopCalculation.current.status === "available"
-        ? hopGallery && hopGallery !== "partial-range"
-          ? preview.ibu === 25.4
-            ? { ...galleryRange, bounds: { lower_ibu: 24.7, upper_ibu: 26.2 } }
-            : hopGallery === "limit" && preview.ibu === 26.4
-              ? { ...galleryRange, bounds: { lower_ibu: 25.6, upper_ibu: 27.1 } }
-              : galleryRange
-          : { bounds: rangeBounds, coverage: "3/27", reason: "budget" }
-        : { coverage: "0/?", reason: "missing_input" };
+      window.fixture.hopCalculation.current.status !== "available"
+        ? { coverage: "0/?", reason: "missing_input" }
+        : hopGallery && hopGallery !== "partial-range"
+          ? { ...galleryRange, ...(bounds && { bounds }) }
+          : { bounds: bounds ?? rangeBounds, coverage: "3/27", reason: "budget" };
     if (preview === rangeConfirmation && current.bounds) {
       preview.range = {
         ...current.bounds,
@@ -636,7 +658,7 @@ export const hopHandlers = {
       basis: rangeBasis,
       ...(!unknownRangeF &&
         rangeConfirmation && {
-          target_ibu: 36.1,
+          target_ibu: compactProposal ? 16.3 : 36.1,
           forecast: {
             baseline_ibu: rangeConfirmation.ibu,
             ...(rangeConfirmation.rangeId === msg.range_id &&

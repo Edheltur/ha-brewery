@@ -82,7 +82,8 @@ async function open(page, url, language, dark, mode) {
           name: ru ? "Подобрать навески" : "Find hop doses",
         });
         if (noPackages) {
-          await result.getByText(/0\/\?/).filter({ visible: true }).waitFor();
+          await result.locator(".current-range").waitFor();
+          assert.doesNotMatch(await result.innerText(), /0\/\?/);
           assert.equal(
             await card
               .getByRole("button", {
@@ -98,11 +99,17 @@ async function open(page, url, language, dark, mode) {
           .getByText(ru ? "Нет рекомендации по навескам" : "No dose recommendation")
           .waitFor();
         await check();
-        const range = card.getByRole("button", {
-          name: ru ? "Рассчитать диапазон IBU" : "Calculate IBU range",
-        });
-        assert.equal(await range.count(), 0);
-        assert.deepEqual(await calls(), ["preview_hop_calculation", "search_hop_calculation"]);
+        await page.waitForFunction(
+          () =>
+            window.calls.filter(({ type }) => type.endsWith("/preview_hop_calculation")).length ===
+            2,
+        );
+        assert.deepEqual(await calls(), [
+          "preview_hop_calculation",
+          "search_hop_calculation",
+          "preview_hop_calculation",
+        ]);
+        assert.equal(await result.locator(".scale").count(), 0);
         const draft = await page.evaluate(() => window.fixture.hopCalculation.draft);
         assert.deepEqual(
           draft.additions.map(({ grams }) => grams),
@@ -110,677 +117,179 @@ async function open(page, url, language, dark, mode) {
         );
         if (noPackages) {
           assert.deepEqual(draft.packages, {});
-          const dose = card
-            .locator(".editor .dose")
-            .first()
-            .getByRole("textbox", {
-              name: ru ? "Навеска" : "Dose",
-              exact: true,
-            });
+          const dose = card.locator(".editor .dose .decimal input").first();
           await dose.fill(ru ? "16,000001" : "16.000001");
-          await result.locator(".dose-comparison").waitFor({ state: "attached" });
-          assert.deepEqual(
-            await result
-              .locator(".dose-comparison tbody tr")
-              .first()
-              .locator("td > span:last-child")
-              .evaluateAll((cells) => cells.map((cell) => cell.textContent.trim())),
-            Array(2).fill(ru ? "16 г" : "16 g"),
+          await page.waitForFunction(
+            () => window.fixture.hopCalculation?.draft.additions[0].grams === 16.000001,
           );
+          assert.equal(await dose.inputValue(), ru ? "16,000001" : "16.000001");
           await dose.fill("16");
-          await result.locator(".dose-comparison").waitFor({ state: "detached" });
         }
       },
     };
   }
-  const range = card.getByRole("button", {
-    name: ru ? "Рассчитать диапазон IBU" : "Calculate IBU range",
-  });
+  const calculation = card.locator(".calculation");
   const search = card.getByRole("button", {
     name: ru ? "Подобрать навески" : "Find hop doses",
   });
-  const apply = card.getByRole("button", {
-    name: ru ? "Применить навески" : "Apply doses",
-  });
-  const basis = card.locator(".calculation ha-expansion-panel");
-  await basis.getByText(/smph-1/).waitFor({ state: "attached" });
-  if (mode === "recommendation") {
-    await card.locator(".editor .dose .decimal input").nth(1).fill("18");
-    await page.waitForFunction(
-      () => window.fixture.hopCalculation?.draft.additions[1].grams === 18,
-    );
+  const saveButton = card.getByRole("button", { name: ru ? "Сохранить" : "Save", exact: true });
+  const doseInputs = card.locator(".editor .dose .decimal input");
+  const requests = (suffix) =>
+    page.evaluate((name) => window.calls.filter(({ type }) => type.endsWith(name)), suffix);
+
+  async function checkRows() {
+    for (const row of await card.locator(".editor .dose").all()) {
+      const field = row.locator(".decimal ha-input");
+      if (await field.count()) {
+        assert.equal(await field.getAttribute("appearance"), "outlined");
+        assert.ok((await field.boundingBox()).height >= 44);
+      }
+      assert.ok(await row.evaluate((node) => node.scrollWidth <= node.clientWidth));
+      assert.equal(await row.locator(".package-details ha-icon-button").count(), 1);
+    }
+    assert.equal(await calculation.locator("ha-expansion-panel, .dose-comparison").count(), 0);
   }
+
+  await search.waitFor();
+  await page.waitForFunction(() => window.fixture.hopCalculation);
   if (mode === "recommendation" || unknown) {
-    await search.click();
-    const searchResult = await page.waitForFunction(
-      () => window.fixture.hopCalculation?.comparison_id === "search-comparison",
-    );
-    await searchResult.dispose();
-  }
-  if (mode === "recommendation") {
-    const proposal = card.locator(".recommendation");
-    const save = card.getByRole("button", { name: ru ? "Сохранить" : "Save", exact: true });
-    const check = async () => {
+    if (mode === "recommendation") {
       await card.evaluate((node) => {
         document.documentElement.style.fontSize = node.style.fontSize = "28px";
         node.style.setProperty("--ha-font-size-m", "28px");
       });
-      await apply.waitFor();
-      assert.equal(await proposal.getByRole("button").count(), 1);
-      const geometry = await proposal.evaluate((node) => {
-        const bounds = node.getBoundingClientRect();
-        const lines = [...node.querySelectorAll("p, li, ha-button")];
-        return {
-          font: getComputedStyle(node.querySelector("p")).fontSize,
-          fits: lines.every((line) => {
-            const rect = line.getBoundingClientRect();
-            const text = document.createRange();
-            text.selectNodeContents(line);
-            return (
-              rect.width > 0 &&
-              rect.left >= bounds.left - 1 &&
-              rect.right <= bounds.right + 1 &&
-              [...text.getClientRects()].every(
-                (part) => part.left >= rect.left - 1 && part.right <= rect.right + 1,
-              )
-            );
-          }),
-          ordered: [...node.children].every(
-            (child, index, siblings) =>
-              !index ||
-              child.getBoundingClientRect().top >=
-                siblings[index - 1].getBoundingClientRect().bottom - 1,
-          ),
-        };
-      });
-      assert.deepEqual(geometry, { font: "28px", fits: true, ordered: true });
-      const calls = () =>
-        page.evaluate(() =>
-          window.calls.filter(({ type }) =>
-            /\/(?:preview_hop_calculation|search_hop_calculation|save_hop_plan)$/.test(type),
-          ),
-        );
-      assert.equal(
-        (await calls()).filter(({ type }) => type.endsWith("/search_hop_calculation")).length,
-        1,
-      );
-      assert.equal(
-        (await calls()).some(({ type }) => type.endsWith("/save_hop_plan")),
-        false,
-      );
-      const rangeCount = () =>
-        window.calls.filter(({ type }) => type.endsWith("/calculate_current_hop_range")).length;
-      const beforeApply = await page.evaluate(rangeCount);
-      await apply.click();
-      await proposal.waitFor({ state: "detached" });
-      assert.equal(
-        await card
-          .locator(".forecast-heading")
-          .evaluate((node) => node.getRootNode().activeElement === node),
-        true,
-      );
-      await page.waitForFunction(
-        () => window.fixture.hopCalculation?.draft.additions[0].grams === 31.8,
-      );
-      assert.equal(
-        (await calls()).some(({ type }) => type.endsWith("/save_hop_plan")),
-        false,
-      );
-      await page.waitForFunction(
-        (count) =>
-          window.calls.filter(({ type }) => type.endsWith("/calculate_current_hop_range"))
-            .length ===
-          count + 1,
-        beforeApply,
-      );
-      await page.evaluate(() => window.fixture.finishRange());
-      await card.locator(".current-range").waitFor();
-      await save.click();
-      await edit.waitFor();
-      const writes = (await calls()).filter(({ type }) => type.endsWith("/save_hop_plan"));
-      assert.deepEqual(
-        writes.map(({ additions }) => additions.map(({ grams }) => grams)),
-        [[31.8, 18]],
-      );
-      await edit.click();
-      const fields = card.locator(".editor .dose .decimal input");
-      const doses = await fields.evaluateAll((nodes) => nodes.map((node) => node.value));
-      assert.deepEqual(doses, [ru ? "31,8" : "31.8", "18"]);
-      await fields.nth(1).fill("11");
-      await card.getByRole("button", { name: ru ? "Отмена" : "Cancel", exact: true }).click();
-      await edit.waitFor();
-      assert.equal((await calls()).filter(({ type }) => type.endsWith("/save_hop_plan")).length, 1);
-      await edit.click();
-      assert.deepEqual(await fields.evaluateAll((nodes) => nodes.map((node) => node.value)), [
-        ru ? "31,8" : "31.8",
-        "18",
-      ]);
-    };
-    return { card, check };
-  }
-  if (unknown) {
-    await apply.waitFor();
-    assert.equal(await range.count(), 0);
-    const result = await page.evaluate(() => window.fixture.hopCalculation);
-    const first = result.draft.additions[0];
-    assert.equal(first.grams, 31.5);
-    assert.equal("aging" in result.draft.packages[first.package_id], false);
-    assert.equal("confirmation_id" in result, false);
-    assert.equal(result.target.ibu_42, 36.1);
-    assert.equal(result.label.scenario_forecast.ibu_42, 36.1);
-    for (const forecast of [result.original, result.current, result.label.forecast]) {
-      assert.deepEqual(forecast, { status: "missing_input" });
     }
-    const display = card.locator(".calculation");
-    const fmt = ru ? "36,1 IBU" : "36.1 IBU";
-    assert.deepEqual(await display.locator(".bitterness strong").allTextContents(), [fmt, "—"]);
-    assert.equal(await display.locator(".dose-comparison td.aged").count(), 0);
-    await display
-      .getByText(
-        ru ? "Нужен год урожая или дата упаковки." : "Harvest year or a packing date is needed.",
-        { exact: true },
-      )
-      .filter({ visible: true })
-      .waitFor();
-    await display.locator(".forecast-heading").scrollIntoViewIfNeeded();
+    await search.click();
+    const status = calculation.locator(".recommendation");
+    await status.waitFor();
+    const proposed = unknown ? "35" : ru ? "20,3" : "20.3";
+    const check = async () => {
+      await checkRows();
+      assert.equal(await doseInputs.nth(0).inputValue(), proposed);
+      assert.equal(await doseInputs.nth(1).inputValue(), "15");
+      assert.ok(
+        await doseInputs.first().evaluate((field) => {
+          const font = getComputedStyle(field);
+          const context = document.createElement("canvas").getContext("2d");
+          context.font = `${font.fontWeight} ${font.fontSize} ${font.fontFamily}`;
+          return (
+            context.measureText(field.value).width <=
+            field.clientWidth - parseFloat(font.paddingLeft) - parseFloat(font.paddingRight) + 1
+          );
+        }),
+      );
+      assert.equal((await requests("/search_hop_calculation")).length, 1);
+      assert.equal((await requests("/save_hop_plan")).length, 0);
+      assert.equal(
+        await card.getByRole("button", { name: /Apply doses|Применить навески/ }).count(),
+        0,
+      );
+    };
+    await check();
+    if (unknown) {
+      assert.match(await status.innerText(), ru ? /по этикетке/ : /using label AA/);
+      assert.equal(await calculation.locator(".scale").count(), 0);
+      return {
+        card,
+        check: async () => {
+          await check();
+          await saveButton.click();
+          await edit.waitFor();
+          const [write] = await requests("/save_hop_plan");
+          assert.equal("confirmation_id" in write, false);
+          assert.deepEqual(
+            write.additions.map(({ grams }) => grams),
+            [35, 15],
+          );
+        },
+      };
+    }
+    const finishFreshRange = await page.waitForFunction(
+      () =>
+        window.fixture.hopCalculation?.draft.additions[0].grams === 20.3 &&
+        window.calls.some(
+          ({ type, preview_id }) =>
+            type.endsWith("/calculate_current_hop_range") &&
+            preview_id === window.fixture.hopCalculation.confirmation_id,
+        ),
+    );
+    await finishFreshRange.dispose();
+    await calculation.locator(".range-pending").waitFor();
+    const values = calculation.locator(".bitterness > div > strong");
+    assert.deepEqual(
+      (await values.allTextContents()).slice(0, 2),
+      ru ? ["16,3 IBU", "16,2 IBU"] : ["16.3 IBU", "16.2 IBU"],
+    );
+    assert.match(await calculation.locator(".editor-metrics").innerText(), /28 IBU/);
     return {
       card,
       check: async () => {
-        assert.ok(
-          await display
-            .locator(".dose-comparison")
-            .evaluate((node) => node.scrollWidth <= node.clientWidth),
-        );
-        await apply.click();
-        await page.waitForFunction(
-          () => window.fixture.hopCalculation.draft.additions[0].grams === 35,
-        );
-        await card.getByRole("button", { name: ru ? "Сохранить" : "Save", exact: true }).click();
+        await check();
+        const preview = await page.evaluate(() => window.fixture.hopCalculation.confirmation_id);
+        await saveButton.click(); // The current range is still held.
         await edit.waitFor();
-        const writes = await page.evaluate(() =>
-          window.calls.filter(({ type }) => type.endsWith("/save_hop_plan")),
-        );
-        assert.equal(writes.length, 1);
-        assert.equal("confirmation_id" in writes[0], false);
+        const [write] = await requests("/save_hop_plan");
+        assert.equal(write.confirmation_id, preview);
+        assert.equal(write.range_id, undefined);
         assert.deepEqual(
-          writes[0].additions.map(({ grams }) => grams),
-          [35, 15],
+          write.additions.map(({ grams }) => grams),
+          [20.3, 15],
         );
+        await edit.click();
+        assert.equal(await doseInputs.first().inputValue(), proposed);
       },
     };
   }
-  const result = card
-    .getByText(ru ? /По сценариям сырья:.*3\/27/ : /Raw material scenarios:.*3\/27/)
-    .filter({ visible: true });
-  const expandedCalls = () =>
-    page.evaluate(
-      () =>
-        window.calls.filter((call) => call.type.endsWith("/calculate_current_hop_range")).length,
-    );
-  const fore = card.locator(".forecasts");
-  const heading = basis.locator("[part=summary]");
-  const countPreviews = () =>
-    page.evaluate(
-      () => window.calls.filter(({ type }) => type.endsWith("/preview_hop_calculation")).length,
-    );
-  const initialPreviews = await countPreviews();
-  assert.equal(initialPreviews, 1);
-  assert.equal(await expandedCalls(), 0);
-  await card.locator(".calculation[aria-busy=true]").waitFor();
-  await heading.press("Enter");
-  await heading.and(card.locator('[aria-expanded="true"]')).waitFor();
 
-  async function stableChurn(pending, forecastVisible) {
-    const handles = await Promise.all(
-      [heading, search, range, fore].map(async (locator, index) =>
-        index === 3 && !forecastVisible ? null : locator.elementHandle(),
-      ),
-    );
-    const state = await page.evaluate(async ([head, find, calcRange, forecast]) => {
-      const host = head.getRootNode().host;
-      let scroll = host;
-      while (scroll && getComputedStyle(scroll).overflowY !== "auto") {
-        scroll = scroll.parentElement ?? scroll.getRootNode().host;
-      }
-      if (!scroll || scroll.scrollHeight <= scroll.clientHeight) throw Error("No scroll container");
-      const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
-      await document.fonts.ready;
-      await frame();
-      await Promise.allSettled(
-        host.shadowRoot.getAnimations().map((animation) => animation.finished),
-      );
-      scroll.scrollTop = scroll.scrollHeight;
-      await frame();
-      const rect = (node) => JSON.stringify(node.getBoundingClientRect().toJSON());
-      const measure = () => ({
-        connected: [head, find, calcRange, host, scroll, forecast].every(
-          (node) => !node || node.isConnected,
-        ),
-        focus: head.getRootNode().activeElement === head,
-        expanded: head.getAttribute("aria-expanded"),
-        disabled: [find.disabled, calcRange.disabled],
-        bounds: [head, host, find, calcRange, forecast].filter(Boolean).map(rect),
-        scrollTop: scroll.scrollTop,
-        scrollHeight: scroll.scrollHeight,
-      });
-      const snapshots = [measure()];
-      for (let index = 0; index < 3; index++) {
-        window.fixture.updateHopHass(index);
-        await new Promise((resolve) => requestAnimationFrame(resolve));
-        snapshots.push(measure());
-        await new Promise((resolve) => setTimeout(resolve, 210));
-        snapshots.push(measure());
-      }
-      return snapshots;
-    }, handles);
-    const [before] = state;
-    assert.equal(before.connected, true);
-    assert.equal(before.focus, true);
-    assert.equal(before.expanded, "true");
-    assert.ok(before.scrollTop > 0);
-    assert.deepEqual(before.disabled, [!forecastVisible && pending, pending]);
-    for (const snapshot of state) assert.deepEqual(snapshot, before);
-    for (const handle of handles) await handle?.dispose();
-  }
-  await stableChurn(true, true);
+  await page.waitForFunction(() => window.fixture.finishRange);
   await page.evaluate(() => window.fixture.finishRange());
+  const result = calculation.locator(".current-range");
   await result.waitFor();
-  assert.equal(await card.getByText(ru ? /Условный диапазон:/ : /Conditional range:/).count(), 0);
-  assert.equal(await expandedCalls(), 1);
-  assert.ok(await fore.evaluate((node) => node.scrollWidth <= node.clientWidth));
-  await stableChurn(false, true);
-  assert.equal(await countPreviews(), initialPreviews);
-  await result.waitFor();
-
-  const expectedPackages = [
-    {
-      id: "e2f765c2-8732-44c8-be52-70738d619bb1",
-      name: "Magnum · Northern growing region with a long package description",
-      purchase: { precision: "day", value: "2026-11-15", source: "reported" },
-      evaluated: "2026-12-01",
-      factor: 0.9773345336599928,
-      displayPurchase: ru ? "15.11.2026" : "11/15/2026",
-      displayDay: ru ? "01.12.2026" : "12/01/2026",
-      displayFactor: ru ? "0,9773" : "0.9773",
-      grams: 31.5,
-      adjust: true,
-    },
-    {
-      id: "4ea490ce-d719-4965-960c-4c811d8fbb03",
-      name: "East Kent Golding · Long English retail label for the aroma addition",
-      purchase: { precision: "day", value: "2026-11-15", source: "reported" },
-      evaluated: "2026-12-02",
-      factor: 0.9803940892907503,
-      displayPurchase: ru ? "15.11.2026" : "11/15/2026",
-      displayDay: ru ? "02.12.2026" : "12/02/2026",
-      displayFactor: ru ? "0,9804" : "0.9804",
-      grams: 15,
-      adjust: false,
-    },
-  ];
-
-  async function checkRows() {
-    for (const [index, expected] of expectedPackages.entries()) {
-      const row = card.locator(".editor .dose").nth(index);
-      const assigned = row.locator(".package > small").first();
-      const redesigned = await row.locator(".dose-fields").count();
-      const evaluated = redesigned
-        ? card
-            .locator(".calculation ha-expansion-panel > section")
-            .filter({ hasText: expected.name })
-        : row.locator(".package > small").nth(1);
-      assert.equal(await row.locator(".package-name").innerText(), expected.name);
-      assert.equal((await assigned.innerText()).includes(expected.displayPurchase), !redesigned);
-      if (redesigned) {
-        await evaluated
-          .locator("li")
-          .filter({ hasText: expected.displayDay })
-          .waitFor({ state: "attached" });
-        assert.ok((await evaluated.textContent()).includes(expected.displayPurchase));
-      }
-      assert.ok((await evaluated.textContent()).includes(expected.displayDay));
-      assert.ok((await evaluated.textContent()).includes(`F ${expected.displayFactor}`));
-      if (redesigned) {
-        assert.equal(await row.locator("ha-input[appearance=outlined]").count(), 0);
-        const decimal = row.locator(".decimal");
-        const material = decimal.locator("ha-input");
-        if (await material.count()) {
-          assert.equal(await material.getAttribute("appearance"), "material");
-          assert.ok((await material.boundingBox()).height >= 44);
-        } else {
-          assert.equal(await decimal.locator("input").count(), 1);
-          assert.ok((await decimal.boundingBox()).height >= 44);
-        }
-        assert.equal(await row.locator(".variety-field").count(), 0);
-      }
-      assert.ok(!(await row.innerText()).includes(expected.id));
-      assert.ok(await row.evaluate((node) => node.scrollWidth <= node.clientWidth));
-    }
-  }
-  await checkRows();
-
-  async function save() {
-    const summary = card.locator(".hop-summary");
-    const focusReturned = () => edit.and(card.locator(":focus-within")).waitFor();
-    await card.getByRole("button", { name: ru ? "Сохранить" : "Save", exact: true }).click();
-    await focusReturned();
-    await summary.getByText(ru ? "Горечь на 42-е сутки" : "Day-42 bitterness").waitFor();
-    const beforeViewing = await page.evaluate(() => window.calls.length);
-    assert.deepEqual(
-      await summary.locator(".summary-bitterness strong").allTextContents(),
-      ru ? ["22,8 IBU", "36,1 IBU"] : ["22.8 IBU", "36.1 IBU"],
-    );
-    assert.equal(await summary.locator(".summary-line strong").count(), 4);
-    assert.deepEqual(
-      await summary
-        .locator(".summary-line > div:first-child > small:first-of-type")
-        .allTextContents(),
-      ru
-        ? ["За 60 мин до конца", "За 10 мин до конца · Длительность: 120 мин"]
-        : ["60 min before the end", "10 min before the end · Duration: 120 min"],
-    );
-    assert.match(await summary.locator(".summary-line").nth(1).innerText(), /20 [гg]/);
-    assert.match(
-      await summary.locator(".legend").innerText(),
-      ru ? /за диапазоном/ : /outside range/,
-    );
-    const expansion = summary.locator("ha-expansion-panel [part=summary]");
-    await expansion.focus();
-    await expansion.press("Enter");
-    await expansion.and(summary.locator('[aria-expanded="true"]')).waitFor();
+  async function check() {
+    await checkRows();
+    const text = await result.innerText();
+    assert.match(text, ru ? /Неполный диапазон/ : /Partial range/);
+    assert.doesNotMatch(text, /3\/27|Checked 3/);
+    const marks = await result.evaluate((node) => ({
+      color: getComputedStyle(node).getPropertyValue("--hop-range-color").trim().toUpperCase(),
+      outside: node.querySelectorAll(".legend span").length,
+      forecast: Boolean(node.querySelector(".mark.forecast")),
+      target: Boolean(node.querySelector(".mark.target")),
+    }));
+    assert.equal(marks.color, dark ? "#8EC678" : "#397332");
+    assert.ok(marks.forecast && !marks.target && marks.outside);
+    const before = (await requests("/preview_hop_calculation")).length;
     await page.evaluate(() => window.fixture.updateHopHass(5));
-    assert.ok(
-      await expansion.evaluate(
-        (node) =>
-          node.getRootNode().activeElement === node &&
-          node.getAttribute("aria-expanded") === "true",
-      ),
-    );
-    for (const expected of expectedPackages) {
-      const row = summary.locator("ha-expansion-panel p").filter({ hasText: expected.name });
-      await row.waitFor();
-      assert.match(await row.innerText(), new RegExp(expected.displayDay.replaceAll(".", "\\.")));
-      assert.ok((await row.innerText()).includes(`F ${expected.displayFactor}`));
-    }
-    const geometry = await summary.evaluate((node) => {
-      const rowRect = (target) => target.getBoundingClientRect();
-      const within = [node, ...node.querySelectorAll(".summary-line, .range-result")].every(
-        (element) => element.scrollWidth <= element.clientWidth,
-      );
-      const rows = [...node.querySelectorAll(".summary-line")]
-        .map((row) => {
-          const [left, right] = row.children;
-          if (!right) return null;
-          const name = left.querySelector("strong");
-          const timing = left.querySelector("small");
-          const lines = (element) => {
-            if (!element) return 0;
-            const range = document.createRange();
-            range.selectNodeContents(element);
-            return range.getClientRects().length;
-          };
-          return {
-            separated: rowRect(left).right <= rowRect(right).left,
-            rightAligned:
-              getComputedStyle(right).textAlign === "end" &&
-              Math.abs(rowRect(right).right - rowRect(row).right) < 1,
-            nameBeforeTiming: !timing || rowRect(name).bottom <= rowRect(timing).top,
-            nameLines: lines(name),
-            timingLines: lines(timing),
-          };
-        })
-        .filter(Boolean);
-      const scale = rowRect(node.querySelector(".scale"));
-      const marker = rowRect(node.querySelector(".mark.forecast"));
-      return {
-        within,
-        rows,
-        atUpperBound: Math.abs((marker.left + marker.right) / 2 - scale.right) < 1,
-        outsideTargetAbsent: !node.querySelector(".mark.target"),
-      };
-    });
-    assert.ok(geometry.within);
-    assert.ok(
-      geometry.rows.every(
-        ({ separated, rightAligned, nameBeforeTiming }) =>
-          separated && rightAligned && nameBeforeTiming,
-      ),
-    );
-    if (page.viewportSize().width <= 384) {
-      assert.ok(geometry.rows.some(({ nameLines }) => nameLines > 1));
-      assert.ok(geometry.rows.some(({ timingLines }) => timingLines > 1));
-    }
-    assert.ok(geometry.atUpperBound && geometry.outsideTargetAbsent);
-    assert.equal(await page.evaluate(() => window.calls.length), beforeViewing);
-    const { forecast, packages, additions } = await page.evaluate(
-      () => window.fixture.rangeReadback,
-    );
-    assert.deepEqual(forecast.range, {
+    assert.equal((await requests("/preview_hop_calculation")).length, before);
+  }
+  async function save() {
+    await saveButton.click();
+    await edit.waitFor();
+    const [range] = await requests("/calculate_current_hop_range");
+    const [write] = await requests("/save_hop_plan");
+    assert.equal(write.confirmation_id, range.preview_id);
+    assert.ok(write.range_id);
+    const plan = await page.evaluate(() => window.fixture.rangeReadback);
+    assert.deepEqual(plan.forecast.range, {
       lower_ibu: 21.3,
       upper_ibu: 22.8,
       coverage: "3/27",
       reason: "budget",
     });
-    assert.deepEqual(
-      packages,
-      Object.fromEntries(
-        expectedPackages.map((expected) => [
-          expected.id,
-          {
-            passport: {
-              id: expected.id,
-              facts: { name: expected.name, declared_aa_pct: 5.7, purchased: expected.purchase },
-            },
-            evaluated_on: expected.evaluated,
-            aging: { factor: expected.factor },
-          },
-        ]),
-      ),
-    );
-    assert.deepEqual(
-      additions,
-      expectedPackages.map((expected, index) => ({
-        recipe_addition_index: index,
-        package_id: expected.id,
-        variety: expected.name,
-        grams: expected.grams,
-        in_correction_group: expected.adjust,
-      })),
-    );
-    assert.equal(
-      await page.evaluate(
-        () => window.calls.filter(({ type }) => type.endsWith("/save_hop_plan")).length,
-      ),
-      1,
+    const summary = card.locator(".hop-summary");
+    assert.equal(await summary.locator("ha-expansion-panel").count(), 0);
+    assert.match(
+      await summary.locator(".legend").innerText(),
+      ru ? /за диапазоном/ : /outside range/,
     );
     await card.locator("#batch-tab-overview").click();
-    const acceptedRange = card.locator("#batch-panel-overview .range-result");
-    await acceptedRange.waitFor();
-    assert.match(await acceptedRange.innerText(), ru ? /Неполный охват/ : /Partial coverage/);
-    assert.equal(await expandedCalls(), 1);
-
+    const accepted = card.locator("#batch-panel-overview .range-result");
+    await accepted.waitFor();
+    assert.match(await accepted.innerText(), ru ? /Неполный диапазон/ : /Partial range/);
     await card.locator("#batch-tab-technology").click();
     await edit.click();
     await checkRows();
-    await heading.and(card.locator('[aria-expanded="false"]')).waitFor();
-    await heading.press("Enter");
-    await heading.and(card.locator('[aria-expanded="true"]')).waitFor();
-    await basis.getByText(/smph-1/).waitFor();
-    const previews = await countPreviews();
-    const adjustment = card.locator(".editor .dose").first().locator("ha-checkbox");
-    await adjustment.evaluate((node) => {
-      node.checked = false;
-      node.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-    await heading.focus();
-    await page.waitForFunction(() => Boolean(window.fixture.finishBasisPreview));
-    await basis.getByText(/smph-1/).waitFor({ state: "detached" });
-    assert.equal(
-      await heading.evaluate(
-        (node) => node.isConnected && node.getRootNode().activeElement === node,
-      ),
-      true,
-    );
-    await stableChurn(true, false);
-    await page.evaluate(() => window.fixture.finishBasisPreview());
-    await basis.getByText(/smph-refresh/).waitFor();
-    assert.equal(await heading.getAttribute("aria-expanded"), "true");
-    assert.equal(
-      await heading.evaluate(
-        (node) => node.isConnected && node.getRootNode().activeElement === node,
-      ),
-      true,
-    );
-    assert.equal(await countPreviews(), previews + 1);
-    await page.waitForFunction(
-      () =>
-        window.calls.filter(({ type }) => type.endsWith("/calculate_current_hop_range")).length ===
-        2,
-    );
-    await page.evaluate(() => window.fixture.finishRange());
-    if (page.viewportSize().width === 384 && !ru) {
-      // Keep the successful result and disclosure across the old timeout boundary.
-      await page.clock.install();
-      await search.click();
-      await card.locator(".calculation[aria-busy=false]").waitFor();
-      const panel = await basis.elementHandle();
-      const summary = await heading.elementHandle();
-      await heading.focus();
-      assert.equal(
-        await summary.evaluate((node) => node.getRootNode().activeElement === node),
-        true,
-      );
-      const heavyCalls = () =>
-        page.evaluate(
-          () =>
-            window.calls.filter(({ type }) => /(?:search|range)_hop_calculation$/.test(type))
-              .length,
-        );
-      const before = await heavyCalls();
-      const agingFacts = await basis.locator("section").allTextContents();
-      assert.match(agingFacts[0], /Magnum.*0\.9773/s);
-      assert.match(agingFacts[1], /East Kent Golding.*0\.9804/s);
-      await page.clock.pauseAt(await page.evaluate(() => Date.now() + 200));
-      await page.clock.runFor(15_001);
-      await page.clock.resume();
-      await basis.getByText(/smph-refresh/).waitFor();
-      assert.deepEqual(await basis.locator("section").allTextContents(), agingFacts);
-      assert.equal(await heading.getAttribute("aria-expanded"), "true");
-      assert.equal(
-        await summary.evaluate((node) => node.getRootNode().activeElement === node),
-        true,
-      );
-      assert.equal(await heavyCalls(), before);
-      assert.equal(await countPreviews(), previews + 1);
-      await search.click();
-      await basis.getByText(/smph-refresh/).waitFor();
-      assert.equal(await panel.evaluate((node) => node.isConnected), true);
-      assert.equal(
-        await summary.evaluate(
-          (node) => node.isConnected && node.getAttribute("aria-expanded") === "true",
-        ),
-        true,
-      );
-      assert.equal(await heavyCalls(), before + 1);
-      await panel.dispose();
-      await summary.dispose();
-    }
-    const beforeCancel = await page.evaluate(() => window.calls.length);
-    await card.getByRole("button", { name: ru ? "Отмена" : "Cancel", exact: true }).click();
-    await focusReturned();
-    assert.equal(await page.evaluate(() => window.calls.length), beforeCancel);
   }
-
-  async function check() {
-    await result.waitFor();
-    for (const locator of [fore, card.locator(".dose-comparison"), card.locator(".bitterness")]) {
-      assert.ok(await locator.evaluate((node) => node.scrollWidth <= node.clientWidth));
-    }
-    const rows = card.locator(".dose-comparison tbody tr");
-    assert.equal(await rows.count(), 2);
-    await rows.evaluateAll((elements) => {
-      for (const row of elements) {
-        const cells = [...row.cells].slice(1);
-        const narrow = getComputedStyle(row).display === "grid";
-        for (const cell of cells) {
-          const label = cell.firstElementChild.getBoundingClientRect();
-          const mass = cell.lastElementChild.getBoundingClientRect();
-          if (narrow && (label.right > mass.left || Math.abs(label.top - mass.top) > 1))
-            throw Error("Mobile dose label and mass do not line up");
-          if (
-            narrow &&
-            Math.abs(mass.right - cells[0].lastElementChild.getBoundingClientRect().right) > 1
-          )
-            throw Error("Mobile doses have different right edges");
-        }
-        if (!narrow && cells.some((cell) => cell.offsetTop !== cells[0].offsetTop))
-          throw Error("Desktop doses are not on the same row");
-      }
-    });
-    const unit = ru ? "г" : "g";
-    const cells = await rows.evaluateAll((elements) =>
-      elements.map((row) =>
-        [...row.cells].slice(1).map((cell) => cell.lastElementChild.firstChild.textContent.trim()),
-      ),
-    );
-    assert.deepEqual(cells, [
-      [`20 ${unit}`, `${ru ? "31,5" : "31.5"} ${unit}`],
-      Array(2).fill(`15 ${unit}`),
-    ]);
-    await rows
-      .nth(1)
-      .getByText(ru ? "Вне группы коррекции" : "Outside the adjustment group")
-      .waitFor();
-    assert.match(await rows.nth(0).locator("th").innerText(), /60/);
-    assert.match(await rows.nth(1).locator("th").innerText(), /10/);
-
-    const viewport = page.viewportSize();
-    if (viewport.width !== 384 || ru) return;
-    const table = await rows.nth(0).elementHandle();
-    const disclosure = await heading.elementHandle();
-    const readResizeState = () =>
-      page.evaluate(
-        ([row, head]) => {
-          let scroll = head.getRootNode().host;
-          while (scroll && getComputedStyle(scroll).overflowY !== "auto") {
-            scroll = scroll.parentElement ?? scroll.getRootNode().host;
-          }
-          return {
-            connected: row.isConnected && head.isConnected,
-            focus: head.getRootNode().activeElement === head,
-            expanded: head.getAttribute("aria-expanded"),
-            display: getComputedStyle(row).display,
-            scroll: scroll.scrollTop,
-          };
-        },
-        [table, disclosure],
-      );
-    await disclosure.evaluate((node) => {
-      let scroll = node.getRootNode().host;
-      while (getComputedStyle(scroll).overflowY !== "auto") {
-        scroll = scroll.parentElement ?? scroll.getRootNode().host;
-      }
-      scroll.scrollTop = 100;
-      node.focus({ preventScroll: true });
-    });
-    const before = await readResizeState();
-    assert.deepEqual(before, {
-      connected: true,
-      focus: true,
-      expanded: "true",
-      display: "grid",
-      scroll: 100,
-    });
-    await page.setViewportSize({ ...viewport, width: 792 });
-    await page.waitForFunction((node) => getComputedStyle(node).display === "table-row", table);
-    assert.deepEqual(await readResizeState(), { ...before, display: "table-row" });
-    await page.setViewportSize(viewport);
-    await page.waitForFunction((node) => getComputedStyle(node).display === "grid", table);
-    assert.deepEqual(await readResizeState(), before);
-    await table.dispose();
-    await disclosure.dispose();
-  }
-
   return { card, check, save };
 }
 
@@ -866,7 +375,7 @@ const editorQa = {
       assert.equal(await lastPreview(), 32.06521739130434);
       assert.equal(await assigned.inputValue(), "15");
       assert.equal(await last.getByRole("textbox").count(), 1);
-      assert.equal(await rows.locator("ha-input[appearance=material]").count(), 3);
+      assert.equal(await rows.locator(".decimal ha-input[appearance=outlined]").count(), 2);
       await variety.focus();
       await variety.fill("Long Magnum name to check an enlarged editable field");
       assert.ok(
@@ -1123,7 +632,7 @@ async function currentRangeRace(page, url, language, dark, width, late) {
     await page.evaluate(() => window.fixture.finishRange());
     const result = card.locator(".current-range");
     await result.waitFor();
-    assert.match(await result.innerText(), /3\/27/);
+    assert.match(await result.innerText(), ru ? /Неполный диапазон/ : /Partial range/);
   }
   await save.click();
   await card.locator(".hop-summary .summary-bitterness").waitFor();
@@ -1161,6 +670,6 @@ module.exports = {
     editor: { selector: ".rows", properties: ["width", "font-size"] },
     firstForecast: { selector: ".bitterness", properties: ["width", "font-size"] },
     calculation: { selector: ".calculation", properties: ["width", "font-size"] },
-    forecasts: { selector: ".forecasts", properties: ["width", "grid-template-columns"] },
+    range: { selector: ".current-range", properties: ["width"] },
   },
 };

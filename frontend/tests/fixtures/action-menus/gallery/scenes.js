@@ -119,7 +119,7 @@ export const groups = [
     title: ["Hopping", "Охмеление"],
     scenes: [
       hopping("ready", ["Current hop plan", "Текущий план охмеления"]),
-      hopping("recommendation", ["Dose recommendation", "Рекомендация навесок"]),
+      hopping("recommendation", ["Adjusted hop draft", "Подобранные навески в черновике"]),
       hopping("limit", ["Improvement at the limit", "Компромисс на пределе"]),
       hopping("no-packages", ["Manual plan without packages", "Ручной план без пачек"]),
       hopping("unknown-aging", ["Unknown aging factor", "Неизвестный фактор старения"]),

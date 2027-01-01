@@ -34,6 +34,14 @@ const acceptedIbu = computed(() => {
   return createQuantityFormatter(i18n.value, language.value, numberFormat.value).hopForecast(ibu);
 });
 
+const rangeMarkers = computed(() => {
+  const { batch, effective_hop_ibu: forecast } = props.batch;
+  const target = batch.hop_correction
+    ? batch.hop_plan?.forecast?.baseline_ibu
+    : batch.hop_plan?.target_ibu;
+  return { forecast, target };
+});
+
 const historicalDates = computed(() => {
   const current = props.batch.batch.brew;
   if (!current || !("started_at" in current)) return [];
@@ -64,7 +72,11 @@ const historicalDates = computed(() => {
     <p v-if="acceptedIbu !== undefined">
       {{ i18n.t("hop_plan.saved_forecast") }} · {{ acceptedIbu }}
     </p>
-    <HopRangeResult v-if="batch.effective_hop_range" :range="batch.effective_hop_range" />
+    <HopRangeResult
+      v-if="batch.effective_hop_range"
+      :range="batch.effective_hop_range"
+      :markers="rangeMarkers"
+    />
     <RecipeDiagnostics
       v-if="hass"
       :key="batch.batch.id"

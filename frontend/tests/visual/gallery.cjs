@@ -17,12 +17,14 @@ const signatures = {
   "hop-packages": (card) => card.locator(".passport-choice").first(),
   "hop-plan-ready": (card) => card.locator(".current-range").filter({ hasText: /21.3.*23.8/ }),
   "hop-plan-recommendation": (card) =>
-    card.locator(".recommendation").filter({ hasText: /Recommended doses.*25.4/s }),
+    card.locator(".recommendation").filter({ hasText: /Doses adjusted/ }),
   "hop-plan-limit": (card) => card.locator(".recommendation").filter({ hasText: /limit.*9.7/s }),
-  "hop-plan-no-packages": (card) => card.locator(".current-range").filter({ hasText: "0/?" }),
+  "hop-plan-no-packages": (card) =>
+    card.locator(".current-range").filter({ hasText: "IBU range unavailable" }),
   "hop-plan-unknown-aging": (card) =>
-    card.locator(".recommendation").filter({ hasText: "Conditional recommendation" }),
-  "hop-plan-partial-range": (card) => card.locator(".current-range").filter({ hasText: "3/27" }),
+    card.locator(".recommendation").filter({ hasText: "Doses adjusted using label AA" }),
+  "hop-plan-partial-range": (card) =>
+    card.locator(".current-range").filter({ hasText: "Partial range" }),
   "hop-plan-updating": (card) => card.locator(".range-pending"),
   "hop-plan-retry": (card) => card.locator(".range-error").filter({ hasText: "timed out" }),
   "hop-plan-saved": (card) =>
@@ -81,7 +83,11 @@ async function assertReadOnlyBoot(card, id) {
   const hopping =
     id.startsWith("hop-plan-") && !["hop-plan-saved", "hop-plan-outdated"].includes(id);
   const allowedHopReads = new Set(hopping ? ["brewery/batches/preview_hop_calculation"] : []);
-  if (["ready", "partial-range", "updating", "retry"].some((state) => id === `hop-plan-${state}`))
+  if (
+    ["ready", "partial-range", "updating", "retry", "recommendation", "limit"].some(
+      (state) => id === `hop-plan-${state}`,
+    )
+  )
     allowedHopReads.add("brewery/batches/calculate_current_hop_range");
   if (id === "hop-plan-retry") allowedHopReads.add("brewery/batches/cancel_hop_range");
   if (["recommendation", "limit", "unknown-aging"].some((state) => id === `hop-plan-${state}`))
@@ -184,22 +190,15 @@ async function assertLimit(card, ru) {
     .waitFor();
   await recommendation
     .getByText(ru ? "Отклонение от цели: -9,7 IBU" : "Difference from target: -9.7 IBU", {
-      exact: true,
+      exact: false,
     })
     .waitFor();
-  await recommendation.getByText(ru ? "26,4 IBU" : "26.4 IBU", { exact: true }).waitFor();
   assert.equal(
-    await recommendation
-      .getByRole("button", { name: ru ? "Применить навески" : "Apply doses", exact: true })
-      .count(),
-    1,
-  );
-  assert.match(
-    await recommendation.locator("li").innerText(),
-    ru ? /Magnum.*31,5 г → 45 г/ : /Magnum.*31.5 g → 45 g/,
+    await card.getByRole("button", { name: /Apply doses|Применить навески/ }).count(),
+    0,
   );
   const evidence = await card.evaluate(() => {
-    const { draft, label, aged, limit_grams, recommendation } = fixture.hopCalculation;
+    const { draft, label, aged, limit_grams, recommendation } = fixture.hopSearch;
     return {
       inputs: fixture.hopLimitInputs,
       limit: limit_grams,
@@ -467,29 +466,18 @@ async function checkShell(browser) {
 async function checkHopFlow(page) {
   await page.goto(route("hop-plan-recommendation", "gallery/"));
   const card = page.frameLocator("iframe").locator(cardSelector);
-  const apply = card.getByRole("button", { name: "Apply doses", exact: true });
   const save = card.getByRole("button", { name: "Save", exact: true });
   const doses = card.locator(".editor .dose .decimal input");
-  await apply.waitFor();
-  assert.deepEqual(await doses.evaluateAll((fields) => fields.map((field) => field.value)), [
-    "31.5",
-    "15",
-  ]);
-  await apply.click();
   await card
     .locator(".current-range")
-    .filter({ hasText: /24.7.*26.2/ })
+    .filter({ hasText: /16.1.*16.4/ })
     .waitFor();
   assert.deepEqual(await doses.evaluateAll((fields) => fields.map((field) => field.value)), [
-    "35",
+    "20.3",
     "15",
   ]);
-  assert.equal(
-    await card
-      .locator(".forecast-heading")
-      .evaluate((node) => node === node.getRootNode().activeElement),
-    true,
-  );
+  assert.match(await card.locator(".editor-metrics").innerText(), /16.3 IBU.*16.2 IBU.*28 IBU/s);
+  assert.equal(await card.locator(".calculation ha-expansion-panel").count(), 0);
   assert.equal(
     await card.evaluate(() => calls.filter(({ type }) => type.endsWith("/save_hop_plan")).length),
     0,
@@ -497,7 +485,7 @@ async function checkHopFlow(page) {
   await save.click();
   await card
     .locator(".summary-bitterness")
-    .filter({ hasText: /25.4.*36.1/s })
+    .filter({ hasText: /16.2.*16.3/s })
     .waitFor();
   const result = await card.evaluate(() => ({
     writes: calls.filter(({ type }) => type.endsWith("/save_hop_plan")),
@@ -506,23 +494,29 @@ async function checkHopFlow(page) {
   }));
   assert.equal(result.writes.length, 1);
   assert.equal(result.writes[0].confirmation_id, result.rangeCalls.at(-1).preview_id);
+  assert.equal(
+    result.rangeCalls.filter(({ preview_id }) => preview_id === result.writes[0].confirmation_id)
+      .length,
+    1,
+  );
+  assert.ok(result.writes[0].range_id);
   assert.deepEqual(
     result.plan.additions.map(({ grams }) => grams),
-    [35, 15],
+    [20.3, 15],
   );
-  assert.equal(result.plan.target_ibu, 36.1);
-  assert.equal(result.plan.forecast.baseline_ibu, 25.4);
+  assert.equal(result.plan.target_ibu, 16.3);
+  assert.equal(result.plan.forecast.baseline_ibu, 16.2);
   assert.equal(result.plan.forecast.range.coverage, "27/27");
   await openPanel(page, "settings");
   await page.locator("#reset").click();
   await page.locator("#settings-close").click();
-  await apply.waitFor();
+  await card.locator(".recommendation").waitFor();
   assert.deepEqual(await doses.evaluateAll((fields) => fields.map((field) => field.value)), [
-    "31.5",
+    "20.3",
     "15",
   ]);
   await assertReadOnlyBoot(card, "hop-plan-recommendation");
-  console.log(JSON.stringify({ hopPlanApplySaveReadbackReset: true }));
+  console.log(JSON.stringify({ hopPlanSearchSaveReadbackReset: true }));
 }
 
 async function parity(browser, reference, id, query, selector) {
@@ -609,7 +603,6 @@ async function parity(browser, reference, id, query, selector) {
       if (id === "hop-plan-limit") {
         await assertLimit(card, true);
         await assertReadOnlyBoot(card, id);
-        await card.getByRole("button", { name: "Применить навески", exact: true }).click();
         await card
           .locator(".current-range")
           .filter({ hasText: /25,6.*27,1/ })
