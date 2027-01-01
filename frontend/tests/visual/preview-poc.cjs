@@ -92,6 +92,7 @@ async function observe(context, base, scenario, profile, cache) {
       }
     }
     url.searchParams.set("lang", profile.language);
+    if (process.env.BREW_POC_STANDALONE_THEME) url.searchParams.set("standaloneTheme", "");
     if (profile.dark) url.searchParams.set("dark", "");
     if (scenario === "recipe") {
       await page.goto(priorUrl);

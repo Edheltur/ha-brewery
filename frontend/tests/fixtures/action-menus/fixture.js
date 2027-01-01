@@ -60,10 +60,27 @@ document.documentElement.style.fontSize = params.has("nativeControlFont")
     ? "200%"
     : "";
 document.body.classList.toggle("dark", params.has("dark"));
-if (galleryProfile?.size === "28") document.documentElement.style.fontSize = "28px";
+const standaloneTheme = Boolean(scene) || params.has("standaloneTheme");
+if (standaloneTheme) {
+  const theme = params.has("dark") ? "dark" : "light";
+  const link = document.createElement("link");
+  link.rel = "stylesheet";
+  link.href = `./ha-theme-${theme}.css`;
+  await new Promise((resolve, reject) => {
+    link.onload = resolve;
+    link.onerror = () => reject(Error(`Could not load the HA ${theme} theme`));
+    document.head.append(link);
+  });
+  document.documentElement.classList.add(`standalone-theme-${theme}`);
+  document.body.classList.add("standalone-theme");
+}
+if (galleryProfile?.size === "28") {
+  document.documentElement.style.fontSize = "28px";
+  document.documentElement.style.setProperty("--ha-font-size-scale", "2");
+}
 // The standalone fixture has no HA theme provider. Supply the missing theme
 // inputs for both builds, without styling the controls or their shadow roots.
-if (params.has("operationRows") || params.has("technologyInline")) {
+if (!standaloneTheme && (params.has("operationRows") || params.has("technologyInline"))) {
   document.body.style.cssText += `
     --wa-border-style: solid;
     --wa-focus-ring: 2px solid var(--primary-color);
@@ -77,7 +94,7 @@ if (params.has("operationRows") || params.has("technologyInline")) {
     --secondary-background-color: ${params.has("dark") ? "#303030" : "#efefef"};
   `;
 }
-if (params.has("technologyInline")) {
+if (!standaloneTheme && params.has("technologyInline")) {
   document.body.style.cssText += `
     color: var(--primary-text-color);
     --ha-color-fill-primary-normal-resting: var(--primary-color);
