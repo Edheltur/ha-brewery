@@ -3,7 +3,7 @@ const { mkdir } = require("node:fs/promises");
 const { join } = require("node:path");
 const { chromium } = require(process.env.BREW_PLAYWRIGHT || "playwright");
 
-const [base, output] = process.argv.slice(2);
+const [base, output, fixtureBase] = process.argv.slice(2);
 
 async function contrast(locator, name) {
   await locator.waitFor();
@@ -66,6 +66,109 @@ async function checkTabs(card) {
   });
 }
 
+async function checkEmpty(state, heading, icon, description) {
+  await state.getByRole("heading", { name: heading, exact: true }).waitFor();
+  assert.equal(await state.locator("ha-icon").evaluate((node) => node.icon), icon);
+  if (description) await state.getByText(description, { exact: true }).waitFor();
+  else assert.equal(await state.locator("p").count(), 0);
+  assert.ok(
+    await state.evaluate((node) => {
+      const bounds = node.getBoundingClientRect();
+      const text = [...node.querySelectorAll("h2, h3, p")];
+      return (
+        bounds.height < 300 &&
+        text.every((element) => {
+          const range = document.createRange();
+          range.selectNodeContents(element);
+          return [...range.getClientRects()].every(
+            (rect) =>
+              rect.left >= bounds.left - 1 &&
+              rect.right <= bounds.right + 1 &&
+              rect.top >= bounds.top &&
+              rect.bottom <= bounds.bottom,
+          );
+        })
+      );
+    }),
+    heading,
+  );
+  return {
+    heading: await contrast(state.getByRole("heading"), heading),
+    ...(description ? { description: await contrast(state.locator("p"), description) } : {}),
+  };
+}
+
+async function carbonation(browser, width, language, theme, batch) {
+  const page = await browser.newPage({ viewport: { width, height: 900 } });
+  try {
+    page.setDefaultTimeout(15000);
+    const url = new URL(fixtureBase);
+    url.search = new URLSearchParams({
+      batch,
+      lang: language,
+      standaloneTheme: "",
+      ordinaryCard: "",
+      emptyCarbonation: "",
+      carbonationHistoryOff: "",
+    });
+    if (theme === "dark") url.searchParams.set("dark", "");
+    await page.goto(url.href);
+    const card = page.locator("brewery-card");
+    await card.locator(".batches ha-list-item-button").first().click();
+    await card.evaluate((node) => {
+      document.documentElement.style.fontSize = "28px";
+      document.documentElement.style.setProperty("--ha-font-size-scale", "2");
+      node.style.fontSize = "28px";
+    });
+    await card.locator("#batch-tab-carbonation").click();
+    const panel = card.locator("#batch-panel-carbonation");
+    const state = panel.locator(".empty-state");
+    const completed = batch === "completed";
+    const ru = language === "ru";
+    const heading = completed
+      ? ru
+        ? "Нет сеансов карбонизации"
+        : "No carbonation sessions"
+      : ru
+        ? "Карбонизация пока недоступна"
+        : "Carbonation is not yet available";
+    const description = completed
+      ? undefined
+      : ru
+        ? "Завершите варку, чтобы перейти к карбонизации"
+        : "Complete the brew to open carbonation";
+    const samples = await checkEmpty(state, heading, "mdi:chart-bubble", description);
+    const newSession = panel.getByRole("button", {
+      name: ru ? "Новый сеанс" : "New session",
+      exact: true,
+    });
+    if (completed) {
+      await newSession.click();
+      await panel.locator("form").waitFor();
+      await state.waitFor({ state: "detached" });
+      await panel.getByRole("button", { name: ru ? "Отмена" : "Cancel", exact: true }).click();
+      await state.waitFor();
+    } else {
+      assert.equal(await newSession.count(), 0);
+    }
+    assert.equal(
+      await card.evaluate(
+        () =>
+          calls.filter(({ type }) => /^brewery\/carbonation\/(save|pressure|delete)$/.test(type))
+            .length,
+      ),
+      0,
+    );
+    await state.scrollIntoViewIfNeeded();
+    await page.screenshot({
+      path: join(output, `carbonation-${batch}-${language}-${theme}-${width}.png`),
+    });
+    console.log(JSON.stringify({ batch, language, theme, width, samples }));
+  } finally {
+    await page.close();
+  }
+}
+
 async function profile(browser, width, language, theme, scene) {
   const page = await browser.newPage({ viewport: { width, height: 900 } });
   try {
@@ -74,7 +177,7 @@ async function profile(browser, width, language, theme, scene) {
     url.search = new URLSearchParams({ scene, lang: language, theme, width, size: 28 });
     await page.goto(url.href);
     await page.locator(`html[data-scene="${scene}"]`).waitFor();
-    const card = page.locator("brewery-card");
+    const card = page.locator("brewery-card, brewery-hop-packages-card");
     assert.deepEqual(
       await card.evaluate((node) => ({
         width: innerWidth,
@@ -114,6 +217,39 @@ async function profile(browser, width, language, theme, scene) {
       });
       samples.button = await contrast(apply, `${name} HA button`);
       await apply.scrollIntoViewIfNeeded();
+    } else if (scene.endsWith("-empty")) {
+      const ru = language === "ru";
+      const fermentation = scene === "fermentation-empty";
+      const state = card.locator(".empty-state:visible");
+      Object.assign(
+        samples,
+        await checkEmpty(
+          state,
+          fermentation
+            ? ru
+              ? "Нет ферментеров"
+              : "No fermenters"
+            : ru
+              ? "Нет сохранённых упаковок"
+              : "No saved packages",
+          fermentation ? "mdi:flask-empty-outline" : "mdi:hops",
+          fermentation
+            ? ru
+              ? "Ферментеры появятся после записи перелива"
+              : "Fermenters will appear after you record a transfer"
+            : undefined,
+        ),
+      );
+      if (!fermentation) {
+        const add = card.getByRole("button", {
+          name: ru ? "Новый паспорт" : "New passport",
+          exact: true,
+        });
+        await add.waitFor();
+        assert.equal(await add.isEnabled(), true);
+        samples.button = await contrast(add, `${name} HA button`);
+      }
+      await state.scrollIntoViewIfNeeded();
     } else {
       const priming = card.locator("fieldset.carbonation");
       samples.heading = await contrast(
@@ -155,9 +291,17 @@ async function profile(browser, width, language, theme, scene) {
   try {
     for (const width of [320, 360])
       for (const language of ["ru", "en"])
-        for (const theme of ["dark", "light"])
-          for (const scene of ["hop-plan-limit", "priming-saved"])
+        for (const theme of ["dark", "light"]) {
+          for (const scene of [
+            "hop-plan-limit",
+            "priming-saved",
+            "fermentation-empty",
+            "hop-packages-empty",
+          ])
             await profile(browser, width, language, theme, scene);
+          for (const batch of ["planned", "completed"])
+            await carbonation(browser, width, language, theme, batch);
+        }
   } finally {
     await browser.close();
   }

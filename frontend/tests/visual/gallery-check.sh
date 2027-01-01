@@ -52,7 +52,7 @@ done
 
 node frontend/tests/visual/gallery.cjs "$base" http://127.0.0.1:48185/ | tee "$output/smoke.jsonl"
 
-node frontend/tests/visual/gallery-theme.cjs "$base" "$output/theme" | tee "$output/theme.jsonl"
+node frontend/tests/visual/gallery-theme.cjs "$base" "$output/theme" http://127.0.0.1:48185/ | tee "$output/theme.jsonl"
 
 # Same scenarios, cache handling and Resource Timing window as BREW-0362.
 for run in 1 2 3; do

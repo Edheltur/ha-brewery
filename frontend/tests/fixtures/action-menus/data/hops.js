@@ -55,6 +55,7 @@ let passportRows = [
     },
   },
 ];
+if (params.has("emptyHopPackages")) passportRows = [];
 if (params.has("passportDeletion")) {
   passportRows = passportRows.map((row, index) => ({
     ...row,

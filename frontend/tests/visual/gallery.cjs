@@ -12,6 +12,8 @@ const signatures = {
     card.locator("form").getByRole("textbox", { name: "Temperature", exact: true }),
   journal: (card) => card.locator(".timeline .entry .facts").first(),
   report: (card) => card.locator("article.report"),
+  "hop-packages-empty": (card) => card.getByRole("heading", { name: "No saved packages" }),
+  "fermentation-empty": (card) => card.getByRole("heading", { name: "No fermenters" }),
   "hop-packages": (card) => card.locator(".passport-choice").first(),
   "hop-plan-ready": (card) => card.locator(".current-range").filter({ hasText: /21.3.*23.8/ }),
   "hop-plan-recommendation": (card) =>
@@ -327,7 +329,7 @@ async function parity(browser, reference, id, query, selector) {
     const registration = await page
       .locator("#scenes a")
       .evaluateAll((links) => links.map((link) => new URL(link.href).searchParams.get("scene")));
-    assert.equal(registration.length, 26);
+    assert.equal(registration.length, 28);
     assert.deepEqual([...registration].sort(), Object.keys(signatures).sort());
     await page
       .locator("#build")
@@ -392,6 +394,51 @@ async function parity(browser, reference, id, query, selector) {
       assert.equal(await card.evaluate((node) => getComputedStyle(node).fontSize), "28px");
       await assertReadOnlyBoot(card, id);
     }
+    for (const [id, title] of [
+      ["fermentation-empty", "Нет ферментеров"],
+      ["hop-packages-empty", "Нет сохранённых упаковок"],
+    ]) {
+      await page.goto(route(id, "", "&lang=ru&theme=dark&width=360&size=28"));
+      await page.reload();
+      const card = page.locator(cardSelector);
+      await card.getByRole("heading", { name: title, exact: true }).waitFor();
+      await assertReadOnlyBoot(card, id);
+    }
+    const passportPage = await context.newPage();
+    await passportPage.goto(
+      new URL("?hopPassport&managePassports&emptyHopPackages&waitingFeedback", fixtureBase).href,
+    );
+    const passports = passportPage.locator("brewery-hop-packages-card");
+    const noPackages = passports.getByRole("heading", { name: "No saved packages", exact: true });
+    const add = passports.getByRole("button", { name: "New passport", exact: true });
+    await noPackages.waitFor();
+    await add.click();
+    await passports
+      .locator(".passport-editor")
+      .getByRole("button", { name: "Cancel", exact: true })
+      .click();
+    await noPackages.waitFor();
+    assert.equal(await add.evaluate((node) => node === node.getRootNode().activeElement), true);
+    await passportPage.evaluate(() => fixture.setBrewViewer(true));
+    await add.waitFor({ state: "detached" });
+    await noPackages.waitFor();
+    await passportPage.evaluate(() => {
+      fixture.disconnect();
+      fixture.holdPassportList();
+      fixture.reconnect();
+    });
+    await noPackages.waitFor({ state: "detached" });
+    await passportPage.evaluate(() => fixture.finishPassportList(true));
+    await passports.getByRole("alert").waitFor();
+    assert.equal(await noPackages.count(), 0);
+    await passportPage.evaluate(() => {
+      fixture.holdPassportList();
+      fixture.reconnect();
+      fixture.finishPassportList("empty");
+    });
+    await noPackages.waitFor();
+    await assertReadOnlyBoot(passports, "hop-packages-empty");
+    await passportPage.close();
     await checkHopFlow(page);
     await page.goto(route("priming-saved", "gallery/", "&lang=ru&theme=dark&width=360&size=28"));
     await page.reload();

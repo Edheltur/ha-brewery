@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import BreweryEmptyState from "../../shared/components/brewery-empty-state.vue";
 import RecipeHeading from "../recipe/recipe-heading.vue";
 import "../../shared/ha/ha-tabs.css";
 import { warningDescription } from "../brew/brew-display";
@@ -1371,6 +1372,7 @@ watch(technologyEditable, (editable) => {
         <FermentationOutlet
           :batch-id="batch.batch.id"
           :anchors="portions"
+          :stale="reloadRequired"
           :visible="tab === 'fermentation'"
           :on-linked="session.refreshFermentation"
         />
@@ -1393,7 +1395,12 @@ watch(technologyEditable, (editable) => {
           :batch-stale="reloadRequired"
           :visible="tab === 'carbonation'"
         />
-        <p v-else>{{ i18n.translateDynamic("carbonation.unavailable") }}</p>
+        <BreweryEmptyState
+          v-else-if="!reloadRequired"
+          icon="mdi:chart-bubble"
+          :heading="i18n.translateDynamic('carbonation.unavailable')"
+          :description="i18n.translateDynamic('carbonation.unavailable_description')"
+        />
       </div>
     </template>
     <template #after-status>

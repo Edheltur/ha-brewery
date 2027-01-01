@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import BreweryEmptyState from "../../shared/components/brewery-empty-state.vue";
 import { computed, nextTick, onScopeDispose, ref, shallowRef, useTemplateRef, watch } from "vue";
 import type { HopCatalogEvent } from "../../websocket/models.jsonschema";
 import { callBreweryWS, wsErrorCode, type HomeAssistant } from "../../websocket/home-assistant";
@@ -696,9 +697,15 @@ function save(facts: HopFacts, selection: HopSelection) {
     </div>
     <div v-show="!editor" class="passports">
       <h3 v-if="!managing">{{ locale.t("hop_passport.title") }}</h3>
-      <p v-if="!passports.length && listCurrent && !loading">
-        {{ locale.t("hop_passport.empty") }}
-      </p>
+      <template v-if="!passports.length && listCurrent && connected && !loading && !failedRead">
+        <BreweryEmptyState
+          v-if="managing && components.state.value === 'ready'"
+          section
+          icon="mdi:hops"
+          :heading="locale.t('hop_passport.empty')"
+        />
+        <p v-else-if="!managing">{{ locale.t("hop_passport.empty") }}</p>
+      </template>
       <ha-list-base v-if="rows.length" :aria-label="locale.t('hop_passport.title')">
         <ul class="passports" role="presentation">
           <li v-for="entry in rows" :key="entry.id" role="presentation">

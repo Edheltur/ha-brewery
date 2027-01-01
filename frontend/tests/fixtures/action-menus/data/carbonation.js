@@ -265,7 +265,7 @@ export const carbonationControls = {
 
 export const carbonationHandlers = {
   "brewery/carbonation/get"(msg) {
-    if (!primingVisual) throw Error(msg.type);
+    if (!primingVisual && !params.has("emptyCarbonation")) throw Error(msg.type);
     if (carbonationActions) {
       carbonationReads.push(msg.batch_id);
       if (failNextRead) {
@@ -355,7 +355,7 @@ export const carbonationHandlers = {
     return snapshot;
   },
   "brewery/carbonation/calculate"(msg) {
-    if (!primingVisual) throw Error(msg.type);
+    if (!primingVisual && !params.has("emptyCarbonation")) throw Error(msg.type);
     if (params.has("carbonationMetrics") && msg.target_vols === 2.4) {
       return { recommended_pressure_bar: msg.temperature_c === 4 ? 0.456 : 1.876 };
     }
@@ -364,7 +364,7 @@ export const carbonationHandlers = {
       : {};
   },
   "brewery/carbonation/priming_preview"(msg) {
-    if (!primingVisual) throw Error(msg.type);
+    if (!primingVisual && !params.has("emptyCarbonation")) throw Error(msg.type);
     if (heldPrimingPreview && !heldPrimingPreview.claimed) {
       heldPrimingPreview.claimed = true;
       return heldPrimingPreview.promise;
