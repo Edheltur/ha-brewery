@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TechnologyHeadingIcon from "../technology-heading-icon.vue";
 import { useRecipeScreenUi } from "../../../../shared/components/recipe-screen-ui";
 import type { Commands } from "../../../../websocket/models.jsonschema";
 import type { useTechnologyWrites } from "../use-technology-writes";
@@ -50,7 +51,10 @@ const {
     @keydown.enter="completeMashPhOnEnter"
   >
     <div class="editor-heading">
-      <h3>{{ i18n.t("ui.planning.mash_ph_target") }}</h3>
+      <h3 class="technology-heading">
+        <TechnologyHeadingIcon kind="miscellaneous" />
+        {{ i18n.t("ui.planning.mash_ph_target") }}
+      </h3>
       <ha-icon-button
         v-if="technologyEditable && mashPhForm"
         :path="restoreIcon"

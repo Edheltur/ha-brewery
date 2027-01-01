@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TechnologyHeadingIcon from "../technology-heading-icon.vue";
 import { useRecipeScreenUi } from "../../../../shared/components/recipe-screen-ui";
 import type { Commands } from "../../../../websocket/models.jsonschema";
 import type { useTechnologyWrites } from "../use-technology-writes";
@@ -29,7 +30,10 @@ const {
 
 <template>
   <section v-if="batch" :aria-label="i18n.t('ui.planning.cooling')">
-    <h3>{{ i18n.t("ui.planning.cooling") }}</h3>
+    <h3 class="technology-heading">
+      <TechnologyHeadingIcon kind="cooling" />
+      {{ i18n.t("ui.planning.cooling") }}
+    </h3>
     <!-- Keep the HA switch registered and rendered before revealing its row. -->
     <BreweryForm
       v-if="technologyEditable && coolingForm && hass"
