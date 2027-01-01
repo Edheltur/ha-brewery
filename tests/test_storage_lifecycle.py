@@ -92,32 +92,85 @@ class StorageLifecycleTest(IsolatedAsyncioTestCase):
         self.assertEqual(path.read_bytes(), before)
         self.assertFalse(path.with_suffix(".sqlite3.v9.bak").exists())
 
-    async def test_invalid_migrated_document_blocks_setup(self) -> None:
+    async def test_v11_projection_migration_preserves_rows_and_rolls_back(self) -> None:
         path = self.root / ".storage" / "brewery" / "brewery.sqlite3"
         path.parent.mkdir(parents=True)
-        with open_document_store(path) as store:
-            store.insert("recipe", "id", {"name": "Legacy"}, summary={})
+        with open_document_store(path):
+            pass
+        fixture = Path(__file__).with_name("fixtures") / "apple-schorle.beerjson.json"
+        [source] = json.loads(fixture.read_text())["beerjson"]["recipes"]
+        recipe = json.dumps(
+            {"id": "recipe", "beerjson": source}, indent=2, ensure_ascii=False
+        )
+        old_summary = json.dumps({"name": source["name"]}, ensure_ascii=False)
+        brew = json.loads((SCHEMAS / "brew.json").read_text(encoding="utf-8"))[
+            "examples"
+        ][0]
+        batch = DocumentLoader().batch_payload({"id": "batch", "brew": brew})
+        rows = [
+            ("batch", "batch", json.dumps(batch), json.dumps(batch_summary(batch)), 7),
+            ("recipe", "recipe", recipe, old_summary, 4),
+        ]
+
+        def read_database(file):
+            with closing(sqlite3.connect(file)) as connection:
+                return (
+                    connection.execute("PRAGMA user_version").fetchone()[0],
+                    connection.execute(
+                        "SELECT * FROM documents ORDER BY document_type, document_id"
+                    ).fetchall(),
+                )
+
+        # A corrupt batch fails validation after the recipe summary was rewritten.
+        invalid = [(*rows[0][:2], "{}", *rows[0][3:]), rows[1]]
         with closing(sqlite3.connect(path, autocommit=True)) as connection:
+            connection.executemany(
+                "INSERT INTO documents VALUES (?, ?, ?, ?, ?)", invalid
+            )
             connection.execute("PRAGMA user_version = 11")
-
-        def migrate(connection: sqlite3.Connection) -> None:
-            connection.execute("UPDATE documents SET payload = '{}'")
-
-        with (
-            patch.dict(sqlite._MIGRATIONS, {12: migrate}),
-            self.assertRaises(DocumentValidationError),
-        ):
+        with self.assertRaises(DocumentValidationError):
             await async_setup_entry(self.hass, self.entry)
         self.assertFalse(hasattr(self.entry, "runtime_data"))
+        backup = path.with_suffix(".sqlite3.v11.bak")
+        self.assertEqual(read_database(path), (11, invalid))
+        self.assertEqual(read_database(backup), (11, invalid))
 
-        with closing(sqlite3.connect(path)) as connection:
-            self.assertEqual(
-                connection.execute("PRAGMA user_version").fetchone(), (11,)
+        with closing(sqlite3.connect(path, autocommit=True)) as connection:
+            connection.execute(
+                "UPDATE documents SET payload = ? WHERE document_type = 'batch'",
+                (rows[0][2],),
             )
-        with closing(sqlite3.connect(path)) as connection:
-            document = DocumentStore(connection).read("recipe", "id")
-            self.assertIsNotNone(document)
-            self.assertEqual(document.payload, {"name": "Legacy"})
+        self.assertTrue(await async_setup_entry(self.hass, self.entry))
+        version, migrated = read_database(path)
+        self.assertEqual(version, 12)
+        self.assertEqual(migrated[0], rows[0])
+        self.assertEqual(migrated[1][:3], rows[1][:3])
+        self.assertEqual(migrated[1][4], rows[1][4])
+        self.assertEqual(
+            json.loads(migrated[1][3]),
+            {
+                "name": source["name"],
+                "drink": {
+                    "drink_type": "soda",
+                    "has_juice": True,
+                    "authored_carbonated": True,
+                },
+            },
+        )
+        self.assertEqual(read_database(backup), (11, rows))
+        await async_unload_entry(self.hass, self.entry)
+        with patch.dict(sqlite._MIGRATIONS, {11: sqlite._initialize}, clear=True):
+            with (
+                self.assertRaisesRegex(sqlite.StorageFormatError, "version 12"),
+                open_document_store(path),
+            ):
+                self.fail("v11 binary opened v12")
+            with open_document_store(backup) as old:
+                self.assertEqual(
+                    list(old.list_summaries("recipe")),
+                    [("recipe", 4, json.loads(old_summary))],
+                )
+        self.assertEqual(read_database(path), (12, migrated))
 
     async def test_backup_restores_started_batch_and_its_revision(self) -> None:
         await async_setup_entry(self.hass, self.entry)

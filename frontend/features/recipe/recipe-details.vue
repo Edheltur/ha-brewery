@@ -201,7 +201,10 @@ async function loadRecipe(client?: HomeAssistant, verifying?: () => boolean) {
     @back="emit('back')"
   >
     <template v-if="displayed && displayed.recipe.beerjson.name" #heading>
-      <RecipeHeading :glass="displayed.glass" :color="displayed.recipe.beerjson.color_estimate"
+      <RecipeHeading
+        :glass="displayed.glass"
+        :carbonated="displayed.carbonated"
+        :color="displayed.recipe.beerjson.color_estimate"
         ><h2 ref="heading" tabindex="-1">{{ displayed.recipe.beerjson.name }}</h2></RecipeHeading
       >
     </template>

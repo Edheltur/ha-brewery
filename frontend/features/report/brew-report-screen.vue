@@ -111,6 +111,7 @@ const anchors = computed(
 const recipe = shallowRef<{
   name: string;
   glass?: RecipeResult["glass"];
+  carbonated?: boolean;
   color?: { unit: string; value: number };
   style?: string;
   bjcp?: RecipeResult["bjcp_style"];
@@ -154,6 +155,7 @@ watch(
       recipe.value = {
         name,
         glass: result.glass,
+        carbonated: result.carbonated,
         color: brew.recipe.beerjson.color_estimate,
         style: style?.name,
         bjcp: result.bjcp_style,
@@ -203,7 +205,10 @@ const duration = computed(() => {
     </template>
     <article v-if="snapshot && display" class="report">
       <header>
-        <RecipeHeading :glass="recipe?.glass" :color="recipe?.color"
+        <RecipeHeading
+          :glass="recipe?.glass"
+          :carbonated="recipe?.carbonated"
+          :color="recipe?.color"
           ><h3 ref="reportHeading" tabindex="-1">
             {{ recipe?.name ?? recipeName ?? batchId }}
           </h3></RecipeHeading

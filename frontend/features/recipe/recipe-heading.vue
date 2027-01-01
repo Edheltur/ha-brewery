@@ -3,11 +3,19 @@ import type { RecipeResult } from "../../websocket/models.jsonschema";
 import RecipeGlass from "./recipe-glass.vue";
 import { colorSwatch } from "./recipe-color";
 
-defineProps<{ glass?: RecipeResult["glass"]; color?: { unit: string; value: number } }>();
+defineProps<{
+  glass?: RecipeResult["glass"];
+  carbonated?: boolean;
+  color?: { unit: string; value: number };
+}>();
 </script>
 <template>
   <div class="recipe-heading">
-    <RecipeGlass :glass="glass ?? 'pint'" :fill="color && colorSwatch(color)" />
+    <RecipeGlass
+      :glass="glass ?? 'pint'"
+      :carbonated="carbonated"
+      :fill="color && colorSwatch(color)"
+    />
     <div><slot /></div>
   </div>
 </template>

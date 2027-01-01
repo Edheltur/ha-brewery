@@ -1327,62 +1327,14 @@ class PlanningWebSocketTest(WebSocketTestCase):
                 else:
                     self.assertEqual(plan["bjcp_style"]["code"], expected)
                 if kind == "mead":
-                    self.assertNotIn("glass", plan)
-                    self.assertEqual(row["glass"], "pint")
+                    self.assertEqual(plan["glass"], "mead_glass")
+                    self.assertEqual(row["glass"], "mead_glass")
                     self.assertFalse(
                         any(item["code"] == "bjcp" for item in plan["diagnostics"])
                     )
                 else:
                     self.assertEqual(plan["glass"], row["glass"])
                     self.assertNotEqual(row["glass"], "pint")
-
-    async def test_legacy_recipe_summary_checks_recipe_family_without_rewriting(self):
-        for kind in ("mead", "all grain"):
-            self.original.update(
-                type=kind,
-                style={
-                    "type": "beer",
-                    "style_guide": "BJCP 2021",
-                    "category": "Standard American Beer",
-                    "category_number": 1,
-                    "style_letter": "A",
-                    "name": "American Light Lager",
-                },
-            )
-            recipe_id = await self._import_plannable_recipe()
-
-            def remove_family(store: DocumentStore, recipe_id: str = recipe_id) -> dict:
-                document = store.read("recipe", recipe_id)
-                assert document is not None
-                _, _, summary = next(
-                    row for row in store.list_summaries("recipe") if row[0] == recipe_id
-                )
-                assert isinstance(summary, dict)
-                del summary["style"]["bjcp_family"]
-                with store.transaction():
-                    store.update(
-                        "recipe",
-                        recipe_id,
-                        document.payload,
-                        summary=summary,
-                        expected_revision=document.revision,
-                    )
-                return summary
-
-            storage = self.hass.data[STORAGE]
-            legacy = await storage.async_run(remove_family)
-            response = await self._command("list")
-            self.assertTrue(response["success"], response)
-            row = next(item for item in response["result"] if item["id"] == recipe_id)
-            self.assertEqual(row["glass"] == "pint", kind == "mead")
-            unchanged = await storage.async_run(
-                lambda store, recipe_id=recipe_id: next(
-                    item
-                    for item in store.list_summaries("recipe")
-                    if item[0] == recipe_id
-                )
-            )
-            self.assertEqual(unchanged, (recipe_id, row["revision"], legacy))
 
     async def test_batch_style_resolves_only_pinned_bjcp_identity(self) -> None:
         recognized = {

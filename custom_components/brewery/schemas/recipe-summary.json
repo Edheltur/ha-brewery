@@ -18,10 +18,14 @@
     },
     "color_estimate": {
       "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/measureable_units.json#/$defs/ColorType"
+    },
+    "drink": {
+      "$ref": "#/$defs/RecipeDrinkFacts"
     }
   },
   "required": [
-    "name"
+    "name",
+    "drink"
   ],
   "additionalProperties": false,
   "$defs": {
@@ -33,7 +37,11 @@
           "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/style.json#/$defs/StyleBase/properties/name"
         },
         "bjcp_family": {
-          "enum": ["beer", "mead", null]
+          "enum": [
+            "beer",
+            "mead",
+            null
+          ]
         },
         "style_guide": {
           "$ref": "https://raw.githubusercontent.com/beerjson/beerjson/main/json/style.json#/$defs/StyleBase/properties/style_guide"
@@ -47,7 +55,39 @@
       },
       "required": [
         "name",
-        "style_guide"
+        "style_guide",
+        "bjcp_family"
+      ],
+      "additionalProperties": false
+    },
+    "RecipeDrinkFacts": {
+      "title": "RecipeDrinkFacts",
+      "type": "object",
+      "properties": {
+        "drink_type": {
+          "description": "The kind of beverage the recipe produces and, for beer, the mashing approach it uses.",
+          "type": "string",
+          "enum": [
+            "cider",
+            "kombucha",
+            "soda",
+            "other",
+            "mead",
+            "wine",
+            "extract",
+            "partial mash",
+            "all grain"
+          ]
+        },
+        "has_juice": {
+          "const": true
+        },
+        "authored_carbonated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "drink_type"
       ],
       "additionalProperties": false
     }

@@ -30,6 +30,8 @@
 
 Шорле использует тот же процесс `soda` с отдельной объёмной дозой пастеризованного сока и необязательной ручной принудительной карбонизацией.
 
+В каталоге шорле обозначен высоким стаканом, минеральная вода — гранёным стаканом, медовуха — дегустационным бокалом на ножке. Пузырьки в этих иконках обозначают запланированную газацию.
+
 ## Установка
 
 [![Открыть Brewery в Marketplace Home Assistant](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=Edheltur&repository=ha-brewery&category=integration)

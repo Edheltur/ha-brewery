@@ -31,9 +31,9 @@ async function main() {
     args: ["--no-sandbox"],
   });
   try {
-    for (const [lang, width] of [
-      ["en", 320],
-      ["ru", 360],
+    for (const [lang, width, dark] of [
+      ["en", 320, false],
+      ["ru", 360, true],
     ]) {
       const name = schorle ? "apple-schorle" : "rokada-soda";
       const fixture = JSON.parse(readFileSync(`tests/fixtures/${name}.beerjson.json`, "utf8"));
@@ -72,6 +72,8 @@ async function main() {
       const page = await browser.newPage({ viewport: { width: width + 24, height: 650 } });
       const pageErrors = [];
       const writes = [];
+      const calls = [];
+      const savedPlan = Promise.withResolvers();
       const measurementAction = schorle ? "measure_mixture_volume" : "measure_water_volume";
       const measurementTemperature = schorle ? 20 : 4;
       const measurementCommitted = Promise.withResolvers();
@@ -80,7 +82,9 @@ async function main() {
       page.on("pageerror", (e) => pageErrors.push(e.stack));
       page.on("console", (m) => m.type() === "error" && console.error("console", m.text()));
       await page.exposeFunction("haRequest", async (msg) => {
+        calls.push(msg.type);
         const reply = await ha(msg);
+        if (msg.type === "brewery/batches/create") savedPlan.resolve(reply);
         if (msg.type === "brewery/brews/execute") {
           writes.push({ msg, reply });
           if (msg.action === measurementAction) {
@@ -108,23 +112,21 @@ async function main() {
         );
         await route.fulfill({ contentType: "text/javascript", body: source });
       });
-      const info = `lang=${lang}&batchNavigation&carbonationHistoryOff&size=28&primingVisual`;
-      await page.goto(
-        `${process.env.BREW_FIXTURE_URL || "http://127.0.0.1:4217/"}?${info}&sodaBrew=${batch_id}`,
-      );
-      await page.waitForFunction(() => window.sodaProbe, { timeout: 45000 });
-      await page.evaluate(() => window.registerPrimingControls());
-      await page.locator("brewery-card").evaluate((node) => {
-        node.style.setProperty("--ha-font-size-m", "28px");
-        node.style.fontSize = "28px";
-      });
-      await page
-        .locator("brewery-card .batches ha-list-item-button")
-        .filter({ hasText: source.name })
-        .first()
-        .click({ timeout: 20000 });
       const card = page.locator("brewery-card");
       const ru = lang === "ru";
+      const info = `lang=${lang}&batchNavigation&carbonationHistoryOff&size=28&primingVisual${dark ? "&dark" : ""}`;
+      async function openFixture() {
+        await page.goto(
+          `${process.env.BREW_FIXTURE_URL || "http://127.0.0.1:4217/"}?${info}&sodaBrew=${batch_id}`,
+        );
+        await page.waitForFunction(() => window.sodaProbe, { timeout: 45000 });
+        await page.evaluate(() => window.registerPrimingControls());
+        await card.evaluate((node) => {
+          node.style.setProperty("--ha-font-size-m", "28px");
+          node.style.fontSize = "28px";
+        });
+      }
+      await openFixture();
       async function assertSchorleControls() {
         assert.doesNotMatch(
           await card.innerText(),
@@ -132,6 +134,101 @@ async function main() {
         );
         assert.equal(await card.locator("#batch-tab-fermentation").count(), 0);
       }
+      async function glassOutline(glass) {
+        await glass.waitFor();
+        if (source.carbonation > 0) {
+          await glass.locator("circle").first().waitFor();
+        } else if (!schorle) {
+          await glass.locator('[clip-path] > path[fill^="rgba"]').waitFor();
+        }
+        const evidence = await glass.evaluate((node) => {
+          const box = node.getBoundingClientRect();
+          const parent = node.parentElement.getBoundingClientRect();
+          return {
+            width: box.width,
+            height: box.height,
+            inBounds:
+              box.left >= parent.left &&
+              box.right <= parent.right &&
+              box.top >= parent.top &&
+              box.bottom <= parent.bottom,
+            hidden: node.getAttribute("aria-hidden"),
+            outline: node.querySelector(":scope > path")?.getAttribute("d"),
+            foam: Boolean(node.querySelector('[fill="#f4ead6"]')),
+            bubbles: node.querySelectorAll("circle").length,
+            fill: node.querySelector("[clip-path] > path")?.getAttribute("fill"),
+          };
+        });
+        assert.deepEqual([evidence.width, evidence.height], [32, 40]);
+        assert.equal(evidence.inBounds, true);
+        assert.equal(evidence.hidden, "true");
+        assert.ok(evidence.outline);
+        assert.equal(evidence.foam, false);
+        assert.equal(evidence.bubbles, source.carbonation > 0 ? 3 : 0);
+        if (schorle) assert.equal(evidence.fill, undefined);
+        else assert.match(evidence.fill, /^rgba/);
+        return evidence.outline;
+      }
+      const heading = card.locator(".recipe-heading > svg");
+      const row = card.locator(".recipe-row").filter({ hasText: source.name });
+      const rowGlass = await glassOutline(row.locator(".recipe-glass > svg"));
+      assert.ok((await row.ariaSnapshot()).includes(source.name));
+      if (process.env.BREW_GLASS_SCREENSHOTS) {
+        const path = `${process.env.BREW_GLASS_SCREENSHOTS}/BREW-0371-${name}-${lang}-${width}`;
+        await card.screenshot({ path: `${path}-catalog.png` });
+      }
+      await row.click();
+      assert.equal(await glassOutline(heading), rowGlass);
+      const planReadStart = calls.length;
+      await card
+        .getByRole("button", { name: ru ? "Запланировать партию" : "Plan a batch", exact: true })
+        .click();
+      const creation = card.locator(".creation-heading > svg");
+      assert.equal(await glassOutline(creation), rowGlass);
+      if (process.env.BREW_GLASS_SCREENSHOTS) {
+        const path = `${process.env.BREW_GLASS_SCREENSHOTS}/BREW-0371-${name}-${lang}-${width}`;
+        await card.screenshot({ path: `${path}-create.png` });
+      }
+      assert.deepEqual(
+        calls
+          .slice(planReadStart)
+          .filter((type) =>
+            [
+              "brewery/batches/create_form",
+              "brewery/recipes/get",
+              "brewery/batches/create",
+            ].includes(type),
+          ),
+        ["brewery/batches/create_form"],
+      );
+      await card.locator('input[id$="-planned_at"]').fill("2026-12-11T12:15");
+      await card
+        .getByRole("button", { name: ru ? "Создать партию" : "Create batch", exact: true })
+        .click();
+      const savedReply = await Promise.race([
+        savedPlan.promise,
+        new Promise((_, reject) => {
+          const timer = setTimeout(
+            () => reject(new Error(`Create request missing: ${calls.join(", ")}`)),
+            15000,
+          );
+          timer.unref();
+        }),
+      ]);
+      assert.ok(savedReply.success, JSON.stringify(savedReply));
+      const savedPlanId = savedReply.result.batch.id;
+      assert.notEqual(savedPlanId, batch_id);
+      await card.locator("#batch-tab-technology").waitFor();
+      assert.equal(await glassOutline(heading), rowGlass);
+      await send("batches/delete", { batch_id: savedPlanId, expected_revision: 1 });
+      await openFixture();
+      await card
+        .locator(".batches ha-list-item-button")
+        .filter({ hasText: source.name })
+        .first()
+        .click({ timeout: 20000 });
+      const planningGlass = await glassOutline(heading);
+      assert.equal(planningGlass, rowGlass);
       await card.locator("#batch-tab-technology").click();
       if (schorle) {
         const plan = card
@@ -269,6 +366,14 @@ async function main() {
         })
         .click();
       await card.locator("article.report").waitFor({ timeout: 15000 });
+      await card
+        .locator("article.report header .recipe-heading")
+        .getByText(source.name, { exact: true })
+        .waitFor();
+      assert.equal(
+        await glassOutline(card.locator("article.report .recipe-heading > svg")),
+        planningGlass,
+      );
       const waterReport = await card.locator("article.report > section").first().innerText();
       assert.match(waterReport, /4[.,]8/);
       assert.match(waterReport, schorle ? /20\s*(?:°)?C/ : /4\s*(?:°)?C/);

@@ -885,6 +885,65 @@ it("renders catalog status, pinned stages and HA dates in both languages", async
   await waitForUi(() => expect(renderedDates()[0]).toContain("11:00"));
 });
 
+it("refreshes the same recipe row when juice and authored carbonation change", async () => {
+  const events: ((event: { catalogs: ["recipes"] }) => void)[] = [];
+  const connection = Object.assign(new EventTarget(), {
+    connected: true,
+    subscribeMessage: async (receive: (typeof events)[number]) => {
+      events.push(receive);
+      return async () => {};
+    },
+  });
+  const base = { id: "soda", revision: 1, name: "Apple soda", glass: "tumbler" };
+  let entry: typeof base & { carbonated?: boolean } = base;
+  const callWS = vi.fn(async ({ type }: { type: string }) => {
+    if (type === "brewery/recipes/list") return [entry];
+    if (type === "brewery/batches/list") return [];
+    throw new Error(type);
+  });
+  const card = createBreweryCard();
+  card.layout = undefined;
+  card.preview = false;
+  card.hass = {
+    language: "en",
+    callWS: callWS as HomeAssistant["callWS"],
+    connection: connection as unknown as HomeAssistant["connection"],
+  };
+  document.body.append(card);
+  const root = card.shadowRoot!;
+  const row = () => root.querySelector(".recipe-row")!;
+  const outline = () => row().querySelector("svg > path")?.getAttribute("d");
+  const bubbles = () => row().querySelectorAll("svg circle").length;
+  const waterOutline = await waitForUi(() => {
+    expect(row()?.textContent).toContain(base.name);
+    expect(events).toHaveLength(1);
+    expect(outline()).toBeTruthy();
+    return outline();
+  });
+  const original = row();
+  expect(bubbles()).toBe(0);
+
+  entry = { ...base, revision: 2, glass: "highball" };
+  events[0]!({ catalogs: ["recipes"] });
+  await waitForUi(() => expect(outline()).not.toBe(waterOutline));
+  const juiceOutline = outline();
+  expect(row()).toBe(original);
+  expect(bubbles()).toBe(0);
+
+  entry = { ...entry, revision: 3, carbonated: true };
+  events[0]!({ catalogs: ["recipes"] });
+  await waitForUi(() => expect(bubbles()).toBe(3));
+  expect(row()).toBe(original);
+  expect(outline()).toBe(juiceOutline);
+  expect(row().textContent).toContain(base.name);
+  expect(callWS.mock.calls.map(([message]) => message.type).sort()).toEqual([
+    "brewery/batches/list",
+    "brewery/recipes/list",
+    "brewery/recipes/list",
+    "brewery/recipes/list",
+  ]);
+});
+
 it("catches up catalog events, retries with the focused row intact and ignores the previous connection", async () => {
   const connect = Promise.withResolvers<() => Promise<void>>();
   const initial = Promise.withResolvers<unknown[]>();

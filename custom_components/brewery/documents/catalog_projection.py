@@ -16,7 +16,11 @@ if TYPE_CHECKING:
     from ..domain.storage.sqlite import DocumentStore  # noqa: TID252
     from ..models.generated.batch import Batch  # noqa: TID252
     from ..models.generated.recipe import Recipe  # noqa: TID252
-    from ..models.generated.recipe_summary import RecipeStyleSummary, RecipeSummary  # noqa: TID252
+    from ..models.generated.recipe_summary import (  # noqa: TID252
+        RecipeDrinkFacts,
+        RecipeStyleSummary,
+        RecipeSummary,
+    )
 
 type TerminalStage = Literal["completed", "cancelled"]
 _TERMINAL = frozenset({"completed", "cancelled"})
@@ -63,10 +67,26 @@ class StartedSummary(TypedDict, closed=True):
 type BatchSummary = PlannedSummary | StartedSummary
 
 
+def recipe_drink_facts(recipe: Recipe) -> RecipeDrinkFacts:
+    """Extract authored facts from an already validated recipe."""
+    beerjson = recipe["beerjson"]
+    kind = beerjson["type"]
+    facts: RecipeDrinkFacts = {"drink_type": kind}
+    if kind == "soda" and beerjson["ingredients"]["fermentable_additions"]:
+        # For validated soda every fermentable must be a positive juice charge.
+        facts["has_juice"] = True
+    if kind in {"soda", "mead"} and "carbonation" in beerjson:
+        facts["authored_carbonated"] = beerjson["carbonation"] > 0
+    return facts
+
+
 def recipe_summary(recipe: Recipe) -> RecipeSummary:
     """Project the original recipe labels and amounts."""
     beerjson = recipe["beerjson"]
-    result: RecipeSummary = {"name": beerjson["name"]}
+    result: RecipeSummary = {
+        "name": beerjson["name"],
+        "drink": recipe_drink_facts(recipe),
+    }
     if "style" in beerjson:
         style = beerjson["style"]
         identity: RecipeStyleSummary = {

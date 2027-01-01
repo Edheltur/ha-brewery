@@ -10,10 +10,81 @@ from homeassistant.helpers import entity_registry as er
 from test_ws_forced_co2 import CLOSED
 from ws_support import WebSocketTestCase
 
+from custom_components.brewery.documents.recipe_catalog import RecipeCatalog
+
 _FIXTURE = Path(__file__).with_name("fixtures") / "rokada-soda.beerjson.json"
 
 
 class SodaWebSocketTest(WebSocketTestCase):
+    async def test_glass_projection_from_create_form_to_pinned_recipe(self):
+        fixture = _FIXTURE.with_name("apple-schorle.beerjson.json")
+        document = json.loads(await asyncio.to_thread(fixture.read_text))
+        (source,) = document["beerjson"]["recipes"]
+        source["name"] = "Pear schorle"
+        source["ingredients"]["fermentable_additions"][0]["name"] = "Pear juice"
+        source["ingredients"].pop("water_additions")
+        imported = await self._command(
+            "import", document=json.dumps(document), position=0
+        )
+        self.assertTrue(imported["success"], imported)
+        recipe_id = imported["result"]["recipe"]["id"]
+
+        def assert_schorle(result):
+            self.assertEqual(result["glass"], "highball")
+            self.assertIs(result["carbonated"], True)
+
+        detail = (await self._command("get", recipe_id=recipe_id))["result"]
+        assert_schorle(detail)
+        [entry] = (await self._command("list"))["result"]
+        assert_schorle(entry)
+        self.assertNotIn("color_estimate", entry)
+        self.assertNotIn("color_estimate", detail["recipe"]["beerjson"])
+        with patch.object(
+            RecipeCatalog, "read", autospec=True, side_effect=RecipeCatalog.read
+        ) as read_recipe:
+            form = (await self._batch_command("create_form", recipe_id=recipe_id))[
+                "result"
+            ]
+        self.assertEqual(read_recipe.call_count, 1)
+        self.assertEqual(read_recipe.call_args.args[1], recipe_id)
+        assert_schorle(form["recipe_heading"])
+        self.assertNotIn("color_estimate", form["recipe_heading"])
+        self.assertEqual((await self._batch_command("list"))["result"], [])
+        created = await self._batch_command(
+            "create",
+            recipe_id=recipe_id,
+            planned_at="2026-12-10T12:15:00Z",
+            mash_water_volume=0.5,
+            sparge_water_volume=0,
+            sparge_water_reserve_volume=0,
+            expected_recipe_revision=1,
+        )
+        self.assertTrue(created["success"], created)
+        batch_id = created["result"]["batch"]["id"]
+        assert_schorle((await self._batch_command("get", batch_id=batch_id))["result"])
+        started = await self._batch_command(
+            "start",
+            batch_id=batch_id,
+            expected_revision=created["result"]["revision"],
+            expected_recipe_revision=1,
+        )
+        self.assertTrue(started["success"], started)
+        source["ingredients"]["fermentable_additions"] = []
+        source["carbonation"] = 0
+        replaced = await self._command(
+            "reimport",
+            recipe_id=recipe_id,
+            expected_revision=1,
+            document=json.dumps(document),
+            position=0,
+        )
+        self.assertTrue(replaced["success"], replaced)
+        detail = (await self._command("get", recipe_id=recipe_id))["result"]
+        self.assertEqual(detail["glass"], "tumbler")
+        self.assertIs(detail["carbonated"], False)
+        historical = (await self._batch_command("get", batch_id=batch_id))["result"]
+        assert_schorle(historical)
+
     async def test_prepared_water_and_carbonation(self):
         self.hass.config_entries.async_wait_initialized = AsyncMock()
         self.hass.config_entries.async_entries = lambda _domain: []

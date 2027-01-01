@@ -61,6 +61,7 @@ from ..documents.carbonation_sessions import (
     validate_priming_source_time,
 )
 from ..documents.catalog_projection import (
+    recipe_drink_facts,
     recipe_summaries,
     recipe_summary,
 )
@@ -137,6 +138,7 @@ from .recipe_diagnostics import (
     recipe_diagnostics,
     style_diagnostics,
 )
+from .recipe_glass import beverage_glass
 from .spunding import (
     LIVE_PRESSURE_REQUEST,
     MAX_PRESSURE,
@@ -153,7 +155,7 @@ if TYPE_CHECKING:
     from ..domain.storage.sqlite import DocumentStore
     from ..models.generated.batch import Batch, HopCorrection
     from ..models.generated.beer_glassware import BeerGlass
-    from ..models.generated.bjcp import BjcpCatalog, Style
+    from ..models.generated.bjcp import BjcpCatalog
     from ..models.generated.hop_plan import HopPlanPackage
     from ..models.generated.ions import Ions
     from ..models.generated.recipe import Recipe
@@ -311,6 +313,11 @@ def _read_recipe_result(store: DocumentStore, recipe_id: str) -> RecipeResult | 
     if document is None:
         return None
     result = _recipe_result(document)
+    glass, carbonated = beverage_glass(recipe_drink_facts(document.payload))
+    if glass is not None:
+        result["glass"] = glass
+    if carbonated is not None:
+        result["carbonated"] = carbonated
     beerjson = document.payload["beerjson"]
     style = beerjson.get("style")
     match = None
@@ -592,8 +599,6 @@ def _recipe_list_entry(
     recipe_id: str,
     revision: int,
     summary: RecipeSummary,
-    *,
-    store: DocumentStore | None = None,
 ) -> RecipeListEntry:
     row: RecipeListEntry = {
         "id": recipe_id,
@@ -601,18 +606,17 @@ def _recipe_list_entry(
         "name": summary["name"],
         "glass": "pint",
     }
+    glass, carbonated = beverage_glass(summary["drink"])
+    if glass is not None:
+        row["glass"] = glass
+    if carbonated is not None:
+        row["carbonated"] = carbonated
     if "style" in summary:
         identity = summary["style"]
         row["style"] = identity["name"]
-        if identity.get("bjcp_family", "beer") == "beer":
+        if identity["bjcp_family"] == "beer":
             match, _ = resolve_bjcp_style(_bjcp_catalog(), identity)
-            if match is not None and (
-                "bjcp_family" in identity
-                or (
-                    store is not None
-                    and _legacy_beer_style_matches(store, recipe_id, match)
-                )
-            ):
+            if match is not None:
                 row["glass"] = _glassware()[f"{match['code']}:{match['name']}"]
     if "alcohol_by_volume" in summary:
         row["alcohol_by_volume"] = summary["alcohol_by_volume"]
@@ -621,21 +625,6 @@ def _recipe_list_entry(
     if "color_estimate" in summary:
         row["color_estimate"] = summary["color_estimate"]
     return row
-
-
-def _legacy_beer_style_matches(
-    store: DocumentStore, recipe_id: str, match: Style
-) -> bool:
-    """Verify legacy summary candidates against the recipe without rewriting storage."""
-    document = _catalog(store).read(recipe_id)
-    if document is None:
-        return False
-    recipe = document.payload["beerjson"]
-    style = recipe.get("style")
-    if style is None or bjcp_family(recipe["type"], style["type"]) != "beer":
-        return False
-    resolved, _ = resolve_bjcp_style(_bjcp_catalog(), style)
-    return resolved == match
 
 
 def _create_recipe_heading(
@@ -647,7 +636,7 @@ def _create_recipe_heading(
 def _recipe_list(store: DocumentStore) -> list[RecipeListEntry]:
     with store.read_transaction():
         return [
-            _recipe_list_entry(recipe_id, revision, summary, store=store)
+            _recipe_list_entry(recipe_id, revision, summary)
             for recipe_id, (revision, summary) in recipe_summaries(store).items()
         ]
 

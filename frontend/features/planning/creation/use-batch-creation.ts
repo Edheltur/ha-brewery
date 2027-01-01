@@ -42,6 +42,15 @@ export function useBatchCreation({
     const { planned_at } = base.data;
     const data: FormValues = planned_at === undefined ? {} : { planned_at };
     const defaults: FormValues = {};
+    for (const name of volumes) {
+      // The soda form carries fixed charges in data without a matching selector.
+      if (
+        !base.schema.some((field) => field.name === name) &&
+        typeof base.data[name] === "number"
+      ) {
+        defaults[name] = base.data[name];
+      }
+    }
     const schema = base.schema.flatMap((field) => {
       if (field.name === "planned_at") return [field];
       if (!volumes.some((name) => name === field.name)) return [];

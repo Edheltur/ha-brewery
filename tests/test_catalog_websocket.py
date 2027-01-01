@@ -18,11 +18,109 @@ from custom_components.brewery.documents.catalog_projection import (
 from custom_components.brewery.domain.storage.sqlite import (
     DocumentStore,
 )
+from custom_components.brewery.serialization import strict_json
 
 __all__ = ["_START_MASH", "CatalogWebSocketTest"]
 
 
 class CatalogAndDeletionWebSocketTest(WebSocketTestCase):
+    async def test_recipe_drink_changes_invalidate_live_catalog_after_commit(self):
+        fixture = Path(__file__).with_name("fixtures") / "apple-schorle.beerjson.json"
+        [source] = json.loads(fixture.read_text())["beerjson"]["recipes"]
+        juice = source["ingredients"]["fermentable_additions"]
+        source["ingredients"] = {"fermentable_additions": []}
+        source.pop("carbonation", None)
+        first = await self._command(
+            "import", document=self._document(source), position=0
+        )
+        self.assertTrue(first["success"], first)
+        recipe_id = first["result"]["recipe"]["id"]
+        other_id = await self._import_plannable_recipe()
+        admin, admin_replies = self.client, self.replies
+        reader, reader_replies = self._connect(admin=False), self.replies
+        reader.async_handle({"id": 1, "type": "brewery/catalog/subscribe"})
+        self.assertTrue((await receive(reader_replies))["success"])
+
+        async def catalog():
+            queries = []
+
+            def observe(*args, **kwargs):
+                connection = connect(*args, **kwargs)
+                connection.set_trace_callback(queries.append)
+                connection.set_authorizer(
+                    lambda action, table, column, *_: (
+                        sqlite3.SQLITE_DENY
+                        if (action, table, column)
+                        == (sqlite3.SQLITE_READ, "documents", "payload")
+                        else sqlite3.SQLITE_OK
+                    )
+                )
+                return connection
+
+            previous = self.client, self.replies
+            self.client, self.replies = reader, reader_replies
+            try:
+                with (
+                    patch.object(sqlite3, "connect", observe),
+                    patch(
+                        "custom_components.brewery.domain.storage.sqlite.strict_json.loads",
+                        wraps=strict_json.loads,
+                    ) as decode,
+                ):
+                    reply = await self._command("list")
+                self.assertTrue(reply["success"], reply)
+                [query] = [sql for sql in queries if sql.lstrip().startswith("SELECT")]
+                self.assertIn("SELECT document_id, revision, summary", query)
+                self.assertEqual(decode.call_count, 2)
+                self.assertEqual(
+                    [row["id"] for row in reply["result"]],
+                    sorted((recipe_id, other_id)),
+                )
+                return next(row for row in reply["result"] if row["id"] == recipe_id)
+            finally:
+                self.client, self.replies = previous
+
+        connect = sqlite3.connect
+        self.client, self.replies = admin, admin_replies
+        before = await catalog()
+        self.assertEqual(before["glass"], "tumbler")
+        self.assertNotIn("carbonated", before)
+        source["ingredients"]["fermentable_additions"] = juice
+
+        async def reimport(revision):
+            return await self._command(
+                "reimport",
+                recipe_id=recipe_id,
+                expected_revision=revision,
+                document=self._document(source),
+                position=0,
+            )
+
+        with self._denied_sqlite_commit(), self.assertLogs(self._logger, level="ERROR"):
+            self.assertEqual((await reimport(1))["error"]["code"], "unknown_error")
+        await self.hass.async_block_till_done()
+        self.assertTrue(reader_replies.empty())
+        self.assertEqual(await catalog(), before)
+
+        for revision, expected in (
+            (1, {"glass": "highball"}),
+            (2, {"glass": "highball", "carbonated": True}),
+            (3, {"glass": "highball", "carbonated": False}),
+        ):
+            if revision >= 2:
+                source["carbonation"] = 2.5 if revision == 2 else 0
+            saved = await reimport(revision)
+            self.assertTrue(saved["success"], saved)
+            event = await receive(reader_replies)
+            self.assertEqual(
+                (event["id"], event["type"], event["event"]),
+                (1, "event", {"catalogs": ["recipes"]}),
+            )
+            self.assertEqual(
+                await catalog(), {**before, **expected, "revision": revision + 1}
+            )
+        reader.async_handle_close()
+
     async def test_batch_catalog_after_restart(self) -> None:
         self.assertEqual((await self._batch_command("list"))["result"], [])
         invalid = await self._batch_command("list", batch_id="unexpected")
@@ -158,7 +256,11 @@ class CatalogAndDeletionWebSocketTest(WebSocketTestCase):
             planned_json = projection(planned_id)
             started_json = projection(started_id)
             original_name = json.loads(recipe_json)["name"]
-            overwrite(recipe_id, "summary", json.dumps({"name": "External label"}))
+            overwrite(
+                recipe_id,
+                "summary",
+                json.dumps({**json.loads(recipe_json), "name": "External label"}),
+            )
             with patch.object(sqlite3, "connect", without_payload):
                 [entry] = (await self._command("list"))["result"]
                 self.assertEqual(entry["name"], "External label")
@@ -256,7 +358,13 @@ class CatalogAndDeletionWebSocketTest(WebSocketTestCase):
                 {"name": "Invalid style", "style": {"name": "Porter"}},
             ):
                 with self.subTest(invalid=invalid):
-                    overwrite(recipe_id, "summary", json.dumps(invalid))
+                    overwrite(
+                        recipe_id,
+                        "summary",
+                        json.dumps(
+                            {"drink": json.loads(recipe_json)["drink"], **invalid}
+                        ),
+                    )
                     with patch.object(sqlite3, "connect", without_payload):
                         reply = await self._command("list")
                         self.assertEqual(reply["error"]["code"], "invalid_storage")
