@@ -2,6 +2,7 @@
 import { useDelayedPending } from "../../../../shared/components/use-delayed-pending";
 import { computed, nextTick, ref, shallowRef, useTemplateRef, watch } from "vue";
 import type { HopWriteRef } from "./hop-write-receipt";
+import HopRangeResult from "../../hop-range-result.vue";
 import BatchHopSummary from "./batch-hop-summary.vue";
 import { useHopPlanFormat } from "./use-hop-plan-format";
 import { useHopDraft, type Row } from "./use-hop-draft";
@@ -357,8 +358,13 @@ const recommendationChanges = computed(
 function applyRecommendation() {
   const grams = recommendation.value?.grams;
   if (!grams || !canApplyRecommendation.value || blocked.value || calculationPending.value) return;
-  resultHeading.value?.focus();
+  resultHeading.value?.focus({ preventScroll: true });
   applyGrams(grams, format.value);
+}
+
+function retryRange() {
+  resultHeading.value?.focus({ preventScroll: true });
+  void calculateRange();
 }
 
 function proposed(column: Column) {
@@ -447,6 +453,7 @@ const suppressedSearchStatuses = computed(() => {
 const previewRangeDiagnostic = computed(() =>
   calculation.value?.confirmation_id ? undefined : calculation.value?.scenario_ranges?.current,
 );
+const displayedRange = computed(() => currentRange.value?.current ?? previewRangeDiagnostic.value);
 const originalRange = computed(() => comparisonRange("original"));
 const searchConfirmed = computed(() =>
   comparisonKinds.some((kind) => calculation.value?.[kind]?.status === "confirmed"),
@@ -699,6 +706,7 @@ const showRange = useDelayedPending(() => rangePending.value);
         v-if="writable && batch.hop_editor_rows?.length"
         v-show="!editing"
         ref="editTrigger"
+        class="hop-editor-trigger"
         :path="pencilIcon"
         :label="t('hop_plan.edit')"
         :title="t('hop_plan.edit')"
@@ -709,7 +717,84 @@ const showRange = useDelayedPending(() => rangePending.value);
     <BatchHopSummary v-show="!editing" :batch="batch" />
 
     <div v-if="rows" class="editor">
-      <div v-show="!picker" class="rows">
+      <div
+        v-show="!picker"
+        class="rows calculation"
+        :aria-busy="previewUpdating || Boolean(calculationPending) || rangePending"
+      >
+        <div class="editor-metrics">
+          <h4 ref="resultHeading" class="forecast-heading" tabindex="-1">
+            {{ t("hop_plan.editor_bitterness") }}
+          </h4>
+          <p v-if="calculationStale" role="status">{{ t("hop_plan.expired") }}</p>
+          <p v-if="calculationError" role="status">{{ t(`hop_plan.${calculationError}`) }}</p>
+          <p v-if="!calculation && !additions && !blocked" role="status">
+            {{ t("hop_plan.preview_invalid") }}
+          </p>
+          <div v-if="!calculationStale" class="bitterness">
+            <div>
+              <span>{{ t("hop_plan.target") }}</span>
+              <strong>{{ forecastText(calculation?.target) }}</strong>
+            </div>
+            <div>
+              <span>{{ t("hop_plan.current_comparison") }}</span>
+              <strong>{{ forecastText(calculation?.current) }}</strong>
+            </div>
+            <div v-if="displayedRange" class="current-range">
+              <small>{{ rangeText(displayedRange) }}</small>
+              <HopRangeResult
+                v-if="displayedRange.bounds && calculation?.current.ibu_42 !== undefined"
+                :range="{ ...displayedRange.bounds, coverage: displayedRange.coverage ?? '0/?' }"
+                :markers="{
+                  forecast: calculation.current.ibu_42,
+                  target: calculation.target.ibu_42,
+                }"
+                track-only
+              />
+            </div>
+          </div>
+          <div class="range-action">
+            <ha-spinner
+              v-if="showRange"
+              class="range-pending"
+              :aria-label="t('hop_plan.range_pending')"
+            />
+            <ha-spinner
+              v-else-if="previewUpdating && showCalculation"
+              :aria-label="t('hop_plan.preview_updating')"
+            />
+            <ha-button
+              v-show="!rangePending && (rangeError || currentRange?.current.reason === 'budget')"
+              type="button"
+              appearance="outlined"
+              :disabled.prop="!canCalculateRange"
+              @click="retryRange"
+              >{{ t("hop_plan.range_action") }}</ha-button
+            >
+          </div>
+          <p v-if="rangeError" class="range-error" role="status">
+            {{ t(`hop_plan.range_${rangeError}`) }}
+          </p>
+          <p v-if="saved?.forecast && calculation?.current.ibu_42 !== saved.forecast.baseline_ibu">
+            {{ t("hop_plan.saved_forecast") }} · {{ ibuText(saved.forecast.baseline_ibu) }}
+          </p>
+          <p v-if="authorIbu?.value !== undefined">
+            {{ t("hop_plan.author") }} · {{ quantities.quantity(authorIbu, "recipeTarget") }}
+          </p>
+          <template v-if="calculation">
+            <p v-for="reason in missingDetails" :key="reason">{{ reason }}</p>
+            <p v-for="reason in agingDetails" :key="reason">{{ reason }}</p>
+            <p
+              v-for="reason in forecastReasons.filter(
+                (reason) =>
+                  reason !== 'missing_input' || (!missingDetails.length && !agingDetails.length),
+              )"
+              :key="reason"
+            >
+              {{ t(`hop_plan.${reason}`) }}
+            </p>
+          </template>
+        </div>
         <div class="editor-additions">
           <div v-for="group in editorGroups" :key="group.entries[0]!.index" class="editor-group">
             <h4>
@@ -853,74 +938,15 @@ const showRange = useDelayedPending(() => rangePending.value);
               type="button"
               appearance="outlined"
               :disabled.prop="blocked || Boolean(calculationPending) || !calculationRequest"
+              class="hop-search"
               :loading.prop="showCalculation && calculationPending === 'search'"
               @click="calculate(true)"
               >{{ t("hop_plan.search") }}</ha-button
             >
           </div>
         </div>
-        <div
-          class="calculation"
-          :aria-busy="previewUpdating || Boolean(calculationPending) || rangePending"
-        >
-          <h4 ref="resultHeading" tabindex="-1">{{ t("hop_plan.editor_bitterness") }}</h4>
-          <div class="actions">
-            <ha-button
-              type="button"
-              appearance="outlined"
-              :disabled.prop="!canCalculateRange"
-              :loading.prop="showRange"
-              @click="calculateRange"
-              >{{ t("hop_plan.range_action") }}</ha-button
-            >
-          </div>
-          <p v-if="rangeError" role="status">{{ t(`hop_plan.range_${rangeError}`) }}</p>
-          <p v-if="calculationStale" role="status">{{ t("hop_plan.expired") }}</p>
-          <p v-if="calculationError" role="status">{{ t(`hop_plan.${calculationError}`) }}</p>
-          <p v-if="previewUpdating" role="status">
-            {{ basisPresented ? t("hop_plan.reference") : "—" }}
-          </p>
-          <p v-else-if="!calculation && !additions && !blocked" role="status">
-            {{ t("hop_plan.preview_invalid") }}
-          </p>
-          <div v-if="calculation" class="bitterness">
-            <div>
-              <span>{{ t("hop_plan.target") }}</span>
-              <strong>{{ forecastText(calculation.target) }}</strong>
-            </div>
-            <div>
-              <span>{{ t("hop_plan.current_comparison") }}</span>
-              <strong>{{ forecastText(calculation.current) }}</strong>
-            </div>
-            <small v-if="currentRange?.current.bounds" class="current-range">
-              {{ rangeText(currentRange.current) }}
-            </small>
-          </div>
-          <p
-            v-if="
-              calculation &&
-              saved?.forecast &&
-              calculation.current.ibu_42 !== saved.forecast.baseline_ibu
-            "
-          >
-            {{ t("hop_plan.saved_forecast") }} · {{ ibuText(saved.forecast.baseline_ibu) }}
-          </p>
-          <p v-if="authorIbu?.value !== undefined">
-            {{ t("hop_plan.author") }} · {{ quantities.quantity(authorIbu, "recipeTarget") }}
-          </p>
+        <div class="calculation-details">
           <template v-if="calculation">
-            <p v-for="reason in missingDetails" :key="reason">{{ reason }}</p>
-            <p v-for="reason in agingDetails" :key="reason">{{ reason }}</p>
-            <p
-              v-for="reason in forecastReasons.filter(
-                (reason) =>
-                  reason !== 'missing_input' || (!missingDetails.length && !agingDetails.length),
-              )"
-              :key="reason"
-            >
-              {{ t(`hop_plan.${reason}`) }}
-            </p>
-
             <div v-if="recommendation" ref="comparisonActions" class="recommendation">
               <p role="status">
                 <strong>{{ t(`hop_plan.recommendation_${recommendation.status}`) }}</strong>
@@ -939,7 +965,13 @@ const showRange = useDelayedPending(() => rangePending.value);
                     : forecastText(recommendation.actual_forecast)
                 }}</strong>
               </p>
-              <p v-if="recommendation.label_forecast?.ibu_42 !== undefined" class="forecast-line">
+              <p
+                v-if="
+                  recommendation.status === 'conditional' &&
+                  recommendation.label_forecast?.ibu_42 !== undefined
+                "
+                class="forecast-line"
+              >
                 <span>{{ t("hop_plan.conditional") }}</span>
                 <strong>{{ forecastText(recommendation.label_forecast) }}</strong>
               </p>
@@ -968,13 +1000,6 @@ const showRange = useDelayedPending(() => rangePending.value);
             <p v-for="status in suppressedSearchStatuses" :key="status">
               {{ t("hop_plan.search_status", { status: t(`hop_plan.${status}`) ?? status }) }}
             </p>
-            <p v-if="previewRangeDiagnostic">
-              {{ rangeText(previewRangeDiagnostic) }}
-            </p>
-            <p v-if="currentRange && !currentRange.current.bounds">
-              {{ t("hop_plan.current_range_unavailable") }}
-              {{ currentRange.current.reason ? t(`hop_plan.${currentRange.current.reason}`) : "" }}
-            </p>
             <p
               v-if="
                 searchResult &&
@@ -996,147 +1021,150 @@ const showRange = useDelayedPending(() => rangePending.value);
                 )
               }}
             </p>
-            <div
-              v-if="
-                alternatives.length ||
-                originalRange ||
-                (calculation.original.ibu_42 !== undefined &&
-                  calculation.original.ibu_42 !== calculation.current.ibu_42)
-              "
-              class="forecasts"
-            >
-              <h5>{{ t("hop_plan.compare_forecasts") }}</h5>
-              <section
-                v-if="
-                  originalRange ||
-                  (calculation.original.ibu_42 !== undefined &&
-                    calculation.original.ibu_42 !== calculation.current.ibu_42)
-                "
-              >
-                <p class="forecast-line">
-                  <span>{{ t("hop_plan.original_comparison") }}</span>
-                  <strong v-if="calculation.original.ibu_42 !== undefined">
-                    {{ forecastText(calculation.original) }}
-                  </strong>
-                </p>
-                <p v-if="originalRange">{{ rangeText(originalRange) }}</p>
-              </section>
-              <template v-for="kind in alternatives" :key="kind">
-                <section v-if="calculation[kind]">
-                  <p class="forecast-line">
-                    <strong>
-                      {{ t(`hop_plan.${kind}`) }}
-                      <template v-if="!proposed(calculation[kind])">
-                        · {{ t("hop_plan.fallback_dose") }}
-                      </template>
-                    </strong>
-                    <strong
-                      v-if="kind === 'aged' && calculation.aged?.forecast.ibu_42 !== undefined"
-                    >
-                      {{ forecastText(calculation.aged.forecast) }}
-                    </strong>
-                  </p>
-                  <p
-                    v-if="
-                      kind === 'aged' &&
-                      calculation.direction === 'neutral' &&
-                      calculation.label &&
-                      applicable('label', calculation.label)
-                    "
-                  >
-                    {{ t("hop_plan.neutral") }}
-                  </p>
-                  <template v-else>
-                    <p>
-                      {{
-                        t("hop_plan.search_status", {
-                          status:
-                            t(`hop_plan.${calculation[kind].status}`) ?? calculation[kind].status,
-                        })
-                      }}
-                    </p>
-                    <p v-if="calculation[kind].improved_at_limit">
-                      {{ t("hop_plan.capped_improvement") }}
-                    </p>
-                    <p v-if="kind === 'aged'">
-                      {{ t(`hop_plan.aging_${agingDirection}`) }}
-                    </p>
-                  </template>
-                  <p
-                    v-if="
-                      kind === 'label' && calculation.label?.scenario_forecast.ibu_42 !== undefined
-                    "
-                    class="forecast-line"
-                  >
-                    <span>{{ t("hop_plan.conditional") }}</span>
-                    <strong>{{ forecastText(calculation.label.scenario_forecast) }}</strong>
-                  </p>
-                  <p v-if="calculation.scenario_ranges?.[kind]?.bounds">
-                    {{ rangeText(calculation.scenario_ranges[kind], kind === "label") }}
-                  </p>
-                  <p
-                    v-if="kind === 'label' && calculation.label?.forecast.ibu_42 !== undefined"
-                    class="forecast-line"
-                  >
-                    <span>{{ t("hop_plan.real_forecast") }}</span>
-                    <strong>{{ forecastText(calculation.label.forecast) }}</strong>
-                  </p>
-                </section>
-              </template>
-            </div>
           </template>
-          <h5 v-if="dosesChanged || doseKinds.length > 2">{{ t("hop_plan.compare_doses") }}</h5>
-          <table
-            v-if="dosesChanged || doseKinds.length > 2"
-            class="dose-comparison"
-            role="table"
-            :aria-label="t('hop_plan.compare_doses')"
-          >
-            <thead role="rowgroup">
-              <tr role="row">
-                <th scope="col" role="columnheader">{{ t("hop_plan.addition") }}</th>
-                <th v-for="kind in doseKinds" :key="kind" scope="col" role="columnheader">
-                  {{ t(`hop_plan.${kind}`) }}
-                </th>
-              </tr>
-            </thead>
-            <tbody role="rowgroup">
-              <tr v-for="(row, index) in rows" :key="row.dose.recipe_addition_index" role="row">
-                <th scope="row" role="rowheader">
-                  <span>{{ row.source.original.name }}</span>
-                  <span v-if="row.dose.variety !== row.source.original.name">
-                    → {{ row.dose.variety }}</span
-                  >
-                  <small>{{ timing(row.source.original) }}</small>
-                  <small v-if="!row.dose.in_correction_group">{{
-                    t("hop_plan.outside_group")
-                  }}</small>
-                </th>
-                <td v-for="kind in doseKinds" :key="kind" :class="kind" role="cell">
-                  <span class="dose-label" aria-hidden="true">{{ t(`hop_plan.${kind}`) }}</span>
-                  <span>
-                    {{ doseText(row, index, kind) }}
-                    <small
-                      v-if="
-                        (kind === 'label' || kind === 'aged') &&
-                        calculation?.[kind] &&
-                        !proposed(calculation[kind]) &&
-                        calculation[kind].grams[index] != null
-                      "
-                    >
-                      {{ t("hop_plan.fallback_dose") }}
-                    </small>
-                  </span>
-                </td>
-              </tr>
-            </tbody>
-          </table>
           <ha-expansion-panel
             v-if="basisVisible || basisPresented"
             v-show="basisVisible"
             ref="basisPanel"
             :header="t('hop_plan.basis')"
           >
+            <template v-if="calculation">
+              <div
+                v-if="
+                  alternatives.length ||
+                  originalRange ||
+                  (calculation.original.ibu_42 !== undefined &&
+                    calculation.original.ibu_42 !== calculation.current.ibu_42)
+                "
+                class="forecasts"
+              >
+                <h5>{{ t("hop_plan.compare_forecasts") }}</h5>
+                <section
+                  v-if="
+                    originalRange ||
+                    (calculation.original.ibu_42 !== undefined &&
+                      calculation.original.ibu_42 !== calculation.current.ibu_42)
+                  "
+                >
+                  <p class="forecast-line">
+                    <span>{{ t("hop_plan.original_comparison") }}</span>
+                    <strong v-if="calculation.original.ibu_42 !== undefined">
+                      {{ forecastText(calculation.original) }}
+                    </strong>
+                  </p>
+                  <p v-if="originalRange">{{ rangeText(originalRange) }}</p>
+                </section>
+                <template v-for="kind in alternatives" :key="kind">
+                  <section v-if="calculation[kind]">
+                    <p class="forecast-line">
+                      <strong>
+                        {{ t(`hop_plan.${kind}`) }}
+                        <template v-if="!proposed(calculation[kind])">
+                          · {{ t("hop_plan.fallback_dose") }}
+                        </template>
+                      </strong>
+                      <strong
+                        v-if="kind === 'aged' && calculation.aged?.forecast.ibu_42 !== undefined"
+                      >
+                        {{ forecastText(calculation.aged.forecast) }}
+                      </strong>
+                    </p>
+                    <p
+                      v-if="
+                        kind === 'aged' &&
+                        calculation.direction === 'neutral' &&
+                        calculation.label &&
+                        applicable('label', calculation.label)
+                      "
+                    >
+                      {{ t("hop_plan.neutral") }}
+                    </p>
+                    <template v-else>
+                      <p>
+                        {{
+                          t("hop_plan.search_status", {
+                            status:
+                              t(`hop_plan.${calculation[kind].status}`) ?? calculation[kind].status,
+                          })
+                        }}
+                      </p>
+                      <p v-if="calculation[kind].improved_at_limit">
+                        {{ t("hop_plan.capped_improvement") }}
+                      </p>
+                      <p v-if="kind === 'aged'">
+                        {{ t(`hop_plan.aging_${agingDirection}`) }}
+                      </p>
+                    </template>
+                    <p
+                      v-if="
+                        kind === 'label' &&
+                        calculation.label?.scenario_forecast.ibu_42 !== undefined
+                      "
+                      class="forecast-line"
+                    >
+                      <span>{{ t("hop_plan.conditional") }}</span>
+                      <strong>{{ forecastText(calculation.label.scenario_forecast) }}</strong>
+                    </p>
+                    <p v-if="calculation.scenario_ranges?.[kind]?.bounds">
+                      {{ rangeText(calculation.scenario_ranges[kind], kind === "label") }}
+                    </p>
+                    <p
+                      v-if="kind === 'label' && calculation.label?.forecast.ibu_42 !== undefined"
+                      class="forecast-line"
+                    >
+                      <span>{{ t("hop_plan.real_forecast") }}</span>
+                      <strong>{{ forecastText(calculation.label.forecast) }}</strong>
+                    </p>
+                  </section>
+                </template>
+              </div>
+            </template>
+            <h5 v-if="dosesChanged || doseKinds.length > 2">{{ t("hop_plan.compare_doses") }}</h5>
+            <table
+              v-if="dosesChanged || doseKinds.length > 2"
+              class="dose-comparison"
+              role="table"
+              :aria-label="t('hop_plan.compare_doses')"
+            >
+              <thead role="rowgroup">
+                <tr role="row">
+                  <th scope="col" role="columnheader">{{ t("hop_plan.addition") }}</th>
+                  <th v-for="kind in doseKinds" :key="kind" scope="col" role="columnheader">
+                    {{ t(`hop_plan.${kind}`) }}
+                  </th>
+                </tr>
+              </thead>
+              <tbody role="rowgroup">
+                <tr v-for="(row, index) in rows" :key="row.dose.recipe_addition_index" role="row">
+                  <th scope="row" role="rowheader">
+                    <span>{{ row.source.original.name }}</span>
+                    <span v-if="row.dose.variety !== row.source.original.name">
+                      → {{ row.dose.variety }}</span
+                    >
+                    <small>{{ timing(row.source.original) }}</small>
+                    <small v-if="!row.dose.in_correction_group">{{
+                      t("hop_plan.outside_group")
+                    }}</small>
+                  </th>
+                  <td v-for="kind in doseKinds" :key="kind" :class="kind" role="cell">
+                    <span class="dose-label" aria-hidden="true">{{ t(`hop_plan.${kind}`) }}</span>
+                    <span>
+                      {{ doseText(row, index, kind) }}
+                      <small
+                        v-if="
+                          (kind === 'label' || kind === 'aged') &&
+                          calculation?.[kind] &&
+                          !proposed(calculation[kind]) &&
+                          calculation[kind].grams[index] != null
+                        "
+                      >
+                        {{ t("hop_plan.fallback_dose") }}
+                      </small>
+                    </span>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
             <p v-if="rows.some((row) => row.source.correctable)">
               {{ t("hop_plan.correction_hint") }}
             </p>
@@ -1159,6 +1187,9 @@ const showRange = useDelayedPending(() => rangePending.value);
               <p v-else-if="passportBasis(passport)">{{ passportBasis(passport) }}</p>
             </section>
             <template v-if="calculation">
+              <p v-if="authorIbu?.value !== undefined">
+                {{ t("hop_plan.author") }} · {{ quantities.quantity(authorIbu, "recipeTarget") }}
+              </p>
               <p>
                 {{ t("hop_plan.editor_smph") }} · {{ calculation.model }} ·
                 {{ t("hop_plan.beer_age_assumption") }}
@@ -1359,7 +1390,7 @@ section {
 }
 .dose-fields {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11em), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8ch), 1fr));
   gap: var(--ha-space-2, 8px);
   align-items: start;
 }
@@ -1418,6 +1449,9 @@ ha-checkbox.correction::part(label) {
   display: grid;
   gap: var(--ha-space-2, 8px);
   grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.bitterness > :nth-child(2) {
+  text-align: end;
 }
 .bitterness :is(strong, small) {
   display: block;
@@ -1501,5 +1535,23 @@ ha-checkbox.correction::part(label) {
   .dose-label {
     display: inline;
   }
+}
+.editor-metrics,
+.calculation-details {
+  display: grid;
+  gap: var(--ha-space-2, 8px);
+}
+.forecast-heading {
+  font-size: inherit;
+}
+.range-action {
+  min-block-size: 24px;
+}
+.range-action ha-spinner {
+  --ha-spinner-size: 24px;
+}
+.editor-metrics {
+  padding-block-end: var(--ha-space-3, 12px);
+  border-block-end: 1px solid var(--divider-color);
 }
 </style>

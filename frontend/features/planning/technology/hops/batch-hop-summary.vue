@@ -302,6 +302,10 @@ function snapshotIssue(snapshot: PackageSnapshot) {
   gap: var(--ha-space-2, 8px);
   grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
 }
+.summary-bitterness {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.summary-bitterness > :nth-child(2),
 .summary-line > :last-child:not(:first-child) {
   text-align: end;
 }

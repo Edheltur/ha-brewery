@@ -31,4 +31,14 @@ export async function setupScene(card, setup) {
     start.click();
     await control(card, "fieldset.carbonation form");
   }
+  if (setup === "hop-editor" || setup === "hop-search") {
+    const edit = await control(card, ".hop-editor-trigger");
+    edit.click();
+    await control(card, ".editor .dose");
+    if (setup === "hop-search") {
+      const search = await control(card, ".hop-search");
+      search.click();
+      await control(card, ".recommendation");
+    }
+  }
 }

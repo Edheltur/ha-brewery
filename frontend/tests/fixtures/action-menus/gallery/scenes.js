@@ -2,7 +2,7 @@
 /** @typedef {import("../../../../app/navigation/card-navigation").ScreenContext} ScreenContext */
 /** @typedef {{screen: Screen, context?: ScreenContext}} Entry */
 /** @typedef {{id: string, title: [string, string], fixture?: string, entries?: Entry[],
- * card?: "brewery-hop-packages-card", setup?: "measurement" | "new-session"}} Scene */
+ * card?: "brewery-hop-packages-card", setup?: "measurement" | "new-session" | "hop-editor" | "hop-search"}} Scene */
 
 /** @type {Entry} */
 const catalog = { screen: { name: "catalog" } };
@@ -32,6 +32,21 @@ const carbonation = (sessionId) => [
 ];
 const carbonationFixture = "batch=completed&carbonationActions&primingVisual";
 const measurements = "brew&measurements&measurementStage=boil";
+
+/** @param {string} state @param {Scene["title"]} title @returns {Scene} */
+function hopping(state, title) {
+  const saved = state === "saved" || state === "outdated";
+  const search = ["recommendation", "limit", "unknown-aging"].includes(state);
+  return {
+    id: `hop-plan-${state}`,
+    title,
+    fixture:
+      `batch=planned&hopRange&assignedHopRange&hopGallery=${state}` +
+      (state === "no-packages" ? "&noHopPackages" : ""),
+    entries: [planning("technology")],
+    ...(saved ? {} : { setup: search ? "hop-search" : "hop-editor" }),
+  };
+}
 
 /** @type {{title: [string, string], scenes: Scene[]}[]} */
 export const groups = [
@@ -86,6 +101,21 @@ export const groups = [
         fixture: "batch=completed&fermentationPair",
         entries: [planning("fermentation")],
       },
+    ],
+  },
+  {
+    title: ["Hopping", "Охмеление"],
+    scenes: [
+      hopping("ready", ["Current hop plan", "Текущий план охмеления"]),
+      hopping("recommendation", ["Dose recommendation", "Рекомендация навесок"]),
+      hopping("limit", ["Improvement at the limit", "Компромисс на пределе"]),
+      hopping("no-packages", ["Manual plan without packages", "Ручной план без пачек"]),
+      hopping("unknown-aging", ["Unknown aging factor", "Неизвестный фактор старения"]),
+      hopping("partial-range", ["Partial IBU range", "Неполный диапазон IBU"]),
+      hopping("updating", ["Background IBU range", "Фоновый расчёт диапазона IBU"]),
+      hopping("retry", ["IBU range timed out", "Тайм-аут расчёта диапазона IBU"]),
+      hopping("saved", ["Saved hop plan", "Сохранённый план охмеления"]),
+      hopping("outdated", ["Outdated hop plan", "Устаревший план охмеления"]),
     ],
   },
   {
