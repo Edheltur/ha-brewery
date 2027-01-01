@@ -52,9 +52,11 @@ done
 
 node frontend/tests/visual/gallery.cjs "$base" http://127.0.0.1:48185/ | tee "$output/smoke.jsonl"
 
+node frontend/tests/visual/gallery-theme.cjs "$base" "$output/theme" | tee "$output/theme.jsonl"
+
 # Same scenarios, cache handling and Resource Timing window as BREW-0362.
 for run in 1 2 3; do
-  BREW_PREVIEW_CACHE=1 BREW_POC_SCENARIOS=recipe,selector,measurement \
+  BREW_PREVIEW_CACHE=1 BREW_POC_STANDALONE_THEME=1 BREW_POC_SCENARIOS=recipe,selector,measurement \
     node frontend/tests/visual/preview-poc.cjs "$base"
 done | tee "$output/cold-warm.jsonl"
 

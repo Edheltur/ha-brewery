@@ -119,24 +119,22 @@ def prepare(root, frontend, card, numeric_rows, measurement_states):
             raise ValueError(f"Expected one HA declaration for --{token}: {values}")
         declarations.append(f"--{token}:{values.pop()};")
     (root / "ha-focus.css").write_text("html{" + "".join(declarations) + "}")
-    # Contrast checks need the actual HA theme, including the Web Awesome mapping.
-    theme_blocks = re.findall(r"`(html\{[^{}`]+\})`", source)
-    theme_tokens = (
-        "--primary-text-color:",
-        "--ha-color-black:",
-        "--ha-color-focus:",
-        "--wa-color-brand-fill-loud:",
-    )
+    # Export HA's root rules, including the first rule of templates that
+    # continue with media queries or interpolated document styles.
+    theme_blocks = re.findall(r"`(html\{--[^{}`]+\})", source)
     for theme in ("light", "dark"):
-        tokens = (
-            *theme_tokens[:3],
-            *(
-                ("--ha-color-text-primary:var(--white-color)",)
-                if theme == "dark"
-                else ()
-            ),
-            theme_tokens[-1],
-        )
+        tokens = [
+            "--primary-text-color:",
+            "--ha-color-black:",
+            "--ha-color-focus:",
+            "--ha-border-width-sm:",
+            "--ha-font-family-body:",
+            "--wa-focus-ring-style:",
+            "--wa-color-brand-fill-loud:",
+        ]
+        if theme == "dark":
+            tokens[1:1] = ["--primary-background-color:#111;"]
+            tokens[4:4] = ["--ha-color-text-primary:var(--white-color)"]
         styles = []
         for token in tokens:
             matches = [

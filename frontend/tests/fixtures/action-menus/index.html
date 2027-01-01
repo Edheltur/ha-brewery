@@ -4,6 +4,21 @@
 <style>
   body {
     margin: 0;
+  }
+  /* Use HA's darker brand tone for quiet actions on the light demo surface. */
+  html.standalone-theme-light {
+    --ha-color-on-primary-quiet: var(--ha-color-primary-30);
+  }
+  body.standalone-theme {
+    color: var(--primary-text-color);
+    background-color: var(--primary-background-color);
+    font-family: var(--ha-font-family-body);
+    color-scheme: light;
+  }
+  body.standalone-theme.dark {
+    color-scheme: dark;
+  }
+  body:not(.standalone-theme) {
     font-family: sans-serif;
     --primary-text-color: #222;
     --secondary-text-color: #555;
@@ -21,7 +36,7 @@
     --ha-color-on-danger-quiet: #ab1515;
     --wa-color-danger-on-quiet: #ab1515;
   }
-  body.dark {
+  body.dark:not(.standalone-theme) {
     background: #151515;
     color-scheme: dark;
     --primary-text-color: #eee;

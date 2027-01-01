@@ -289,7 +289,9 @@ async function parity(browser, reference, id, query, selector) {
     const gallery = await context.newPage();
     const existing = await context.newPage();
     await gallery.goto(route(id));
-    await existing.goto(new URL(query, reference).href);
+    const referenceUrl = new URL(query, reference);
+    referenceUrl.searchParams.set("standaloneTheme", "");
+    await existing.goto(referenceUrl.href);
     const fingerprint = async (page) => {
       const part = page.locator(cardSelector).locator(selector).first();
       await part.locator("ha-button, ha-list-item-button").first().waitFor();
