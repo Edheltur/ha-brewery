@@ -502,8 +502,23 @@ class BrewWebSocketTest(WebSocketTestCase):
         def timing(minutes: int) -> dict[str, Any]:
             return {"use": "add_to_boil", "time": {"unit": "min", "value": minutes}}
 
+        malt = self.original["ingredients"]["fermentable_additions"][0]
         recipe["ingredients"] = {
             **self.original["ingredients"],
+            "fermentable_additions": [
+                {
+                    **malt,
+                    "name": "Initial malt",
+                    "amount": {"unit": "kg", "value": 5.75},
+                    "timing": {**timing(0), "use": "add_to_mash"},
+                },
+                {
+                    **malt,
+                    "name": "Delayed malt",
+                    "amount": {"unit": "kg", "value": 0.7},
+                    "timing": {**timing(10), "use": "add_to_mash"},
+                },
+            ],
             "hop_additions": [
                 {
                     "name": name,
@@ -542,6 +557,7 @@ class BrewWebSocketTest(WebSocketTestCase):
         self.assertTrue(imported["success"], imported)
         started = await self._start_brew_for_ws(
             recipe_id=imported["result"]["recipe"]["id"],
+            mash=25,
             instruments=("hydrometer_sg_20c", "ph818"),
         )
         batch_id = started["batch"]["id"]
@@ -634,7 +650,12 @@ class BrewWebSocketTest(WebSocketTestCase):
         validator.evolve(
             schema={**validator.schema, "$ref": "#/$defs/BrewState"}
         ).validate(state)
-        self.assertGreater(state["stage_program"]["initial_grain"]["value"], 0)
+        self.assertEqual(
+            state["stage_program"]["mash_water"], {"unit": "l", "value": 25}
+        )
+        self.assertEqual(
+            state["stage_program"]["initial_grain"], {"unit": "kg", "value": 5.75}
+        )
         self.assertEqual(
             state["stage_program"]["initial_other_additions"],
             [
@@ -657,7 +678,14 @@ class BrewWebSocketTest(WebSocketTestCase):
         revision = state["revision"]
         state = (await execute("start_mashing"))["result"]["state"]
         self.assertEqual(state["stage"], "mashing")
-        self.assertNotIn("add_malt", {action["name"] for action in state["commands"]})
+        [add_malt] = [
+            action for action in state["commands"] if action["name"] == "add_malt"
+        ]
+        self.assertEqual(add_malt["parameters"]["recipe_addition_indices"], [1])
+        [delayed_malt] = [row for row in state["additions"] if row["kind"] == "malt"]
+        self.assertEqual(delayed_malt["index"], 1)
+        self.assertEqual(delayed_malt["amount"], {"unit": "kg", "value": 0.7})
+        self.assertEqual(delayed_malt["from_start_seconds"], 600)
         [add_hop] = [
             action for action in state["commands"] if action["name"] == "add_hop"
         ]
