@@ -429,11 +429,11 @@ const portions = computed(() => {
   return brew && "journal" in brew ? fermentationPortions(brew.journal) : [];
 });
 defineExpose({
-  overviewFermentation: computed(() => ({
-    batchId: id,
-    portions: portions.value,
-    visible: tab.value === "overview",
-  })),
+  overviewFermentation: computed(() =>
+    batch.value
+      ? { batchId: id, portions: portions.value, visible: tab.value === "overview" }
+      : undefined,
+  ),
   pending: computed(
     () => pending.value || technologyBlocked() || carbonation.value?.navigationBlocked,
   ),

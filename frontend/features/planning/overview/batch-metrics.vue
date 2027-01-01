@@ -54,12 +54,21 @@ const buttons = computed(() => {
       name?.trim() || `${i18n.value.t("brew.journal.types.transfer.title")} ${index + 1}`,
   );
   const recipe = i18n.value.t("ui.planning.metrics.recipe") ?? "";
+  const reserved = new Set([recipe, ...names]);
+  const used = new Set([recipe]);
   return [
     { value: recipeKey, label: recipe },
     ...props.portions.map(({ id }, index) => {
       const name = names[index] ?? "";
-      const duplicate = name === recipe || names.indexOf(name) !== names.lastIndexOf(name);
-      return { value: portionKey(id), label: duplicate ? `${name} (${index + 1})` : name };
+      let label = name;
+      if (name === recipe || names.indexOf(name) !== names.lastIndexOf(name)) {
+        let suffix = index + 1;
+        do {
+          label = `${name} (${suffix++})`;
+        } while (reserved.has(label) || used.has(label));
+      }
+      used.add(label);
+      return { value: portionKey(id), label };
     }),
   ];
 });

@@ -31,13 +31,21 @@ const longName =
   language === "ru"
     ? "Ферментер с длинным совпадающим названием"
     : "Fermenter with a long duplicate name";
-const metricNames = [longName, longName, language === "ru" ? "Резерв" : "Spare"];
+const metricNames = [
+  longName,
+  longName,
+  `${longName} ${language === "ru" ? "в резерве" : "in reserve"}`,
+];
 export function fermentationJournal() {
   if (params.has("fermentationPair")) {
     const linked = !scene && sessionStorage.getItem("fixture-fermentation-linked");
     const names =
       language === "ru" ? ["Корнелиус №1", "Корнелиус №2"] : ["Cornelius #1", "Cornelius #2"];
-    return [...names, ...(metrics ? metricNames : [])].map((name, index) => ({
+    const portions =
+      metrics && new URLSearchParams(location.search).has("singleFermenter")
+        ? [metricNames[2]]
+        : [...names, ...(metrics ? metricNames : [])];
+    return portions.map((name, index) => ({
       id: `fixture-portion-${index}`,
       type: "fermenter_preparation",
       stage: "prepare_in_fermenter",
