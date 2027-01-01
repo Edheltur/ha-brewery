@@ -1,5 +1,6 @@
 import { params, recipe } from "./scenario.js";
 const hopGallery = params.get("hopGallery");
+let outdatedGallery = hopGallery === "outdated";
 const galleryRange = { bounds: { lower_ibu: 21.3, upper_ibu: 23.8 }, coverage: "27/27" };
 const hopPassport = params.has("hopPassport");
 export const hopRange = params.has("hopRange") || hopPassport;
@@ -238,7 +239,7 @@ export function hopPlanningFields(rangeReadback) {
   return {
     ...(hopRange && {
       effective_recipe:
-        assignedRange && rangeReadback && hopGallery !== "outdated"
+        assignedRange && rangeReadback && !outdatedGallery
           ? {
               ...recipe,
               beerjson: {
@@ -265,11 +266,10 @@ export function hopPlanningFields(rangeReadback) {
             dose: rangeReadback.additions[index],
           }))
         : [{ original: rangeHop, dose: rangeDose, correctable: true }],
-      hop_plan_status:
-        hopGallery === "outdated" ? "outdated" : savedRangePlan ? "current" : "recipe",
-      ...(hopGallery === "outdated" && { hop_plan_outdated: true }),
+      hop_plan_status: outdatedGallery ? "outdated" : savedRangePlan ? "current" : "recipe",
+      ...(outdatedGallery && { hop_plan_outdated: true }),
       ...(savedRangePlan?.forecast &&
-        hopGallery !== "outdated" && {
+        !outdatedGallery && {
           effective_hop_ibu: savedRangePlan.forecast.baseline_ibu,
           ...(savedRangePlan.forecast.range && {
             effective_hop_range: savedRangePlan.forecast.range,
@@ -614,6 +614,7 @@ export const hopHandlers = {
           },
         }),
     };
+    outdatedGallery = false;
     return {
       batch: { id: "batch-1", hop_plan: structuredClone(savedRangePlan) },
       revision: ++hopPlanRevision,

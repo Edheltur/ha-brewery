@@ -28,6 +28,7 @@ async function open(page, url, language, dark, mode) {
     const result = card.locator(".calculation");
     const check = async () => {
       await result
+        .locator(".editor-metrics")
         .getByText(ru ? /Авторская оценка.*28 IBU/ : /Author's estimate.*28 IBU/)
         .waitFor();
       const reasons = noPackages
@@ -817,7 +818,7 @@ const editorQa = {
     }
     const rows = card.locator(".editor .dose");
     await card
-      .locator(".calculation")
+      .locator(".editor-metrics")
       .getByText(/28 IBU/)
       .waitFor();
     const result = card.locator(".calculation");

@@ -1390,9 +1390,12 @@ section {
 }
 .dose-fields {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8ch), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11em), 1fr));
   gap: var(--ha-space-2, 8px);
   align-items: start;
+}
+.dose-fields:has(> .package) {
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
 }
 .variety-field,
 .variety-field ha-input {
