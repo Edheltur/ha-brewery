@@ -66,11 +66,11 @@ export function useHopPlanFormat() {
       .join(" · ");
   }
 
-  function snapshotBasisLines(snapshot: PackageSnapshot, includePassport = true) {
+  function snapshotBasis(snapshot: PackageSnapshot) {
     const { aging, passport } = snapshot;
-    const material = includePassport ? passportBasis(passport) : "";
+    const material = passportBasis(passport);
     const assessed = t("hop_plan.estimated_on", { date: civilDate(snapshot.evaluated_on) });
-    if (!aging) return [material, assessed, unavailableAging(snapshot)].filter(Boolean);
+    if (!aging) return [material, assessed, unavailableAging(snapshot)].filter(Boolean).join(" · ");
     const { retail_storage: retail, home_storage: home } = passport.facts;
     const temperature = (value: number) => `${format.value(value)} °C`;
     return [
@@ -101,11 +101,9 @@ export function useHopPlanFormat() {
             ? t(`hop_passport.${home.packaging}`)
             : t("hop_passport.packaging_default"),
         ].join(" · ")}`,
-    ].filter((line): line is string => Boolean(line));
-  }
-
-  function snapshotBasis(snapshot: PackageSnapshot, includePassport = true) {
-    return snapshotBasisLines(snapshot, includePassport).join(" · ");
+    ]
+      .filter(Boolean)
+      .join(" · ");
   }
 
   function ibuText(ibu?: number) {
@@ -154,7 +152,6 @@ export function useHopPlanFormat() {
     civilDate,
     summaryDose,
     passportBasis,
-    snapshotBasisLines,
     snapshotBasis,
     ibuText,
     timing,

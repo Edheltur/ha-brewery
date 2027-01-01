@@ -208,15 +208,18 @@ async function profile(browser, width, language, theme, scene) {
       const field = card.locator(".editor .dose ha-input").first();
       const input = field.locator("input");
       samples.input = await contrast(input, `${name} HA input`);
-      assert.notDeepEqual(samples.input.background, samples.heading.background);
+      assert.equal(await field.getAttribute("appearance"), "outlined");
+      assert.ok((await field.boundingBox()).height >= 44);
+      await input.focus();
+      assert.equal(await input.evaluate((node) => node === node.getRootNode().activeElement), true);
       await field.scrollIntoViewIfNeeded();
       await page.screenshot({ path: join(output, `${name}-input.png`) });
-      const apply = card.getByRole("button", {
-        name: language === "ru" ? "Применить навески" : "Apply doses",
+      const search = card.getByRole("button", {
+        name: language === "ru" ? "Подобрать навески" : "Find hop doses",
         exact: true,
       });
-      samples.button = await contrast(apply, `${name} HA button`);
-      await apply.scrollIntoViewIfNeeded();
+      samples.button = await contrast(search, `${name} HA button`);
+      await search.scrollIntoViewIfNeeded();
     } else if (scene.endsWith("-empty")) {
       const ru = language === "ru";
       const fermentation = scene === "fermentation-empty";

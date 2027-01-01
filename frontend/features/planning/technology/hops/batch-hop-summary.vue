@@ -14,8 +14,7 @@ type PackageSnapshot =
   Commands["brewery/batches/preview_hop_calculation"]["result"]["draft"]["packages"][string];
 const props = defineProps<{ batch: Batch }>();
 const { i18n } = useRecipeScreenUi();
-const { t, quantities, summaryDose, snapshotBasis, passportBasis, ibuText, timing, quantity } =
-  useHopPlanFormat();
+const { t, quantities, summaryDose, passportBasis, ibuText, timing } = useHopPlanFormat();
 const summary = computed(() => {
   const recipe =
     props.batch.effective_recipe ??
@@ -37,7 +36,6 @@ const summaryForecast = computed(() => props.batch.effective_hop_ibu);
 const summaryTarget = computed(() =>
   correction.value ? activePlan.value?.forecast?.baseline_ibu : activePlan.value?.target_ibu,
 );
-const summaryBasis = computed(() => correction.value?.forecast ?? activePlan.value?.forecast);
 const knownIssues = computed(() => {
   const reason = activePlan.value?.unavailable_reason;
   return reason && reason !== "manual_plan"
@@ -47,15 +45,6 @@ const knownIssues = computed(() => {
 const activeAdditions = computed(
   () => new Map(activePlan.value?.additions.map((dose) => [dose.recipe_addition_index, dose])),
 );
-
-const referenceRows = computed(() => {
-  const pinned = referenceOnly.value ? saved.value : undefined;
-  return (pinned?.additions ?? []).map((dose) => ({
-    dose,
-    timing: timing(pinned?.basis?.additions?.[dose.recipe_addition_index] ?? {}),
-    selection: selection(dose.variety, dose.package_id),
-  }));
-});
 
 function selection(name: string, id?: string) {
   const snapshot = id ? saved.value?.packages[id] : undefined;
@@ -96,10 +85,10 @@ type Selection = NonNullable<ReturnType<typeof selection>>;
 const displayAlpha = computed(() =>
   distinguishHopAlpha(
     quantities.value,
-    [
-      ...activeSnapshots.value.map((row) => row.selection),
-      ...referenceRows.value.flatMap((row) => (row.selection ? [row.selection] : [])),
-    ].map(({ name, snapshot }) => [name, snapshot.passport.facts.declared_aa_pct]),
+    activeSnapshots.value.map(({ selection: { name, snapshot } }) => [
+      name,
+      snapshot.passport.facts.declared_aa_pct,
+    ]),
   ),
 );
 
@@ -112,10 +101,6 @@ const packageLabels = computed(() => {
     groups.set(key, group);
   }
   for (const { hop, selection } of activeSnapshots.value) add(selection, timing(hop));
-  for (const row of referenceRows.value) {
-    if (row.selection) add(row.selection, row.timing);
-  }
-
   const labels = new Map<string, string>();
   const numbering = new Set<string>();
   for (const group of groups.values()) {
@@ -158,12 +143,6 @@ function packageLabel(pack: Selection) {
   return [snapshotAA(pack), packageLabels.value.get(pack.id)].filter(Boolean).join(" · ");
 }
 
-function packageBasis(pack: Selection) {
-  const { snapshot, id } = pack;
-  const repeated = packageLabels.value.get(id) === passportBasis(snapshot.passport);
-  return [packageLabel(pack), snapshotBasis(snapshot, !repeated)].filter(Boolean).join(" · ");
-}
-
 function snapshotIssue(snapshot: PackageSnapshot) {
   if (snapshot.aging) return;
   const reason = hopAgingReason(snapshot.unavailable_reason);
@@ -190,7 +169,7 @@ function snapshotIssue(snapshot: PackageSnapshot) {
       {{ t(batch.hop_plan_outdated ? "hop_plan.summary_outdated" : "hop_plan.reference") }}
     </p>
     <HopRangeResult
-      v-if="summaryForecast !== undefined && batch.effective_hop_range"
+      v-if="batch.effective_hop_range"
       :range="batch.effective_hop_range"
       :markers="{ forecast: summaryForecast, target: summaryTarget }"
     />
@@ -236,50 +215,6 @@ function snapshotIssue(snapshot: PackageSnapshot) {
         </div>
       </div>
     </div>
-
-    <ha-expansion-panel
-      v-if="summaryBasis || activeSnapshots.length || (referenceOnly && saved)"
-      :header="t('hop_plan.basis')"
-    >
-      <p v-if="summaryBasis">
-        {{ summaryBasis.model_version }} · {{ t("hop_plan.beer_age_assumption") }}
-      </p>
-      <p v-if="batch.effective_hop_range">{{ t("hop_plan.saved_range_basis") }}</p>
-      <p v-for="{ index, hop, selection } in activeSnapshots" :key="index">
-        <strong>{{ hop.name }}</strong>
-        <template v-if="timing(hop)"> · {{ timing(hop) }}</template>
-        · {{ packageBasis(selection) }}
-      </p>
-      <template v-if="referenceOnly && saved">
-        <h4>{{ t("hop_plan.reference_details") }}</h4>
-        <p v-if="saved.forecast">
-          {{ t("hop_plan.saved_forecast") }} · {{ ibuText(saved.forecast.baseline_ibu) }} ·
-          {{ saved.forecast.model_version }}
-        </p>
-        <HopRangeResult v-if="saved.forecast?.range" :range="saved.forecast.range" />
-        <p v-if="saved.forecast?.range">{{ t("hop_plan.saved_range_basis") }}</p>
-        <p
-          v-for="{ dose, timing: pinnedTiming, selection } in referenceRows"
-          :key="dose.recipe_addition_index"
-          class="reference-addition"
-        >
-          <strong>{{ dose.variety }}</strong>
-          <template v-if="pinnedTiming"> · {{ pinnedTiming }}</template>
-          <template v-if="dose.unsupported_amount">
-            · {{ quantity(dose.unsupported_amount) }}</template
-          >
-          <template v-else-if="dose.grams !== undefined">
-            · {{ summaryDose({ unit: "g", value: dose.grams }) }}
-          </template>
-          <template v-if="selection">
-            <template v-if="selection.snapshot.passport.facts.name !== dose.variety">
-              · {{ selection.snapshot.passport.facts.name }}
-            </template>
-            · {{ packageBasis(selection) }}
-          </template>
-        </p>
-      </template>
-    </ha-expansion-panel>
   </div>
 </template>
 

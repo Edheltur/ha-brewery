@@ -145,21 +145,31 @@ export function useHopDraft() {
     conflictedPackage.value = id;
   }
 
-  function applyGrams(
-    grams: readonly (number | null | undefined)[],
-    format: (value: number) => string,
-  ) {
-    for (const [index, row] of (rows.value ?? []).entries()) {
+  function adjustable(row: Row) {
+    return (
+      row.source.correctable &&
+      !row.dose.unsupported_amount &&
+      (row.source.original.amount?.value ?? 0) > 0
+    );
+  }
+
+  function applyGrams(grams: readonly (number | null)[], format: (value: number) => string) {
+    const current = rows.value;
+    if (!current || grams.length !== current.length) return false;
+    const next = [...current];
+    for (const [index, row] of current.entries()) {
       const proposed = grams[index];
-      if (
-        proposed != null &&
-        !row.dose.unsupported_amount &&
-        proposed !== parseDecimal(row.grams)
-      ) {
-        row.grams = format(proposed);
-        row.editedGrams = false;
+      if (row.dose.unsupported_amount) {
+        if (proposed !== null) return false;
+        continue;
       }
+      if (proposed == null || !Number.isFinite(proposed) || proposed < 0) return false;
+      if (proposed === parseDecimal(row.grams)) continue;
+      if (!adjustable(row) || !row.dose.in_correction_group) return false;
+      next[index] = { ...row, grams: format(proposed), editedGrams: true };
     }
+    if (next.some((row, index) => row !== current[index])) rows.value = next;
+    return true;
   }
 
   function closeDraft() {
@@ -179,6 +189,7 @@ export function useHopDraft() {
     reviewAgainst,
     markPassportConflict,
     applyGrams,
+    adjustable,
     conflictedPackage,
     assignmentChanged,
     currentPin,
