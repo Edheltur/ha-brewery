@@ -257,12 +257,14 @@ if (nonGrainReport === "split") {
     ],
   };
 }
+// The optional reference profile uses the owner's measured-wort example.
+const hopReference = brewHopRefinement && params.has("hopReference");
 const brewHopBasis = {
-  post_boil_l: 28,
-  volume_source: "plan",
-  post_boil_sg: 1.047,
-  density_source: "plan",
-  post_boil_ph: 5.2,
+  post_boil_l: hopReference ? 25.5 : 28,
+  volume_source: "balance",
+  post_boil_sg: hopReference ? 1.0779 : 1.047,
+  density_source: "balance",
+  post_boil_ph: hopReference ? 5.3 : 5.2,
   ph_source: "sample",
 };
 if (brewHopRefinement) {
@@ -270,19 +272,21 @@ if (brewHopRefinement) {
     ...snapshot("pre_boil"),
     hop_refinement: {
       basis: brewHopBasis,
-      target_ibu_42: 26.1,
-      current: { status: "available", ibu_42: 25.3 },
+      target_ibu_42: hopReference ? 17.8 : 26.1,
+      current: { status: "available", ibu_42: hopReference ? 17.6 : 25.3 },
       rows: [
         {
           index: 0,
-          name: "Northern Brewer Cascade with a long cultivar designation",
-          grams: 31.5,
+          name: hopReference
+            ? "Magnum"
+            : "Northern Brewer Cascade with a long cultivar designation",
+          grams: hopReference ? 20.3 : 31.5,
           timing: { use: "add_to_boil", time: { value: 60, unit: "min" } },
         },
         {
           index: 1,
-          name: "Saaz",
-          grams: 12.34,
+          name: hopReference ? "East Kent Golding" : "Saaz",
+          grams: hopReference ? 15 : 12.34,
           timing: { use: "add_to_boil", time: { value: 10, unit: "min" } },
         },
       ],
@@ -845,15 +849,20 @@ function writeRefinement(msg) {
       if (!conflict) {
         state.hop_refinement = {
           ...state.hop_refinement,
-          current: { status: "available", ibu_42: apply ? 24.9 : 25.3 },
+          current: {
+            status: "available",
+            ibu_42: apply ? (hopReference ? 17.8 : 24.9) : hopReference ? 17.6 : 25.3,
+          },
           rows: state.hop_refinement.rows.map((row) =>
-            row.index === 0 ? { ...row, grams: apply ? 35 : 31.5 } : row,
+            row.index === 0
+              ? { ...row, grams: apply ? (hopReference ? 20.6 : 35) : hopReference ? 20.3 : 31.5 }
+              : row,
           ),
         };
         state.hop_correction = apply
           ? {
               proposal_id: msg.proposal_id,
-              forecast: { baseline_ibu: 26.1 },
+              forecast: { baseline_ibu: state.hop_refinement.target_ibu_42 },
             }
           : undefined;
       }
@@ -1036,7 +1045,7 @@ export const brewHandlers = {
       basis: brewHopBasis,
       current: {
         status: "available",
-        ibu_42: hopForecasts?.current ?? (state.hop_correction ? 24.9 : 25.3),
+        ibu_42: hopForecasts?.current ?? state.hop_refinement.current.ibu_42,
       },
       current_grams: state.hop_refinement.rows.map((row) => row.grams),
       target_ibu_42: state.hop_refinement.target_ibu_42,
@@ -1044,8 +1053,8 @@ export const brewHandlers = {
         ? { reason: "unreachable" }
         : {
             proposal_id: "native-refinement",
-            proposed_grams: [35, 12.34],
-            proposed_ibu_42: hopForecasts?.proposed ?? 26.1,
+            proposed_grams: hopReference ? [20.6, 15] : [35, 12.34],
+            proposed_ibu_42: hopForecasts?.proposed ?? state.hop_refinement.target_ibu_42,
           }),
     };
   },
