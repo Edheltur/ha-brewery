@@ -102,37 +102,28 @@
 <text x="150" y="866" style="fill:#007c9e">Отмена</text>
 <text x="16" y="891" style="fill:#b3261e">Удалить паспорт</text>
 </g>
-<g transform="translate(10 514)"><rect width="360" height="690" rx="12" fill="#fff" stroke="#ddd"/><text x="16" y="28" class="h">Охмеление · редактор</text>
-<text x="16" y="58" class="m">Расчётная цель</text><text x="192" y="58" class="m">Текущий прогноз</text>
-<text x="16" y="82" class="h">25,4 IBU</text><text x="192" y="82" class="h">24,5 IBU</text>
-<text x="16" y="108" class="m">По сценариям сырья: 22,7–24,9 IBU</text>
-<text x="16" y="129" class="m">Оценка автора · 28 IBU</text>
-<g transform="translate(0 108)">
-<text x="16" y="52" class="b">Кипячение</text>
-<text x="16" y="76" class="b">Northern Brewer</text>
-<text x="16" y="96" class="m">За 60 мин до конца · по рецепту 25 г</text>
-<text x="16" y="121" class="b">AA 9,5 % → 9,1 %</text>
-<rect x="226" y="108" width="118" height="46" rx="3" fill="#eee"/><path d="M226 154h118" stroke="#777"/><text x="235" y="123" class="m">Навеска</text><text x="335" y="142" text-anchor="end">28,4 г</text>
-<text x="16" y="168" class="b" style="fill:#007c9e" text-anchor="start">Заменить пачку</text>
-<rect x="16" y="182" width="17" height="17" rx="2" fill="#007c9e" stroke="#007c9e"/><path d="M19 190l4 4 7-8" fill="none" stroke="#fff" stroke-width="2"/><text x="43" y="196">Подбирать навеску</text>
-<path d="M16 214H344" stroke="#ddd"/>
-<text x="16" y="239" class="b">East Kent Goldings</text>
-<text x="16" y="259" class="m">За 10 мин до конца · по рецепту 15 г</text>
-<text x="16" y="284" class="b">AA 5,5 % → 5,2 %</text>
-<rect x="226" y="271" width="118" height="46" rx="3" fill="#eee"/><path d="M226 317h118" stroke="#777"/><text x="235" y="286" class="m">Навеска</text><text x="335" y="305" text-anchor="end">15 г</text>
-<text x="16" y="331" class="b" style="fill:#007c9e" text-anchor="start">Заменить пачку</text>
-<rect x="16" y="345" width="17" height="17" rx="2" fill="#fff" stroke="#777"/><text x="43" y="359">Подбирать навеску</text>
-</g>
-<rect x="16" y="480" width="172" height="32" rx="16" fill="#fff" stroke="#007c9e"/>
-<text x="102" y="501" text-anchor="middle" style="fill:#007c9e">Подобрать навески</text>
-<text x="16" y="535" class="b">Рекомендованные навески</text>
-<text x="16" y="555">Northern Brewer · 28,4 → 29,3 г</text>
-<text x="16" y="575" class="m">Прогноз на выбранном сырье · 25,4 IBU</text>
-<text x="16" y="599" class="b" style="fill:#007c9e">Применить навески</text>
-<path d="M16 612H344" stroke="#ddd"/>
-<text x="16" y="634" class="b">Основания расчёта</text><text x="344" y="634" text-anchor="end">⌄</text>
-<rect x="16" y="646" width="108" height="32" rx="16" fill="#007c9e"/>
-<text x="70" y="667" class="action" text-anchor="middle">Сохранить</text><text x="150" y="667">Отмена</text>
+<g transform="translate(10 514)"><rect width="360" height="470" rx="12" fill="#fff" stroke="#ddd"/>
+<text x="16" y="28" class="h">Охмеление · редактор</text>
+<text x="16" y="54" class="m">Расчётная цель</text><text x="192" y="54" class="m">Текущий прогноз</text>
+<text x="16" y="78" class="h">16,3 IBU</text><text x="192" y="78" class="h">16,2 IBU</text><text x="344" y="78" class="m" text-anchor="end">−0,1</text>
+<text x="16" y="103" class="m">Авторская оценка · 28 IBU</text>
+<path d="M16 116H344" stroke="#ddd"/>
+<text x="16" y="138" class="b">Кипячение</text>
+<text x="16" y="161" class="b">Magnum</text><text x="16" y="180" class="m">За 60 мин до конца</text><text x="16" y="197" class="m">По рецепту: 20 г</text>
+<rect x="244" y="150" width="100" height="48" rx="4" fill="none" stroke="#777"/><rect x="253" y="145" width="59" height="11" fill="#fff"/><text x="255" y="155" class="m">Навеска</text><text x="335" y="182" text-anchor="end">20,3 г</text>
+<text x="16" y="218" class="m">α-кислоты: 12 % → 11,8 %</text>
+<text x="16" y="240" class="m" style="fill:#007c9e">Перефасовка 11.2026</text><path d="M172 239l8-8 4 4-8 8-5 1z" fill="none" stroke="#007c9e"/>
+<rect x="240" y="228" width="17" height="17" rx="2" fill="#007c9e" stroke="#007c9e"/><path d="M243 236l4 4 7-8" fill="none" stroke="#fff" stroke-width="2"/><text x="265" y="241">Подбирать</text>
+<path d="M16 255H344" stroke="#ddd"/>
+<text x="16" y="277" class="b">East Kent Golding</text><text x="16" y="296" class="m">За 10 мин до конца</text><text x="16" y="313" class="m">По рецепту: 15 г</text>
+<rect x="244" y="266" width="100" height="48" rx="4" fill="none" stroke="#777"/><rect x="253" y="261" width="59" height="11" fill="#fff"/><text x="255" y="271" class="m">Навеска</text><text x="335" y="298" text-anchor="end">15 г</text>
+<text x="16" y="334" class="m">α-кислоты: 5 % → 4,9 %</text>
+<text x="16" y="356" class="m" style="fill:#007c9e">Перефасовка 10.2026</text><path d="M172 355l8-8 4 4-8 8-5 1z" fill="none" stroke="#007c9e"/>
+<rect x="240" y="344" width="17" height="17" rx="2" fill="#fff" stroke="#777"/><text x="265" y="357">Подбирать</text>
+<path d="M16 369H344" stroke="#ddd"/>
+<rect x="16" y="377" width="172" height="32" rx="16" fill="#fff" stroke="#007c9e"/><text x="102" y="398" text-anchor="middle" style="fill:#007c9e">Подобрать навески</text><text x="204" y="398" class="m">Подобрано</text>
+<text x="16" y="427" class="b">Основания расчёта</text><text x="344" y="427" text-anchor="end">⌄</text>
+<rect x="16" y="432" width="108" height="28" rx="14" fill="#007c9e"/><text x="70" y="451" class="action" text-anchor="middle">Сохранить</text><text x="150" y="451">Отмена</text>
 </g>
 <g transform="translate(380 554)">
 <rect width="360" height="304" rx="12" fill="#fff" stroke="#ddd"/>
@@ -201,9 +192,9 @@
 <rect width="360" height="580" rx="12" fill="#fff" stroke="#ddd"/>
 <text x="16" y="28" class="h">Горечь</text>
 <text x="16" y="54" class="m">Расчётная цель</text><text x="192" y="54" class="m">Текущий прогноз</text>
-<text x="16" y="78" class="h">28 IBU</text><text x="192" y="78" class="h">24 IBU</text>
+<text x="16" y="78" class="h">28 IBU</text><text x="192" y="78" class="h">26 IBU</text>
 <text x="16" y="102" class="m">Авторская оценка · 28 IBU</text>
-<text x="16" y="122" class="m">По сценариям сырья: 23–25 IBU · 27/27</text>
+<text x="16" y="122" class="m">По сценариям сырья: 25–27 IBU · 3/27</text>
 <path d="M16 135H344" stroke="#ddd"/>
 <text x="16" y="157" class="b">Сравнение прогнозов</text>
 <text x="16" y="179" class="m">Исходные дозы</text><text x="344" y="179" class="b" text-anchor="end">24 IBU</text>
@@ -221,19 +212,18 @@
 <text x="16" y="400" class="b">Сравнение навесок</text>
 <text x="16" y="420" class="b">Magnum · 60 мин</text>
 <text x="16" y="438" class="m">Рецепт</text><text x="148" y="438" text-anchor="end">20 г</text><text x="192" y="438" class="m">По этикетке</text><text x="344" y="438" text-anchor="end">23 г</text>
-<text x="16" y="456" class="m">Со старением</text><text x="148" y="456" text-anchor="end">30 г</text><text x="192" y="456" class="m">Текущая</text><text x="344" y="456" class="b" text-anchor="end">20 г</text>
-<text x="16" y="484" class="b">Рекомендуемые навески · со старением</text>
-<text x="16" y="500" class="m">Magnum · 20 → 30 г</text>
-<rect x="16" y="507" width="328" height="32" rx="16" fill="#fff" stroke="#007c9e"/><text x="180" y="528" style="fill:#007c9e" text-anchor="middle">Применить навески</text>
+<text x="16" y="456" class="m">Со старением</text><text x="148" y="456" text-anchor="end">30 г</text><text x="192" y="456" class="m">Текущая</text><text x="344" y="456" class="b" text-anchor="end">30 г</text>
+<text x="16" y="484" class="b">Подбор: улучшение на пределе</text>
+<text x="16" y="505" class="m">Отклонение от цели: −2 IBU</text>
 <text x="16" y="561" class="b">Основания расчёта</text><path d="M326 553l5 5 5-5" fill="none" stroke="#666" stroke-width="1.5"/>
 </g>
 <g transform="translate(10 2320)"><rect width="360" height="570" rx="12" fill="#fff" stroke="#ddd"/><text x="16" y="28" class="h">Редактор · ручной выбор</text>
 <text x="16" y="52" class="b">Кипячение</text>
 <text x="16" y="96" class="m">За 60 мин до конца · по рецепту 20 г</text>
 <rect x="16" y="108" width="210" height="46" rx="3" fill="#eee"/><path d="M16 154h210" stroke="#777"/><text x="25" y="123" class="m">Сорт</text><text x="25" y="142">Magnum</text>
-<rect x="236" y="108" width="108" height="46" rx="3" fill="#eee"/><path d="M236 154h108" stroke="#777"/><text x="245" y="123" class="m">Навеска</text><text x="335" y="142" text-anchor="end">20 г</text>
+<rect x="236" y="108" width="108" height="46" rx="3" fill="none" stroke="#777"/><text x="245" y="123" class="m">Навеска</text><text x="335" y="142" text-anchor="end">20 г</text>
 <text x="344" y="177" class="b" style="fill:#007c9e" text-anchor="end">Выбрать пачку</text>
-<rect x="16" y="191" width="17" height="17" rx="2" fill="#007c9e" stroke="#007c9e"/><path d="M19 199l4 4 7-8" fill="none" stroke="#fff" stroke-width="2"/><text x="43" y="205">Подбирать навеску</text>
+<rect x="16" y="191" width="17" height="17" rx="2" fill="#007c9e" stroke="#007c9e"/><path d="M19 199l4 4 7-8" fill="none" stroke="#fff" stroke-width="2"/><text x="43" y="205">Подбирать</text>
 <path d="M16 223H344" stroke="#ddd"/>
 <text x="16" y="266" class="m">За 30 мин до конца · по рецепту 5 мл</text>
 <rect x="16" y="278" width="210" height="46" rx="3" fill="#eee"/><path d="M16 324h210" stroke="#777"/><text x="25" y="293" class="m">Сорт</text><text x="25" y="312">Экстракт хмеля</text>
@@ -244,7 +234,7 @@
 <text x="16" y="410" class="b">Сухое охмеление</text>
 <text x="16" y="452" class="m">После начала этапа · по рецепту 10 г</text>
 <rect x="16" y="464" width="210" height="46" rx="3" fill="#eee"/><path d="M16 510h210" stroke="#777"/><text x="25" y="479" class="m">Сорт</text><text x="25" y="498">Cascade</text>
-<rect x="236" y="464" width="108" height="46" rx="3" fill="#eee"/><path d="M236 510h108" stroke="#777"/><text x="245" y="479" class="m">Навеска</text><text x="335" y="498" text-anchor="end">10 г</text>
+<rect x="236" y="464" width="108" height="46" rx="3" fill="none" stroke="#777"/><text x="245" y="479" class="m">Навеска</text><text x="335" y="498" text-anchor="end">10 г</text>
 <text x="344" y="533" class="b" style="fill:#007c9e" text-anchor="end">Выбрать пачку</text>
 <text x="16" y="553" class="m">Ручной ввод массы, без флажка подбора</text>
 </g>
@@ -254,18 +244,18 @@
 <text x="16" y="95" class="m">За 60 мин до конца · по рецепту 20 г</text>
 <text x="16" y="119" class="b">Выбрано: Herkules</text>
 <text x="16" y="138" class="m">AA 16 %</text>
-<rect x="236" y="108" width="108" height="46" rx="3" fill="#eee"/><path d="M236 154h108" stroke="#777"/><text x="245" y="123" class="m">Навеска</text><text x="335" y="142" text-anchor="end">18 г</text>
+<rect x="236" y="108" width="108" height="46" rx="3" fill="none" stroke="#777"/><text x="245" y="123" class="m">Навеска</text><text x="335" y="142" text-anchor="end">18 г</text>
 <text x="16" y="163" class="m">Старение не оценено</text>
 <text x="16" y="186" class="b" style="fill:#007c9e" text-anchor="start">Заменить пачку</text>
-<rect x="16" y="200" width="17" height="17" rx="2" fill="#007c9e" stroke="#007c9e"/><path d="M19 208l4 4 7-8" fill="none" stroke="#fff" stroke-width="2"/><text x="43" y="214">Подбирать навеску</text>
+<rect x="16" y="200" width="17" height="17" rx="2" fill="#007c9e" stroke="#007c9e"/><path d="M19 208l4 4 7-8" fill="none" stroke="#fff" stroke-width="2"/><text x="43" y="214">Подбирать</text>
 <path d="M16 232H344" stroke="#ddd"/>
 <text x="16" y="256" class="b">East Kent Golding</text>
 <text x="16" y="275" class="m">За 10 мин до конца · по рецепту 15 г</text>
 <text x="16" y="299" class="b">AA не указана</text>
-<rect x="236" y="288" width="108" height="46" rx="3" fill="#eee"/><path d="M236 334h108" stroke="#777"/><text x="245" y="303" class="m">Навеска</text><text x="335" y="322" text-anchor="end">0 г</text>
+<rect x="236" y="288" width="108" height="46" rx="3" fill="none" stroke="#777"/><text x="245" y="303" class="m">Навеска</text><text x="335" y="322" text-anchor="end">0 г</text>
 <text x="16" y="341" class="m">F известен, остаточная AA неизвестна</text>
 <text x="16" y="364" class="b" style="fill:#007c9e" text-anchor="start">Заменить пачку</text>
-<rect x="16" y="378" width="17" height="17" rx="2" fill="#fff" stroke="#777"/><text x="43" y="392">Подбирать навеску</text>
+<rect x="16" y="378" width="17" height="17" rx="2" fill="#fff" stroke="#777"/><text x="43" y="392">Подбирать</text>
 <path d="M16 410H344" stroke="#ddd"/>
 <text x="16" y="434" class="b">Пример ошибки ввода</text>
 <rect x="16" y="446" width="210" height="46" rx="3" fill="#eee"/><path d="M16 492h210" stroke="#777"/><text x="25" y="461" class="m">Сорт</text><text x="25" y="480">Cascade</text>
