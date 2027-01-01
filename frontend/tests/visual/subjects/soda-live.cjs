@@ -31,6 +31,35 @@ async function main() {
     args: ["--no-sandbox"],
   });
   try {
+    const [{ beerjson: beer }] = JSON.parse(
+      readFileSync("custom_components/brewery/schemas/recipe.json", "utf8"),
+    ).examples;
+    const [otherSoda] = JSON.parse(
+      readFileSync(
+        `tests/fixtures/${schorle ? "rokada-soda" : "apple-schorle"}.beerjson.json`,
+        "utf8",
+      ),
+    ).beerjson.recipes;
+    const mead = {
+      ...beer,
+      name: "Мёд с пасеки",
+      type: "mead",
+      color_estimate: { unit: "SRM", value: 4 },
+      ingredients: {
+        ...beer.ingredients,
+        fermentable_additions: beer.ingredients.fermentable_additions.map((addition) => ({
+          ...addition,
+          name: "Honey",
+          type: "sugar",
+        })),
+      },
+    };
+    for (const source of [beer, mead, otherSoda]) {
+      await send("recipes/import", {
+        document: JSON.stringify({ beerjson: { version: 3, recipes: [source] } }),
+        position: 0,
+      });
+    }
     for (const [lang, width, dark] of [
       ["en", 320, false],
       ["ru", 360, true],
@@ -172,6 +201,13 @@ async function main() {
       const heading = card.locator(".recipe-heading > svg");
       const row = card.locator(".recipe-row").filter({ hasText: source.name });
       const rowGlass = await glassOutline(row.locator(".recipe-glass > svg"));
+      const otherGlasses = card.locator(".recipe-row .recipe-glass > svg");
+      const outlines = await otherGlasses.evaluateAll((glasses) =>
+        glasses.map((glass) => glass.querySelector(":scope > path")?.getAttribute("d")),
+      );
+      assert.ok(outlines.length >= 4);
+      assert.equal(new Set(outlines).size, 4);
+
       assert.ok((await row.ariaSnapshot()).includes(source.name));
       if (process.env.BREW_GLASS_SCREENSHOTS) {
         const path = `${process.env.BREW_GLASS_SCREENSHOTS}/BREW-0371-${name}-${lang}-${width}`;
