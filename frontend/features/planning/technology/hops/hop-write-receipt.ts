@@ -11,6 +11,7 @@ export type HopWriteReceipt = {
   basis?: Plan["basis"];
   packages?: Plan["packages"];
   calculation?: Commands["brewery/batches/preview_hop_calculation"]["result"];
+  selectedRange?: ScenarioRange;
   acknowledged?: { revision: number; plan: Plan | undefined };
   inFlight: boolean;
 };
@@ -43,7 +44,7 @@ export function matchesHopWrite(snapshot: Batch, before: HopWriteReceipt) {
         plan?.forecast?.model_version === before.calculation.model &&
         samePassportValue(
           plan?.forecast?.range,
-          acceptedRange(before.calculation.scenario_ranges?.current),
+          acceptedRange(before.selectedRange ?? before.calculation.scenario_ranges?.current),
         ) &&
         plan?.target_ibu === before.calculation.target.ibu_42
       : !plan?.forecast) &&

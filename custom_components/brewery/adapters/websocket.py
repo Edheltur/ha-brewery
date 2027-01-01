@@ -6,11 +6,12 @@ import asyncio
 import json
 import logging
 from contextlib import contextmanager, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from functools import cache, partial
 from pathlib import Path
 from sys import float_info
+from threading import Event
 from time import monotonic
 from typing import TYPE_CHECKING, Any, Literal, cast
 from uuid import uuid4
@@ -166,6 +167,7 @@ if TYPE_CHECKING:
         CatalogWaterProfileOption,
         HopCalculation,
         HopPackageResult,
+        HopScenarioRange,
         RecipeListEntry,
         RecipePreview,
         RecipeResult,
@@ -846,6 +848,9 @@ _PLANNING_ERRORS: dict[type[Exception], tuple[str, str]] = {
 
 
 _HOP_SEARCH = HassKey["asyncio.Future[Any]"]("brewery_hop_search")
+_HOP_RANGE_WORKER = HassKey["_CurrentRangeWorker"]("brewery_current_hop_range")
+_HOP_PRIORITY_WAITING = HassKey[object]("brewery_hop_priority_waiting")
+_HOP_RANGE_SESSION = object()
 _HOP_CALCULATION_SESSION = object()
 _HOP_CONFIRMATION_SESSION = object()
 _HOP_CALCULATION_TIMEOUT = 15.0
@@ -906,9 +911,9 @@ def _hop_calculation_session(
     time_zone: str,
     search: bool,
 ) -> Iterator[tuple[Callable[[], None], asyncio.Timeout]]:
-    if (search and _HOP_SEARCH in hass.data) or (
-        _HOP_CALCULATION_SESSION in connection.subscriptions
-    ):
+    if (
+        search and (_HOP_SEARCH in hass.data or _HOP_PRIORITY_WAITING in hass.data)
+    ) or (_HOP_CALCULATION_SESSION in connection.subscriptions):
         raise HopCalculationBusyError
 
     active = True
@@ -932,6 +937,8 @@ def _hop_calculation_session(
             raise HopCalculationTimeoutError
 
     connection.subscriptions[_HOP_CALCULATION_SESSION] = disconnected
+    if search:
+        hass.data[_HOP_PRIORITY_WAITING] = connection
     deadline = asyncio.timeout_at(due_at)
     try:
         yield require_current_session, deadline
@@ -941,13 +948,16 @@ def _hop_calculation_session(
         raise HopCalculationTimeoutError from error
     finally:
         connection.subscriptions.pop(_HOP_CALCULATION_SESSION, None)
+        if search:
+            del hass.data[_HOP_PRIORITY_WAITING]
 
 
 async def _async_hop_worker[Result](
     hass: HomeAssistant, search: bool, calculate: Callable[[], Result]
 ) -> Result:
-    if search and _HOP_SEARCH in hass.data:
-        raise HopCalculationBusyError
+    if search and (range_worker := hass.data.get(_HOP_RANGE_WORKER)):
+        range_worker.stop.set()
+        await asyncio.wait((range_worker.job,))
 
     def release(job: asyncio.Future[Result]) -> None:
         if hass.data.get(_HOP_SEARCH) is job:
@@ -972,6 +982,7 @@ async def _async_hop_calculation(
     search = msg["type"] == "brewery/batches/search_hop_calculation"
     range_requested = msg["type"] == "brewery/batches/range_hop_calculation"
     heavy = search or range_requested
+    _cancel_current_range(connection)
 
     def snapshot(store: DocumentStore) -> HopPlanDraft:
         loader = packaged_loader()
@@ -1004,6 +1015,8 @@ async def _async_hop_calculation(
                     range_requested=True,
                     comparison=compare_ticket.result if compare_ticket else None,
                 )
+            if not heavy and (range_worker := hass.data.get(_HOP_RANGE_WORKER)):
+                range_worker()
             result = await _async_hop_worker(hass, heavy, calculate)
             require_current_session()
             await storage.async_run(
@@ -1014,7 +1027,15 @@ async def _async_hop_calculation(
             require_current_session()
             if compare_ticket is not None and not compare_ticket.is_current():
                 raise HopConfirmationStaleError
-            _cache_hop_confirmation(hass, connection, storage, time_zone, draft, result)
+            _cache_hop_confirmation(
+                hass,
+                connection,
+                storage,
+                time_zone,
+                draft,
+                result,
+                is_preview=not heavy,
+            )
             return result
 
 
@@ -1041,6 +1062,8 @@ def _cache_hop_confirmation(
     time_zone: str,
     draft: HopPlanDraft,
     result: HopCalculation,
+    *,
+    is_preview: bool = False,
 ) -> None:
     if previous := connection.subscriptions.pop(_HOP_CONFIRMATION_SESSION, None):
         previous()
@@ -1059,7 +1082,9 @@ def _cache_hop_confirmation(
             hass, connection, storage, time_zone, user, refresh_token_id
         )
 
-    ticket = HopConfirmation(str(uuid4()), draft, result, session_current)
+    ticket = HopConfirmation(
+        str(uuid4()), draft, result, session_current, is_preview=is_preview
+    )
     connection.subscriptions[_HOP_CONFIRMATION_SESSION] = ticket
     if result["current"]["status"] == "available" or draft.plan["packages"]:
         result["confirmation_id"] = ticket.id
@@ -1073,8 +1098,12 @@ def _hop_save_confirmation(
 ) -> HopConfirmation | None:
     if msg["type"] != "brewery/batches/save_hop_plan":
         return None
+    _cancel_current_range(connection)
     confirmation_id = msg.get("confirmation_id")
+    range_id = msg.get("range_id")
     if confirmation_id is None:
+        if range_id is not None:
+            raise HopConfirmationStaleError
         return None
     ticket = connection.subscriptions.get(_HOP_CONFIRMATION_SESSION)
     if (
@@ -1083,7 +1112,127 @@ def _hop_save_confirmation(
         or not ticket.is_current()
     ):
         raise HopConfirmationStaleError
-    return ticket
+    if range_id is None:
+        return ticket
+    if ticket.ready_range is None or ticket.ready_range[0] != range_id:
+        raise HopConfirmationStaleError
+    return replace(ticket, selected_range=ticket.ready_range[1])
+
+
+@dataclass
+class _CurrentRangeWorker:
+    stop: Event
+    job: asyncio.Future[HopScenarioRange]
+    preview_id: str
+    request_id: str
+
+    def __call__(self) -> None:
+        self.stop.set()
+
+
+def _cancel_current_range(connection: websocket_api.ActiveConnection) -> None:
+    if worker := connection.subscriptions.get(_HOP_RANGE_SESSION):
+        worker()
+
+
+def _cancel_requested_hop_range(
+    connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    worker = connection.subscriptions.get(_HOP_RANGE_SESSION)
+    if isinstance(worker, _CurrentRangeWorker) and (
+        worker.preview_id,
+        worker.request_id,
+    ) == (msg["preview_id"], msg["request_id"]):
+        worker()
+
+
+async def _current_hop_range(
+    hass: HomeAssistant,
+    storage: BreweryStorage,
+    connection: websocket_api.ActiveConnection,
+    msg: dict[str, Any],
+) -> dict[str, Any]:
+    preview_id, request_id = msg["preview_id"], msg["request_id"]
+    ticket = connection.subscriptions.get(_HOP_CONFIRMATION_SESSION)
+    if (
+        not isinstance(ticket, HopConfirmation)
+        or not ticket.is_preview
+        or ticket.id != preview_id
+        or not ticket.is_current()
+    ):
+        raise HopConfirmationStaleError
+    if (
+        _HOP_RANGE_SESSION in connection.subscriptions
+        or _HOP_RANGE_WORKER in hass.data
+        or _HOP_SEARCH in hass.data
+        or _HOP_PRIORITY_WAITING in hass.data
+        or _HOP_CALCULATION_SESSION in connection.subscriptions
+    ):
+        raise HopCalculationBusyError
+
+    stop = Event()
+    due = monotonic() + _HOP_CALCULATION_TIMEOUT
+
+    def checkpoint() -> None:
+        if stop.is_set():
+            raise HopCalculationStaleError
+        if monotonic() >= due:
+            raise HopCalculationTimeoutError
+
+    def calculate() -> HopScenarioRange:
+        checkpoint()
+        captured: list[HopScenarioRange] = []
+        calculate_hop_draft(
+            ticket.draft,
+            False,
+            range_requested=True,
+            capture_current_range=captured.append,
+            checkpoint=checkpoint,
+        )
+        checkpoint()
+        return captured[0]
+
+    finished = False
+
+    def release(job: asyncio.Future[HopScenarioRange]) -> None:
+        if finished and hass.data.get(_HOP_RANGE_WORKER) is slot:
+            del hass.data[_HOP_RANGE_WORKER]
+        if not job.cancelled():
+            job.exception()
+
+    ticket.ready_range = None
+    job = hass.async_add_executor_job(calculate)
+    slot = _CurrentRangeWorker(stop, job, preview_id, request_id)
+    hass.data[_HOP_RANGE_WORKER] = slot
+    connection.subscriptions[_HOP_RANGE_SESSION] = slot
+    job.add_done_callback(release)
+    try:
+        try:
+            async with asyncio.timeout(max(0, due - monotonic())):
+                result = await asyncio.shield(job)
+                checkpoint()
+                await storage.async_run(
+                    lambda store: BatchPlanning(
+                        store, packaged_loader()
+                    ).check_hop_plan_draft(ticket.draft)
+                )
+                checkpoint()
+                if not ticket.is_current():
+                    raise HopConfirmationStaleError
+        except TimeoutError as error:
+            raise HopCalculationTimeoutError from error
+        range_id = str(uuid4())
+        if ticket.result["current"]["status"] == "available":
+            ticket.ready_range = (range_id, result)
+            return {"current": result, "range_id": range_id}
+        return {"current": result}
+    finally:
+        finished = True
+        stop.set()
+        if job.done():
+            release(job)
+        if connection.subscriptions.get(_HOP_RANGE_SESSION) is slot:
+            del connection.subscriptions[_HOP_RANGE_SESSION]
 
 
 @websocket_api.async_response
@@ -1100,8 +1249,13 @@ async def _async_planning(
         return
     time_zone = hass.config.time_zone
     try:
-        if msg["type"] in _HOP_CALCULATION_COMMANDS:
-            result: object = await _async_hop_calculation(
+        if msg["type"] == "brewery/batches/cancel_hop_range":
+            _cancel_requested_hop_range(connection, msg)
+            result: object = {}
+        elif msg["type"] == "brewery/batches/calculate_current_hop_range":
+            result = await _current_hop_range(hass, storage, connection, msg)
+        elif msg["type"] in _HOP_CALCULATION_COMMANDS:
+            result = await _async_hop_calculation(
                 hass, storage, connection, msg, time_zone
             )
         else:
@@ -1401,6 +1555,7 @@ async def _async_calculate_hop_refinement(
         )
 
     time_zone = hass.config.time_zone
+    _cancel_current_range(connection)
     try:
         with _hop_calculation_session(hass, storage, connection, time_zone, True) as (
             check,
@@ -2477,6 +2632,8 @@ async def async_register_commands(hass: HomeAssistant) -> None:
         "brewery/batches/preview_hop_calculation": _async_planning,
         "brewery/batches/search_hop_calculation": _async_planning,
         "brewery/batches/range_hop_calculation": _async_planning,
+        "brewery/batches/calculate_current_hop_range": _async_planning,
+        "brewery/batches/cancel_hop_range": _async_planning,
         "brewery/batches/confirm_process": _async_planning,
         "brewery/batches/set_water_volumes": _async_planning,
         "brewery/batches/preview_grain": _async_planning,

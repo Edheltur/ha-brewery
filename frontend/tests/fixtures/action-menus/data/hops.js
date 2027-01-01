@@ -404,6 +404,10 @@ async function calculateHops(msg) {
       }),
     };
   }
+  if (noHopPackages && !search && !expanded) {
+    const unavailable = { coverage: "0/?", reason: "missing_input" };
+    result.scenario_ranges = { current: unavailable, original: unavailable };
+  }
   if (rangeConfirmation && result.scenario_ranges) {
     const { bounds, coverage, reason } = result.scenario_ranges.current;
     rangeConfirmation.range = { ...bounds, coverage, ...(reason && { reason }) };
@@ -517,6 +521,26 @@ export const hopHandlers = {
   },
   "brewery/batches/preview_hop_calculation": calculateHops,
   "brewery/batches/search_hop_calculation": calculateHops,
+  async "brewery/batches/calculate_current_hop_range"(msg) {
+    const preview = rangeConfirmation;
+    if (!preview || preview.id !== msg.preview_id || preview.id === "search-comparison") {
+      throw { code: "hop_confirmation_stale" };
+    }
+    await new Promise((resolve) => (window.fixture.finishRange = resolve));
+    const current =
+      window.fixture.hopCalculation.current.status === "available"
+        ? { bounds: rangeBounds, coverage: "3/27", reason: "budget" }
+        : { coverage: "0/?", reason: "missing_input" };
+    if (preview === rangeConfirmation && current.bounds) {
+      preview.range = { ...current.bounds, coverage: current.coverage, reason: current.reason };
+      preview.rangeId = `result:${msg.request_id}`;
+      return { current, range_id: preview.rangeId };
+    }
+    return { current };
+  },
+  "brewery/batches/cancel_hop_range"() {
+    return {};
+  },
   "brewery/batches/range_hop_calculation": calculateHops,
   "brewery/batches/save_hop_plan"(msg) {
     if (
@@ -536,7 +560,10 @@ export const hopHandlers = {
           target_ibu: 36.1,
           forecast: {
             baseline_ibu: 22.8,
-            ...(rangeConfirmation.range && { range: rangeConfirmation.range }),
+            ...(rangeConfirmation.rangeId === msg.range_id &&
+              rangeConfirmation.range && {
+                range: rangeConfirmation.range,
+              }),
             model_version: "smph-1",
           },
         }),

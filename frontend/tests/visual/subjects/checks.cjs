@@ -238,6 +238,22 @@ module.exports = async function runSubject(name, scenarios, url, withPage) {
     }
     return true;
   }
+  if (name === "hop-range") {
+    const { currentRangeRace } = require("./hop-range.cjs");
+    for (const width of [320, 360]) {
+      for (const language of ["en", "ru"]) {
+        for (const dark of [false, true]) {
+          const late = width === 320 && language === "ru" && dark;
+          await withPage(
+            { viewport: { width: width + 24, height: 1000 } },
+            (page) => currentRangeRace(page, url, language, dark, width, late),
+            language,
+          );
+          console.log(name, width, language, dark ? "dark" : "light", "28px passed");
+        }
+      }
+    }
+  }
   if (name === "hop-recommendation") {
     const { recommendation } = require("./hop-range.cjs");
     for (const width of [320, 360]) {
