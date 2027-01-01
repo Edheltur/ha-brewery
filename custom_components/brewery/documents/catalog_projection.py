@@ -10,6 +10,7 @@ from ..domain.calculations.recipe_style import bjcp_family  # noqa: TID252
 from ..domain.efsm.journal import restored_stage_fact  # noqa: TID252
 from ..domain.efsm.transfer import fermentation_anchors  # noqa: TID252
 from ..domain.storage.sqlite import StorageFormatError  # noqa: TID252
+from .beerjson_import import validate_soda_recipe
 from .schema_loader import is_document_name, packaged_loader
 
 if TYPE_CHECKING:
@@ -72,9 +73,13 @@ def recipe_drink_facts(recipe: Recipe) -> RecipeDrinkFacts:
     beerjson = recipe["beerjson"]
     kind = beerjson["type"]
     facts: RecipeDrinkFacts = {"drink_type": kind}
-    if kind == "soda" and beerjson["ingredients"]["fermentable_additions"]:
-        # For validated soda every fermentable must be a positive juice charge.
-        facts["has_juice"] = True
+    if kind == "soda":
+        try:
+            validate_soda_recipe(beerjson, "$.beerjson")
+        except ValueError, OverflowError:
+            # Stored soda can predate today's workflow admission rules.
+            return facts
+        facts["has_juice"] = bool(beerjson["ingredients"]["fermentable_additions"])
     if kind in {"soda", "mead"} and "carbonation" in beerjson:
         facts["authored_carbonated"] = beerjson["carbonation"] > 0
     return facts

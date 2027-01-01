@@ -2733,7 +2733,7 @@
       "title": "RecipeGlass",
       "anyOf": [
         { "$ref": "beer-glassware.json#/$defs/BeerGlass" },
-        { "enum": ["highball", "tumbler", "mead_glass"] }
+        { "enum": ["highball", "tumbler", "mead_glass", "unknown"] }
       ]
     },
     "RecipeListEntry": {

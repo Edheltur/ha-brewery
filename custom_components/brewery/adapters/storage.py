@@ -9,7 +9,6 @@ from typing import TYPE_CHECKING, Any, cast
 
 from homeassistant.util.hass_dict import HassKey
 
-from ..documents.beerjson_import import validate_soda_recipe  # noqa: TID252
 from ..documents.catalog_projection import recipe_summary  # noqa: TID252
 from ..documents.schema_loader import packaged_loader  # noqa: TID252
 from ..domain.storage.sqlite import (  # noqa: TID252
@@ -215,8 +214,6 @@ def _validate_document(document_type: str, payload: str) -> str | None:
     match document_type:
         case "recipe":
             recipe = loader.recipe(payload)
-            if recipe["beerjson"]["type"] == "soda":
-                validate_soda_recipe(recipe["beerjson"], "recipe.beerjson")
             summary = recipe_summary(recipe)
             if not loader.recipe_summary_validator().is_valid(summary):
                 raise StorageFormatError("Invalid generated recipe summary")

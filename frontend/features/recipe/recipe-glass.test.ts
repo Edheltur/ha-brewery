@@ -12,6 +12,7 @@ it("clips decorative liquid and bubbles independently for each glass", () => {
       h(RecipeGlass, { glass: "mead_glass", fill: "#d7a93e" }),
       h(RecipeGlass, { glass: "pint", fill: "#d7a93e", carbonated: true }),
       h(RecipeGlass, { glass: "mead_glass" }),
+      h(RecipeGlass, { glass: "unknown", fill: "#d7a93e", carbonated: true }),
     ],
   });
   app.mount(container);
@@ -25,12 +26,15 @@ it("clips decorative liquid and bubbles independently for each glass", () => {
   );
   expect(clipIds).toHaveLength(4);
   expect(new Set(clipIds).size).toBe(4);
-  expect(glasses.map((glass) => glass.querySelectorAll("circle").length)).toEqual([3, 3, 0, 0, 0]);
+  expect(glasses.map((glass) => glass.querySelectorAll("circle").length)).toEqual([
+    3, 3, 0, 0, 0, 0,
+  ]);
   expect(glasses.map((glass) => Boolean(glass.querySelector('[fill="#f4ead6"]')))).toEqual([
     false,
     false,
     false,
     true,
+    false,
     false,
   ]);
   glasses.forEach((glass, index) => {

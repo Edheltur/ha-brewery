@@ -27,10 +27,16 @@ const silhouettes = {
   ],
   stange: ["M12 2H28V44H12Z"],
 };
-const outline = computed(() => silhouettes[props.glass]);
-const beer = computed(() => !["highball", "tumbler", "mead_glass"].includes(props.glass));
-const fill = computed(() => (props.glass === "tumbler" ? "rgba(74, 164, 222, 0.26)" : props.fill));
-const bubbles = computed(() => !beer.value && props.carbonated);
+const unknown = computed(() => props.glass === "unknown");
+const outline = computed(() => silhouettes[props.glass === "unknown" ? "pint" : props.glass]);
+const beer = computed(
+  () => !unknown.value && !["highball", "tumbler", "mead_glass"].includes(props.glass),
+);
+const fill = computed(() => {
+  if (unknown.value) return undefined;
+  return props.glass === "tumbler" ? "rgba(74, 164, 222, 0.26)" : props.fill;
+});
+const bubbles = computed(() => !unknown.value && !beer.value && props.carbonated);
 const clip = useId();
 </script>
 

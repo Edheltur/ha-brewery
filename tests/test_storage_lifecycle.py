@@ -11,9 +11,14 @@ from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, Mock, patch
 
 from custom_components.brewery import async_setup_entry, async_unload_entry
+from custom_components.brewery.adapters.websocket import (
+    _read_recipe_result,
+    _recipe_list,
+)
 from custom_components.brewery.backup import async_post_backup, async_pre_backup
 from custom_components.brewery.documents.batch_planning import BatchPlanning
 from custom_components.brewery.documents.catalog_projection import batch_summary
+from custom_components.brewery.documents.recipe_catalog import RecipeCatalog
 from custom_components.brewery.documents.schema_loader import (
     DocumentLoader,
     DocumentValidationError,
@@ -99,18 +104,85 @@ class StorageLifecycleTest(IsolatedAsyncioTestCase):
             pass
         fixture = Path(__file__).with_name("fixtures") / "apple-schorle.beerjson.json"
         [source] = json.loads(fixture.read_text())["beerjson"]["recipes"]
-        recipe = json.dumps(
-            {"id": "recipe", "beerjson": source}, indent=2, ensure_ascii=False
-        )
-        old_summary = json.dumps({"name": source["name"]}, ensure_ascii=False)
-        brew = json.loads((SCHEMAS / "brew.json").read_text(encoding="utf-8"))[
-            "examples"
-        ][0]
+        [beer_example] = json.loads((SCHEMAS / "recipe.json").read_text())["examples"]
+        beer = beer_example["beerjson"]
+        legacy = {**beer, "name": "Legacy soda", "type": "soda", "carbonation": 2.5}
+        water = {
+            **source,
+            "name": "Water",
+            "ingredients": {"fermentable_additions": []},
+        }
+        style = {
+            "type": "beer",
+            "name": "American Light Lager",
+            "category": "Standard American Beer",
+            "style_guide": "BJCP 2021",
+            "category_number": 1,
+            "style_letter": "A",
+        }
+        authored = {
+            "beer": {**beer, "style": style},
+            "legacy": legacy,
+            "legacy-grain": {
+                **legacy,
+                "ingredients": {
+                    "fermentable_additions": beer["ingredients"][
+                        "fermentable_additions"
+                    ],
+                },
+            },
+            "legacy-hops": {
+                **source,
+                "ingredients": {
+                    **source["ingredients"],
+                    "hop_additions": [
+                        {
+                            "name": "Cascade",
+                            "alpha_acid": {"unit": "%", "value": 6},
+                            "amount": {"unit": "g", "value": 10},
+                            "timing": {
+                                "use": "add_to_boil",
+                                "time": {"unit": "min", "value": 30},
+                            },
+                        }
+                    ],
+                },
+            },
+            "mead": {**beer, "type": "mead", "style": style},
+            "schorle": source,
+            "water": water,
+        }
+        brew = json.loads((SCHEMAS / "brew.json").read_text())["examples"][0]
+        self.assertTrue(brew["journal"])
         batch = DocumentLoader().batch_payload({"id": "batch", "brew": brew})
         rows = [
-            ("batch", "batch", json.dumps(batch), json.dumps(batch_summary(batch)), 7),
-            ("recipe", "recipe", recipe, old_summary, 4),
+            ("batch", "batch", json.dumps(batch), json.dumps(batch_summary(batch)), 7)
         ]
+        for recipe_id, drink in authored.items():
+            summary = {"name": drink["name"]}
+            if "style" in drink:
+                summary["style"] = {
+                    key: style[key]
+                    for key in (
+                        "name",
+                        "style_guide",
+                        "category_number",
+                        "style_letter",
+                    )
+                }
+            rows.append(
+                (
+                    "recipe",
+                    recipe_id,
+                    json.dumps(
+                        {"id": recipe_id, "beerjson": drink},
+                        indent=2,
+                        ensure_ascii=False,
+                    ),
+                    json.dumps(summary, ensure_ascii=False),
+                    4,
+                )
+            )
 
         def read_database(file):
             with closing(sqlite3.connect(file)) as connection:
@@ -122,7 +194,7 @@ class StorageLifecycleTest(IsolatedAsyncioTestCase):
                 )
 
         # A corrupt batch fails validation after the recipe summary was rewritten.
-        invalid = [(*rows[0][:2], "{}", *rows[0][3:]), rows[1]]
+        invalid = [(*rows[0][:2], "{}", *rows[0][3:]), *rows[1:]]
         with closing(sqlite3.connect(path, autocommit=True)) as connection:
             connection.executemany(
                 "INSERT INTO documents VALUES (?, ?, ?, ?, ?)", invalid
@@ -144,19 +216,48 @@ class StorageLifecycleTest(IsolatedAsyncioTestCase):
         version, migrated = read_database(path)
         self.assertEqual(version, 12)
         self.assertEqual(migrated[0], rows[0])
-        self.assertEqual(migrated[1][:3], rows[1][:3])
-        self.assertEqual(migrated[1][4], rows[1][4])
+        for current, previous in zip(migrated[1:], rows[1:], strict=True):
+            self.assertEqual((*current[:3], current[4]), (*previous[:3], previous[4]))
+        summaries = {row[1]: json.loads(row[3]) for row in migrated[1:]}
+        for recipe_id in ("legacy", "legacy-grain", "legacy-hops"):
+            self.assertEqual(summaries[recipe_id]["drink"], {"drink_type": "soda"})
         self.assertEqual(
-            json.loads(migrated[1][3]),
-            {
-                "name": source["name"],
-                "drink": {
-                    "drink_type": "soda",
-                    "has_juice": True,
-                    "authored_carbonated": True,
-                },
-            },
+            summaries["schorle"]["drink"],
+            {"drink_type": "soda", "has_juice": True, "authored_carbonated": True},
         )
+        self.assertEqual(
+            summaries["water"]["drink"],
+            {"drink_type": "soda", "has_juice": False, "authored_carbonated": True},
+        )
+        self.assertEqual(summaries["beer"]["style"]["bjcp_family"], "beer")
+        self.assertIsNone(summaries["mead"]["style"]["bjcp_family"])
+        with closing(sqlite3.connect(path, autocommit=True)) as connection:
+            connection.set_authorizer(
+                lambda action, table, column, *_: (
+                    sqlite3.SQLITE_DENY
+                    if (action, table, column)
+                    == (sqlite3.SQLITE_READ, "documents", "payload")
+                    else sqlite3.SQLITE_OK
+                )
+            )
+            listed = _recipe_list(DocumentStore(connection))
+        self.assertEqual([row["id"] for row in listed], list(authored))
+        self.assertTrue(all(row["revision"] == 4 for row in listed))
+        self.assertEqual(
+            [row["glass"] for row in listed],
+            [
+                "pilsner",
+                "unknown",
+                "unknown",
+                "unknown",
+                "mead_glass",
+                "highball",
+                "tumbler",
+            ],
+        )
+        for row in listed[1:4]:
+            self.assertNotIn("carbonated", row)
+
         self.assertEqual(read_database(backup), (11, rows))
         await async_unload_entry(self.hass, self.entry)
         with patch.dict(sqlite._MIGRATIONS, {11: sqlite._initialize}, clear=True):
@@ -168,9 +269,40 @@ class StorageLifecycleTest(IsolatedAsyncioTestCase):
             with open_document_store(backup) as old:
                 self.assertEqual(
                     list(old.list_summaries("recipe")),
-                    [("recipe", 4, json.loads(old_summary))],
+                    [(row[1], 4, json.loads(row[3])) for row in rows[1:]],
                 )
         self.assertEqual(read_database(path), (12, migrated))
+
+        with open_document_store(path) as store:
+            loader = DocumentLoader()
+            result = _read_recipe_result(store, "legacy")
+            self.assertIsNotNone(result)
+            self.assertEqual(result["glass"], "unknown")
+            self.assertNotIn("carbonated", result)
+            catalog = RecipeCatalog(store, loader)
+            document = json.dumps({"beerjson": {"version": 3, "recipes": [legacy]}})
+            with self.assertRaisesRegex(
+                DocumentValidationError, "Soda does not support hops or cultures"
+            ):
+                catalog.import_new(document, 0)
+            planning = BatchPlanning(store, loader)
+            planned = planning.create(
+                "legacy",
+                "2090-01-01T10:00:00Z",
+                mash_water_volume=10,
+                sparge_water_volume=0,
+                sparge_water_reserve_volume=0,
+                expected_recipe_revision=4,
+            )
+            with self.assertRaisesRegex(
+                DocumentValidationError, "Soda does not support hops or cultures"
+            ):
+                planning.start(
+                    planned.payload["id"],
+                    expected_revision=1,
+                    expected_recipe_revision=4,
+                )
+            self.assertEqual(planning.read(planned.payload["id"]), planned)
 
     async def test_backup_restores_started_batch_and_its_revision(self) -> None:
         await async_setup_entry(self.hass, self.entry)

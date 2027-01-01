@@ -39,7 +39,7 @@
           ]
         },
         "has_juice": {
-          "const": true
+          "type": "boolean"
         },
         "authored_carbonated": {
           "type": "boolean"

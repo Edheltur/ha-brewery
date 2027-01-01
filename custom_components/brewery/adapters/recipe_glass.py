@@ -10,7 +10,9 @@ if TYPE_CHECKING:
 def beverage_glass(facts: RecipeDrinkFacts) -> tuple[RecipeGlass | None, bool | None]:
     """Choose a non-beer glass and preserve unknown carbonation."""
     if facts["drink_type"] == "soda":
-        glass: RecipeGlass = "highball" if facts.get("has_juice") else "tumbler"
+        if "has_juice" not in facts:
+            return "unknown", None
+        glass: RecipeGlass = "highball" if facts["has_juice"] else "tumbler"
     elif facts["drink_type"] == "mead":
         glass = "mead_glass"
     else:
