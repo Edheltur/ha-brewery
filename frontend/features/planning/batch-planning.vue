@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TechnologyHeadingIcon from "./technology/technology-heading-icon.vue";
 import BreweryEmptyState from "../../shared/components/brewery-empty-state.vue";
 import RecipeHeading from "../recipe/recipe-heading.vue";
 import "../../shared/ha/ha-tabs.css";
@@ -1076,7 +1077,10 @@ watch(technologyEditable, (editable) => {
         "
       >
         <section v-if="nonGrainPlanning" class="process-settings">
-          <h3>{{ i18n.t("ui.planning.process_title") }}</h3>
+          <h3 class="technology-heading">
+            <TechnologyHeadingIcon kind="process" />
+            {{ i18n.t("ui.planning.process_title") }}
+          </h3>
           <template v-if="authorBoil">
             <p>{{ i18n.t("ui.planning.process_author_boil") }}</p>
             <ha-button

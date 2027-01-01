@@ -91,6 +91,20 @@ const { hass } = useRecipeScreenUi();
 </template>
 
 <style scoped>
+:deep(.technology-heading) {
+  position: relative;
+  /* ha-lint-disable-next-line ha-spacing -- Reserve the fixed 24px icon and the HA heading gap. */
+  padding-inline-start: calc(24px + var(--ha-space-2, 8px));
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+:deep(.technology-heading > ha-icon) {
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block-start: calc((1lh - 24px) / 2);
+}
+
 #batch-panel-technology > :deep(section + section) {
   border-block-start: 1px solid var(--divider-color);
   margin-block-start: var(--ha-space-4, 16px);

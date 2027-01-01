@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TechnologyHeadingIcon from "../technology-heading-icon.vue";
 import { useDelayedPending } from "../../../../shared/components/use-delayed-pending";
 import { computed, nextTick, ref, shallowRef, useTemplateRef, watch } from "vue";
 import type { HopWriteRef } from "./hop-write-receipt";
@@ -444,7 +445,10 @@ const showRange = useDelayedPending(() => rangePending.value);
 <template>
   <section v-if="summary.length || saved || editing" :aria-label="t('hop_plan.title')">
     <div class="editor-heading">
-      <h3 ref="editHeading" tabindex="-1">{{ t("hop_plan.title") }}</h3>
+      <h3 ref="editHeading" tabindex="-1" class="technology-heading">
+        <TechnologyHeadingIcon kind="hop" />
+        {{ t("hop_plan.title") }}
+      </h3>
       <ha-icon-button
         v-if="writable && batch.hop_editor_rows?.length"
         v-show="!editing"

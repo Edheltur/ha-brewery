@@ -1,6 +1,26 @@
 const assert = require("node:assert/strict");
 
 module.exports = async function runSubject(name, scenarios, url, withPage) {
+  if (name === "technology-headings") {
+    const check = require("./technology-headings.cjs");
+    for (const [width, language, size, extract] of [
+      [320, "ru", 14],
+      [360, "ru", 14],
+      [360, "en", 14],
+      [768, "en", 14],
+      [320, "ru", 28],
+      [360, "en", 14, true],
+    ]) {
+      await withPage(
+        { viewport: { width: width + 24, height: 900 } },
+        (page) => check(page, url, { width, language, size, extract }),
+        language,
+      );
+      console.log(name, width, language, size, extract ? "extract" : "all grain", "passed");
+    }
+    return true;
+  }
+
   if (["batch-navigation", "batch-shopping", "batch-carbonation"].includes(name)) {
     const scenario = {
       "batch-navigation": require("./batch-navigation.cjs"),

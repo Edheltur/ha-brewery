@@ -6,6 +6,8 @@ The batch opens on **Overview**, where you can open a recipe created from the ba
 
 ![Batch navigation with Brewing selected](images/batch-tabs.png)
 
+Use the section icons to find your place as you scroll through **Brewing**. Select the **Preparation tasks** heading to expand the list.
+
 Open the recipe, select **Plan a batch**, enter the planned start and supply any missing water volumes. Select **Create batch**. The initial scale factor is ×1. Valid suggestions from the recipe, including zero, may be hidden during creation. Check them under **Brewing** in the saved batch.
 
 ## Fermentation

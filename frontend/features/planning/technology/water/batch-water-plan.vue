@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TechnologyHeadingIcon from "../technology-heading-icon.vue";
 import { computed, useTemplateRef } from "vue";
 import { useDelayedPending } from "../../../../shared/components/use-delayed-pending";
 import BreweryForm from "../../../../shared/forms/brewery-form.vue";
@@ -149,7 +150,10 @@ const nominalMixture = computed(() => {
       :animate="animationIntent === 'volumes'"
     >
       <div v-if="id" class="editor-heading">
-        <h3 ref="heading" tabindex="-1">{{ i18n.t("ui.planning.water_preparation") }}</h3>
+        <h3 ref="heading" tabindex="-1" class="technology-heading">
+          <TechnologyHeadingIcon kind="water" />
+          {{ i18n.t("ui.planning.water_preparation") }}
+        </h3>
         <ha-icon-button
           v-if="batch?.edit_form && !planningVolumes && hass?.user"
           ref="waterEditTrigger"

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TechnologyHeadingIcon from "../technology-heading-icon.vue";
 import { useRecipeScreenUi } from "../../../../shared/components/recipe-screen-ui";
 import type { Commands } from "../../../../websocket/models.jsonschema";
 import type { useTechnologyWrites } from "../use-technology-writes";
@@ -40,8 +41,9 @@ const {
     <h3
       :ref="(element) => grainHeading(element as HTMLElement | null)"
       tabindex="-1"
-      class="grain-heading"
+      class="grain-heading technology-heading"
     >
+      <TechnologyHeadingIcon kind="malt" />
       {{ i18n.t("ui.planning.grain_preparation") }}
     </h3>
     <p v-if="grainOutdated" role="alert">

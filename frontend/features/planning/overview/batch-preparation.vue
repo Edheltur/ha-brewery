@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TechnologyHeadingIcon from "../technology/technology-heading-icon.vue";
 import { computed, nextTick, onScopeDispose, ref, watch } from "vue";
 import { createQuantityFormatter } from "../../../shared/formatting/quantity-format";
 import { callBreweryWS, wsErrorCode } from "../../../websocket/home-assistant";
@@ -208,6 +209,7 @@ async function send(kind: "add" | "retry", event: MouseEvent) {
 
 <template>
   <ha-expansion-panel :header="i18n.t('tasks.title') ?? ''">
+    <TechnologyHeadingIcon slot="leading-icon" kind="tasks" />
     <ul class="tasks">
       <li v-for="row in rows" :key="row.task.kind">
         <ha-checkbox
