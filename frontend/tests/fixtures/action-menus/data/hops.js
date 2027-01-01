@@ -1,4 +1,7 @@
 import { params, recipe } from "./scenario.js";
+const hopGallery = params.get("hopGallery");
+let outdatedGallery = hopGallery === "outdated";
+const galleryRange = { bounds: { lower_ibu: 21.3, upper_ibu: 23.8 }, coverage: "27/27" };
 const hopPassport = params.has("hopPassport");
 export const hopRange = params.has("hopRange") || hopPassport;
 const qaPassport = {
@@ -80,7 +83,7 @@ const rangeDose = {
 };
 const rangeBounds = { lower_ibu: 21.3, upper_ibu: 22.8, coverage: "3/27" };
 const missingHopInputs = params.has("unavailableHopResult");
-const unknownRangeF = params.has("unknownRangeF");
+const unknownRangeF = params.has("unknownRangeF") || hopGallery === "unknown-aging";
 const rangeBasis = { scale: 1, conditions: missingHopInputs ? {} : { chiller_type: "plate" } };
 export const startHop = params.get("staleHopStart");
 export const startHopPlan = {
@@ -92,7 +95,9 @@ const noHopPackages = params.has("noHopPackages");
 export const hopEditorQa = params.has("hopEditorQa") || noHopPackages;
 const rangeRows = [
   [
-    hopEditorQa ? "Magnum" : "Magnum · Northern growing region with a long package description",
+    hopEditorQa || hopGallery
+      ? "Magnum"
+      : "Magnum · Northern growing region with a long package description",
     noHopPackages ? 16 : hopEditorQa ? 32.06521739130434 : 31.5,
     "e2f765c2-8732-44c8-be52-70738d619bb1",
     "day",
@@ -101,7 +106,7 @@ const rangeRows = [
     0.9773345336599928,
   ],
   [
-    hopEditorQa
+    hopEditorQa || hopGallery
       ? "East Kent Golding"
       : "East Kent Golding · Long English retail label for the aroma addition",
     noHopPackages ? 12 : 15,
@@ -167,7 +172,19 @@ function currentRangePackages(additions) {
 export const initialRangePlan = assignedRange
   ? { additions: rangeRows.map(({ dose }) => dose), packages: rangePackages }
   : undefined;
-export let savedRangePlan;
+export let savedRangePlan =
+  hopGallery === "saved" || hopGallery === "outdated"
+    ? {
+        ...initialRangePlan,
+        basis: rangeBasis,
+        target_ibu: 36.1,
+        forecast: {
+          baseline_ibu: 22.8,
+          model_version: "smph-1",
+          range: { ...galleryRange.bounds, coverage: galleryRange.coverage },
+        },
+      }
+    : undefined;
 export let hopPlanRevision = 5;
 let rangeComparison;
 let rangeConfirmation;
@@ -222,7 +239,7 @@ export function hopPlanningFields(rangeReadback) {
   return {
     ...(hopRange && {
       effective_recipe:
-        assignedRange && rangeReadback
+        assignedRange && rangeReadback && !outdatedGallery
           ? {
               ...recipe,
               beerjson: {
@@ -249,16 +266,25 @@ export function hopPlanningFields(rangeReadback) {
             dose: rangeReadback.additions[index],
           }))
         : [{ original: rangeHop, dose: rangeDose, correctable: true }],
-      hop_plan_status: savedRangePlan ? "current" : "recipe",
-      ...(savedRangePlan?.forecast && {
-        effective_hop_ibu: 22.8,
-        ...(savedRangePlan.forecast.range && {
-          effective_hop_range: savedRangePlan.forecast.range,
+      hop_plan_status: outdatedGallery ? "outdated" : savedRangePlan ? "current" : "recipe",
+      ...(outdatedGallery && { hop_plan_outdated: true }),
+      ...(savedRangePlan?.forecast &&
+        !outdatedGallery && {
+          effective_hop_ibu: savedRangePlan.forecast.baseline_ibu,
+          ...(savedRangePlan.forecast.range && {
+            effective_hop_range: savedRangePlan.forecast.range,
+          }),
         }),
-      }),
     }),
   };
 }
+function limitSceneInputs() {
+  const { batch_size, ingredients } = recipe.beerjson;
+  const recipeGrams = ingredients.hop_additions[0].amount.value;
+  const { scale } = rangeBasis;
+  return { recipeGrams, scale, batchLiters: batch_size.value };
+}
+
 async function calculateHops(msg) {
   if (!hopRange) throw Error(msg.type);
   if (
@@ -300,10 +326,18 @@ async function calculateHops(msg) {
   const missingPackage =
     hopEditorQa && msg.additions.some(({ grams, package_id }) => grams > 0 && !package_id);
   const target = { status: "available", ibu_42: noHopPackages ? 15.8 : 36.1 };
+  const limitInputs = hopGallery === "limit" ? limitSceneInputs() : undefined;
+  const limitGrams = limitInputs
+    ? limitInputs.recipeGrams * limitInputs.scale + limitInputs.batchLiters
+    : undefined;
+  const appliedProposal = hopGallery && msg.additions[0]?.grams === (limitGrams ?? 35);
   const current =
     unknownRangeF || hasMissingInputs || missingPackage
       ? missing
-      : { status: "available", ibu_42: 22.8 };
+      : {
+          status: "available",
+          ibu_42: appliedProposal ? (hopGallery === "limit" ? 26.4 : 25.4) : 22.8,
+        };
   const original =
     unknownRangeF || hasMissingInputs || missingPackage
       ? missing
@@ -317,7 +351,7 @@ async function calculateHops(msg) {
       basis: rangeBasis,
       additions: msg.additions,
       packages: currentRangePackages(msg.additions),
-      ...((missingHopInputs || hopEditorQa) && {
+      ...((missingHopInputs || hopEditorQa || hopGallery) && {
         author_ibu: { value: { value: 28, unit: "IBU" } },
       }),
     },
@@ -341,10 +375,10 @@ async function calculateHops(msg) {
   } else if (search && !hasMissingInputs && !missingPackage && !changedDose) {
     const label = {
       grams: msg.additions.map(({ grams }, index) =>
-        index === 0 ? (params.has("fixedHopDose") ? 31.8 : 35) : grams,
+        index === 0 ? (params.has("fixedHopDose") || hopGallery === "limit" ? 31.8 : 35) : grams,
       ),
       status: "confirmed",
-      factor: 1.75,
+      factor: limitInputs ? 31.8 / (limitInputs.recipeGrams * limitInputs.scale) : 1.75,
       scenario_forecast: target,
       forecast: unknownRangeF ? missing : { status: "available", ibu_42: 25.4 },
     };
@@ -376,10 +410,36 @@ async function calculateHops(msg) {
           }
         : { status: "unavailable", reason: "missing_input" };
     if (label?.status === "confirmed" && !unknownRangeF) result.direction = "neutral";
+    if (limitInputs && limitGrams !== undefined && label && result.recommendation?.grams) {
+      const aged = {
+        ...label,
+        factor: limitGrams / (limitInputs.recipeGrams * limitInputs.scale),
+        status: "unreachable",
+        improved_at_limit: true,
+        grams: [limitGrams, ...label.grams.slice(1)],
+        forecast: { status: "available", ibu_42: 26.4 },
+        scenario_forecast: { status: "available", ibu_42: 26.4 },
+      };
+      result.aged = aged;
+      result.direction = "increase";
+      result.limit_grams = limitGrams;
+      window.fixture.hopLimitInputs = limitInputs;
+      result.recommendation = {
+        status: "at_limit",
+        basis: "aged",
+        grams: aged.grams,
+        actual_forecast: aged.forecast,
+        residual_ibu: aged.forecast.ibu_42 - target.ibu_42,
+      };
+    }
   }
   rangeConfirmation =
     current.status === "available"
-      ? { id: rangeComparison?.id ?? (expanded ? "expanded" : "basic"), additions }
+      ? {
+          id: rangeComparison?.id ?? (expanded ? "expanded" : "basic"),
+          additions,
+          ibu: current.ibu_42,
+        }
       : undefined;
   if (rangeConfirmation) result.confirmation_id = rangeConfirmation.id;
   if (expanded) {
@@ -526,13 +586,31 @@ export const hopHandlers = {
     if (!preview || preview.id !== msg.preview_id || preview.id === "search-comparison") {
       throw { code: "hop_confirmation_stale" };
     }
-    await new Promise((resolve) => (window.fixture.finishRange = resolve));
+    if (hopGallery === "retry" && !window.fixture.rangeRetried) {
+      window.fixture.rangeRetried = true;
+      throw { code: "hop_calculation_timeout" };
+    }
+    if (!hopGallery || hopGallery === "updating") {
+      await new Promise((resolve) => (window.fixture.finishRange = resolve));
+    }
     const current =
       window.fixture.hopCalculation.current.status === "available"
-        ? { bounds: rangeBounds, coverage: "3/27", reason: "budget" }
+        ? hopGallery && hopGallery !== "partial-range"
+          ? preview.ibu === 25.4
+            ? { ...galleryRange, bounds: { lower_ibu: 24.7, upper_ibu: 26.2 } }
+            : hopGallery === "limit" && preview.ibu === 26.4
+              ? { ...galleryRange, bounds: { lower_ibu: 25.6, upper_ibu: 27.1 } }
+              : galleryRange
+          : { bounds: rangeBounds, coverage: "3/27", reason: "budget" }
         : { coverage: "0/?", reason: "missing_input" };
     if (preview === rangeConfirmation && current.bounds) {
-      preview.range = { ...current.bounds, coverage: current.coverage, reason: current.reason };
+      preview.range = {
+        ...current.bounds,
+        coverage: current.coverage,
+        ...(current.reason && { reason: current.reason }),
+      };
+      if (hopGallery === "limit")
+        window.fixture.hopLimitRange = { ...current, preview_id: msg.preview_id };
       preview.rangeId = `result:${msg.request_id}`;
       return { current, range_id: preview.rangeId };
     }
@@ -559,7 +637,7 @@ export const hopHandlers = {
         rangeConfirmation && {
           target_ibu: 36.1,
           forecast: {
-            baseline_ibu: 22.8,
+            baseline_ibu: rangeConfirmation.ibu,
             ...(rangeConfirmation.rangeId === msg.range_id &&
               rangeConfirmation.range && {
                 range: rangeConfirmation.range,
@@ -568,6 +646,7 @@ export const hopHandlers = {
           },
         }),
     };
+    outdatedGallery = false;
     return {
       batch: { id: "batch-1", hop_plan: structuredClone(savedRangePlan) },
       revision: ++hopPlanRevision,

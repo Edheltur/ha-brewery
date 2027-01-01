@@ -28,6 +28,7 @@ async function open(page, url, language, dark, mode) {
     const result = card.locator(".calculation");
     const check = async () => {
       await result
+        .locator(".editor-metrics")
         .getByText(ru ? /Авторская оценка.*28 IBU/ : /Author's estimate.*28 IBU/)
         .waitFor();
       const reasons = noPackages
@@ -66,7 +67,7 @@ async function open(page, url, language, dark, mode) {
       );
     };
     await check();
-    await result.locator("h4").scrollIntoViewIfNeeded();
+    await result.locator(".forecast-heading").scrollIntoViewIfNeeded();
     return {
       card,
       check: async () => {
@@ -84,9 +85,11 @@ async function open(page, url, language, dark, mode) {
           await result.getByText(/0\/\?/).filter({ visible: true }).waitFor();
           assert.equal(
             await card
-              .getByRole("button", { name: ru ? "Рассчитать диапазон IBU" : "Calculate IBU range" })
-              .isDisabled(),
-            true,
+              .getByRole("button", {
+                name: ru ? "Рассчитать диапазон IBU" : "Calculate IBU range",
+              })
+              .count(),
+            0,
           );
         }
         assert.deepEqual(await calls(), ["preview_hop_calculation"]);
@@ -98,7 +101,7 @@ async function open(page, url, language, dark, mode) {
         const range = card.getByRole("button", {
           name: ru ? "Рассчитать диапазон IBU" : "Calculate IBU range",
         });
-        assert.equal(await range.isDisabled(), true);
+        assert.equal(await range.count(), 0);
         assert.deepEqual(await calls(), ["preview_hop_calculation", "search_hop_calculation"]);
         const draft = await page.evaluate(() => window.fixture.hopCalculation.draft);
         assert.deepEqual(
@@ -115,7 +118,7 @@ async function open(page, url, language, dark, mode) {
               exact: true,
             });
           await dose.fill(ru ? "16,000001" : "16.000001");
-          await result.locator(".dose-comparison").waitFor();
+          await result.locator(".dose-comparison").waitFor({ state: "attached" });
           assert.deepEqual(
             await result
               .locator(".dose-comparison tbody tr")
@@ -212,7 +215,7 @@ async function open(page, url, language, dark, mode) {
       await proposal.waitFor({ state: "detached" });
       assert.equal(
         await card
-          .locator(".calculation h4")
+          .locator(".forecast-heading")
           .evaluate((node) => node.getRootNode().activeElement === node),
         true,
       );
@@ -257,7 +260,7 @@ async function open(page, url, language, dark, mode) {
   }
   if (unknown) {
     await apply.waitFor();
-    assert.equal(await range.isDisabled(), true);
+    assert.equal(await range.count(), 0);
     const result = await page.evaluate(() => window.fixture.hopCalculation);
     const first = result.draft.additions[0];
     assert.equal(first.grams, 31.5);
@@ -279,7 +282,7 @@ async function open(page, url, language, dark, mode) {
       )
       .filter({ visible: true })
       .waitFor();
-    await display.locator("h4").scrollIntoViewIfNeeded();
+    await display.locator(".forecast-heading").scrollIntoViewIfNeeded();
     return {
       card,
       check: async () => {
@@ -815,7 +818,7 @@ const editorQa = {
     }
     const rows = card.locator(".editor .dose");
     await card
-      .locator(".calculation")
+      .locator(".editor-metrics")
       .getByText(/28 IBU/)
       .waitFor();
     const result = card.locator(".calculation");
@@ -1102,7 +1105,8 @@ async function currentRangeRace(page, url, language, dark, width, late) {
     (await calls()).filter(({ type }) => type.endsWith("/calculate_current_hop_range")).length,
     1,
   );
-  assert.equal(await range.isDisabled(), true);
+  await card.locator(".range-pending").waitFor();
+  assert.equal(await range.count(), 0);
   assert.equal(await save.isEnabled(), true);
   assert.equal(await search.isEnabled(), true);
   assert.equal(await calculation.getAttribute("aria-busy"), "true");

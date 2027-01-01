@@ -13,6 +13,19 @@ const signatures = {
   journal: (card) => card.locator(".timeline .entry .facts").first(),
   report: (card) => card.locator("article.report"),
   "hop-packages": (card) => card.locator(".passport-choice").first(),
+  "hop-plan-ready": (card) => card.locator(".current-range").filter({ hasText: /21.3.*23.8/ }),
+  "hop-plan-recommendation": (card) =>
+    card.locator(".recommendation").filter({ hasText: /Recommended doses.*25.4/s }),
+  "hop-plan-limit": (card) => card.locator(".recommendation").filter({ hasText: /limit.*9.7/s }),
+  "hop-plan-no-packages": (card) => card.locator(".current-range").filter({ hasText: "0/?" }),
+  "hop-plan-unknown-aging": (card) =>
+    card.locator(".recommendation").filter({ hasText: "Conditional recommendation" }),
+  "hop-plan-partial-range": (card) => card.locator(".current-range").filter({ hasText: "3/27" }),
+  "hop-plan-updating": (card) => card.locator(".range-pending"),
+  "hop-plan-retry": (card) => card.locator(".range-error").filter({ hasText: "timed out" }),
+  "hop-plan-saved": (card) =>
+    card.locator(".summary-bitterness").filter({ hasText: /22.8.*36.1/s }),
+  "hop-plan-outdated": (card) => card.getByText("Plan is outdated", { exact: true }),
   fermentation: (card) => card.locator(".fermentation-row").filter({ hasText: "Cornelius #2" }),
   carbonation: (card) => card.locator("fieldset.carbonation ha-list-item-button").nth(1),
   "forced-active": (card) =>
@@ -62,13 +75,22 @@ function route(id, mode = "", params = "") {
   return new URL(`${mode}?scene=${id}${params}`, base).href;
 }
 
-async function assertReadOnlyBoot(card) {
+async function assertReadOnlyBoot(card, id) {
+  const hopping =
+    id.startsWith("hop-plan-") && !["hop-plan-saved", "hop-plan-outdated"].includes(id);
+  const allowedHopReads = new Set(hopping ? ["brewery/batches/preview_hop_calculation"] : []);
+  if (["ready", "partial-range", "updating", "retry"].some((state) => id === `hop-plan-${state}`))
+    allowedHopReads.add("brewery/batches/calculate_current_hop_range");
+  if (id === "hop-plan-retry") allowedHopReads.add("brewery/batches/cancel_hop_range");
+  if (["recommendation", "limit", "unknown-aging"].some((state) => id === `hop-plan-${state}`))
+    allowedHopReads.add("brewery/batches/search_hop_calculation");
   const requests = await card.evaluate(() => calls.map(({ type, action }) => ({ type, action })));
   for (const { type, action } of requests) {
     if (type === "brewery/brews/fermentation") {
       assert.equal(action, "status");
       continue;
     }
+    if (allowedHopReads.has(type)) continue;
     assert.match(
       type,
       /^(brewery\/.+\/(get|list|subscribe|report|preview_grain)|fermentation\/batches)$/,
@@ -92,6 +114,7 @@ async function assertScene(frame, id) {
   try {
     await frame.locator(`html[data-scene="${id}"]`).waitFor();
     await signatures[id](card).waitFor();
+    if (id === "hop-plan-limit") await assertLimit(card, false);
     if (id === "boiling") {
       assert.equal(await signatures.boiling(card).inputValue(), "100");
       assert.equal(await card.locator(".stage h3").innerText(), "Boiling");
@@ -127,10 +150,137 @@ async function assertScene(frame, id) {
         await card.evaluate((element) => element.localName),
         "brewery-hop-packages-card",
       );
-    await assertReadOnlyBoot(card);
+    if (id.startsWith("hop-plan-")) {
+      const editable = !["hop-plan-saved", "hop-plan-outdated"].includes(id);
+      const selector = editable ? ".hop-search" : ".hop-editor-trigger";
+      assert.equal(
+        await card
+          .locator(selector)
+          .evaluate((node) => node.constructor === customElements.get(node.localName)),
+        true,
+      );
+      if (editable)
+        assert.equal(
+          await card.getByRole("button", { name: "Save", exact: true }).isEnabled(),
+          true,
+        );
+      if (id === "hop-plan-updating")
+        assert.equal(await card.locator(".hop-search").isEnabled(), true);
+    }
+    await assertReadOnlyBoot(card, id);
   } catch (error) {
     throw Error(`${id}: ${error.message}\n${await card.innerText().catch(() => "")}`);
   }
+}
+
+async function assertLimit(card, ru) {
+  const recommendation = card.locator(".recommendation");
+  await recommendation
+    .getByText(ru ? "Улучшение на пределе +1 г/л" : "Improvement at the +1 g/L limit", {
+      exact: false,
+    })
+    .waitFor();
+  await recommendation
+    .getByText(ru ? "Отклонение от цели: -9,7 IBU" : "Difference from target: -9.7 IBU", {
+      exact: true,
+    })
+    .waitFor();
+  await recommendation.getByText(ru ? "26,4 IBU" : "26.4 IBU", { exact: true }).waitFor();
+  assert.equal(
+    await recommendation
+      .getByRole("button", { name: ru ? "Применить навески" : "Apply doses", exact: true })
+      .count(),
+    1,
+  );
+  assert.match(
+    await recommendation.locator("li").innerText(),
+    ru ? /Magnum.*31,5 г → 45 г/ : /Magnum.*31.5 g → 45 g/,
+  );
+  const evidence = await card.evaluate(() => {
+    const { draft, label, aged, limit_grams, recommendation } = fixture.hopCalculation;
+    return {
+      inputs: fixture.hopLimitInputs,
+      limit: limit_grams,
+      draft: draft.additions.map(({ grams, in_correction_group }) => [grams, in_correction_group]),
+      label: [label.factor, label.grams],
+      aged: [aged.factor, aged.grams],
+      proposal: recommendation.grams,
+      status: recommendation.status,
+      residual: recommendation.residual_ibu,
+    };
+  });
+  assert.deepEqual(evidence, {
+    inputs: { recipeGrams: 20, scale: 1, batchLiters: 25 },
+    limit: 45,
+    draft: [
+      [31.5, true],
+      [15, false],
+    ],
+    label: [31.8 / 20, [31.8, 15]],
+    aged: [45 / 20, [45, 15]],
+    proposal: [45, 15],
+    status: "at_limit",
+    residual: 26.4 - 36.1,
+  });
+}
+
+async function checkHopFlow(page) {
+  await page.goto(route("hop-plan-recommendation", "gallery/"));
+  const card = page.frameLocator("iframe").locator(cardSelector);
+  const apply = card.getByRole("button", { name: "Apply doses", exact: true });
+  const save = card.getByRole("button", { name: "Save", exact: true });
+  const doses = card.locator(".editor .dose .decimal input");
+  await apply.waitFor();
+  assert.deepEqual(await doses.evaluateAll((fields) => fields.map((field) => field.value)), [
+    "31.5",
+    "15",
+  ]);
+  await apply.click();
+  await card
+    .locator(".current-range")
+    .filter({ hasText: /24.7.*26.2/ })
+    .waitFor();
+  assert.deepEqual(await doses.evaluateAll((fields) => fields.map((field) => field.value)), [
+    "35",
+    "15",
+  ]);
+  assert.equal(
+    await card
+      .locator(".forecast-heading")
+      .evaluate((node) => node === node.getRootNode().activeElement),
+    true,
+  );
+  assert.equal(
+    await card.evaluate(() => calls.filter(({ type }) => type.endsWith("/save_hop_plan")).length),
+    0,
+  );
+  await save.click();
+  await card
+    .locator(".summary-bitterness")
+    .filter({ hasText: /25.4.*36.1/s })
+    .waitFor();
+  const result = await card.evaluate(() => ({
+    writes: calls.filter(({ type }) => type.endsWith("/save_hop_plan")),
+    rangeCalls: calls.filter(({ type }) => type.endsWith("/calculate_current_hop_range")),
+    plan: fixture.rangeReadback,
+  }));
+  assert.equal(result.writes.length, 1);
+  assert.equal(result.writes[0].confirmation_id, result.rangeCalls.at(-1).preview_id);
+  assert.deepEqual(
+    result.plan.additions.map(({ grams }) => grams),
+    [35, 15],
+  );
+  assert.equal(result.plan.target_ibu, 36.1);
+  assert.equal(result.plan.forecast.baseline_ibu, 25.4);
+  assert.equal(result.plan.forecast.range.coverage, "27/27");
+  await page.locator("#reset").click();
+  await apply.waitFor();
+  assert.deepEqual(await doses.evaluateAll((fields) => fields.map((field) => field.value)), [
+    "31.5",
+    "15",
+  ]);
+  await assertReadOnlyBoot(card, "hop-plan-recommendation");
+  console.log(JSON.stringify({ hopPlanApplySaveReadbackReset: true }));
 }
 
 async function parity(browser, reference, id, query, selector) {
@@ -175,7 +325,7 @@ async function parity(browser, reference, id, query, selector) {
     const registration = await page
       .locator("#scenes a")
       .evaluateAll((links) => links.map((link) => new URL(link.href).searchParams.get("scene")));
-    assert.equal(registration.length, 16);
+    assert.equal(registration.length, 26);
     assert.deepEqual([...registration].sort(), Object.keys(signatures).sort());
     await page
       .locator("#build")
@@ -197,6 +347,50 @@ async function parity(browser, reference, id, query, selector) {
       assert.equal(await frame.locator("html").evaluate(() => innerWidth), 360);
       console.log(JSON.stringify({ scene: id, width: 360, language: "en", theme: "light" }));
     }
+    for (const [id, selector] of [
+      ["hop-plan-recommendation", ".recommendation"],
+      ["hop-plan-limit", ".recommendation"],
+      ["hop-plan-partial-range", ".current-range"],
+      ["hop-plan-updating", ".range-pending"],
+      ["hop-plan-outdated", ".hop-summary"],
+    ]) {
+      await page.goto(route(id, "", "&lang=ru&theme=dark&width=360&size=28"));
+      await page.reload();
+      const card = page.locator(cardSelector);
+      await page.locator(`html[data-scene="${id}"]`).waitFor();
+      await card.locator(selector).waitFor();
+      if (id === "hop-plan-limit") {
+        await assertLimit(card, true);
+        await assertReadOnlyBoot(card, id);
+        await card.getByRole("button", { name: "Применить навески", exact: true }).click();
+        await card
+          .locator(".current-range")
+          .filter({ hasText: /25,6.*27,1/ })
+          .waitFor();
+        await card.locator(".bitterness").getByText("26,4 IBU", { exact: true }).waitFor();
+        const applied = await card.evaluate(() => ({
+          grams: fixture.hopCalculation.draft.additions.map(({ grams }) => grams),
+          range: fixture.hopLimitRange,
+          previewId: fixture.hopCalculation.confirmation_id,
+          writes: calls.filter(({ type }) => type.endsWith("/save_hop_plan")).length,
+        }));
+        assert.ok(applied.previewId);
+        assert.deepEqual(applied, {
+          grams: [45, 15],
+          range: {
+            coverage: "27/27",
+            bounds: { lower_ibu: 25.6, upper_ibu: 27.1 },
+            preview_id: applied.previewId,
+          },
+          previewId: applied.previewId,
+          writes: 0,
+        });
+        continue;
+      }
+      assert.equal(await card.evaluate((node) => getComputedStyle(node).fontSize), "28px");
+      await assertReadOnlyBoot(card, id);
+    }
+    await checkHopFlow(page);
     await page.goto(route("priming-saved", "gallery/", "&lang=ru&theme=dark&width=360&size=28"));
     await page.reload();
     const primingFrame = page.frameLocator("iframe");

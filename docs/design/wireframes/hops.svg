@@ -102,7 +102,12 @@
 <text x="150" y="866" style="fill:#007c9e">Отмена</text>
 <text x="16" y="891" style="fill:#b3261e">Удалить паспорт</text>
 </g>
-<g transform="translate(10 514)"><rect width="360" height="1090" rx="12" fill="#fff" stroke="#ddd"/><text x="16" y="28" class="h">Охмеление · редактор</text>
+<g transform="translate(10 514)"><rect width="360" height="690" rx="12" fill="#fff" stroke="#ddd"/><text x="16" y="28" class="h">Охмеление · редактор</text>
+<text x="16" y="58" class="m">Расчётная цель</text><text x="192" y="58" class="m">Текущий прогноз</text>
+<text x="16" y="82" class="h">25,4 IBU</text><text x="192" y="82" class="h">24,5 IBU</text>
+<text x="16" y="108" class="m">По сценариям сырья: 22,7–24,9 IBU</text>
+<text x="16" y="129" class="m">Оценка автора · 28 IBU</text>
+<g transform="translate(0 108)">
 <text x="16" y="52" class="b">Кипячение</text>
 <text x="16" y="76" class="b">Northern Brewer</text>
 <text x="16" y="96" class="m">За 60 мин до конца · по рецепту 25 г</text>
@@ -117,12 +122,18 @@
 <rect x="226" y="271" width="118" height="46" rx="3" fill="#eee"/><path d="M226 317h118" stroke="#777"/><text x="235" y="286" class="m">Навеска</text><text x="335" y="305" text-anchor="end">15 г</text>
 <text x="16" y="331" class="b" style="fill:#007c9e" text-anchor="start">Заменить пачку</text>
 <rect x="16" y="345" width="17" height="17" rx="2" fill="#fff" stroke="#777"/><text x="43" y="359">Подбирать навеску</text>
-<g transform="translate(0 -82)"><rect x="16" y="460" width="328" height="32" rx="16" fill="#fff" stroke="#007c9e"/><text x="180" y="481" style="fill:#007c9e" text-anchor="middle">Подобрать навески</text>
-<g transform="translate(0 248)"><text x="16" y="263" class="h">Горечь</text><text x="16" y="286" class="m">Расчётная цель</text><text x="192" y="286" class="m">Текущий прогноз</text><text x="16" y="312" class="h">25,4 IBU</text><text x="192" y="312" class="h">25,3 IBU</text><text x="16" y="334" class="m">Авторская оценка · 28 IBU</text><text x="16" y="354" class="m">По сценариям сырья: 24,1–26,2 IBU · 27/27</text></g>
-<rect x="16" y="614" width="328" height="32" rx="16" fill="#fff" stroke="#007c9e"/><text x="180" y="635" style="fill:#007c9e" text-anchor="middle">Рассчитать диапазон IBU</text>
-<g transform="translate(0 294)"><path d="M16 366H344" stroke="#ddd"/><text x="16" y="388" class="b">Сравнение прогнозов</text><text x="16" y="412" class="m">Исходные дозы</text><text x="344" y="412" class="b" text-anchor="end">23,8 IBU</text><text x="16" y="430" class="m">По сценариям сырья: 22,7–24,9 IBU · 27/27</text><text x="16" y="454" class="m">По этикетке · условный F=1</text><text x="344" y="454" class="b" text-anchor="end">25,4 IBU</text><text x="16" y="472" class="m">Условный диапазон: 24,9–26,1 IBU · 9/9</text><text x="16" y="493" class="m">На выбранном сырье</text><text x="344" y="493" class="b" text-anchor="end">24,5 IBU</text><text x="16" y="517" class="m">С учётом старения</text><text x="344" y="517" class="b" text-anchor="end">25,3 IBU</text><text x="16" y="535" class="m">По сценариям сырья: 24,1–26,2 IBU · 27/27</text><path d="M16 546H344" stroke="#ddd"/><text x="16" y="568" class="b">Сравнение навесок</text><text x="16" y="592" class="b">Northern Brewer · 60 мин</text><text x="16" y="612" class="m">Рецепт</text><text x="148" y="612" text-anchor="end">25 г</text><text x="192" y="612" class="m">По этикетке</text><text x="344" y="612" text-anchor="end">27,1 г</text><text x="16" y="631" class="m">Со старением</text><text x="148" y="631" text-anchor="end">28,4 г</text><text x="192" y="631" class="m">Текущая</text><text x="344" y="631" class="b" text-anchor="end">28,4 г</text><path d="M16 642H344" stroke="#ddd"/><text x="16" y="663" class="b">East Kent Goldings · 10 мин</text><text x="16" y="683" class="m">Рецепт</text><text x="148" y="683" text-anchor="end">15 г</text><text x="192" y="683" class="m">По этикетке</text><text x="344" y="683" text-anchor="end">15 г</text><text x="16" y="702" class="m">Со старением</text><text x="148" y="702" text-anchor="end">15 г</text><text x="192" y="702" class="m">Текущая</text><text x="344" y="702" class="b" text-anchor="end">15 г</text><text x="16" y="721" class="m">Вне группы коррекции</text><rect x="16" y="733" width="328" height="32" rx="16" fill="#fff" stroke="#007c9e"/><text x="180" y="754" style="fill:#007c9e" text-anchor="middle">Применить по этикетке</text><rect x="16" y="772" width="328" height="32" rx="16" fill="#fff" stroke="#007c9e"/><text x="180" y="793" style="fill:#007c9e" text-anchor="middle">Применить со старением</text><text x="16" y="822" class="b">Основания расчёта</text><text x="344" y="822" text-anchor="end">⌄</text><rect x="16" y="839" width="108" height="32" rx="16" fill="#007c9e" stroke="#007c9e"/><text x="70" y="860" class="action" text-anchor="middle">Сохранить</text><text x="150" y="860">Отмена</text></g></g>
 </g>
-<text x="26" y="1628" class="m">Через минуту · прогноз, диапазон и действия доступны</text>
+<rect x="16" y="480" width="172" height="32" rx="16" fill="#fff" stroke="#007c9e"/>
+<text x="102" y="501" text-anchor="middle" style="fill:#007c9e">Подобрать навески</text>
+<text x="16" y="535" class="b">Рекомендованные навески</text>
+<text x="16" y="555">Northern Brewer · 28,4 → 29,3 г</text>
+<text x="16" y="575" class="m">Прогноз на выбранном сырье · 25,4 IBU</text>
+<text x="16" y="599" class="b" style="fill:#007c9e">Применить навески</text>
+<path d="M16 612H344" stroke="#ddd"/>
+<text x="16" y="634" class="b">Основания расчёта</text><text x="344" y="634" text-anchor="end">⌄</text>
+<rect x="16" y="646" width="108" height="32" rx="16" fill="#007c9e"/>
+<text x="70" y="667" class="action" text-anchor="middle">Сохранить</text><text x="150" y="667">Отмена</text>
+</g>
 <g transform="translate(380 554)">
 <rect width="360" height="304" rx="12" fill="#fff" stroke="#ddd"/>
 <text x="16" y="28" class="h">Выбор карточки сорта</text>

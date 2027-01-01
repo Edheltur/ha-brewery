@@ -9,6 +9,7 @@ type Range = NonNullable<Commands["brewery/batches/get"]["result"]["effective_ho
 const props = defineProps<{
   range: Range;
   markers?: { forecast: number; target?: number };
+  trackOnly?: boolean;
 }>();
 const { hass, i18n, language, numberFormat } = useRecipeScreenUi();
 const format = computed(() =>
@@ -53,7 +54,7 @@ const marks = computed(() =>
 
 <template>
   <div class="range-result">
-    <div>{{ description }}</div>
+    <div v-if="!trackOnly">{{ description }}</div>
     <div v-if="bounds && markers" class="scale" aria-hidden="true">
       <span class="track" :class="{ point: bounds.lower === bounds.upper }"></span>
       <template v-for="mark in marks" :key="mark.kind">
@@ -65,7 +66,7 @@ const marks = computed(() =>
         ></span>
       </template>
     </div>
-    <div v-if="bounds && markers" class="legend">
+    <div v-if="bounds && markers && !trackOnly" class="legend">
       <span v-for="mark in marks" :key="mark.kind">
         <span class="symbol" :class="mark.kind" aria-hidden="true"></span>
         {{ i18n.t(`hop_plan.range_mark_${mark.kind}`, { value: ibu(mark.value) }) }}
@@ -74,7 +75,7 @@ const marks = computed(() =>
         </template>
       </span>
     </div>
-    <small>
+    <small v-if="!trackOnly">
       {{
         coverage.total === "?"
           ? i18n.t("hop_plan.coverage_unknown", { checked: format(Number(coverage.checked)) })

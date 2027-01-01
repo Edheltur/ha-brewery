@@ -30,6 +30,7 @@ export function useHopCalculation(
   const currentRange = shallowRef<Range["result"]>();
   const rangePending = ref(false);
   const rangeError = ref<"failed" | "timeout" | "busy">();
+  const rangeInterrupted = ref(false);
   let rangeTimer: ReturnType<typeof setTimeout> | undefined;
   let rangeSequence = 0;
   let activeRange: { cancel: () => void } | undefined;
@@ -43,6 +44,7 @@ export function useHopCalculation(
     if (clear) {
       currentRange.value = undefined;
       rangeError.value = undefined;
+      rangeInterrupted.value = false;
     }
   }
 
@@ -128,6 +130,7 @@ export function useHopCalculation(
     if (!client || !request || !key || calculationPending.value || attempted.value || blocked.value)
       return;
     if (!search && requestedKey.value === key) return;
+    const interruptedPreview = search && !searchResult.value && calculation.value?.confirmation_id;
     cancelRange();
     requestedKey.value = key;
     const editorGeneration = generation;
@@ -180,7 +183,12 @@ export function useHopCalculation(
         if (code === "hop_calculation_stale" || code === "hop_confirmation_stale") {
           invalidateCalculation();
         } else {
-          calculationError.value = code === "hop_calculation_timeout" ? "timeout" : "failed";
+          const timeout =
+            code === "hop_calculation_timeout" || error instanceof PassportReadTimeout;
+          calculationError.value = timeout ? "timeout" : "failed";
+          rangeInterrupted.value = Boolean(
+            interruptedPreview && (timeout || code === "hop_calculation_busy"),
+          );
         }
       }
     } finally {
@@ -219,6 +227,7 @@ export function useHopCalculation(
     };
     activeRange = operation;
     if (currentRange.value?.range_id) currentRange.value = { current: currentRange.value.current };
+    rangeInterrupted.value = false;
     rangePending.value = true;
     rangeError.value = undefined;
     try {
@@ -270,6 +279,7 @@ export function useHopCalculation(
     currentRange,
     rangePending,
     rangeError,
+    rangeInterrupted,
     calculateRange,
     canCalculateRange,
     saveWaitingForPreview,
