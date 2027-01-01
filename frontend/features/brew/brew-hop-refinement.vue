@@ -164,7 +164,7 @@ function ibu(value: number | null | undefined) {
   return quantities.value.hopForecast(value, false);
 }
 
-function number(value: number | null | undefined, digits = 2) {
+function number(value: number | null | undefined, digits = 1) {
   return value == null
     ? "—"
     : createRegionalNumberFormatter(language.value, numberFormat.value, {
@@ -356,7 +356,39 @@ function leave() {
 }
 const showSave = useDelayedPending(() => action.value === "save");
 const showCheck = useDelayedPending(() => Boolean(checking.value));
-const basis = computed(() => result.value?.basis ?? context.value?.basis);
+const proposal = computed(() => (result.value?.proposal_id ? result.value : undefined));
+const doses = computed(() => {
+  const offer = proposal.value;
+  if (!offer) return [];
+  return (context.value?.rows ?? []).map((row, index) => {
+    const current = offer.current_grams[index];
+    const proposed = offer.proposed_grams?.[index];
+    return { ...row, current, proposed, changed: current !== proposed };
+  });
+});
+const diagnostics = computed(() => {
+  const basis = result.value?.basis ?? context.value?.basis;
+  if (!basis) return [];
+  const { t } = i18n.value;
+  const messages = [
+    basis.ph_source === "default"
+      ? t("brew.hop_refinement.default_ph", { value: number(basis.post_boil_ph, 2) })
+      : undefined,
+    basis.volume_source === "plan" ||
+    basis.volume_issue === "plan_pre_boil_volume" ||
+    basis.density_issue === "plan_pre_boil_volume"
+      ? t("brew.hop_refinement.planned_volume")
+      : undefined,
+    basis.density_source === "plan" ? t("brew.hop_refinement.planned_density") : undefined,
+  ];
+  const shown = new Set([context.value?.reason, result.value?.reason, notice.value]);
+  for (const issue of [basis.volume_issue, basis.density_issue, basis.ph_issue]) {
+    if (!issue || shown.has(issue) || issue === "no_control" || issue === "plan_pre_boil_volume")
+      continue;
+    messages.push(reason(issue));
+  }
+  return [...new Set(messages.filter((message) => message !== undefined))];
+});
 const target = computed(() => result.value?.target_ibu_42 ?? context.value?.target_ibu_42);
 const rowDetails = computed<BrewActionDetail[]>(() => {
   const code = context.value?.reason;
@@ -392,7 +424,7 @@ const visible = computed(() =>
   >
     <div ref="heading" tabindex="-1" class="refinement-focus">
       <BrewActionRow
-        v-if="context"
+        v-if="context && !proposal"
         id="brew-hop-refinement-search"
         :label="i18n.t('brew.hop_refinement.search')"
         :accessible-label="i18n.t('brew.hop_refinement.search')"
@@ -400,9 +432,7 @@ const visible = computed(() =>
         :details="rowDetails"
         :sparge="false"
         :can-brew="canBrew"
-        :disabled="
-          !enabled || Boolean(action || uncertain || context.reason || result?.proposal_id)
-        "
+        :disabled="!enabled || Boolean(action || uncertain || context.reason)"
         :pending="action === 'calculate'"
         :indicator="action === 'calculate'"
         @activate="calculate"
@@ -416,186 +446,240 @@ const visible = computed(() =>
         </template>
       </p>
     </div>
-    <component
-      :is="result?.proposal_id ? 'div' : 'ha-expansion-panel'"
-      v-if="basis"
-      :header="result?.proposal_id ? undefined : i18n.t('brew.hop_refinement.inputs')"
-    >
-      <dl class="basis">
-        <template v-for="field in ['volume', 'density', 'ph'] as const" :key="field">
-          <dt>{{ i18n.t(`brew.hop_refinement.${field}`) }}</dt>
-          <dd>
-            {{
-              number(
-                field === "volume"
-                  ? basis.post_boil_l
-                  : field === "density"
-                    ? basis.post_boil_sg
-                    : basis.post_boil_ph,
-                field === "density" ? 4 : 2,
-              )
-            }}
-            <span v-if="basis[`${field}_source`]">
-              ·
-              {{ i18n.translateOptional(`brew.hop_refinement.${basis[`${field}_source`]}`) }}
-            </span>
-            <span
-              v-if="
-                !(
-                  field === 'ph' &&
-                  basis.ph_source === 'default' &&
-                  basis.ph_issue === 'no_control'
-                ) && reason(basis[`${field}_issue`])
-              "
-            >
-              · {{ reason(basis[`${field}_issue`]) }}
-            </span>
-          </dd>
-        </template>
-      </dl>
-
-      <table v-if="context?.rows?.length">
-        <thead>
-          <tr>
-            <th scope="col">{{ i18n.t("brew.hop_refinement.current") }}</th>
-            <th v-if="result?.proposal_id" scope="col">
-              {{ i18n.t("brew.hop_refinement.proposed") }}
-            </th>
-          </tr>
-        </thead>
-        <tbody v-for="(row, index) in context.rows" :key="row.index">
-          <tr>
-            <th scope="rowgroup" :colspan="result?.proposal_id ? 2 : 1">
-              {{ row.name }}
-              <div class="timing">{{ display.authorCondition(row.timing) }}</div>
-            </th>
-          </tr>
-          <tr>
-            <td>{{ number(result ? result.current_grams[index] : row.grams, 1) }}</td>
-            <td v-if="result?.proposal_id">{{ number(result.proposed_grams?.[index], 1) }}</td>
-          </tr>
-        </tbody>
-      </table>
-    </component>
-    <dl v-if="result" class="basis forecasts">
-      <dt>{{ i18n.t("brew.hop_refinement.target") }}</dt>
-      <dd>{{ ibu(target) }}</dd>
-      <dt>{{ i18n.t("brew.hop_refinement.current_forecast") }}</dt>
-      <dd>{{ ibu(result.current.ibu_42) }}</dd>
-      <template v-if="result?.proposal_id">
-        <dt>{{ i18n.t("brew.hop_refinement.proposed_forecast") }}</dt>
-        <dd>{{ ibu(result.proposed_ibu_42) }}</dd>
-      </template>
-    </dl>
-    <p v-if="abandoned" role="status">{{ i18n.t("brew.hop_refinement.abandoned") }}</p>
-    <ha-spinner v-if="showSave" :aria-label="i18n.t('brew.hop_refinement.save')" />
-    <p v-if="action !== 'save' && (uncertain || notice || result?.reason)" role="status">
-      {{
-        uncertain
-          ? i18n.t("brew.hop_refinement.unknown")
-          : (reason(notice ?? result?.reason) ?? i18n.t("brew.hop_refinement.failed"))
-      }}
-    </p>
-    <p v-if="readFailed && uncertain" role="status">
-      {{ i18n.t("brew.hop_refinement.check_failed") }}
-    </p>
     <div
-      class="actions"
       v-if="
-        result?.proposal_id || (context && state.hop_correction) || (uncertain && action !== 'save')
+        result ||
+        diagnostics.length ||
+        abandoned ||
+        showSave ||
+        uncertain ||
+        notice ||
+        (context && state.hop_correction)
       "
+      :class="proposal ? 'proposal-card' : 'refinement-details'"
     >
-      <template v-if="result?.proposal_id">
+      <template v-if="proposal">
+        <h3 class="proposal-title">
+          <ha-icon icon="mdi:scale" aria-hidden="true" />
+          {{ i18n.t("brew.hop_refinement.title") }}
+        </h3>
+        <div class="dose-layout">
+          <ul class="dose-list" role="list">
+            <li v-for="row in doses" :key="row.index" class="dose-row">
+              <div class="dose-name">
+                {{ row.name }}
+                <div class="secondary">{{ display.authorCondition(row.timing) }}</div>
+              </div>
+              <div
+                class="dose-values"
+                role="group"
+                :aria-label="
+                  i18n.t('brew.hop_refinement.dose_comparison', {
+                    before: number(row.current),
+                    after: number(row.proposed),
+                  })
+                "
+              >
+                <span class="dose-before" aria-hidden="true">{{ number(row.current) }}</span>
+                <span class="dose-arrow" aria-hidden="true">→</span>
+                <span class="dose-after" :class="{ accent: row.changed }" aria-hidden="true">
+                  {{ number(row.proposed) }}&nbsp;{{ i18n.t("brew.hop_refinement.grams") }}
+                </span>
+              </div>
+            </li>
+          </ul>
+        </div>
+        <div class="bitterness">
+          <div class="bitterness-heading">
+            <h4>{{ i18n.t("brew.hop_refinement.bitterness") }}</h4>
+            <span class="secondary">{{ i18n.t("brew.hop_refinement.day_42") }}</span>
+          </div>
+          <dl class="forecasts">
+            <div>
+              <dt :aria-label="i18n.t('brew.hop_refinement.before_accessible')">
+                {{ i18n.t("brew.hop_refinement.before") }}
+              </dt>
+              <dd>{{ ibu(proposal.current.ibu_42) }}</dd>
+            </div>
+            <div>
+              <dt :aria-label="i18n.t('brew.hop_refinement.after_accessible')">
+                {{ i18n.t("brew.hop_refinement.after") }}
+              </dt>
+              <dd class="accent">{{ ibu(proposal.proposed_ibu_42) }}</dd>
+            </div>
+            <div>
+              <dt>{{ i18n.t("brew.hop_refinement.goal") }}</dt>
+              <dd>{{ ibu(target) }}</dd>
+            </div>
+          </dl>
+        </div>
+      </template>
+      <dl v-else-if="result" class="forecasts">
+        <div>
+          <dt>{{ i18n.t("brew.hop_refinement.current_forecast") }}</dt>
+          <dd>{{ ibu(result.current.ibu_42) }}</dd>
+        </div>
+        <div>
+          <dt>{{ i18n.t("brew.hop_refinement.target") }}</dt>
+          <dd>{{ ibu(target) }}</dd>
+        </div>
+      </dl>
+      <ul v-if="diagnostics.length" class="diagnostics" aria-live="polite">
+        <li v-for="message in diagnostics" :key="message">{{ message }}</li>
+      </ul>
+      <p v-if="abandoned" role="status">{{ i18n.t("brew.hop_refinement.abandoned") }}</p>
+      <ha-spinner v-if="showSave" :aria-label="i18n.t('brew.hop_refinement.save')" />
+      <p v-if="action !== 'save' && (uncertain || notice || result?.reason)" role="status">
+        {{
+          uncertain
+            ? i18n.t("brew.hop_refinement.unknown")
+            : (reason(notice ?? result?.reason) ?? i18n.t("brew.hop_refinement.failed"))
+        }}
+      </p>
+      <p v-if="readFailed && uncertain" role="status">
+        {{ i18n.t("brew.hop_refinement.check_failed") }}
+      </p>
+      <div
+        class="actions"
+        v-if="proposal || (context && state.hop_correction) || (uncertain && action !== 'save')"
+      >
+        <template v-if="proposal">
+          <ha-button
+            class="brewery-button-wrap brewery-button-wrap-roomy"
+            ref="apply"
+            appearance="filled"
+            variant="brand"
+            :disabled="!enabled || Boolean(action || uncertain)"
+            @click="save(false)"
+          >
+            {{ i18n.t("brew.hop_refinement.apply") }}
+          </ha-button>
+          <ha-button
+            class="brewery-button-wrap brewery-button-wrap-roomy"
+            appearance="plain"
+            @click="leave"
+            >{{ i18n.t("brew.hop_refinement.leave") }}</ha-button
+          >
+        </template>
         <ha-button
           class="brewery-button-wrap brewery-button-wrap-roomy"
-          ref="apply"
-          appearance="filled"
-          variant="brand"
+          v-if="context && state.hop_correction"
+          appearance="plain"
           :disabled="!enabled || Boolean(action || uncertain)"
-          @click="save(false)"
+          @click="save(true)"
         >
-          {{ i18n.t("brew.hop_refinement.apply") }}
+          {{ i18n.t("brew.hop_refinement.reset") }}
         </ha-button>
         <ha-button
           class="brewery-button-wrap brewery-button-wrap-roomy"
-          appearance="plain"
-          @click="leave"
-          >{{ i18n.t("brew.hop_refinement.leave") }}</ha-button
+          v-if="uncertain && action !== 'save'"
+          :disabled="!enabled || Boolean(checking)"
+          :loading.prop="showCheck"
+          @click="readBack"
         >
-      </template>
-      <ha-button
-        class="brewery-button-wrap brewery-button-wrap-roomy"
-        v-if="context && state.hop_correction"
-        appearance="plain"
-        :disabled="!enabled || Boolean(action || uncertain)"
-        @click="save(true)"
-      >
-        {{ i18n.t("brew.hop_refinement.reset") }}
-      </ha-button>
-      <ha-button
-        class="brewery-button-wrap brewery-button-wrap-roomy"
-        v-if="uncertain && action !== 'save'"
-        :disabled="!enabled || Boolean(checking)"
-        :loading.prop="showCheck"
-        @click="readBack"
-      >
-        {{ i18n.t("brew.hop_refinement.check") }}
-      </ha-button>
-      <ha-button
-        class="brewery-button-wrap brewery-button-wrap-roomy"
-        v-if="uncertain && checked === uncertain"
-        :disabled="!enabled"
-        @click="stopWaiting"
-      >
-        {{ i18n.t("brew.hop_refinement.stop_waiting") }}
-      </ha-button>
+          {{ i18n.t("brew.hop_refinement.check") }}
+        </ha-button>
+        <ha-button
+          class="brewery-button-wrap brewery-button-wrap-roomy"
+          v-if="uncertain && checked === uncertain"
+          :disabled="!enabled"
+          @click="stopWaiting"
+        >
+          {{ i18n.t("brew.hop_refinement.stop_waiting") }}
+        </ha-button>
+      </div>
     </div>
   </section>
 </template>
 
 <style scoped>
-.refinement {
+.refinement,
+.refinement-focus,
+.refinement-details,
+.proposal-card {
   display: grid;
   gap: var(--ha-space-2);
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.proposal-card {
+  padding: var(--ha-space-3);
+  border: 1px solid var(--divider-color);
+  border-radius: var(--ha-card-border-radius);
+}
 p,
 dl,
-dd {
+dd,
+ul,
+h3,
+h4 {
   margin: 0;
 }
-.basis {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+.proposal-title,
+.bitterness-heading {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
   gap: var(--ha-space-1) var(--ha-space-2);
 }
+.proposal-title ha-icon {
+  align-self: center;
+}
+.dose-layout {
+  container-type: inline-size;
+}
+.dose-list {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  gap: var(--ha-space-2);
+  grid-template-columns: minmax(0, 1fr) max-content max-content max-content;
+}
+.dose-row {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: baseline;
+}
+.dose-values {
+  display: grid;
+  grid-column: 2 / -1;
+  grid-template-columns: subgrid;
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+@container (inline-size < 17em) {
+  .dose-name {
+    grid-column: 1 / -1;
+  }
+}
+.bitterness,
+.proposal-card .actions {
+  border-block-start: 1px solid var(--divider-color);
+  padding-block-start: var(--ha-space-2);
+}
 .forecasts {
-  grid-template-columns: minmax(0, 1fr) max-content;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--ha-space-1) var(--ha-space-2);
+  font-variant-numeric: tabular-nums;
 }
-dd,
-th {
-  overflow-wrap: anywhere;
+.bitterness .forecasts {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
-table {
-  width: 100%;
-  table-layout: fixed;
-  border-spacing: 0;
+.secondary,
+.forecasts dt {
+  color: var(--secondary-text-color);
 }
-th {
-  text-align: start;
-  font-weight: 500;
+.accent {
+  font-weight: 700;
+}
+.diagnostics {
+  padding-inline-start: var(--ha-space-4);
 }
 .refinement ha-spinner {
   --ha-spinner-size: 24px;
-}
-.timing {
-  font-size: var(--ha-font-size-s, 12px);
-  color: var(--secondary-text-color);
-}
-td {
-  padding-block-end: var(--ha-space-2, 8px);
-  font-variant-numeric: tabular-nums;
 }
 .actions {
   display: flex;

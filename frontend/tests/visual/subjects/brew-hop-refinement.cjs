@@ -2,7 +2,12 @@ const assert = require("node:assert/strict");
 
 module.exports = {
   async open(page, url, language, dark, large = false, precision = false) {
-    const params = new URLSearchParams({ brew: "", brewHopRefinement: "", lang: language });
+    const params = new URLSearchParams({
+      brew: "",
+      brewHopRefinement: "",
+      standaloneTheme: "",
+      lang: language,
+    });
     if (dark) params.set("dark", "");
     if (large) params.set("large", "");
     await page.goto(new URL("?" + params, url).href);
@@ -19,6 +24,8 @@ module.exports = {
     await openAction.click();
     const panel = card.locator(".refinement");
     await panel.waitFor();
+    const removed = panel.locator("ha-expansion-panel, .basis");
+    assert.equal(await removed.count(), 0);
     const counts = () =>
       page.evaluate(() =>
         calls
@@ -124,9 +131,9 @@ module.exports = {
         await search.click();
         await apply.waitFor();
         assert.deepEqual(await values.allTextContents(), [
-          display,
           `<0${decimal}1`,
           `0${decimal}1`,
+          display,
         ]);
         assert.equal(await savedStatus.innerText(), `${accepted} · ${saved} · 24${decimal}9`);
         await leave.click();
@@ -151,20 +158,32 @@ module.exports = {
     await apply.waitFor();
     await page.waitForFunction(() => {
       const root = document.querySelector("brewery-card").shadowRoot;
-      return root.activeElement === root.querySelector(".refinement .actions ha-button");
+      return root.activeElement === root.querySelector(".proposal-card .actions ha-button");
     });
     await fresh.waitFor({ state: "detached" });
-    assert.equal(
-      await panel.locator("dl.forecasts dt").getByText(forecast, { exact: true }).count(),
-      1,
+    assert.equal(await search.count(), 0);
+    assert.equal(await removed.count(), 0);
+    assert.equal(await panel.locator(".diagnostics").count(), 0);
+    assert.deepEqual(
+      await panel.locator(".forecasts dt").allTextContents(),
+      await Promise.all(
+        ["before", "after", "goal"].map((key) => translate(`brew.hop_refinement.${key}`)),
+      ),
     );
     await verifyFormRoundTrip();
     await apply.waitFor();
     await card.locator(".expandable-section.moving").waitFor({ state: "detached" });
     await leave.evaluate((node) => node.focus({ preventScroll: true }));
     const scroll = await page.evaluate(() => window.scrollY);
+    const beforeLeave = await counts();
+    const beforeDoses = await page.evaluate(() => fixture.hopSnapshot().hop_refinement.rows);
     await leave.press("Enter");
     await search.waitFor();
+    assert.deepEqual(await counts(), beforeLeave);
+    assert.deepEqual(
+      await page.evaluate(() => fixture.hopSnapshot().hop_refinement.rows),
+      beforeDoses,
+    );
     assert.equal(await active(search), true, "Leaving must return focus to Search");
     const { afterLeave, maxScroll } = await page.evaluate(() => ({
       afterLeave: window.scrollY,
@@ -200,14 +219,22 @@ module.exports = {
         await write(apply);
         await reset.waitFor();
         await write(reset, true);
-        assert.equal(await panel.locator("tbody td").first().innerText(), "35");
+        await search.click();
+        await apply.waitFor();
+        assert.equal(await panel.locator(".dose-before").first().innerText(), "35");
+        await leave.click();
         await write(reset);
         await reset.waitFor({ state: "detached" });
-        assert.match(await panel.locator("tbody td").first().textContent(), /^31[,.]5$/);
+        assert.equal(
+          await page.evaluate(() => fixture.hopSnapshot().hop_refinement.rows[0].grams),
+          31.5,
+        );
         await page.evaluate(() => fixture.noHopProposal(true));
         await search.click();
         await panel.getByText(await translate("brew.hop_refinement.reasons.unreachable")).waitFor();
         assert.equal(await apply.count(), 0);
+        assert.equal(await removed.count(), 0);
+        assert.equal(await panel.locator(".proposal-card").count(), 0);
         await page.evaluate(() => fixture.noHopProposal(false));
         await search.click();
         await apply.waitFor();
@@ -290,11 +317,22 @@ module.exports = {
         assert.equal(await transition.count(), 1);
         assert.equal(await transition.isEnabled(), true);
         assert.deepEqual(
-          (await panel.locator("tbody td").allTextContents()).map((value) =>
-            value.replace(",", "."),
+          (await panel.locator(".dose-before, .dose-after").allTextContents()).map((value) =>
+            value.trim().split(/\s/)[0].replace(",", "."),
           ),
           ["31.5", "35", "12.3", "12.3"],
         );
+        assert.equal(await panel.locator(".dose-after.accent").count(), 1);
+        const alignment = await panel
+          .locator(".dose-row")
+          .evaluateAll((rows) =>
+            rows.map((row) =>
+              [".dose-before", ".dose-after"].map(
+                (selector) => row.querySelector(selector).getBoundingClientRect().right,
+              ),
+            ),
+          );
+        assert.deepEqual(alignment[0], alignment[1]);
         const bounds = await panel.evaluate((node) => {
           const card = node.getRootNode().host;
           const shell = card.getBoundingClientRect();
@@ -303,7 +341,7 @@ module.exports = {
           );
           const overflow = [];
           for (const element of node.querySelectorAll(
-            "th, td, dt, dd, .command-label, .command-detail, ha-button",
+            "h3, h4, .dose-name, .secondary, .dose-values span, dt, dd, .command-label, .command-detail, ha-button",
           )) {
             for (const child of element.childNodes) {
               if (child.nodeType !== Node.TEXT_NODE || !child.textContent.trim()) continue;
@@ -331,6 +369,6 @@ module.exports = {
   },
   targets: {
     section: { selector: ".refinement", properties: ["width", "font-size"] },
-    doses: { selector: ".refinement table", properties: ["width", "font-size"] },
+    doses: { selector: ".refinement .dose-list", properties: ["width", "font-size"] },
   },
 };
