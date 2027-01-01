@@ -342,6 +342,7 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
         packages: object;
         basis?: object;
         forecast?: typeof forecast & { range?: typeof expectedRange };
+        target_ibu?: number;
       }
     | undefined = withPreview
     ? {
