@@ -8,6 +8,7 @@ const signatures = {
   catalog: (card) => card.locator(".recipes").getByText("Other recipe", { exact: true }),
   "dry-stout": (card) => card.getByText("Pale malt", { exact: true }),
   "water-plan": (card) => card.locator(".water-total").filter({ hasText: "40" }),
+  "mash-heating": (card) => card.locator(".heating-metrics"),
   boiling: (card) =>
     card.locator("form").getByRole("textbox", { name: "Temperature", exact: true }),
   journal: (card) => card.locator(".timeline .entry .facts").first(),
@@ -117,6 +118,12 @@ async function assertScene(frame, id) {
     await frame.locator(`html[data-scene="${id}"]`).waitFor();
     await signatures[id](card).waitFor();
     if (id === "hop-plan-limit") await assertLimit(card, false);
+    if (id === "mash-heating") {
+      const metrics = card.locator(".heating-metrics");
+      await expectMetric(metrics, "Mash water", "25 L");
+      await expectMetric(metrics, "Grain bill", "5.75 kg");
+      await expectMetric(metrics, "Heating temperature", "73 °C");
+    }
     if (id === "boiling") {
       assert.equal(await signatures.boiling(card).inputValue(), "100");
       assert.equal(await card.locator(".stage h3").innerText(), "Boiling");
@@ -570,7 +577,7 @@ async function parity(browser, reference, id, query, selector) {
     const registration = await page
       .locator("#scenes a")
       .evaluateAll((links) => links.map((link) => new URL(link.href).searchParams.get("scene")));
-    assert.equal(registration.length, 28);
+    assert.equal(registration.length, 29);
     assert.deepEqual([...registration].sort(), Object.keys(signatures).sort());
     await page.locator("#catalog-close").click();
     await openPanel(page, "info");

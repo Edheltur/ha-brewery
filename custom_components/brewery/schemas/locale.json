@@ -308,7 +308,7 @@
           "additionalProperties": false
         },
         "fermentation": {"$ref": "#/$defs/message_map", "required": ["title", "create", "cancel", "created", "device", "name_first", "failed", "no_data", "unlinked", "no_start", "waiting", "active", "ended", "extract", "delta", "days", "hours", "minutes", "next_step", "final_extract", "recover", "continue", "reopen", "awaiting_link", "unknown", "unavailable", "checking", "offline", "status_failed", "working", "empty", "empty_description"], "maxProperties": 32},
-        "preparation": {"type": "object", "required": ["ready", "weighing", "weighing_milling", "total_grain", "milling_mass", "conditioning", "mash_water", "sparge_water", "brewery_hint", "heating_temperature", "rests", "boil", "from_start", "to_end", "instrument_hint", "common_instruments", "initial_grain", "chiller_installed", "automatic_temperature", "heating_hint", "incomplete_additions", "milling_selected", "additions", "confirm_readiness", "clear_readiness", "manual_step", "manual_duration", "manual_continuous", "manual_timing", "manual_unknown_phase", "manual_operation", "manual_grain", "manual_at_boil_end", "manual_before_boil_end", "mixing", "heating", "manual_incompatible_phase", "manual_incompatible_mash_step", "interpreted_mash"], "maxProperties": 39, "additionalProperties": {"$ref": "#/$defs/message"}},
+        "preparation": {"type": "object", "required": ["ready", "weighing", "weighing_milling", "total_grain", "milling_mass", "conditioning", "mash_water", "sparge_water", "brewery_hint", "heating_temperature", "rests", "boil", "from_start", "to_end", "instrument_hint", "common_instruments", "initial_grain", "grain_bill", "chiller_installed", "automatic_temperature", "heating_hint", "incomplete_additions", "milling_selected", "additions", "confirm_readiness", "clear_readiness", "manual_step", "manual_duration", "manual_continuous", "manual_timing", "manual_unknown_phase", "manual_operation", "manual_grain", "manual_at_boil_end", "manual_before_boil_end", "mixing", "heating", "manual_incompatible_phase", "manual_incompatible_mash_step", "interpreted_mash"], "maxProperties": 40, "additionalProperties": {"$ref": "#/$defs/message"}},
         "report": {
           "type": "object",
           "properties": {
@@ -682,13 +682,14 @@
             "elapsed_duration",
             "sparge_water_volume",
             "sparge_water_added",
+            "sparge_added",
             "sparge_water_remaining",
             "total_transfer_volume",
             "residual_volume",
             "cooling_rate",
             "cooling_rate_basis"
           ],
-          "maxProperties": 12
+          "maxProperties": 13
         },
         "actions": {
           "description": "Действия на экране варки.",

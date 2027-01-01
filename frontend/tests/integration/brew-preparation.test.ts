@@ -199,7 +199,11 @@ it("retries readiness refusals and heats only after both groups are confirmed", 
     ...snapshot,
     revision: 7,
     stage: "mashing",
-    stage_program: { mash: snapshot.stage_program!.mash },
+    stage_program: {
+      mash: snapshot.stage_program!.mash,
+      mash_water: { value: 19, unit: "l" },
+      mash_water_source: "recorded",
+    },
     commands: [],
   });
 
@@ -396,11 +400,12 @@ it("retries readiness refusals and heats only after both groups are confirmed", 
   expect(
     fixture.callWS.mock.calls.filter(([request]) => request.action === transition.name),
   ).toEqual([[execute(transition.name, 5)]]);
-  await waitForUi(() => expect(fixture.root.textContent).toContain("Initial grain charge"));
+  await waitForUi(() =>
+    expect(fixture.root.querySelector(".heating-metrics")?.textContent).toContain("Grain bill"),
+  );
   expect(
-    [...fixture.root.querySelectorAll("dt")].find(
-      (item) => item.textContent === "Initial grain charge",
-    )?.nextElementSibling?.textContent,
+    [...fixture.root.querySelectorAll("dt")].find((item) => item.textContent === "Grain bill")
+      ?.nextElementSibling?.textContent,
   ).toBe("1.235 kg");
 
   const charge = [...fixture.root.querySelectorAll("dt")].find(
@@ -428,6 +433,9 @@ it("retries readiness refusals and heats only after both groups are confirmed", 
   );
   expect(fixture.button("Start mash")).toBeUndefined();
   expect(fixture.root.textContent).toContain("Saccharification");
+  expect([...fixture.root.querySelectorAll("dt")].map((item) => item.textContent)).not.toContain(
+    "Mash water",
+  );
 });
 
 it("shows the same recipe conditions in preparation and on the active brew", async () => {

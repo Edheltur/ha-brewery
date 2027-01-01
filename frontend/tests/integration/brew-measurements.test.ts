@@ -802,7 +802,13 @@ it("cancels the heating-stage mash water form without recording the plan", async
       stage_program: { mash_water: { value: 40, unit: "l" }, mash_water_source: "plan" },
     }),
   );
-  await waitForUi(() => expect(fixture.root.textContent).toContain("(from plan)"));
+  await waitForUi(() =>
+    expect(fixture.root.querySelector(".stage h3")?.textContent).toBe("Mashing"),
+  );
+  expect(fixture.root.textContent).not.toContain("(from plan)");
+  expect([...fixture.root.querySelectorAll("dt")].map((item) => item.textContent)).not.toContain(
+    "Mash water",
+  );
   expect(fixture.button(title)).toBeUndefined();
 });
 

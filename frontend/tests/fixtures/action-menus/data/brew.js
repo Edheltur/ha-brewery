@@ -163,7 +163,7 @@ function additionProjection(stage) {
 }
 
 const spargeProgressScenario = params.has("spargeProgress");
-const sparge = (added_l) => ({ added_l, planned_l: 8, remaining_l: 8 - added_l });
+const sparge = (added_l) => ({ added_l, planned_l: 15, remaining_l: 15 - added_l });
 const measurementStates = params.has("measurements")
   ? await fetch("./measurement-states.json").then((response) => {
       if (!response.ok)
@@ -176,6 +176,10 @@ const measurementStage =
 if (scene && measurementStates && !measurementStates[measurementStage])
   throw Error(`Missing fixture stage in measurement-states.json: ${measurementStage}`);
 let state = measurementStates?.[measurementStage] ?? snapshot("lautering");
+if (params.has("mashHeating")) {
+  const { stage, stage_program } = activeMetrics.mashHeating;
+  state = { ...snapshot(stage), stage_program };
+}
 if (spargeProgressScenario) state.sparge = sparge(2);
 if (params.has("spacingJournal")) {
   const common = { stage: state.stage, occurred_at: date };
@@ -602,9 +606,18 @@ export const brewControls = {
   setActionDetails(stage, scenario = "fresh") {
     const next = snapshot(stage);
     if (stage === "preparation") next.stage_program = { mash_water: { value: 21, unit: "l" } };
-    if (scenario === "mashWater") {
-      next.stage_program = { mash_water: { value: 40, unit: "l" } };
-      if (stage === "mashing") next.stage_program.mash_water_source = "plan";
+    if (scenario === "mashWater" || scenario === "recordedMashWater") {
+      const recorded = scenario === "recordedMashWater";
+      next.stage_program = { mash_water: { value: recorded ? 38 : 40, unit: "l" } };
+      if (stage === "mashing") {
+        next.stage_program.mash_water_source = recorded ? "recorded" : "plan";
+        next.stage_program.mash = {
+          seconds: 3600,
+          rests: [
+            { name: "Saccharification", seconds: 3600, temperature: { value: 66, unit: "C" } },
+          ],
+        };
+      }
     }
     if (scenario === "spacingProgram") {
       next.stage_program = {

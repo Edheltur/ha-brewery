@@ -98,8 +98,12 @@ const display = computed(() => brewDisplay(i18n.value, formatting.value, props.t
 
   <p v-if="section === 'brewery'" class="hint">{{ i18n.t("brew.preparation.brewery_hint") }}</p>
   <MetricGrid
-    v-if="section === 'heating' && (program.mash_water || program.heating_temperature)"
+    v-if="
+      section === 'heating' &&
+      (program.mash_water || program.initial_grain || program.heating_temperature)
+    "
     class="heating-metrics"
+    :class="{ 'heating-metrics-pair': program.mash_water && program.initial_grain }"
   >
     <MetricCard
       v-if="program.mash_water"
@@ -107,15 +111,20 @@ const display = computed(() => brewDisplay(i18n.value, formatting.value, props.t
       :value="display.quantity(program.mash_water, 'waterPlan')"
     />
     <MetricCard
+      v-if="program.initial_grain"
+      :label="i18n.t('brew.preparation.grain_bill')"
+      :value="display.quantity(program.initial_grain, 'grain')"
+    />
+    <MetricCard
       v-if="program.heating_temperature"
+      class="heating-temperature"
       :label="i18n.t('brew.preparation.heating_temperature')"
       :value="display.quantity(program.heating_temperature, 'measurement')"
     />
   </MetricGrid>
   <dl
     v-if="
-      section === 'brewery' ||
-      (section === 'heating' && (program.initial_grain || program.initial_other_additions?.length))
+      section === 'brewery' || (section === 'heating' && program.initial_other_additions?.length)
     "
   >
     <template v-if="section === 'brewery' && program.mash_water">
@@ -126,7 +135,7 @@ const display = computed(() => brewDisplay(i18n.value, formatting.value, props.t
       <dt>{{ i18n.t("brew.preparation.heating_temperature") }}</dt>
       <dd>{{ display.quantity(program.heating_temperature, "measurement") }}</dd>
     </template>
-    <template v-if="program.initial_grain">
+    <template v-if="section === 'brewery' && program.initial_grain">
       <dt>{{ i18n.t("brew.preparation.initial_grain") }}</dt>
       <dd>{{ display.quantity(program.initial_grain, "grain") }}</dd>
     </template>
@@ -145,14 +154,6 @@ const display = computed(() => brewDisplay(i18n.value, formatting.value, props.t
     </template>
   </dl>
   <p class="hint" v-if="section === 'heating'">{{ i18n.t("brew.preparation.heating_hint") }}</p>
-
-  <dl v-if="!section && program.mash_water && program.mash_water_source">
-    <dt>{{ i18n.t("brew.preparation.mash_water") }}</dt>
-    <dd>
-      {{ display.quantity(program.mash_water, "waterPlan") }}
-      ({{ i18n.t(`brew.report.mash_water_${program.mash_water_source}`) }})
-    </dd>
-  </dl>
 
   <template v-if="(section === 'brewery' || !section) && program.mash?.rests.length">
     <h4>
@@ -295,6 +296,17 @@ const display = computed(() => brewDisplay(i18n.value, formatting.value, props.t
 <style scoped>
 .heating-metrics {
   margin: 0;
+}
+.heating-metrics:not(.heating-metrics-pair) > *,
+.heating-temperature {
+  grid-column: 1 / -1;
+}
+.heating-metrics > .metric-card {
+  display: flex;
+  flex-direction: column;
+}
+.heating-metrics > .metric-card :deep(dd) {
+  margin-block-start: auto;
 }
 .rest-with-note {
   display: flex;
