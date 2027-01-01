@@ -148,7 +148,18 @@ class StorageLifecycleTest(IsolatedAsyncioTestCase):
                     ],
                 },
             },
-            "mead": {**beer, "type": "mead", "style": style},
+            "mead": {
+                **beer,
+                "type": "mead",
+                "style": {
+                    **style,
+                    "type": "mead",
+                    "name": "Dry Mead",
+                    "category": "Traditional Mead",
+                    "style_guide": "BJCP Mead 2026",
+                },
+            },
+            "mead-beer-style": {**beer, "type": "mead", "style": style},
             "schorle": source,
             "water": water,
         }
@@ -162,7 +173,7 @@ class StorageLifecycleTest(IsolatedAsyncioTestCase):
             summary = {"name": drink["name"]}
             if "style" in drink:
                 summary["style"] = {
-                    key: style[key]
+                    key: drink["style"][key]
                     for key in (
                         "name",
                         "style_guide",
@@ -230,7 +241,8 @@ class StorageLifecycleTest(IsolatedAsyncioTestCase):
             {"drink_type": "soda", "has_juice": False, "authored_carbonated": True},
         )
         self.assertEqual(summaries["beer"]["style"]["bjcp_family"], "beer")
-        self.assertIsNone(summaries["mead"]["style"]["bjcp_family"])
+        self.assertEqual(summaries["mead"]["style"]["bjcp_family"], "mead")
+        self.assertIsNone(summaries["mead-beer-style"]["style"]["bjcp_family"])
         with closing(sqlite3.connect(path, autocommit=True)) as connection:
             connection.set_authorizer(
                 lambda action, table, column, *_: (
@@ -250,6 +262,7 @@ class StorageLifecycleTest(IsolatedAsyncioTestCase):
                 "unknown",
                 "unknown",
                 "unknown",
+                "mead_glass",
                 "mead_glass",
                 "highball",
                 "tumbler",
