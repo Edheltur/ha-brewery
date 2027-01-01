@@ -2,7 +2,7 @@
 /** @typedef {import("../../../../app/navigation/card-navigation").ScreenContext} ScreenContext */
 /** @typedef {{screen: Screen, context?: ScreenContext}} Entry */
 /** @typedef {{id: string, title: [string, string], fixture?: string, entries?: Entry[],
- * card?: "brewery-hop-packages-card", setup?: "measurement" | "new-session" | "hop-editor" | "hop-search"}} Scene */
+ * card?: "brewery-hop-packages-card", setup?: "preparation" | "measurement" | "new-session" | "hop-editor" | "hop-search"}} Scene */
 
 /** @type {Entry} */
 const catalog = { screen: { name: "catalog" } };
@@ -64,6 +64,13 @@ export const groups = [
         title: ["Batch plan and water", "План партии и вода"],
         fixture: "batch=planned&waterPlanning=target&technologyInline",
         entries: [planning("technology")],
+      },
+      {
+        id: "brew-preparation",
+        title: ["Mash and boil additions", "Внесения при затирании и кипячении"],
+        fixture: "brew&brewPreparation",
+        entries: [planning("technology"), brew("brew")],
+        setup: "preparation",
       },
       {
         id: "mash-heating",

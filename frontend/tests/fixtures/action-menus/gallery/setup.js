@@ -16,6 +16,13 @@ async function control(card, selector, match = () => true) {
 }
 
 export async function setupScene(card, setup) {
+  if (setup === "preparation") {
+    const panel = await control(card, ".operations ha-expansion-panel", (candidate) =>
+      candidate.querySelector("table.addition-program.mash"),
+    );
+    if (!panel.expanded) panel.shadowRoot.querySelector('[part="summary"]').click();
+    await control(card, "table.addition-program.mash");
+  }
   if (setup === "measurement") {
     const measure = await control(card, 'ha-button[id$="-measurement:wort"]');
     await customElements.whenDefined("ha-radio-group");

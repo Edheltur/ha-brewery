@@ -20,30 +20,86 @@ installBreweryCardFixture();
 it("opens the same readiness program from the catalog and the current brew card", async () => {
   const snapshot = preparationSnapshot();
   const program = snapshot.stage_program!;
-  program.mash!.seconds = 5400;
-  program.mash!.rests[0]!.seconds = 5400;
-  program.boil!.seconds = 4500;
+  const mash = program.mash!;
+  mash.seconds = 4200;
+  mash.rests[0]!.seconds = 3600;
+  mash.rests.push({ name: "Mash-out", seconds: 600, temperature: { value: 76, unit: "C" } });
   const base = program.boil!.additions[0]!;
   program.boil!.additions = [
-    { name: "Magnum", mass: (20 * 19) / 22, start: 15, end: 60 },
-    { name: "Cascade", mass: (25 * 19) / 22, start: 45, end: 30 },
-    { name: "Centennial", mass: (15 * 19) / 22, start: 70, end: 5 },
-  ].map(({ name, mass, start, end }, index) => ({
+    { name: "Magnum", kind: "hop" as const, command: "add_hop", mass: 20.3, start: 0, index: 0 },
+    {
+      name: "Lactose",
+      kind: "fermentable" as const,
+      command: "add_fermentable",
+      mass: 625,
+      start: 50,
+      index: 3,
+    },
+    {
+      name: "East Kent Golding",
+      kind: "hop" as const,
+      command: "add_hop",
+      mass: 15,
+      start: 50,
+      index: 1,
+    },
+  ].map(({ name, kind, command, mass, start, index }, row) => ({
     ...base,
-    kind: "hop",
-    command: "add_hop",
+    kind,
+    command,
     index,
-    number: index + 1,
+    number: row + 1,
     name,
     amount: { value: mass, unit: "g" },
     from_start_seconds: start * 60,
-    to_end_seconds: end * 60,
+    to_end_seconds: (60 - start) * 60,
   }));
-  program.other_additions = [{ stage: "boil", additions: program.boil!.additions }];
+  program.other_additions = [
+    {
+      stage: "mashing",
+      additions: [
+        {
+          ...base,
+          kind: "fermentable",
+          command: "add_fermentable",
+          index: 2,
+          number: 1,
+          name: "Dextrose",
+          phase: "mash" as const,
+          amount: { value: 100, unit: "g" },
+          from_start_seconds: 0,
+          to_end_seconds: null,
+        },
+        ...["Chocolate Malt", "Roasted Barley"].map((name, index) => ({
+          ...base,
+          kind: "malt" as const,
+          command: "add_malt",
+          index,
+          number: index + 2,
+          name,
+          phase: "mash" as const,
+          amount: { value: 250, unit: "g" as const },
+          from_start_seconds: 2700,
+          to_end_seconds: null,
+        })),
+      ],
+    },
+  ];
+  const additions = [...program.other_additions[0]!.additions, ...program.boil!.additions];
+  // Malt and other fermentables share the same source array, across stages.
+  expect(
+    additions
+      .filter(({ kind }) => kind === "malt" || kind === "fermentable")
+      .map(({ index }) => index)
+      .sort((a, b) => a - b),
+  ).toEqual([0, 1, 2, 3]);
+  expect(additions.filter(({ kind }) => kind === "hop").map(({ index }) => index)).toEqual([0, 1]);
+  program.incomplete_additions = true;
   const catalog = brewFixture(snapshot, () => {
     throw new Error("Unexpected write");
   });
-  const current = currentFixture([snapshot], [currentBatch(snapshot.batch_id)]).mount();
+  const currentEntry = currentFixture([snapshot], [currentBatch(snapshot.batch_id)]);
+  const current = currentEntry.mount();
   await catalog.open();
 
   for (const card of [catalog.card, current]) {
@@ -56,27 +112,158 @@ it("opens the same readiness program from the catalog and the current brew card"
     expect(group.expanded).toBe(false);
     group.shadowRoot!.querySelector("button")!.click();
     expect(group.expanded).toBe(true);
+    expect(group.querySelectorAll(".addition-program")).toHaveLength(2);
+    group.shadowRoot!.querySelector("button")!.click();
+    expect(group.expanded).toBe(false);
+    group.shadowRoot!.querySelector("button")!.click();
+    expect(group.expanded).toBe(true);
     const boil = group.querySelector('table[aria-label="Boil program"]')!;
     expect(
       [...boil.querySelectorAll("thead .quantity")].map((cell) => cell.textContent?.trim()),
     ).toEqual(["From start", "To end"]);
-    expect(
-      [...boil.querySelectorAll("tbody tr")].map((row) =>
+    const rows = (table: Element) =>
+      [...table.querySelectorAll("tbody tr")].map((row) =>
         [...row.children].map((cell) => cell.textContent?.trim().replace(/\s/g, " ")),
-      ),
-    ).toEqual([
-      ["1. Magnum", "17.3 g", "15", "60"],
-      ["2. Cascade", "21.6 g", "45", "30"],
-      ["3. Centennial", "13 g", "70", "5"],
+      );
+    expect(rows(boil)).toEqual([
+      ["1. Magnum", "20.3 g", "0", "60"],
+      ["2. Lactose", "625 g", "50", "10"],
+      ["3. East Kent Golding", "15 g", "50", "10"],
+    ]);
+    const mash = group.querySelector("table.addition-program.mash")!;
+    expect([...group.querySelectorAll("table")]).toEqual([
+      group.querySelector("table"),
+      mash,
+      boil,
+    ]);
+    expect(mash.querySelectorAll("thead .quantity")).toHaveLength(1);
+    expect(mash.querySelectorAll("tbody ha-icon")).toHaveLength(3);
+    expect(rows(mash)).toEqual([
+      ["1. Dextrose", "100 g", "0"],
+      ["2. Chocolate Malt", "250 g", "45"],
+      ["3. Roasted Barley", "250 g", "45"],
     ]);
     expect(
       [...group.querySelectorAll("h4 span")].map((item) => item.textContent?.replace(/\s/g, " ")),
-    ).toEqual(["90 min", "75 min"]);
-    expect(group.textContent).toContain("Saccharification");
-    expect(group.querySelector("ul")?.textContent?.replace(/\s/g, " ")).toContain(
-      "Magnum · 17.3 g",
+    ).toEqual(["70 min", "60 min"]);
+    expect(group.querySelector("ul")).toBeNull();
+    expect(group.textContent).toContain("Some recipe additions");
+  }
+  for (const { callWS } of [catalog, currentEntry]) {
+    expect(callWS.mock.calls.map(([message]) => message.type)).not.toContain(
+      "brewery/brews/execute",
     );
   }
+});
+
+it.each(["mix", "boil"] as const)(
+  "shows the %s graph without a separate boil program",
+  async (graph) => {
+    const snapshot = preparationSnapshot();
+    const base = snapshot.stage_program!.boil!.additions[0]!;
+    const mixing = {
+      ...base,
+      kind: "fermentable",
+      phase: "mixing",
+      command: "add_fermentable",
+      name: "Dry malt extract",
+      amount: { value: 1.5, unit: "kg" },
+      from_start_seconds: null,
+      to_end_seconds: null,
+      author_condition: { use: "add_to_mash" },
+    } satisfies NonNullable<BrewState["additions"]>[number];
+    snapshot.stage_program = {
+      other_additions: [
+        { stage: "mixing", additions: [mixing] },
+        ...(graph === "boil"
+          ? [
+              {
+                stage: "boil",
+                additions: [{ ...base, command: "add_spice" }],
+              },
+              {
+                stage: "cooling",
+                additions: [
+                  {
+                    ...base,
+                    command: "add_hop",
+                    kind: "hop" as const,
+                    name: "Saaz",
+                    phase: "cooling" as const,
+                    from_start_seconds: 0,
+                    to_end_seconds: null,
+                    amount: { value: 15, unit: "g" as const },
+                    author_condition: {
+                      use: "add_to_boil" as const,
+                      time: { value: 0, unit: "min" as const },
+                      duration: { value: 10, unit: "min" as const },
+                    },
+                  },
+                ],
+              },
+            ]
+          : []),
+      ],
+    };
+    const operation = snapshot.commands[0]!;
+    snapshot.commands = [
+      operation,
+      {
+        kind: "transition",
+        name: "start_mixing",
+        to: "mixing",
+        blocking_actions: [operation.name],
+        skipped_actions: [],
+      },
+    ];
+    const fixture = brewFixture(snapshot, () => {
+      throw new Error("Unexpected write");
+    });
+    await fixture.open();
+    const panel = fixture.root.querySelector<ExpansionPanel>(".operations ha-expansion-panel")!;
+    panel.shadowRoot!.querySelector("button")!.click();
+    const tables = [...panel.querySelectorAll("table")];
+    const headings =
+      graph === "mix" ? ["Wort preparation"] : ["Wort preparation", "Boiling", "Cooling"];
+    expect([...panel.querySelectorAll("h4")].map((heading) => heading.textContent?.trim())).toEqual(
+      headings,
+    );
+    expect(tables.map((table) => table.getAttribute("aria-label"))).toEqual(headings);
+    expect(tables.map((table) => table.querySelector("tbody th")?.textContent?.trim())).toEqual(
+      graph === "mix"
+        ? ["1. Dry malt extract"]
+        : ["1. Dry malt extract", "1. Whirlfloc", "1. Saaz"],
+    );
+    expect(tables[0]?.querySelectorAll("thead .quantity")).toHaveLength(0);
+    expect(tables[0]?.textContent?.replace(/\s+/g, " ")).toContain("1.5 kg");
+    expect(tables[0]?.textContent).toContain("interpreted as a wort preparation addition");
+    if (graph === "boil") {
+      expect(
+        [...tables[1]!.querySelectorAll("tbody td")].map((cell) =>
+          cell.textContent?.trim().replace(/\s/g, " "),
+        ),
+      ).toEqual(["1 pcs", "50", "10"]);
+      expect(tables[2]?.querySelectorAll("thead .quantity")).toHaveLength(0);
+      expect(tables[2]?.textContent?.replace(/\s+/g, " ")).toContain("15 g");
+      expect(tables[2]?.textContent).toContain("At the end of the boil");
+    }
+    expect(panel.querySelectorAll("tbody tr")).toHaveLength(headings.length);
+  },
+);
+
+it("keeps the boil schedule when there are no boil additions", async () => {
+  const snapshot = preparationSnapshot();
+  snapshot.stage_program!.boil!.additions = [];
+  const fixture = brewFixture(snapshot, () => {
+    throw new Error("Unexpected write");
+  });
+  await fixture.open();
+  const panel = fixture.root.querySelector<ExpansionPanel>(".operations ha-expansion-panel")!;
+  panel.shadowRoot!.querySelector("button")!.click();
+  expect([...panel.querySelectorAll("h4")].at(-1)?.textContent?.replace(/\s+/g, " ").trim()).toBe(
+    "Boil program 60 min",
+  );
+  expect(panel.querySelector(".addition-program")).toBeNull();
 });
 
 it("keeps precise weighing and milling instructions beside the compact grain total", async () => {
@@ -525,7 +712,7 @@ it("shows the same recipe conditions in preparation and on the active brew", asy
               entries: additions.map(({ index }) => ({
                 entry: {
                   type: "ingredient_added",
-                  ingredient_kind: "malt",
+                  ingredient_kind: "malt" as const,
                   recipe_addition_index: index,
                   id: `malt-${index}`,
                   stage,

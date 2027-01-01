@@ -18,6 +18,7 @@ import {
   brewHopRefinement,
   blockerScenario,
 } from "./scenario.js";
+import { preparationProgram } from "./preparation.js";
 import { activeMetrics } from "./active-metrics.js";
 import { recipe } from "./recipes.js";
 import { startHop, startHopPlan } from "./hops.js";
@@ -176,6 +177,9 @@ const measurementStage =
 if (scene && measurementStates && !measurementStates[measurementStage])
   throw Error(`Missing fixture stage in measurement-states.json: ${measurementStage}`);
 let state = measurementStates?.[measurementStage] ?? snapshot("lautering");
+if (params.has("brewPreparation")) {
+  state = { ...snapshot("preparation"), stage_program: preparationProgram };
+}
 if (params.has("mashHeating")) {
   const { stage, stage_program } = activeMetrics.mashHeating;
   state = { ...snapshot(stage), stage_program };
