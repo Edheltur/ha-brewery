@@ -413,6 +413,14 @@ def _empty_ranges(
     }
 
 
+def _preview_range_diagnostic(
+    result: HopCalculation, effective: Recipe, search: bool
+) -> HopCalculation:
+    if not search and not result["draft"]["packages"]:
+        _empty_ranges(result, effective, capture_current_range=None)
+    return result
+
+
 def _unavailable_calculation(
     result: HopCalculation,
     effective: Recipe,
@@ -639,7 +647,7 @@ def calculate_hop_draft(
     )
     result["original"] = _forecast(original_forecast)
     result["current"] = _forecast(current)
-    return result
+    return _preview_range_diagnostic(result, effective, search)
 
 
 class HopConfirmationStaleError(ValueError):

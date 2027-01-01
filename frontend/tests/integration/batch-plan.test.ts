@@ -1914,6 +1914,23 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
         await advance();
         expect(previewRequests().slice(count)).toEqual([expectedPreview(20, 2, 3)]);
       }
+      rangeError = "hop_confirmation_stale";
+      await vi.advanceTimersByTimeAsync(300);
+      releaseRange!();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(hops()?.textContent).toContain("The estimate is no longer current");
+      expect(hops()?.querySelector(".bitterness")).toBeNull();
+      expect(button("Save")).toHaveProperty("disabled", false);
+      const afterStale = attempts();
+      await vi.advanceTimersByTimeAsync(16_000);
+      expect(attempts()).toBe(afterStale);
+      rangeError = undefined;
+      await changeDose("25");
+      await vi.advanceTimersByTimeAsync(500);
+      expect(attempts()).toBe(afterStale + 1);
+      releaseRange!();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(hops()?.querySelector(".current-range")).toBeTruthy();
       expect(callWS.mock.calls.filter(([r]) => r.type.includes("save_hop"))).toHaveLength(0);
     } finally {
       vi.useRealTimers();

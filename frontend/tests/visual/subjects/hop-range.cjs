@@ -80,6 +80,15 @@ async function open(page, url, language, dark, mode) {
         const search = card.getByRole("button", {
           name: ru ? "Подобрать навески" : "Find hop doses",
         });
+        if (noPackages) {
+          await result.getByText(/0\/\?/).filter({ visible: true }).waitFor();
+          assert.equal(
+            await card
+              .getByRole("button", { name: ru ? "Рассчитать диапазон IBU" : "Calculate IBU range" })
+              .isDisabled(),
+            true,
+          );
+        }
         assert.deepEqual(await calls(), ["preview_hop_calculation"]);
         await search.click();
         await result

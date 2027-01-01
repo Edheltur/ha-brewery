@@ -444,6 +444,9 @@ const suppressedSearchStatuses = computed(() => {
     ),
   ];
 });
+const previewRangeDiagnostic = computed(() =>
+  calculation.value?.confirmation_id ? undefined : calculation.value?.scenario_ranges?.current,
+);
 const originalRange = computed(() => comparisonRange("original"));
 const searchConfirmed = computed(() =>
   comparisonKinds.some((kind) => calculation.value?.[kind]?.status === "confirmed"),
@@ -964,6 +967,9 @@ const showRange = useDelayedPending(() => rangePending.value);
             </div>
             <p v-for="status in suppressedSearchStatuses" :key="status">
               {{ t("hop_plan.search_status", { status: t(`hop_plan.${status}`) ?? status }) }}
+            </p>
+            <p v-if="previewRangeDiagnostic">
+              {{ rangeText(previewRangeDiagnostic) }}
             </p>
             <p v-if="currentRange && !currentRange.current.bounds">
               {{ t("hop_plan.current_range_unavailable") }}

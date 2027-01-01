@@ -404,6 +404,10 @@ async function calculateHops(msg) {
       }),
     };
   }
+  if (noHopPackages && !search && !expanded) {
+    const unavailable = { coverage: "0/?", reason: "missing_input" };
+    result.scenario_ranges = { current: unavailable, original: unavailable };
+  }
   if (rangeConfirmation && result.scenario_ranges) {
     const { bounds, coverage, reason } = result.scenario_ranges.current;
     rangeConfirmation.range = { ...bounds, coverage, ...(reason && { reason }) };

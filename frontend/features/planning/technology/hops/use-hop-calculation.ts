@@ -29,7 +29,7 @@ export function useHopCalculation(
   const calculationPending = ref<"preview" | "search">();
   const currentRange = shallowRef<Range["result"]>();
   const rangePending = ref(false);
-  const rangeError = ref<"failed" | "timeout" | "busy" | "expired">();
+  const rangeError = ref<"failed" | "timeout" | "busy">();
   let rangeTimer: ReturnType<typeof setTimeout> | undefined;
   let rangeSequence = 0;
   let activeRange: { cancel: () => void } | undefined;
@@ -197,7 +197,6 @@ export function useHopCalculation(
       !rangePending.value &&
       !searchResult.value &&
       Boolean(calculation.value?.confirmation_id) &&
-      rangeError.value !== "expired" &&
       (!currentRange.value || currentRange.value.current.reason === "budget"),
   );
 
@@ -232,14 +231,16 @@ export function useHopCalculation(
       if (activeRange !== operation || epoch !== session.connectionEpoch) return;
       const code = wsErrorCode(error);
       if (code === "planning_conflict") requireReadback();
+      if (code === "hop_confirmation_stale") {
+        invalidateCalculation();
+        return;
+      }
       rangeError.value =
         code === "hop_calculation_busy"
           ? "busy"
           : code === "hop_calculation_timeout" || error instanceof PassportReadTimeout
             ? "timeout"
-            : code === "hop_confirmation_stale"
-              ? "expired"
-              : "failed";
+            : "failed";
       operation.cancel();
     } finally {
       if (activeRange === operation) {
