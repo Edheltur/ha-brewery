@@ -201,7 +201,10 @@ module.exports = async function batchShopping(page, url, width, language) {
   const date = card.locator('#batch-panel-technology input[id$="-planned_at"]');
   await date.waitFor();
   await page.waitForFunction((node) => node.matches(":focus"), await date.elementHandle());
-  await card.locator("#batch-panel-technology form .cancel").getByRole("button").click();
+  await card
+    .locator("#batch-panel-technology form")
+    .getByRole("button", { name: language === "ru" ? "Отмена" : "Cancel", exact: true })
+    .click();
   await date.waitFor({ state: "detached" });
   await page.waitForFunction((node) => node.matches(":focus-within"), await pencil.elementHandle());
   await card.locator("#batch-tab-ingredients").click();
