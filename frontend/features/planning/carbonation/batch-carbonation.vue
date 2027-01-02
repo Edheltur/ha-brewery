@@ -3235,6 +3235,7 @@ function acknowledgeInterrupted() {
                       : 'regulator_setting',
                   )
                 "
+                :unit="processCommand === 'confirm_spunding' ? pressureUnit : undefined"
                 :value="processInputs.pressure"
                 :disabled="blocked"
                 @input="processInputs.pressure = $event"
