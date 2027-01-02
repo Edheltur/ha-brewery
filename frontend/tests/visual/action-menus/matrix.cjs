@@ -1361,15 +1361,18 @@ async function plannedAdditions(page, lang, width, dark, large, fixtureUrl = url
   console.log("PASS additions", lang, width, dark ? "dark" : "light", large ? "200%" : "100%");
 }
 
-async function readOnlyAdditions(page) {
+async function readOnlyAdditions(page, fixtureUrl = url) {
   await page.setViewportSize({ width: 360, height: 900 });
-  const { card } = await openSurface(page, "brew", { viewer: "" });
+  const { card } = await openSurface(page, "brew", { viewer: "" }, fixtureUrl);
   await card.locator(".transition-actions").waitFor();
-  await page.evaluate(() => window.fixture.setAdditions("boil"));
+  await page.evaluate(() => {
+    window.fixture.setAdditions("boil");
+    window.fixture.setBrewViewer(true);
+  });
   const row = card
     .locator("ha-checkbox.operation")
     .filter({ has: page.getByRole("checkbox", { name: /3\. Cascade/ }) });
-  await row.waitFor();
+  await row.and(card.locator('ha-checkbox[aria-disabled="true"]')).waitFor();
   assert.equal(await row.getAttribute("aria-disabled"), "true");
   await row.focus();
   await page.keyboard.press("Enter");
@@ -2245,6 +2248,7 @@ module.exports.plannedAdditions = async (fixtureUrl, withPage) => {
       (page) => plannedAdditions(page, lang, 320, true, true, fixtureUrl),
       lang,
     );
+  await withPage({ hasTouch: true }, (page) => readOnlyAdditions(page, fixtureUrl), "en");
 };
 module.exports.transferCards = async (fixtureUrl, withPage) => {
   await withPage(
