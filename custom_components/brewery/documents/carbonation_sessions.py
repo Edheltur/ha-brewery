@@ -426,6 +426,7 @@ class CarbonationSessions:
                 and "ended_at" not in candidate
             ):
                 raise ValueError("A completed session must remain completed")
+            basis = self._eligible_basis(batch, candidate)
             if not executing:
                 self._preserve_process(previous, candidate)
             self._prepare_candidate(
@@ -435,6 +436,7 @@ class CarbonationSessions:
                 available_valves,
                 available_sensors,
                 forced_co2_inputs,
+                basis=basis,
             )
             if previous is None:
                 sessions.append(candidate)
@@ -475,6 +477,15 @@ class CarbonationSessions:
         ):
             raise ValueError("Start the carbonation process through execute")
 
+    @staticmethod
+    def _eligible_basis(batch: Batch, candidate: CarbonationSession) -> str:
+        basis = water_carbonation_basis(batch)
+        if basis != "beer" and (
+            candidate["method"] != "forced" or "fermentation_anchor_id" in candidate
+        ):
+            raise ValueError("Mineral water supports only forced carbonation")
+        return basis
+
     def _prepare_candidate(
         self,
         batch: Batch,
@@ -483,12 +494,9 @@ class CarbonationSessions:
         available_valves: set[str] | None,
         available_sensors: set[str] | None,
         forced_co2_inputs: ForcedCO2RequestInputs | None,
+        *,
+        basis: str,
     ) -> None:
-        basis = water_carbonation_basis(batch)
-        if basis != "beer" and (
-            candidate["method"] != "forced" or "fermentation_anchor_id" in candidate
-        ):
-            raise ValueError("Mineral water supports only forced carbonation")
         if (basis == "beer" or candidate["method"] != "forced") and (
             "initial_co2_fraction" in candidate
             or "target_co2_fraction" in candidate
