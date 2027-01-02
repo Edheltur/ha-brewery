@@ -18,6 +18,7 @@ import type { PreparationSession } from "../../features/planning/overview/prepar
 import type { HistoryBinding } from "./navigation-history";
 
 import {
+  processFormCommands,
   sessionEditors,
   type CarbonationPosition,
 } from "../../features/planning/carbonation/carbonation-navigation";
@@ -50,6 +51,9 @@ function safeCarbonation(value: unknown): CarbonationPosition | undefined {
   if (position.editor === undefined) return { sessionId };
   const kind = sessionEditors.find((kind) => kind === editor?.kind);
   if (kind) return { sessionId, editor: { kind } };
+  const command = processFormCommands.find((command) => command === editor?.command);
+  if (editor?.kind === "transition" && command && id(editor.entryId))
+    return { sessionId, editor: { kind: "transition", command, entryId: editor.entryId } };
   const factKind = factKinds.find((kind) => kind === editor?.factKind);
   if (editor?.kind === "fact" && factKind && (editor.factId === undefined || id(editor.factId)))
     return { sessionId, editor: { kind: "fact", factKind, factId: editor.factId } };

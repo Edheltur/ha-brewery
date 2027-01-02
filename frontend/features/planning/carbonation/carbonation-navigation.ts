@@ -10,15 +10,28 @@ export const sessionEditors = [
   "finish",
   "equipment",
   "priming_mass",
+  "priming_note",
   "forced_mass",
   "forced_actual",
 ] as const;
 export type SessionEditor = (typeof sessionEditors)[number];
 export type RegistrationStep = "method" | "mode" | "new";
 
+export const processFormCommands = [
+  "connect",
+  "charge",
+  "finish_early",
+  "confirm_spunding",
+  "confirm_primer",
+  "switch_continuous",
+  "switch_periodic",
+] as const;
+export type ProcessFormCommand = (typeof processFormCommands)[number];
+
 export type CarbonationEditor =
   | { kind: RegistrationStep | "historical" }
   | { kind: SessionEditor }
+  | { kind: "transition"; command: ProcessFormCommand; entryId: string }
   | { kind: "fact"; factKind: Fact["kind"]; factId?: string };
 
 export type CarbonationPosition =

@@ -278,6 +278,16 @@ function mount(
     Object.assign(element, { params: dialogParams });
     dialog = element;
     root.append(element);
+    (dialogParams.signal as AbortSignal).addEventListener(
+      "abort",
+      () => {
+        queueMicrotask(() => {
+          element.shadowRoot?.querySelector("ha-dialog")?.dispatchEvent(new Event("closed"));
+          if (dialog === element) dialog = undefined;
+        });
+      },
+      { once: true },
+    );
   });
   app.mount(root);
   onTestFinished(() => {
@@ -394,7 +404,7 @@ function mount(
   };
 }
 
-function selectFactAction(entry: Element, value: "edit" | "delete" | "details") {
+function selectFactAction(entry: Element, value: "edit" | "delete" | "details" | "priming_note") {
   const dropdown = entry.querySelector("ha-dropdown");
   expect(dropdown).toBeTruthy();
   dropdown!.dispatchEvent(new CustomEvent("wa-select", { detail: { item: { value } } }));
@@ -3359,7 +3369,7 @@ it.each([
           confirm_skips: true,
           payload: {
             entry_id: expect.any(String),
-            ...(method === "spunding" ? { from_entry_id: entry.id } : {}),
+            from_entry_id: entry.id,
           },
         });
         accepted = {
@@ -3404,10 +3414,12 @@ it.each([
     ui.publishSessions();
     await ui.click(/^A$/);
     await ui.click(button);
-    expect(ui.root.textContent).toContain("There is no pressure reading for this check.");
+    expect(ui.root.querySelector("brewery-transition-dialog")?.shadowRoot?.textContent).toContain(
+      "There is no pressure reading for this check.",
+    );
     expect(commands()).toHaveLength(0);
     await ui.click(/^Cancel$/);
-    expect(ui.root.textContent).not.toContain("There is no pressure reading for this check.");
+    expect(ui.root.querySelector("brewery-transition-dialog")).toBeNull();
     expect(commands()).toHaveLength(0);
     await ui.click(button);
 
@@ -3428,13 +3440,15 @@ it.each([
     ui.setConcurrent({ method, process_execution: existing.process_execution });
     ui.publishSessions();
     await vi.waitFor(() => {
-      expect(ui.root.textContent).not.toContain("There is no pressure reading for this check.");
+      expect(ui.root.querySelector("brewery-transition-dialog")).toBeNull();
       expect(ui.button(button)).toBeTruthy();
     });
     expect(commands()).toHaveLength(0);
     await ui.click(button);
-    expect(ui.root.textContent).toContain("There is no pressure reading for this check.");
-    await ui.click(button);
+    expect(ui.root.querySelector("brewery-transition-dialog")?.shadowRoot?.textContent).toContain(
+      "There is no pressure reading for this check.",
+    );
+    await ui.click(/^Finish stage$/);
     await vi.waitFor(() => expect(ui.button(/^Read saved session$/)).toBeTruthy());
     readbackUnavailable = true;
     await ui.click(/^Read saved session$/);
@@ -3490,7 +3504,7 @@ it.each(["portion", "revision"] as const)(
     ui.publishSessions();
     await ui.click(/^A$/);
     await ui.click(/^Continue resting$/);
-    await ui.click(/^Continue resting$/);
+    await ui.click(/^Finish stage$/);
     expect(ui.button(/^Continue resting$/)?.disabled).toBe(true);
     expect(ui.button(/^All sessions$/)?.closest("fieldset")?.disabled).toBe(true);
     const writes = ui.callWS.mock.calls.filter(
@@ -3589,7 +3603,23 @@ it.each([
         });
         if (expected === "finish") {
           expect(request.payload?.from_entry_id).toBe(saved.process_execution?.entries[0].id);
-          saved = { ...saved, ended_at: started, final_measurements: {} };
+          saved = {
+            ...saved,
+            ended_at: started,
+            final_measurements: {},
+            process_execution: {
+              ...execution,
+              entries: [
+                saved.process_execution!.entries[0],
+                {
+                  ...checking,
+                  id: request.payload!.entry_id!,
+                  stage: "completed",
+                  command: "finish",
+                },
+              ],
+            },
+          };
         } else {
           expect(request.payload?.stage).toBe("checking");
           saved = {
@@ -3658,8 +3688,8 @@ it.each([
       await ui.click(/^Checking$/);
     }
     await ui.click(/^Finish$/);
-    expect(ui.root.textContent).toContain("There is no pressure reading for this check.");
-    await ui.click(/^Finish$/);
+    expect(commands()).toHaveLength(pinned ? 0 : 1);
+    await ui.click(/^Finish stage$/);
     await vi.waitFor(() => expect(ui.root.textContent).toContain("Completed"));
     expect(commands()).toHaveLength(pinned ? 1 : 2);
     expect(ui.writes()).toHaveLength(0);
@@ -3782,8 +3812,8 @@ it("starts and confirms a pinned priming portion through the offered stages", as
       current.priming!.actual_mass_g = 0;
     }
     if (command === "finish") {
-      expect(payload.note).toBe("Ready");
-      current.final_measurements = { note: payload.note };
+      expect(payload.note).toBeUndefined();
+      current.final_measurements = {};
       current.ended_at = at();
     }
     if (command === "confirm_primer") throw new Error("ACK lost after primer addition");
@@ -3879,14 +3909,53 @@ it("starts and confirms a pinned priming portion through the offered stages", as
   await ui.click(/^Continue conditioning$/);
   await ui.click(/^Check carbonation$/);
   await ui.click(/^Finish$/);
-  const note = ui.root.querySelector<HTMLTextAreaElement>("ha-textarea")!;
-  note.value = "Ready";
-  note.dispatchEvent(new Event("input"));
-  await ui.click(/^Finish$/);
-  await vi.waitFor(() => expect(ui.root.textContent).toContain("Ready"));
+  await vi.waitFor(() => expect(ui.button(/^Finish$/)).toBeUndefined());
+  expect(ui.root.querySelector("brewery-transition-dialog")).toBeNull();
   expect(ui.button(/^Finish$/)).toBeUndefined();
   expect(step).toBe(6);
   expect(ui.writes()).toHaveLength(0);
+});
+
+it("rejects an invalid soda fraction before asking to skip the pressure check", async () => {
+  const saved: Row = {
+    ...row,
+    process_execution: {
+      process: { initial_stage: "checking", stages: [{ name: "checking" }] },
+      entries: [{ id: "check", stage: "checking", at: started, command: "check", skipped: [] }],
+    },
+  };
+  const ui = mount([], [], undefined, undefined, 30, undefined, true);
+  ui.rows.set("B", [saved]);
+  const read = ui.callWS.getMockImplementation()!;
+  ui.callWS.mockImplementation(async (request) => {
+    const result = await read(request);
+    if (request.type !== "brewery/carbonation/get") return result;
+    return {
+      ...(result as object),
+      forced_processes: {
+        [saved.id]: {
+          stage: "checking",
+          commands: [{ name: "finish", skipped_actions: ["check_pressure"] }],
+        },
+      },
+    };
+  });
+
+  ui.viewId.value = "B";
+  await ui.click(/^A$/);
+  const fraction = /^Final measured CO₂ fraction/;
+  await vi.waitFor(() => expect(ui.field(fraction)).toBeTruthy());
+  ui.input(fraction, "1.1");
+  await ui.click(/^Finish$/);
+  expect(ui.field(fraction)).toMatchObject({
+    invalid: true,
+    validationMessage: "From 0 to 1",
+  });
+  expect(ui.root.querySelector("brewery-transition-dialog")).toBeNull();
+  expect(ui.callWS.mock.calls.filter(([{ type }]) => type.endsWith("/execute"))).toHaveLength(0);
+  ui.input(fraction, "0");
+  await ui.click(/^Finish$/);
+  expect(ui.root.querySelector("brewery-transition-dialog")).toBeTruthy();
 });
 
 it.each([
@@ -3908,7 +3977,7 @@ it.each([
     "charging",
     "periodic",
     ["charge", "switch_continuous", "finish_early"],
-    ["Confirm charge and disconnection"],
+    ["Start resting"],
     ["Regulator setting"],
   ],
   [
@@ -4031,6 +4100,52 @@ it.each([
         ([{ type }]) => type.endsWith("/execute") || type.endsWith("/save"),
       ),
     ).toBe(false);
+    if (stage === "charging") {
+      await ui.click(/^Start resting$/);
+      expect(ui.field(/^Pressure before charge/).value).toBe("");
+      ui.input(/^Pressure before charge/, "0");
+      await ui.click(/^Cancel$/);
+      expect(ui.callWS.mock.calls.filter(([{ type }]) => type.endsWith("/execute"))).toHaveLength(
+        0,
+      );
+      await ui.click(/^Start resting$/);
+      expect(ui.field(/^Pressure before charge/).value).toBe("");
+      ui.input(/^Pressure before charge/, "0");
+      ui.input(/^Pressure before charge/, "-1");
+      await ui.click(/^Start resting$/);
+      expect(ui.field(/^Pressure before charge/)).toMatchObject({
+        invalid: true,
+        validationMessage: "At least 0",
+      });
+      expect(ui.callWS.mock.calls.filter(([{ type }]) => type.endsWith("/execute"))).toHaveLength(
+        0,
+      );
+      ui.input(/^Pressure before charge/, "0");
+      ui.input(/^Temperature/, "-1");
+      ui.root
+        .querySelector('ha-selector[name="forced-supply"]')!
+        .dispatchEvent(new CustomEvent("value-changed", { detail: { value: "disconnected" } }));
+      await ui.click(/^Start resting$/);
+      expect(
+        ui.callWS.mock.calls
+          .filter(([{ type }]) => type.endsWith("/execute"))
+          .map(([request]) => request),
+      ).toEqual([
+        expect.objectContaining({
+          session_id: row.id,
+          command: "charge",
+          confirm_skips: false,
+          payload: {
+            entry_id: expect.any(String),
+            from_entry_id: "current",
+            pressure_before_bar: 0,
+            pressure_after_bar: undefined,
+            temperature_c: -1,
+            supply: "disconnected",
+          },
+        }),
+      ]);
+    }
     if (stage === "checking" && mode === "periodic" && transitions.length) {
       const connection = Object.assign(new EventTarget(), {
         connected: true,
@@ -4064,11 +4179,13 @@ it.each([
       expect(ui.root.querySelector(".session-status")?.textContent).toBe(total);
       expect(metricValue(ui.root, "Time since last CO₂ addition")).toBe(chargeAge);
       await ui.click(/^Continue resting$/);
-      expect(ui.root.querySelector('[role="alert"]')?.textContent).toContain("no pressure reading");
+      expect(ui.root.querySelector("brewery-transition-dialog")?.shadowRoot?.textContent).toContain(
+        "no pressure reading",
+      );
       expect(ui.callWS.mock.calls.filter(([{ type }]) => type.endsWith("/execute"))).toHaveLength(
         0,
       );
-      await ui.click(/^Continue resting$/);
+      await ui.click(/^Finish stage$/);
       await vi.waitFor(() =>
         expect(ui.root.querySelector('[role="alert"]')?.textContent).toContain("Could not confirm"),
       );

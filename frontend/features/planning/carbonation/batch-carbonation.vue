@@ -21,6 +21,7 @@ import {
 import BreweryForm from "../../../shared/forms/brewery-form.vue";
 import type { FormDefinition, FormValues } from "../../../shared/forms/models.jsonschema";
 import { formControl } from "../../../shared/forms/field-control";
+import { numberLimitMessage } from "../../../shared/forms/error-message";
 import { parseDecimal } from "../../../shared/forms/form-values";
 import {
   carbonationStageAppearance,
@@ -31,6 +32,7 @@ import BottleDose from "./bottle-dose.vue";
 import DecimalInput from "../../../shared/forms/decimal-input.vue";
 import {
   actionFocusAvailable,
+  confirmBrewTransition,
   confirmDeletion,
   restoreDeletionFocus,
 } from "../../../shared/ha/ha-confirm-deletion";
@@ -61,11 +63,12 @@ import CarbonationTraces from "./carbonation-traces.vue";
 import { degreesC } from "./carbonation-history";
 
 import { missingBatchRoute } from "../../brew/card-navigation-context";
-import type {
-  CarbonationNavigation,
-  CarbonationPosition,
-  SessionEditor,
-  RegistrationStep,
+import {
+  processFormCommands,
+  type CarbonationNavigation,
+  type CarbonationPosition,
+  type SessionEditor,
+  type RegistrationStep,
 } from "./carbonation-navigation";
 
 type Result = Commands["brewery/carbonation/get"]["result"];
@@ -79,6 +82,11 @@ const processIntent = shallowRef<{
   confirmSkips: boolean;
 }>();
 const processCommand = computed(() => processIntent.value?.command);
+const processUsesForm = computed(
+  () =>
+    processCommand.value?.startsWith("adopt_") ||
+    processFormCommands.some((name) => name === processCommand.value),
+);
 const supplyOptions = ["unknown", "connected", "disconnected"] as const;
 const forcedSupply = ref<(typeof supplyOptions)[number]>("unknown");
 const processInputs = ref({
@@ -88,7 +96,6 @@ const processInputs = ref({
   temperature: "",
   fraction: "",
   mass: "",
-  note: "",
 });
 const startModeOptions = ["continuous", "periodic"] as const;
 type Session = NonNullable<Commands["brewery/carbonation/save"]["request"]["session"]>;
@@ -171,7 +178,12 @@ const { state: components } = useHaComponents(
   () => registrationHost.value,
 );
 const { state: methodControls } = useHaComponents(
-  () => (newForm.value || processCommand.value?.startsWith("switch_") ? ["select"] : []),
+  () =>
+    newForm.value ||
+    processCommand.value === "charge" ||
+    processCommand.value?.startsWith("switch_")
+      ? ["select"]
+      : [],
   () => hass.value,
 );
 const snapshot = shallowRef<Result>();
@@ -1485,6 +1497,7 @@ function selectSessionAction(action: string, trigger: HTMLElement) {
     case "edit":
     case "equipment":
     case "priming_mass":
+    case "priming_note":
       return enter(action);
     case "forced_mass":
     case "forced_actual":
@@ -1492,7 +1505,7 @@ function selectSessionAction(action: string, trigger: HTMLElement) {
     case "delete":
       return confirmSessionDeletion(trigger);
   }
-  if (extraCommands.value.some(({ name }) => name === action)) return offerProcess(action);
+  if (extraCommands.value.some(({ name }) => name === action)) return offerProcess(action, trigger);
   const kind = factKinds.value.find((kind) => kind === action);
   if (kind) enterFact(kind);
 }
@@ -1541,8 +1554,10 @@ const spundingExtraFacts = computed<FactKind[]>(() => [
   ...(!spundingWorking.value ? (["gravity_reading", "spunding_setting"] as const) : []),
   ...(!spundingWorking.value && !spundingChecking.value ? (["pressure_reading"] as const) : []),
 ]);
-const processWarning = computed(() => processIntent.value?.confirmSkips);
+let processWarningDialog: AbortController | undefined;
+const finishFraction = ref("");
 const stageEntry = computed(() => session.value?.process_execution?.entries.at(-1)?.id);
+watch([selected, stageEntry], () => (finishFraction.value = ""), { flush: "sync" });
 let unconfirmed: { id: string; candidate?: Session; factId?: string; entryId?: string } | undefined;
 function stableJson(value: unknown): string {
   return JSON.stringify(value, (key, item: unknown) => {
@@ -1587,13 +1602,15 @@ watch(
     stageEntry,
     () => snapshot.value?.revision,
     parentRevisionFloor,
-    connectionGeneration,
   ],
   () => {
-    processIntent.value = undefined;
+    processWarningDialog?.abort();
+    if (props.navigation?.position?.editor?.kind !== "transition") processIntent.value = undefined;
   },
   { flush: "sync" },
 );
+
+watch(connectionGeneration, () => processWarningDialog?.abort(), { flush: "sync" });
 
 function invalidateList(scopeChanged = false) {
   listInvalidation.value = Symbol();
@@ -1912,7 +1929,7 @@ function enter(
   mode: Exclude<NonNullable<typeof form.value>, "forced_mass" | "forced_actual">,
   routed = false,
 ) {
-  if (mode === "finish" && !editorAvailable(mode)) return;
+  if ((mode === "finish" || mode === "priming_note") && !editorAvailable(mode)) return;
   if (props.navigation && !routed && selected.value && mode !== "new" && mode !== "historical") {
     openPosition({ sessionId: selected.value, editor: { kind: mode } });
     return;
@@ -1984,7 +2001,8 @@ function enter(
     !row?.process_execution &&
     mode !== "equipment" &&
     mode !== "finish" &&
-    mode !== "priming_mass"
+    mode !== "priming_mass" &&
+    mode !== "priming_note"
   ) {
     dates.schema.push({
       name: "started",
@@ -1996,7 +2014,9 @@ function enter(
   }
   if (
     !row?.process_execution &&
-    (mode === "historical" || mode === "finish" || (row?.ended_at && mode !== "priming_mass"))
+    (mode === "historical" ||
+      mode === "finish" ||
+      (row?.ended_at && mode !== "priming_mass" && mode !== "priming_note"))
   ) {
     dates.schema.push({
       name: "ended",
@@ -2017,20 +2037,45 @@ function enter(
   error.value = undefined;
 }
 const transitions = useTemplateRef<HTMLElement>("transitions");
-function cancelProcess() {
-  const confirmPrimer = processCommand.value === "confirm_primer";
-  processIntent.value = undefined;
-  if (confirmPrimer)
-    void nextTick(() => {
-      transitions.value?.querySelector<HTMLElement>("[data-primer-confirm]")?.focus();
-    });
+function restoreTransitionFocus(command: string, entry?: string) {
+  const id = selected.value;
+  const isCurrent = () =>
+    props.visible &&
+    selected.value === id &&
+    stageEntry.value === entry &&
+    !props.navigation?.position?.editor &&
+    !processIntent.value &&
+    !blocked.value;
+  void nextTick(() => {
+    if (!isCurrent()) return;
+    const trigger =
+      transitions.value?.querySelector<HTMLElement>(`[data-transition="${CSS.escape(command)}"]`) ??
+      (supplementaryCommands.has(command)
+        ? (sessionMenu.value?.$el as HTMLElement | undefined)?.querySelector<HTMLElement>(
+            '[slot="trigger"]',
+          )
+        : undefined);
+    if (trigger) void restoreDeletionFocus(trigger, isCurrent);
+  });
 }
 
-function offerProcess(command: string) {
+function cancelProcess() {
+  if (props.navigation?.position?.editor?.kind === "transition") {
+    cancelEditor();
+    return;
+  }
+  const intent = processIntent.value;
+  processIntent.value = undefined;
+  if (intent && processFormCommands.some((name) => name === intent.command))
+    restoreTransitionFocus(intent.command, intent.entry);
+}
+
+function offerProcess(command: string, trigger: HTMLElement) {
   const revision = snapshot.value?.revision;
   const offered = activeProcess.value?.commands.find(({ name }) => name === command);
   if (
     !offered ||
+    processWarningDialog ||
     revision === undefined ||
     revision < parentRevisionFloor.value ||
     !connectionOnline.value ||
@@ -2038,6 +2083,58 @@ function offerProcess(command: string) {
     blocked.value
   )
     return;
+  const formCommand = processFormCommands.find((name) => command === name);
+  if (formCommand && props.navigation && selected.value && stageEntry.value) {
+    openPosition({
+      sessionId: selected.value,
+      editor: { kind: "transition", command: formCommand, entryId: stageEntry.value },
+    });
+    return;
+  }
+  prepareProcess(command, revision, offered);
+  if (!command.startsWith("adopt_") && !formCommand) confirmProcess(trigger);
+}
+
+function confirmProcess(trigger: HTMLElement) {
+  const intent = processIntent.value;
+  if (!intent || processWarningDialog) return;
+  const firstError = transitionErrors.value.keys().next().value;
+  if (firstError) {
+    showTransitionErrors.value = true;
+    void focusTransitionError(firstError, intent);
+    return;
+  }
+  if (!intent.confirmSkips) {
+    submitProcess();
+    return;
+  }
+  const dialog = (processWarningDialog = new AbortController());
+  confirmBrewTransition(trigger, {
+    title: i18n.value.t("process.stage_exit.title") ?? "",
+    text: t("process_warning") ?? "",
+    items: [t("pressure_reading") ?? ""],
+    cancel: t("cancel") ?? "",
+    confirm: i18n.value.t("process.stage_exit.confirm") ?? "",
+    variant: "brand",
+    signal: dialog.signal,
+    accept: () => {
+      if (intent === processIntent.value) submitProcess();
+    },
+    closed: (accepted) => {
+      processWarningDialog = undefined;
+      if (!accepted && intent === processIntent.value) {
+        if (!processFormCommands.some((name) => name === intent.command)) cancelProcess();
+        void nextTick(() => restoreDeletionFocus(trigger, () => !blocked.value));
+      }
+    },
+  });
+}
+
+function prepareProcess(
+  command: string,
+  revision: number,
+  offered: { stages?: string[]; skipped_actions?: string[] },
+) {
   processIntent.value = {
     command,
     revision,
@@ -2045,30 +2142,92 @@ function offerProcess(command: string) {
     stages: offered.stages,
     confirmSkips: offered.skipped_actions?.includes("check_pressure") ?? false,
   };
+  showTransitionErrors.value = false;
   forcedSupply.value = "unknown";
   processInputs.value = {
     pressure: "",
     before: "",
     after: "",
     temperature: "",
-    fraction: "",
+    fraction: command === "finish" ? finishFraction.value : "",
     mass: "",
-    note: "",
   };
-  if (
-    !command.startsWith("adopt_") &&
-    !command.startsWith("switch_") &&
-    !["connect", "charge", "finish_early", "confirm_spunding", "confirm_primer"].includes(
-      command,
-    ) &&
-    !(
-      command === "finish" &&
-      (soda.value || spunding.value || session.value?.method === "priming")
-    ) &&
-    !processWarning.value
-  )
-    submitProcess();
 }
+
+function transitionNumber(value: string, minimum = 0, maximum = Infinity) {
+  const number = numeric(value);
+  if (number !== undefined && (number < minimum || number > maximum))
+    throw new Error("Invalid transition value");
+  return number;
+}
+function transitionNumberError(value: string, minimum: number, maximum: number) {
+  let number: number | undefined;
+  try {
+    number = numeric(value);
+  } catch {
+    return i18n.value.t("ui.form.number_invalid");
+  }
+  if (number !== undefined && (number < minimum || number > maximum))
+    return numberLimitMessage(i18n.value.t, String, {
+      min: Number.isFinite(minimum) ? minimum : undefined,
+      max: Number.isFinite(maximum) ? maximum : undefined,
+    });
+}
+
+type TransitionField = keyof typeof processInputs.value;
+const transitionSurface = useTemplateRef<HTMLElement>("transitionSurface");
+const showTransitionErrors = ref(false);
+const transitionErrors = computed(() => {
+  const command = processCommand.value;
+  const applicable: TransitionField[] =
+    command === "charge"
+      ? ["before", "after", "temperature"]
+      : command === "connect" || command === "confirm_spunding"
+        ? ["pressure"]
+        : command === "confirm_primer"
+          ? ["mass"]
+          : soda.value && (command === "finish" || command === "finish_early")
+            ? ["fraction"]
+            : [];
+  const errors = new Map<TransitionField, string>();
+  for (const field of applicable) {
+    const message = transitionFieldError(field);
+    if (message) errors.set(field, message);
+  }
+  return errors;
+});
+
+function transitionFieldError(field: TransitionField) {
+  const value =
+    field === "fraction" && processCommand.value !== "finish_early"
+      ? finishFraction.value
+      : processInputs.value[field];
+  return transitionNumberError(
+    value,
+    field === "temperature" ? -Infinity : 0,
+    field === "fraction" ? 1 : Infinity,
+  );
+}
+
+async function focusTransitionError(
+  field: TransitionField,
+  intent: NonNullable<typeof processIntent.value>,
+) {
+  await nextTick();
+  const host = transitionSurface.value?.querySelector<HTMLElement>(`[data-draft-focus="${field}"]`);
+  const control = host && (await formControl(host));
+  if (
+    processIntent.value !== intent ||
+    !props.visible ||
+    blocked.value ||
+    !control?.isConnected ||
+    !transitionErrors.value.has(field)
+  )
+    return;
+  control.focus({ preventScroll: true });
+  control.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+}
+
 function submitProcess(stage?: string) {
   const row = session.value;
   const intent = processIntent.value;
@@ -2088,27 +2247,21 @@ function submitProcess(stage?: string) {
     const payload: ProcessPayload = stage
       ? { stage }
       : ["connect", "confirm_spunding"].includes(command)
-        ? { pressure_bar: numeric(values.pressure) }
+        ? { pressure_bar: transitionNumber(values.pressure) }
         : command === "charge"
           ? {
-              pressure_before_bar: numeric(values.before),
-              pressure_after_bar: numeric(values.after),
-              temperature_c: numeric(values.temperature),
+              pressure_before_bar: transitionNumber(values.before),
+              pressure_after_bar: transitionNumber(values.after),
+              temperature_c: transitionNumber(values.temperature, -Infinity),
+              supply: forcedSupply.value,
             }
           : command.startsWith("switch_")
             ? { supply: forcedSupply.value }
             : command.startsWith("finish") && soda.value
-              ? { co2_fraction: numeric(values.fraction) }
-              : command === "finish" && (spunding.value || row.method === "priming")
-                ? { note: values.note || undefined }
-                : {};
-    if (command === "confirm_primer") {
-      const mass = numeric(values.mass);
-      if (mass !== undefined && mass < 0) throw new Error("Invalid priming mass");
-      payload.actual_mass_g = mass;
-    }
-    if ((spunding.value || row.method === "priming") && intent.entry)
-      payload.from_entry_id = intent.entry;
+              ? { co2_fraction: transitionNumber(values.fraction, 0, 1) }
+              : {};
+    if (command === "confirm_primer") payload.actual_mass_g = transitionNumber(values.mass);
+    if (intent.entry) payload.from_entry_id = intent.entry;
     void mutate(row.id, undefined, undefined, {
       command,
       payload,
@@ -2163,6 +2316,7 @@ onScopeDispose(() => {
   ++viewEpoch;
   ++entrySequence;
   deleteLifetime.abort();
+  processWarningDialog?.abort();
 });
 function confirmSessionDeletion(trigger: HTMLElement, item?: Fact) {
   const row = session.value;
@@ -2255,6 +2409,9 @@ async function mutate(
     if (
       transition &&
       (generation !== connectionGeneration.value ||
+        !result.batch.carbonations
+          ?.find((row) => row.id === id)
+          ?.process_execution?.entries.some(({ id }) => id === entryId) ||
         result.revision < Math.max(parentRevisionFloor.value, snapshot.value?.revision ?? -1))
     ) {
       uncertain.value = true;
@@ -2320,6 +2477,11 @@ function submit(dates: FormValues) {
   try {
     const mode = form.value;
     const old = mode === "new" || mode === "historical" ? undefined : session.value;
+    if (mode === "priming_note") {
+      if (!old?.ended_at || old.method !== "priming") return;
+      void mutate(old.id, { ...old, final_measurements: { note: values.note } });
+      return;
+    }
     if (mode === "priming_mass") {
       if (!old?.priming) return;
       const mass = numeric(primingDraft.value.actualMass);
@@ -2849,6 +3011,8 @@ function editorAvailable(kind: SessionEditor) {
     case "forced_mass":
     case "forced_actual":
       return row.method === "forced";
+    case "priming_note":
+      return row.method === "priming" && Boolean(row.ended_at);
     case "priming_mass":
       return Boolean(row.priming) && activeProcess.value?.stage !== "adding_primer";
   }
@@ -2937,6 +3101,11 @@ async function restorePosition(position = props.navigation?.position, verify = f
       journalReturnPosition = undefined;
       void restoreJournalFocus(row.id);
     }
+    if (row && transitionReturn && transitionReturn.position === position) {
+      const { command, entryId } = transitionReturn.editor;
+      transitionReturn = undefined;
+      restoreTransitionFocus(command, entryId);
+    }
     return;
   }
   if (editor.kind === "method" || editor.kind === "mode") {
@@ -2966,6 +3135,11 @@ async function restorePosition(position = props.navigation?.position, verify = f
     enter(editor.kind, true);
   } else if (pendingReadback.value?.id === row?.id && pendingReadback.value) {
     props.navigation?.back();
+  } else if (editor.kind === "transition") {
+    const offered = activeProcess.value?.commands.find(({ name }) => name === editor.command);
+    if (!offered || stageEntry.value !== editor.entryId || !snapshot.value)
+      props.navigation?.back();
+    else prepareProcess(editor.command, snapshot.value.revision, offered);
   } else if (editor.kind === "fact") {
     const previous = row?.facts?.find(
       (item) => item.id === editor.factId && item.kind === editor.factKind,
@@ -2983,11 +3157,24 @@ async function restorePosition(position = props.navigation?.position, verify = f
     enterForced(editor.kind, true);
   else enter(editor.kind, true);
 }
+let transitionReturn:
+  | {
+      position: CarbonationPosition;
+      editor: Extract<NonNullable<CarbonationPosition["editor"]>, { kind: "transition" }>;
+    }
+  | undefined;
 watch(
   [() => props.navigation?.position, connectionGeneration],
   ([position, generation], [previousPosition, previousGeneration]) => {
     if (position !== previousPosition || previousGeneration === undefined) {
       const previousEditor = previousPosition?.editor;
+      transitionReturn =
+        position &&
+        !position.editor &&
+        position.sessionId === previousPosition?.sessionId &&
+        previousEditor?.kind === "transition"
+          ? { position, editor: previousEditor }
+          : undefined;
       journalReturnPosition =
         position &&
         !position.editor &&
@@ -3081,6 +3268,7 @@ function acknowledgeInterrupted() {
   >
   <fieldset
     v-if="components === 'ready'"
+    ref="transitionSurface"
     class="carbonation"
     :disabled="blocked || Boolean(selected && pendingReadback?.id === selected)"
   >
@@ -3699,7 +3887,10 @@ function acknowledgeInterrupted() {
           </ha-button>
         </section>
         <section v-if="activeProcess && !session.ended_at && !showDetails">
-          <template v-if="!processCommand">
+          <p v-if="processUsesForm && processIntent?.revision !== snapshot?.revision" role="status">
+            {{ t("reopen_conflict") }}
+          </p>
+          <template v-if="!processCommand || !processUsesForm">
             <ha-list-base v-if="workingStage && stageFactsShown.length">
               <ha-list-item-button
                 v-for="kind in stageFactsShown"
@@ -3720,13 +3911,12 @@ function acknowledgeInterrupted() {
                 :key="name"
                 class="brewery-button-wrap brewery-button-wrap-roomy"
                 :disabled.prop="blocked"
-                @click="offerProcess(name)"
+                @click="offerProcess(name, $event.currentTarget as HTMLElement)"
                 >{{ t(`process_${name}`) }}</ha-button
               >
             </div>
           </template>
           <template v-else>
-            <p v-if="processWarning" role="alert">{{ t("process_warning") }}</p>
             <template v-if="processCommand.startsWith('adopt_')">
               <p>{{ t("process_current_stage") }}</p>
               <div class="actions">
@@ -3742,7 +3932,7 @@ function acknowledgeInterrupted() {
             </template>
             <template v-else>
               <ha-selector
-                v-if="hass && processCommand.startsWith('switch_')"
+                v-if="hass && (processCommand.startsWith('switch_') || processCommand === 'charge')"
                 name="forced-supply"
                 :label.prop="t('process_supply')"
                 :hass.prop="hass"
@@ -3774,8 +3964,12 @@ function acknowledgeInterrupted() {
                       : 'regulator_setting',
                   )
                 "
-                :unit="processCommand === 'confirm_spunding' ? pressureUnit : undefined"
+                :unit="pressureUnit"
                 :value="processInputs.pressure"
+                restore-focus
+                draft-focus-name="pressure"
+                :deferred-error="transitionFieldError('pressure')"
+                :error="showTransitionErrors ? transitionErrors.get('pressure') : undefined"
                 :disabled="blocked"
                 @input="processInputs.pressure = $event"
               />
@@ -3785,16 +3979,26 @@ function acknowledgeInterrupted() {
                   :key="field"
                   appearance="material"
                   :label="t(`process_${field}`)"
+                  :unit="field === 'temperature' ? '°C' : pressureUnit"
+                  :signed="field === 'temperature'"
                   :value="processInputs[field]"
+                  :restore-focus="field === 'before'"
+                  :draft-focus-name="field"
+                  :deferred-error="transitionFieldError(field)"
+                  :error="showTransitionErrors ? transitionErrors.get(field) : undefined"
                   :disabled="blocked"
                   @input="processInputs[field] = $event"
                 />
               </template>
               <DecimalInput
-                v-if="soda && processCommand.startsWith('finish')"
+                v-if="soda && processCommand === 'finish_early'"
                 appearance="material"
                 :label="t('water_gas_fraction')"
                 :value="processInputs.fraction"
+                restore-focus
+                draft-focus-name="fraction"
+                :deferred-error="transitionFieldError('fraction')"
+                :error="showTransitionErrors ? transitionErrors.get('fraction') : undefined"
                 :disabled="blocked"
                 @input="processInputs.fraction = $event"
               />
@@ -3805,23 +4009,20 @@ function acknowledgeInterrupted() {
                 :label="t('priming_added')"
                 :unit="bottleLabels.massUnit"
                 :value="processInputs.mass"
+                draft-focus-name="mass"
+                :deferred-error="transitionFieldError('mass')"
+                :error="showTransitionErrors ? transitionErrors.get('mass') : undefined"
                 :disabled="blocked"
                 @input="processInputs.mass = $event"
               />
-              <ha-textarea
-                v-if="(spunding || session.method === 'priming') && processCommand === 'finish'"
-                :label.prop="t('note')"
-                :value.prop="processInputs.note"
-                :disabled.prop="blocked"
-                @input="processInputs.note = ($event.currentTarget as HTMLTextAreaElement).value"
-              />
               <ha-button
                 class="brewery-button-wrap brewery-button-wrap-roomy"
-                :appearance.attr="
-                  spunding && processCommand === 'continue_spunding' ? 'outlined' : undefined
+                appearance="filled"
+                variant="brand"
+                :disabled.prop="
+                  processUnavailable || processIntent?.revision !== snapshot?.revision
                 "
-                :disabled.prop="blocked"
-                @click="submitProcess()"
+                @click="confirmProcess($event.currentTarget as HTMLElement)"
               >
                 {{ t(`process_${processCommand}`) }}
               </ha-button>
@@ -3829,14 +4030,29 @@ function acknowledgeInterrupted() {
             <ha-button :disabled.prop="blocked" @click="cancelProcess">{{ t("cancel") }}</ha-button>
           </template>
         </section>
-        <BatchActionRow v-if="!workingStage || !processCommand" v-show="!showDetails">
+        <DecimalInput
+          v-if="soda && workingStage === 'checking' && !showDetails"
+          :key="stageEntry"
+          appearance="material"
+          :label="t('water_final_gas_fraction')"
+          :value="finishFraction"
+          draft-focus-name="fraction"
+          :deferred-error="transitionFieldError('fraction')"
+          :error="showTransitionErrors ? transitionErrors.get('fraction') : undefined"
+          :disabled="blocked"
+          @input="finishFraction = $event"
+        />
+        <BatchActionRow
+          v-if="!workingStage || !processCommand || !processUsesForm"
+          v-show="!showDetails"
+        >
           <template #primary>
             <div v-if="workingStage" ref="transitions" class="actions transitions">
               <ha-button
                 v-for="{ name } in regularCommands"
                 :key="name"
                 class="brewery-button-wrap brewery-button-wrap-roomy"
-                v-bind="{ 'data-primer-confirm': name === 'confirm_primer' ? '' : undefined }"
+                v-bind="{ 'data-transition': name }"
                 :appearance.attr="
                   name.startsWith('continue_') || name === 'repeat_charge' ? 'outlined' : 'filled'
                 "
@@ -3844,7 +4060,7 @@ function acknowledgeInterrupted() {
                   name.startsWith('continue_') || name === 'repeat_charge' ? undefined : 'brand'
                 "
                 :disabled.prop="processUnavailable"
-                @click="offerProcess(name)"
+                @click="offerProcess(name, $event.currentTarget as HTMLElement)"
                 >{{ t(`process_${name}`) }}</ha-button
               >
             </div>
@@ -3906,6 +4122,12 @@ function acknowledgeInterrupted() {
               <ha-dropdown-item v-if="editorAvailable('edit')" value="edit" :disabled="blocked">{{
                 t("edit")
               }}</ha-dropdown-item>
+              <ha-dropdown-item
+                v-if="editorAvailable('priming_note')"
+                value="priming_note"
+                :disabled="blocked"
+                >{{ t("note") }}</ha-dropdown-item
+              >
               <ha-dropdown-item
                 v-for="kind in workingStage ? extraFacts : spundingActive ? spundingExtraFacts : []"
                 :key="kind"
@@ -4258,7 +4480,14 @@ function acknowledgeInterrupted() {
               (forcedMode = $event.detail.value)
             "
           />
-          <template v-if="form !== 'finish' && form !== 'equipment' && form !== 'priming_mass'">
+          <template
+            v-if="
+              form !== 'finish' &&
+              form !== 'equipment' &&
+              form !== 'priming_mass' &&
+              form !== 'priming_note'
+            "
+          >
             <ha-input
               appearance="material"
               type="text"
@@ -4604,11 +4833,14 @@ function acknowledgeInterrupted() {
           </div>
           <template
             v-if="
-              form === 'historical' || form === 'finish' || (form === 'edit' && session?.ended_at)
+              form === 'priming_note' ||
+              form === 'historical' ||
+              form === 'finish' ||
+              (form === 'edit' && session?.ended_at)
             "
           >
             <DecimalInput
-              v-if="soda"
+              v-if="soda && form !== 'priming_note'"
               appearance="material"
               :label="t('water_final_gas_fraction')"
               :value="fields.finalGasFraction"

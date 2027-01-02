@@ -164,10 +164,12 @@ def _current(
         (
             fact
             for fact in reversed(session.get("facts", ()))
-            if fact["kind"] == "pressure_reading"
+            if entry["stage"] == "checking"
+            and fact["kind"] == "pressure_reading"
+            and "pressure_bar" in fact
             and fact.get("stage_entry_id") == entry["id"]
             and datetime.fromisoformat(fact["at"]) >= at
-            and (not spunding or datetime.fromisoformat(fact["at"]) <= observed_at)
+            and datetime.fromisoformat(fact["at"]) <= observed_at
         ),
         key=lambda fact: datetime.fromisoformat(fact["at"]),
         default=None,
@@ -418,7 +420,12 @@ def apply(
     """Apply one available transition to an isolated in-transaction candidate."""
     valid_key = {
         "connect": {"pressure_bar"},
-        "charge": {"pressure_before_bar", "pressure_after_bar", "temperature_c"},
+        "charge": {
+            "pressure_before_bar",
+            "pressure_after_bar",
+            "temperature_c",
+            "supply",
+        },
         "finish": {"co2_fraction"},
         "finish_early": {"co2_fraction"},
         "switch_continuous": {"supply"},
@@ -426,9 +433,12 @@ def apply(
     }.get(command, set())
     method = session["method"]
     execution = session["process_execution"]
+    from_entry = payload.get("from_entry_id")
+    if (method != "forced" or from_entry is not None) and (
+        from_entry != execution["entries"][-1]["id"]
+    ):
+        raise ValueError(f"The {method} stage entry changed")
     if method != "forced":
-        if payload.get("from_entry_id") != execution["entries"][-1]["id"]:
-            raise ValueError(f"The {method} stage entry changed")
         if method == "priming":
             valid_key = {
                 "confirm_primer": {"actual_mass_g"},
@@ -439,8 +449,7 @@ def apply(
                 "confirm_spunding": {"pressure_bar"},
                 "finish": {"note"},
             }.get(command, set())
-        valid_key = valid_key | {"from_entry_id"}
-    if payload.keys() - (valid_key | {"entry_id"}):
+    if payload.keys() - (valid_key | {"entry_id", "from_entry_id"}):
         raise ValueError("Unexpected carbonation transition parameters")
     executor = _executor(execution["process"], method)
     state, context = _current(session, at)
@@ -483,15 +492,13 @@ def _record_transition_effect(
     at: datetime,
 ) -> None:
     command = new_entry["command"]
-    if command.startswith("switch_"):
+    if command.startswith("switch_") or command == "charge":
         supply = payload.get("supply", "unknown")
         if supply not in ("unknown", "connected", "disconnected"):
             raise ValueError("Unknown CO₂ supply state")
         new_entry["supply"] = supply
     elif command == "connect":
         new_entry["supply"] = "connected"
-    elif command == "charge":
-        new_entry["supply"] = "disconnected"
     if command == "continue_spunding" and context.measurement is not None:
         new_entry["check_fact"] = context.measurement.copy()
     if effect is None:
@@ -642,10 +649,10 @@ def _valid_final_temperature(fact: CarbonationFact) -> bool:
 def _validate_entry_supply(entry: CarbonationStageEntry) -> None:
     command = entry["command"]
     supply = entry.get("supply")
-    if command in {"switch_continuous", "switch_periodic"}:
+    if command in {"switch_continuous", "switch_periodic", "charge"}:
         if supply is None:
             raise ValueError("A mode switch requires a supply observation")
-    elif supply != {"connect": "connected", "charge": "disconnected"}.get(command):
+    elif supply != {"connect": "connected"}.get(command):
         raise ValueError("Invalid supply observation for carbonation command")
 
 

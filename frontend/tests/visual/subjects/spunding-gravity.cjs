@@ -783,6 +783,15 @@ module.exports = {
         .filter({ has: page.getByText(await label(key), { exact: true }) })
         .locator("dd")
         .first();
+    const finalPressure = async () =>
+      editor
+        .locator(".metric-card")
+        .filter({
+          has: page.getByText((await label("final_pressure")).replace(/, (bar|бар)$/, ""), {
+            exact: true,
+          }),
+        })
+        .locator("dd");
     const field = async (key) => editor.getByLabel(await label(key), { exact: true });
     const chooseAnchor = async (value) => {
       const selector = editor.locator(".fields > ha-selector").first().locator("ha-select");
@@ -826,6 +835,23 @@ module.exports = {
           return false;
         }),
       );
+      if (value === "0") {
+        await control.and(page.locator("input:focus")).waitFor();
+        const beforeCancel = await writes();
+        await control.fill("-1");
+        await click("process_confirm_spunding");
+        await control.and(page.locator('input[aria-invalid="true"]:focus')).waitFor();
+        assert.deepEqual(await writes(), beforeCancel);
+        await click("cancel");
+        const trigger = await button("process_confirm_spunding");
+        await trigger.and(page.locator(":focus-within")).waitFor();
+        await trigger.press("Enter");
+        await control.waitFor();
+        await page.evaluate(() => history.back());
+        await trigger.and(page.locator(":focus-within")).waitFor();
+        assert.deepEqual(await writes(), beforeCancel);
+        await click("process_confirm_spunding");
+      }
       if (value !== undefined) await control.fill(value);
       await click("process_confirm_spunding");
       await (await button("process_check")).waitFor();
@@ -1000,27 +1026,24 @@ module.exports = {
     );
 
     await click("process_finish");
-    await (await text("process_warning")).waitFor();
-    const note = editor.locator("ha-textarea textarea");
-    await note.fill("discard this note");
+    const warning = page.locator("brewery-transition-dialog");
+    await warning.getByText(await label("process_warning"), { exact: true }).waitFor();
     const beforeCancel = await writes();
-    await click("cancel");
+    await warning.locator('ha-button[slot="secondaryAction"]').click();
+    await warning.waitFor({ state: "detached" });
     assert.deepEqual(await writes(), beforeCancel);
     await fact("pressure_reading", [
       [pressure, "0"],
       [temperature, "6"],
     ]);
     await click("process_finish");
-    assert.equal(await note.inputValue(), "");
-    await note.fill("final spunding note");
-    await click("process_finish");
-    await editor.getByText("final spunding note", { exact: true }).waitFor();
-    assert.equal(await (await text("process_warning")).count(), 0);
+    await (await button("process_finish")).waitFor({ state: "hidden" });
+    assert.equal(await warning.count(), 0);
     const back = card.locator(".navigation ha-button").first();
     await back.click();
     await editor.locator("ha-list-item-button").filter({ hasText: "Portion A new" }).waitFor();
     await page.evaluate(() => history.forward());
-    await editor.getByText("final spunding note", { exact: true }).waitFor();
+    await (await finalPressure()).waitFor();
 
     const otherBeforeAdoption = await page.evaluate(
       () => window.spundingRun.results.at(-1).batch.carbonations[0],
@@ -1111,13 +1134,12 @@ module.exports = {
       assert.equal(sent[index].confirm_skips, false);
     }
     assert.equal(sent[1].payload.pressure_bar, 0);
-    assert.equal(sent[10].payload.note, "final spunding note");
+    assert.equal(sent[10].payload.note, undefined);
     assert.equal(sent[11].payload.stage, "setting_spunding");
     assert.deepEqual(Object.keys(sent[12].payload).sort(), ["entry_id", "from_entry_id"]);
     assert.deepEqual(results[10].batch.carbonations[1].final_measurements, {
       pressure_bar: 0,
       temperature_c: 6,
-      note: "final spunding note",
     });
     assert.deepEqual(results[12].batch.carbonations[0].facts, []);
     assert.equal(requests.filter(({ type }) => type.endsWith("/get")).length, readbacks.length);
@@ -1195,7 +1217,7 @@ module.exports = {
       assert.match(await entry.innerText(), /0\.42/);
       await back.click();
       await editor.locator("ha-list-item-button").filter({ hasText: "Portion A new" }).click();
-      await editor.getByText("final spunding note", { exact: true }).waitFor();
+      await (await finalPressure()).waitFor();
       assert.equal(await entry.count(), 0);
       assert.deepEqual((await writes()).slice(initialWrites.length), corrections);
     }
