@@ -1,7 +1,9 @@
 // @vitest-environment happy-dom
 import { waitForUi } from "../wait-for-ui";
 import { expect, it, onTestFinished, vi } from "vitest";
-import { nextTick } from "vue";
+import { createApp, nextTick } from "vue";
+import Card from "../../app/brewery-card.vue";
+import { createCardNavigation } from "../../app/navigation/card-navigation";
 import { sessionKey } from "../../app/navigation/navigation-session";
 import type { ActiveBrewEvent } from "../../websocket/models.jsonschema";
 import { installBreweryCardFixture, type CardElement } from "../fixtures/brewery-card";
@@ -14,6 +16,62 @@ installBreweryCardFixture();
 function currentRows(card: CardElement) {
   return card.shadowRoot!.querySelectorAll<HTMLElement>(".current-brews ha-list-item-button");
 }
+
+it("shows the title and notes when the brew is the only navigation entry", async () => {
+  const title = "QA-R5-A · Кармелита";
+  const note = "Check the kettle.";
+  const state = brewSnapshot({
+    recipe_notes: {
+      scale: "original",
+      groups: [{ key: "general", notes: [{ kind: "notes", text: note }] }],
+    },
+  });
+  const entries = [
+    {
+      key: 0,
+      screen: { name: "brew" as const, batchId: state.batch_id, recipeName: title },
+    },
+  ];
+  const navigation = createCardNavigation({ entries, cursor: 0, nextKey: 1 });
+  const callWS = vi.fn(async () => state);
+  const root = document.createElement("div");
+  document.body.append(root);
+  const app = createApp(Card, {
+    hass: { language: "en", callWS },
+    navigation,
+    back: navigation.back,
+  });
+  app.mount(root);
+  onTestFinished(() => {
+    app.unmount();
+    root.remove();
+  });
+
+  const heading = await waitForUi(() => {
+    const header = root.querySelector(".adaptive-header > .heading")!;
+    expect(header?.querySelector("h2")?.textContent).toBe(title);
+    expect(header?.querySelectorAll("ha-icon-button")).toHaveLength(1);
+    return header;
+  });
+  expect(root.querySelector(".navigation")).toBeNull();
+  const trigger = heading.querySelector<HTMLElement>("ha-icon-button")!;
+  expect(heading.firstElementChild?.localName).toBe("h2");
+  expect(heading.lastElementChild).toBe(trigger);
+  expect(trigger.getAttribute("label")).toBe("Recipe notes");
+  const reference = document.getElementById(trigger.getAttribute("aria-controls")!)!;
+  expect(reference.hidden).toBe(true);
+  trigger.focus();
+  trigger.click();
+  await nextTick();
+  expect(reference.hidden).toBe(false);
+  expect(reference.textContent).toContain(note);
+  trigger.click();
+  await nextTick();
+  expect(reference.hidden).toBe(true);
+  expect(document.activeElement).toBe(trigger);
+  expect(navigation.state.get()).toMatchObject({ entries, canBack: false });
+  expect(callWS.mock.calls).toEqual([[{ type: "brewery/brews/get", batch_id: state.batch_id }]]);
+});
 
 it("opens a newly started sole brew from the live empty state", async () => {
   expect(window.customCards).toContainEqual(
