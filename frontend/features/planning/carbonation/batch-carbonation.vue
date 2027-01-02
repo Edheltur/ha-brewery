@@ -234,9 +234,13 @@ function openPosition(position: CarbonationPosition) {
 function cancelEditor() {
   if (props.navigation && !reviewedConflict.value) props.navigation.back();
   else {
+    const discardRegistration = reviewedConflict.value && registrationStep.value === "new";
     closeForm();
     props.navigation?.markWrite(false);
-    if (!blocked.value && props.navigation?.position?.editor) props.navigation.back();
+    if (!blocked.value && props.navigation?.position?.editor) {
+      if (discardRegistration) props.navigation.list();
+      else props.navigation.back();
+    }
   }
 }
 function confirmPosition(id?: string) {
@@ -1635,18 +1639,18 @@ watch(
         (listActions.value?.$el.querySelector(listTrigger) as HTMLElement | undefined);
       const attempt = entrySequence;
       if (trigger) {
-        const isCurrent = () => {
-          const root = trigger.getRootNode();
-          return (
-            props.visible &&
-            attempt === entrySequence &&
-            !selected.value &&
-            !form.value &&
-            !registrationStep.value &&
-            (actionFocusAvailable(trigger) ||
-              (root instanceof ShadowRoot && root.activeElement === heading.value))
-          );
-        };
+        const root = trigger.getRootNode();
+        const focusOnReturn = root instanceof ShadowRoot ? root.activeElement : undefined;
+        const isCurrent = () =>
+          props.visible &&
+          attempt === entrySequence &&
+          !selected.value &&
+          !form.value &&
+          !registrationStep.value &&
+          (actionFocusAvailable(trigger) ||
+            (root instanceof ShadowRoot &&
+              (root.activeElement === heading.value ||
+                (previousStep !== undefined && root.activeElement === focusOnReturn))));
         if (previousId && sessionList.value?.contains(trigger)) {
           void (async () => {
             await (trigger as HTMLElement & { updateComplete?: Promise<unknown> }).updateComplete;
@@ -2731,7 +2735,8 @@ async function restorePosition(position = props.navigation?.position, verify = f
     return;
   }
   const returningToSession = selected.value === position?.sessionId && !position?.editor;
-  if (verify || (!prepared && !returningToSession)) {
+  const liveSetup = step && snapshot.value && snapshot.value.revision >= parentRevisionFloor.value;
+  if (verify || (!prepared && !returningToSession && !liveSetup)) {
     selected.value = undefined;
     routeRead.value = "pending";
     const result = await read(verify ? "refresh" : "regular");
@@ -2953,7 +2958,7 @@ function acknowledgeInterrupted() {
           <ha-list-item-button
             v-for="choice in methods"
             :key="choice.value"
-            :data-choice="choice.value"
+            v-bind="{ 'data-choice': choice.value }"
             :aria-label="t(choice.label)"
             :disabled.prop="blocked"
             @click="chooseRegistrationMethod(choice.value)"
@@ -2967,7 +2972,7 @@ function acknowledgeInterrupted() {
           <ha-list-item-button
             v-for="choice in startModeOptions"
             :key="choice"
-            :data-choice="choice"
+            v-bind="{ 'data-choice': choice }"
             :aria-label="t(`process_${choice}`)"
             :disabled.prop="blocked"
             @click="chooseRegistrationMode(choice)"

@@ -117,7 +117,20 @@ module.exports = async function batchCarbonation(page, url, width, language) {
   await panel.locator("ha-icon-button:focus").waitFor();
   assert.equal((await commands()).filter(({ type }) => type.endsWith("/get")).length, 1);
 
+  const choose = (choice) => panel.locator(`[data-choice="${choice}"]`).click();
+  const back = card.locator(".navigation ha-button").first();
+  const prepareForced = async () => {
+    await choose("forced");
+    await choose("continuous");
+  };
+  const cancelPriming = async () => {
+    await cancel.press("Enter");
+    await panel.locator('[data-choice="priming"]').waitFor();
+    await back.click();
+    await primary.waitFor();
+  };
   await primary.press("Enter");
+  await prepareForced();
   const destination = panel.getByRole("textbox", {
     name: await label("carbonation.destination"),
     exact: true,
@@ -148,24 +161,12 @@ module.exports = async function batchCarbonation(page, url, width, language) {
   await primary.waitFor();
   assert.equal(await destination.count(), 0);
   assert.deepEqual(await commands(), before);
-  assert.equal(await page.evaluate(() => window.history.length), history + 1);
+  assert.equal(await page.evaluate(() => window.history.length), history + 3);
   await primary.press("Enter");
-  await destination.waitFor();
-  assert.equal(await destination.inputValue(), "");
   await page.evaluate(() => registerPrimingControls());
-  async function chooseMethod(value) {
-    const control = panel.locator(".fields > ha-selector").first().locator("ha-select");
-    await control.locator("ha-picker-field").getByRole("button").click();
-    const option = await control.evaluate(
-      (node, value) => node.options.find((item) => item.value === value).label,
-      value,
-    );
-    const item = control.getByRole("menuitem", { name: option, exact: true });
-    await item.click();
-    await item.waitFor({ state: "hidden" });
-  }
   await page.evaluate(() => fixture.holdPrimingPreview());
-  await chooseMethod("priming");
+  await choose("priming");
+  assert.equal(await destination.inputValue(), "");
   await page.waitForFunction(() =>
     calls.some(({ type }) => type === "brewery/carbonation/priming_preview"),
   );
@@ -180,10 +181,10 @@ module.exports = async function batchCarbonation(page, url, width, language) {
   await page.waitForTimeout(550);
   assert.deepEqual(await volume.boundingBox(), heldBox);
   assert.equal(await amount.evaluate((input) => input.matches(":focus")), true);
-  await cancel.press("Enter");
+  await cancelPriming();
   await primary.press("Enter");
+  await choose("priming");
   await destination.fill("KEG B");
-  await chooseMethod("priming");
   const missing = panel.getByText(await label("carbonation.priming_missing_inputs"), {
     exact: true,
   });
@@ -207,12 +208,13 @@ module.exports = async function batchCarbonation(page, url, width, language) {
   assert.equal(await amount.inputValue(), "15");
   await amount.fill("");
   assert.equal(await amount.inputValue(), "");
-  await cancel.press("Enter");
+  await cancelPriming();
   await panel.locator(".batch-actions ha-button:focus").waitFor();
 
   await open("completed", true);
   // The save fails after the equipment group has been closed.
   await primary.press("Enter");
+  await prepareForced();
   await page.evaluate(() => registerPrimingControls());
   const editor = panel.locator("form");
   const key = (name) => label("carbonation." + name);
@@ -265,7 +267,11 @@ module.exports = async function batchCarbonation(page, url, width, language) {
     }),
   );
 
-  await chooseMethod("spunding");
+  await back.click();
+  await panel.locator('[data-choice="continuous"]').waitFor();
+  await back.click();
+  await choose("spunding");
+  assert.equal(await temperature.inputValue(), "20.000000000");
   const equilibrium = await localMessage("spunding_equilibrium");
   await equilibrium.waitFor();
   assert.equal(await equilibrium.count(), 1);

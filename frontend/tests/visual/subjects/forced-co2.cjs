@@ -253,7 +253,9 @@ module.exports = {
         .click();
     }
     await click("cancel");
+    await editor.locator('[data-choice="continuous"]').waitFor();
     await card.locator(".navigation ha-button").first().click();
+    await editor.locator('[data-choice="forced"]').waitFor();
     await card.locator(".navigation ha-button").first().click();
     await editor.locator('[data-session-id="forced-a"]').click();
     const history = editor.locator("ha-expansion-panel").filter({
