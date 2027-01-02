@@ -314,7 +314,15 @@ const operations = computed(() => {
 
 const chillerSchedule = computed(() => {
   const schedule = props.state.chiller_schedule;
-  return schedule && display.value.boilSchedule(schedule.elapsed_seconds, schedule.due_at);
+  if (!schedule) return undefined;
+  const relative =
+    display.value.relativeTiming(schedule.timing) ?? i18n.value.t("process.timing.unscheduled");
+  return (
+    display.value.boilSchedule(schedule.elapsed_seconds, schedule.due_at) ?? {
+      text: relative,
+      accessible: relative,
+    }
+  );
 });
 
 const readinessGroups = {

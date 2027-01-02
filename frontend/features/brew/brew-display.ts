@@ -198,17 +198,16 @@ export function brewDisplay(
             ({ value }) => value === String(row.recipe_addition_index),
           )
         : undefined;
-    let relative: string | undefined;
-    if (row.timing) {
-      const { offset, relative_to } = row.timing;
-      const direction = offset.value === 0 ? "at" : offset.value < 0 ? "before" : "after";
-      const condition = `${direction}_${relative_to}`;
-      const duration = offsetDuration(Math.abs(offset.value), secondsPerUnit[offset.unit]);
-      relative = requiredLabel(`process.timing.${condition}`, `${condition} · ${duration}`, {
-        duration,
-      });
-    }
-    return [option?.label, relative].filter(Boolean).join(" · ");
+    return [option?.label, relativeTiming(row.timing)].filter(Boolean).join(" · ");
+  }
+
+  function relativeTiming(timing: BrewAction["timing"][number]["timing"] | undefined) {
+    if (!timing) return undefined;
+    const { offset, relative_to } = timing;
+    const direction = offset.value === 0 ? "at" : offset.value < 0 ? "before" : "after";
+    const condition = `${direction}_${relative_to}`;
+    const duration = offsetDuration(Math.abs(offset.value), secondsPerUnit[offset.unit]);
+    return requiredLabel(`process.timing.${condition}`, `${condition} · ${duration}`, { duration });
   }
 
   function offsetDuration(value: number, unitSeconds: number) {
@@ -400,6 +399,7 @@ export function brewDisplay(
     duration,
     programTime,
     boilSchedule,
+    relativeTiming,
     programMinuteUnit,
     additionCondition,
     additionAmount: (addition: NonNullable<BrewState["additions"]>[number]) =>

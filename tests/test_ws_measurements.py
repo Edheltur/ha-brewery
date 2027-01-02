@@ -1909,6 +1909,12 @@ class MeasurementWebSocketTest(WebSocketTestCase):
         state = await record("add_gravity_ingredient", name="Extract", amount=20)
         self.assertTrue(kettle(state)["density_stale"])
         self.assertIsNone(kettle(state)["volume_l"])
+        self.assertNotIn("volume_at_100_c_l", kettle(state))
+        fact = state["journal"][-1]["entries"][-1]["entry"]
+        self.assertEqual(fact["name"], "Extract")
+        self.assertEqual(fact["amount"], {"value": 20, "unit": "g"})
+        zero = await record("observe_wort", value=0, temperature=20)
+        self.assertEqual(kettle(zero)["volume_at_100_c_l"], 0)
         await record("observe_wort", value=20, temperature=20)
 
         state = await record(
@@ -1933,6 +1939,10 @@ class MeasurementWebSocketTest(WebSocketTestCase):
         self.assertTrue(kettle(diluted)["density_stale"])
         self.assertTrue(kettle(diluted)["volume_estimated"])
         self.assertAlmostEqual(kettle(diluted)["volume_l"], initial + 2.3)
+        self.assertAlmostEqual(
+            kettle(diluted)["volume_at_100_c_l"],
+            recalculate_volume_l(initial + 2.3, 20, 100),
+        )
         diluted_again = await record("add_top_up_water", volume=1, temperature=20)
         self.assertAlmostEqual(kettle(diluted_again)["volume_l"], initial + 3.3)
         addition = diluted_again["journal"][-1]["entries"][-1]["entry"]
@@ -1954,7 +1964,9 @@ class MeasurementWebSocketTest(WebSocketTestCase):
         self.assertIsNone((await command("report"))["result"]["volumes"]["boil_end_l"])
         temperature_only = await record("observe_wort", temperature=99)
         self.assertEqual(kettle(temperature_only), kettle(diluted_again))
-        fresh_volume = await record("observe_wort", value=22, temperature=100)
+        fresh_volume = await record("observe_wort", value=30, temperature=100)
+        self.assertAlmostEqual(kettle(fresh_volume)["volume_l"], 28.8, places=1)
+        self.assertAlmostEqual(kettle(fresh_volume)["volume_at_100_c_l"], 30)
         self.assertTrue(kettle(fresh_volume)["density_stale"])
         self.assertFalse(kettle(fresh_volume)["volume_estimated"])
         self.assertIsNone(recommendation(fresh_volume))

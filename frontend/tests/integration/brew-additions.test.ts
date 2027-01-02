@@ -921,5 +921,20 @@ it.each([
       expect(fixture.button("Install immersion chiller")).toHaveProperty("checked", true),
     );
     check();
+    fixture.push({
+      ...completed,
+      revision: completed.revision + 1,
+      chiller_schedule: {
+        elapsed_seconds: null,
+        due_at: null,
+        timing: { relative_to: "stage_end", offset: { value: -10, unit: "min" } },
+      },
+    });
+    await waitForUi(() => {
+      const row = fixture.button("Install immersion chiller");
+      expect(row?.getAttribute("aria-label")?.replace(/\s+/g, " ")).toContain(
+        "10 min before stage end",
+      );
+    });
   },
 );

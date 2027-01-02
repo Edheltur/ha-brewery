@@ -764,7 +764,8 @@
           "type": "object",
           "properties": {
             "elapsed_seconds": {"type": ["integer", "null"]},
-            "due_at": {"type": ["string", "null"]}
+            "due_at": {"type": ["string", "null"]},
+            "timing": {"oneOf": [{"$ref": "process.json#/$defs/timing"}, {"type": "null"}]}
           },
           "required": ["elapsed_seconds", "due_at"],
           "additionalProperties": false

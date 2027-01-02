@@ -427,6 +427,7 @@ def _chiller_schedule(
             return {
                 "elapsed_seconds": row.elapsed_seconds,
                 "due_at": due.isoformat() if due is not None else None,
+                **({"timing": row.timing} if row.elapsed_seconds is None else {}),
             }
     return None
 
