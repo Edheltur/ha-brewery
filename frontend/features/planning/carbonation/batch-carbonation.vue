@@ -2857,7 +2857,7 @@ function acknowledgeInterrupted() {
   <div v-if="components === 'ready' && error">
     <p role="alert">{{ t(error) }}</p>
     <ha-button
-      v-if="uncertain && !reviewedConflict"
+      v-if="uncertain && (!reviewedConflict || registrationStep === 'new')"
       :disabled.prop="pending || explicitRead !== undefined"
       :aria-busy="explicitRead !== undefined"
       :loading.prop="showReadRetry"
@@ -2865,7 +2865,11 @@ function acknowledgeInterrupted() {
     >
       {{ t("retry") }}
     </ha-button>
-    <ha-button v-if="reviewedConflict" @click="cancelEditor()" :disabled.prop="pending">
+    <ha-button
+      v-if="reviewedConflict"
+      @click="cancelEditor()"
+      :disabled.prop="pending || explicitRead !== undefined"
+    >
       {{ t("discard_draft") }}
     </ha-button>
   </div>

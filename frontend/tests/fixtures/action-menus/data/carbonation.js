@@ -92,6 +92,26 @@ function snapshot(id, carbonationBatches, recipe) {
         }),
       ),
     }),
+    ...(params.has("carbonationNavigation") && {
+      forced_processes: Object.fromEntries(
+        carbonations.flatMap((row) => {
+          const entry = row.process_execution?.entries.at(-1);
+          return row.method === "forced" && entry
+            ? [
+                [
+                  row.id,
+                  {
+                    stage: entry.stage,
+                    entered_at: entry.at,
+                    mode: entry.command === "start_continuous" ? "continuous" : "periodic",
+                    commands: [],
+                  },
+                ],
+              ]
+            : [];
+        }),
+      ),
+    }),
     batch: { id, brew: { recipe }, carbonations },
     transferred_volume_l: 30,
     devices: [
@@ -124,6 +144,8 @@ let heldRead;
 let releaseRead;
 let loseNextPressureAck = false;
 let loseNextStartAck = false;
+let nextStartReadback;
+let forcedStartReadback;
 let refusePressureReadback = false;
 const pressureWrites = [];
 const carbonationBatches = createBatches(primingPrecision);
@@ -259,6 +281,10 @@ export const carbonationControls = {
   refuseNextPressureReadback() {
     refusePressureReadback = true;
   },
+  forcedStartReadback: () => forcedStartReadback,
+  nextForcedStartReadback(kind) {
+    nextStartReadback = kind;
+  },
   loseNextCarbonationStartAck() {
     loseNextStartAck = true;
   },
@@ -304,6 +330,19 @@ export const carbonationHandlers = {
         throw { code: "storage_unavailable" };
       }
       const result = carbonationSnapshot(msg.batch_id);
+      if (nextStartReadback) {
+        const kind = nextStartReadback;
+        nextStartReadback = undefined;
+        const row = result.batch.carbonations.at(-1);
+        if (kind === "stale") result.revision -= 2;
+        else if (kind === "missing") row.process_execution.entries = [];
+        else if (kind === "different") row.process_execution.entries[0].id = "different-entry";
+        forcedStartReadback = {
+          revision: result.revision,
+          id: row.id,
+          entries: row.process_execution.entries.map(({ id }) => id),
+        };
+      }
       if (heldRead) {
         const { promise, resolve } = heldRead;
         heldRead = undefined;
@@ -351,13 +390,43 @@ export const carbonationHandlers = {
     }
     return {};
   },
-  "brewery/carbonation/execute"(request) {
-    if (!primingPrecision) throw Error(request.type);
+  async "brewery/carbonation/execute"(request) {
+    if (!primingPrecision && !params.has("carbonationNavigation")) throw Error(request.type);
     const msg = JSON.parse(JSON.stringify(request));
     const batch = carbonationBatches.get(msg.batch_id);
     if (msg.expected_revision !== batch.revision) throw { code: "revision_conflict" };
     const { entry_id, from_entry_id, session, actual_mass_g, note } = msg.payload;
     let row = batch.carbonations.find(({ id }) => id === msg.session_id);
+    if (params.has("carbonationNavigation")) {
+      const stage = { start_continuous: "connecting", start_periodic: "charging" }[msg.command];
+      if (
+        !stage ||
+        row ||
+        !entry_id ||
+        from_entry_id !== undefined ||
+        session?.id !== msg.session_id ||
+        session.method !== "forced"
+      )
+        throw { code: "invalid_carbonation" };
+      batch.carbonations.push({
+        ...session,
+        process_execution: {
+          process: { initial_stage: stage, stages: [] },
+          entries: [
+            { id: entry_id, command: msg.command, stage, at: session.started_at, skipped: [] },
+          ],
+        },
+      });
+      carbonationWrites.push(msg);
+      batch.revision++;
+      const result = carbonationSnapshot(msg.batch_id);
+      if (holdCarbonationAck) await holdCarbonationAck.promise;
+      if (loseNextStartAck) {
+        loseNextStartAck = false;
+        throw { code: "connection_lost" };
+      }
+      return result;
+    }
     const entries = row?.process_execution?.entries ?? [];
     const [command, stage] = primingSteps[entries.length] ?? [];
     if (!entry_id || msg.command !== command || from_entry_id !== entries.at(-1)?.id)

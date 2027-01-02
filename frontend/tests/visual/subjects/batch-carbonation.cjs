@@ -117,7 +117,91 @@ module.exports = async function batchCarbonation(page, url, width, language) {
   await panel.locator("ha-icon-button:focus").waitFor();
   assert.equal((await commands()).filter(({ type }) => type.endsWith("/get")).length, 1);
 
-  const choose = (choice) => panel.locator(`[data-choice="${choice}"]`).click();
+  const choices = {
+    forced: ["forced", "mdi:gas-cylinder"],
+    spunding: ["spunding_method", "mdi:gauge"],
+    priming: ["priming", "mdi:bottle-soda-classic-outline"],
+    continuous: ["process_continuous"],
+    periodic: ["process_periodic"],
+  };
+  const checkChoices = async (keys) => {
+    const list = panel.locator("ha-list-base:has([data-choice])");
+    await list.waitFor();
+    assert.equal(await list.getByRole("listitem").count(), keys.length);
+    assert.equal(await list.getByRole("button").count(), keys.length);
+    assert.equal(await list.locator('[data-choice][tabindex="0"]').count(), 1);
+    for (const key of keys) {
+      const [name, mdi] = choices[key];
+      const title = await label(`carbonation.${name}`);
+      const supportingText = await label(`carbonation.choose_${key}_hint`);
+      const row = list.getByRole("listitem", { name: title, exact: true });
+      assert.equal(await row.count(), 1);
+      assert.equal(await row.getAttribute("data-choice"), key);
+      assert.equal(
+        await row
+          .getByRole("button", {
+            name: `${title} ${supportingText}`,
+            exact: true,
+          })
+          .count(),
+        1,
+      );
+      if (mdi) {
+        const icon = row.locator("ha-icon[slot=start]");
+        await page.waitForFunction(
+          (node) => Boolean(node.shadowRoot?.querySelector("ha-svg-icon")?.path),
+          await icon.elementHandle(),
+        );
+        assert.deepEqual(
+          await icon.evaluate((node) => [
+            node.icon,
+            node.tabIndex,
+            node.getAttribute("aria-hidden"),
+          ]),
+          [mdi, -1, "true"],
+        );
+      } else {
+        assert.equal(await row.locator("ha-icon[slot=start]").count(), 0);
+      }
+      const hint = row.locator('[slot="supporting-text"]');
+      assert.equal(await hint.innerText(), supportingText);
+      assert.ok(
+        await row.evaluate((node) => {
+          const root = node.shadowRoot;
+          const tabbable = [...root.querySelectorAll("button, a[href], [tabindex]")].filter(
+            (item) => item.tabIndex >= 0 && !item.disabled && item.getClientRects().length,
+          );
+          const box = node.getBoundingClientRect();
+          const textFits = [
+            ...node.querySelectorAll('[slot="headline"], [slot="supporting-text"]'),
+          ].every((text) => {
+            const range = document.createRange();
+            range.selectNodeContents(text);
+            const rects = [...range.getClientRects()];
+            return (
+              rects.length > 0 &&
+              rects.every(
+                (rect) =>
+                  rect.left >= box.left - 1 &&
+                  rect.right <= box.right + 1 &&
+                  rect.top >= box.top - 1 &&
+                  rect.bottom <= box.bottom + 1,
+              )
+            );
+          });
+          return tabbable.length === 0 && node.scrollWidth <= node.clientWidth + 1 && textFits;
+        }),
+        key,
+      );
+    }
+  };
+  const choose = async (choice) => {
+    const row = panel.getByRole("listitem", {
+      name: await label(`carbonation.${choices[choice][0]}`),
+      exact: true,
+    });
+    await row.press("Enter");
+  };
   const back = card.locator(".navigation ha-button").first();
   const prepareForced = async () => {
     await choose("forced");
@@ -130,7 +214,25 @@ module.exports = async function batchCarbonation(page, url, width, language) {
     await primary.waitFor();
   };
   await primary.press("Enter");
-  await prepareForced();
+  await checkChoices(["forced", "spunding", "priming"]);
+  const selectionHeading = panel.locator("h4");
+  await selectionHeading.focus();
+  await page.keyboard.press("Tab");
+  await panel.locator('[data-choice="forced"]:focus').waitFor();
+  await page.keyboard.press("Enter");
+  await checkChoices(["continuous", "periodic"]);
+  await selectionHeading.focus();
+  await page.keyboard.press("Tab");
+  await panel.locator('[data-choice="continuous"]:focus').waitFor();
+  await back.click();
+  const forcedChoice = panel.locator('[data-choice="forced"]');
+  await forcedChoice.and(panel.locator(":focus-within")).waitFor();
+  await choose("forced");
+  await choose("continuous");
+  await back.click();
+  const continuousChoice = panel.locator('[data-choice="continuous"]');
+  await continuousChoice.and(panel.locator(":focus-within")).waitFor();
+  await choose("continuous");
   const destination = panel.getByRole("textbox", {
     name: await label("carbonation.destination"),
     exact: true,
