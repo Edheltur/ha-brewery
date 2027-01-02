@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 
-module.exports = async function runSubject(name, scenarios, url, withPage) {
+module.exports = function planSubject(name, scenarios, url, { addPage, passed }) {
   if (name === "technology-headings") {
     const check = require("./technology-headings.cjs");
     for (const [width, language, size, extract] of [
@@ -11,12 +11,12 @@ module.exports = async function runSubject(name, scenarios, url, withPage) {
       [320, "ru", 28],
       [360, "en", 14, true],
     ]) {
-      await withPage(
+      addPage(
         { viewport: { width: width + 24, height: 900 } },
         (page) => check(page, url, { width, language, size, extract }),
         language,
       );
-      console.log(name, width, language, size, extract ? "extract" : "all grain", "passed");
+      passed(name, width, language, size, extract ? "extract" : "all grain", "passed");
     }
     return true;
   }
@@ -29,7 +29,7 @@ module.exports = async function runSubject(name, scenarios, url, withPage) {
     }[name];
     for (const width of [320, 360]) {
       for (const language of ["en", "ru"]) {
-        await withPage(
+        addPage(
           { viewport: { width: width + 24, height: 900 }, hasTouch: name === "batch-carbonation" },
           (page) => scenario(page, url, width, language),
           language,
@@ -46,7 +46,7 @@ module.exports = async function runSubject(name, scenarios, url, withPage) {
       [360, "ru", true],
       [320, "ru", false],
     ]) {
-      await withPage(
+      addPage(
         { viewport: { width: width + 24, height: 900 } },
         (page) => carbonation(page, url, language, history),
         language,
@@ -60,14 +60,14 @@ module.exports = async function runSubject(name, scenarios, url, withPage) {
     for (const width of [320, 360]) {
       for (const language of ["en", "ru"]) {
         for (const scenario of ["session", "day", "seconds"]) {
-          await withPage(
+          addPage(
             { viewport: { width: width + 24, height: 600 }, hasTouch: true, isMobile: true },
             (page) => timeline(page, url, width, language, scenario),
             language,
           );
         }
         for (const dark of [false, true]) {
-          await withPage(
+          addPage(
             { viewport: { width: width + 24, height: 900 }, hasTouch: true, isMobile: true },
             (page) => timeline(page, url, width, language, "session", { dark }),
             language,
@@ -85,13 +85,13 @@ module.exports = async function runSubject(name, scenarios, url, withPage) {
       [320, "ru"],
       [360, "en"],
     ]) {
-      await withPage(
+      addPage(
         { viewport: { width: width + 24, height: 600 }, hasTouch: true, isMobile: true },
         (page) => cooling(page, url, width, lang),
         lang,
       );
     }
-    await withPage({ viewport, reducedMotion: "reduce" }, (page) => passports(page, url), "en");
+    addPage({ viewport, reducedMotion: "reduce" }, (page) => passports(page, url), "en");
     return true;
   }
 
@@ -100,7 +100,7 @@ module.exports = async function runSubject(name, scenarios, url, withPage) {
     for (const width of [320, 360]) {
       for (const language of ["en", "ru"]) {
         for (const dark of [false, true]) {
-          await withPage(
+          addPage(
             { viewport: { width: width + 24, height: 900 } },
             (page) => metrics(page, url, width, language, dark),
             language,
@@ -113,7 +113,7 @@ module.exports = async function runSubject(name, scenarios, url, withPage) {
   if (name === "carbonation-actions") {
     for (const width of [320, 360]) {
       for (const language of ["en", "ru"]) {
-        await withPage(
+        addPage(
           { viewport: { width: width + 24, height: 900 } },
           async (page) => {
             const state = await scenarios[name].open(page, url, language, language === "ru", 20);
@@ -126,7 +126,7 @@ module.exports = async function runSubject(name, scenarios, url, withPage) {
           },
           language,
         );
-        console.log(name, width, language, "20px passed");
+        passed(name, width, language, "20px passed");
       }
     }
     return true;
@@ -135,7 +135,7 @@ module.exports = async function runSubject(name, scenarios, url, withPage) {
     for (const width of [320, 360]) {
       for (const language of ["en", "ru"]) {
         for (const dark of [false, true]) {
-          await withPage(
+          addPage(
             { viewport: { width: width + 24, height: 900 } },
             async (page) => {
               const state = await scenarios[name].open(page, url, language, dark, true);
@@ -147,7 +147,7 @@ module.exports = async function runSubject(name, scenarios, url, withPage) {
             },
             language,
           );
-          console.log(name, width, language, dark ? "dark" : "light", "28px passed");
+          passed(name, width, language, dark ? "dark" : "light", "28px passed");
         }
       }
     }
@@ -155,7 +155,7 @@ module.exports = async function runSubject(name, scenarios, url, withPage) {
   }
   if (name === "spunding-gravity") {
     const subject = require("./spunding-gravity.cjs");
-    await withPage({ viewport: { width: 384, height: 900 } }, async (page) => {
+    addPage({ viewport: { width: 384, height: 900 } }, async (page) => {
       const state = await subject.open(page, url, "ru", true);
       await state.check();
     });
@@ -163,7 +163,7 @@ module.exports = async function runSubject(name, scenarios, url, withPage) {
       ["ru", 320],
       ["en", 360],
     ]) {
-      await withPage(
+      addPage(
         { viewport: { width: width + 24, height: 900 }, hasTouch: true },
         (page) => subject.workflow(page, url, language),
         language,
@@ -176,7 +176,7 @@ module.exports = async function runSubject(name, scenarios, url, withPage) {
       name === "carbonation-precision" ? require("./spunding-gravity.cjs") : scenarios[name];
     for (const width of [320, 360, 768]) {
       for (const language of ["en", "ru"]) {
-        await withPage(
+        addPage(
           { viewport: { width: width + 24, height: 900 } },
           async (page) => {
             const state =
@@ -199,11 +199,11 @@ module.exports = async function runSubject(name, scenarios, url, withPage) {
           },
           language,
         );
-        console.log(name, width, language, "20px passed");
+        passed(name, width, language, "20px passed");
       }
     }
     if (name === "report-hops") {
-      await withPage(
+      addPage(
         { viewport: { width: 344, height: 900 } },
         async (page) => {
           const state = await scenario.open(page, url, "ru", true, 28);
@@ -218,13 +218,13 @@ module.exports = async function runSubject(name, scenarios, url, withPage) {
         },
         "ru",
       );
-      console.log(name, 320, "ru", "28px passed");
+      passed(name, 320, "ru", "28px passed");
       for (const [width, language, dark] of [
         [360, "ru", true],
         [320, "ru", false],
         [320, "en", true],
       ]) {
-        await withPage(
+        addPage(
           { viewport: { width: width + 24, height: 900 }, locale: "en-US", timezoneId: "UTC" },
           async (page) => {
             const { section } = await scenario.open(page, url, language, dark, 20, "regional");
@@ -271,7 +271,7 @@ module.exports = async function runSubject(name, scenarios, url, withPage) {
           },
           language,
         );
-        console.log(name, "regional HA clock", width, language, dark ? "dark" : "light", "passed");
+        passed(name, "regional HA clock", width, language, dark ? "dark" : "light", "passed");
       }
     }
     return true;
@@ -282,12 +282,12 @@ module.exports = async function runSubject(name, scenarios, url, withPage) {
       for (const language of ["en", "ru"]) {
         for (const dark of [false, true]) {
           const late = width === 320 && language === "ru" && dark;
-          await withPage(
+          addPage(
             { viewport: { width: width + 24, height: 1000 } },
             (page) => currentRangeRace(page, url, language, dark, width, late),
             language,
           );
-          console.log(name, width, language, dark ? "dark" : "light", "28px passed");
+          passed(name, width, language, dark ? "dark" : "light", "28px passed");
         }
       }
     }
@@ -297,7 +297,7 @@ module.exports = async function runSubject(name, scenarios, url, withPage) {
     for (const width of [320, 360]) {
       for (const language of ["en", "ru"]) {
         for (const dark of [false, true]) {
-          await withPage(
+          addPage(
             { viewport: { width: width + 24, height: 900 } },
             async (page) => {
               const { card, check } = await recommendation.open(page, url, language, dark);
@@ -309,7 +309,7 @@ module.exports = async function runSubject(name, scenarios, url, withPage) {
             },
             language,
           );
-          console.log(name, width, language, dark ? "dark" : "light", "28px passed");
+          passed(name, width, language, dark ? "dark" : "light", "28px passed");
         }
       }
     }
@@ -325,7 +325,7 @@ module.exports = async function runSubject(name, scenarios, url, withPage) {
       [768, "ru", false, 20],
     ]) {
       for (const subject of [scenario, noPackages]) {
-        await withPage(
+        addPage(
           { viewport: { width: width + 24, height: 900 } },
           async (page) => {
             const { card, check } = await subject.open(page, url, language, dark, fontSize);
@@ -335,7 +335,7 @@ module.exports = async function runSubject(name, scenarios, url, withPage) {
           language,
         );
       }
-      console.log(name, width, language, fontSize, "passed");
+      passed(name, width, language, fontSize, "passed");
     }
     return true;
   }
@@ -344,7 +344,7 @@ module.exports = async function runSubject(name, scenarios, url, withPage) {
     for (const width of [320, 360]) {
       for (const language of ["en", "ru"]) {
         for (const manage of [false, true]) {
-          await withPage(
+          addPage(
             {
               viewport: {
                 width: width + 24,
@@ -354,7 +354,7 @@ module.exports = async function runSubject(name, scenarios, url, withPage) {
             (page) => scenario.deletion(page, url, width, language, manage),
             language,
           );
-          console.log(name, "deletion", width, language, manage ? "manage" : "picker", "passed");
+          passed(name, "deletion", width, language, manage ? "manage" : "picker", "passed");
         }
       }
     }
@@ -365,31 +365,31 @@ module.exports = async function runSubject(name, scenarios, url, withPage) {
         ["ru", false, 20],
         ["ru", true, 20],
       ]) {
-        await withPage(
+        addPage(
           { viewport: { width: width + 24, height: 900 } },
           (page) => scenario.check(page, url, width, language, dark, fontSize),
           language,
         );
-        console.log(name, width, language, dark ? "dark" : "light", fontSize, "passed");
+        passed(name, width, language, dark ? "dark" : "light", fontSize, "passed");
       }
     }
     for (const [width, language, dark] of [
       [320, "ru", true],
       [360, "en", false],
     ]) {
-      await withPage(
+      addPage(
         { viewport: { width: width + 24, height: 900 } },
         (page) => scenario.manage(page, url, language, dark),
         language,
       );
-      console.log(name, "management", width, language, "20px passed");
+      passed(name, "management", width, language, "20px passed");
     }
-    await withPage(
+    addPage(
       { viewport: { width: 344, height: 900 } },
       (page) => scenario.coldPicker(page, url),
       "ru",
     );
-    console.log(name, "cold picker and pending save passed");
+    passed(name, "cold picker and pending save passed");
     return true;
   }
   if (
@@ -409,7 +409,7 @@ module.exports = async function runSubject(name, scenarios, url, withPage) {
         ["en", false],
         ["ru", true],
       ]) {
-        await withPage(
+        addPage(
           {
             viewport: { width: width + 24, height: 900 },
             ...(name === "hop-range" && { timezoneId: "Pacific/Honolulu" }),
@@ -444,7 +444,7 @@ module.exports = async function runSubject(name, scenarios, url, withPage) {
       [768, "en"],
     ]) {
       for (const stale of [false, true]) {
-        await withPage(
+        addPage(
           { viewport: { width: width + 24, height: 900 } },
           async (page) => {
             const scenario = scenarios[name];
@@ -471,7 +471,7 @@ module.exports = async function runSubject(name, scenarios, url, withPage) {
   if (name === "active-brew-header") {
     const { activeBrewHeader } = require("./recipe-notes.cjs");
     for (const lang of ["ru", "en"]) {
-      await withPage(
+      addPage(
         { viewport: { width: 384, height: 900 }, hasTouch: lang === "en" },
         (page) => activeBrewHeader(page, url, lang),
         lang,
@@ -495,11 +495,7 @@ module.exports = async function runSubject(name, scenarios, url, withPage) {
     ]) {
       const locale = options.lang ?? "ru";
       const viewport = { width: options.lang === "en" ? 800 : 344, height: 600 };
-      await withPage(
-        { viewport, hasTouch: options.touch },
-        (page) => run(page, url, options),
-        locale,
-      );
+      addPage({ viewport, hasTouch: options.touch }, (page) => run(page, url, options), locale);
     }
     return true;
   }
@@ -507,7 +503,7 @@ module.exports = async function runSubject(name, scenarios, url, withPage) {
     for (const width of [320, 360]) {
       for (const language of ["en", "ru"]) {
         for (const dark of [false, true]) {
-          await withPage(
+          addPage(
             { viewport: { width: width + 24, height: 900 } },
             async (page) => {
               const state = await scenarios[name].open(

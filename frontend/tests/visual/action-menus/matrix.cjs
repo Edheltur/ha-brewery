@@ -1890,11 +1890,11 @@ async function exportDates(page) {
   }
 }
 
-async function actionDetailsMatrix(fixtureUrl, withPage) {
+function actionDetailsMatrix(fixtureUrl, addPage) {
   for (const width of [320, 360]) {
     for (const lang of ["en", "ru"]) {
       for (const dark of [false, true]) {
-        await withPage(
+        addPage(
           { viewport: { width: width + 24, height: 900 }, hasTouch: true },
           async (page) => {
             const { card } = await openSurface(
@@ -2049,13 +2049,15 @@ async function main() {
       return;
     }
     if (process.argv.includes("--diagnostics")) {
-      await actionDetailsMatrix(url, async ({ viewport }, run) => {
+      const checks = [];
+      actionDetailsMatrix(url, (...check) => checks.push(check));
+      for (const [{ viewport }, run] of checks) {
         await resetBrowser();
         const page = await newPage();
         await page.setViewportSize(viewport);
         await run(page);
         await page.close();
-      });
+      }
       assert.deepEqual(errors, []);
       return;
     }
@@ -2239,17 +2241,17 @@ async function main() {
 }
 
 module.exports = actionDetailsMatrix;
-module.exports.plannedAdditions = async (fixtureUrl, withPage) => {
+module.exports.plannedAdditions = (fixtureUrl, addPage) => {
   for (const lang of ["en", "ru"])
-    await withPage(
+    addPage(
       { hasTouch: true },
       (page) => plannedAdditions(page, lang, 320, true, true, fixtureUrl),
       lang,
     );
-  await withPage({ hasTouch: true }, (page) => readOnlyAdditions(page, fixtureUrl), "en");
+  addPage({ hasTouch: true }, (page) => readOnlyAdditions(page, fixtureUrl), "en");
 };
-module.exports.transferCards = async (fixtureUrl, withPage) => {
-  await withPage(
+module.exports.transferCards = (fixtureUrl, addPage) => {
+  addPage(
     { viewport: { width: 320, height: 900 } },
     (page) => transferWrites(page, fixtureUrl),
     "en",
@@ -2257,7 +2259,7 @@ module.exports.transferCards = async (fixtureUrl, withPage) => {
   for (const width of [320, 360])
     for (const lang of ["en", "ru"])
       for (const dark of [false, true])
-        await withPage(
+        addPage(
           { viewport: { width, height: 900 } },
           (page) => transferCards(page, width, lang, dark, fixtureUrl),
           lang,
