@@ -283,10 +283,11 @@ async function open(page, url, language, dark, mode) {
       ru ? /за диапазоном/ : /outside range/,
     );
     await card.locator("#batch-tab-overview").click();
-    const accepted = card.locator("#batch-panel-overview .range-result");
+    await card.locator("#batch-panel-overview").waitFor();
+    await card.locator("#batch-tab-technology").click();
+    const accepted = summary.locator(".range-result");
     await accepted.waitFor();
     assert.match(await accepted.innerText(), ru ? /Неполный диапазон/ : /Partial range/);
-    await card.locator("#batch-tab-technology").click();
     await edit.click();
     await checkRows();
   }

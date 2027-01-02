@@ -58,7 +58,8 @@ class TestEquilibriumCarbonation(unittest.TestCase):
                     temperature, {"value": vols, "unit": "vols"}
                 )
                 at_corner = celsius in (0, 25) and vols in (baseline, 3.2)
-                for unit in (("bar", "kPa", "psi") if at_corner else ("bar",)):
+                units = ("bar", "kPa", "psi") if at_corner else ("bar",)
+                for unit in units:
                     with self.subTest(celsius=celsius, vols=vols, unit=unit):
                         estimate = equilibrium_carbonation_vols(
                             temperature, pressure.to(unit)
