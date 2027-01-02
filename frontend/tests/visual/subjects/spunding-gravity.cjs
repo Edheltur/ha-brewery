@@ -403,6 +403,14 @@ module.exports = {
       .getByRole("button", { name: /Spunding|Шпунтование/ })
       .first()
       .click();
+    const more = await page.evaluate(() => fixture.message("brew.messages.more_actions"));
+    await editor.getByRole("button", { name: more, exact: true }).click();
+    await editor.getByText(await label("open_charts"), { exact: true }).click();
+    const selectQuantity = async (index) => {
+      const button = editor.locator(".quantity-picker ha-button").nth(index);
+      if ((await button.getAttribute("aria-pressed")) !== "true") await button.click();
+    };
+    await selectQuantity(2);
     const chart = editor.getByRole("img", { name: /Gravity history|История плотности/ });
     const recorder = await page.evaluate(() => fixture.message("carbonation.recorder_detail"));
     async function check() {
@@ -480,7 +488,8 @@ module.exports = {
         },
       };
       async function checkNumbers(separator) {
-        for (const [unit, name, tooltips, digits, fractionalTick] of charts) {
+        for (const [index, [unit, name, tooltips, digits, fractionalTick]] of charts.entries()) {
+          await selectQuantity(index);
           const plot = editor.getByRole("img", { name, exact: true });
           const markers = plot.locator(".apexcharts-series-markers .apexcharts-marker");
           const tip = plot.locator(".apexcharts-tooltip.apexcharts-active");
@@ -640,23 +649,22 @@ module.exports = {
         );
       const canvases = card.locator(".apexcharts-canvas");
       async function verifyTransition(previous, oldCanvases, mode, separator) {
-        assert.equal(oldCanvases.length, charts.length);
+        assert.equal(oldCanvases.length, 1);
         await page.waitForFunction(
           (nodes) => nodes.every((node) => !node.isConnected),
           oldCanvases,
         );
         await checkNumbers(separator);
-        const expectedMounts = Object.fromEntries(
-          charts.map(([unit]) => [unit, { count: previous[unit].count + 1, mode }]),
-        );
-        assert.deepEqual(await mounts(), expectedMounts);
-        assert.equal(await canvases.count(), charts.length);
-        for (const [, name] of charts) {
-          const canvas = editor
-            .getByRole("img", { name, exact: true })
-            .locator(`.apexcharts-canvas.apexcharts-theme-${mode}`);
-          assert.equal(await canvas.count(), 1);
+        const current = await mounts();
+        for (const [unit] of charts) {
+          assert.ok(current[unit].count > previous[unit].count);
+          assert.equal(current[unit].mode, mode);
         }
+        assert.equal(await canvases.count(), 1);
+        assert.equal(
+          await editor.locator(`.apexcharts-canvas.apexcharts-theme-${mode}`).count(),
+          1,
+        );
         assert.deepEqual(await page.evaluate(() => window.precisionQueries), queries);
       }
       await checkNumbers(initialSeparator);
@@ -696,10 +704,10 @@ module.exports = {
           states: { ...client.states, "sensor.unrelated": { state: "changed" } },
         };
       });
-      await checkNumbers(changedSeparator);
+      await check();
       assert.deepEqual(await page.evaluate(() => window.precisionQueries), queries);
       const canvas = card.locator(".apexcharts-canvas");
-      assert.equal(chartsBeforeChurn.length, 3);
+      assert.equal(chartsBeforeChurn.length, 1);
       assert.equal(await canvas.count(), chartsBeforeChurn.length);
       for (const [index, original] of chartsBeforeChurn.entries()) {
         assert.ok(
@@ -1156,15 +1164,7 @@ module.exports = {
       const initialWrites = await writes();
       const originalFact = initialWrites.at(-1).session.facts[0];
       await actions(more);
-      await editor
-        .locator("ha-dropdown-item")
-        .getByText(await label("work_details"), { exact: true })
-        .click();
-      const journal = editor.getByRole("button", {
-        name: `${await label("history")} (1)`,
-        exact: true,
-      });
-      await journal.click();
+      await editor.getByText(await label("open_journal"), { exact: true }).click();
       const entry = editor.locator(`[id="carbonation-fact-${originalFact.id}"]`);
       const trigger = entry.locator('ha-icon-button[slot="trigger"]');
       const originalTrigger = await trigger.elementHandle();
@@ -1215,6 +1215,7 @@ module.exports = {
       assert.equal(correction.expected_revision, initialWrites.at(-1).expected_revision + 1);
       assert.deepEqual(correction.session.facts, [{ ...originalFact, pressure_bar: 0.42 }]);
       assert.match(await entry.innerText(), /0\.42/);
+      await back.click();
       await back.click();
       await editor.locator("ha-list-item-button").filter({ hasText: "Portion A new" }).click();
       await (await finalPressure()).waitFor();

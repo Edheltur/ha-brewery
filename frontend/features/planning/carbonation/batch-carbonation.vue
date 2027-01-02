@@ -67,6 +67,8 @@ import {
   processFormCommands,
   type CarbonationNavigation,
   type CarbonationPosition,
+  sessionPages,
+  type SessionPage,
   type SessionEditor,
   type RegistrationStep,
 } from "./carbonation-navigation";
@@ -267,7 +269,8 @@ function confirmPosition(id?: string) {
   pending.value = false;
   selected.value = id;
   props.navigation?.markWrite(false);
-  props.navigation?.confirmed(id);
+  if (!id || props.navigation?.position?.editor?.kind !== "journal")
+    props.navigation?.confirmed(id);
 }
 
 const selected = ref<string>();
@@ -473,6 +476,26 @@ const live = computed(
 const latest = computed(() =>
   (session.value?.facts ?? []).toReversed().sort((a, b) => Date.parse(b.at) - Date.parse(a.at)),
 );
+type StageEntry = NonNullable<Session["process_execution"]>["entries"][number];
+const journalRows = computed(() => {
+  const entries = session.value?.process_execution?.entries ?? [];
+  const effects = new Map(
+    entries.flatMap((entry) => (entry.effect_fact ? [[entry.effect_fact.id, entry] as const] : [])),
+  );
+  const grouped = new Set<string>();
+  const rows: { key: string; at: string; fact?: Fact; entry?: StageEntry }[] = latest.value.map(
+    (fact) => {
+      const match = effects.get(fact.id);
+      const entry = match && Date.parse(match.at) === Date.parse(fact.at) ? match : undefined;
+      if (entry) grouped.add(entry.id);
+      return { key: `fact:${fact.id}`, at: fact.at, fact, entry };
+    },
+  );
+  for (const entry of entries.toReversed()) {
+    if (!grouped.has(entry.id)) rows.push({ key: `stage:${entry.id}`, at: entry.at, entry });
+  }
+  return rows.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+});
 const lastGravity = computed(() => latest.value.find((row) => row.kind === "gravity_reading"));
 const lastPressure = computed(() => {
   const reading = latest.value.filter((row) => row.kind === "pressure_reading");
@@ -1414,14 +1437,48 @@ const detailsSession = ref<string>();
 const showDetails = computed(() =>
   Boolean(workingStage.value && selected.value === detailsSession.value),
 );
-const detailsVisible = computed(() => !workingStage.value || (showDetails.value && !fact.value));
+const localPage = ref<SessionPage>();
+const page = computed(
+  () =>
+    sessionPages.find((kind) => kind === props.navigation?.position?.editor?.kind) ??
+    localPage.value,
+);
+const pageHeading = useTemplateRef<HTMLElement>("pageHeading");
+const pageTitle = {
+  charts: "charts",
+  journal: "history",
+  equipment_history: "equipment_group",
+} as const;
+
+function openPage(kind: SessionPage) {
+  if (!selected.value || blocked.value) return;
+  if (props.navigation) openPosition({ sessionId: selected.value, editor: { kind } });
+  else localPage.value = kind;
+}
+
+watch(selected, () => {
+  localPage.value = undefined;
+});
+watch(
+  [page, routeRead, selected, fact, form],
+  async ([next, waiting, id, reading, mode], [previous]) => {
+    if (!props.visible || waiting || !id || reading || mode) return;
+    const attempt = entrySequence;
+    await nextTick();
+    if (attempt !== entrySequence || next !== page.value || id !== selected.value) return;
+    if (next && !journalReturnPosition) pageHeading.value?.focus({ preventScroll: true });
+    else if (!next && previous) {
+      const trigger = (
+        sessionMenu.value?.$el as HTMLElement | undefined
+      )?.querySelector<HTMLElement>('[slot="trigger"]');
+      if (trigger)
+        await restoreDeletionFocus(trigger, () => attempt === entrySequence && !page.value);
+    }
+  },
+);
 const detailsHeading = useTemplateRef<HTMLElement>("detailsHeading");
 const sessionMenu = useTemplateRef<InstanceType<typeof MoreActions>>("sessionMenu");
-const journalPanel = useTemplateRef<
-  HTMLElementTagNameMap["ha-expansion-panel"] & {
-    updateComplete?: Promise<unknown>;
-  }
->("journalPanel");
+const journalPanel = useTemplateRef<HTMLElement>("journalPanel");
 
 watch(
   () => props.batchId,
@@ -1473,10 +1530,9 @@ async function restoreJournalFocus(id: string) {
     entrySequence === attempt &&
     journalTrigger === origin &&
     selected.value === id &&
-    !props.navigation?.position?.editor &&
+    page.value === "journal" &&
     !form.value &&
-    !fact.value &&
-    detailsVisible.value;
+    !fact.value;
   await nextTick();
   const panel = journalPanel.value;
   if (!panel || !current()) return false;
@@ -1484,14 +1540,16 @@ async function restoreJournalFocus(id: string) {
     `#carbonation-fact-${CSS.escape(origin.factId)} [slot="trigger"]`,
   );
   if (!trigger) return false;
-  panel.expanded = true;
-  await panel.updateComplete;
   await restoreDeletionFocus(trigger, current);
   return true;
 }
 
 function selectSessionAction(action: string, trigger: HTMLElement) {
   switch (action) {
+    case "charts":
+    case "journal":
+    case "equipment_history":
+      return openPage(action);
     case "details":
       return toggleDetails(true);
     case "edit":
@@ -2348,7 +2406,7 @@ function confirmSessionDeletion(trigger: HTMLElement, item?: Fact) {
         if (session.value?.facts?.some(({ id }) => id === item.id)) {
           void restoreDeletionFocus(trigger, () => isCurrent() && !blocked.value);
         } else {
-          sessionHeading.value?.focus({ preventScroll: true });
+          (pageHeading.value ?? sessionHeading.value)?.focus({ preventScroll: true });
         }
       });
     },
@@ -2919,6 +2977,9 @@ watch(
     calculations.value = next;
   },
 );
+const pinnedFinalFact = computed(
+  () => session.value?.process_execution?.entries.at(-1)?.final_fact,
+);
 function finalEstimate(row: Session) {
   return snapshot.value?.final_estimates_vols?.[row.id];
 }
@@ -2956,11 +3017,11 @@ function duration(start?: string, end = now()) {
   return parts.flatMap(([value, unit]) => (value ? [part(value, unit)] : [])).join(" ");
 }
 const journalDay = computed(() => {
-  const first = latest.value[0]?.at;
+  const first = journalRows.value[0]?.at;
   if (!first) return undefined;
   const calendar = createCalendarDateFormatter(timeZone.value);
   const day = calendar.format(new Date(first));
-  return latest.value.every((item) => calendar.format(new Date(item.at)) === day)
+  return journalRows.value.every((item) => calendar.format(new Date(item.at)) === day)
     ? first
     : undefined;
 });
@@ -3057,7 +3118,9 @@ async function restorePosition(position = props.navigation?.position, verify = f
     selected.value = undefined;
     return;
   }
-  const returningToSession = selected.value === position?.sessionId && !position?.editor;
+  const returningToSession =
+    selected.value === position?.sessionId &&
+    (!position?.editor || (kind === "journal" && Boolean(journalReturnPosition)));
   const liveSetup = step && snapshot.value && snapshot.value.revision >= parentRevisionFloor.value;
   if (verify || (!prepared && !returningToSession && !liveSetup)) {
     selected.value = undefined;
@@ -3097,14 +3160,26 @@ async function restorePosition(position = props.navigation?.position, verify = f
   }
   const editor = position?.editor;
   if (!editor) {
-    if (row && position === journalReturnPosition) {
-      journalReturnPosition = undefined;
-      void restoreJournalFocus(row.id);
-    }
     if (row && transitionReturn && transitionReturn.position === position) {
       const { command, entryId } = transitionReturn.editor;
       transitionReturn = undefined;
       restoreTransitionFocus(command, entryId);
+    }
+    return;
+  }
+  if (
+    editor.kind === "charts" ||
+    editor.kind === "journal" ||
+    editor.kind === "equipment_history"
+  ) {
+    if (editor.kind !== "journal" && row?.method === "priming") props.navigation?.back();
+    else if (editor.kind === "journal" && row && position === journalReturnPosition) {
+      void restoreJournalFocus(row.id).then((restored) => {
+        if (journalReturnPosition !== position) return;
+        journalReturnPosition = undefined;
+        if (!restored && props.navigation?.position === position)
+          pageHeading.value?.focus({ preventScroll: true });
+      });
     }
     return;
   }
@@ -3175,16 +3250,21 @@ watch(
         previousEditor?.kind === "transition"
           ? { position, editor: previousEditor }
           : undefined;
-      journalReturnPosition =
-        position &&
-        !position.editor &&
-        position.sessionId === journalTrigger?.sessionId &&
-        previousPosition?.sessionId === position.sessionId &&
+      journalReturnPosition = undefined;
+      if (
+        position?.editor?.kind === "journal" &&
+        position.sessionId &&
+        position.sessionId === previousPosition?.sessionId &&
         previousEditor?.kind === "fact" &&
-        previousEditor.factId === journalTrigger?.factId &&
-        previousEditor.factKind === journalTrigger?.factKind
-          ? position
-          : undefined;
+        previousEditor.factId
+      ) {
+        journalTrigger = {
+          sessionId: position.sessionId,
+          factId: previousEditor.factId,
+          factKind: previousEditor.factKind,
+        };
+        journalReturnPosition = position;
+      }
       void restorePosition(position);
     } else if (position && routeRead.value && connectionOnline.value) {
       void restorePosition(position);
@@ -3356,7 +3436,7 @@ function acknowledgeInterrupted() {
     </template>
     <template v-if="session">
       <ha-button
-        v-if="!navigation"
+        v-if="!navigation && !page"
         @click="
           selected = undefined;
           closeForm();
@@ -3366,10 +3446,10 @@ function acknowledgeInterrupted() {
         <ha-icon slot="start" icon="mdi:arrow-left" aria-hidden="true" />
         {{ t("back") }}
       </ha-button>
-      <h4 ref="sessionHeading" tabindex="-1">
+      <h4 v-if="!page && !routeRead" ref="sessionHeading" tabindex="-1">
         {{ workingStage ? listTitle(session) + identitySuffix(session) : identity(session) }}
       </h4>
-      <p v-if="workingStage" class="session-status">
+      <p v-if="!page && workingStage" class="session-status">
         {{
           [
             session.destination?.trim() && methodLabel(session),
@@ -3383,19 +3463,28 @@ function acknowledgeInterrupted() {
             .join(" · ")
         }}
       </p>
-      <p v-else class="session-status">
+      <p v-else-if="!page" class="session-status">
         <ha-icon :icon="statusIcons[statusKey(session)]" aria-hidden="true" />
         {{ status(session) }}
         <template v-if="session.started_at">
           · {{ t("duration") }} · {{ duration(session.started_at, session.ended_at) }}
         </template>
       </p>
-      <p v-if="session.ended_at">
+      <p v-if="!page && session.ended_at && session.started_at">
+        {{ t("started_at") }} ·
+        <time :datetime="session.started_at">{{ formatTime(session.started_at) }}</time>
+        · {{ methodLabel(session) }}
+        <template v-if="session.method === 'forced'"> · {{ forcedModeLabel(session) }}</template>
+        <template v-if="session.volume_l !== undefined">
+          · {{ formatNumber(session.volume_l, "l") }} {{ volumeUnit }}</template
+        >
+      </p>
+      <p v-if="!page && session.ended_at">
         {{ t("ended_at") }} ·
         <time :datetime="session.ended_at">{{ formatTime(session.ended_at) }}</time>
       </p>
 
-      <template v-if="!form && !fact">
+      <template v-if="!form && !fact && !page">
         <div
           v-if="workingStage && !showDetails"
           class="working-stage"
@@ -3430,7 +3519,7 @@ function acknowledgeInterrupted() {
                 : formatNumber(session.target_vols, "vols") + " vols"
             }}
           </MetricCard>
-          <template v-if="detailRecommendation && !showDetails">
+          <template v-if="!session.ended_at && detailRecommendation && !showDetails">
             <MetricCard :label="t('recommendation')">
               {{
                 pressureCalculation?.recommended_pressure_bar === undefined
@@ -3676,6 +3765,18 @@ function acknowledgeInterrupted() {
           </template>
           <template v-if="session.started_at && session.ended_at && session.method !== 'priming'">
             <MetricCard :label="fieldLabel('estimate')" :value="finalEstimateLabel(session)" />
+            <MetricCard
+              v-if="soda && session.final_measurements?.co2_fraction !== undefined"
+              :label="t('water_final_gas_fraction')"
+              :value="String(session.final_measurements.co2_fraction)"
+            />
+            <MetricCard
+              v-if="
+                session.method === 'forced' && (chargeCount || activeProcess?.mode === 'periodic')
+              "
+              :label="t('charge_count')"
+              :value="listNumber(chargeCount)"
+            />
             <MetricCard :label="fieldLabel('final_pressure')">
               {{
                 session.final_measurements?.pressure_bar === undefined
@@ -3684,6 +3785,17 @@ function acknowledgeInterrupted() {
                     " " +
                     pressureUnit
               }}
+              <template #hint v-if="pinnedFinalFact">
+                <time :datetime="pinnedFinalFact.at">{{ formatTime(pinnedFinalFact.at) }}</time>
+                <span
+                  v-for="assignment in factAssignments(pinnedFinalFact).filter(
+                    ({ id }) => id === pinnedFinalFact?.spunding_assignment_id,
+                  )"
+                  :key="assignment.id"
+                >
+                  · {{ sourceLabel(assignment.source_id) }}
+                </span>
+              </template>
             </MetricCard>
             <MetricCard :label="fieldLabel('final_temperature')">
               {{
@@ -3691,6 +3803,24 @@ function acknowledgeInterrupted() {
                   ? t("unknown")
                   : formatNumber(session.final_measurements?.temperature_c, "C") + " °C"
               }}
+              <template #hint v-if="pinnedFinalFact?.temperature_c !== undefined">
+                <template v-if="pinnedFinalFact.temperature_assignment_id">
+                  <span
+                    v-for="assignment in factAssignments(pinnedFinalFact).filter(
+                      ({ id }) => id === pinnedFinalFact?.temperature_assignment_id,
+                    )"
+                    :key="assignment.id"
+                  >
+                    {{ sourceLabel(assignment.source_id) }} ·
+                  </span>
+                  {{
+                    pinnedFinalFact.temperature_at
+                      ? haUpdated(pinnedFinalFact.temperature_at)
+                      : t("ha_update_unknown")
+                  }}
+                </template>
+                <template v-else>{{ t("manual_temperature_source") }}</template>
+              </template>
             </MetricCard>
           </template>
           <template
@@ -3848,43 +3978,17 @@ function acknowledgeInterrupted() {
           {{ t("priming_assumptions") }}
         </p>
         <p v-if="session.final_measurements?.note">{{ session.final_measurements.note }}</p>
-        <section
-          v-if="
-            (!workingStage ||
-              showDetails ||
-              ['connecting', 'setting_spunding'].includes(workingStage)) &&
-            session.method !== 'priming' &&
-            ((live && (currentValve || currentSensor)) ||
-              (spunding && session.fermentation_anchor_id) ||
-              editorAvailable('equipment'))
-          "
-          class="equipment-summary"
-        >
-          <p v-if="live && currentValve">
-            {{ t("spunding") }} · {{ sourceLabel(currentValve.source_id) }}
-            <template v-if="!valveDevice"> · {{ t("sensor_unavailable") }}</template>
-          </p>
-          <p v-if="live && currentSensor">
+        <section v-if="!workingStage && editorAvailable('equipment')" class="equipment-summary">
+          <p v-if="currentSensor">
             {{ t("temperature_sensor") }} · {{ sourceLabel(currentSensor.source_id) }}
             <template v-if="!temperatureSample"> · {{ sensorStatus() }}</template>
           </p>
-
-          <p v-if="spunding && session.fermentation_anchor_id">
-            {{ t("fermentation_source") }} ·
-            {{
-              selectedFermentation
-                ? linkLabel(selectedFermentation)
-                : session.fermentation_anchor_id
-            }}
-          </p>
           <ha-button
-            v-if="!workingStage && editorAvailable('equipment')"
             class="brewery-button-wrap brewery-button-wrap-roomy"
-            @click="enter('equipment')"
             :disabled.prop="blocked"
+            @click="enter('equipment')"
+            >{{ t("equipment") }}</ha-button
           >
-            {{ t("equipment") }}
-          </ha-button>
         </section>
         <section v-if="activeProcess && !session.ended_at && !showDetails">
           <p v-if="processUsesForm && processIntent?.revision !== snapshot?.revision" role="status">
@@ -4077,28 +4181,37 @@ function acknowledgeInterrupted() {
           </template>
           <template #more>
             <MoreActions ref="sessionMenu" :disabled="blocked" @select="selectSessionAction">
+              <ha-dropdown-item
+                v-if="session.method !== 'priming'"
+                value="charts"
+                :disabled="blocked"
+                >{{ t("open_charts") }}</ha-dropdown-item
+              >
+              <ha-dropdown-item value="journal" :disabled="blocked">{{
+                t("open_journal")
+              }}</ha-dropdown-item>
+              <ha-dropdown-item
+                v-if="session.method !== 'priming'"
+                value="equipment_history"
+                :disabled="blocked"
+                >{{ t("equipment_group") }}</ha-dropdown-item
+              >
+              <ha-dropdown-item
+                v-if="editorAvailable('forced_mass')"
+                value="forced_mass"
+                :disabled="blocked"
+                >{{ t("forced_balance") }}</ha-dropdown-item
+              >
+              <ha-dropdown-item
+                v-if="editorAvailable('forced_actual')"
+                value="forced_actual"
+                :disabled="blocked"
+                >{{ t("forced_edit_actual") }}</ha-dropdown-item
+              >
               <template v-if="workingStage">
                 <ha-dropdown-item value="details" :disabled="blocked">{{
                   t("work_details")
                 }}</ha-dropdown-item>
-                <ha-dropdown-item
-                  v-if="editorAvailable('equipment')"
-                  value="equipment"
-                  :disabled="blocked"
-                  >{{ t("equipment") }}</ha-dropdown-item
-                >
-                <ha-dropdown-item
-                  v-if="editorAvailable('forced_mass')"
-                  value="forced_mass"
-                  :disabled="blocked"
-                  >{{ t("forced_balance") }}</ha-dropdown-item
-                >
-                <ha-dropdown-item
-                  v-if="editorAvailable('forced_actual')"
-                  value="forced_actual"
-                  :disabled="blocked"
-                  >{{ t("forced_edit_actual") }}</ha-dropdown-item
-                >
                 <ha-dropdown-item
                   v-if="editorAvailable('priming_mass')"
                   value="priming_mass"
@@ -4152,6 +4265,7 @@ function acknowledgeInterrupted() {
         session.started_at &&
         !form &&
         !fact &&
+        !page &&
         (!workingStage || showDetails)
       "
       :header="t('priming_basis')"
@@ -4979,8 +5093,24 @@ function acknowledgeInterrupted() {
           }}</ha-button>
         </div>
       </form>
+    </template>
+    <section
+      v-if="
+        session &&
+        page &&
+        !form &&
+        !fact &&
+        !routeRead &&
+        (page === 'journal' || session.method !== 'priming')
+      "
+    >
+      <ha-button v-if="!navigation" appearance="plain" @click="localPage = undefined">{{
+        i18n.t("brew.actions.back")
+      }}</ha-button>
+      <h4 ref="pageHeading" tabindex="-1">{{ t(pageTitle[page]) }}</h4>
+      <p class="session-status">{{ identity(session) }}</p>
       <CarbonationTraces
-        v-if="snapshot && detailsVisible"
+        v-if="snapshot && page === 'charts'"
         :visible="visible"
         :session="session"
         :suppress-recommendation="Boolean(soda)"
@@ -4991,94 +5121,143 @@ function acknowledgeInterrupted() {
         :recorder="fermentationRecorder"
         :regulator="snapshot?.regulator_intervals?.[session.id] ?? noRegulatorIntervals"
       />
-      <ha-expansion-panel
-        v-if="detailsVisible && latest.length"
-        ref="journalPanel"
-        :header="`${t('history')} (${latest.length})`"
-      >
+      <section v-if="page === 'journal'" ref="journalPanel">
+        <p v-if="!journalRows.length">{{ t("journal_empty") }}</p>
         <p v-if="journalDate">{{ journalDate }}</p>
         <ul class="journal">
-          <li
-            v-for="item in latest"
-            :key="item.id"
-            class="journal-entry"
-            :id="'carbonation-fact-' + item.id"
-          >
-            <ha-icon :icon="factIcons[item.kind]" aria-hidden="true" />
-            <div class="journal-content">
-              <strong>{{ factTitle(item) }}</strong>
-              <time :datetime="item.at">{{ journalTime(item.at) }}</time>
-              <template v-if="item.sg_20_20 !== undefined">
-                · {{ formatNumber(item.sg_20_20, "sg") }} SG
-              </template>
-              <template v-if="item.pressure_bar !== undefined">
-                · {{ formatNumber(item.pressure_bar, "bar") }} {{ pressureUnit }}</template
-              >
-              <template v-if="item.temperature_c !== undefined">
-                · {{ formatNumber(item.temperature_c, "C") }} °C</template
-              >
-              <template
-                v-if="
-                  item.pressure_before_bar !== undefined && item.pressure_after_bar !== undefined
-                "
-              >
-                · {{ formatNumber(item.pressure_before_bar, "bar") }} →
-                {{ formatNumber(item.pressure_after_bar, "bar") }} {{ pressureUnit }}
-              </template>
-              <template v-else-if="item.pressure_before_bar !== undefined">
-                · {{ t("before") }} {{ formatNumber(item.pressure_before_bar, "bar") }}
-                {{ pressureUnit }}
-              </template>
-              <template v-else-if="item.pressure_after_bar !== undefined">
-                · {{ t("after") }} {{ formatNumber(item.pressure_after_bar, "bar") }}
-                {{ pressureUnit }}
-              </template>
-              <template v-if="item.temperature_c !== undefined && !item.temperature_assignment_id">
-                · {{ t("manual_temperature_source") }}
-              </template>
-              <template v-for="(assignment, index) in factAssignments(item)" :key="index">
-                · {{ sourceLabel(assignment.source_id) }}
-              </template>
-              <template v-if="item.temperature_assignment_id && !item.temperature_at">
-                · {{ t("ha_update_unknown") }}
-              </template>
-              <template
-                v-else-if="
-                  item.temperature_at && Date.parse(item.temperature_at) !== Date.parse(item.at)
-                "
-              >
-                · {{ haUpdated(item.temperature_at, true) }}
-              </template>
-            </div>
-            <MoreActions
-              :label="factMenuLabel(item)"
-              :disabled="blocked"
-              @select="(action, trigger) => journalAction(action, trigger, item)"
+          <template v-for="row in journalRows" :key="row.key">
+            <li v-if="row.entry && !row.fact" class="journal-entry">
+              <ha-icon
+                :icon="carbonationStageAppearance.get(row.entry.stage)?.icon ?? 'mdi:arrow-right'"
+                aria-hidden="true"
+              />
+              <div class="journal-content">
+                <strong
+                  :style="{
+                    /* ha-lint-disable-next-line ha-colors -- The journal uses the stage palette. */
+                    color: carbonationStageAppearance.get(row.entry.stage)?.colors[dark ? 1 : 0],
+                  }"
+                >
+                  {{ t(`process_${row.entry.stage}`) }}
+                </strong>
+                <time :datetime="row.entry.at">{{ journalTime(row.entry.at) }}</time>
+              </div>
+            </li>
+            <li
+              v-else-if="row.fact"
+              v-for="item in [row.fact]"
+              class="journal-entry"
+              :id="'carbonation-fact-' + item.id"
             >
-              <ha-dropdown-item value="edit" :disabled="blocked">
-                {{
-                  t(
-                    ["pressure_reading", "temperature_reading", "gravity_reading"].includes(
-                      item.kind,
+              <ha-icon :icon="factIcons[item.kind]" aria-hidden="true" />
+              <div class="journal-content">
+                <strong
+                  v-if="row.entry"
+                  :style="{
+                    /* ha-lint-disable-next-line ha-colors -- The journal uses the stage palette. */
+                    color: carbonationStageAppearance.get(row.entry.stage)?.colors[dark ? 1 : 0],
+                  }"
+                >
+                  {{ t(`process_${row.entry.stage}`) }} ·
+                </strong>
+                <strong>{{ factTitle(item) }}</strong>
+                <time :datetime="item.at">{{ journalTime(item.at) }}</time>
+                <template v-if="item.sg_20_20 !== undefined">
+                  · {{ formatNumber(item.sg_20_20, "sg") }} SG
+                </template>
+                <template v-if="item.pressure_bar !== undefined">
+                  · {{ formatNumber(item.pressure_bar, "bar") }} {{ pressureUnit }}</template
+                >
+                <template v-if="item.temperature_c !== undefined">
+                  · {{ formatNumber(item.temperature_c, "C") }} °C</template
+                >
+                <template
+                  v-if="
+                    item.pressure_before_bar !== undefined && item.pressure_after_bar !== undefined
+                  "
+                >
+                  · {{ formatNumber(item.pressure_before_bar, "bar") }} →
+                  {{ formatNumber(item.pressure_after_bar, "bar") }} {{ pressureUnit }}
+                </template>
+                <template v-else-if="item.pressure_before_bar !== undefined">
+                  · {{ t("before") }} {{ formatNumber(item.pressure_before_bar, "bar") }}
+                  {{ pressureUnit }}
+                </template>
+                <template v-else-if="item.pressure_after_bar !== undefined">
+                  · {{ t("after") }} {{ formatNumber(item.pressure_after_bar, "bar") }}
+                  {{ pressureUnit }}
+                </template>
+                <template
+                  v-if="item.temperature_c !== undefined && !item.temperature_assignment_id"
+                >
+                  · {{ t("manual_temperature_source") }}
+                </template>
+                <template v-for="(assignment, index) in factAssignments(item)" :key="index">
+                  · {{ sourceLabel(assignment.source_id) }}
+                </template>
+                <template v-if="item.temperature_assignment_id && !item.temperature_at">
+                  · {{ t("ha_update_unknown") }}
+                </template>
+                <template
+                  v-else-if="
+                    item.temperature_at && Date.parse(item.temperature_at) !== Date.parse(item.at)
+                  "
+                >
+                  · {{ haUpdated(item.temperature_at, true) }}
+                </template>
+              </div>
+              <MoreActions
+                :label="factMenuLabel(item)"
+                :disabled="blocked"
+                @select="(action, trigger) => journalAction(action, trigger, item)"
+              >
+                <ha-dropdown-item value="edit" :disabled="blocked">
+                  {{
+                    t(
+                      ["pressure_reading", "temperature_reading", "gravity_reading"].includes(
+                        item.kind,
+                      )
+                        ? "edit_reading"
+                        : "edit_entry",
                     )
-                      ? "edit_reading"
-                      : "edit_entry",
-                  )
-                }}
-              </ha-dropdown-item>
-              <template #danger>
-                <ha-dropdown-item value="delete" variant="danger" :disabled="blocked">
-                  {{ t("delete_fact") }}
+                  }}
                 </ha-dropdown-item>
-              </template>
-            </MoreActions>
-          </li>
+                <template #danger>
+                  <ha-dropdown-item value="delete" variant="danger" :disabled="blocked">
+                    {{ t("delete_fact") }}
+                  </ha-dropdown-item>
+                </template>
+              </MoreActions>
+            </li>
+          </template>
         </ul>
-      </ha-expansion-panel>
-      <ha-expansion-panel
-        v-if="detailsVisible && equipmentHistory.length"
-        :header="t('equipment_history')"
-      >
+      </section>
+      <section v-if="page === 'equipment_history'">
+        <p v-if="live && currentValve">
+          {{ t("spunding") }} · {{ sourceLabel(currentValve.source_id) }}
+          <template v-if="!valveDevice"> · {{ t("sensor_unavailable") }}</template>
+        </p>
+        <p v-if="live && currentSensor">
+          {{ t("temperature_sensor") }} · {{ sourceLabel(currentSensor.source_id) }}
+          <template v-if="!temperatureSample"> · {{ sensorStatus() }}</template>
+        </p>
+
+        <p v-if="spunding && session.fermentation_anchor_id">
+          {{ t("fermentation_source") }} ·
+          {{
+            selectedFermentation ? linkLabel(selectedFermentation) : session.fermentation_anchor_id
+          }}
+        </p>
+        <ha-button
+          v-if="editorAvailable('equipment')"
+          class="brewery-button-wrap brewery-button-wrap-roomy"
+          @click="enter('equipment')"
+          :disabled.prop="blocked"
+        >
+          {{ t("equipment") }}
+        </ha-button>
+        <h5>{{ t("equipment_history") }}</h5>
+        <p v-if="!equipmentHistory.length">{{ t("unknown") }}</p>
         <ul class="journal">
           <li
             v-for="item in equipmentHistory"
@@ -5098,8 +5277,8 @@ function acknowledgeInterrupted() {
             </span>
           </li>
         </ul>
-      </ha-expansion-panel>
-    </template>
+      </section>
+    </section>
   </fieldset>
 </template>
 

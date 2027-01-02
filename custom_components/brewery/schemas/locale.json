@@ -1113,6 +1113,11 @@
         "recommendation_event_time",
         "ha_update_unknown",
         "event_time",
+        "charts",
+        "open_charts",
+        "open_journal",
+        "journal_empty",
+        "chart_temperature",
         "chart_values",
         "final_pressure_value",
         "final_temperature_value",
@@ -1200,7 +1205,7 @@
         "before",
         "after"
       ],
-      "maxProperties": 281
+      "maxProperties": 286
     },
     "batch": {
       "type": "object",

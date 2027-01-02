@@ -258,24 +258,18 @@ module.exports = {
     await editor.locator('[data-choice="forced"]').waitFor();
     await card.locator(".navigation ha-button").first().click();
     await editor.locator('[data-session-id="forced-a"]').click();
-    const history = editor.locator("ha-expansion-panel").filter({
-      has: page.locator(".journal-entry"),
-    });
-    const opener = history.getByRole("button", {
-      name: `${await label("history")} (1)`,
-      exact: true,
-    });
-    await opener.focus();
-    await opener.press("Enter");
-    await opener.and(history.locator('[aria-expanded="true"]')).waitFor();
-    await history.getByText(new RegExp(`0 ${await label("unit_bar")}`)).waitFor();
-    assert.ok(await opener.evaluate((element) => element.matches(":focus")));
-    await history.evaluate((panel) =>
-      Promise.allSettled(panel.shadowRoot.getAnimations().map((animation) => animation.finished)),
+    const sessionMenu = editor.locator('.more-actions ha-icon-button[slot="trigger"]');
+    await sessionMenu.press("Enter");
+    await editor.getByText(await label("open_journal"), { exact: true }).click();
+    await editor
+      .locator(".journal-entry")
+      .getByText(new RegExp(`0 ${await label("unit_bar")}`))
+      .waitFor();
+    await card.locator(".navigation ha-button").first().click();
+    await page.waitForFunction(
+      (node) => node.matches(":focus-within"),
+      await sessionMenu.elementHandle(),
     );
-    await opener.press("Enter");
-    await opener.and(history.locator('[aria-expanded="false"]')).waitFor();
-    await history.getByRole("region").waitFor({ state: "hidden" });
     await click("forced_balance");
     await choose(picker("forced-source"), "equilibrium");
     const openGas = () => click("forced_headspace");

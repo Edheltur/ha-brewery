@@ -74,14 +74,13 @@ module.exports = {
     const own = choices.filter({ hasText: "Own valve" });
     const free = choices.filter({ hasText: "Free valve" });
     const dialog = page.locator("brewery-delete-dialog");
-    const journal = editor.locator("ha-expansion-panel").filter({
-      has: page.locator(".journal-entry"),
-    });
-    const journalRow = (id) => journal.locator(`[id="carbonation-fact-${id}"]`);
-    const openJournal = async (count) =>
-      journal
-        .getByRole("button", { name: `${await label("history")} (${count})`, exact: true })
-        .click();
+    const journal = editor.locator("ul.journal");
+    const journalRow = (id) => editor.locator(`[id="carbonation-fact-${id}"]`);
+    const openJournal = async (count) => {
+      await sessionAction("open_journal");
+      await editor.getByRole("heading", { name: await label("history"), exact: true }).waitFor();
+      assert.equal(await editor.locator(".journal-entry").count(), count);
+    };
     async function factAction(id, key, kind = "pressure_reading") {
       const row = journalRow(id);
       const name = await row.locator("ha-icon-button").evaluate((node) => node.label);
@@ -373,6 +372,7 @@ module.exports = {
     await page.waitForFunction(() =>
       document.querySelector("brewery-card").shadowRoot.activeElement?.matches("h4[tabindex='-1']"),
     );
+    await card.locator(".navigation ha-button").first().click();
     await deletePrompt("delete", "escape");
     await deletePrompt("delete", "cancel");
     assert.equal((await writes()).length, 7);

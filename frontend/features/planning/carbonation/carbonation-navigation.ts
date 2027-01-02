@@ -15,6 +15,8 @@ export const sessionEditors = [
   "forced_actual",
 ] as const;
 export type SessionEditor = (typeof sessionEditors)[number];
+export const sessionPages = ["charts", "journal", "equipment_history"] as const;
+export type SessionPage = (typeof sessionPages)[number];
 export type RegistrationStep = "method" | "mode" | "new";
 
 export const processFormCommands = [
@@ -30,7 +32,7 @@ export type ProcessFormCommand = (typeof processFormCommands)[number];
 
 export type CarbonationEditor =
   | { kind: RegistrationStep | "historical" }
-  | { kind: SessionEditor }
+  | { kind: SessionEditor | SessionPage }
   | { kind: "transition"; command: ProcessFormCommand; entryId: string }
   | { kind: "fact"; factKind: Fact["kind"]; factId?: string };
 
