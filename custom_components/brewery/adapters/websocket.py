@@ -31,7 +31,7 @@ from homeassistant.helpers.dispatcher import (
 from homeassistant.util.hass_dict import HassKey
 from jsonschema import Draft202012Validator  # type: ignore[import-untyped]
 
-from ..documents import forced_process
+from ..documents import carbonation_process
 from ..documents.batch_planning import (
     BatchPlanning,
     BatchStartedError,
@@ -2228,7 +2228,7 @@ def _regulator_intervals(batch: Batch) -> dict[str, list[dict[str, object]]]:
             for interval in regulator_segments(
                 (
                     RegulatorSetting(item.at, item.pressure_bar)
-                    for item in forced_process.supply_observations(session)
+                    for item in carbonation_process.supply_observations(session)
                 ),
                 until=datetime.fromisoformat(session["ended_at"])
                 if "ended_at" in session
@@ -2379,16 +2379,24 @@ async def _async_carbonation(
                 devices[source_id]["occupied_by"] = owner
         estimates, estimate_reasons = _carbonation_estimates(document.payload)
         result: dict[str, object] = {
-            "forced_processes": {
-                row["id"]: projected
-                for row in document.payload.get("carbonations", ())
-                if (projected := forced_process.projection(row, datetime.now(UTC)))
-                is not None
+            **{
+                f"{method}_processes": {
+                    row["id"]: projected
+                    for row in document.payload.get("carbonations", ())
+                    if row["method"] == method
+                    and (
+                        projected := carbonation_process.projection(
+                            row, datetime.now(UTC)
+                        )
+                    )
+                    is not None
+                }
+                for method in ("forced", "spunding")
             },
             "supply_observations": {
                 row["id"]: observations[-1].project()
                 for row in document.payload.get("carbonations", ())
-                if (observations := forced_process.supply_observations(row))
+                if (observations := carbonation_process.supply_observations(row))
             },
             "regulator_intervals": _regulator_intervals(document.payload),
             "final_estimates_vols": estimates,
@@ -2501,7 +2509,7 @@ def _command_schemas() -> dict[str, VolDictType]:
                 "session": {"type": "object"},
             },
         },
-        "Expected forced carbonation command parameters",
+        "Expected carbonation command parameters",
     )
 
     fields = {

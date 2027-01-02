@@ -153,6 +153,24 @@ module.exports = async function runSubject(name, scenarios, url, withPage) {
     }
     return true;
   }
+  if (name === "spunding-gravity") {
+    const subject = require("./spunding-gravity.cjs");
+    await withPage({ viewport: { width: 384, height: 900 } }, async (page) => {
+      const state = await subject.open(page, url, "ru", true);
+      await state.check();
+    });
+    for (const [language, width] of [
+      ["ru", 320],
+      ["en", 360],
+    ]) {
+      await withPage(
+        { viewport: { width: width + 24, height: 900 }, hasTouch: true },
+        (page) => subject.workflow(page, url, language),
+        language,
+      );
+    }
+    return true;
+  }
   if (["carbonation-precision", "priming-editor", "report-hops"].includes(name)) {
     const scenario =
       name === "carbonation-precision" ? require("./spunding-gravity.cjs") : scenarios[name];

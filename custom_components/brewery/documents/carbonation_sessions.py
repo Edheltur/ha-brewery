@@ -16,9 +16,9 @@ from ..domain.calculations.priming import calculate_priming
 from ..domain.carbonation_history import AssignmentInterval
 from ..domain.efsm.transfer import fermentation_anchors
 from ..domain.storage.sqlite import RevisionConflictError, StoredDocument
-from . import forced_process
+from . import carbonation_process
 from .catalog_projection import batch_summary
-from .process_registry import load_forced_process
+from .process_registry import load_carbonation_process
 from .soda import water_carbonation_basis
 
 if TYPE_CHECKING:
@@ -260,7 +260,7 @@ class CarbonationSessions:
             facts = session.setdefault("facts", [])
             if any(row["id"] == fact["id"] for row in facts):
                 raise ValueError("This pressure fact already exists")
-            forced_process.bind_live_reading(session, fact, at)
+            carbonation_process.bind_live_reading(session, fact, at)
             facts.append(fact)
             self._replace(batch, revision)
             return at
@@ -323,7 +323,9 @@ class CarbonationSessions:
             if original is None:
                 raw = payload.get("session")
                 if not isinstance(raw, dict):
-                    raise ValueError("A new forced process requires session settings")
+                    raise ValueError(
+                        "A new carbonation process requires session settings"
+                    )
                 candidate = self._loader.batch_payload(
                     {**batch, "carbonations": [raw]}
                 )["carbonations"][0]
@@ -336,13 +338,13 @@ class CarbonationSessions:
                     }
                     & candidate.keys()
                 ):
-                    raise ValueError("Invalid new forced session")
+                    raise ValueError("Invalid new carbonation session")
                 candidate.setdefault("started_at", at.isoformat())
                 if any("stage_entry_id" in row for row in candidate.get("facts", ())):
                     raise ValueError("A new session has no historical process entries")
-                forced_process.initialize(
+                carbonation_process.initialize(
                     candidate,
-                    load_forced_process(self._loader),
+                    load_carbonation_process(self._loader, candidate["method"]),
                     command,
                     payload,
                     at,
@@ -353,20 +355,18 @@ class CarbonationSessions:
                 if "ended_at" in candidate or "started_at" not in candidate:
                     raise ValueError("Only active sessions can execute transitions")
                 if "process_execution" in candidate:
-                    forced_process.apply(
+                    carbonation_process.apply(
                         candidate, command, payload, at, confirm_skips=confirm_skips
                     )
                 else:
-                    forced_process.initialize(
+                    carbonation_process.initialize(
                         candidate,
-                        load_forced_process(self._loader),
+                        load_carbonation_process(self._loader, candidate["method"]),
                         command,
                         payload,
                         at,
                         legacy=True,
                     )
-            if candidate.get("method") != "forced":
-                raise ValueError("Expected forced carbonation")
             return self._save(
                 batch,
                 session_id,
@@ -400,7 +400,7 @@ class CarbonationSessions:
                 raise ValueError("The carbonation session does not exist")
             if "process_execution" in previous and "ended_at" not in previous:
                 raise ValueError(
-                    "Finish the forced process before deleting the session"
+                    "Finish the carbonation process before deleting the session"
                 )
             sessions.remove(previous)
         else:
@@ -443,7 +443,7 @@ class CarbonationSessions:
     ) -> None:
         original_process = previous.get("process_execution") if previous else None
         if candidate.get("process_execution") != original_process:
-            raise ValueError("The forced process can only change through execute")
+            raise ValueError("The carbonation process can only change through execute")
         if original_process is not None and previous is not None:
             if any(
                 candidate.get(key) != previous.get(key)
@@ -452,15 +452,15 @@ class CarbonationSessions:
                 raise ValueError("The process owns the session timeline")
             if "ended_at" not in candidate and "final_measurements" in candidate:
                 raise ValueError("An active process has no final measurements")
-            forced_process.bind_facts(previous, candidate)
+            carbonation_process.bind_facts(previous, candidate)
         elif any("stage_entry_id" in row for row in candidate.get("facts", ())):
             raise ValueError("A legacy fact has no process entry")
         if (
             previous is None
-            and candidate["method"] == "forced"
+            and candidate["method"] in {"forced", "spunding"}
             and "ended_at" not in candidate
         ):
-            raise ValueError("Start a forced process through execute")
+            raise ValueError("Start the carbonation process through execute")
 
     def _prepare_candidate(
         self,

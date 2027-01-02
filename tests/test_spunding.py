@@ -1020,15 +1020,17 @@ class SpundingTest(_SpundingTestCase):
                 name, namespace="carbonation", batch_id=batch_id, **values
             )
 
-        async def save(session, revision):
+        async def start(session, revision):
             return await command(
-                "save",
+                "execute",
                 session_id=session["id"],
-                session=session,
+                payload={"session": session},
+                command="start_spunding",
+                confirm_skips=False,
                 expected_revision=revision,
             )
 
-        created = await save(owner, revision)
+        created = await start(owner, revision)
         self.assertTrue(created["success"], created)
         revision = created["result"]["revision"]
         draft = {
@@ -1038,7 +1040,7 @@ class SpundingTest(_SpundingTestCase):
                 {**owner["spunding_assignments"][0], "id": "draft-valve"}
             ],
         }
-        refused = await save(draft, revision)
+        refused = await start(draft, revision)
         self.assertEqual(refused["error"]["code"], "spunding_assignment_conflict")
         snapshot = (await command("get"))["result"]
         self.assertEqual(snapshot["revision"], revision)
@@ -1046,7 +1048,7 @@ class SpundingTest(_SpundingTestCase):
             [row["id"] for row in snapshot["batch"]["carbonations"]], ["owner"]
         )
 
-        saved = await save({**draft, "spunding_assignments": []}, revision)
+        saved = await start({**draft, "spunding_assignments": []}, revision)
         self.assertTrue(saved["success"], saved)
         readback = (await command("get"))["result"]
         self.assertEqual(readback["revision"], revision + 1)
@@ -1087,12 +1089,14 @@ class SpundingTest(_SpundingTestCase):
 
         revision = await self._complete_for_carbonation(batch_id)
         result = await self._command(
-            "save",
+            "execute",
             namespace="carbonation",
             batch_id=batch_id,
             session_id=session["id"],
             expected_revision=revision,
-            session=session,
+            command="start_spunding",
+            payload={"session": session},
+            confirm_skips=False,
         )
         self.assertTrue(result["success"], result)
         request = {
@@ -1150,6 +1154,42 @@ class SpundingTest(_SpundingTestCase):
             ["card-action"],
         )
 
+        before_setup = readback["result"]["batch"]["carbonations"][0]
+        setup = before_setup["process_execution"]["entries"][-1]
+        self.assertEqual(setup["stage"], "setting_spunding")
+        for transition, source, target, pressure in (
+            ("confirm_spunding", setup["id"], "holding", {"pressure_bar": 0.8}),
+            ("check", "holding", "native-check", {}),
+        ):
+            moved = await self._command(
+                "execute",
+                namespace="carbonation",
+                batch_id=batch_id,
+                session_id=session["id"],
+                expected_revision=readback["result"]["revision"],
+                command=transition,
+                payload={"from_entry_id": source, "entry_id": target, **pressure},
+                confirm_skips=False,
+            )
+            self.assertTrue(moved["success"], moved)
+            readback = moved
+            if pressure:
+                changed = moved["result"]["batch"]["carbonations"][0]
+                entry = changed["process_execution"]["entries"][-1]
+                fact = changed["facts"][-1]
+                self.assertEqual(changed["facts"][:-1], before_setup["facts"])
+                self.assertEqual(entry["effect_fact"], fact)
+                self.assertEqual(
+                    (
+                        fact["at"],
+                        fact["kind"],
+                        fact["pressure_bar"],
+                        fact["spunding_assignment_id"],
+                    ),
+                    (entry["at"], "spunding_setting", 0.8, "assignment"),
+                )
+                self.assertEqual(float(self.hass.states.get(setpoint).state), 1.5)
+
         native = await self._command(
             "pressure",
             namespace="carbonation",
@@ -1168,6 +1208,14 @@ class SpundingTest(_SpundingTestCase):
             await self._command("get", namespace="carbonation", batch_id=batch_id)
         )["result"]
         candidate = projection["batch"]["carbonations"][0]
+        self.assertEqual(
+            projection["spunding_processes"][session["id"]]["commands"],
+            [
+                {"name": name, "skipped_actions": []}
+                for name in ("continue_spunding", "finish")
+            ],
+        )
+        self.assertEqual(candidate["facts"][-1]["stage_entry_id"], "native-check")
         candidate["facts"].append(
             {
                 "id": "manual-reading",
@@ -1197,6 +1245,7 @@ class SpundingTest(_SpundingTestCase):
             ],
             [
                 ("spunding_setting", "assignment", 1.5),
+                ("spunding_setting", "assignment", 0.8),
                 ("pressure_reading", "assignment", 1.1),
                 ("pressure_reading", None, 0.9),
             ],
@@ -1244,7 +1293,7 @@ class SpundingTest(_SpundingTestCase):
         adjusted["facts"][-1]["pressure_bar"] = 4
         await change(adjusted, committed.revision)
         committed = await read()
-        self.assertEqual(len(committed.payload["carbonations"][0]["facts"]), 4)
+        self.assertEqual(len(committed.payload["carbonations"][0]["facts"]), 5)
         native_cache_values = []
         get_native_cache = SpundingSetpoint.async_get_last_number_data
 
@@ -1276,17 +1325,95 @@ class SpundingTest(_SpundingTestCase):
         self.assertEqual(recipe["carbonation"], 2.4)
         self.assertNotIn("carbonations", recipe)
 
-        closed = deepcopy(committed.payload["carbonations"][0])
-        ended = dt_util.utcnow().isoformat()
-        closed["ended_at"] = ended
-        closed["spunding_assignments"][0]["ended_at"] = ended
-        saved = await change(closed, committed.revision)
+        replacement = await self.add_valve(name="Replacement", initial_setpoint=1)
+        replacement_setpoint, replacement_reading = self.entities(replacement)
+
+        async def transition(command, source, target, revision):
+            reply = await self._command(
+                "execute",
+                namespace="carbonation",
+                batch_id=batch_id,
+                session_id=session["id"],
+                expected_revision=revision,
+                command=command,
+                payload={"from_entry_id": source, "entry_id": target},
+                confirm_skips=False,
+            )
+            self.assertTrue(reply["success"], reply)
+            return reply["result"]
+
+        resumed = await transition(
+            "continue_spunding", "native-check", "holding-2", committed.revision
+        )
+        row = deepcopy(resumed["batch"]["carbonations"][0])
+        history = deepcopy(row["process_execution"])
+        swapped_at = dt_util.utcnow().isoformat()
+        original = {**row["spunding_assignments"][0], "ended_at": swapped_at}
+        row["spunding_assignments"] = [
+            original,
+            {
+                "id": "replacement",
+                "source_id": replacement.subentry_id,
+                "started_at": swapped_at,
+            },
+        ]
+        swapped = await change(row, resumed["revision"])
+        await self.set_pressure(replacement_setpoint, 1.25)
+        recorded = await read()
+        row = recorded.payload["carbonations"][0]
+        self.assertEqual(row["process_execution"], history)
+        self.assertEqual(
+            {
+                key: row["spunding_assignments"][0][key]
+                for key in ("id", "source_id", "started_at", "ended_at")
+            },
+            {
+                key: original[key]
+                for key in ("id", "source_id", "started_at", "ended_at")
+            },
+        )
+        self.assertEqual(recorded.revision, swapped.revision + 1)
+        self.assertEqual(
+            (
+                row["facts"][-1]["kind"],
+                row["facts"][-1]["spunding_assignment_id"],
+                row["facts"][-1]["pressure_bar"],
+            ),
+            ("spunding_setting", "replacement", 1.25),
+        )
+        checked = await transition(
+            "check", "holding-2", "native-check-2", recorded.revision
+        )
+        await self.record(replacement_reading, 0.9)
+        measured = await read()
+        self.assertEqual(measured.revision, checked["revision"] + 1)
+        self.assertEqual(
+            measured.payload["carbonations"][0]["facts"][-1]["stage_entry_id"],
+            "native-check-2",
+        )
+
+        finished = await self._command(
+            "execute",
+            namespace="carbonation",
+            batch_id=batch_id,
+            session_id=session["id"],
+            expected_revision=measured.revision,
+            command="finish",
+            payload={"from_entry_id": "native-check-2"},
+            confirm_skips=False,
+        )
+        self.assertTrue(finished["success"], finished)
+        closed = finished["result"]["batch"]["carbonations"][0]
+        self.assertEqual(
+            closed["spunding_assignments"][1]["ended_at"], closed["ended_at"]
+        )
+        self.assertEqual(closed["final_measurements"], {"pressure_bar": 0.9})
         await self.set_pressure(setpoint, 3)
         closed["spunding_assignments"][0]["started_at"] = (
             began + timedelta(seconds=1)
         ).isoformat()
         closed["facts"][0]["pressure_bar"] = 4
-        corrected = await change(closed, saved.revision)
+        corrected = await change(closed, finished["result"]["revision"])
         await restart()
         self.assertEqual(float(self.hass.states.get(setpoint).state), 3)
         self.assertEqual((await read()).revision, corrected.revision)

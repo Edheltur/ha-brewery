@@ -181,6 +181,7 @@
                     },
                     "supply": {"enum": ["unknown", "connected", "disconnected"]},
                     "effect_fact": {"$ref": "#/properties/carbonations/items/properties/facts/items"},
+                    "check_fact": {"$ref": "#/properties/carbonations/items/properties/facts/items"},
                     "final_fact": {
                       "$ref": "#/properties/carbonations/items/properties/facts/items"
                     }
@@ -189,7 +190,6 @@
                     "id",
                     "stage",
                     "at",
-                    "mode",
                     "command",
                     "skipped"
                   ],

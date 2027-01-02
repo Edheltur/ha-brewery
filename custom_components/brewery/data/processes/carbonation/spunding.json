@@ -1,0 +1,26 @@
+{
+  "initial_stage": "preparing",
+  "stages": [
+    {
+      "name": "preparing",
+      "commands": [{"name": "start_spunding", "to": "setting_spunding"}]
+    },
+    {
+      "name": "setting_spunding",
+      "commands": [{"name": "confirm_spunding", "to": "spunding", "handler": "set_spunding"}]
+    },
+    {
+      "name": "spunding",
+      "commands": [{"name": "check", "to": "checking"}]
+    },
+    {
+      "name": "checking",
+      "commands": [
+        {"name": "check_pressure", "type": "confirm_operation", "on_stage_exit": "warn"},
+        {"name": "continue_spunding", "to": "spunding"},
+        {"name": "finish", "to": "completed", "handler": "finish"}
+      ]
+    },
+    {"name": "completed"}
+  ]
+}

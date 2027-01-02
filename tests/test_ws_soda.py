@@ -940,13 +940,22 @@ class SodaWebSocketTest(WebSocketTestCase):
             ({**session, "target_vols": 2.1}, before["revision"] - 1, None),
         ):
             with self.subTest(session_id=candidate["id"]):
+                endpoint = "save"
+                parameters = {"session": candidate}
+                if candidate["method"] == "spunding":
+                    endpoint = "execute"
+                    parameters = {
+                        "command": "start_spunding",
+                        "payload": {"session": candidate},
+                        "confirm_skips": False,
+                    }
                 invalid = await self._command(
-                    "save",
+                    endpoint,
                     namespace="carbonation",
                     batch_id=batch_id,
                     session_id=candidate["id"],
                     expected_revision=expected,
-                    session=candidate,
+                    **parameters,
                 )
                 self.assertFalse(invalid["success"], invalid)
                 if message is not None:

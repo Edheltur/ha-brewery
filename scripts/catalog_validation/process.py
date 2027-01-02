@@ -1,6 +1,7 @@
 """Validate process transitions, commands and context bindings."""
 
-from custom_components.brewery.documents.forced_process import (
+from custom_components.brewery.documents.carbonation_process import (
+    SPUNDING_HANDLERS,
     TRANSITION_HANDLERS,
     Context,
 )
@@ -129,13 +130,18 @@ def check_hint(hint, context, location):
             yield f"{location}.args.{argument}: invalid value reference {pointer!r}"
 
 
-def check_process_bindings(process, context, *, carbonation=False):
+def check_process_bindings(process, context, *, carbonation=None):
     """Check boolean bindings and executable handlers for this process family."""
-    handlers = TRANSITION_HANDLERS if carbonation else {}
+    handlers = {"forced": TRANSITION_HANDLERS, "spunding": SPUNDING_HANDLERS}.get(
+        carbonation, {}
+    )
     if carbonation:
         context = {
             "properties": {
-                key: {"type": "boolean"} for key in Context("continuous").guards()
+                key: {"type": "boolean"}
+                for key in Context(
+                    "continuous" if carbonation == "forced" else None
+                ).guards()
             }
         }
     for stage in process["stages"]:

@@ -3172,122 +3172,148 @@ it("distinguishes unknown water target gas in the balance from unknown final gas
   expect(ui.writes()[0]?.session).toMatchObject({ forced_actual_mass_g: 0 });
 });
 
-it("recovers a forced transition by entry ID after unavailable readback without resending", async () => {
-  const ui = mount();
-  const connection = Object.assign(new EventTarget(), {
-    connected: true,
-    subscribeMessage: async () => async () => {},
-  });
-  ui.client.value = { ...ui.client.value, connection };
-  const implementation = ui.callWS.getMockImplementation()!;
-  let entry = {
-    id: "checking-entry",
-    stage: "checking",
-    at: started,
-    mode: "periodic" as const,
-    command: "check",
-    skipped: [],
-  };
-  let existing: Row & { process_execution: NonNullable<Row["process_execution"]> } = {
-    ...row,
-    process_execution: {
-      process: { initial_stage: "checking", stages: [{ name: "checking" }] },
-      entries: [entry],
-    },
-  };
-  let accepted: Row | undefined;
-  let readbackUnavailable = false;
-  let revision = 2;
-  ui.callWS.mockImplementation(async (request) => {
-    if (request.type === "brewery/carbonation/execute") {
-      expect(request).toMatchObject({
-        batch_id: "A",
-        session_id: row.id,
-        expected_revision: revision,
-        command: "continue_rest",
-        confirm_skips: true,
-        payload: { entry_id: expect.any(String) },
-      });
-      accepted = {
-        ...existing,
-        process_execution: {
-          ...existing.process_execution,
-          entries: [
-            entry,
-            {
-              ...entry,
-              id: request.payload!.entry_id!,
-              stage: "resting",
-              command: "continue_rest",
-              skipped: ["check_pressure"],
-            },
-          ],
-        },
-      };
-      throw new Error("ACK lost");
-    }
-    const result = await implementation(request);
-    if (request.type !== "brewery/carbonation/get") return result;
-    if (readbackUnavailable) throw new Error("Readback unavailable");
-    return {
-      ...(result as object),
-      revision: accepted ? revision + 1 : revision,
-      batch: { id: "A", carbonations: [accepted ?? existing] },
-      forced_processes: {
-        [row.id]: accepted
-          ? { stage: "resting", entered_at: started, commands: [{ name: "check" }] }
-          : {
-              stage: "checking",
-              entered_at: started,
-              commands: [{ name: "continue_rest", skipped_actions: ["check_pressure"] }],
-            },
+it.each([
+  {
+    method: "forced",
+    command: "continue_rest",
+    stage: "resting",
+    button: /^Continue resting$/,
+    title: "Resting",
+  },
+  {
+    method: "spunding",
+    command: "continue_spunding",
+    stage: "spunding",
+    button: /^Continue spunding$/,
+    title: "Spunding",
+  },
+] as const)(
+  "recovers a $method transition by entry ID without resending",
+  async ({ method, command, stage, button, title }) => {
+    const ui = mount();
+    const connection = Object.assign(new EventTarget(), {
+      connected: true,
+      subscribeMessage: async () => async () => {},
+    });
+    ui.client.value = { ...ui.client.value, connection };
+    const implementation = ui.callWS.getMockImplementation()!;
+    let entry = {
+      id: "checking-entry",
+      stage: "checking",
+      at: started,
+      ...(method === "forced" ? { mode: "periodic" as const } : {}),
+      command: "check",
+      skipped: [],
+    };
+    let existing: Row & { process_execution: NonNullable<Row["process_execution"]> } = {
+      ...row,
+      method,
+      process_execution: {
+        process: { initial_stage: "checking", stages: [{ name: "checking" }] },
+        entries: [entry],
       },
     };
-  });
-  const commands = () =>
-    ui.callWS.mock.calls.filter(([request]) => request.type === "brewery/carbonation/execute");
-  ui.setConcurrent({ process_execution: existing.process_execution });
-  ui.publishSessions();
-  await ui.click(/^A$/);
-  await ui.click(/^Continue resting$/);
-  expect(ui.root.textContent).toContain("There is no pressure reading for this check.");
-  expect(commands()).toHaveLength(0);
-
-  connection.connected = false;
-  connection.dispatchEvent(new Event("disconnected"));
-  const first = entry;
-  entry = { ...entry, id: "another-checking-entry", at: "2026-12-26T12:05:00Z" };
-  existing = {
-    ...existing,
-    process_execution: {
-      ...existing.process_execution,
-      entries: [first, entry],
-    },
-  };
-  revision++;
-  connection.connected = true;
-  connection.dispatchEvent(new Event("ready"));
-  ui.setConcurrent({ process_execution: existing.process_execution });
-  ui.publishSessions();
-  await vi.waitFor(() => {
+    let accepted: Row | undefined;
+    let readbackUnavailable = false;
+    let revision = 2;
+    ui.callWS.mockImplementation(async (request) => {
+      if (request.type === "brewery/carbonation/execute") {
+        expect(request).toMatchObject({
+          batch_id: "A",
+          session_id: row.id,
+          expected_revision: revision,
+          command,
+          confirm_skips: true,
+          payload: {
+            entry_id: expect.any(String),
+            ...(method === "spunding" ? { from_entry_id: entry.id } : {}),
+          },
+        });
+        accepted = {
+          ...existing,
+          process_execution: {
+            ...existing.process_execution,
+            entries: [
+              entry,
+              {
+                ...entry,
+                id: request.payload!.entry_id!,
+                stage,
+                command,
+                skipped: ["check_pressure"],
+              },
+            ],
+          },
+        };
+        throw new Error("ACK lost");
+      }
+      const result = await implementation(request);
+      if (request.type !== "brewery/carbonation/get") return result;
+      if (readbackUnavailable) throw new Error("Readback unavailable");
+      return {
+        ...(result as object),
+        revision: accepted ? revision + 1 : revision,
+        batch: { id: "A", carbonations: [accepted ?? existing] },
+        [`${method}_processes`]: {
+          [row.id]: accepted
+            ? { stage, entered_at: started, commands: [{ name: "check" }] }
+            : {
+                stage: "checking",
+                entered_at: started,
+                commands: [{ name: command, skipped_actions: ["check_pressure"] }],
+              },
+        },
+      };
+    });
+    const commands = () =>
+      ui.callWS.mock.calls.filter(([request]) => request.type === "brewery/carbonation/execute");
+    ui.setConcurrent({ method, process_execution: existing.process_execution });
+    ui.publishSessions();
+    await ui.click(/^A$/);
+    await ui.click(button);
+    expect(ui.root.textContent).toContain("There is no pressure reading for this check.");
+    expect(commands()).toHaveLength(0);
+    await ui.click(/^Cancel$/);
     expect(ui.root.textContent).not.toContain("There is no pressure reading for this check.");
-    expect(ui.button(/^Continue resting$/)).toBeTruthy();
-  });
-  expect(commands()).toHaveLength(0);
-  await ui.click(/^Continue resting$/);
-  expect(ui.root.textContent).toContain("There is no pressure reading for this check.");
-  await ui.click(/^Continue resting$/);
-  await vi.waitFor(() => expect(ui.button(/^Read saved session$/)).toBeTruthy());
-  readbackUnavailable = true;
-  await ui.click(/^Read saved session$/);
-  await vi.waitFor(() => expect(ui.button(/^Read saved session$/)?.disabled).toBe(false));
-  expect(commands()).toHaveLength(1);
-  readbackUnavailable = false;
-  await ui.click(/^Read saved session$/);
-  await vi.waitFor(() => expect(ui.button(/^Check carbonation$/)).toBeTruthy());
-  expect(ui.root.textContent).toContain("Resting");
-  expect(commands()).toHaveLength(1);
-});
+    expect(commands()).toHaveLength(0);
+    await ui.click(button);
+
+    connection.connected = false;
+    connection.dispatchEvent(new Event("disconnected"));
+    const first = entry;
+    entry = { ...entry, id: "another-checking-entry", at: "2026-12-26T12:05:00Z" };
+    existing = {
+      ...existing,
+      process_execution: {
+        ...existing.process_execution,
+        entries: [first, entry],
+      },
+    };
+    revision++;
+    connection.connected = true;
+    connection.dispatchEvent(new Event("ready"));
+    ui.setConcurrent({ method, process_execution: existing.process_execution });
+    ui.publishSessions();
+    await vi.waitFor(() => {
+      expect(ui.root.textContent).not.toContain("There is no pressure reading for this check.");
+      expect(ui.button(button)).toBeTruthy();
+    });
+    expect(commands()).toHaveLength(0);
+    await ui.click(button);
+    expect(ui.root.textContent).toContain("There is no pressure reading for this check.");
+    await ui.click(button);
+    await vi.waitFor(() => expect(ui.button(/^Read saved session$/)).toBeTruthy());
+    readbackUnavailable = true;
+    await ui.click(/^Read saved session$/);
+    await vi.waitFor(() => expect(ui.button(/^Read saved session$/)?.disabled).toBe(false));
+    expect(commands()).toHaveLength(1);
+    readbackUnavailable = false;
+    await ui.click(/^Read saved session$/);
+    await vi.waitFor(() => expect(ui.button(/^Check carbonation$/)).toBeTruthy());
+    expect(ui.root.textContent).toContain(title);
+    expect(commands()).toHaveLength(1);
+  },
+);
 
 it.each(["portion", "revision"] as const)(
   "holds an exact forced transition and rejects an obsolete ACK after changing %s",
@@ -3380,5 +3406,129 @@ it.each(["portion", "revision"] as const)(
     expect(
       ui.callWS.mock.calls.filter(([request]) => request.type === "brewery/carbonation/execute"),
     ).toHaveLength(1);
+  },
+);
+
+it.each([
+  { pinned: false, interrupted: false },
+  { pinned: false, interrupted: true },
+  { pinned: true, interrupted: false },
+  { pinned: true, interrupted: true },
+])(
+  "normalizes a restored spunding finish route ($pinned, $interrupted) without saving",
+  async ({ pinned, interrupted }) => {
+    const ui = mount();
+    const implementation = ui.callWS.getMockImplementation()!;
+    const checking = {
+      id: "recovered-check",
+      stage: "checking",
+      at: started,
+      command: "adopt_spunding",
+      skipped: [],
+    };
+    const execution: Row["process_execution"] = {
+      process: { initial_stage: "checking", stages: [{ name: "checking" }] },
+      entries: [checking],
+    };
+    let saved: Row = {
+      ...row,
+      method: "spunding",
+      ...(pinned ? { process_execution: execution } : {}),
+    };
+    let revision = 2;
+    ui.setConcurrent({ method: "spunding", process_execution: saved.process_execution });
+    ui.publishSessions();
+    ui.callWS.mockImplementation(async (request) => {
+      if (!["brewery/carbonation/get", "brewery/carbonation/execute"].includes(request.type))
+        return implementation(request);
+      const response = (await implementation({
+        ...request,
+        type: "brewery/carbonation/get",
+      })) as object;
+      if (request.type === "brewery/carbonation/execute") {
+        const expected = saved.process_execution ? "finish" : "adopt_spunding";
+        expect(request).toMatchObject({
+          session_id: row.id,
+          expected_revision: revision,
+          command: expected,
+          confirm_skips: expected === "finish",
+          payload: { entry_id: expect.any(String) },
+        });
+        if (expected === "finish") {
+          expect(request.payload?.from_entry_id).toBe(saved.process_execution?.entries[0].id);
+          saved = { ...saved, ended_at: started, final_measurements: {} };
+        } else {
+          expect(request.payload?.stage).toBe("checking");
+          saved = {
+            ...saved,
+            process_execution: {
+              ...execution,
+              entries: [{ ...checking, id: request.payload!.entry_id! }],
+            },
+          };
+        }
+        revision++;
+      }
+      const projected = saved.process_execution
+        ? {
+            stage: saved.ended_at ? "completed" : "checking",
+            commands: saved.ended_at
+              ? []
+              : [{ name: "finish", skipped_actions: ["check_pressure"] }],
+          }
+        : { commands: [{ name: "adopt_spunding", stages: ["checking"] }] };
+      return {
+        ...response,
+        revision,
+        batch: { id: "A", carbonations: [saved] },
+        spunding_processes: { [row.id]: projected },
+      };
+    });
+
+    const showSession = (id = row.id) => {
+      ui.navigation.value = { ...ui.navigation.value!, position: { sessionId: id } };
+    };
+    const confirmed = vi.fn(showSession);
+    const markWrite = vi.fn((pending: boolean) => {
+      ui.navigation.value = { ...ui.navigation.value!, interrupted: pending && interrupted };
+    });
+    const commands = () =>
+      ui.callWS.mock.calls.filter(([request]) => request.type === "brewery/carbonation/execute");
+    ui.navigation.value = {
+      position: { sessionId: row.id, editor: { kind: "finish" } },
+      interrupted,
+      markWrite,
+      open: vi.fn(),
+      back: vi.fn(),
+      list: vi.fn(),
+      confirmed,
+    };
+    if (interrupted) {
+      await ui.click(/^Read saved session$/);
+      await ui.click(/^I checked the result$/);
+    }
+    await vi.waitFor(() => {
+      expect(confirmed).toHaveBeenCalledExactlyOnceWith(row.id);
+      expect(ui.root.querySelector("h4")?.textContent).toContain("A");
+      expect(ui.root.querySelector("form")).toBeNull();
+    });
+    // Browser Back can restore the same obsolete child again.
+    ui.navigation.value = {
+      ...ui.navigation.value!,
+      position: { sessionId: row.id, editor: { kind: "finish" } },
+    };
+    await vi.waitFor(() => expect(confirmed).toHaveBeenCalledTimes(2));
+    expect(ui.writes()).toHaveLength(0);
+    expect(commands()).toHaveLength(0);
+    if (!pinned) {
+      await ui.click(/^Resume existing session$/);
+      await ui.click(/^Checking$/);
+    }
+    await ui.click(/^Finish$/);
+    expect(ui.root.textContent).toContain("There is no pressure reading for this check.");
+    await ui.click(/^Finish$/);
+    await vi.waitFor(() => expect(ui.root.textContent).toContain("Completed"));
+    expect(commands()).toHaveLength(pinned ? 1 : 2);
+    expect(ui.writes()).toHaveLength(0);
   },
 );

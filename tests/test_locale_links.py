@@ -217,7 +217,8 @@ class LocaleCatalogTest(unittest.TestCase):
             )
 
     def test_nested_carbonation_graph_requires_ru_and_en_command_labels(self):
-        self.catalogs["processes/carbonation/additional.json"] = {
+        additional = "processes/carbonation/additional.json"
+        self.catalogs[additional] = {
             "initial_stage": "preparing",
             "stages": [
                 {"name": "preparing"},
@@ -228,13 +229,21 @@ class LocaleCatalogTest(unittest.TestCase):
                 {"name": "completed"},
             ],
         }
-        self.assertEqual(
-            self.errors(),
-            [
-                "data/locales/en.json.carbonation: missing key 'process_extra_check'",
-                "data/locales/ru.json.carbonation: missing key 'process_extra_check'",
-            ],
+
+        def missing(command):
+            return [
+                f"data/locales/{language}.json.carbonation: missing key 'process_{command}'"
+                for language in ("en", "ru")
+            ]
+
+        self.assertEqual(self.errors(), missing("extra_check"))
+        del self.catalogs[additional]
+        spunding = self.catalogs["processes/carbonation/spunding.json"]
+        setup = next(
+            stage for stage in spunding["stages"] if stage["name"] == "setting_spunding"
         )
+        setup["commands"][0]["name"] = "extra_spunding_setup"
+        self.assertEqual(self.errors(), missing("extra_spunding_setup"))
 
     def test_extra_language(self) -> None:
         self.write("de", self.en)
