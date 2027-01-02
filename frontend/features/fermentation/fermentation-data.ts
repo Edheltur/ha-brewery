@@ -33,7 +33,7 @@ async function readFermentations(client: HomeAssistant) {
 export function exactFermentation(
   batches: FermentationBatch[],
   id: string | undefined,
-  role: "sg" | "temperature",
+  role: "og" | "fg" | "sg" | "abv" | "final_abv" | "temperature",
 ) {
   if (!id) return;
   const matches = batches.filter((batch) => batch.id === id);
@@ -49,8 +49,12 @@ export function useFermentationLookup(
   links: () => readonly TransferLink[],
   trackSourceChanges = false,
   visible: () => boolean = () => true,
+  scope?: {
+    ui: Pick<ReturnType<typeof useRecipeScreenUi>, "hass" | "onlineContext">;
+    batchId: () => string | undefined;
+  },
 ) {
-  const { hass, onlineContext } = useRecipeScreenUi();
+  const { hass, onlineContext } = scope?.ui ?? useRecipeScreenUi();
   const lookup = shallowRef<Awaited<ReturnType<typeof readFermentations>>>();
   const batches = computed(() => lookup.value?.batches ?? []);
   type Lookup = Awaited<ReturnType<typeof readFermentations>>;
@@ -69,6 +73,7 @@ export function useFermentationLookup(
       () => hass.value?.user?.is_admin,
       linked,
       onlineContext,
+      () => scope?.batchId(),
     ],
     ([connection, , , enabled, attached], _, onCleanup) => {
       lookup.value = undefined;

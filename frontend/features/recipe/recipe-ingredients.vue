@@ -3,6 +3,8 @@ import { computed, ref, useTemplateRef, watch } from "vue";
 import { useHaComponents } from "../../shared/ha/ha-components";
 import type { HomeAssistant } from "../../websocket/home-assistant";
 import { colorSwatch } from "./recipe-color";
+import RecipeTargetGrid from "./recipe-target-grid.vue";
+import { gravityDisplay } from "./recipe-gravity";
 import IngredientTable from "./ingredient-table.vue";
 import { createQuantityFormatter } from "../../shared/formatting/quantity-format";
 import type { RecipeResult } from "../../websocket/models.jsonschema";
@@ -61,38 +63,6 @@ const styleCode = computed(() => {
   }
   return undefined;
 });
-type Amount = { value: number; unit: string };
-
-// Match extract_from_sg and gravity_sg in brewery/domain/density.py.
-// Reverse the same unrounded polynomial for recipe extract without a wort correction factor.
-function extractFromSg(sg: number) {
-  return ((135.997 * sg - 630.272) * sg + 1111.14) * sg - 616.868;
-}
-
-function gravityDisplay(amount: Amount): { primary: Amount; secondary?: Amount } {
-  const { value, unit } = amount;
-  if (unit === "sg" && value > 0) {
-    const plato = value === 1 ? 0 : extractFromSg(value);
-    if (Number.isFinite(plato)) {
-      return { primary: { value: plato, unit: "plato" }, secondary: amount };
-    }
-  }
-  if ((unit === "plato" || unit === "brix") && value >= 0 && value <= extractFromSg(1.5)) {
-    let low = 1;
-    let high = 1.5;
-    for (let iteration = 0; value !== 0 && iteration < 52; iteration++) {
-      const middle = (low + high) / 2;
-      if (extractFromSg(middle) < value) low = middle;
-      else high = middle;
-    }
-    return {
-      primary: { value, unit: "plato" },
-      secondary: { value: value === 0 ? 1 : (low + high) / 2, unit: "sg" },
-    };
-  }
-  return { primary: amount };
-}
-
 const targetGroups = computed(() => {
   const recipe = props.recipe;
   const groups = [
@@ -157,7 +127,7 @@ const format = computed(() =>
     {{ i18n.t("ui.planning.recipe_targets") }}
   </h3>
   <div v-if="(!part || part === 'targets') && targetGroups.length" class="targets">
-    <dl v-for="group in targetGroups" :key="group.key" class="target-group" :class="group.key">
+    <RecipeTargetGrid v-for="group in targetGroups" :key="group.key" :kind="group.key">
       <div v-for="target in group.targets" :key="target.field">
         <dt>{{ target.label }}</dt>
         <dd class="target-primary">
@@ -187,7 +157,7 @@ const format = computed(() =>
           </div>
         </dd>
       </div>
-    </dl>
+    </RecipeTargetGrid>
   </div>
   <slot name="after-targets" />
   <div v-if="!part && normalizedIngredients" ref="compositionHost">
@@ -266,24 +236,6 @@ const format = computed(() =>
 .targets {
   margin-block: var(--ha-space-4, 16px);
 }
-.target-group {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(var(--target-width), 100%), 1fr));
-  gap: var(--ha-space-2, 8px);
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-.density {
-  --target-width: 8em;
-}
-.other {
-  --target-width: 5.5em;
-}
-.target-group + .target-group {
-  border-block-start: 1px solid var(--divider-color, currentColor);
-  margin-block-start: var(--ha-space-2, 8px);
-  padding-block-start: var(--ha-space-2, 8px);
-}
 .targets dt {
   font-weight: 500;
 }
@@ -302,13 +254,6 @@ const format = computed(() =>
 .target-primary span {
   min-width: 0;
 }
-.swatch {
-  box-sizing: border-box;
-  width: 16px;
-  height: 16px;
-  border: 1px solid var(--divider-color);
-  border-radius: calc(var(--ha-border-radius-sm, 4px) / 2);
-}
 .target-secondary span {
   display: inline-block;
   max-width: 100%;
@@ -321,5 +266,12 @@ const format = computed(() =>
 }
 span {
   overflow-wrap: anywhere;
+}
+.swatch {
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--divider-color);
+  border-radius: calc(var(--ha-border-radius-sm, 4px) / 2);
 }
 </style>

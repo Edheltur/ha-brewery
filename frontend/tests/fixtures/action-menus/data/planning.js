@@ -255,7 +255,19 @@ export const planningHandlers = {
           batchStatus === "planned" || notesBeforeStart
             ? { recipe_id: recipe.id, planned_at: date }
             : {
-                recipe: scaledNotesRecipe ?? recipe,
+                recipe: params.has("overviewMetrics")
+                  ? {
+                      ...recipe,
+                      beerjson: {
+                        ...recipe.beerjson,
+                        original_gravity: { value: 1.052, unit: "sg" },
+                        final_gravity: { value: 1.012, unit: "sg" },
+                        alcohol_by_volume: { value: 5.2, unit: "%" },
+                        ibu_estimate: { value: { value: 31, unit: "IBUs" } },
+                        color_estimate: { value: 123.4, unit: "EBC" },
+                      },
+                    }
+                  : (scaledNotesRecipe ?? recipe),
                 planned_at: date,
                 ...(!params.has("missingExportStart") && { started_at: startedAt }),
                 journal: fermentationJournal(),
@@ -295,6 +307,16 @@ export const planningHandlers = {
               },
       }),
       ...hopPlanningFields(rangeReadback),
+      ...(params.has("overviewMetrics") && {
+        effective_hop_ibu: 26.4,
+        diagnostics: [
+          {
+            code: "bjcp",
+            severity: "warning",
+            ranges: [{ metric: "color", min: 40, max: 80, value: 123.4, unit: "EBC" }],
+          },
+        ],
+      }),
       recipe_name: recipe.beerjson.name,
       completed_brew: batchStatus === "completed",
       ...(notesBeforeStart &&

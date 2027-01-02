@@ -1,6 +1,8 @@
 const assert = require("node:assert/strict");
 const { chromium } = require(process.env.BREW_PLAYWRIGHT || "playwright");
 
+const { checkBatchMetrics } = require("./subjects/batch-metrics.cjs");
+
 const [base, fixtureBase] = process.argv.slice(2);
 const cardSelector = "brewery-card, brewery-hop-packages-card";
 
@@ -879,6 +881,7 @@ async function parity(browser, reference, id, query, selector) {
       .waitFor();
 
     await checkShell(browser);
+    await checkBatchMetrics(browser, base);
     await parity(browser, fixtureBase, "dry-stout", "?pocRecipe=stout", ".screen-content");
     await parity(
       browser,
