@@ -439,27 +439,38 @@ module.exports = async function timeline(page, url, width, language, name, profi
   await pressure.screenshot({ path: path.join(dir, `${width}-${language}-${name}.png`) });
 
   if (name === "session") {
-    // The standalone chart page can fit in the viewport when the values are collapsed.
-    // Open the existing values and start the gesture with room to scroll.
-    await editor.locator("ha-expansion-panel.chart-values").getByRole("button").click();
-    await editor.locator(".chart-values li").first().waitFor();
-    await page.evaluate(() => scrollTo(0, 0));
-    const box = await pressure.boundingBox();
-    const before = await page.evaluate(() => scrollY);
+    // Make the shorter chart page scrollable and start inside the plotted area.
+    await page.setViewportSize({ ...page.viewportSize(), height: 420 });
+    const panel = editor.locator("ha-expansion-panel.chart-values");
+    await panel.getByRole("button").click();
+    await panel.locator("li").first().waitFor();
+    await panel.evaluate((node) =>
+      Promise.allSettled(node.shadowRoot.getAnimations().map((animation) => animation.finished)),
+    );
+    await pressure.evaluate((node) =>
+      scrollTo({ top: scrollY + node.getBoundingClientRect().top - 100, behavior: "instant" }),
+    );
+    const box = await pressure.locator(".apexcharts-inner").boundingBox();
+    assert.ok(box?.width && box.height);
+    const before = await page.evaluate(() => ({
+      scroll: scrollY,
+      remaining: document.scrollingElement.scrollHeight - innerHeight - scrollY,
+    }));
+    assert.ok(before.remaining >= 40, JSON.stringify(before));
     const cdp = await page.context().newCDPSession(page);
     const touch = (type, y) =>
       cdp.send("Input.dispatchTouchEvent", {
         type,
         touchPoints: type === "touchEnd" ? [] : [{ x: box.x + box.width / 2, y }],
       });
-    const y = Math.min(box.y + box.height * 0.8, (await page.evaluate(() => innerHeight)) - 10);
+    const y = box.y + box.height / 2;
     await touch("touchStart", y);
     for (let distance = 20; distance <= 120; distance += 20) {
       await touch("touchMove", y - distance);
       await page.waitForTimeout(20);
     }
     await touch("touchEnd");
-    await page.waitForFunction((scroll) => scrollY > scroll + 30, before);
+    await page.waitForFunction((scroll) => scrollY > scroll + 30, before.scroll);
     await cdp.detach();
     assert.deepEqual(await axis(pressure).allTextContents(), pressureTicks);
     assert.equal(
