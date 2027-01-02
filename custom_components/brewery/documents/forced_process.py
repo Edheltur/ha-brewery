@@ -106,7 +106,7 @@ def _current(session: CarbonationSession) -> tuple[StageState, Context]:
     measurement = max(
         (
             fact
-            for fact in session.get("facts", ())
+            for fact in reversed(session.get("facts", ()))
             if fact["kind"] == "pressure_reading"
             and fact.get("stage_entry_id") == entry["id"]
             and datetime.fromisoformat(fact["at"]) >= at

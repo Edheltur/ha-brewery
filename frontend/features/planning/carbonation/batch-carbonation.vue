@@ -412,6 +412,14 @@ const regulator = computed(() =>
     (row) => row.kind === "regulator_setting" || row.kind === "regulator_disconnected",
   ),
 );
+const chargeDisconnection = computed(() => {
+  const charge = session.value?.process_execution?.entries.findLast(
+    ({ command }) => command === "charge",
+  );
+  return charge && (!regulator.value || Date.parse(charge.at) > Date.parse(regulator.value.at))
+    ? charge.at
+    : undefined;
+});
 const spundingSetting = computed(() =>
   latest.value.find(
     (row) =>
@@ -1689,7 +1697,8 @@ function offerForced(command: string) {
   if (
     !command.startsWith("adopt_") &&
     !command.startsWith("switch_") &&
-    !["connect", "charge", "finish", "finish_early"].includes(command) &&
+    !["connect", "charge", "finish_early"].includes(command) &&
+    !(command === "finish" && soda.value) &&
     !processWarning.value
   )
     submitForced();
@@ -1817,6 +1826,7 @@ async function mutate(
   candidate?: Session,
   inputs?: ForcedInputs,
   transition?: { command: string; payload: ProcessPayload; confirm_skips: boolean },
+  newFactId?: string,
 ) {
   if (!hass.value || !snapshot.value || blocked.value || pendingReadback.value?.id === id) return;
   pending.value = true;
@@ -1826,7 +1836,7 @@ async function mutate(
   const epoch = viewEpoch;
   const writeSequence = ++readSequence;
   const entryId = transition ? crypto.randomUUID() : undefined;
-  unconfirmed = transition ? { id, entryId } : { id, candidate };
+  unconfirmed = transition ? { id, entryId } : { id, candidate, factId: newFactId };
   try {
     const target = {
       batch_id: batchId,
@@ -2136,12 +2146,18 @@ function submitFact() {
       temperature_at:
         sample?.at ?? (!draft.temperatureEdited ? previous?.temperature_at : undefined),
     };
-    void mutate(row.id, {
-      ...row,
-      facts: previous
-        ? row.facts?.map((item) => (item.id === draft.id ? record : item))
-        : [...(row.facts ?? []), record],
-    });
+    void mutate(
+      row.id,
+      {
+        ...row,
+        facts: previous
+          ? row.facts?.map((item) => (item.id === draft.id ? record : item))
+          : [...(row.facts ?? []), record],
+      },
+      undefined,
+      undefined,
+      previous || !row.process_execution ? undefined : record.id,
+    );
   } catch {
     error.value = "invalid";
   }
@@ -2824,16 +2840,19 @@ function acknowledgeInterrupted() {
               </template>
             </MetricCard>
             <MetricCard v-if="!spunding" :label="t('co2_supply')">
-              <template v-if="regulator?.kind === 'regulator_disconnected'">{{
-                t("regulator_disconnected")
-              }}</template>
+              <template
+                v-if="chargeDisconnection || regulator?.kind === 'regulator_disconnected'"
+                >{{ t("regulator_disconnected") }}</template
+              >
               <template v-else>{{
                 regulator?.pressure_bar === undefined
                   ? t("unknown")
                   : formatNumber(regulator?.pressure_bar, "bar") + " " + pressureUnit
               }}</template>
               <template #hint>
-                <p v-if="regulator">{{ formatTime(regulator.at) }}</p>
+                <p v-if="chargeDisconnection || regulator">
+                  {{ formatTime(chargeDisconnection ?? regulator?.at) }}
+                </p>
                 <p>{{ t("last_co2") }} · {{ lastCo2 ? duration(lastCo2.at) : t("unknown") }}</p>
                 <div class="actions">
                   <ha-button
@@ -3037,7 +3056,7 @@ function acknowledgeInterrupted() {
         </section>
         <section v-if="forcedProcess && !session.ended_at">
           <p v-if="forcedProcess.stage">
-            {{ t(`process_${forcedProcess.stage}`) }} · {{ formatTime(forcedProcess.entered_at) }}
+            {{ t(`process_${forcedProcess.stage}`) }} · {{ duration(forcedProcess.entered_at) }}
           </p>
           <template v-if="!forcedCommand">
             <ha-button

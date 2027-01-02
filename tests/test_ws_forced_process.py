@@ -103,7 +103,22 @@ class ForcedProcessTest(WebSocketTestCase):
 
     async def test_continuous_entry_identity_warn_and_atomic_finish(self):
         initial = await self.read()
-        row = {"id": "portion", "method": "forced"}
+        self.hass.states.async_set(
+            "sensor.beer",
+            "4",
+            {"device_class": "temperature", "unit_of_measurement": "°C"},
+        )
+        row = {
+            "id": "portion",
+            "method": "forced",
+            "temperature_assignments": [
+                {
+                    "id": "thermometer",
+                    "source_id": "sensor.beer",
+                    "started_at": "2026-12-28T00:00:00+00:00",
+                }
+            ],
+        }
         started = await self.step(initial, "start_continuous", {"session": row})
         self.assertEqual(started["forced_processes"]["portion"]["stage"], "connecting")
         self.assertEqual(
@@ -161,8 +176,9 @@ class ForcedProcessTest(WebSocketTestCase):
         second_entry = portion["process_execution"]["entries"][-1]
         self.assertNotEqual(second_entry["id"], entry["id"])
         second = {**first, "id": "second", "at": second_entry["at"], "pressure_bar": 0}
+        earlier = {**second, "id": "same-instant-earlier", "pressure_bar": 0.9}
         result = await self.save(
-            checking, {**portion, "facts": [*portion["facts"], second]}
+            checking, {**portion, "facts": [*portion["facts"], earlier, second]}
         )
         self.assertTrue(result["success"], result)
         completed = await self.step(result["result"], "finish")
@@ -170,14 +186,35 @@ class ForcedProcessTest(WebSocketTestCase):
         self.assertEqual(final["final_measurements"], {"pressure_bar": 0})
         terminal = final["process_execution"]["entries"][-1]
         self.assertEqual(terminal["at"], final["ended_at"])
+        self.assertEqual(
+            final["temperature_assignments"],
+            [{**row["temperature_assignments"][0], "ended_at": final["ended_at"]}],
+        )
         self.assertEqual(terminal["final_fact"], final["facts"][-1])
         self.assertEqual(completed["forced_processes"]["portion"]["commands"], [])
         self.assertEqual(completed["batch"]["carbonations"][0], self.legacy)
         self.assertEqual(
             packaged_loader().batch_payload(completed["batch"]), completed["batch"]
         )
+        corrected = await self.save(
+            completed,
+            {**final, "facts": final["facts"][:-1]},
+        )
+        self.assertTrue(corrected["success"], corrected)
+        self.assertEqual(
+            self.portion(corrected["result"])["process_execution"],
+            final["process_execution"],
+        )
+        self.assertEqual(
+            self.portion(corrected["result"])["final_measurements"], {"pressure_bar": 0}
+        )
+        reactivation = await self.save(
+            corrected["result"],
+            {key: value for key, value in final.items() if key != "ended_at"},
+        )
+        self.assertFalse(reactivation["success"], reactivation)
         self.client = self._connect(admin=True)
-        self.assertEqual(await self.read(), completed)
+        self.assertEqual(await self.read(), corrected["result"])
 
     async def test_periodic_repeat_and_legacy_adoption(self):
         initial = await self.read()
