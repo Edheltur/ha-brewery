@@ -415,13 +415,8 @@ module.exports = async function carbonationMetrics(page, url, width, language, d
       "2026-10-25T02:13:00.000Z",
     ],
   );
-  await back.click();
-  await openPage("open_journal");
-  const entry = panel.locator(`[id="carbonation-fact-${captured.id}"]`);
-  await entry.getByText(/NorthCellarConditioningStationPrecisionBeerTemperatureProbe/).waitFor();
-  const clipping = await panel
-    .locator(".equipment-interval time, .equipment-interval strong, .journal-content")
-    .evaluateAll((nodes) =>
+  const clipping = (selector) =>
+    panel.locator(selector).evaluateAll((nodes) =>
       nodes
         .filter((node) => {
           const row = node.closest("li").getBoundingClientRect();
@@ -442,7 +437,12 @@ module.exports = async function carbonationMetrics(page, url, width, language, d
         })
         .map((node) => node.textContent),
     );
-  assert.deepEqual(clipping, []);
+  assert.deepEqual(await clipping(".equipment-interval time, .equipment-interval strong"), []);
+  await back.click();
+  await openPage("open_journal");
+  const entry = panel.locator(`[id="carbonation-fact-${captured.id}"]`);
+  await entry.getByText(/NorthCellarConditioningStationPrecisionBeerTemperatureProbe/).waitFor();
+  assert.deepEqual(await clipping(".journal-content"), []);
   console.log(
     "carbonation-metrics",
     width,

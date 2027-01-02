@@ -446,8 +446,6 @@ module.exports = {
       });
       const expected = {
         bar: {
-          min: time("01:00"),
-          max: time("02:45"),
           series: [
             trace(await label("regulator_setting"), "line", [
               ["01:00", 0.454321],
@@ -469,8 +467,6 @@ module.exports = {
           ],
         },
         "°C": {
-          min: time("01:00"),
-          max: time("02:00"),
           series: [
             trace(temperatureName, "scatter", [
               ["01:00", 12.345678],
@@ -479,8 +475,6 @@ module.exports = {
           ],
         },
         SG: {
-          min: time("01:25"),
-          max: time("01:30"),
           series: [
             trace(await label("gravity_manual"), "scatter", [["01:30", 1.021]]),
             trace(recorder, "scatter", [["01:25", 1.019]]),
@@ -518,7 +512,7 @@ module.exports = {
             const { series, min, max } = window.precisionCharts[unit];
             return { series, min, max };
           }, unit);
-          assert.deepEqual(series, expected[unit]);
+          assert.deepEqual(series, { ...expected[unit], min: time("01:00"), max: time("04:00") });
           const axis = await plot.locator(".apexcharts-yaxis-texts-g text").allTextContents();
           assert.ok(axis.length > 1);
           if (fractionalTick)

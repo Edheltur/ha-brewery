@@ -578,10 +578,12 @@ module.exports = {
         pressure_after_bar: 0,
       });
       assert.equal(new Date(correction.facts.at(-1).at).toISOString(), "2026-10-24T02:30:24.000Z");
+      await card.locator(".navigation ha-button").first().click();
       await click("co2_added");
       await (await pressureField("pressure_before")).fill("0,8");
       await (await pressureField("pressure_after")).fill("1,2");
       await save(gasWrite.expected_revision + 2, "co2_added");
+      await openJournal(2);
       const times = line.locator("time");
       assert.equal(await times.count(), 2);
       assert.equal(new Set(await times.allTextContents()).size, 2);
