@@ -225,8 +225,8 @@ it("keeps a cancelled batch on its own snapshot and exposes history only in the 
   await waitForUi(() => expect(row()).toBeTruthy());
   row()!.click();
   await waitForUi(() => expect(root.querySelector("h2")?.textContent).toBe("Pinned stout"));
-  expect(root.querySelector(".calendar-status")?.textContent).toBe("Cancelled");
-  expect(root.querySelector(".batch-calendar time")?.getAttribute("datetime")).toBe(endedAt);
+  expect(root.querySelector(".screen-content > .batch-calendar")).toBeNull();
+  expect(root.querySelector(".brew-heading")?.textContent).toContain("Brew cancelled");
   const overview = root.getElementById("batch-panel-overview")!;
   const brewingPanel = root.getElementById("batch-panel-technology")!;
   expect(overview.querySelector(".batch-actions > ha-button")).toBeNull();
@@ -252,13 +252,11 @@ it("keeps a cancelled batch on its own snapshot and exposes history only in the 
   );
   expect(callWS.mock.calls).toHaveLength(calls);
 
-  const dates = () => [
-    ...root.querySelectorAll<HTMLTimeElement>(".batch-calendar time, .historical-date time"),
-  ];
+  const dates = () => [...root.querySelectorAll<HTMLTimeElement>(".brew-heading time")];
   const assertDates = (day: number, clock: string) => {
-    expect(dates()).toHaveLength(3);
+    expect(dates()).toHaveLength(1);
     for (const date of dates()) {
-      expect(date.dateTime).toBe(endedAt);
+      expect(date.closest("#batch-panel-technology")).toBe(brewingPanel);
       expect(date.textContent).toMatch(new RegExp(`December ${day}|${day} December`));
       expect(date.textContent).toContain(clock);
     }

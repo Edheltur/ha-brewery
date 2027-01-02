@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import recipeSchema from "../../../custom_components/brewery/schemas/recipe.json";
+import schorle from "../../../tests/fixtures/apple-schorle.beerjson.json";
 import { PassportSubscription } from "../fixtures/passport-subscription";
 import { waitForUi } from "../wait-for-ui";
 import { expect, it, onTestFinished, vi } from "vitest";
@@ -2443,9 +2445,16 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
   }
 }
 
-it.each(["active", "completed", "cancelled"] as const)(
-  "closes an open reschedule editor when the refreshed batch is %s",
-  async (status) => {
+it.each([
+  ["en", "active", "2026-12-11T21:16:18Z", undefined],
+  ["ru", "active", undefined, undefined],
+  ["ru", "completed", "2026-12-11T21:16:18Z", "2026-12-11T23:42:50Z"],
+  ["en", "completed", "2026-12-11T21:16:18Z", undefined],
+  ["en", "cancelled", "2026-12-11T21:16:18Z", "2026-12-11T23:42:50Z"],
+  ["ru", "cancelled", undefined, "2026-12-11T23:42:50Z"],
+] as const)(
+  "closes an open reschedule editor and renders %s %s facts",
+  async (language, status, started_at, ended_at) => {
     const planned_at = "2026-12-10T12:15:00Z";
     const planned = {
       batch_id: "batch-reschedule",
@@ -2469,12 +2478,11 @@ it.each(["active", "completed", "cancelled"] as const)(
                   id: planned.batch_id,
                   brew: {
                     planned_at,
-                    started_at: planned_at,
+                    started_at,
                     recipe: stout.recipe,
-                    journal:
-                      status === "cancelled"
-                        ? [{ type: "transition", to: "cancelled", occurred_at: planned_at }]
-                        : [],
+                    journal: ended_at
+                      ? [{ type: "transition", to: status, occurred_at: ended_at }]
+                      : [],
                   },
                 },
                 revision: 2,
@@ -2503,27 +2511,28 @@ it.each(["active", "completed", "cancelled"] as const)(
     });
     const card = mountCatalog(callWS as HomeAssistant["callWS"]);
     const client = {
-      language: "en",
+      language,
+      locale: { number_format: "language", time_format: "24" as const },
       callWS: callWS as HomeAssistant["callWS"],
-      config: { time_zone: "UTC" },
+      config: { time_zone: "Europe/Riga" },
       connection,
     };
-    card.hass = { ...client, user: { is_admin: false } };
+    card.hass = client;
     const root = card.shadowRoot!;
-    const dateSummary = () => root.querySelector<HTMLTimeElement>(".batch-calendar time");
+    const dateSummary = () => root.querySelector<HTMLTimeElement>(".brew-heading time");
     const action = () =>
-      [...root.querySelectorAll<HTMLButtonElement>("ha-dropdown-item")].find(
-        (button) => button.textContent?.trim() === "Reschedule",
-      );
+      root.querySelector<HTMLElement>(".brew-heading ha-icon-button") ?? undefined;
     const row = () => root.querySelector<HTMLElement>(".batches ha-list-item-button");
     await waitForUi(() => expect(row()).toBeTruthy());
     row()!.click();
+    await waitForUi(() => expect(root.getElementById("batch-tab-technology")).toBeTruthy());
+    root.getElementById("batch-tab-technology")!.click();
     await waitForUi(() => expect(dateSummary()?.dateTime).toBe(planned_at));
     expect(action()).toBeUndefined();
 
     card.hass = { ...client, user: { is_admin: true } };
     await waitForUi(() => expect(action()).toBeTruthy());
-    selectMenuItem(action()!);
+    action()!.click();
     await waitForUi(() => expect(root.querySelector("form")).toBeTruthy());
     const staleForm = root.querySelector("form")!;
 
@@ -2532,9 +2541,34 @@ it.each(["active", "completed", "cancelled"] as const)(
     connection.dispatchEvent(new Event("ready"));
 
     await waitForUi(() => {
-      expect(root.querySelector<HTMLTimeElement>(".historical-date time")?.dateTime).toBe(
-        planned_at,
+      const heading = root.querySelector(".brew-heading");
+      expect(heading?.querySelector("ha-icon")?.getAttribute("icon")).toBe(
+        {
+          active: "mdi:timer-outline",
+          completed: "mdi:check-circle-outline",
+          cancelled: "mdi:cancel",
+        }[status],
       );
+      const label = {
+        en: { active: "Brew started", completed: "Brew completed", cancelled: "Brew cancelled" },
+        ru: { active: "Варка начата", completed: "Варка завершена", cancelled: "Варка отменена" },
+      }[language][status];
+      expect(heading?.querySelector(".brew-heading-text > div")?.textContent?.trim()).toBe(label);
+      const time = dateSummary();
+      const clocks = time?.textContent?.match(/\d{2}:\d{2}/g);
+      if (started_at || ended_at) {
+        expect(clocks).toEqual([...(started_at ? ["23:16"] : []), ...(ended_at ? ["01:42"] : [])]);
+        expect(time?.dateTime).toBe(started_at && ended_at ? "" : (started_at ?? ended_at));
+        if (started_at && ended_at)
+          expect(time?.textContent).toMatch(
+            language === "ru" ? /11 декабря.*12 декабря/ : /December 11.*December 12/,
+          );
+        if (started_at && status === "completed" && !ended_at)
+          expect(time?.textContent).toMatch(/^Started:/);
+      } else {
+        expect(time).toBeNull();
+        expect(heading?.querySelector(".unknown-time")?.textContent?.trim()).toBe("Нет данных");
+      }
       expect(root.querySelector("form")).toBeNull();
       expect(action()).toBeUndefined();
     });
@@ -2545,7 +2579,19 @@ it.each(["active", "completed", "cancelled"] as const)(
   },
 );
 
-it.each(["start", "user unavailable", "late rejection", "late success"] as const)(
+const dateRecoveryScenarios = [
+  "start",
+  "user unavailable",
+  "late rejection",
+  "late success",
+  "lost ACK",
+  "unmatched date",
+  "late ACK after reconnect",
+  "Back from date",
+  "process ACK",
+] as const;
+
+it.each(dateRecoveryScenarios)(
   "does not reuse the reschedule editor after %s",
   async (scenario) => {
     const batch_id = "batch-reschedule";
@@ -2555,6 +2601,9 @@ it.each(["start", "user unavailable", "late rejection", "late success"] as const
     let revision = 1;
     let started = false;
     const pending = Promise.withResolvers<unknown>();
+    let processConfirmed = false;
+    const processRead = Promise.withResolvers<void>();
+    const writes = vi.fn();
     const callWS = vi.fn(async (request: { type: string }) => {
       switch (request.type) {
         case "brewery/recipes/list":
@@ -2571,6 +2620,7 @@ it.each(["start", "user unavailable", "late rejection", "late success"] as const
             },
           ];
         case "brewery/batches/get":
+          if (processConfirmed) await processRead.promise;
           return {
             batch: {
               id: batch_id,
@@ -2579,6 +2629,21 @@ it.each(["start", "user unavailable", "late rejection", "late success"] as const
                 : { planned_at, recipe_id: "stout" },
             },
             revision,
+            ...(scenario === "process ACK" && {
+              recipe_revision: 10,
+              effective_recipe: {
+                ...stout.recipe,
+                beerjson: {
+                  ...stout.recipe.beerjson,
+                  type: "extract",
+                  boil: { boil_time: { value: 60, unit: "min" } },
+                },
+              },
+              process_selection: {
+                mode: "boil",
+                status: processConfirmed ? "ready" : "confirmation_required",
+              },
+            }),
             ...(started
               ? {}
               : {
@@ -2588,7 +2653,14 @@ it.each(["start", "user unavailable", "late rejection", "late success"] as const
                   },
                 }),
           };
+        case "brewery/batches/confirm_process":
+          writes(request);
+          return pending.promise;
         case "brewery/batches/reschedule":
+          if (scenario === "unmatched date" && revision === 2) {
+            planned_at = changed;
+            return { revision: ++revision };
+          }
           return pending.promise;
         default:
           throw new Error(request.type);
@@ -2612,8 +2684,8 @@ it.each(["start", "user unavailable", "late rejection", "late success"] as const
     const root = card.shadowRoot!;
     const row = () => root.querySelector<HTMLElement>(".batches ha-list-item-button");
     const button = (label: string) =>
-      [...root.querySelectorAll<HTMLButtonElement>("button, ha-button, ha-dropdown-item")].find(
-        (item) => item.textContent?.trim() === label,
+      [...root.querySelectorAll<HTMLButtonElement>("button, ha-button, ha-icon-button")].find(
+        (item) => (item.getAttribute("label") ?? item.textContent?.trim()) === label,
       );
     const reads = () => callWS.mock.calls.filter(([{ type }]) => type === "brewery/batches/get");
     const moves = () =>
@@ -2622,13 +2694,15 @@ it.each(["start", "user unavailable", "late rejection", "late success"] as const
         .filter(({ type }) => type === "brewery/batches/reschedule");
     const expectSummary = (date: string) => {
       expect(root.querySelector("form")).toBeNull();
-      expect(root.querySelector<HTMLTimeElement>(".batch-calendar time")?.dateTime).toBe(date);
+      expect(root.querySelector<HTMLTimeElement>(".brew-heading time")?.dateTime).toBe(date);
     };
 
     await waitForUi(() => expect(row()).toBeTruthy());
     row()!.click();
+    await waitForUi(() => expect(root.getElementById("batch-tab-technology")).toBeTruthy());
+    root.getElementById("batch-tab-technology")!.click();
     await waitForUi(() => expect(button("Reschedule")?.disabled).toBe(false));
-    selectMenuItem(button("Reschedule")!);
+    button("Reschedule")!.click();
     const input = () => root.querySelector<HTMLInputElement>('input[id$="-planned_at"]');
     await waitForUi(() => expect(input()).toBeTruthy());
     input()!.value = changed.slice(0, 16);
@@ -2636,6 +2710,76 @@ it.each(["start", "user unavailable", "late rejection", "late success"] as const
     await nextTick();
     const form = root.querySelector("form")!;
     const submit = () => form.dispatchEvent(new Event("submit", { cancelable: true }));
+    const back = root.querySelector<HTMLButtonElement>(".navigation > ha-button")!;
+    expect(back).toBeTruthy();
+    if (scenario === "Back from date") {
+      const calls = callWS.mock.calls.length;
+      back.click();
+      await waitForUi(() => expect(row()).toBeTruthy());
+      expect(input()).toBeNull();
+      expect(callWS.mock.calls.slice(calls).map(([{ type }]) => type)).toEqual([
+        "brewery/recipes/list",
+        "brewery/batches/list",
+      ]);
+      return;
+    }
+    if (scenario === "process ACK") {
+      const pencil = button("Reschedule")!;
+      const process = root.querySelector<HTMLButtonElement>(".process-settings > ha-button")!;
+      expect(process.disabled).toBe(true);
+      expect(root.activeElement === input()).toBe(true);
+      const baseline = callWS.mock.calls.length;
+      process.dispatchEvent(new Event("click"));
+      await nextTick();
+      expect(root.activeElement === input()).toBe(true);
+      expect(input()!.value).toBe(changed.slice(0, 16));
+      expect(callWS.mock.calls).toHaveLength(baseline);
+      button("Cancel")!.click();
+      await waitForUi(() => expect(process.disabled).toBe(false));
+      process.tabIndex = 0;
+      process.focus();
+      process.click();
+      await waitForUi(() => expect(pencil.disabled).toBe(true));
+      const submitted = {
+        type: "brewery/batches/confirm_process",
+        batch_id,
+        expected_revision: 1,
+        expected_recipe_revision: 10,
+        mode: "boil",
+      };
+      expect(writes.mock.calls).toEqual([[submitted]]);
+      const blocked = callWS.mock.calls.length;
+      pencil.dispatchEvent(new Event("click"));
+      submit();
+      expect(callWS.mock.calls).toHaveLength(blocked);
+      expect(root.activeElement === process).toBe(true);
+      pending.reject(new Error("ACK timed out"));
+      const retry = () =>
+        [...root.querySelectorAll<HTMLElement>("ha-card > ha-button")].find(
+          (node) => node.textContent?.trim() === "Retry",
+        );
+      await waitForUi(() => expect(retry()).toBeTruthy());
+      pencil.dispatchEvent(new Event("click"));
+      submit();
+      expect(input()).toBeNull();
+      expect(pencil.disabled).toBe(true);
+      expect(callWS.mock.calls).toHaveLength(blocked);
+      processConfirmed = true;
+      revision = 2;
+      retry()!.click();
+      await waitForUi(() => expect(reads()).toHaveLength(2));
+      expect(pencil.disabled).toBe(true);
+      pencil.dispatchEvent(new Event("click"));
+      expect(input()).toBeNull();
+      processRead.resolve();
+      await waitForUi(() => expect(pencil.disabled).toBe(false));
+      expect(reads()).toHaveLength(2);
+      expect(writes.mock.calls).toEqual([[submitted]]);
+      expect(moves()).toEqual([]);
+      pencil.click();
+      await waitForUi(() => expect(input()).toBeTruthy());
+      return;
+    }
     const expectedRequests =
       scenario === "user unavailable"
         ? []
@@ -2656,7 +2800,70 @@ it.each(["start", "user unavailable", "late rejection", "late success"] as const
       expect(reads()).toHaveLength(1);
     }
 
-    if (scenario === "start") {
+    if (scenario === "late ACK after reconnect") {
+      planned_at = changed;
+      revision = 2;
+      connection.dispatchEvent(new Event("disconnected"));
+      connection.dispatchEvent(new Event("ready"));
+      await nextTick();
+      expect(reads()).toHaveLength(1);
+      expect(back.disabled).toBe(true);
+      pending.resolve({ revision });
+      await waitForUi(() => expectSummary(changed));
+      expect(reads()).toHaveLength(2);
+    } else if (scenario === "lost ACK" || scenario === "unmatched date") {
+      const pencil = root.querySelector<HTMLElement>(".brew-heading ha-icon-button")!;
+      const volume = root.querySelector<HTMLElement>(".edit-trigger")!;
+      expect(volume).toHaveProperty("disabled", true);
+      volume.dispatchEvent(new Event("click"));
+      expect(input()!.value).toBe(changed.slice(0, 16));
+      if (scenario === "lost ACK") planned_at = changed;
+      revision = 2;
+      pending.reject(new Error("Connection lost"));
+      await waitForUi(() => expect(button("Retry")).toBeTruthy());
+      expect(back.disabled).toBe(true);
+      input()!.focus();
+      back.dispatchEvent(new Event("click"));
+      pencil.dispatchEvent(new Event("click"));
+      volume.dispatchEvent(new Event("click"));
+      submit();
+      expect(root.activeElement === input()).toBe(true);
+      expect(moves()).toEqual(expectedRequests);
+      expect(reads()).toHaveLength(1);
+      expect(input()!.value).toBe(changed.slice(0, 16));
+      connection.dispatchEvent(new Event("disconnected"));
+      connection.dispatchEvent(new Event("ready"));
+      if (scenario === "unmatched date") {
+        await waitForUi(() =>
+          expect(form.querySelector(".confirm")).toHaveProperty("disabled", false),
+        );
+        expect(reads()).toHaveLength(2);
+        expect(input()!.value).toBe(changed.slice(0, 16));
+        const count = callWS.mock.calls.length;
+        button("Cancel")!.click();
+        await waitForUi(() => expectSummary(original));
+        expect(root.activeElement === pencil).toBe(true);
+        expect(callWS.mock.calls).toHaveLength(count);
+        pencil.click();
+        await waitForUi(() => expect(input()).toBeTruthy());
+        input()!.value = changed.slice(0, 16);
+        input()!.dispatchEvent(new Event("input"));
+        await nextTick();
+        input()!
+          .closest("form")!
+          .dispatchEvent(new Event("submit", { cancelable: true }));
+        await waitForUi(() => expectSummary(changed));
+        expect(moves()).toEqual([
+          ...expectedRequests,
+          { ...expectedRequests[0], expected_revision: 2 },
+        ]);
+        expect(reads()).toHaveLength(3);
+        return;
+      }
+      await waitForUi(() => expectSummary(changed));
+      expect(reads()).toHaveLength(2);
+      expect(volume).toHaveProperty("disabled", false);
+    } else if (scenario === "start") {
       started = true;
       revision = 2;
       pending.reject({ code: "planning_conflict" });
@@ -3307,6 +3514,17 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     const readsBeforeSave = requests("brewery/batches/get").length;
     const writesBeforeSave = requests("brewery/batches/set_water_volumes").length;
     const previewsBeforeSave = requests("brewery/batches/preview_draft_water_plan").length;
+    const preview = root.querySelector("#batch-panel-technology table");
+    const pencil = button("Reschedule")!;
+    expect(pencil).toHaveProperty("disabled", true);
+    pencil.dispatchEvent(new Event("click"));
+    await nextTick();
+    expect(root.querySelector("#batch-panel-technology table") === preview).toBe(true);
+    checkMineralization(rejected ? "3.5" : "refreshed");
+    expect(input("planned_at")).toBeNull();
+    expect(requests("brewery/batches/get")).toHaveLength(readsBeforeSave);
+    expect(requests("brewery/batches/set_water_volumes")).toHaveLength(writesBeforeSave);
+    expect(requests("brewery/batches/preview_draft_water_plan")).toHaveLength(previewsBeforeSave);
     await click("Save water preparation");
     if (rejected) {
       await waitForUi(() => {
@@ -3407,6 +3625,15 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   enter("sparge_water_reserve_volume", "2,5");
   await nextTick();
   const savedEditor = input("mash_water_volume").closest("form");
+  const datePencil = button("Reschedule")!;
+  expect(datePencil).toHaveProperty("disabled", true);
+  const callsBeforeBlockedDate = callWS.mock.calls.length;
+  datePencil.dispatchEvent(new Event("click"));
+  await nextTick();
+  expect(input("mash_water_volume").closest("form")).toBe(savedEditor);
+  expect(input("sparge_water_reserve_volume").value).toBe("2,5");
+  expect(input("planned_at")).toBeNull();
+  expect(callWS.mock.calls).toHaveLength(callsBeforeBlockedDate);
   const callsBeforeTabs = callWS.mock.calls.length;
   root.getElementById("batch-tab-overview")!.click();
   await nextTick();
@@ -3432,15 +3659,34 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   });
 
   await click("Reschedule");
+  datePencil.tabIndex = 0;
   await click("Cancel");
+  expect(root.activeElement === datePencil).toBe(true);
   expect(root.querySelector("time")?.dateTime).toBe("2026-12-09T12:00:42Z");
   expect(callWS.mock.calls.filter(([{ type }]) => type === "brewery/batches/reschedule")).toEqual(
     [],
   );
+  const staleStartTrigger = button("Start brew");
   await click("Reschedule");
   checkDateField();
-  expect(root.querySelectorAll("#batch-panel-overview form input")).toHaveLength(1);
+  expect(root.querySelectorAll("#batch-panel-overview form input")).toHaveLength(0);
+  expect(
+    root.querySelectorAll("#batch-panel-technology form input[id$='-planned_at']"),
+  ).toHaveLength(1);
   enter("planned_at", "2026-12-10T12:15");
+  await nextTick();
+  const dateEditor = input("planned_at").closest("form");
+  const callsBeforeBlockedVolumes = callWS.mock.calls.length;
+  const waterPencil = button("Edit water preparation")!;
+  expect(waterPencil).toHaveProperty("disabled", true);
+  waterPencil.dispatchEvent(new Event("click"));
+  staleStartTrigger?.dispatchEvent(new Event("click"));
+  expect(startForm()).toBeUndefined();
+  await nextTick();
+  expect(input("planned_at").closest("form")).toBe(dateEditor);
+  expect(input("planned_at").value).toBe("2026-12-10T12:15");
+  expect(input("mash_water_volume")).toBeNull();
+  expect(callWS.mock.calls).toHaveLength(callsBeforeBlockedVolumes);
   await confirm();
   const move = {
     type: "brewery/batches/reschedule",
@@ -3458,6 +3704,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   await confirm();
   await waitForUi(() => expect(root.querySelector("time")?.dateTime).toBe(move.planned_at));
   expect(moves()).toEqual([move, { ...move, expected_revision: 3 }]);
+  expect(root.activeElement === datePencil).toBe(true);
   await calculateAndAccept("Edit water preparation", true);
   expect(callWS).toHaveBeenCalledWith({
     type: "brewery/batches/set_water_volumes",
@@ -3490,6 +3737,13 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     changes: { chiller_type: "none" },
   };
   await waitForUi(() => expect(root.textContent).toContain("Save outcome is unknown"));
+  expect(datePencil).toHaveProperty("disabled", true);
+  const callsBeforeBlockedRecovery = callWS.mock.calls.length;
+  datePencil.dispatchEvent(new Event("click"));
+  await nextTick();
+  expect(input("planned_at")).toBeNull();
+  expect(root.textContent).toContain("Save outcome is unknown");
+  expect(callWS.mock.calls).toHaveLength(callsBeforeBlockedRecovery);
   expect(prechiller()?.closest<HTMLElement>("[data-form-field]")?.style.display).toBe("none");
   const coolingStatus = button("Check the plan")!.closest('[role="alert"]');
   expect(coolingStatus?.querySelectorAll("ha-button")).toHaveLength(1);
@@ -3502,11 +3756,13 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   coolingReadGate = retryRead.promise;
   await click("Check the plan");
   expect(button("Start brew")).toHaveProperty("disabled", true);
+  expect(datePencil).toHaveProperty("disabled", true);
   expect(coolingWrites()).toEqual([noChiller]);
   retryRead.resolve();
   coolingReadGate = undefined;
   await waitForUi(() => expect(button("Check the plan")).toBeUndefined());
   expect(coolingWrites()).toEqual([noChiller]);
+  expect(datePencil).toHaveProperty("disabled", false);
   expect(chiller()?.value).toBe("none");
   expect(root.textContent).toContain("Water plan accepted");
 
@@ -4726,7 +4982,12 @@ it("shows only the current saved plan's resolved style through recipe reimports"
     revision: 1,
     recipe_name: "Dry stout",
   };
-  const supported = { edition: 2021, code: "18A", name: "Blonde Ale" };
+  const supported = {
+    edition: 2021,
+    code: "18A",
+    name: "Blonde Ale",
+    official_url: "https://www.bjcp.org/style/2021/18/18A/",
+  };
   const style = { name: "Blonde Ale", style_guide: "BJCP", category_number: 18, style_letter: "A" };
   const replies = [
     { ...batch, recipe_revision: 10, scaling_outdated: true, bjcp_style: supported },
@@ -4739,6 +5000,51 @@ it("shows only the current saved plan's resolved style through recipe reimports"
       effective_recipe: {
         ...stout.recipe,
         beerjson: { ...stout.recipe.beerjson, style: { ...style, name: "Original recipe name" } },
+      },
+    },
+    {
+      ...batch,
+      recipe_revision: 13,
+      bjcp_style: {
+        edition: 2026,
+        family: "mead",
+        name: "Dry Mead",
+        name_ru: "Сухая медовуха",
+        code: "M1A",
+        official_url: "https://www.bjcp.org/style/2026/M1/M1A/",
+      },
+      effective_recipe: {
+        ...stout.recipe,
+        beerjson: {
+          ...stout.recipe.beerjson,
+          type: "mead",
+          style: { ...style, name: "Мёд с пасеки" },
+        },
+      },
+    },
+    {
+      ...batch,
+      recipe_revision: 14,
+      effective_recipe: {
+        ...stout.recipe,
+        beerjson: { ...stout.recipe.beerjson, style: { ...style, name: "Авторский стиль" } },
+      },
+    },
+    {
+      ...batch,
+      recipe_revision: 15,
+      effective_recipe: {
+        ...stout.recipe,
+        beerjson: {
+          ...stout.recipe.beerjson,
+          style: {
+            ...style,
+            name: "Авторский стиль",
+            style_guide: "Local",
+            category_number: undefined,
+            style_letter: undefined,
+          },
+        },
       },
     },
   ];
@@ -4767,12 +5073,10 @@ it("shows only the current saved plan's resolved style through recipe reimports"
   card.hass = { language: "ru", connection, callWS: callWS as HomeAssistant["callWS"] };
   const root = card.shadowRoot!;
   const row = () => root.querySelector<HTMLElement>(".batches ha-list-item-button");
-  const heading = () => root.querySelector(".batch-style, .recipe-style");
+  const heading = () => root.querySelector(".batch-subtitle");
   await waitForUi(() => expect(row()).toBeTruthy());
   row()!.click();
-  await waitForUi(() =>
-    expect(heading()?.textContent).toMatch(/Блонд-эль \(Blonde Ale\).*BJCP 18A/s),
-  );
+  await waitForUi(() => expect(heading()?.textContent).toMatch(/Блонд-эль\s*·\s*BJCP 18A/));
   const refresh = () => {
     connection.dispatchEvent(new Event("disconnected"));
     connection.dispatchEvent(new Event("ready"));
@@ -4780,12 +5084,35 @@ it("shows only the current saved plan's resolved style through recipe reimports"
   refresh();
   await waitForUi(() => {
     expect(read).toHaveBeenCalledTimes(2);
-    expect(heading()).toBeNull();
+    expect(heading()?.textContent?.trim()).toBe("Напиток");
   });
   refresh();
   await waitForUi(() => {
-    expect(heading()?.textContent).toMatch(/Блонд-эль \(Original recipe name\).*BJCP 18A/s);
-    expect(heading()?.textContent).not.toContain("Blonde Ale");
+    expect(heading()?.textContent).toMatch(/Блонд-эль\s*·\s*BJCP 18A/);
+    expect(heading()?.textContent).not.toMatch(/Blonde Ale|Original recipe name/);
+    const link = heading()?.querySelector("a");
+    expect(link?.getAttribute("href")).toBe(supported.official_url);
+    expect(link?.textContent?.trim()).toBe("BJCP 18A");
+  });
+  refresh();
+  const assertMead = (name: string) => {
+    expect(heading()?.textContent?.trim().replace(/\s+/g, " ")).toBe(name + " · BJCP M1A");
+    expect(heading()?.querySelector("a")?.getAttribute("href")).toBe(
+      "https://www.bjcp.org/style/2026/M1/M1A/",
+    );
+  };
+  await waitForUi(() => assertMead("Сухая медовуха"));
+  card.hass = { language: "en", connection, callWS: callWS as HomeAssistant["callWS"] };
+  await waitForUi(() => assertMead("Dry Mead"));
+  refresh();
+  await waitForUi(() => {
+    expect(heading()?.textContent?.trim().replace(/\s+/g, " ")).toBe("Авторский стиль · BJCP 18A");
+    expect(heading()?.querySelector("a")).toBeNull();
+  });
+  refresh();
+  await waitForUi(() => {
+    expect(heading()?.textContent?.trim()).toBe("Авторский стиль");
+    expect(heading()?.querySelector("a")).toBeNull();
   });
   expect(callWS.mock.calls.map(([{ type }]) => type)).toEqual([
     "brewery/recipes/list",
@@ -4793,7 +5120,115 @@ it("shows only the current saved plan's resolved style through recipe reimports"
     "brewery/batches/get",
     "brewery/batches/get",
     "brewery/batches/get",
+    "brewery/batches/get",
+    "brewery/batches/get",
+    "brewery/batches/get",
   ]);
+});
+
+it.each([
+  { language: "ru", glass: "tumbler", label: "Вода" },
+  { language: "en", glass: "tumbler", label: "Water" },
+  { language: "ru", glass: "highball", label: "Шорле" },
+  { language: "en", glass: "highball", label: "Schorle" },
+  { language: "ru", glass: "unknown", label: "Напиток" },
+  { language: "en", glass: "unknown", label: "Beverage" },
+] as const)("keeps the drink label independent of carbonation for $label", async (scenario) => {
+  const planned_at = "2026-12-19T20:17:42Z";
+  const batch_id = "batch-soda";
+  const source = schorle.beerjson.recipes[0]!;
+  // Match the stored legacy soda with a grain fermentable from the v11 projection test.
+  const beerjson =
+    scenario.glass === "unknown"
+      ? {
+          ...recipeSchema.examples[0]!.beerjson,
+          name: "Legacy soda",
+          type: "soda",
+          carbonation: 2.5,
+        }
+      : scenario.glass === "tumbler"
+        ? { ...source, name: "Water", ingredients: { fermentable_additions: [] } }
+        : source;
+  const effective_recipe = { ...stout.recipe, beerjson };
+  let carbonated = false;
+  let recipeAvailable = true;
+  const callWS = vi.fn(async ({ type }: { type: string }) => {
+    switch (type) {
+      case "brewery/recipes/list":
+        return [];
+      case "brewery/batches/list":
+        return [
+          {
+            batch_id,
+            recipe_id: stout.recipe.id,
+            recipe_name: "Test",
+            planned_at,
+            status: "planned",
+            revision: 1,
+          },
+        ];
+      case "brewery/batches/get":
+        return {
+          batch: { id: batch_id, brew: { planned_at, recipe_id: stout.recipe.id } },
+          ...(recipeAvailable && { effective_recipe }),
+          revision: 1,
+          glass: scenario.glass,
+          carbonated,
+        };
+      default:
+        throw new Error(type);
+    }
+  });
+  const connection = Object.assign(new EventTarget(), {
+    connected: true,
+    subscribeMessage: async () => async () => {},
+  });
+  const card = mountCatalog(callWS as HomeAssistant["callWS"]);
+  card.hass = {
+    language: scenario.language,
+    connection,
+    callWS: callWS as HomeAssistant["callWS"],
+  };
+  const root = card.shadowRoot!;
+  const heading = () => root.querySelector(".recipe-heading:has(.batch-subtitle)");
+  const row = () => root.querySelector<HTMLElement>(".batches ha-list-item-button");
+  await waitForUi(() => expect(row()).toBeTruthy());
+  row()!.click();
+  await waitForUi(() =>
+    expect(heading()?.querySelector(".batch-subtitle")?.textContent?.trim()).toBe(scenario.label),
+  );
+  const outline = heading()?.querySelector("svg > path")?.getAttribute("d");
+  expect(outline).toBe(
+    {
+      tumbler: "M4 10H36L31 43H9Z",
+      highball: "M9 3H31L27 43Q20 45 13 43Z",
+      unknown: "M5 3H35L30 43Q20 46 10 43Z",
+    }[scenario.glass],
+  );
+  expect(heading()?.querySelectorAll("circle")).toHaveLength(0);
+  carbonated = true;
+  connection.dispatchEvent(new Event("disconnected"));
+  connection.dispatchEvent(new Event("ready"));
+  await waitForUi(() => {
+    expect(callWS.mock.calls.filter(([{ type }]) => type === "brewery/batches/get")).toHaveLength(
+      2,
+    );
+    expect(heading()?.querySelectorAll("circle")).toHaveLength(
+      scenario.glass === "unknown" ? 0 : 3,
+    );
+    expect(heading()?.querySelector(".batch-subtitle")?.textContent?.trim()).toBe(scenario.label);
+    expect(heading()?.querySelector("svg > path")?.getAttribute("d")).toBe(outline);
+  });
+  recipeAvailable = false;
+  connection.dispatchEvent(new Event("disconnected"));
+  connection.dispatchEvent(new Event("ready"));
+  await waitForUi(() => {
+    expect(callWS.mock.calls.filter(([{ type }]) => type === "brewery/batches/get")).toHaveLength(
+      3,
+    );
+    expect(heading()?.querySelector(".batch-subtitle")?.textContent?.trim()).toBe(scenario.label);
+    expect(heading()?.querySelector("svg > path")?.getAttribute("d")).toBe(outline);
+  });
 });
 
 it("shows a scaled nonmetric ingredient beside the exact original in the comparison", async () => {

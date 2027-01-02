@@ -1,7 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick, useTemplateRef } from "vue";
+import { nextTick, useTemplateRef } from "vue";
 import { useRecipeScreenUi } from "../../../shared/components/recipe-screen-ui";
-import { formatDateTime } from "../../../shared/formatting/date-time-format";
 import type { Commands } from "../../../websocket/models.jsonschema";
 import BatchMetrics from "./batch-metrics.vue";
 import type { FermentationAnchor } from "../../fermentation/fermentation-portions";
@@ -17,8 +16,6 @@ const props = defineProps<{
   fermentationData: FermentationData;
   soda: boolean;
   visible: boolean;
-  terminal: boolean;
-  batchTimeZone?: string;
   reloadRequired: boolean;
   focusHeading: () => boolean;
 }>();
@@ -30,15 +27,6 @@ function restoreOverviewFocus() {
     if (!props.focusHeading()) overview.value?.focus({ preventScroll: true });
   });
 }
-
-const historicalDates = computed(() => {
-  const current = props.batch.batch.brew;
-  if (!current || !("started_at" in current)) return [];
-  const dates = [{ label: "brew.fields.planned_at" as const, date: current.planned_at }];
-  return props.terminal
-    ? [...dates, { label: "brew.fields.started_at" as const, date: current.started_at }]
-    : dates;
-});
 </script>
 
 <template>
@@ -80,19 +68,6 @@ const historicalDates = computed(() => {
       "
       :i18n="i18n"
     />
-    <p v-for="{ label, date } in historicalDates" :key="label" class="historical-date">
-      {{ i18n.t(label) }}:
-      <time v-if="hass" :datetime="date">{{
-        formatDateTime(date, hass, undefined, batchTimeZone)
-      }}</time>
-    </p>
-
     <slot />
   </div>
 </template>
-
-<style scoped>
-.historical-date {
-  overflow-wrap: anywhere;
-}
-</style>

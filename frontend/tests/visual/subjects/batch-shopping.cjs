@@ -78,15 +78,15 @@ async function preparationLayout(page, card, openBatch) {
     fixture.message("tasks.preparation_labels.freeze_prechiller_ice"),
   );
   const ice = card.locator("ul.tasks li").filter({ hasText: iceLabel });
-  const calendarSelector = ".screen-content > .batch-calendar";
-  const calendar = card.locator(calendarSelector);
+  const headingSelector = ".recipe-heading:has(.batch-subtitle)";
+  const heading = card.locator(headingSelector);
 
-  await card.evaluate((host, calendarSelector) => {
+  await card.evaluate((host, headingSelector) => {
     const root = host.shadowRoot;
     const frames = [];
     let request;
     function observe() {
-      const calendar = root.querySelector(calendarSelector);
+      const heading = root.querySelector(headingSelector);
       const tabs = root.querySelector(".batch-tabs");
       const overview = root.querySelector("#batch-panel-overview");
       const rect = (element) => {
@@ -95,10 +95,10 @@ async function preparationLayout(page, card, openBatch) {
         return [x, y + window.scrollY, width, height];
       };
       frames.push({
-        calendar: rect(calendar),
+        heading: rect(heading),
         tabs: rect(tabs),
         overview: rect(overview)?.slice(0, 3) ?? null,
-        adjacent: !calendar || calendar.nextElementSibling === tabs,
+        adjacent: !heading || !root.querySelector(".screen-content > .batch-calendar"),
         reminder:
           Boolean(root.querySelector('ha-icon[icon="mdi:snowflake"]')) ||
           /Заморозить лёд за|Freeze ice for the pre-chiller 3[–-]4/.test(root.textContent),
@@ -108,7 +108,7 @@ async function preparationLayout(page, card, openBatch) {
     window.preparationFrames = frames;
     window.stopPreparationFrames = () => cancelAnimationFrame(request);
     observe();
-  }, calendarSelector);
+  }, headingSelector);
 
   async function heldFrames() {
     await page.waitForFunction(() => typeof fixture.releasePreparationRead === "function");
@@ -124,11 +124,11 @@ async function preparationLayout(page, card, openBatch) {
   }
   await openBatch();
   for (const frame of await heldFrames()) {
-    assert.equal(frame.calendar, null, "initial calendar appears with the first plan");
+    assert.equal(frame.heading, null, "initial heading appears with the first plan");
     assert.equal(frame.tabs, null);
   }
   await releaseRead();
-  await calendar.waitFor();
+  await heading.waitFor();
   await card.locator("#batch-panel-overview").waitFor();
   assert.equal(await ice.count(), 0);
 
@@ -148,15 +148,87 @@ async function preparationLayout(page, card, openBatch) {
     return preparationFrames;
   });
   assert.ok(frames.every(({ reminder, adjacent }) => !reminder && adjacent));
-  const firstRender = frames.findIndex((frame) => frame.calendar);
-  assert.ok(firstRender >= 0, "record the first calendar render");
+  const firstRender = frames.findIndex((frame) => frame.heading);
+  assert.ok(firstRender >= 0, "record the first heading render");
   const rendered = frames.slice(firstRender);
   assert.ok(rendered.length >= 9, "record initial render plus both refreshes");
   const baseline = rendered[0];
-  const gap = baseline.tabs[1] - (baseline.calendar[1] + baseline.calendar[3]);
+  const gap = baseline.tabs[1] - (baseline.heading[1] + baseline.heading[3]);
   assert.ok(gap >= 0 && gap <= 24, "no blank row before named tabs");
   assert.ok(baseline.overview[2] > 0, "neighboring overview is visible");
   for (const frame of rendered) assert.deepEqual(frame, baseline);
+}
+
+async function headingLayout(page, card, width, language) {
+  const title = card.locator(".recipe-heading h2");
+  const link = card.locator(".batch-subtitle a");
+  const measure = () =>
+    card.evaluate((host) => {
+      const root = host.shadowRoot;
+      const heading = root.querySelector(".recipe-heading");
+      const title = heading.querySelector("h2");
+      const subtitle = heading.querySelector(".batch-subtitle");
+      const tabs = root.querySelector(".batch-tabs");
+      const strip = tabs.shadowRoot.querySelector(".nav").getBoundingClientRect();
+      const selected = tabs.querySelector("[aria-selected=true]").getBoundingClientRect();
+      const bounds = heading.getBoundingClientRect();
+      const fits = (node) => {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        return [...range.getClientRects()].every(
+          (r) =>
+            r.left >= bounds.left - 1 &&
+            r.right <= bounds.right + 1 &&
+            r.top >= bounds.top - 1 &&
+            r.bottom <= bounds.bottom + 1,
+        );
+      };
+      return {
+        gap: tabs.getBoundingClientRect().top - bounds.top,
+        font: parseFloat(getComputedStyle(title).fontSize),
+        fits: fits(title) && fits(subtitle),
+        visibleTab: selected.left >= strip.left - 1 && selected.right <= strip.right + 1,
+        overflow: document.documentElement.scrollWidth > innerWidth,
+      };
+    });
+  const setFont = (size) =>
+    card.evaluate((host, size) => {
+      host.style.fontSize = size + "px";
+      host.style.setProperty("--ha-font-size-m", size + "px");
+    }, size);
+  assert.equal((await title.textContent()).trim(), "QA-R5-A · Кармелита");
+  assert.equal(await link.getAttribute("href"), "https://www.bjcp.org/style/2021/16/16A/");
+  assert.match(
+    await card.locator(".batch-subtitle").textContent(),
+    language === "ru" ? /Сладкий стаут\s*·\s*BJCP 16A/ : /Sweet Stout\s*·\s*BJCP 16A/,
+  );
+  await link.focus();
+  assert.equal(await link.evaluate((node) => node.matches(":focus")), true);
+  await setFont(14);
+  // Same QA-R5-A fixture at 14px measured 126px on master da85ea82.
+  const baseline = 126;
+  assert.ok((await measure()).gap <= baseline - 30);
+  await setFont(28);
+
+  await page.evaluate(() => {
+    fixture.longBatchHeading = true;
+    fixture.refreshPreparationWithIce(false);
+  });
+  await page.waitForFunction(() => typeof fixture.releasePreparationRead === "function");
+  await page.evaluate(() => fixture.releasePreparationRead());
+  await card.getByRole("heading", { name: /QA-R5-A.*ДлинноеНазвание/ }).waitFor();
+  await card.locator("#batch-tab-technology").click();
+  for (const cardWidth of [width, 760]) {
+    await page.setViewportSize({ width: cardWidth + 24, height: 900 });
+    await page.waitForFunction(
+      (node) => node.getBoundingClientRect().width === innerWidth - 24,
+      await card.elementHandle(),
+    );
+    const geometry = await measure();
+    assert.equal(geometry.font, 28);
+    assert.ok(geometry.fits && geometry.visibleTab && !geometry.overflow, JSON.stringify(geometry));
+  }
+  await page.setViewportSize({ width: width + 24, height: 900 });
 }
 
 async function preparation(page, card) {
@@ -190,10 +262,24 @@ module.exports = async function batchShopping(page, url, width, language) {
     size: "28",
     lang: language,
   });
+  if ((width === 320) === (language === "en")) params.set("dark", "");
   await page.goto(new URL("?" + params, url).href);
   const card = page.locator("brewery-card");
   assert.equal(await card.evaluate((node) => node.getBoundingClientRect().width), width);
   await preparationLayout(page, card, () => card.locator(".batches ha-list-item-button").click());
+  await headingLayout(page, card, width, language);
+  const brew = card.locator(".brew-heading");
+  const pencil = brew.locator("ha-icon-button");
+  await pencil.getByRole("button").click();
+  const date = card.locator('#batch-panel-technology input[id$="-planned_at"]');
+  await date.waitFor();
+  await page.waitForFunction((node) => node.matches(":focus"), await date.elementHandle());
+  await card
+    .locator("#batch-panel-technology form")
+    .getByRole("button", { name: language === "ru" ? "Отмена" : "Cancel", exact: true })
+    .click();
+  await date.waitFor({ state: "detached" });
+  await page.waitForFunction((node) => node.matches(":focus-within"), await pencil.elementHandle());
   await card.locator("#batch-tab-ingredients").click();
   const panel = card.locator("#batch-panel-ingredients");
   const expansion = panel.locator("ha-expansion-panel:has(> .row)");

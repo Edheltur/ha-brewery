@@ -641,7 +641,10 @@ it("opens a completed catalog batch in Overview and restores Brewing on Back fro
       "true",
     ),
   );
-  expect(fixture.root.querySelector(".calendar-status")?.textContent).toBe("Brew completed");
+  expect(fixture.root.querySelector(".screen-content > .batch-calendar")).toBeNull();
+  expect(
+    fixture.root.querySelector("#batch-panel-technology .brew-heading")?.textContent,
+  ).toContain("Brew completed");
   expect(fixture.callWS.mock.calls.some(([r]) => r.type === "brewery/brews/report")).toBe(false);
   fixture.root.getElementById("batch-tab-technology")!.click();
   await waitForUi(() =>

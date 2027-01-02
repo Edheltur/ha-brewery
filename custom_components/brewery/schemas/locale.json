@@ -1392,6 +1392,34 @@
               "required": ["overview", "technology", "ingredients", "fermentation", "carbonation"],
               "additionalProperties": false
             },
+            "heading_beer": {"type": "string"},
+            "heading_mead": {"type": "string"},
+            "heading_water": {"type": "string"},
+            "heading_schorle": {"type": "string"},
+            "heading_beverage": {"type": "string"},
+            "heading_started_at": {"type": "string"},
+            "brew_states": {
+              "type": "object",
+              "properties": {
+                "planned": {"type": "string"},
+                "active": {"type": "string"},
+                "completed": {"type": "string"},
+                "cancelled": {"type": "string"}
+              },
+              "required": ["planned", "active", "completed", "cancelled"],
+              "additionalProperties": false
+            },
+            "preparation_states": {
+              "type": "object",
+              "properties": {
+                "planned": {"type": "string"},
+                "active": {"type": "string"},
+                "completed": {"type": "string"},
+                "cancelled": {"type": "string"}
+              },
+              "required": ["planned", "active", "completed", "cancelled"],
+              "additionalProperties": false
+            },
             "batch_states": {
               "type": "object",
               "properties": {
@@ -1572,6 +1600,14 @@
             "process_confirm",
             "process_confirmation_required",
             "tabs",
+            "heading_beer",
+            "heading_mead",
+            "heading_water",
+            "heading_schorle",
+            "heading_beverage",
+            "heading_started_at",
+            "brew_states",
+            "preparation_states",
             "batch_states",
             "metrics",
             "recipe_targets",

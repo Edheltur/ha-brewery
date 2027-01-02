@@ -89,9 +89,7 @@ it.each(["success", "missing", "manual retry"] as const)(
       fresh.resolve(batch);
       await waitForUi(() => {
         expect(root.querySelector("h2")?.textContent).toBe("Fresh plan");
-        expect(root.querySelector(".batch-calendar time")?.getAttribute("datetime")).toBe(
-          planned_at,
-        );
+        expect(root.querySelector(".brew-heading time")?.getAttribute("datetime")).toBe(planned_at);
       });
     } else {
       fresh.reject({ code: "batch_not_found" });
