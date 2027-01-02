@@ -1261,15 +1261,11 @@ const forcedProcess = computed(() => {
   const id = session.value?.id;
   return id === undefined ? undefined : snapshot.value?.forced_processes?.[id];
 });
-const adoptionStages = computed(() =>
-  forcedCommand.value === "adopt_continuous"
-    ? ["connecting", "saturating", "checking"]
-    : ["charging", "resting", "checking"],
+const offeredTransition = computed(() =>
+  forcedProcess.value?.commands.find(({ name }) => name === forcedCommand.value),
 );
 const processWarning = computed(() =>
-  forcedProcess.value?.commands
-    .find(({ name }) => name === forcedCommand.value)
-    ?.skipped_actions?.includes("check_pressure"),
+  offeredTransition.value?.skipped_actions?.includes("check_pressure"),
 );
 watch(
   () => [props.batchId, session.value?.id],
@@ -3072,7 +3068,7 @@ function acknowledgeInterrupted() {
             <template v-if="forcedCommand.startsWith('adopt_')">
               <p>{{ t("process_current_stage") }}</p>
               <ha-button
-                v-for="stage in adoptionStages"
+                v-for="stage in offeredTransition?.stages"
                 :key="stage"
                 :disabled.prop="blocked"
                 @click="submitForced(stage)"

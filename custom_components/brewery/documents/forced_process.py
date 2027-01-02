@@ -143,7 +143,18 @@ def projection(session: CarbonationSession, at: datetime) -> dict[str, object] |
     if "process_execution" not in session:
         if "ended_at" in session:
             return None
-        return {"commands": [{"name": "adopt_continuous"}, {"name": "adopt_periodic"}]}
+        return {
+            "commands": [
+                {
+                    "name": "adopt_continuous",
+                    "stages": list(_adoption_stages("continuous")),
+                },
+                {
+                    "name": "adopt_periodic",
+                    "stages": list(_adoption_stages("periodic")),
+                },
+            ]
+        }
     state, context = _current(session)
     return {
         "stage": state.stage,
@@ -158,11 +169,11 @@ def projection(session: CarbonationSession, at: datetime) -> dict[str, object] |
     }
 
 
-def _adoption_stages(mode: Mode) -> set[str]:
+def _adoption_stages(mode: Mode) -> tuple[str, ...]:
     return (
-        {"connecting", "saturating", "checking"}
+        ("connecting", "saturating", "checking")
         if mode == "continuous"
-        else {"charging", "resting", "checking"}
+        else ("charging", "resting", "checking")
     )
 
 

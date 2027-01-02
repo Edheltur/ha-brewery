@@ -3182,6 +3182,7 @@
                   "type": "object",
                   "properties": {
                     "name": {"type": "string"},
+                    "stages": {"type": "array", "items": {"type": "string"}},
                     "skipped_actions": {"type": "array", "items": {"type": "string"}}
                   },
                   "required": ["name"],

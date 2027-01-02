@@ -218,6 +218,19 @@ class ForcedProcessTest(WebSocketTestCase):
 
     async def test_periodic_repeat_and_legacy_adoption(self):
         initial = await self.read()
+        self.assertEqual(
+            initial["forced_processes"]["legacy"]["commands"],
+            [
+                {
+                    "name": "adopt_continuous",
+                    "stages": ["connecting", "saturating", "checking"],
+                },
+                {
+                    "name": "adopt_periodic",
+                    "stages": ["charging", "resting", "checking"],
+                },
+            ],
+        )
         legacy = await self.step(
             initial, "adopt_periodic", {"stage": "resting"}, session_id="legacy"
         )
