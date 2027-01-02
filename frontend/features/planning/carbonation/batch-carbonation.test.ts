@@ -3949,7 +3949,7 @@ it("rejects an invalid soda fraction before asking to skip the pressure check", 
   await ui.click(/^Finish$/);
   expect(ui.field(fraction)).toMatchObject({
     invalid: true,
-    validationMessage: "Invalid value",
+    validationMessage: "From 0 to 1",
   });
   expect(ui.root.querySelector("brewery-transition-dialog")).toBeNull();
   expect(ui.callWS.mock.calls.filter(([{ type }]) => type.endsWith("/execute"))).toHaveLength(0);
@@ -4115,7 +4115,7 @@ it.each([
       await ui.click(/^Start resting$/);
       expect(ui.field(/^Pressure before charge/)).toMatchObject({
         invalid: true,
-        validationMessage: "Invalid value",
+        validationMessage: "At least 0",
       });
       expect(ui.callWS.mock.calls.filter(([{ type }]) => type.endsWith("/execute"))).toHaveLength(
         0,

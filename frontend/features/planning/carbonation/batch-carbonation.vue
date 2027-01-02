@@ -21,6 +21,7 @@ import {
 import BreweryForm from "../../../shared/forms/brewery-form.vue";
 import type { FormDefinition, FormValues } from "../../../shared/forms/models.jsonschema";
 import { formControl } from "../../../shared/forms/field-control";
+import { numberLimitMessage } from "../../../shared/forms/error-message";
 import { parseDecimal } from "../../../shared/forms/form-values";
 import {
   carbonationStageAppearance,
@@ -2159,12 +2160,18 @@ function transitionNumber(value: string, minimum = 0, maximum = Infinity) {
     throw new Error("Invalid transition value");
   return number;
 }
-function transitionNumberError(value: string, minimum?: number, maximum?: number) {
+function transitionNumberError(value: string, minimum: number, maximum: number) {
+  let number: number | undefined;
   try {
-    transitionNumber(value, minimum, maximum);
+    number = numeric(value);
   } catch {
-    return t("forced_invalid_field");
+    return i18n.value.t("ui.form.number_invalid");
   }
+  if (number !== undefined && (number < minimum || number > maximum))
+    return numberLimitMessage(i18n.value.t, String, {
+      min: Number.isFinite(minimum) ? minimum : undefined,
+      max: Number.isFinite(maximum) ? maximum : undefined,
+    });
 }
 
 type TransitionField = keyof typeof processInputs.value;
