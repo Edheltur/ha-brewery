@@ -927,6 +927,16 @@
         "process_periodic",
         "process_setting_spunding",
         "process_spunding",
+        "process_adding_primer",
+        "process_conditioning",
+        "process_adopt_priming",
+        "process_confirm_primer",
+        "process_continue_conditioning",
+        "priming_since_addition",
+        "priming_bottle_volume",
+        "priming_bottle_dose",
+        "priming_bottle_oversize",
+        "priming_bottle_small",
         "process_adopt_spunding",
         "process_confirm_spunding",
         "process_continue_spunding",
@@ -1181,7 +1191,7 @@
         "before",
         "after"
       ],
-      "maxProperties": 262
+      "maxProperties": 272
     },
     "batch": {
       "type": "object",

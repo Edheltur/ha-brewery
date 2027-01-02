@@ -50,7 +50,7 @@ def supports_start(recipe_type: object) -> bool:
 
 def load_carbonation_process(loader: DocumentLoader, method: str) -> Process:
     """Load the graph for an enabled carbonation method."""
-    if method not in {"forced", "spunding"}:
+    if method not in {"forced", "spunding", "priming"}:
         raise ValueError("This carbonation method has no process")
     return loader.process(
         (_DIRECTORY / "carbonation" / f"{method}.json").read_text(encoding="utf-8")

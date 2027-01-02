@@ -112,6 +112,29 @@ module.exports = {
         { type: "brewery/carbonation/priming_preview", ...expected },
       );
       await editor.locator("form [role=status]").getByText(less, { exact: false }).waitFor();
+      const bottle = editor.getByRole("textbox", {
+        name: await label("priming_bottle_volume"),
+        exact: true,
+      });
+      const localCalls = await page.evaluate(() => calls.length);
+      const preset = editor.getByRole("button", { name: ru ? "0,45 л" : "0.45 L", exact: true });
+      assert.equal(await bottle.inputValue(), "");
+      await preset.click();
+      assert.equal(await bottle.inputValue(), ru ? "0,45" : "0.45");
+      const dose = editor.locator(".bottle [aria-live=polite]");
+      await dose.getByText(await label("priming_bottle_small"), { exact: false }).waitFor();
+      await bottle.fill(ru ? "16,1" : "16.1");
+      await dose.getByText(await label("priming_bottle_oversize"), { exact: true }).waitFor();
+      await bottle.fill("");
+      await dose.getByText(await label("priming_bottle_oversize"), { exact: true }).waitFor({
+        state: "hidden",
+      });
+      const bottleLayout = await editor.locator(".bottle").evaluate((node) => ({
+        focus: node.matches(":focus-within"),
+        fits: node.scrollWidth <= node.clientWidth + 1,
+      }));
+      assert.deepEqual(bottleLayout, { focus: true, fits: true });
+      assert.equal(await page.evaluate(() => calls.length), localCalls);
       const save = await action("start");
       const size = await save.boundingBox();
       assert.ok(size.width >= 24 && size.height >= 24);

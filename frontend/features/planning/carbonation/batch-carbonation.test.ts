@@ -27,6 +27,8 @@ type Request = {
   expected_revision?: number;
   session_id?: string;
   session?: Row;
+  command?: string;
+  confirm_skips?: boolean;
   payload?: Commands["brewery/carbonation/execute"]["request"]["payload"];
   fact_id?: string;
   pressure_bar?: number;
@@ -1255,8 +1257,34 @@ it("clears incompatible evidence and discards the previous source response", asy
   ui.input(/^Effective fermentation temperature$/, "20");
   await vi.waitFor(() => expect(ui.root.textContent).toContain("0.8 vols"));
   expect(ui.root.textContent).toContain("104 g");
+  const calls = ui.preview.mock.calls.length;
+  for (const [preset, dose] of [
+    ["0.33", "2.3"],
+    ["0.45", "3.1"],
+    ["0.5", "3.5"],
+    ["0.75", "5.2"],
+    ["1", "6.9"],
+  ]) {
+    await ui.click(new RegExp(`^${preset.replace(".", "\\.")} L$`));
+    expect(ui.root.textContent).toContain(`Per bottle · ${dose} g`);
+  }
+  ui.input(/^Beer volume in the bottle$/, "0,948");
+  await nextTick();
+  // Rounding the portion to 104 g first would give 6.6 g.
+  expect(ui.root.textContent).toContain("Per bottle · 6.5 g");
+  for (const raw of ["", "0", "-1", "bad", "16"]) {
+    ui.input(/^Beer volume in the bottle$/, raw);
+    await nextTick();
+    expect(ui.root.textContent).not.toContain("Per bottle");
+  }
+  expect(ui.root.textContent).toContain("Bottle volume exceeds the portion volume");
+  ui.input(/^Beer volume in the bottle$/, "0.5");
+  await nextTick();
+  expect(ui.preview).toHaveBeenCalledTimes(calls);
+  expect(ui.writes()).toHaveLength(0);
   ui.input(/^Started/, "");
   await vi.waitFor(() => expect(ui.root.textContent).toContain("Calculated dose · Unknown"));
+  expect(ui.root.textContent).not.toContain("Per bottle");
   ui.input(/^Started/, "2026-12-26T12:00");
   ui.input(/^Volume/, "27");
   await vi.waitFor(() =>
@@ -1292,6 +1320,7 @@ it("clears incompatible evidence and discards the previous source response", asy
   ui.input(/^Residual CO₂$/, "0");
   await vi.waitFor(() => expect(ui.root.textContent).toContain("Less than 1 g"));
   expect(ui.root.textContent).toContain("Manual CO₂ estimate · 0 vols");
+  expect(ui.root.textContent).toContain("Per bottle · less than 0.1 g");
   await selectPriming(ui, "source", "manual_measurement");
   expect(ui.field(/^Evidence time$/).value).toBe("");
   expect(ui.field(/^Residual CO₂$/).value).toBe("");
@@ -3532,3 +3561,103 @@ it.each([
     expect(ui.writes()).toHaveLength(0);
   },
 );
+
+it("starts and confirms a pinned priming portion through the offered stages", async () => {
+  const ui = mount([]);
+  const original = ui.callWS.getMockImplementation()!;
+  const at = "2026-12-27T14:00:00+00:00";
+  const calculation = { model: "priming-v1", mass_g: 103.5880437 } as const;
+  const outcomes = [
+    ["start_priming", "adding_primer", "confirm_primer"],
+    ["confirm_primer", "conditioning", "check"],
+    ["check", "checking", "continue_conditioning", "finish"],
+    ["continue_conditioning", "conditioning", "check"],
+    ["check", "checking", "continue_conditioning", "finish"],
+    ["finish", "completed"],
+  ];
+  let step = 0;
+  let row: Row | undefined;
+  const response = () => ({
+    revision: step + 1,
+    batch: { id: "A", carbonations: row ? [row] : [] },
+    priming_processes: row
+      ? {
+          [row.id]: {
+            stage: outcomes[step - 1]![1],
+            entered_at: at,
+            commands: outcomes[step - 1]!.slice(2).map((name) => ({ name })),
+          },
+        }
+      : {},
+  });
+  ui.callWS.mockImplementation(async (request) => {
+    if (request.type === "brewery/carbonation/get") return response();
+    if (request.type !== "brewery/carbonation/execute") return original(request);
+    const payload = JSON.parse(JSON.stringify(request.payload));
+    const [command, stage] = outcomes[step]!;
+    expect(request.command).toBe(command);
+    expect(request.expected_revision).toBe(++step);
+    expect(request.confirm_skips).toBe(false);
+    if (!row) {
+      expect(payload.session).toMatchObject({ method: "priming", volume_l: 15, target_vols: 2.4 });
+      expect(payload.session.priming.actual_mass_g).toBeUndefined();
+      row = {
+        ...payload.session,
+        priming: { ...payload.session.priming, calculation },
+        process_execution: { process: { initial_stage: "preparing", stages: [] }, entries: [] },
+      };
+    } else {
+      expect(request.session_id).toBe(row.id);
+      expect(payload.from_entry_id).toBe(row.process_execution?.entries.at(-1)?.id);
+    }
+    const current = row!;
+    current.process_execution!.entries.push({
+      id: payload.entry_id,
+      stage: stage!,
+      at,
+      command: command!,
+      skipped: [],
+    });
+    if (command === "confirm_primer") {
+      expect(payload.actual_mass_g).toBe(0);
+      current.priming!.actual_mass_g = 0;
+    }
+    if (command === "finish") {
+      expect(payload.note).toBe("Ready");
+      current.final_measurements = { note: payload.note };
+      current.ended_at = at;
+    }
+    return structuredClone(response());
+  });
+  await ui.click(/^New session$/);
+  await selectPriming(ui, "method", "priming");
+  ui.input(/^Volume/, "15");
+  ui.input(/^Target/, "2.4");
+  await ui.click(/^Start$/);
+  await vi.waitFor(() => expect(ui.root.textContent).toContain("Primer addition"));
+  expect(ui.button(/^Record added mass$/)).toBeUndefined();
+  expect(ui.button(/^Finish$/)).toBeUndefined();
+  await ui.click(/^0.45 L$/);
+  expect(ui.root.textContent).toContain("Per bottle · 3.1 g");
+  await ui.click(/^Confirm primer addition$/);
+  expect(ui.field(/^Added$/).value).toBe("");
+  await ui.click(/^Cancel$/);
+  expect(step).toBe(1);
+  await ui.click(/^Confirm primer addition$/);
+  ui.input(/^Added$/, "0");
+  await ui.click(/^Confirm primer addition$/);
+  await vi.waitFor(() => expect(metricValue(ui.root, "Added")).toBe("0 g"));
+  expect(ui.root.textContent).not.toContain("Per bottle");
+  await ui.click(/^Check carbonation$/);
+  await ui.click(/^Continue conditioning$/);
+  await ui.click(/^Check carbonation$/);
+  await ui.click(/^Finish$/);
+  const note = ui.root.querySelector<HTMLTextAreaElement>("ha-textarea")!;
+  note.value = "Ready";
+  note.dispatchEvent(new Event("input"));
+  await ui.click(/^Finish$/);
+  await vi.waitFor(() => expect(ui.root.textContent).toContain("Ready"));
+  expect(ui.button(/^Finish$/)).toBeUndefined();
+  expect(step).toBe(6);
+  expect(ui.writes()).toHaveLength(0);
+});
