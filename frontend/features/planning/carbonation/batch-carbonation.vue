@@ -2126,6 +2126,20 @@ function prepareProcess(
   };
 }
 
+function transitionNumber(value: string, minimum = 0, maximum = Infinity) {
+  const number = numeric(value);
+  if (number !== undefined && (number < minimum || number > maximum))
+    throw new Error("Invalid transition value");
+  return number;
+}
+function transitionNumberError(value: string, minimum?: number, maximum?: number) {
+  try {
+    transitionNumber(value, minimum, maximum);
+  } catch {
+    return t("forced_invalid_field");
+  }
+}
+
 function submitProcess(stage?: string) {
   const row = session.value;
   const intent = processIntent.value;
@@ -2145,24 +2159,20 @@ function submitProcess(stage?: string) {
     const payload: ProcessPayload = stage
       ? { stage }
       : ["connect", "confirm_spunding"].includes(command)
-        ? { pressure_bar: numeric(values.pressure) }
+        ? { pressure_bar: transitionNumber(values.pressure) }
         : command === "charge"
           ? {
-              pressure_before_bar: numeric(values.before),
-              pressure_after_bar: numeric(values.after),
-              temperature_c: numeric(values.temperature),
+              pressure_before_bar: transitionNumber(values.before),
+              pressure_after_bar: transitionNumber(values.after),
+              temperature_c: transitionNumber(values.temperature, -Infinity),
               supply: forcedSupply.value,
             }
           : command.startsWith("switch_")
             ? { supply: forcedSupply.value }
             : command.startsWith("finish") && soda.value
-              ? { co2_fraction: numeric(values.fraction) }
+              ? { co2_fraction: transitionNumber(values.fraction, 0, 1) }
               : {};
-    if (command === "confirm_primer") {
-      const mass = numeric(values.mass);
-      if (mass !== undefined && mass < 0) throw new Error("Invalid priming mass");
-      payload.actual_mass_g = mass;
-    }
+    if (command === "confirm_primer") payload.actual_mass_g = transitionNumber(values.mass);
     if (intent.entry) payload.from_entry_id = intent.entry;
     void mutate(row.id, undefined, undefined, {
       command,
@@ -3865,6 +3875,7 @@ function acknowledgeInterrupted() {
                 "
                 :unit="pressureUnit"
                 :value="processInputs.pressure"
+                :deferred-error="transitionNumberError(processInputs.pressure)"
                 :disabled="blocked"
                 @input="processInputs.pressure = $event"
               />
@@ -3877,6 +3888,12 @@ function acknowledgeInterrupted() {
                   :unit="field === 'temperature' ? '°C' : pressureUnit"
                   :signed="field === 'temperature'"
                   :value="processInputs[field]"
+                  :deferred-error="
+                    transitionNumberError(
+                      processInputs[field],
+                      field === 'temperature' ? -Infinity : 0,
+                    )
+                  "
                   :disabled="blocked"
                   @input="processInputs[field] = $event"
                 />
@@ -3886,6 +3903,7 @@ function acknowledgeInterrupted() {
                 appearance="material"
                 :label="t('water_gas_fraction')"
                 :value="processInputs.fraction"
+                :deferred-error="transitionNumberError(processInputs.fraction, 0, 1)"
                 :disabled="blocked"
                 @input="processInputs.fraction = $event"
               />
@@ -3896,6 +3914,7 @@ function acknowledgeInterrupted() {
                 :label="t('priming_added')"
                 :unit="bottleLabels.massUnit"
                 :value="processInputs.mass"
+                :deferred-error="transitionNumberError(processInputs.mass)"
                 :disabled="blocked"
                 @input="processInputs.mass = $event"
               />
@@ -3920,6 +3939,7 @@ function acknowledgeInterrupted() {
           appearance="material"
           :label="t('water_final_gas_fraction')"
           :value="finishFraction"
+          :deferred-error="transitionNumberError(finishFraction, 0, 1)"
           :disabled="blocked"
           @input="finishFraction = $event"
         />
