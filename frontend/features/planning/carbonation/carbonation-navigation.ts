@@ -14,14 +14,19 @@ export const sessionEditors = [
   "forced_actual",
 ] as const;
 export type SessionEditor = (typeof sessionEditors)[number];
+export type RegistrationStep = "method" | "mode" | "new";
+
 export type CarbonationEditor =
-  | { kind: "new" | "historical" }
+  | { kind: RegistrationStep | "historical" }
   | { kind: SessionEditor }
   | { kind: "fact"; factKind: Fact["kind"]; factId?: string };
 
 export type CarbonationPosition =
-  | { sessionId: string; editor?: Exclude<CarbonationEditor, { kind: "new" | "historical" }> }
-  | { sessionId?: undefined; editor: { kind: "new" | "historical" } };
+  | {
+      sessionId: string;
+      editor?: Exclude<CarbonationEditor, { kind: RegistrationStep | "historical" }>;
+    }
+  | { sessionId?: undefined; editor: { kind: RegistrationStep | "historical" } };
 
 export type CarbonationNavigation = {
   position?: CarbonationPosition;

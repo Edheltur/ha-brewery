@@ -301,6 +301,7 @@ module.exports.carbonation = async (page, url, language, historyEnabled) => {
     primingVisual: "",
     carbonationActions: "",
     carbonationNavigation: "",
+    forcedStartReceipts: "",
     ...(!historyEnabled && { carbonationHistoryOff: "" }),
   });
   await page.goto(new URL("?" + query, url).href);
@@ -319,6 +320,16 @@ module.exports.carbonation = async (page, url, language, historyEnabled) => {
     name: await page.evaluate(() => fixture.message("brew.messages.more_actions")),
     exact: true,
   });
+  async function chooseStep(key) {
+    await panel
+      .locator('ha-list-item-button [slot="headline"]')
+      .getByText(await label(key), { exact: true })
+      .click();
+  }
+  async function prepareForced() {
+    await chooseStep("forced");
+    await chooseStep("process_continuous");
+  }
   async function sessionAction(key) {
     await sessionMenu.press("Enter");
     await panel
@@ -348,7 +359,7 @@ module.exports.carbonation = async (page, url, language, historyEnabled) => {
   const historyLength = () => page.evaluate(() => history.length);
 
   const viewport = page.viewportSize();
-  if (historyEnabled) await page.setViewportSize({ width: viewport.width, height: 540 });
+  if (historyEnabled) await page.setViewportSize({ width: viewport.width, height: 360 });
   const initialLength = await historyLength();
   await card.locator(".batches ha-list-item-button").first().click();
   await tab.click();
@@ -372,10 +383,12 @@ module.exports.carbonation = async (page, url, language, historyEnabled) => {
     await tab.click();
     await rows.nth(1).waitFor();
     await (await button("new")).click();
-    await form.waitFor();
+    await panel.getByText(await label("choose_forced_hint"), { exact: true }).waitFor();
     const createEntry = await currentEntry();
+    await prepareForced();
+    await form.waitFor();
     await (await button("start", form)).click();
-    await panel.locator("h4").first().waitFor();
+    await form.waitFor({ state: "hidden" });
     const id = await page.evaluate(() => fixture.carbonationWrites[0].session_id);
     const resolved = await currentEntry();
     assert.equal(resolved.key, createEntry.key);
@@ -470,11 +483,18 @@ module.exports.carbonation = async (page, url, language, historyEnabled) => {
   await waitKey(list.key);
 
   await (await button("new")).click();
+  await panel.getByText(await label("choose_forced_hint"), { exact: true }).waitFor();
+  const firstStep = await marker();
+  await chooseStep("forced");
+  const modeStep = await marker();
+  const command = language === "en" ? "start_continuous" : "start_periodic";
+  await chooseStep(language === "en" ? "process_continuous" : "process_periodic");
   await form.waitFor();
   const create = await marker();
   await destination.fill("Held create ACK");
   await page.evaluate(() => {
     fixture.holdCarbonationSave();
+    fixture.loseNextCarbonationStartAck();
     window.carbonationPopKeys = [];
     addEventListener("popstate", (event) => {
       carbonationPopKeys.push(event.state?.["ha-brewery/navigation"]?.key);
@@ -487,10 +507,10 @@ module.exports.carbonation = async (page, url, language, historyEnabled) => {
   assert.ok(await (await button("start", form)).isDisabled());
   await page.evaluate(() => history.back());
   await page.waitForFunction(
-    ({ list, create }) =>
-      window.carbonationPopKeys.slice(-2).join() === [list, create].join() &&
+    ({ mode, create }) =>
+      window.carbonationPopKeys.slice(-2).join() === [mode, create].join() &&
       history.state?.["ha-brewery/navigation"]?.key === create,
-    { list: list.key, create: create.key },
+    { mode: modeStep.key, create: create.key },
   );
   assert.deepEqual(await marker(), create);
   assert.ok(await form.isVisible());
@@ -501,25 +521,89 @@ module.exports.carbonation = async (page, url, language, historyEnabled) => {
   assert.equal(await tab.getAttribute("aria-selected"), "true");
   assert.deepEqual(await marker(), create);
 
-  const id = await page.evaluate(() => fixture.carbonationWrites[0].session_id);
+  const creationCommands = () =>
+    page.evaluate(() =>
+      JSON.parse(
+        JSON.stringify(
+          calls.filter(({ type }) => /^brewery\/carbonation\/(execute|save)$/.test(type)),
+        ),
+      ),
+    );
+  const [write] = await creationCommands();
+  const id = write.session_id;
+  const entry = write.payload.entry_id;
+  assert.match(id, /^[0-9a-f]{8}$/);
+  assert.match(entry, /^[0-9a-f-]{36}$/);
+  assert.deepEqual(write, {
+    type: "brewery/carbonation/execute",
+    command,
+    batch_id: "batch-1",
+    session_id: id,
+    expected_revision: 5,
+    confirm_skips: false,
+    payload: {
+      session: {
+        id,
+        method: "forced",
+        destination: "Held create ACK",
+        volume_l: 30,
+        started_at: write.payload.session.started_at,
+        spunding_assignments: [],
+        temperature_assignments: [],
+        facts: [],
+      },
+      entry_id: entry,
+    },
+  });
+  assert.ok(Number.isFinite(Date.parse(write.payload.session.started_at)));
+  assert.deepEqual(await creationCommands(), [write]);
   await page.evaluate(() => fixture.releaseCarbonationSave());
+  const readback = await button("retry", card);
+  await readback.waitFor();
+  for (const kind of ["stale", language === "en" ? "different" : "missing"]) {
+    await page.evaluate((kind) => fixture.nextForcedStartReadback(kind), kind);
+    const count = await page.evaluate(() => fixture.carbonationReads.length);
+    await readback.click();
+    await page.waitForFunction((count) => fixture.carbonationReads.length === count + 1, count);
+    await readback.locator('xpath=self::*[not(@aria-busy="true")]').waitFor();
+    assert.deepEqual(await page.evaluate(() => fixture.forcedStartReadback()), {
+      revision: kind === "stale" ? 4 : 6,
+      id,
+      entries: kind === "missing" ? [] : [kind === "stale" ? entry : "different-entry"],
+    });
+    const diagnostic = await label(kind === "stale" ? "failed" : "reopen_conflict");
+    assert.equal(
+      await card.getByRole("alert").filter({ hasText: diagnostic }).innerText(),
+      diagnostic,
+    );
+    assert.equal(await marker().then(({ key }) => key), create.key);
+    assert.ok(await (await button("start", form)).isDisabled());
+    assert.deepEqual(await creationCommands(), [write]);
+  }
+  await page.evaluate(() => fixture.nextForcedStartReadback("valid"));
+  await readback.click();
   await panel.getByRole("heading", { name: /Held create ACK/ }).waitFor();
-  assert.deepEqual(await marker(), create);
-  assert.deepEqual(await position(create.key), { sessionId: id });
+  assert.deepEqual(await page.evaluate(() => fixture.forcedStartReadback()), {
+    revision: 6,
+    id,
+    entries: [entry],
+  });
+  await waitKey(firstStep.key);
+  assert.deepEqual(await position(firstStep.key), { sessionId: id });
   await page.evaluate(() => history.back());
   await waitKey(list.key);
   await rows.filter({ hasText: "Held create ACK" }).waitFor();
   await page.evaluate(() => fixture.refuseNextCarbonationRead());
   await page.evaluate(() => history.forward());
-  await waitKey(create.key);
+  await waitKey(firstStep.key);
   const retry = await button("retry", card);
   await retry.waitFor();
   const reads = await page.evaluate(() => fixture.carbonationReads.length);
   await retry.click();
   await panel.getByRole("heading", { name: /Held create ACK/ }).waitFor();
   assert.equal(await page.evaluate(() => fixture.carbonationReads.length), reads + 1);
-  assert.equal(await page.evaluate(() => fixture.carbonationWrites.length), 1);
-  assert.deepEqual(await position(create.key), { sessionId: id });
+  assert.deepEqual(await creationCommands(), [write]);
+  assert.deepEqual(await position(firstStep.key), { sessionId: id });
 
   if (language === "en") {
     await back.click();
@@ -547,7 +631,7 @@ module.exports.carbonation = async (page, url, language, historyEnabled) => {
       window.reattachCarbonation = () => parent.append(node);
       fixture.releaseCarbonationSave();
     });
-    await page.waitForFunction(() => fixture.carbonationAckCount === 2);
+    await page.waitForFunction(() => fixture.carbonationAckCount === 1);
     assert.deepEqual(await marker(), detachedEditor);
     await page.evaluate(() => window.reattachCarbonation());
     await waitKey(stable.key);
@@ -575,6 +659,9 @@ module.exports.carbonation = async (page, url, language, historyEnabled) => {
         sessionStorage.setItem(storageKey, JSON.stringify(saved));
         if (failRead) sessionStorage.setItem("fail-carbonation-on-reload", "1");
       }, failRead);
+      await reloadWithoutCache();
+    }
+    async function reloadWithoutCache() {
       const cdp = await page.context().newCDPSession(page);
       try {
         await cdp.send("Network.enable");
@@ -673,10 +760,27 @@ module.exports.carbonation = async (page, url, language, historyEnabled) => {
     assert.equal(await page.evaluate(() => fixture.pressureWrites.length), 2);
     assert.equal(await page.evaluate(() => fixture.carbonationWrites.length), 0);
 
+    for (const step of ["method", "mode"]) {
+      await openFreshList();
+      const parent = await marker();
+      await (await button("new")).click();
+      if (step === "mode") await chooseStep("forced");
+      await panel.locator(`[data-choice="${step === "mode" ? "continuous" : "forced"}"]`).waitFor();
+      assert.deepEqual(await creationCommands(), []);
+      await reloadWithoutCache();
+      await waitKey(parent.key);
+      await rows.first().waitFor();
+      assert.equal((await currentEntry()).screen.carbonation, undefined);
+      assert.equal(await panel.locator("[data-choice]").count(), 0);
+      assert.deepEqual(await creationCommands(), []);
+    }
+
     for (const kind of ["new", "historical"]) {
       await openFreshList();
-      if (kind === "new") await (await button("new")).click();
-      else {
+      if (kind === "new") {
+        await (await button("new")).click();
+        await prepareForced();
+      } else {
         const more = await page.evaluate(() => fixture.message("brew.messages.more_actions"));
         await panel.getByRole("button", { name: more, exact: true }).click();
         await panel.getByText(await label("historical"), { exact: true }).click();

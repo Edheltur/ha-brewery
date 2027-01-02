@@ -111,7 +111,7 @@ module.exports = {
       assert.equal(await card.getByText(unavailable, { exact: true }).count(), 0);
       assert.deepEqual(
         await page.evaluate(() =>
-          calls.filter(({ type }) => /^brewery\/carbonation\/(save|pressure)$/.test(type)),
+          calls.filter(({ type }) => /^brewery\/carbonation\/(execute|save|pressure)$/.test(type)),
         ),
         [],
       );
@@ -119,6 +119,43 @@ module.exports = {
     await editor
       .getByRole("button", { name: await message("carbonation.cancel"), exact: true })
       .click();
+    const choose = async (label, icon) => {
+      const row = editor.locator("ha-list-item-button").filter({
+        has: page.locator('[slot="headline"]').getByText(await message(`carbonation.${label}`), {
+          exact: true,
+        }),
+      });
+      if (icon)
+        assert.equal(await row.locator("ha-icon[slot=start]").evaluate((node) => node.icon), icon);
+      await row.click();
+    };
+    const newSession = editor.getByRole("button", {
+      name: await message("carbonation.new"),
+      exact: true,
+    });
+    await newSession.click();
+    await choose("forced", "mdi:gas-cylinder");
+    await choose("process_continuous");
+    const volume = editor.getByLabel(language === "ru" ? "Объём" : "Volume", { exact: true });
+    await volume.fill("15");
+    await destination.fill("Separate portion");
+    await volume.fill("");
+    await page.goBack();
+    await choose("process_periodic");
+    assert.equal(await volume.inputValue(), "");
+    assert.equal(await destination.inputValue(), "Separate portion");
+    await page.goBack();
+    await page.goBack();
+    await choose("spunding_method", "mdi:gauge");
+    assert.equal(await volume.inputValue(), "");
+    assert.equal(await destination.inputValue(), "Separate portion");
+    await page.goBack();
+    await choose("priming", "mdi:bottle-soda-classic-outline");
+    assert.equal(await volume.inputValue(), "");
+    assert.equal(await destination.inputValue(), "Separate portion");
+    await page.goBack();
+    await page.goBack();
+    await newSession.waitFor();
     await check();
     return { card, check };
   },

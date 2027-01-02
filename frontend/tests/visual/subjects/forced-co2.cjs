@@ -246,7 +246,17 @@ module.exports = {
 
     await page.evaluate(() => registerPrimingControls());
     await click("new");
+    for (const key of ["forced", "process_continuous"]) {
+      await editor
+        .locator('ha-list-item-button [slot="headline"]')
+        .getByText(await label(key), { exact: true })
+        .click();
+    }
     await click("cancel");
+    await editor.locator('[data-choice="continuous"]').waitFor();
+    await card.locator(".navigation ha-button").first().click();
+    await editor.locator('[data-choice="forced"]').waitFor();
+    await card.locator(".navigation ha-button").first().click();
     await editor.locator('[data-session-id="forced-a"]').click();
     const history = editor.locator("ha-expansion-panel").filter({
       has: page.locator(".journal-entry"),

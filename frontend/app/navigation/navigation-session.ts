@@ -38,7 +38,10 @@ function safeCarbonation(value: unknown): CarbonationPosition | undefined {
   if (!id(position?.sessionId)) {
     if (
       position?.sessionId === undefined &&
-      (editor?.kind === "new" || editor?.kind === "historical")
+      (editor?.kind === "new" ||
+        editor?.kind === "historical" ||
+        editor?.kind === "method" ||
+        editor?.kind === "mode")
     )
       return { editor: { kind: editor.kind } };
     return;
@@ -235,7 +238,17 @@ function decodeStack(
         ? previousNested?.planningKey !== nested.planningKey ||
           previousNested.carbonation.sessionId !== nested.carbonation.sessionId ||
           previousNested.carbonation.editor !== undefined
-        : root !== offset - 1)
+        : root !== offset - 1 &&
+          !(
+            !nested.carbonation.sessionId &&
+            previousNested?.planningKey === nested.planningKey &&
+            !previousNested.carbonation.sessionId &&
+            (previousNested.carbonation.editor?.kind === "method"
+              ? nested.carbonation.editor?.kind === "mode" ||
+                nested.carbonation.editor?.kind === "new"
+              : previousNested.carbonation.editor?.kind === "mode" &&
+                nested.carbonation.editor?.kind === "new")
+          ))
     ) {
       entries.length = offset;
       break;
@@ -270,7 +283,11 @@ function decode(
 
   const savedCursor = Math.min(stack.cursor, entries.length - 1);
   const positionScreen = carbonationScreen(entries[savedCursor].screen);
-  const cursor = positionScreen?.carbonation.editor ? savedCursor - 1 : savedCursor;
+  const cursor = !positionScreen?.carbonation.editor
+    ? savedCursor
+    : positionScreen.carbonation.sessionId
+      ? savedCursor - 1
+      : entries.findIndex(({ key }) => key === positionScreen.planningKey);
   if (cursor !== savedCursor && !carbonationScreen(entries[cursor].screen)) {
     const entry = entries[cursor];
     entries[cursor] = { ...entry, context: { ...entry.context, tab: "carbonation" as const } };

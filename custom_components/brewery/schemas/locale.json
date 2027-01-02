@@ -923,6 +923,11 @@
         "process_connected",
         "process_disconnected",
         "process_mode",
+        "choose_forced_hint",
+        "choose_spunding_hint",
+        "choose_priming_hint",
+        "choose_continuous_hint",
+        "choose_periodic_hint",
         "process_continuous",
         "process_periodic",
         "process_setting_spunding",
@@ -1191,7 +1196,7 @@
         "before",
         "after"
       ],
-      "maxProperties": 272
+      "maxProperties": 277
     },
     "batch": {
       "type": "object",

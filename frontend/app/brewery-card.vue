@@ -93,10 +93,11 @@ const ui = provideRecipeScreenUi(
     const { entries, cursor } = current.value;
     const parent = entries[cursor - 1]?.screen;
     const nested = carbonationScreen(current.value.screen);
-    if (nested)
-      return carbonationScreen(parent)?.carbonation.sessionId
-        ? "carbonation-session"
-        : "carbonation-list";
+    if (nested) {
+      const previous = carbonationScreen(parent)?.carbonation;
+      if (previous?.sessionId) return "carbonation-session";
+      return previous ? undefined : "carbonation-list";
+    }
     const previous = parent?.name;
     if (previous === "passport-editor") return undefined;
     if (previous === "catalog" && props.currentBrew) return "active_brews";
@@ -132,6 +133,20 @@ function selectBatchTab(tab: BatchTab) {
     props.back(page.planningKey);
   }
 }
+let confirmedCarbonation: { originKey: number; screen: Screen } | undefined;
+watch(
+  () => current.value.key,
+  (key) => {
+    const confirmed = confirmedCarbonation;
+    if (!confirmed) return;
+    confirmedCarbonation = undefined;
+    if (key !== confirmed.originKey) return;
+    // Finish the native pop before pushing the confirmed session from the list.
+    queueMicrotask(() => {
+      if (navigation.state.get().key === key && inView()) navigation.push(confirmed.screen, true);
+    });
+  },
+);
 const carbonationRoute = computed<CarbonationNavigation | undefined>(() => {
   const page = screen.value;
   if (page.name !== "planning" || !page.batchId) return undefined;
@@ -145,10 +160,17 @@ const carbonationRoute = computed<CarbonationNavigation | undefined>(() => {
     ),
     markWrite: (pending) => navigation.markCarbonation(batchId, pending),
     open(target) {
+      const previousStep = position?.editor?.kind;
+      const nextStep = target.editor?.kind;
+      const registrationStep =
+        !target.sessionId &&
+        !position?.sessionId &&
+        ((previousStep === "method" && (nextStep === "mode" || nextStep === "new")) ||
+          (previousStep === "mode" && nextStep === "new"));
       if (
         navigation.state.get().screen !== page ||
         !inView() ||
-        position?.editor ||
+        (position?.editor && !registrationStep) ||
         (position?.sessionId
           ? target.sessionId !== position.sessionId || !target.editor
           : Boolean(target.sessionId && target.editor))
@@ -167,10 +189,17 @@ const carbonationRoute = computed<CarbonationNavigation | undefined>(() => {
     confirmed(sessionId) {
       navigation.whenAttached(() => {
         const currentPage = carbonationScreen(navigation.state.get().screen);
-        if (!currentPage || currentPage.planningKey !== originKey) return;
+        if (!currentPage || currentPage !== page || currentPage.planningKey !== originKey) return;
         if (!sessionId) props.back(originKey);
         else if (!currentPage.carbonation.sessionId) {
-          navigation.replace({ ...currentPage, carbonation: { sessionId } }, undefined, true);
+          const { entries, cursor } = navigation.state.get();
+          const target = { ...currentPage, carbonation: { sessionId } };
+          if (entries[cursor - 1]?.key === originKey) {
+            navigation.replace(target, undefined, true);
+          } else {
+            confirmedCarbonation = { originKey, screen: target };
+            props.back(originKey);
+          }
         } else if (currentPage.carbonation.editor) props.back();
       });
     },

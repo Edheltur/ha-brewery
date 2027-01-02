@@ -144,9 +144,9 @@ async function carbonation(browser, width, language, theme, batch) {
     });
     if (completed) {
       await newSession.click();
-      await panel.locator("form").waitFor();
+      await panel.getByText(ru ? "Прайминг" : "Priming", { exact: true }).waitFor();
       await state.waitFor({ state: "detached" });
-      await panel.getByRole("button", { name: ru ? "Отмена" : "Cancel", exact: true }).click();
+      await card.locator(".navigation ha-button").first().click();
       await state.waitFor();
     } else {
       assert.equal(await newSession.count(), 0);

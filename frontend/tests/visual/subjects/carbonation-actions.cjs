@@ -531,6 +531,12 @@ module.exports = {
       await card.locator("#batch-tab-carbonation").click();
       await checkLabel(await action("new"));
       await click("new");
+      for (const key of ["forced", "process_continuous"]) {
+        await editor
+          .locator('ha-list-item-button [slot="headline"]')
+          .getByText(await label(key), { exact: true })
+          .click();
+      }
       await checkLabel(await action("start", form));
       await form.locator('[data-form-field="started"] input').fill("2026-10-23T12:15:23");
       await click("start", form);

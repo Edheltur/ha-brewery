@@ -60,6 +60,7 @@ import type {
   CarbonationNavigation,
   CarbonationPosition,
   SessionEditor,
+  RegistrationStep,
 } from "./carbonation-navigation";
 
 type Result = Commands["brewery/carbonation/get"]["result"];
@@ -130,6 +131,22 @@ const t = (key: string) =>
 const volumeUnit = computed(() => t("unit_liter"));
 const pressureUnit = computed(() => t("unit_bar"));
 const fieldLabel = (key: string) => t(key)?.replace(/, (?:bar|бар|°C|vols|L|л|g|г)$/i, "");
+const registrationStep = ref<RegistrationStep>();
+const selectionHeading = useTemplateRef<HTMLElement>("selectionHeading");
+const selectionList = useTemplateRef<HTMLElement>("selectionList");
+const registrationDraft = shallowRef<{
+  method: Session["method"];
+  fields?: Fields;
+  fieldMethod?: Session["method"];
+  explicitVolume?: boolean;
+  explicitTemperature?: boolean;
+  priming?: typeof primingDraft.value;
+}>();
+const methods = [
+  { value: "forced", label: "forced", icon: "mdi:gas-cylinder" },
+  { value: "spunding", label: "spunding_method", icon: "mdi:gauge" },
+  { value: "priming", label: "priming", icon: "mdi:bottle-soda-classic-outline" },
+] as const;
 const form = ref<"new" | "historical" | SessionEditor>();
 const newForm = computed(() => form.value === "new" || form.value === "historical");
 const registrationHost = useTemplateRef<HTMLElement>("registrationHost");
@@ -217,12 +234,18 @@ function openPosition(position: CarbonationPosition) {
 function cancelEditor() {
   if (props.navigation && !reviewedConflict.value) props.navigation.back();
   else {
+    const discardRegistration = reviewedConflict.value && registrationStep.value === "new";
     closeForm();
     props.navigation?.markWrite(false);
-    if (!blocked.value && props.navigation?.position?.editor) props.navigation.back();
+    if (!blocked.value && props.navigation?.position?.editor) {
+      if (discardRegistration) props.navigation.list();
+      else props.navigation.back();
+    }
   }
 }
 function confirmPosition(id?: string) {
+  registrationDraft.value = undefined;
+  registrationStep.value = undefined;
   closeForm(true);
   pending.value = false;
   selected.value = id;
@@ -1102,7 +1125,10 @@ function visibleIdentity(row: Session) {
 function identitySuffix(row: Session) {
   const label = visibleIdentity(row);
   const peers = sessions.value.filter(
-    (peer) => peer.id !== row.id && visibleIdentity(peer) === label,
+    (peer) =>
+      peer.id !== row.id &&
+      (visibleIdentity(peer) === label ||
+        (listTitle(peer) === listTitle(row) && listSummary(peer) === listSummary(row))),
   );
   if (!peers.length) return "";
   let length = 4;
@@ -1119,16 +1145,29 @@ function identity(row: Session) {
   return visibleIdentity(row) + identitySuffix(row);
 }
 
-function listEquipment(row: Session) {
-  if (!row.started_at) return "";
-  const current = (assignment: { ended_at?: string }) => row.ended_at || !assignment.ended_at;
-  const valve = row.spunding_assignments?.findLast(current);
-  const sensor = row.temperature_assignments?.findLast(current);
-  const device = snapshot.value?.devices.find((item) => item.id === valve?.source_id);
+function listTitle(row: Session) {
+  return row.destination?.trim() || methodLabel(row);
+}
+
+function methodLabel(row: Session) {
+  return t(row.method === "spunding" ? "spunding_method" : row.method);
+}
+
+function forcedModeLabel(row: Session) {
+  const mode = processFor(row)?.mode;
+  return mode && t(`process_${mode}`);
+}
+
+function listSummary(row: Session) {
   return [
-    device?.name ?? valve?.source_id,
-    sensor &&
-      (hass.value?.states?.[sensor.source_id]?.attributes?.friendly_name || sensor.source_id),
+    row.destination?.trim() && methodLabel(row),
+    row.method === "forced" && forcedModeLabel(row),
+    row.volume_l === undefined
+      ? undefined
+      : `${formatNumber(row.volume_l, "l")} ${volumeUnit.value ?? ""}`,
+    row.target_vols === undefined
+      ? undefined
+      : `${fieldLabel("target")} · ${formatNumber(row.target_vols, "vols")} vols`,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -1291,16 +1330,42 @@ function newSessionId() {
   return id;
 }
 
-const activeProcess = computed(() => {
-  const id = session.value?.id;
-  if (id === undefined) return undefined;
-  const processes = spunding.value
-    ? snapshot.value?.spunding_processes
-    : snapshot.value?.forced_processes;
-  return session.value?.method === "priming"
-    ? snapshot.value?.priming_processes?.[id]
-    : processes?.[id];
-});
+function processFor(row: Session) {
+  const processes =
+    row.method === "priming"
+      ? snapshot.value?.priming_processes
+      : row.method === "spunding"
+        ? snapshot.value?.spunding_processes
+        : snapshot.value?.forced_processes;
+  return processes?.[row.id];
+}
+const activeProcess = computed(() => session.value && processFor(session.value));
+
+const listClock = ref<string>();
+watch(
+  () =>
+    props.visible &&
+    !props.navigation?.position &&
+    sessions.value.some((row) => row.started_at && !row.ended_at && processFor(row)?.entered_at),
+  (visible, _, onCleanup) => {
+    if (!visible) return;
+    listClock.value = now();
+    const update = window.setInterval(() => (listClock.value = now()), 60_000);
+    onCleanup(() => window.clearInterval(update));
+  },
+);
+
+function listStatus(row: Session) {
+  const process = row.started_at && !row.ended_at ? processFor(row) : undefined;
+  return [
+    status(row),
+    row.ended_at && `${t("ended_at")} · ${formatTime(row.ended_at)}`,
+    process?.stage && t(`process_${process.stage}`),
+    process?.stage && process.entered_at && duration(process.entered_at, listClock.value),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
 const primerAddedAt = computed(
   () =>
     session.value?.process_execution?.entries.find(({ command }) => command === "confirm_primer")
@@ -1521,6 +1586,8 @@ watch(
     uncertain.value = false;
     form.value = undefined;
     fields.value = undefined;
+    registrationDraft.value = undefined;
+    registrationStep.value = undefined;
     fact.value = undefined;
   },
 );
@@ -1560,10 +1627,10 @@ watch(
   { flush: "sync" },
 );
 watch(
-  [selected, form, fact],
-  ([id, mode, reading], [previousId, previousMode, previousReading]) => {
+  [selected, form, fact, registrationStep],
+  ([id, mode, reading, step], [previousId, previousMode, previousReading, previousStep]) => {
     if (!props.visible) return;
-    if (!id && !mode && (previousId || previousMode)) {
+    if (!id && !mode && !step && (previousId || previousMode || previousStep)) {
       const trigger =
         (previousId &&
           sessionList.value?.querySelector<HTMLElement>(
@@ -1572,17 +1639,18 @@ watch(
         (listActions.value?.$el.querySelector(listTrigger) as HTMLElement | undefined);
       const attempt = entrySequence;
       if (trigger) {
-        const isCurrent = () => {
-          const root = trigger.getRootNode();
-          return (
-            props.visible &&
-            attempt === entrySequence &&
-            !selected.value &&
-            !form.value &&
-            (actionFocusAvailable(trigger) ||
-              (root instanceof ShadowRoot && root.activeElement === heading.value))
-          );
-        };
+        const root = trigger.getRootNode();
+        const focusOnReturn = root instanceof ShadowRoot ? root.activeElement : undefined;
+        const isCurrent = () =>
+          props.visible &&
+          attempt === entrySequence &&
+          !selected.value &&
+          !form.value &&
+          !registrationStep.value &&
+          (actionFocusAvailable(trigger) ||
+            (root instanceof ShadowRoot &&
+              (root.activeElement === heading.value ||
+                (previousStep !== undefined && root.activeElement === focusOnReturn))));
         if (previousId && sessionList.value?.contains(trigger)) {
           void (async () => {
             await (trigger as HTMLElement & { updateComplete?: Promise<unknown> }).updateComplete;
@@ -1657,8 +1725,29 @@ async function createSession(mode: "new" | "historical") {
     !snapshot.value
   )
     return;
-  if (props.navigation) openPosition({ editor: { kind: mode } });
-  else enter(mode, true);
+  if (!props.navigation) {
+    enter(mode, true);
+  } else if (mode === "historical") {
+    openPosition({ editor: { kind: mode } });
+  } else {
+    registrationDraft.value = { method: "forced" };
+    bottleVolume.value = "";
+    forcedMode.value = "continuous";
+    openPosition({ editor: { kind: soda.value ? "mode" : "method" } });
+  }
+}
+
+function chooseRegistrationMethod(next: Session["method"]) {
+  const draft = registrationDraft.value;
+  if (!draft || blocked.value) return;
+  registrationDraft.value = { ...draft, method: next };
+  openPosition({ editor: { kind: next === "forced" ? "mode" : "new" } });
+}
+
+function chooseRegistrationMode(next: (typeof startModeOptions)[number]) {
+  if (!registrationDraft.value || blocked.value) return;
+  forcedMode.value = next;
+  openPosition({ editor: { kind: "new" } });
 }
 
 function enter(
@@ -1673,7 +1762,8 @@ function enter(
   if (!snapshot.value || pending.value || uncertain.value) return;
   draftRevision.value = snapshot.value.revision;
   const row = mode === "new" || mode === "historical" ? undefined : session.value;
-  method.value = row?.method ?? "forced";
+  const draft = mode === "new" ? registrationDraft.value : undefined;
+  method.value = row?.method ?? draft?.method ?? "forced";
   primingDraft.value = {
     primer: "sucrose",
     source: "unknown",
@@ -1711,6 +1801,26 @@ function enter(
     finalGasFraction: text(row?.final_measurements?.co2_fraction),
     note: row?.final_measurements?.note ?? "",
   };
+  if (draft) {
+    if (method.value === "priming") fields.value.volume = "";
+    if (draft.fields) {
+      const { destination, target, started, volume } = draft.fields;
+      if (draft.fieldMethod === method.value) {
+        fields.value = { ...draft.fields };
+        explicitTemperature.value = Boolean(draft.explicitTemperature);
+        if (draft.priming) primingDraft.value = draft.priming;
+      } else {
+        Object.assign(fields.value, { destination, target, started });
+        if (draft.explicitVolume) fields.value.volume = volume;
+        if (draft.fieldMethod !== "priming" && method.value !== "priming") {
+          const { temperature, sensor, valve } = draft.fields;
+          Object.assign(fields.value, { temperature, sensor, valve });
+          explicitTemperature.value = Boolean(draft.explicitTemperature);
+        }
+      }
+      explicitVolume.value = Boolean(draft.explicitVolume);
+    }
+  }
   const dates: FormDefinition = { schema: [], data: {} };
   if (
     !row?.process_execution &&
@@ -2597,6 +2707,26 @@ async function restorePosition(position = props.navigation?.position, verify = f
   if (routeRead.value === "pending") ++readSequence;
   const prepared = position !== undefined && position === preparedPosition;
   preparedPosition = undefined;
+  const kind = position?.editor?.kind;
+  const step = kind === "method" || kind === "mode" || kind === "new" ? kind : undefined;
+  if (registrationDraft.value && step && form.value === "new" && fields.value) {
+    registrationDraft.value = {
+      method: method.value,
+      fieldMethod: method.value,
+      fields: { ...fields.value },
+      explicitVolume: explicitVolume.value,
+      explicitTemperature: explicitTemperature.value,
+      priming: { ...primingDraft.value },
+    };
+  }
+  const previousStep = registrationStep.value;
+  registrationStep.value = undefined;
+  if (!step) registrationDraft.value = undefined;
+  if (step && !registrationDraft.value) {
+    closeForm(true);
+    props.navigation?.list();
+    return;
+  }
   closeForm(true);
   routeRead.value = undefined;
   missingRoute.value = false;
@@ -2605,7 +2735,8 @@ async function restorePosition(position = props.navigation?.position, verify = f
     return;
   }
   const returningToSession = selected.value === position?.sessionId && !position?.editor;
-  if (verify || (!prepared && !returningToSession)) {
+  const liveSetup = step && snapshot.value && snapshot.value.revision >= parentRevisionFloor.value;
+  if (verify || (!prepared && !returningToSession && !liveSetup)) {
     selected.value = undefined;
     routeRead.value = "pending";
     const result = await read(verify ? "refresh" : "regular");
@@ -2643,7 +2774,30 @@ async function restorePosition(position = props.navigation?.position, verify = f
   }
   const editor = position?.editor;
   if (!editor) return;
-  if (editor.kind === "new" || editor.kind === "historical") {
+  if (editor.kind === "method" || editor.kind === "mode") {
+    registrationStep.value = editor.kind;
+    const returningChoice =
+      previousStep === "new" && editor.kind === "mode"
+        ? forcedMode.value
+        : previousStep && editor.kind === "method"
+          ? registrationDraft.value?.method
+          : undefined;
+    void nextTick(async () => {
+      const row =
+        returningChoice &&
+        selectionList.value?.querySelector<HTMLElement & { updateComplete?: Promise<unknown> }>(
+          `[data-choice="${returningChoice}"]`,
+        );
+      if (row) await row.updateComplete;
+      if (attempt === entrySequence) {
+        const control = row
+          ? row.shadowRoot?.querySelector<HTMLElement>("button, [tabindex]")
+          : undefined;
+        (control ?? selectionHeading.value)?.focus({ preventScroll: true });
+      }
+    });
+  } else if (editor.kind === "new" || editor.kind === "historical") {
+    registrationStep.value = editor.kind === "new" ? "new" : undefined;
     enter(editor.kind, true);
   } else if (pendingReadback.value?.id === row?.id && pendingReadback.value) {
     props.navigation?.back();
@@ -2703,7 +2857,7 @@ function acknowledgeInterrupted() {
   <div v-if="components === 'ready' && error">
     <p role="alert">{{ t(error) }}</p>
     <ha-button
-      v-if="uncertain && !reviewedConflict"
+      v-if="uncertain && (!reviewedConflict || registrationStep === 'new')"
       :disabled.prop="pending || explicitRead !== undefined"
       :aria-busy="explicitRead !== undefined"
       :loading.prop="showReadRetry"
@@ -2711,7 +2865,11 @@ function acknowledgeInterrupted() {
     >
       {{ t("retry") }}
     </ha-button>
-    <ha-button v-if="reviewedConflict" @click="cancelEditor()" :disabled.prop="pending">
+    <ha-button
+      v-if="reviewedConflict"
+      @click="cancelEditor()"
+      :disabled.prop="pending || explicitRead !== undefined"
+    >
       {{ t("discard_draft") }}
     </ha-button>
   </div>
@@ -2748,7 +2906,7 @@ function acknowledgeInterrupted() {
     :disabled="blocked || Boolean(selected && pendingReadback?.id === selected)"
   >
     <h3 ref="heading" tabindex="-1">{{ t("heading") }}</h3>
-    <template v-if="!session && !form && !routeRead">
+    <template v-if="!session && !form && !routeRead && !registrationStep">
       <ha-list-base v-if="sessions.length" ref="sessionList" :aria-label="t('heading')">
         <ha-list-item-button
           v-for="row in sessions"
@@ -2758,39 +2916,10 @@ function acknowledgeInterrupted() {
           @click="openSession(row.id)"
         >
           <ha-icon slot="start" :icon="statusIcons[statusKey(row)]" aria-hidden="true" />
-          <span slot="headline">
-            {{
-              row.destination?.trim() ||
-              t(row.method === "spunding" ? "spunding_method" : row.method)
-            }}{{ identitySuffix(row) }}
-          </span>
+          <span slot="headline">{{ listTitle(row) }}{{ identitySuffix(row) }}</span>
           <span slot="supporting-text" class="session-list-summary">
-            <span>
-              <template v-if="row.destination?.trim()">
-                {{ t(row.method === "spunding" ? "spunding_method" : row.method) }}
-              </template>
-              <template v-if="row.volume_l !== undefined">
-                {{ row.destination?.trim() ? " · " : "" }}{{ formatNumber(row.volume_l, "l") }}
-                {{ volumeUnit }}
-              </template>
-              <template v-if="row.target_vols !== undefined">
-                {{ row.destination?.trim() || row.volume_l !== undefined ? " · " : "" }}
-                {{ fieldLabel("target") }} · {{ formatNumber(row.target_vols, "vols") }} vols
-              </template>
-            </span>
-            <span>
-              {{ status(row) }}
-              <template v-if="row.started_at">
-                · {{ formatTime(row.started_at) }} · {{ duration(row.started_at, row.ended_at) }}
-              </template>
-              <template v-else-if="row.ended_at">
-                · {{ t("ended_at") }} · {{ formatTime(row.ended_at) }}
-              </template>
-            </span>
-            <span v-if="listEquipment(row)">{{ listEquipment(row) }}</span>
-            <span v-if="row.started_at && row.ended_at && row.method !== 'priming'">
-              {{ fieldLabel("estimate") }} · {{ finalEstimateLabel(row) }}
-            </span>
+            <span v-if="listSummary(row)">{{ listSummary(row) }}</span>
+            <span>{{ listStatus(row) }}</span>
           </span>
           <ha-icon slot="end" icon="mdi:chevron-right" aria-hidden="true" />
         </ha-list-item-button>
@@ -2820,6 +2949,43 @@ function acknowledgeInterrupted() {
           </MoreActions>
         </template>
       </BatchActionRow>
+    </template>
+    <template v-if="registrationStep === 'method' || registrationStep === 'mode'">
+      <h4 ref="selectionHeading" tabindex="-1">
+        {{ t(registrationStep === "method" ? "priming_method" : "process_mode") }}
+      </h4>
+      <ha-list-base
+        ref="selectionList"
+        :aria-label="t(registrationStep === 'method' ? 'priming_method' : 'process_mode')"
+      >
+        <template v-if="registrationStep === 'method'">
+          <ha-list-item-button
+            v-for="choice in methods"
+            :key="choice.value"
+            v-bind="{ 'data-choice': choice.value }"
+            :aria-label="t(choice.label)"
+            :disabled.prop="blocked"
+            @click="chooseRegistrationMethod(choice.value)"
+          >
+            <ha-icon slot="start" :icon="choice.icon" aria-hidden="true" />
+            <span slot="headline">{{ t(choice.label) }}</span>
+            <span slot="supporting-text">{{ t(`choose_${choice.value}_hint`) }}</span>
+          </ha-list-item-button>
+        </template>
+        <template v-else>
+          <ha-list-item-button
+            v-for="choice in startModeOptions"
+            :key="choice"
+            v-bind="{ 'data-choice': choice }"
+            :aria-label="t(`process_${choice}`)"
+            :disabled.prop="blocked"
+            @click="chooseRegistrationMode(choice)"
+          >
+            <span slot="headline">{{ t(`process_${choice}`) }}</span>
+            <span slot="supporting-text">{{ t(`choose_${choice}_hint`) }}</span>
+          </ha-list-item-button>
+        </template>
+      </ha-list-base>
     </template>
     <template v-if="session">
       <ha-button
@@ -3666,6 +3832,10 @@ function acknowledgeInterrupted() {
       </div>
     </div>
 
+    <h4 v-if="registrationStep === 'new' && form === 'new'">
+      {{ t(method === "spunding" ? "spunding_method" : method) }}
+      <template v-if="method === 'forced'"> · {{ t(`process_${forcedMode}`) }}</template>
+    </h4>
     <BreweryForm
       v-if="fields && form && dateDefinition && hass"
       :definition="dateDefinition"
@@ -3718,7 +3888,7 @@ function acknowledgeInterrupted() {
             :disabled="blocked"
             @input="fields.targetGasFraction = $event"
           />
-          <template v-if="newForm && !soda">
+          <template v-if="newForm && !soda && !registrationStep">
             <p v-if="methodControls === 'error'" role="alert">
               {{ i18n.t("ui.states.component_unavailable") }}
             </p>
@@ -3739,7 +3909,12 @@ function acknowledgeInterrupted() {
             </template>
           </template>
           <ha-selector
-            v-if="form === 'new' && method === 'forced' && snapshot?.forced_processes"
+            v-if="
+              form === 'new' &&
+              method === 'forced' &&
+              snapshot?.forced_processes &&
+              !registrationStep
+            "
             :label.prop="t('process_mode')"
             name="forced-mode"
             :required.prop="true"

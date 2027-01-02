@@ -423,6 +423,10 @@ async function main() {
       await card
         .getByRole("button", { name: ru ? "Новый сеанс" : "New session", exact: true })
         .click();
+      await card
+        .locator('ha-list-item-button [slot="headline"]')
+        .getByText(ru ? "Постоянная подача" : "Continuous supply", { exact: true })
+        .click();
       const temperature = card.getByLabel(
         ru
           ? /Температура (пива|воды)|^Температура$/
