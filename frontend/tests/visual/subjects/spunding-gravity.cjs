@@ -1,10 +1,174 @@
 const assert = require("node:assert/strict");
 
+function installWorkflow(node) {
+  const client = window.spundingFixtureClient;
+  const started = "2026-10-25T01:00:00Z";
+  const measured = "2026-10-25T01:30:00Z";
+  const entity = "sensor.portion_a_sg";
+  const temperature = "sensor.portion_a_temperature_long_sensor_name_for_cellar_history";
+  const other = {
+    id: "other",
+    method: "spunding",
+    started_at: started,
+    destination: "Portion B",
+    facts: [],
+  };
+  const portions = [other];
+  const requests = [];
+  const results = [];
+  const readbacks = [];
+  let revision = 5;
+  const stageByCommand = {
+    start_spunding: "setting_spunding",
+    confirm_spunding: "spunding",
+    check: "checking",
+    continue_spunding: "spunding",
+    finish: "completed",
+  };
+  window.spundingRun = { requests, results, readbacks };
+  const projection = (row) => {
+    const entry = row.process_execution?.entries.at(-1);
+    if (!entry)
+      return {
+        commands: [
+          { name: "adopt_spunding", stages: ["setting_spunding", "spunding", "checking"] },
+        ],
+      };
+    const skipped = row.facts?.some((fact) => fact.stage_entry_id === entry.id)
+      ? []
+      : ["check_pressure"];
+    const commands = {
+      setting_spunding: [{ name: "confirm_spunding" }],
+      spunding: [{ name: "check" }],
+      checking: [
+        { name: "continue_spunding", skipped_actions: skipped },
+        { name: "finish", skipped_actions: skipped },
+      ],
+      completed: [],
+    };
+    return { stage: entry.stage, entered_at: entry.at, commands: commands[entry.stage] };
+  };
+  const workflowSnapshot = (id) =>
+    structuredClone({
+      revision,
+      devices: [],
+      transferred_volume_l: 30,
+      batch: {
+        id,
+        brew: {
+          journal: [
+            {
+              type: "transfer",
+              id: "anchor-a",
+              name: "Portion A",
+              fermentation_batch_id: "a",
+              fermentation_entry_id: "entry-a",
+            },
+          ],
+        },
+        carbonations: portions,
+      },
+      spunding_processes: Object.fromEntries(portions.map((row) => [row.id, projection(row)])),
+    });
+  const forWorkflow = (wire) => {
+    const message = JSON.parse(JSON.stringify(wire));
+    const { type, batch_id, session_id, command, payload, session, expected_revision } = message;
+    requests.push(structuredClone(message));
+    if (type.endsWith("/get")) {
+      const result = workflowSnapshot(batch_id);
+      readbacks.push(result);
+      return result;
+    }
+    if (expected_revision !== revision) throw Error("Unexpected spunding revision");
+    const index = portions.findIndex((row) => row.id === session_id);
+    const row = index < 0 ? structuredClone(payload.session) : portions[index];
+    const at = new Date().toISOString();
+    const previous = row.process_execution?.entries.at(-1);
+    if (type.endsWith("/save")) {
+      const fact = { ...session.facts.at(-1) };
+      if (previous?.stage === "checking" && fact.kind === "pressure_reading")
+        fact.stage_entry_id = previous.id;
+      portions[index] = { ...session, facts: [...session.facts.slice(0, -1), fact] };
+    } else {
+      const stage = command === "adopt_spunding" ? payload.stage : stageByCommand[command];
+      if (!stage) throw Error("Unexpected spunding command");
+      const reading =
+        previous && row.facts?.findLast((fact) => fact.stage_entry_id === previous.id);
+      const skipped = previous?.stage === "checking" && !reading ? ["check_pressure"] : [];
+      const entry = { id: payload.entry_id, stage, at, command, skipped };
+      if (command === "confirm_spunding" && payload.pressure_bar !== undefined) {
+        entry.effect_fact = {
+          id: "setup-setting",
+          at,
+          kind: "spunding_setting",
+          pressure_bar: payload.pressure_bar,
+        };
+        (row.facts ??= []).push(entry.effect_fact);
+      }
+      if (command === "finish") {
+        row.ended_at = at;
+        row.final_measurements = reading
+          ? { pressure_bar: reading.pressure_bar, temperature_c: reading.temperature_c }
+          : {};
+        if (payload.note) row.final_measurements.note = payload.note;
+        if (reading) entry.final_fact = reading;
+      }
+      (row.process_execution ??= {
+        process: { initial_stage: "preparing", stages: [] },
+        entries: [],
+      }).entries.push(entry);
+      if (index < 0) portions.push(row);
+    }
+    revision++;
+    const response = workflowSnapshot(batch_id);
+    results.push(response);
+    return response;
+  };
+  node.hass = {
+    ...client,
+    states: {
+      [entity]: { state: "1.0192", last_updated: measured },
+      [temperature]: {
+        state: "12.5",
+        last_updated: new Date().toISOString(),
+        attributes: { device_class: "temperature", unit_of_measurement: "°C" },
+      },
+    },
+    async callWS(message) {
+      if (/^brewery\/carbonation\/(get|save|execute)$/.test(message.type))
+        return forWorkflow(message);
+      if (message.type === "fermentation/batches")
+        return {
+          recorder: false,
+          batches: [
+            {
+              id: "a",
+              device: "a-device",
+              roles: { sg: entity, temperature },
+              start: Date.parse(started) / 1000,
+              end: null,
+            },
+          ],
+        };
+      return client.callWS(message);
+    },
+  };
+}
+
 module.exports = {
-  async open(page, url, language, dark, precision = false, themeTransitions = false) {
+  async open(
+    page,
+    url,
+    language,
+    dark,
+    precision = false,
+    themeTransitions = false,
+    workflow = false,
+  ) {
     assert.ok(!themeTransitions || precision);
     const params = new URLSearchParams({ batch: "completed", lang: language, primingVisual: "" });
     if (dark) params.set("dark", "");
+    if (workflow) params.set("carbonationNavigation", "");
     await page.addInitScript((precision) => {
       if (precision) {
         window.precisionCharts = {};
@@ -57,6 +221,19 @@ module.exports = {
         node.style.setProperty("--ha-font-size-m", "20px");
       });
     }
+    const openEditor = async () => {
+      await card.locator(".batches ha-list-item-button").first().click();
+      await card.locator("#batch-tab-carbonation").click();
+      return {
+        card,
+        editor: card.locator("fieldset.carbonation"),
+        label: (key) => page.evaluate((name) => fixture.message(`carbonation.${name}`), key),
+      };
+    };
+    if (workflow) {
+      await card.evaluate(installWorkflow);
+      return openEditor();
+    }
     await card.evaluate((node, precision) => {
       const client = window.spundingFixtureClient;
       const entity = "sensor.portion_a_sg";
@@ -94,7 +271,11 @@ module.exports = {
             if (precision)
               response.regulator_intervals = {
                 "spunding-a": [
-                  { started_at: started, ended_at: "2026-10-25T01:15:00Z", pressure_bar: 0.454321 },
+                  {
+                    started_at: started,
+                    ended_at: "2026-10-25T01:15:00Z",
+                    pressure_bar: 0.454321,
+                  },
                   {
                     started_at: "2026-10-25T01:45:00Z",
                     ended_at: "2026-10-25T02:15:00Z",
@@ -198,10 +379,7 @@ module.exports = {
         },
       };
     }, precision);
-    await card.locator(".batches ha-list-item-button").first().click();
-    await card.locator("#batch-tab-carbonation").click();
-    const editor = card.locator("fieldset.carbonation");
-    const label = (key) => page.evaluate((name) => fixture.message(`carbonation.${name}`), key);
+    const { editor, label } = await openEditor();
     await editor.getByRole("button", { name: await label("new"), exact: true }).click();
     await editor.getByRole("button", { name: await label("cancel"), exact: true }).click();
     await editor
@@ -531,6 +709,263 @@ module.exports = {
       }
     }
     return { card, check };
+  },
+  async workflow(page, url, language) {
+    page.setDefaultTimeout(9000);
+    const { card, editor, label } = await this.open(page, url, language, false, false, false, true);
+    const button = async (key) =>
+      editor.getByRole("button", { name: await label(key), exact: true });
+    const text = async (key) => editor.getByText(await label(key), { exact: true });
+    const click = async (key) => (await button(key)).click();
+    const metric = async (key) =>
+      editor
+        .locator(".metric-card")
+        .filter({ has: page.getByText(await label(key), { exact: true }) })
+        .locator("dd")
+        .first();
+    const field = async (key) => editor.getByLabel(await label(key), { exact: true });
+    const choose = async (name, value) => {
+      const selector = editor
+        .locator(".fields > ha-selector")
+        .nth(["method", "fermentation-anchor"].indexOf(name))
+        .locator("ha-select");
+      await selector.locator("ha-picker-field").getByRole("button").click();
+      const option = await selector.evaluate(
+        (node, value) => node.options.find((item) => item.value === value).label,
+        value,
+      );
+      await selector.locator("ha-dropdown-item").getByText(option, { exact: true }).click();
+    };
+    const writes = () =>
+      page.evaluate(() => window.spundingRun.requests.filter((msg) => !msg.type.endsWith("/get")));
+    const fact = async (kind, fields, inMenu = false) => {
+      if (inMenu)
+        await editor
+          .locator("ha-dropdown-item")
+          .getByText(await label(kind), { exact: true })
+          .click();
+      else await click(kind);
+      const form = editor.locator("form");
+      await form.waitFor();
+      for (const [pattern, value] of fields) await form.getByLabel(pattern).fill(value);
+      await click("save");
+      await form.waitFor({ state: "hidden" });
+    };
+    const temperature = language === "ru" ? /^Температура пива/ : /^Beer temperature/;
+    const pressure = language === "ru" ? /^Избыточное давление/ : /^Gauge pressure/;
+    const actions = (key) => editor.getByRole("button", { name: key, exact: true }).click();
+    const confirmSetup = async (value) => {
+      await click("process_confirm_spunding");
+      const control = await field("spunding_setting");
+      await control.waitFor();
+      assert.ok(
+        await control.evaluate((node) => {
+          for (let host = node.getRootNode().host; host; host = host.getRootNode().host)
+            if (
+              host.localName === "ha-input" &&
+              customElements.get("ha-input") === host.constructor
+            )
+              return true;
+          return false;
+        }),
+      );
+      if (value !== undefined) await control.fill(value);
+      await click("process_confirm_spunding");
+      await (await button("process_check")).waitFor();
+    };
+    assert.ok(
+      [320, 360].includes(await card.evaluate((node) => node.getBoundingClientRect().width)),
+    );
+    await click("new");
+    await page.evaluate(() => registerPrimingControls());
+    await choose("method", "spunding");
+    await choose("fermentation-anchor", "anchor-a");
+    const equipment = editor.locator("form ha-expansion-panel").last();
+    await equipment.evaluate((node) => (node.expanded = true));
+    const sensor = equipment.locator("ha-selector");
+    await page.waitForFunction(
+      (element) =>
+        element.value === "sensor.portion_a_temperature_long_sensor_name_for_cellar_history",
+      await sensor.elementHandle(),
+      { timeout: 9000 },
+    );
+    const destination = editor.locator("form ha-input").first();
+    assert.equal(await destination.evaluate((node) => node.label), await label("destination"));
+    await destination.locator("input").fill("Portion A new");
+    await click("start");
+    await (await button("process_confirm_spunding")).waitFor();
+    const heading = editor.locator("h4");
+    assert.match(await heading.innerText(), /Portion A new/);
+    await editor
+      .getByText(/1[.,]0192/)
+      .first()
+      .waitFor();
+    await (await text("linked_gravity_freshness_unknown")).first().waitFor();
+    await editor
+      .getByText(/12[.,]5\s*°C/)
+      .first()
+      .waitFor();
+
+    await confirmSetup("0");
+    await fact("gravity_reading", [[new RegExp(await label("gravity_manual")), "1.023"]]);
+    await editor
+      .getByText(/1[.,]0230/)
+      .first()
+      .waitFor();
+    await (await button("spunding_setting")).click();
+    await editor.locator("form").getByLabel(pressure).fill("0.8");
+    await click("save");
+    await (await button("spunding_setting")).waitFor();
+    const overflow = await editor.evaluate((node) => node.scrollWidth - node.clientWidth);
+    assert.ok(overflow <= 1, `spunding controls overflow by ${overflow}px`);
+
+    await actions(await page.evaluate(() => fixture.message("brew.messages.more_actions")));
+    // This temperature is a separate manual fact and must not satisfy a pressure check.
+    await fact("temperature_reading", [[temperature, "14"]], true);
+    await click("process_check");
+    await (await button("process_continue_spunding")).waitFor();
+    await fact("pressure_reading", [
+      [pressure, "0"],
+      [temperature, "4"],
+    ]);
+    const pressureValue = await metric("last_pressure");
+    assert.match((await pressureValue.innerText()).trim(), /^0(?:[.,]0+)?\s*(bar|бар)$/);
+    await click("process_continue_spunding");
+    await (await button("process_check")).waitFor();
+    await click("process_check");
+    await (await button("process_finish")).waitFor();
+    assert.equal(
+      (await (await metric("last_pressure")).innerText()).trim(),
+      await label("unknown"),
+    );
+
+    await click("process_finish");
+    await (await text("process_warning")).waitFor();
+    const note = editor.locator("ha-textarea textarea");
+    await note.fill("discard this note");
+    const beforeCancel = await writes();
+    await click("cancel");
+    assert.deepEqual(await writes(), beforeCancel);
+    await fact("pressure_reading", [
+      [pressure, "0"],
+      [temperature, "6"],
+    ]);
+    await click("process_finish");
+    assert.equal(await note.inputValue(), "");
+    await note.fill("final spunding note");
+    await click("process_finish");
+    await editor.getByText("final spunding note", { exact: true }).waitFor();
+    assert.equal(await (await text("process_warning")).count(), 0);
+    const back = card.locator(".navigation ha-button").first();
+    await back.click();
+    await editor.locator("ha-list-item-button").filter({ hasText: "Portion A new" }).waitFor();
+    await page.evaluate(() => history.forward());
+    await editor.getByText("final spunding note", { exact: true }).waitFor();
+
+    const otherBeforeAdoption = await page.evaluate(
+      () => window.spundingRun.results.at(-1).batch.carbonations[0],
+    );
+    assert.deepEqual(otherBeforeAdoption, {
+      id: "other",
+      method: "spunding",
+      started_at: "2026-10-25T01:00:00Z",
+      destination: "Portion B",
+      facts: [],
+    });
+    await back.click();
+    await editor.locator("ha-list-item-button").filter({ hasText: "Portion B" }).click();
+    await click("process_adopt_spunding");
+    await click("process_setting_spunding");
+    await confirmSetup();
+    assert.equal(
+      (await (await metric("recorded_spunding_setting")).innerText()).trim(),
+      await label("unknown"),
+    );
+
+    const { requests, results, readbacks } = await page.evaluate(() =>
+      structuredClone(window.spundingRun),
+    );
+    const sent = await writes();
+    assert.deepEqual(
+      sent.map((msg) => msg.command ?? "save"),
+      [
+        "start_spunding",
+        "confirm_spunding",
+        "save",
+        "save",
+        "save",
+        "check",
+        "save",
+        "continue_spunding",
+        "check",
+        "save",
+        "finish",
+        "adopt_spunding",
+        "confirm_spunding",
+      ],
+    );
+    const id = sent[0].session_id;
+    assert.ok(id && id !== "other");
+    assert.deepEqual(
+      sent.map((msg) => [msg.session_id, msg.expected_revision]),
+      sent.map((_, index) => [index < 11 ? id : "other", 5 + index]),
+    );
+    const start = sent[0].payload.session;
+    assert.equal(start.method, "spunding");
+    assert.equal(start.fermentation_anchor_id, "anchor-a");
+    assert.deepEqual(start.facts, []);
+    assert.deepEqual(
+      start.temperature_assignments.map(({ source_id, started_at }) => [source_id, started_at]),
+      [["sensor.portion_a_temperature_long_sensor_name_for_cellar_history", start.started_at]],
+    );
+    assert.deepEqual(
+      sent
+        .filter((msg) => msg.session)
+        .map(({ session }) => {
+          const fact = session.facts.at(-1);
+          return [
+            fact.kind,
+            fact.pressure_bar ?? null,
+            fact.temperature_c ?? null,
+            fact.sg_20_20 ?? null,
+          ];
+        }),
+      [
+        ["gravity_reading", null, null, 1.023],
+        ["spunding_setting", 0.8, null, null],
+        ["temperature_reading", null, 14, null],
+        ["pressure_reading", 0, 4, null],
+        ["pressure_reading", 0, 6, null],
+      ],
+    );
+    assert.notEqual(sent[5].payload.entry_id, sent[8].payload.entry_id);
+    for (const [index, previous] of [
+      [1, 0],
+      [5, 1],
+      [7, 5],
+      [8, 7],
+      [10, 8],
+      [12, 11],
+    ]) {
+      assert.equal(sent[index].payload.from_entry_id, sent[previous].payload.entry_id);
+      assert.equal(sent[index].confirm_skips, false);
+    }
+    assert.equal(sent[1].payload.pressure_bar, 0);
+    assert.equal(sent[10].payload.note, "final spunding note");
+    assert.equal(sent[11].payload.stage, "setting_spunding");
+    assert.deepEqual(Object.keys(sent[12].payload).sort(), ["entry_id", "from_entry_id"]);
+    assert.deepEqual(results[10].batch.carbonations[1].final_measurements, {
+      pressure_bar: 0,
+      temperature_c: 6,
+      note: "final spunding note",
+    });
+    assert.deepEqual(results[12].batch.carbonations[0].facts, []);
+    assert.equal(requests.filter(({ type }) => type.endsWith("/get")).length, readbacks.length);
+    assert.deepEqual(
+      readbacks.findLast((snapshot) => snapshot.revision === 16),
+      results[10],
+    );
+    console.log("spunding-gravity", language, "EFSM controls and request sequence passed");
   },
   targets: {
     editor: { selector: "fieldset.carbonation", properties: ["width"] },

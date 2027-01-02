@@ -1,6 +1,7 @@
 """Directed spunding history through registered Home Assistant WebSocket commands."""
 
 import asyncio
+from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
@@ -10,6 +11,7 @@ from ws_support import WebSocketTestCase
 from custom_components import brewery
 from custom_components.brewery.adapters.websocket import STORAGE
 from custom_components.brewery.documents.catalog_projection import batch_summary
+from custom_components.brewery.documents.schema_loader import packaged_loader
 
 
 class SpundingSessionTest(WebSocketTestCase):
@@ -108,11 +110,53 @@ class SpundingSessionTest(WebSocketTestCase):
                 },
             ],
         }
-        unrelated = {**spunding, "fermentation_anchor_id": "another-batch"}
-        self.assertEqual(
-            (await save(unrelated, revision))["error"]["code"], "invalid_carbonation"
-        )
+
+        async def start(session, name="start_spunding"):
+            return await command(
+                "execute",
+                session_id=session["id"],
+                command=name,
+                payload={"session": session},
+                expected_revision=revision,
+                confirm_skips=False,
+            )
+
+        for candidate, name, reason in (
+            (
+                {
+                    **spunding,
+                    "id": "invalid-anchor",
+                    "fermentation_anchor_id": "another-batch",
+                },
+                "start_spunding",
+                "Expected a linked fermentation of this batch",
+            ),
+            (
+                {**spunding, "id": "invalid-forced", "method": "forced"},
+                "start_continuous",
+                "Manual gravity belongs to a spunding session",
+            ),
+        ):
+            with self.subTest(candidate=candidate["id"]):
+                rejected = await start(candidate, name)
+                self.assertEqual(
+                    rejected["error"]["code"], "invalid_carbonation", rejected
+                )
+                self.assertEqual(rejected["error"]["message"], reason)
+                self.assertEqual((await command("get"))["result"], snapshot["result"])
         spunding["fermentation_anchor_id"] = transfer["id"]
+        started_reply = await start(
+            {**spunding, "id": "linked-portion", "facts": spunding["facts"][:2]}
+        )
+        self.assertTrue(started_reply["success"], started_reply)
+        linked = started_reply["result"]["batch"]["carbonations"][-1]
+        self.assertEqual(linked["fermentation_anchor_id"], transfer["id"])
+        self.assertEqual(linked["facts"], spunding["facts"][:2])
+        self.assertEqual(
+            linked["process_execution"]["entries"][0]["stage"], "setting_spunding"
+        )
+        self.assertEqual(started_reply["result"]["revision"], revision + 1)
+        revision = started_reply["result"]["revision"]
         empty = {**spunding, "facts": []}
         created = await save(empty, revision)
         self.assertTrue(created["success"], created)
@@ -137,16 +181,6 @@ class SpundingSessionTest(WebSocketTestCase):
             rejected = await save(invalid, revision)
             self.assertEqual(rejected["error"]["code"], "invalid_carbonation")
             self.assertEqual((await command("get"))["result"], empty_snapshot)
-        wrong_method = {
-            "id": "invalid-forced",
-            "method": "forced",
-            "started_at": started,
-            "facts": [spunding["facts"][1]],
-        }
-        self.assertEqual(
-            (await save(wrong_method, revision))["error"]["code"], "invalid_carbonation"
-        )
-        self.assertEqual((await command("get"))["result"], empty_snapshot)
         edited = await save({**empty, "started_at": transfer["occurred_at"]}, revision)
         self.assertTrue(edited["success"], edited)
         revision = edited["result"]["revision"]
@@ -187,7 +221,7 @@ class SpundingSessionTest(WebSocketTestCase):
         self.assertTrue(saved["success"], saved)
         readback = (await command("get"))["result"]
         self.assertEqual(readback["revision"], revision + 1)
-        self.assertEqual(readback["batch"]["carbonations"], [legacy, spunding])
+        self.assertEqual(readback["batch"]["carbonations"], [legacy, spunding, linked])
 
         revision = saved["result"]["revision"]
         spunding["ended_at"] = finished
@@ -215,7 +249,8 @@ class SpundingSessionTest(WebSocketTestCase):
         self.client = self._connect(admin=True)
         recovered = await command("get")
         self.assertEqual(
-            recovered["result"]["batch"]["carbonations"], [legacy, spunding, forced]
+            recovered["result"]["batch"]["carbonations"],
+            [legacy, spunding, linked, forced],
         )
 
     async def test_spunding_check_evidence_is_local_to_each_entry(self):
@@ -252,13 +287,17 @@ class SpundingSessionTest(WebSocketTestCase):
             ],
         )
 
-        async def execute(name, entry, payload=None, *, confirm=False, error=None):
+        async def execute(
+            name, entry, payload=None, *, confirm=False, error=None, revision=None
+        ):
             nonlocal snapshot
             parameters = {
                 "session_id": "portion",
                 "command": name,
                 "payload": {"entry_id": entry, **(payload or {})},
-                "expected_revision": snapshot["revision"],
+                "expected_revision": snapshot["revision"]
+                if revision is None
+                else revision,
                 "confirm_skips": confirm,
             }
             reply = await command("execute", **parameters)
@@ -270,6 +309,21 @@ class SpundingSessionTest(WebSocketTestCase):
             snapshot = reply["result"]
             self.assertEqual(snapshot["batch"]["carbonations"][0], legacy)
 
+        async def refuse_save(candidate, reason):
+            rejected = await command(
+                "save",
+                session_id=candidate["id"],
+                expected_revision=snapshot["revision"],
+                session=candidate,
+            )
+            self.assertEqual(rejected["error"]["code"], "invalid_carbonation", rejected)
+            self.assertEqual(rejected["error"]["message"], reason)
+            self.assertEqual((await command("get"))["result"], snapshot)
+
+        await refuse_save(
+            {"id": "portion", "method": "spunding", "started_at": legacy["started_at"]},
+            "Start the carbonation process through execute",
+        )
         await execute(
             "start_spunding",
             "setup",
@@ -285,8 +339,30 @@ class SpundingSessionTest(WebSocketTestCase):
             snapshot["spunding_processes"]["portion"]["commands"],
             [{"name": "confirm_spunding", "skipped_actions": []}],
         )
+        setup_revision = snapshot["revision"]
         await execute(
-            "confirm_spunding", "holding", {"from_entry_id": "setup", "pressure_bar": 0}
+            "confirm_spunding",
+            "holding",
+            {"from_entry_id": "setup", "pressure_bar": -1},
+            error="invalid_format",
+        )
+        await execute(
+            "confirm_spunding",
+            "holding",
+            {"from_entry_id": "setup", "pressure_bar": 0, "note": "unexpected"},
+            error="invalid_carbonation",
+        )
+        setting_payload = {"from_entry_id": "setup", "pressure_bar": 0}
+        await execute("confirm_spunding", "holding", setting_payload)
+        await execute(
+            "confirm_spunding",
+            "holding",
+            setting_payload,
+            revision=setup_revision,
+            error="revision_conflict",
+        )
+        await execute(
+            "confirm_spunding", "holding", setting_payload, error="invalid_carbonation"
         )
         portion = snapshot["batch"]["carbonations"][1]
         setting = portion["facts"][0]
@@ -296,6 +372,16 @@ class SpundingSessionTest(WebSocketTestCase):
         holding = portion["process_execution"]["entries"][-1]
         self.assertEqual(holding["effect_fact"], setting)
         self.assertEqual(holding["at"], setting["at"])
+
+        await refuse_save(
+            {**portion, "started_at": legacy["started_at"]},
+            "The process owns the session timeline",
+        )
+        forged = deepcopy(portion)
+        forged["process_execution"]["entries"][0]["id"] = "forged"
+        await refuse_save(
+            forged, "The carbonation process can only change through execute"
+        )
 
         await execute("check", "check-1", {"from_entry_id": "holding"})
         skips = [
@@ -394,6 +480,75 @@ class SpundingSessionTest(WebSocketTestCase):
             ],
             portion["process_execution"],
         )
+
+        reloaded = (await command("get"))["result"]["batch"]
+        loader = packaged_loader()
+        self.assertEqual(loader.batch_payload(reloaded), reloaded)
+        self.assertEqual(reloaded["carbonations"][1]["facts"], [setting])
+        for entry_id, fact_key, patch_values, skipped, reason in (
+            (
+                "holding",
+                "effect_fact",
+                {"kind": "pressure_reading"},
+                [],
+                "Invalid carbonation transition effect",
+            ),
+            (
+                "holding",
+                "effect_fact",
+                {"at": legacy["started_at"]},
+                [],
+                "Invalid carbonation transition effect",
+            ),
+            (
+                "holding",
+                "effect_fact",
+                {"stage_entry_id": "setup"},
+                [],
+                "Invalid carbonation transition effect",
+            ),
+            (
+                "holding-3",
+                "check_fact",
+                {"stage_entry_id": "check-1"},
+                [],
+                "Invalid carbonation check evidence",
+            ),
+            (
+                "holding-3",
+                "check_fact",
+                {"at": legacy["started_at"]},
+                [],
+                "Invalid carbonation check evidence",
+            ),
+            (
+                "holding-3",
+                "check_fact",
+                {"kind": "spunding_setting"},
+                [],
+                "Invalid carbonation check evidence",
+            ),
+            (
+                "holding-3",
+                "check_fact",
+                {},
+                ["check_pressure"],
+                "Invalid carbonation check evidence",
+            ),
+        ):
+            with self.subTest(entry=entry_id, patch=patch_values, skipped=skipped):
+                corrupt = deepcopy(reloaded)
+                entry = next(
+                    item
+                    for item in corrupt["carbonations"][1]["process_execution"][
+                        "entries"
+                    ]
+                    if item["id"] == entry_id
+                )
+                entry[fact_key].update(patch_values)
+                entry["skipped"] = skipped
+                with self.assertRaisesRegex(ValueError, reason):
+                    loader.batch_payload(corrupt)
 
         adopted = await command(
             "execute",

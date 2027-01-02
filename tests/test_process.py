@@ -109,8 +109,12 @@ class ProcessTest(unittest.TestCase):
             package = Path(temporary) / "brewery"
             copytree(DATA, package / "data")
             copytree(SCHEMAS, package / "schemas")
-            for family, graph in (("brewing", "all_grain"), ("carbonation", "forced")):
-                with self.subTest(family=family):
+            for family, graph in (
+                ("brewing", "all_grain"),
+                ("carbonation", "forced"),
+                ("carbonation", "spunding"),
+            ):
+                with self.subTest(family=family, graph=graph):
                     path = package / "data" / "processes" / family / f"{graph}.json"
                     original = path.read_text()
                     process = json.loads(original)
@@ -119,19 +123,33 @@ class ProcessTest(unittest.TestCase):
                         for command in process["stages"][0]["commands"]
                         if "to" in command
                     )
-                    transition.update(
-                        guard="/unknown_boolean", handler="not_registered"
-                    )
-                    nested = path.with_name("bad.json")
+                    if graph == "spunding":
+                        transition.update(guard="/continuous", handler="connect")
+                        nested = path
+                    else:
+                        transition.update(
+                            guard="/unknown_boolean", handler="not_registered"
+                        )
+                        nested = path.with_name("bad.json")
                     nested.write_text(json.dumps(process))
                     errors = io.StringIO()
                     with redirect_stderr(errors):
                         self.assertEqual(validate_catalogs(package), 1)
-                    self.assertIn(f"processes/{family}/bad.json", errors.getvalue())
-                    self.assertIn("unknown_boolean", errors.getvalue())
-                    self.assertIn("not_registered", errors.getvalue())
+                    self.assertIn(
+                        str(nested.relative_to(package / "data")), errors.getvalue()
+                    )
+                    self.assertIn(
+                        "/continuous" if graph == "spunding" else "unknown_boolean",
+                        errors.getvalue(),
+                    )
+                    self.assertIn(
+                        "unregistered transition handler 'connect'"
+                        if graph == "spunding"
+                        else "not_registered",
+                        errors.getvalue(),
+                    )
                     nested.unlink()
-                    path.unlink()
+                    path.unlink(missing_ok=True)
                     errors = io.StringIO()
                     with redirect_stderr(errors):
                         self.assertEqual(validate_catalogs(package), 1)

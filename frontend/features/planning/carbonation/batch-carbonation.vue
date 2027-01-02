@@ -1641,6 +1641,7 @@ function enter(
   mode: Exclude<NonNullable<typeof form.value>, "forced_mass" | "forced_actual">,
   routed = false,
 ) {
+  if (mode === "finish" && !editorAvailable(mode)) return;
   if (props.navigation && !routed && selected.value && mode !== "new" && mode !== "historical") {
     openPosition({ sessionId: selected.value, editor: { kind: mode } });
     return;
@@ -1996,6 +1997,10 @@ function assignments(
 function submit(dates: FormValues) {
   const values = fields.value;
   if (!values || !form.value || invalidAssignmentDate.value || invalidPrimingTime.value) return;
+  if (form.value === "finish" && !editorAvailable("finish")) {
+    confirmPosition(selected.value);
+    return;
+  }
   if (typeof dates.started === "string") values.started = dates.started;
   if (typeof dates.ended === "string") values.ended = dates.ended;
   try {
@@ -2511,7 +2516,11 @@ function editorAvailable(kind: SessionEditor) {
     case "equipment":
       return live.value;
     case "finish":
-      return live.value || Boolean(row.priming && !row.ended_at);
+      return (
+        !row.process_execution &&
+        !(row.method === "spunding" && activeProcess.value) &&
+        (live.value || Boolean(row.priming && !row.ended_at))
+      );
     case "edit":
       return row.method !== "priming";
     case "forced_mass":
@@ -2592,7 +2601,8 @@ async function restorePosition(position = props.navigation?.position, verify = f
       props.navigation?.back();
     else enterFact(editor.factKind, previous, true);
   } else if (!editorAvailable(editor.kind)) {
-    props.navigation?.back();
+    if (editor.kind === "finish") confirmPosition(row?.id);
+    else props.navigation?.back();
   } else if (editor.kind === "forced_mass" || editor.kind === "forced_actual")
     enterForced(editor.kind, true);
   else enter(editor.kind, true);
@@ -2622,7 +2632,9 @@ function acknowledgeInterrupted() {
     props.navigation?.interrupted
   ) {
     reviewedSnapshot.value = undefined;
-    props.navigation.markWrite(false);
+    if (props.navigation.position?.editor?.kind === "finish" && !editorAvailable("finish"))
+      confirmPosition(selected.value);
+    else props.navigation.markWrite(false);
   }
 }
 </script>
@@ -3285,11 +3297,7 @@ function acknowledgeInterrupted() {
         <BatchActionRow>
           <template #primary>
             <ha-button
-              v-if="
-                editorAvailable('finish') &&
-                !session.process_execution &&
-                !(spunding && activeProcess)
-              "
+              v-if="editorAvailable('finish')"
               class="brewery-button-wrap brewery-button-wrap-roomy"
               appearance="filled"
               variant="brand"
