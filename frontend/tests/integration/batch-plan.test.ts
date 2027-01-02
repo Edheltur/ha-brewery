@@ -3339,6 +3339,17 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     const readsBeforeSave = requests("brewery/batches/get").length;
     const writesBeforeSave = requests("brewery/batches/set_water_volumes").length;
     const previewsBeforeSave = requests("brewery/batches/preview_draft_water_plan").length;
+    const preview = root.querySelector("#batch-panel-technology table");
+    const pencil = button("Reschedule")!;
+    expect(pencil).toHaveProperty("disabled", true);
+    pencil.dispatchEvent(new Event("click"));
+    await nextTick();
+    expect(root.querySelector("#batch-panel-technology table") === preview).toBe(true);
+    checkMineralization(rejected ? "3.5" : "refreshed");
+    expect(input("planned_at")).toBeNull();
+    expect(requests("brewery/batches/get")).toHaveLength(readsBeforeSave);
+    expect(requests("brewery/batches/set_water_volumes")).toHaveLength(writesBeforeSave);
+    expect(requests("brewery/batches/preview_draft_water_plan")).toHaveLength(previewsBeforeSave);
     await click("Save water preparation");
     if (rejected) {
       await waitForUi(() => {
@@ -3480,6 +3491,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   expect(callWS.mock.calls.filter(([{ type }]) => type === "brewery/batches/reschedule")).toEqual(
     [],
   );
+  const staleStartTrigger = button("Start brew");
   await click("Reschedule");
   checkDateField();
   expect(root.querySelectorAll("#batch-panel-overview form input")).toHaveLength(0);
@@ -3493,6 +3505,8 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   const waterPencil = button("Edit water preparation")!;
   expect(waterPencil).toHaveProperty("disabled", true);
   waterPencil.dispatchEvent(new Event("click"));
+  staleStartTrigger?.dispatchEvent(new Event("click"));
+  expect(startForm()).toBeUndefined();
   await nextTick();
   expect(input("planned_at").closest("form")).toBe(dateEditor);
   expect(input("planned_at").value).toBe("2026-12-10T12:15");
@@ -3548,6 +3562,13 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
     changes: { chiller_type: "none" },
   };
   await waitForUi(() => expect(root.textContent).toContain("Save outcome is unknown"));
+  expect(datePencil).toHaveProperty("disabled", true);
+  const callsBeforeBlockedRecovery = callWS.mock.calls.length;
+  datePencil.dispatchEvent(new Event("click"));
+  await nextTick();
+  expect(input("planned_at")).toBeNull();
+  expect(root.textContent).toContain("Save outcome is unknown");
+  expect(callWS.mock.calls).toHaveLength(callsBeforeBlockedRecovery);
   expect(prechiller()?.closest<HTMLElement>("[data-form-field]")?.style.display).toBe("none");
   const coolingStatus = button("Check the plan")!.closest('[role="alert"]');
   expect(coolingStatus?.querySelectorAll("ha-button")).toHaveLength(1);
@@ -3560,11 +3581,13 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   coolingReadGate = retryRead.promise;
   await click("Check the plan");
   expect(button("Start brew")).toHaveProperty("disabled", true);
+  expect(datePencil).toHaveProperty("disabled", true);
   expect(coolingWrites()).toEqual([noChiller]);
   retryRead.resolve();
   coolingReadGate = undefined;
   await waitForUi(() => expect(button("Check the plan")).toBeUndefined());
   expect(coolingWrites()).toEqual([noChiller]);
+  expect(datePencil).toHaveProperty("disabled", false);
   expect(chiller()?.value).toBe("none");
   expect(root.textContent).toContain("Water plan accepted");
 
