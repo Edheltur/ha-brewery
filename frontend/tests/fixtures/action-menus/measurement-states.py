@@ -83,7 +83,7 @@ class MeasurementSnapshots(MeasurementWebSocketTest):
                     self.fail("The started batch is missing from storage")
                 batch = stored.payload
                 brew = batch["brew"]
-                process = json.loads((DATA / "processes/heat.json").read_text())
+                process = json.loads((DATA / "processes/brewing/heat.json").read_text())
                 process["initial_stage"] = "mixing"
                 # Cooling steep positions require a boil stage in the pinned graph.
                 # This variant allows boiling, but the brew takes finish_heating.

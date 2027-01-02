@@ -127,7 +127,7 @@ def main(package: Path = PACKAGE) -> int:
         validators = load_validators(package)
         schemas = CATALOG_SCHEMAS | {
             path.relative_to(package / "data").as_posix(): "process.json"
-            for path in sorted((package / "data" / "processes").glob("*.json"))
+            for path in sorted((package / "data" / "processes").glob("*/*.json"))
         }
         catalogs = {
             filename: read_json(package / "data" / filename, package=package)

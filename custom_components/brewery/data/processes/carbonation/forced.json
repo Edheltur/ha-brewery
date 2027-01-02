@@ -1,0 +1,141 @@
+{
+  "initial_stage": "preparing",
+  "stages": [
+    {
+      "name": "preparing",
+      "commands": [
+        {
+          "name": "start_continuous",
+          "to": "connecting",
+          "guard": "/continuous"
+        },
+        {
+          "name": "start_periodic",
+          "to": "charging",
+          "guard": "/periodic"
+        }
+      ]
+    },
+    {
+      "name": "connecting",
+      "commands": [
+        {
+          "name": "connect",
+          "to": "saturating",
+          "handler": "connect"
+        },
+        {
+          "name": "switch_periodic",
+          "to": "charging",
+          "guard": "/to_periodic"
+        },
+        {
+          "name": "finish_early",
+          "to": "completed",
+          "handler": "finish"
+        }
+      ]
+    },
+    {
+      "name": "saturating",
+      "commands": [
+        {
+          "name": "check",
+          "to": "checking"
+        },
+        {
+          "name": "switch_periodic",
+          "to": "charging",
+          "guard": "/to_periodic"
+        },
+        {
+          "name": "finish_early",
+          "to": "completed",
+          "handler": "finish"
+        }
+      ]
+    },
+    {
+      "name": "charging",
+      "commands": [
+        {
+          "name": "charge",
+          "to": "resting",
+          "handler": "charge"
+        },
+        {
+          "name": "switch_continuous",
+          "to": "connecting",
+          "guard": "/to_continuous"
+        },
+        {
+          "name": "finish_early",
+          "to": "completed",
+          "handler": "finish"
+        }
+      ]
+    },
+    {
+      "name": "resting",
+      "commands": [
+        {
+          "name": "check",
+          "to": "checking"
+        },
+        {
+          "name": "switch_continuous",
+          "to": "connecting",
+          "guard": "/to_continuous"
+        },
+        {
+          "name": "finish_early",
+          "to": "completed",
+          "handler": "finish"
+        }
+      ]
+    },
+    {
+      "name": "checking",
+      "commands": [
+        {
+          "name": "check_pressure",
+          "type": "confirm_operation",
+          "on_stage_exit": "warn"
+        },
+        {
+          "name": "continue_saturation",
+          "to": "saturating",
+          "guard": "/continuous"
+        },
+        {
+          "name": "continue_rest",
+          "to": "resting",
+          "guard": "/periodic"
+        },
+        {
+          "name": "repeat_charge",
+          "to": "charging",
+          "guard": "/periodic"
+        },
+        {
+          "name": "switch_continuous",
+          "to": "connecting",
+          "guard": "/to_continuous"
+        },
+        {
+          "name": "switch_periodic",
+          "to": "charging",
+          "guard": "/to_periodic"
+        },
+        {
+          "name": "finish",
+          "to": "completed",
+          "handler": "finish"
+        }
+      ]
+    },
+    {
+      "name": "completed"
+    }
+  ]
+}

@@ -206,7 +206,9 @@ class JournalAdditionsTest(JournalTestCase):
 
     def test_current_sparge_offer_keeps_manual_portion_across_plan_states(self) -> None:
         data = SCHEMAS.parent / "data"
-        process = json.loads((data / "processes" / "all_grain.json").read_text())
+        process = json.loads(
+            (data / "processes" / "brewing" / "all_grain.json").read_text()
+        )
         sparge = [
             action
             for stage in process["stages"]

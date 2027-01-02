@@ -95,7 +95,7 @@ def prepare(root, frontend, card, numeric_rows, measurement_states):
         "ha": assets,
         "static": assets.parent / "static",
         "process.json": repo
-        / "custom_components/brewery/data/processes/all_grain.json",
+        / "custom_components/brewery/data/processes/brewing/all_grain.json",
         "locales": repo / "custom_components/brewery/data/locales",
     }.items():
         (root / name).symlink_to(target)

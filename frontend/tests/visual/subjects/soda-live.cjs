@@ -440,10 +440,19 @@ async function main() {
         )
         .waitFor();
       await card.getByRole("button", { name: ru ? "Начать" : "Start", exact: true }).click();
+      await card
+        .getByRole("button", {
+          name: ru ? "Подтвердить подключение" : "Confirm connection",
+          exact: true,
+        })
+        .waitFor();
       const carbonated = await send("carbonation/get", { batch_id });
       assert.equal(carbonated.batch.carbonations.length, 1);
       assert.equal(carbonated.batch.carbonations[0].method, "forced");
-      assert.equal(carbonated.batch.carbonations[0].volume_l, 4.8);
+      const [session] = carbonated.batch.carbonations;
+      assert.equal(session.volume_l, 4.8);
+      assert.equal(carbonated.forced_processes[session.id].stage, "connecting");
+      assert.equal(calls.filter((type) => type === "brewery/carbonation/execute").length, 1);
       assert.equal(
         await card.evaluate((node) => Math.round(node.getBoundingClientRect().width)),
         width,

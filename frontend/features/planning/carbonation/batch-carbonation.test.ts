@@ -27,6 +27,7 @@ type Request = {
   expected_revision?: number;
   session_id?: string;
   session?: Row;
+  payload?: Commands["brewery/carbonation/execute"]["request"]["payload"];
   fact_id?: string;
   pressure_bar?: number;
   inputs?: ForcedSnapshot["inputs"];
@@ -3169,4 +3170,91 @@ it("distinguishes unknown water target gas in the balance from unknown final gas
   ui.input(/^Actual total supplied CO₂$/, "0");
   await ui.click(/^Save actual mass$/);
   expect(ui.writes()[0]?.session).toMatchObject({ forced_actual_mass_g: 0 });
+});
+
+it("recovers a forced transition by entry ID after unavailable readback without resending", async () => {
+  const ui = mount();
+  const implementation = ui.callWS.getMockImplementation()!;
+  const entry = {
+    id: "checking-entry",
+    stage: "checking",
+    at: started,
+    mode: "periodic" as const,
+    command: "check",
+    skipped: [],
+  };
+  const existing: Row & { process_execution: NonNullable<Row["process_execution"]> } = {
+    ...row,
+    process_execution: {
+      process: { initial_stage: "checking", stages: [{ name: "checking" }] },
+      entries: [entry],
+    },
+  };
+  let accepted: Row | undefined;
+  let readbackUnavailable = false;
+  ui.callWS.mockImplementation(async (request) => {
+    if (request.type === "brewery/carbonation/execute") {
+      expect(request).toMatchObject({
+        batch_id: "A",
+        session_id: row.id,
+        expected_revision: 2,
+        command: "continue_rest",
+        confirm_skips: true,
+        payload: { entry_id: expect.any(String) },
+      });
+      accepted = {
+        ...existing,
+        process_execution: {
+          ...existing.process_execution,
+          entries: [
+            entry,
+            {
+              ...entry,
+              id: request.payload!.entry_id!,
+              stage: "resting",
+              command: "continue_rest",
+              skipped: ["check_pressure"],
+            },
+          ],
+        },
+      };
+      throw new Error("ACK lost");
+    }
+    const result = await implementation(request);
+    if (request.type !== "brewery/carbonation/get") return result;
+    if (readbackUnavailable) throw new Error("Readback unavailable");
+    return {
+      ...(result as object),
+      revision: accepted ? 3 : 2,
+      batch: { id: "A", carbonations: [accepted ?? existing] },
+      forced_processes: {
+        [row.id]: accepted
+          ? { stage: "resting", entered_at: started, commands: [{ name: "check" }] }
+          : {
+              stage: "checking",
+              entered_at: started,
+              commands: [{ name: "continue_rest", skipped_actions: ["check_pressure"] }],
+            },
+      },
+    };
+  });
+  const commands = () =>
+    ui.callWS.mock.calls.filter(([request]) => request.type === "brewery/carbonation/execute");
+  ui.setConcurrent({ process_execution: existing.process_execution });
+  ui.publishSessions();
+  await ui.click(/^A$/);
+  await ui.click(/^Continue resting$/);
+  expect(ui.root.textContent).toContain("There is no pressure reading for this check.");
+  expect(commands()).toHaveLength(0);
+  await ui.click(/^Continue resting$/);
+  await vi.waitFor(() => expect(ui.button(/^Read saved session$/)).toBeTruthy());
+  readbackUnavailable = true;
+  await ui.click(/^Read saved session$/);
+  await vi.waitFor(() => expect(ui.button(/^Read saved session$/)?.disabled).toBe(false));
+  expect(commands()).toHaveLength(1);
+  readbackUnavailable = false;
+  await ui.click(/^Read saved session$/);
+  await vi.waitFor(() => expect(ui.button(/^Check carbonation$/)).toBeTruthy());
+  expect(ui.root.textContent).toContain("Resting");
+  expect(commands()).toHaveLength(1);
 });

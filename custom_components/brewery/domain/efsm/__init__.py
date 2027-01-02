@@ -1,6 +1,6 @@
 """Execute commands against a pinned brewery process."""
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime
@@ -126,8 +126,14 @@ class ProcessExecutor[Context, Payload, Result]:
         self,
         process: Process,
         handlers: Mapping[str, ActionHandler[Context, Payload, Result]],
+        *,
+        transition_handlers: Mapping[
+            str, Callable[[StageState, Context, Payload, datetime], Result]
+        ]
+        | None = None,
     ) -> None:
         self._handlers = dict(handlers)
+        self._transition_handlers = dict(transition_handlers or {})
         snapshot = deepcopy(process)
         self._initial_stage = snapshot["initial_stage"]
         stage_names = {stage["name"] for stage in snapshot["stages"]}
@@ -176,6 +182,13 @@ class ProcessExecutor[Context, Payload, Result]:
                         f"Invalid hop refinement declaration in {location}"
                     )
             if _is_transition(command):
+                if (
+                    "handler" in command
+                    and command["handler"] not in self._transition_handlers
+                ):
+                    raise InvalidProcess(
+                        f"Unregistered transition handler for {name!r}"
+                    )
                 if command["to"] not in stage_names:
                     raise InvalidProcess(
                         f"Unknown target {command['to']!r} for {name!r}"
@@ -227,8 +240,7 @@ class ProcessExecutor[Context, Payload, Result]:
             }
 
     @staticmethod
-    def _applies(action: Action, facts: Mapping[str, object] | None) -> bool:
-        pointer = action.get("applicable_when")
+    def _applies(pointer: str | None, facts: Mapping[str, object] | None) -> bool:
         if pointer is None:
             return True
         value = resolve_pointer(facts or {}, pointer)
@@ -247,7 +259,7 @@ class ProcessExecutor[Context, Payload, Result]:
         observed_at: datetime,
     ) -> ActionAvailability:
         name = action["name"]
-        if not self._applies(action, facts):
+        if not self._applies(action.get("applicable_when"), facts):
             return ActionAvailability(name, "not_applicable")
         if action["type"] == "confirm_operation" and name in confirmed:
             return ActionAvailability(name, "completed")
@@ -257,7 +269,10 @@ class ProcessExecutor[Context, Payload, Result]:
             prerequisite = commands[required]
             if _is_transition(prerequisite):
                 raise InvalidProcess(f"Invalid prerequisite {required!r}")
-            if self._applies(prerequisite, facts) and required not in confirmed:
+            if (
+                self._applies(prerequisite.get("applicable_when"), facts)
+                and required not in confirmed
+            ):
                 return ActionAvailability(name, "blocked")
 
         parameters = (
@@ -287,6 +302,8 @@ class ProcessExecutor[Context, Payload, Result]:
         commands: list[CommandAvailability] = []
         for name, command in self._stage_commands(state).items():
             if _is_transition(command):
+                if not self._applies(command.get("guard"), facts):
+                    continue
                 target = command["to"]
                 transition = (
                     AvailableTransition(name, target)
@@ -337,7 +354,7 @@ class ProcessExecutor[Context, Payload, Result]:
             for name, action in self._stage_commands(state).items()
             if not _is_transition(action)
             and action["on_stage_exit"] == policy
-            and self._applies(action, facts)
+            and self._applies(action.get("applicable_when"), facts)
             and not (
                 name in confirmed
                 if action["type"] == "confirm_operation"
@@ -365,7 +382,7 @@ class ProcessExecutor[Context, Payload, Result]:
                 )
             )
             and action["parameters"].get("checkpoint") == entry.get("checkpoint")
-            and self._applies(action, facts)
+            and self._applies(action.get("applicable_when"), facts)
             for action in self._commands.get(stage, {}).values()
         ):
             return
@@ -382,7 +399,7 @@ class ProcessExecutor[Context, Payload, Result]:
             for action in self._stage_commands(state).values()
             if not _is_transition(action)
             and action["type"] != "hop_refinement"
-            and self._applies(action, facts)
+            and self._applies(action.get("applicable_when"), facts)
         )
 
     def historical_action(
@@ -398,7 +415,7 @@ class ProcessExecutor[Context, Payload, Result]:
             action is None
             or _is_transition(action)
             or action["type"] == "hop_refinement"
-            or not self._applies(action, facts)
+            or not self._applies(action.get("applicable_when"), facts)
         ):
             raise CommandUnavailable(f"Action {name!r} unavailable in {state.stage!r}")
         return action
@@ -421,6 +438,8 @@ class ProcessExecutor[Context, Payload, Result]:
         if command is None:
             raise CommandUnavailable(unavailable)
         if _is_transition(command):
+            if not self._applies(command.get("guard"), facts):
+                raise CommandUnavailable(unavailable)
             self.require_stage_exit(
                 state, context, target=command["to"], facts=facts, confirmed=confirmed
             )
@@ -428,7 +447,13 @@ class ProcessExecutor[Context, Payload, Result]:
                 skipped = self._unfinished(state, context, facts, confirmed, "warn")
                 if skipped and not confirm_skips:
                     raise StageExitConfirmationRequired(skipped)
-            return Execution(StageState(command["to"], occurred_at))
+            handler = command.get("handler")
+            result = (
+                self._transition_handlers[handler](state, context, payload, occurred_at)
+                if handler is not None
+                else None
+            )
+            return Execution(StageState(command["to"], occurred_at), result)
 
         offered = self._availability(
             command, state, context, facts, confirmed, observed_at=occurred_at

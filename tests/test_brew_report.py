@@ -46,7 +46,9 @@ class BrewReportTest(TestCase):
         raw = _batch()
         brew = raw["brew"]
         brew["process"] = json.loads(
-            (SCHEMAS.parent / "data" / "processes" / f"{route}.json").read_text()
+            (
+                SCHEMAS.parent / "data" / "processes" / "brewing" / f"{route}.json"
+            ).read_text()
         )
         recipe = brew["recipe"]["beerjson"]
         recipe["type"] = "mead"
@@ -486,7 +488,9 @@ class BrewReportTest(TestCase):
         raw = _batch()
         brew = raw["brew"]
         brew["process"] = json.loads(
-            (SCHEMAS.parent / "data" / "processes" / "all_grain.json").read_text()
+            (
+                SCHEMAS.parent / "data" / "processes" / "brewing" / "all_grain.json"
+            ).read_text()
         )
         brew["journal"] = [
             _entry(2, "preparation", "transition", to="mash_water_heating", id="heat"),

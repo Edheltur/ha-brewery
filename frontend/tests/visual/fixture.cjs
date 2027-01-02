@@ -82,7 +82,7 @@ async function withCards(revisions, run) {
       "ha-chunks.cjs": "../fixtures/action-menus/ha-chunks.cjs",
       "ha-chunks.json": "../fixtures/action-menus/ha-chunks.json",
       "ha-frontend.txt": "../fixtures/action-menus/ha-frontend.txt",
-      "process.json": "../../../custom_components/brewery/data/processes/all_grain.json",
+      "process.json": "../../../custom_components/brewery/data/processes/brewing/all_grain.json",
       "locales/ru.json": "../../../custom_components/brewery/data/locales/ru.json",
       "locales/en.json": "../../../custom_components/brewery/data/locales/en.json",
     };

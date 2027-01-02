@@ -515,7 +515,7 @@ class ActualSmphContextTest(TestCase):
         brew["process"] = json.loads(
             (
                 Path(__file__).parents[1]
-                / "custom_components/brewery/data/processes/all_grain.json"
+                / "custom_components/brewery/data/processes/brewing/all_grain.json"
             ).read_text()
         )
         ingredients = brew["recipe"]["beerjson"]["ingredients"]["fermentable_additions"]

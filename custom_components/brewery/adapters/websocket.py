@@ -31,6 +31,7 @@ from homeassistant.helpers.dispatcher import (
 from homeassistant.util.hass_dict import HassKey
 from jsonschema import Draft202012Validator  # type: ignore[import-untyped]
 
+from ..documents import forced_process
 from ..documents.batch_planning import (
     BatchPlanning,
     BatchStartedError,
@@ -109,7 +110,7 @@ from ..domain.calculations.water_diagnostics import water_diagnostics
 from ..domain.calculations.water_reachability import unreachable_ions
 from ..domain.calculations.water_volumes import UnsupportedMashError
 from ..domain.carbonation_history import RegulatorSetting, regulator_segments
-from ..domain.efsm import CommandUnavailable
+from ..domain.efsm import CommandUnavailable, StageExitConfirmationRequired
 from ..domain.efsm.transfer import transferred_volume_l, transfers
 from ..domain.quantities import GaugePressure, Volume
 from ..domain.storage.sqlite import (
@@ -153,7 +154,7 @@ if TYPE_CHECKING:
     from homeassistant.helpers.typing import VolDictType
 
     from ..domain.storage.sqlite import DocumentStore
-    from ..models.generated.batch import Batch, HopCorrection
+    from ..models.generated.batch import Batch, CarbonationSession, HopCorrection
     from ..models.generated.beer_glassware import BeerGlass
     from ..models.generated.bjcp import BjcpCatalog
     from ..models.generated.hop_plan import HopPlanPackage
@@ -2215,6 +2216,19 @@ def _spunding_devices(hass: HomeAssistant) -> dict[str, dict[str, Any]]:
     return devices
 
 
+def _regulator_settings(session: CarbonationSession) -> Iterator[RegulatorSetting]:
+    for fact in session.get("facts", ()):
+        if fact["kind"] in {"regulator_setting", "regulator_disconnected"}:
+            yield RegulatorSetting(
+                datetime.fromisoformat(fact["at"]), fact.get("pressure_bar")
+            )
+    execution = session.get("process_execution")
+    if execution is not None:
+        for entry in execution["entries"]:
+            if entry["command"] == "charge":
+                yield RegulatorSetting(datetime.fromisoformat(entry["at"]), None)
+
+
 def _regulator_intervals(batch: Batch) -> dict[str, list[dict[str, object]]]:
     now = datetime.now(UTC)
     return {
@@ -2225,14 +2239,7 @@ def _regulator_intervals(batch: Batch) -> dict[str, list[dict[str, object]]]:
                 "pressure_bar": interval.pressure_bar,
             }
             for interval in regulator_segments(
-                (
-                    RegulatorSetting(
-                        datetime.fromisoformat(fact["at"]),
-                        fact.get("pressure_bar"),
-                    )
-                    for fact in session.get("facts", ())
-                    if fact["kind"] in {"regulator_setting", "regulator_disconnected"}
-                ),
+                _regulator_settings(session),
                 until=datetime.fromisoformat(session["ended_at"])
                 if "ended_at" in session
                 else now,
@@ -2325,7 +2332,8 @@ async def _async_carbonation(
         return
     batch_id = msg["batch_id"]
     saving = msg["type"] == "brewery/carbonation/save"
-    if saving and any(
+    executing = msg["type"] == "brewery/carbonation/execute"
+    if (saving or executing) and any(
         group.id == GROUP_ID_READ_ONLY for group in connection.user.groups
     ):
         connection.send_error(
@@ -2340,14 +2348,26 @@ async def _async_carbonation(
             for state in hass.states.async_all("sensor")
             if state.attributes.get("device_class") == "temperature"
         }
-        if saving
+        if saving or executing
         else set()
     )
 
     def operation(store: DocumentStore) -> dict[str, Any] | None:
         loader = packaged_loader()
         history = CarbonationSessions(store, loader)
-        if saving:
+        if executing:
+            document = history.execute(
+                batch_id,
+                msg["session_id"],
+                msg["command"],
+                msg["payload"],
+                expected_revision=msg["expected_revision"],
+                confirm_skips=msg["confirm_skips"],
+                available_valves=set(devices),
+                available_sensors=sensors,
+                clock=lambda: datetime.now(UTC),
+            )
+        elif saving:
             document = history.save(
                 batch_id,
                 msg["session_id"],
@@ -2369,6 +2389,12 @@ async def _async_carbonation(
                 devices[source_id]["occupied_by"] = owner
         estimates, estimate_reasons = _carbonation_estimates(document.payload)
         result: dict[str, object] = {
+            "forced_processes": {
+                row["id"]: projected
+                for row in document.payload.get("carbonations", ())
+                if (projected := forced_process.projection(row, datetime.now(UTC)))
+                is not None
+            },
             "regulator_intervals": _regulator_intervals(document.payload),
             "final_estimates_vols": estimates,
             **(
@@ -2390,6 +2416,11 @@ async def _async_carbonation(
         return
     except RevisionConflictError:
         connection.send_error(msg_id, "revision_conflict", "The batch changed")
+        return
+    except StageExitConfirmationRequired:
+        connection.send_error(
+            msg_id, "confirmation_required", "Pressure measurement skipped"
+        )
         return
     except (ValueError, KeyError) as error:
         connection.send_error(msg_id, "invalid_carbonation", str(error))
@@ -2466,7 +2497,20 @@ def _command_schemas() -> dict[str, VolDictType]:
         _SCHEMA.with_name("process_selection.json").read_text(encoding="utf-8")
     )
 
+    execute_payload = definitions["CarbonationExecutePayload"]
+    execute_payload_validator = schema_validator(
+        {
+            **execute_payload,
+            "properties": {
+                **execute_payload["properties"],
+                "session": {"type": "object"},
+            },
+        },
+        "Expected forced carbonation command parameters",
+    )
+
     fields = {
+        ("$ref", "#/$defs/CarbonationExecutePayload"): execute_payload_validator,
         ("$ref", "process_selection.json#/$defs/ProcessMode"): schema_validator(
             process["$defs"]["ProcessMode"], "Expected a supported process mode"
         ),
@@ -2639,6 +2683,7 @@ async def async_register_commands(hass: HomeAssistant) -> None:
         "brewery/batches/start": _async_planning,
         "brewery/carbonation/get": _async_carbonation,
         "brewery/carbonation/save": _async_carbonation,
+        "brewery/carbonation/execute": _async_carbonation,
         "brewery/carbonation/calculate": _async_carbonation_calculate,
         "brewery/carbonation/priming_preview": _async_priming_preview,
         "brewery/carbonation/forced_co2_preview": _async_forced_co2_preview,

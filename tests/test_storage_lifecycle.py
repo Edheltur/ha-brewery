@@ -225,7 +225,7 @@ class StorageLifecycleTest(IsolatedAsyncioTestCase):
             )
         self.assertTrue(await async_setup_entry(self.hass, self.entry))
         version, migrated = read_database(path)
-        self.assertEqual(version, 12)
+        self.assertEqual(version, 13)
         self.assertEqual(migrated[0], rows[0])
         for current, previous in zip(migrated[1:], rows[1:], strict=True):
             self.assertEqual((*current[:3], current[4]), (*previous[:3], previous[4]))
@@ -275,16 +275,16 @@ class StorageLifecycleTest(IsolatedAsyncioTestCase):
         await async_unload_entry(self.hass, self.entry)
         with patch.dict(sqlite._MIGRATIONS, {11: sqlite._initialize}, clear=True):
             with (
-                self.assertRaisesRegex(sqlite.StorageFormatError, "version 12"),
+                self.assertRaisesRegex(sqlite.StorageFormatError, "version 13"),
                 open_document_store(path),
             ):
-                self.fail("v11 binary opened v12")
+                self.fail("v11 binary opened v13")
             with open_document_store(backup) as old:
                 self.assertEqual(
                     list(old.list_summaries("recipe")),
                     [(row[1], 4, json.loads(row[3])) for row in rows[1:]],
                 )
-        self.assertEqual(read_database(path), (12, migrated))
+        self.assertEqual(read_database(path), (13, migrated))
 
         with open_document_store(path) as store:
             loader = DocumentLoader()

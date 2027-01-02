@@ -24,7 +24,7 @@ class LocaleLinksTest(unittest.TestCase):
             "water_profiles.json": {"profiles": [{"name": "test_profile"}]},
             "mead_water_profiles.json": {"profiles": [{"name": "test_mead"}]},
             "extract_water_profiles.json": {"profiles": [{"name": "test_extract"}]},
-            "processes/all_grain.json": {
+            "processes/brewing/all_grain.json": {
                 "stages": [
                     {
                         "name": "prepare",
@@ -185,7 +185,7 @@ class LocaleCatalogTest(unittest.TestCase):
                 "extract_water_profiles.json",
                 *(
                     path.relative_to(DATA).as_posix()
-                    for path in sorted((DATA / "processes").glob("*.json"))
+                    for path in sorted((DATA / "processes" / "brewing").glob("*.json"))
                 ),
                 "bjcp-2021.json",
             )

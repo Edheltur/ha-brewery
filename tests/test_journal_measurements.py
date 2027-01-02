@@ -66,7 +66,7 @@ class JournalMeasurementsTest(JournalTestCase):
             brew = batch["brew"]
             assert "started_at" in brew
             brew["recipe"]["beerjson"]["type"] = "extract"
-            path = DATA / "processes" / "mix.json"
+            path = DATA / "processes" / "brewing" / "mix.json"
             process = self.loader.process(path.read_text(encoding="utf-8"))
             process["initial_stage"] = "mixing"
             brew["process"] = process
@@ -155,7 +155,7 @@ class JournalMeasurementsTest(JournalTestCase):
                     "yield": {"fine_grind": {"value": 75, "unit": "%"}},
                 },
             ]
-            path = DATA / "processes" / "mix.json"
+            path = DATA / "processes" / "brewing" / "mix.json"
             brew["process"] = self.loader.process(path.read_text(encoding="utf-8"))
             brew["process"]["initial_stage"] = "mixing"
             batch["water_plan"] = {
@@ -388,7 +388,7 @@ class JournalMeasurementsTest(JournalTestCase):
                     },
                 }
             ]
-            path = DATA / "processes" / "boil.json"
+            path = DATA / "processes" / "brewing" / "boil.json"
             brew["process"] = self.loader.process(path.read_text(encoding="utf-8"))
             brew["process"]["initial_stage"] = "mixing"
             batch["water_plan"] = {

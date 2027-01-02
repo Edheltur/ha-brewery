@@ -16,6 +16,53 @@ _FIXTURE = Path(__file__).with_name("fixtures") / "rokada-soda.beerjson.json"
 
 
 class SodaWebSocketTest(WebSocketTestCase):
+    async def _forced_command(self, batch_id, session_id, revision, command, **payload):
+        reply = await self._command(
+            "execute",
+            namespace="carbonation",
+            batch_id=batch_id,
+            session_id=session_id,
+            expected_revision=revision,
+            command=command,
+            payload=payload,
+            confirm_skips=False,
+        )
+        self.assertTrue(reply["success"], reply)
+        return reply["result"]
+
+    async def _finish_forced(self, batch_id, revision, row):
+        session_id = row["id"]
+        connected = await self._forced_command(
+            batch_id, session_id, revision, "connect"
+        )
+        checking = await self._forced_command(
+            batch_id, session_id, connected["revision"], "check"
+        )
+        (current,) = checking["batch"]["carbonations"]
+        pressure = {
+            "id": "final-pressure",
+            "kind": "pressure_reading",
+            "pressure_bar": 1,
+            "temperature_c": 4,
+            "at": checking["forced_processes"][session_id]["entered_at"],
+        }
+        reading = await self._command(
+            "save",
+            namespace="carbonation",
+            batch_id=batch_id,
+            session_id=session_id,
+            expected_revision=checking["revision"],
+            session={**current, "facts": [*current.get("facts", ()), pressure]},
+        )
+        self.assertTrue(reading["success"], reading)
+        return await self._forced_command(
+            batch_id,
+            session_id,
+            reading["result"]["revision"],
+            "finish",
+            co2_fraction=row["final_measurements"]["co2_fraction"],
+        )
+
     async def test_glass_projection_from_create_form_to_pinned_recipe(self):
         fixture = _FIXTURE.with_name("apple-schorle.beerjson.json")
         document = json.loads(await asyncio.to_thread(fixture.read_text))
@@ -352,17 +399,16 @@ class SodaWebSocketTest(WebSocketTestCase):
                 session=invalid,
             )
             self.assertFalse(rejected["success"], rejected)
-        saved = await self._command(
-            "save",
-            namespace="carbonation",
-            batch_id=batch_id,
-            session_id="water",
-            expected_revision=revision,
+        started = await self._forced_command(
+            batch_id,
+            "water",
+            revision,
+            "start_continuous",
             session=row,
         )
-        self.assertTrue(saved["success"], saved)
-        self.assertEqual(saved["result"]["prepared_water_l"], measured_l)
-        self.assertEqual(saved["result"]["batch"]["carbonations"][0]["target_vols"], 0)
+        self.assertEqual(started["prepared_water_l"], measured_l)
+        (row,) = started["batch"]["carbonations"]
+        self.assertEqual(row["target_vols"], 0)
         preview = await self._command(
             "forced_co2_preview",
             namespace="carbonation",
@@ -379,7 +425,7 @@ class SodaWebSocketTest(WebSocketTestCase):
                 namespace="carbonation",
                 batch_id=batch_id,
                 session_id="water",
-                expected_revision=saved["result"]["revision"],
+                expected_revision=started["revision"],
                 session=row,
                 forced_co2_inputs={**CLOSED, "target_co2_fraction": 1},
             )
@@ -405,7 +451,7 @@ class SodaWebSocketTest(WebSocketTestCase):
                 namespace="carbonation",
                 batch_id=batch_id,
                 session_id="water",
-                expected_revision=saved["result"]["revision"],
+                expected_revision=started["revision"],
                 session=row,
                 forced_co2_inputs=CLOSED,
             )
@@ -427,24 +473,34 @@ class SodaWebSocketTest(WebSocketTestCase):
                     "co2_fraction": 0,
                 },
             }
-            final_save = await self._command(
+            settings = {
+                key: value
+                for key, value in final.items()
+                if key not in {"ended_at", "final_measurements"}
+            }
+            accepted = await self._command(
                 "save",
                 namespace="carbonation",
                 batch_id=batch_id,
                 session_id="water",
                 expected_revision=saved_revision,
-                session=final,
+                session=settings,
                 forced_co2_inputs={**CLOSED, "target_co2_fraction": 1},
             )
-            self.assertTrue(final_save["success"], final_save)
+            self.assertTrue(accepted["success"], accepted)
+            completed = await self._finish_forced(
+                batch_id, accepted["result"]["revision"], final
+            )
+            (final,) = completed["batch"]["carbonations"]
             row_b = {
-                **row,
+                "method": "forced",
                 "id": "water-b",
+                "started_at": row["started_at"],
                 "ended_at": final["ended_at"],
                 "final_measurements": {"pressure_bar": 1, "temperature_c": 4},
             }
-            historical = final_save["result"]["batch"]["carbonations"][0]["forced_co2"]
-            revision = final_save["result"]["revision"]
+            historical = final["forced_co2"]
+            revision = completed["revision"]
             unknown_target = dict(final)
             del unknown_target["target_co2_fraction"]
             for changed in ({**final, "target_co2_fraction": 0}, unknown_target):
@@ -787,21 +843,20 @@ class SodaWebSocketTest(WebSocketTestCase):
             "target_co2_fraction": 0.75,
             "started_at": "2026-12-27T12:00:00Z",
         }
-        saved = await self._command(
-            "save",
-            namespace="carbonation",
-            batch_id=batch_id,
-            session_id="juice",
-            expected_revision=revision,
+        started = await self._forced_command(
+            batch_id,
+            "juice",
+            revision,
+            "start_continuous",
             session=session,
         )
-        self.assertTrue(saved["success"], saved)
+        (session,) = started["batch"]["carbonations"]
         saved = await self._command(
             "save",
             namespace="carbonation",
             batch_id=batch_id,
             session_id="juice",
-            expected_revision=saved["result"]["revision"],
+            expected_revision=started["revision"],
             session=session,
             forced_co2_inputs=inputs,
         )
@@ -843,8 +898,10 @@ class SodaWebSocketTest(WebSocketTestCase):
             ),
             (
                 {
-                    **session,
+                    **new_session,
+                    "method": "forced",
                     "id": "juice-linked",
+                    "ended_at": "2026-12-27T13:00:00Z",
                     "fermentation_anchor_id": "forbidden",
                 },
                 before["revision"],
@@ -870,25 +927,21 @@ class SodaWebSocketTest(WebSocketTestCase):
                 )
                 self.assertEqual(read["result"]["revision"], before["revision"])
                 self.assertEqual(read["result"]["batch"]["carbonations"], [stored])
-        finished = await self._command(
+        mass = await self._command(
             "save",
             namespace="carbonation",
             batch_id=batch_id,
             session_id="juice",
             expected_revision=saved["result"]["revision"],
-            session={
-                **session,
-                "forced_actual_mass_g": 0,
-                "ended_at": "2026-12-27T13:00:00Z",
-                "final_measurements": {
-                    "pressure_bar": 1,
-                    "temperature_c": 4,
-                    "co2_fraction": 0.5,
-                },
-            },
+            session={**session, "forced_actual_mass_g": 0},
         )
-        self.assertTrue(finished["success"], finished)
-        (final_row,) = finished["result"]["batch"]["carbonations"]
+        self.assertTrue(mass["success"], mass)
+        finished = await self._finish_forced(
+            batch_id,
+            mass["result"]["revision"],
+            {**session, "final_measurements": {"co2_fraction": 0.5}},
+        )
+        (final_row,) = finished["batch"]["carbonations"]
         self.assertEqual(
             (
                 final_row["initial_co2_fraction"],
@@ -910,7 +963,7 @@ class SodaWebSocketTest(WebSocketTestCase):
             namespace="carbonation",
             batch_id=batch_id,
             session_id="juice",
-            expected_revision=finished["result"]["revision"],
+            expected_revision=finished["revision"],
             session=edited,
         )
         self.assertTrue(changed["success"], changed)

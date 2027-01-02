@@ -177,7 +177,10 @@ def check_locale_links(catalogs, locale, language, *, historical_processes=()):
             )
         yield from check_keys(expected, locale[section], f"{location}.{section}")
     processes = (
-        catalog for name, catalog in catalogs.items() if name.startswith("processes/")
+        catalog
+        for name, catalog in catalogs.items()
+        if name.startswith("processes/")
+        and not name.startswith("processes/carbonation/")
     )
     yield from check_process_locale(
         (*processes, *historical_processes),

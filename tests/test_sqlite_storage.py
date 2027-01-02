@@ -1,5 +1,6 @@
 """Test the brewery document store with temporary SQLite databases."""
 
+import json
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, closing
@@ -9,6 +10,9 @@ from threading import Barrier
 from unittest import TestCase
 from unittest.mock import patch
 
+from brew_fixtures import completed_brew_batch
+
+from custom_components.brewery.documents.schema_loader import packaged_loader
 from custom_components.brewery.domain.storage import sqlite
 from custom_components.brewery.domain.storage.sqlite import (
     DocumentStore,
@@ -40,7 +44,7 @@ class TestDocumentStore(TestCase):
 
         with closing(sqlite3.connect(self.path)) as connection:
             self.assertEqual(
-                connection.execute("PRAGMA user_version").fetchone(), (12,)
+                connection.execute("PRAGMA user_version").fetchone(), (13,)
             )
 
     def test_only_one_command_can_update_the_same_revision(self) -> None:
@@ -330,19 +334,55 @@ class TestDocumentStore(TestCase):
                 ):
                     store.read("recipe", document_id)
 
+    def test_v12_backup_preserves_legacy_carbonation_bytes(self) -> None:
+        batch = completed_brew_batch()
+        batch["id"] = "legacy"
+        batch["carbonations"] = [{"id": "legacy", "method": "forced", "target_vols": 0}]
+        legacy = json.dumps(batch, indent=1)
+        with open_document_store(self.path):
+            pass
+        with closing(sqlite3.connect(self.path, autocommit=True)) as connection:
+            connection.execute("PRAGMA user_version = 12")
+            connection.execute(
+                "INSERT INTO documents VALUES ('batch', 'legacy', ?, '{}', 7)",
+                (legacy,),
+            )
+
+        def validate(kind, payload):
+            self.assertEqual(kind, "batch")
+            self.assertEqual(packaged_loader().batch(payload), batch)
+
+        with open_document_store(self.path, validate_document=validate) as migrated:
+            self.assertEqual(migrated.read("batch", "legacy"), StoredDocument(batch, 7))
+
+        for path, version in (
+            (self.path, 13),
+            (self.path.with_suffix(".sqlite3.v12.bak"), 12),
+        ):
+            with closing(sqlite3.connect(path)) as connection:
+                self.assertEqual(
+                    connection.execute("PRAGMA user_version").fetchone(), (version,)
+                )
+                self.assertEqual(
+                    connection.execute(
+                        "SELECT payload, summary, revision FROM documents"
+                    ).fetchone(),
+                    (legacy, "{}", 7),
+                )
+
     def test_rejects_newer_format(self) -> None:
         with closing(sqlite3.connect(self.path, autocommit=True)) as connection:
-            connection.execute("PRAGMA user_version = 13")
+            connection.execute("PRAGMA user_version = 14")
 
         with (
-            self.assertRaisesRegex(StorageFormatError, "version 13"),
+            self.assertRaisesRegex(StorageFormatError, "version 14"),
             open_document_store(self.path),
         ):
             self.fail("Opened an unsupported format")
 
         with closing(sqlite3.connect(self.path)) as connection:
             self.assertEqual(
-                connection.execute("PRAGMA user_version").fetchone(), (13,)
+                connection.execute("PRAGMA user_version").fetchone(), (14,)
             )
             self.assertIsNone(
                 connection.execute("SELECT 1 FROM sqlite_schema LIMIT 1").fetchone()

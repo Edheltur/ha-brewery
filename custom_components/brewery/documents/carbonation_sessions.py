@@ -1,11 +1,12 @@
 """Transactional batch carbonation history."""
 
 # ruff: noqa: TID252
+from copy import deepcopy
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from math import isfinite
 from sys import float_info
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, cast
 from uuid import uuid4
 
 from jsonschema import FormatChecker  # type: ignore[import-untyped]
@@ -15,7 +16,9 @@ from ..domain.calculations.priming import calculate_priming
 from ..domain.carbonation_history import AssignmentInterval
 from ..domain.efsm.transfer import fermentation_anchors
 from ..domain.storage.sqlite import RevisionConflictError, StoredDocument
+from . import forced_process
 from .catalog_projection import batch_summary
+from .process_registry import load_forced_process
 from .soda import water_carbonation_basis
 
 if TYPE_CHECKING:
@@ -257,6 +260,7 @@ class CarbonationSessions:
             facts = session.setdefault("facts", [])
             if any(row["id"] == fact["id"] for row in facts):
                 raise ValueError("This pressure fact already exists")
+            forced_process.bind_live_reading(session, fact, at)
             facts.append(fact)
             self._replace(batch, revision)
             return at
@@ -274,68 +278,220 @@ class CarbonationSessions:
     ) -> StoredDocument[Batch]:
         """Replace one session after CAS and global reservation checks."""
         with self._store.transaction():
-            document = self._store.read("batch", batch_id)
-            if document is None or document.revision != expected_revision:
-                raise RevisionConflictError(expected_revision, document)
-            batch = self._loader.batch_payload(document.payload)
-            if batch_summary(batch)["status"] != "completed":
-                raise ValueError("The brew day must be completed")
-            sessions = batch.setdefault("carbonations", [])
-            previous = next((row for row in sessions if row["id"] == session_id), None)
-            if candidate is None:
-                if forced_co2_inputs is not None:
-                    raise ValueError("A CO₂ snapshot requires a forced session")
-                if previous is None:
-                    raise ValueError("The carbonation session does not exist")
-                sessions.remove(previous)
-            else:
-                candidate = self._loader.batch_payload(
-                    {**batch, "carbonations": [candidate]}
-                )["carbonations"][0]
-                if candidate["id"] != session_id or "started_at" not in candidate:
-                    raise ValueError("Invalid carbonation session")
-                if previous is not None and (
-                    "started_at" not in previous
-                    or previous["method"] != candidate["method"]
-                ):
-                    raise ValueError("This existing session cannot be edited")
+            batch = self._read_batch(batch_id, expected_revision)
+            return self._save(
+                batch,
+                session_id,
+                candidate,
+                expected_revision=expected_revision,
+                available_valves=available_valves,
+                available_sensors=available_sensors,
+                forced_co2_inputs=forced_co2_inputs,
+            )
+
+    def _read_batch(self, batch_id: str, expected_revision: int) -> Batch:
+        document = self._store.read("batch", batch_id)
+        if document is None or document.revision != expected_revision:
+            raise RevisionConflictError(expected_revision, document)
+        return self._loader.batch_payload(document.payload)
+
+    def execute(
+        self,
+        batch_id: str,
+        session_id: str,
+        command: str,
+        payload: dict[str, object],
+        *,
+        expected_revision: int,
+        confirm_skips: bool = False,
+        available_valves: set[str] | None = None,
+        available_sensors: set[str] | None = None,
+        clock: Callable[[], datetime],
+    ) -> StoredDocument[Batch]:
+        """Run one transition and validate and commit its effect with one CAS."""
+        with self._store.transaction():
+            batch = self._read_batch(batch_id, expected_revision)
+            original = next(
+                (
+                    row
+                    for row in batch.get("carbonations", ())
+                    if row["id"] == session_id
+                ),
+                None,
+            )
+            at = clock()
+            if original is None:
+                raw = payload.get("session")
+                if not isinstance(raw, dict):
+                    raise ValueError("A new forced process requires session settings")
+                candidate = deepcopy(cast("CarbonationSession", raw))
                 if (
-                    previous is not None
-                    and "ended_at" in previous
-                    and "ended_at" not in candidate
+                    candidate.get("id") != session_id
+                    or {
+                        "ended_at",
+                        "process_execution",
+                        "final_measurements",
+                    }
+                    & candidate.keys()
                 ):
-                    raise ValueError("A completed session must remain completed")
-                basis = water_carbonation_basis(batch)
-                if basis != "beer" and (
-                    candidate["method"] != "forced"
-                    or "fermentation_anchor_id" in candidate
-                ):
-                    raise ValueError("Mineral water supports only forced carbonation")
-                if (basis == "beer" or candidate["method"] != "forced") and (
-                    "initial_co2_fraction" in candidate
-                    or "target_co2_fraction" in candidate
-                    or "co2_fraction" in candidate.get("final_measurements", {})
-                ):
-                    raise ValueError(
-                        "Session CO₂ fractions require forced carbonation of water"
-                    )
-                self._validate_fermentation_anchor(batch, previous, candidate)
-                self._validate_times(candidate)
-                if candidate["method"] == "priming":
-                    self._prepare_priming(previous, candidate)
-                elif "priming" in candidate:
-                    raise ValueError("Priming evidence requires a priming session")
-                self._prepare_forced_co2(previous, candidate, forced_co2_inputs, basis)
-                self._validate_sources(
-                    previous, candidate, available_valves, available_sensors
+                    raise ValueError("Invalid new forced session")
+                candidate.setdefault("started_at", at.isoformat())
+                if any("stage_entry_id" in row for row in candidate.get("facts", ())):
+                    raise ValueError("A new session has no historical process entries")
+                forced_process.initialize(
+                    candidate,
+                    load_forced_process(self._loader),
+                    command,
+                    payload,
+                    at,
+                    legacy=False,
                 )
-                self._check_availability(batch_id, session_id, candidate)
-                self._preserve_live_values(previous, candidate)
-                if previous is None:
-                    sessions.append(candidate)
+            else:
+                candidate = deepcopy(original)
+                if "ended_at" in candidate or "started_at" not in candidate:
+                    raise ValueError("Only active sessions can execute transitions")
+                if "process_execution" in candidate:
+                    forced_process.apply(
+                        candidate, command, payload, at, confirm_skips=confirm_skips
+                    )
                 else:
-                    sessions[sessions.index(previous)] = candidate
-            return self._replace(batch, expected_revision)
+                    forced_process.initialize(
+                        candidate,
+                        load_forced_process(self._loader),
+                        command,
+                        payload,
+                        at,
+                        legacy=True,
+                    )
+            if candidate.get("method") != "forced":
+                raise ValueError("Expected forced carbonation")
+            return self._save(
+                batch,
+                session_id,
+                candidate,
+                expected_revision=expected_revision,
+                available_valves=available_valves,
+                available_sensors=available_sensors,
+                executing=True,
+            )
+
+    def _save(
+        self,
+        batch: Batch,
+        session_id: str,
+        candidate: CarbonationSession | None,
+        *,
+        expected_revision: int,
+        available_valves: set[str] | None,
+        available_sensors: set[str] | None,
+        forced_co2_inputs: ForcedCO2RequestInputs | None = None,
+        executing: bool = False,
+    ) -> StoredDocument[Batch]:
+        if batch_summary(batch)["status"] != "completed":
+            raise ValueError("The brew day must be completed")
+        sessions = batch.setdefault("carbonations", [])
+        previous = next((row for row in sessions if row["id"] == session_id), None)
+        if candidate is None:
+            if forced_co2_inputs is not None:
+                raise ValueError("A CO₂ snapshot requires a forced session")
+            if previous is None:
+                raise ValueError("The carbonation session does not exist")
+            if "process_execution" in previous and "ended_at" not in previous:
+                raise ValueError(
+                    "Finish the forced process before deleting the session"
+                )
+            sessions.remove(previous)
+        else:
+            candidate = self._loader.batch_payload(
+                {**batch, "carbonations": [candidate]}
+            )["carbonations"][0]
+            if candidate["id"] != session_id or "started_at" not in candidate:
+                raise ValueError("Invalid carbonation session")
+            if previous is not None and (
+                "started_at" not in previous
+                or previous["method"] != candidate["method"]
+            ):
+                raise ValueError("This existing session cannot be edited")
+            if (
+                previous is not None
+                and "ended_at" in previous
+                and "ended_at" not in candidate
+            ):
+                raise ValueError("A completed session must remain completed")
+            if not executing:
+                self._preserve_process(previous, candidate)
+            self._prepare_candidate(
+                batch,
+                previous,
+                candidate,
+                available_valves,
+                available_sensors,
+                forced_co2_inputs,
+            )
+            if previous is None:
+                sessions.append(candidate)
+            else:
+                sessions[sessions.index(previous)] = candidate
+        return self._replace(batch, expected_revision)
+
+    @staticmethod
+    def _preserve_process(
+        previous: CarbonationSession | None,
+        candidate: CarbonationSession,
+    ) -> None:
+        original_process = previous.get("process_execution") if previous else None
+        if candidate.get("process_execution") != original_process:
+            raise ValueError("The forced process can only change through execute")
+        if original_process is not None and previous is not None:
+            if any(
+                candidate.get(key) != previous.get(key)
+                for key in ("started_at", "ended_at")
+            ):
+                raise ValueError("The process owns the session timeline")
+            if "ended_at" not in candidate and "final_measurements" in candidate:
+                raise ValueError("An active process has no final measurements")
+            forced_process.bind_facts(previous, candidate)
+        elif any("stage_entry_id" in row for row in candidate.get("facts", ())):
+            raise ValueError("A legacy fact has no process entry")
+        if (
+            previous is None
+            and candidate["method"] == "forced"
+            and "ended_at" not in candidate
+        ):
+            raise ValueError("Start a forced process through execute")
+
+    def _prepare_candidate(
+        self,
+        batch: Batch,
+        previous: CarbonationSession | None,
+        candidate: CarbonationSession,
+        available_valves: set[str] | None,
+        available_sensors: set[str] | None,
+        forced_co2_inputs: ForcedCO2RequestInputs | None,
+    ) -> None:
+        basis = water_carbonation_basis(batch)
+        if basis != "beer" and (
+            candidate["method"] != "forced" or "fermentation_anchor_id" in candidate
+        ):
+            raise ValueError("Mineral water supports only forced carbonation")
+        if (basis == "beer" or candidate["method"] != "forced") and (
+            "initial_co2_fraction" in candidate
+            or "target_co2_fraction" in candidate
+            or "co2_fraction" in candidate.get("final_measurements", {})
+        ):
+            raise ValueError(
+                "Session CO₂ fractions require forced carbonation of water"
+            )
+        self._validate_fermentation_anchor(batch, previous, candidate)
+        self._validate_times(candidate)
+        if candidate["method"] == "priming":
+            self._prepare_priming(previous, candidate)
+        elif "priming" in candidate:
+            raise ValueError("Priming evidence requires a priming session")
+        self._prepare_forced_co2(previous, candidate, forced_co2_inputs, basis)
+        self._validate_sources(previous, candidate, available_valves, available_sensors)
+        self._check_availability(batch["id"], candidate["id"], candidate)
+        self._preserve_live_values(previous, candidate)
 
     @staticmethod
     def _validate_fermentation_anchor(

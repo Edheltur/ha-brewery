@@ -328,7 +328,9 @@ class JournalTestCase(TestCase):
         batch = current.payload
         brew = batch["brew"]
         catalog = json.loads(
-            (SCHEMAS.parent / "data" / "processes" / "all_grain.json").read_text()
+            (
+                SCHEMAS.parent / "data" / "processes" / "brewing" / "all_grain.json"
+            ).read_text()
         )
         mashing = next(
             stage for stage in catalog["stages"] if stage["name"] == "mashing"

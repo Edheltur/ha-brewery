@@ -832,7 +832,9 @@ class BeerJsonExportTest(TestCase):
     def test_extract_mix_exports_final_volume_and_known_zero_water(self) -> None:
         raw = _batch()
         brew = raw["brew"]
-        brew["process"] = json.loads((DATA / "processes" / "mix.json").read_text())
+        brew["process"] = json.loads(
+            (DATA / "processes" / "brewing" / "mix.json").read_text()
+        )
         beer = brew["recipe"]["beerjson"]
         beer["type"] = "extract"
         beer["batch_size"] = _quantity(20, "l")

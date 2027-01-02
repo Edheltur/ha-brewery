@@ -104,7 +104,7 @@ class WebSocketTestCase(IsolatedAsyncioTestCase):
 
     async def _command(
         self,
-        command: str,
+        endpoint: str,
         *,
         namespace: str = "recipes",
         reply_timeout: float = 5,
@@ -112,7 +112,7 @@ class WebSocketTestCase(IsolatedAsyncioTestCase):
     ) -> dict:
         msg_id = self.client.last_id + 1
         self.client.async_handle(
-            {"id": msg_id, "type": f"brewery/{namespace}/{command}", **fields}
+            {"id": msg_id, "type": f"brewery/{namespace}/{endpoint}", **fields}
         )
         response = await receive(self.replies, reply_timeout=reply_timeout)
         self.assertEqual(response["id"], msg_id)

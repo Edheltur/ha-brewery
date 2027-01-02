@@ -60,6 +60,8 @@ The Carbonation tab explains how to unlock carbonation before the brew is comple
 
 Open the **Carbonation** tab of a completed batch. Choose **New session**, fill in the form, and select **Start**. For historical data, open **More actions** and choose **Record a completed session**. Adjust the recipe target and check the volume if you are carbonating one portion. A manual volume or an explicitly cleared volume stays in the draft when you switch methods. Priming requires an explicit portion volume for its estimate. You can use forced carbonation with a manual beer temperature and no selected equipment.
 
+For forced carbonation, choose the CO₂ delivery mode. In continuous mode, confirm the connection and move from carbonating to checking. In periodic mode, confirm the charge and disconnection, then move from resting to checking. Record pressure in the current check before continuing or finishing. Leaving without a reading requires confirmation. You can explicitly choose the current stage for an older active session. For water and schorle, enter the final CO₂ fraction when finishing.
+
 The list shows the portion or vessel first, with status and available details below. A record marked **Start unknown** can be viewed or deleted by a user with sufficient rights. Its recorded end time is shown when available. Expand the equipment group when choosing a valve or temperature sensor in the creation form.
 
 Use Back to return to the session list or close an editor. Switching tabs returns to the batch list position and discards any unsubmitted carbonation draft. Wait for writes to finish before leaving. If the result is uncertain, read the saved data and confirm the review before submitting again.

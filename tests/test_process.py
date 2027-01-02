@@ -99,7 +99,9 @@ class ProcessTest(unittest.TestCase):
         doc = (ROOT / "docs" / "ha-brewery.md").read_text(encoding="utf-8")
         locale = read_json(DATA / "locales" / "ru.json")
         self.assertIn(
-            process_diagram(read_json(DATA / "processes" / "all_grain.json"), locale),
+            process_diagram(
+                read_json(DATA / "processes" / "brewing" / "all_grain.json"), locale
+            ),
             doc,
         )
 
@@ -317,7 +319,7 @@ class ProcessTest(unittest.TestCase):
             ("mix", ()),
         ):
             with self.subTest(mode=mode):
-                process = read_json(DATA / "processes" / f"{mode}.json")
+                process = read_json(DATA / "processes" / "brewing" / f"{mode}.json")
                 self.validators["process.json"].validate(process)
                 self.assertEqual(list(check_process_links(process)), [])
                 stages = {stage["name"]: stage for stage in process["stages"]}

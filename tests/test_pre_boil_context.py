@@ -109,7 +109,7 @@ class PreBoilContextTest(TestCase):
         self.brew = self.raw["brew"]
         data = SCHEMAS.parent / "data"
         self.brew["process"] = json.loads(
-            (data / "processes" / "all_grain.json").read_text()
+            (data / "processes" / "brewing" / "all_grain.json").read_text()
         )
         ph_profiles = json.loads((data / "instruments.json").read_text())["profiles"]
         self.brew["instruments"].extend(

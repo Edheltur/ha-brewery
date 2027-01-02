@@ -23,6 +23,7 @@ from ..domain.samples import validate_sample
 from ..serialization import strict_json
 from ..serialization.numbers import FractionalToken
 from ..serialization.strict_json import JsonValue
+from .forced_process import validate_history
 from .hop_plan import validate_hop_plan_links
 from .hop_projection import validate_hop_correction
 
@@ -225,6 +226,8 @@ class DocumentLoader:
         if "hop_plan" in batch:
             validate_hop_plan_links(batch["hop_plan"])
         validate_hop_correction(batch)
+        for session in batch.get("carbonations", ()):
+            validate_history(session)
         return batch
 
     @staticmethod

@@ -1,6 +1,6 @@
 import { IntlMessageFormat } from "intl-messageformat";
 import mead from "../../../custom_components/brewery/data/bjcp-mead-2026.json";
-import process from "../../../custom_components/brewery/data/processes/all_grain.json";
+import process from "../../../custom_components/brewery/data/processes/brewing/all_grain.json";
 import en from "../../../custom_components/brewery/data/locales/en.json";
 import ru from "../../../custom_components/brewery/data/locales/ru.json";
 import historicalProcess from "../../../tests/fixtures/process-with-separate-measurements.json";
