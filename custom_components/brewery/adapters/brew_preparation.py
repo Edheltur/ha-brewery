@@ -24,6 +24,8 @@ from ..domain.tempered_volumes import (  # noqa: TID252
 from .recipe_diagnostics import diagnostic_position
 
 if TYPE_CHECKING:
+    from datetime import datetime
+
     from ..domain.efsm.addition_timing import PlannedActionTime  # noqa: TID252
     from ..models.generated.batch import Batch  # noqa: TID252
     from ..models.generated.brew import StartedBrew  # noqa: TID252
@@ -155,7 +157,11 @@ def _group_additions(
 
 
 def addition_rows(
-    brew: StartedBrew, plan: tuple[PlannedActionTime, ...], stage: str
+    brew: StartedBrew,
+    plan: tuple[PlannedActionTime, ...],
+    stage: str,
+    *,
+    entered_at: datetime | None = None,
 ) -> list[dict[str, object]]:
     """Project the same numbered positions for preparation and active controls."""
     recipe = brew["recipe"]["beerjson"]
@@ -166,6 +172,11 @@ def addition_rows(
         if row.stage != stage or addition is None or row.command is None:
             continue
         start, end = boil_times(row, boil_time)
+        due = (
+            row.due_at(entered_at)
+            if entered_at is not None and stage == "boil" and start is not None
+            else None
+        )
         relative_step = (
             addition.timing.get("step") if time_only(addition.timing) else None
         )
@@ -182,6 +193,7 @@ def addition_rows(
                 "name": addition.name,
                 "amount": addition.amount,
                 "command": row.command,
+                **({"planned_due_at": due.isoformat()} if due is not None else {}),
                 **(
                     {"author_condition": addition.timing}
                     if requires_manual_timing(row, boil_time)

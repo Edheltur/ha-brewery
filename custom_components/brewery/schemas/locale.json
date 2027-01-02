@@ -716,6 +716,14 @@
           },
           "required": [
             "sparge_reference",
+            "add_extract",
+            "add_extract_help",
+            "hot_kettle_volume",
+            "hot_target_volume",
+            "hot_kettle_volume_accessible",
+            "hot_target_volume_accessible",
+            "boil_planned_offset",
+            "boil_planned_clock",
             "kettle_volume",
             "kettle_gravity_target",
             "kettle_volume_target",
@@ -756,7 +764,7 @@
             "warning_label",
             "normalized_density_unavailable"
           ],
-          "maxProperties": 40,
+          "maxProperties": 48,
           "additionalProperties": { "$ref": "#/$defs/message" }
         }
       },

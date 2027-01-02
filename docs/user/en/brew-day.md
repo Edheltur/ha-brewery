@@ -19,6 +19,8 @@ An unavailable action shows its known reason below the action name in place of t
 
 The current stage shows measurements and targets together. Mash pH includes the time since the last sample. In the Sparge water section, the Added and Remaining cards show actual, planned and remaining volumes at 20 °C. The portion button shows the addition temperature. The kettle summary crosses out stale gravity and marks estimated volume with ≈. Sample cards preserve the checkpoint, time, original instrument readings and diagnostics.
 
+On the boil screen, “50 min · 21:15” shows the planned time from the start of the boil and the local clock time. Immersion chiller installation uses the same format. The log records when an addition actually happened. Kettle volume and Target volume show the equivalent at 100 °C for comparison with kettle markings. The end-of-boil target includes planned kettle residue.
+
 ## What to confirm
 
 - For a regular addition, confirm the displayed dose after adding it. If only the author's timing is available, track the moment yourself. Correct the actual amount or time in the [log](reports.md).

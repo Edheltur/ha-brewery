@@ -651,9 +651,9 @@ async function checkActionDetails(page, card, lang, dark) {
   };
   const topUpRow = actionRow(card, topUpLabel);
   for (const [scenario, key, gravity, volume] of [
-    ["boilPending", "boil_correction_pending_additions", "1.055", "32.6"],
-    ["boilHalf", "boil_correction_fresh_gravity", "1.055", "30.2"],
-    ["boilClose", "boil_correction_not_needed", "1.072", "30.2"],
+    ["boilPending", "boil_correction_pending_additions", "1.055", "34"],
+    ["boilHalf", "boil_correction_fresh_gravity", "1.055", "31.5"],
+    ["boilClose", "boil_correction_not_needed", "1.072", "31.5"],
   ]) {
     const expected = await brewMessage(key);
     await page.evaluate((name) => window.fixture.setActionDetails("boil", name), scenario);
@@ -671,31 +671,78 @@ async function checkActionDetails(page, card, lang, dark) {
     assert.deepEqual(values, [
       `${local(gravity)} SG`,
       `${local("1.072")} SG`,
-      `${local(volume)} ${unit}`,
-      `${local("30.2")} ${unit}`,
+      `${scenario === "boilHalf" ? "≈ " : ""}${local(volume)} ${unit}`,
+      `${local("31.4")} ${unit}`,
     ]);
+    if (scenario === "boilPending") {
+      const minute = ru ? "мин" : "min";
+      const firstClock = ru ? "20:25" : "08:25 PM";
+      const lateClock = ru ? "21:15" : "09:15 PM";
+      const timings = card.locator(".additions .addition-detail");
+      const trim = (value) => value.trim().replace(/\s+/g, " ");
+      assert.deepEqual((await timings.allTextContents()).map(trim), [
+        `0 ${minute} · ${firstClock}`,
+        `50 ${minute} · ${lateClock}`,
+        `50 ${minute} · ${lateClock}`,
+      ]);
+      const chiller = card.locator(".operations > ha-checkbox");
+      assert.equal(
+        trim(await chiller.locator(".operation-detail").innerText()),
+        `50 ${minute} · ${lateClock}`,
+      );
+      await transferTextBounds(card.locator(".addition-detail, .operation-detail"));
+    }
     if (scenario === "boilClose") {
       const labels = await kettle.locator("dt").allTextContents();
-      assert.equal(labels.at(-1), await brewMessage("kettle_volume_target"));
+      assert.equal(labels.at(-1), await brewMessage("hot_target_volume"));
       for (const field of await kettle.locator("dt, dd").all()) await assertReadable(field);
     }
   }
 
+  for (const [scenario, current, stale] of [
+    ["boilColdOnly", "—", 1],
+    ["boilHotZero", ru ? "0 л" : "0 L", 0],
+  ]) {
+    await page.evaluate((name) => window.fixture.setActionDetails("boil", name), scenario);
+    const kettle = card.locator(".kettle");
+    const values = kettle.locator("dd");
+    assert.equal((await values.nth(2).innerText()).trim().replace(/\s+/g, " "), current);
+    assert.equal((await values.nth(3).innerText()).trim(), "—");
+    assert.equal(await kettle.locator("s").count(), stale);
+    assert.deepEqual(
+      await kettle
+        .locator("dt[aria-label]")
+        .evaluateAll((nodes) => nodes.map((node) => node.getAttribute("aria-label"))),
+      ru
+        ? ["Объём в котле при 100 °C", "Целевой объём в конце кипа при 100 °C"]
+        : ["Kettle volume at 100 °C", "Target end-of-boil volume at 100 °C"],
+    );
+  }
+
   await page.evaluate(() => window.fixture.setActionDetails("boil", "boilDown"));
-  await advice.getByText(/29[.,]17/).waitFor();
-  assert.match(await advice.textContent(), /3[.,]43/);
+  await advice.getByText(/30[.,]38/).waitFor();
+  assert.match(await advice.textContent(), /3[.,]57/);
   assert.match(await advice.textContent(), ru ? /потеря выхода.*1\s*л/i : /yield loss.*1\s*L/i);
   assert.equal(await topUpRow.locator(".command-detail").count(), 0);
   assert.ok((await hops.textContent()).includes(await brewMessage("boil_down_hops")));
   for (const message of [advice, hops]) await assertReadable(message.locator("span"));
   assert.equal(await card.locator(".gravity-raise").count(), 0);
-  const manualLabel = await message("brew.journal.types.gravity_ingredient_added.title");
-  const manual = actionRow(card, manualLabel).getByRole("button");
+  const manualLabel = await brewMessage("add_extract");
+  const manualRow = actionRow(card, manualLabel);
+  const manual = manualRow.getByRole("button");
+  const extractIcon = manualRow.locator('ha-icon[slot="start"]');
+  assert.equal(await extractIcon.evaluate((element) => element.icon), "mdi:package-variant-plus");
+  assert.equal(await extractIcon.getAttribute("aria-hidden"), "true");
+  assert.ok((await manual.boundingBox()).height >= 44);
+  const manualWrites = () =>
+    page.evaluate(() => window.calls.filter(({ type }) => type === "brewery/brews/execute").length);
+  const writesBefore = await manualWrites();
   await manual.press("Enter");
   await card.locator("form input").first().waitFor();
   assert.equal(await card.locator("form input").first().inputValue(), "");
   await cancelForm();
   await checkFocus(manual);
+  assert.equal(await manualWrites(), writesBefore);
 
   await page.evaluate(() => window.fixture.setActionDetails("boil", "legacyDensityUnavailable"));
   const reason = await message("ui.density.no_density_instruments");
@@ -1132,13 +1179,19 @@ async function amountGeometry(row) {
   });
 }
 
-async function plannedAdditions(page, lang, width, dark, large) {
+async function plannedAdditions(page, lang, width, dark, large, fixtureUrl = url) {
   await page.setViewportSize({ width, height: 900 });
-  const { card } = await openSurface(page, "brew", {
-    lang,
-    ...(dark && { dark: "" }),
-    ...(large && { large: "" }),
-  });
+  const { card } = await openSurface(
+    page,
+    "brew",
+    {
+      lang,
+      visualEvidence: "",
+      ...(dark && { dark: "" }),
+      ...(large && { large: "" }),
+    },
+    fixtureUrl,
+  );
   const rows = card.locator("ha-checkbox.operation.compact");
   await card.locator(".transitions").waitFor();
   const checkRows = async (count) => {
@@ -1155,7 +1208,7 @@ async function plannedAdditions(page, lang, width, dark, large) {
   const ru = lang === "ru";
   const amounts = rows.locator(".addition-amount");
   const grams = ru ? "г" : "g";
-  const longAmount = `12${ru ? "," : "."}34567890123456 ${grams}`;
+  const longAmount = `${ru ? "123 456 789 012 345,6" : "123,456,789,012,345.6"} ${grams}`;
   assert.deepEqual(
     (await amounts.allTextContents()).map((value) => value.replace(/\s+/g, " ")),
     [
@@ -1166,7 +1219,9 @@ async function plannedAdditions(page, lang, width, dark, large) {
       longAmount,
     ],
   );
-  assert.ok((await rows.nth(4).getAttribute("aria-label")).includes(longAmount));
+  assert.ok(
+    (await rows.nth(4).getAttribute("aria-label")).replace(/\s+/g, " ").includes(longAmount),
+  );
   for (const short of (await rows.all()).slice(0, 3)) {
     assert.equal((await amountGeometry(short)).lines, 1);
   }
@@ -1181,21 +1236,18 @@ async function plannedAdditions(page, lang, width, dark, large) {
     return { width, parent: button.parentElement.clientWidth };
   });
   assert.ok(Math.abs(primaryWidth.width - primaryWidth.parent) <= 1);
-  const prefix = ru ? "От начала" : "From start";
-  const end = ru ? "До конца" : "To end";
-  const unit = ru ? "мин" : "min";
+  const planned = ru
+    ? ["15 мин · 04:15", "45 мин · 04:45", "70 мин · 05:10", "70 мин 30 с · 05:10"]
+    : ["15 min · 04:15 AM", "45 min · 04:45 AM", "70 min · 05:10 AM", "70 min 30 sec · 05:10 AM"];
   const detail = (row) => row.locator(".addition-detail").innerText();
-  for (const [index, [start, remaining]] of [
-    [15, 60],
-    [45, 30],
-    [70, 5],
-  ].entries()) {
-    assert.equal(
-      (await detail(rows.nth(index))).replace(/\s/g, " "),
-      `${prefix}: ${start} · ${end}: ${remaining} ${unit}`,
+  const checkPlanned = async () =>
+    assert.deepEqual(
+      (await rows.locator(".addition-detail").allTextContents())
+        .slice(0, 4)
+        .map((value) => value.replace(/\s+/g, " ").trim()),
+      planned,
     );
-  }
-  assert.match(await detail(rows.nth(3)), /30\D/);
+  await checkPlanned();
   assert.equal(
     await detail(rows.nth(4)),
     await page.evaluate(() => window.fixture.message("process.timing.incomplete")),
@@ -1242,6 +1294,19 @@ async function plannedAdditions(page, lang, width, dark, large) {
   await row.locator("ha-spinner").waitFor({ state: "detached" });
   assert.equal(await row.getByRole("checkbox").isChecked(), true);
   assert.equal(await rows.nth(1).getByRole("checkbox").isChecked(), false);
+  await checkPlanned();
+  const subscriptions = () =>
+    window.calls.filter(({ type }) => type === "brewery/brews/subscribe").length;
+  const beforeReconnect = await page.evaluate(subscriptions);
+  await page.evaluate(() => window.fixture.reconnect({}));
+  await page.waitForFunction(
+    (before) =>
+      window.calls.filter(({ type }) => type === "brewery/brews/subscribe").length === before + 1,
+    beforeReconnect,
+  );
+  await row.getByRole("checkbox", { checked: true }).waitFor();
+  await checkPlanned();
+  await row.focus();
   await page.keyboard.press("Enter");
   await row.locator("ha-spinner").waitFor();
   assert.equal((await mutations()).at(-1).entry_id, "addition-1");
@@ -1250,7 +1315,17 @@ async function plannedAdditions(page, lang, width, dark, large) {
   await originalFocus(page, original);
   assert.deepEqual(await additionGeometry(row), before);
   assert.equal(await row.getByRole("checkbox").isChecked(), false);
-  assert.equal((await mutations()).length, 3);
+  await checkPlanned();
+  assert.deepEqual(await mutations(), [
+    request,
+    request,
+    {
+      type: "brewery/brews/delete_entry",
+      batch_id: request.batch_id,
+      expected_revision: revision + 1,
+      entry_id: "addition-1",
+    },
+  ]);
   const longRow = rows.nth(4);
   await longRow.focus();
   const longButton = await longRow.elementHandle();
@@ -1286,15 +1361,18 @@ async function plannedAdditions(page, lang, width, dark, large) {
   console.log("PASS additions", lang, width, dark ? "dark" : "light", large ? "200%" : "100%");
 }
 
-async function readOnlyAdditions(page) {
+async function readOnlyAdditions(page, fixtureUrl = url) {
   await page.setViewportSize({ width: 360, height: 900 });
-  const { card } = await openSurface(page, "brew", { viewer: "" });
+  const { card } = await openSurface(page, "brew", { viewer: "" }, fixtureUrl);
   await card.locator(".transition-actions").waitFor();
-  await page.evaluate(() => window.fixture.setAdditions("boil"));
+  await page.evaluate(() => {
+    window.fixture.setAdditions("boil");
+    window.fixture.setBrewViewer(true);
+  });
   const row = card
     .locator("ha-checkbox.operation")
     .filter({ has: page.getByRole("checkbox", { name: /3\. Cascade/ }) });
-  await row.waitFor();
+  await row.and(card.locator('ha-checkbox[aria-disabled="true"]')).waitFor();
   assert.equal(await row.getAttribute("aria-disabled"), "true");
   await row.focus();
   await page.keyboard.press("Enter");
@@ -2163,6 +2241,15 @@ async function main() {
 }
 
 module.exports = actionDetailsMatrix;
+module.exports.plannedAdditions = async (fixtureUrl, withPage) => {
+  for (const lang of ["en", "ru"])
+    await withPage(
+      { hasTouch: true },
+      (page) => plannedAdditions(page, lang, 320, true, true, fixtureUrl),
+      lang,
+    );
+  await withPage({ hasTouch: true }, (page) => readOnlyAdditions(page, fixtureUrl), "en");
+};
 module.exports.transferCards = async (fixtureUrl, withPage) => {
   await withPage(
     { viewport: { width: 320, height: 900 } },

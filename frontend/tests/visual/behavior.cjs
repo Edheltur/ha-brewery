@@ -38,7 +38,9 @@ async function behavior(browser, { url, manifest }, inputs, names = []) {
     console.log(manifest.sha, name);
     if (await runSubject(name, scenarios, url, withPage)) continue;
     if (name === "brew-action-details") {
-      await require("./action-menus/matrix.cjs")(url, withPage);
+      const matrix = require("./action-menus/matrix.cjs");
+      await matrix(url, withPage);
+      await matrix.plannedAdditions(url, withPage);
       continue;
     }
     if (name === "transfer-cards") {

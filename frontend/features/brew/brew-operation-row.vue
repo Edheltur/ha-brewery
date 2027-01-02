@@ -5,6 +5,7 @@ const props = defineProps<{
   pending: boolean;
   disabled: boolean;
   label: string;
+  accessibleLabel?: string;
   status?: string;
   compact?: boolean;
 }>();
@@ -26,7 +27,7 @@ const showPending = useDelayedPending(() => props.pending);
   <ha-checkbox
     class="operation"
     :class="{ compact, completed: pressed }"
-    :aria-label="label"
+    :aria-label="accessibleLabel ?? label"
     :checked.prop="pressed"
     :disabled.prop="disabled && !pending"
     :aria-busy="pending"

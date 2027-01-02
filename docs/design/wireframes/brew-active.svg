@@ -88,31 +88,31 @@
 <rect x="179" y="180" width="157" height="55" rx="8" fill="#fff" stroke="#ddd"/>
 <text x="22" y="136">Плотность</text><text x="22" y="159" class="heading">1,061 SG</text><path d="M22 154H91" stroke="#333"/>
 <text x="187" y="136">Целевая плотность</text><text x="187" y="159" class="heading">1,052 SG</text>
-<text x="22" y="199">Объём при 20 °C</text><text x="22" y="222" class="heading">≈ 23,7 л</text>
-<text x="187" y="199">Целевой объём</text><text x="187" y="222" class="heading">—</text>
+<text x="22" y="199">Объём в котле</text><text x="22" y="222" class="heading">≈ 24,7 л</text>
+<text x="187" y="199">Цель объёма</text><text x="187" y="222" class="heading">—</text>
 <rect x="14" y="245" width="322" height="49" rx="6" fill="#fff" stroke="#ddd"/>
 <text x="22" y="265">Установить погружной чиллер</text>
-<text x="22" y="284" class="muted">За 10 мин до конца этапа · 14:59</text>
+<text x="22" y="284" class="muted">50 мин · 14:59</text>
 <rect x="306" y="259" width="21" height="21" rx="4" fill="#388e3c" stroke="#ddd"/><text x="310" y="274" class="inv">✓</text>
 <g transform="translate(0 320)">
 <use href="#hop-addition" x="14" y="-10" color="#487b31"/>
 <text x="48" y="0">1. Magnum</text>
 <text x="294" y="0" text-anchor="end">17,3 г</text>
-<text x="48" y="20" class="muted">От начала: 0 · До конца: 60 мин</text>
+<text x="48" y="20" class="muted">0 мин · 14:09</text>
 <rect x="306" y="-5" width="21" height="21" rx="4" fill="#388e3c" stroke="#ddd"/><text x="310" y="10" class="inv">✓</text>
 </g>
 <g transform="translate(0 377)">
 <use href="#hop-addition" x="14" y="-10" color="#487b31"/>
 <text x="48" y="0">2. Centennial</text>
 <text x="294" y="0" text-anchor="end">13 г</text>
-<text x="48" y="20" class="muted">От начала: 45 · До конца: 15 мин</text>
+<text x="48" y="20" class="muted">45 мин · 14:54</text>
 <rect x="306" y="-5" width="21" height="21" rx="4" fill="#388e3c" stroke="#ddd"/><text x="310" y="10" class="inv">✓</text>
 </g>
 <g transform="translate(0 434)">
 <use href="#hop-addition" x="14" y="-10" color="#487b31"/>
 <text x="48" y="0">3. Cascade</text>
 <text x="294" y="0" text-anchor="end">21,6 г</text>
-<text x="48" y="20" class="muted">От начала: 55 · До конца: 5 мин</text>
+<text x="48" y="20" class="muted">55 мин · 15:04</text>
 <rect x="306" y="-5" width="21" height="21" rx="4" fill="#388e3c" stroke="#ddd"/><text x="310" y="10" class="inv">✓</text>
 </g>
 <text x="26" y="502" class="link">Измерить сусло</text>
@@ -121,7 +121,8 @@
 <text x="26" y="631" class="link">Долить воду</text>
 <text x="26" y="653" class="muted">Для расчёта долива нужны дополнительные</text>
 <text x="26" y="670" class="muted">замеры.</text>
-<rect x="14" y="698" width="278" height="44" rx="22" fill="#006d88" stroke="#ddd"/><text x="153" y="724" text-anchor="middle" class="inv">Закончить кипячение  →</text><text x="310" y="724">•••</text>
+<text x="26" y="697" class="link">Внести экстракт</text>
+<rect x="14" y="708" width="278" height="44" rx="22" fill="#006d88" stroke="#ddd"/><text x="153" y="734" text-anchor="middle" class="inv">Закончить кипячение  →</text><text x="310" y="734">•••</text>
 </g>
 </g>
 <g transform="translate(1464 12)">

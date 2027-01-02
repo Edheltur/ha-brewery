@@ -912,13 +912,13 @@ class BrewWebSocketTest(WebSocketTestCase):
                 {
                     "name": name,
                     "alpha_acid": {"value": 5, "unit": "%"},
-                    "amount": {"value": 15, "unit": "g"},
+                    "amount": {"value": 15 if minutes == 60 else 23, "unit": "g"},
                     "timing": {
                         "use": "add_to_boil",
                         "time": {"value": minutes, "unit": "min"},
                     },
                 }
-                for name, minutes in (("Cascade", 60), ("Cascade", 60))
+                for name, minutes in (("Cascade", 60), ("Cascade", 10), ("Cascade", 70))
             ],
         }
         imported = await self._command(
@@ -989,30 +989,75 @@ class BrewWebSocketTest(WebSocketTestCase):
         ):
             state = await execute(action)
         boil_at = state["stage_started_at"]
-        self.assertEqual(prepared, state["additions"])
+        active_positions = state["additions"]
+        self.assertEqual(
+            [
+                {key: value for key, value in row.items() if key != "planned_due_at"}
+                for row in active_positions
+            ],
+            prepared,
+        )
+        self.assertEqual(
+            [row.get("planned_due_at") for row in active_positions],
+            [
+                boil_at,
+                (datetime.fromisoformat(boil_at) + timedelta(minutes=50)).isoformat(),
+                None,
+            ],
+        )
         self.assertEqual(
             [
                 (row["index"], row["number"], row["from_start_seconds"])
                 for row in prepared
             ],
-            [(0, 1, 0), (1, 2, 0)],
+            [(0, 1, 0), (1, 2, 3000), (2, 3, None)],
         )
         [hop] = [action for action in state["commands"] if action["name"] == "add_hop"]
-        self.assertEqual(hop_indices(hop), ["0", "1"])
+        self.assertEqual(hop_indices(hop), ["0", "1", "2"])
         self.assertEqual(
-            [row["recipe_addition_index"] for row in hop["timing"]], [0, 1]
+            [row["recipe_addition_index"] for row in hop["timing"]], [0, 1, 2]
         )
 
-        state = await execute("add_hop", recipe_addition_index="0")
+        self.assertEqual(
+            prepared[2]["author_condition"]["time"], {"value": 70, "unit": "min"}
+        )
+        self.assertIsNone(hop["timing"][2]["due_at"])
+
+        async def mark(index: int, elapsed: float, grams: int) -> dict[str, Any]:
+            moment = datetime.fromisoformat(boil_at) + timedelta(seconds=elapsed)
+            with patch(
+                "custom_components.brewery.adapters.brew_commands.datetime",
+                wraps=datetime,
+            ) as clock:
+                clock.now.return_value = moment
+                snapshot = await execute("add_hop", recipe_addition_index=str(index))
+            fact = snapshot["journal"][-1]["entries"][-1]["entry"]
+            self.assertEqual(fact["recipe_addition_index"], index)
+            self.assertEqual(fact["amount"], {"value": grams, "unit": "g"})
+            self.assertEqual(fact["occurred_at"], moment.isoformat())
+            deadline = datetime.fromisoformat(active_positions[index]["planned_due_at"])
+            if index == 0:
+                self.assertGreater(moment, deadline)
+            else:
+                self.assertLess(moment, deadline)
+            self.assertEqual(snapshot["additions"], active_positions)
+            readback = (await command("get"))["result"]
+            self.assertEqual(readback["additions"], active_positions)
+            self.assertEqual(readback["journal"][-1]["entries"][-1]["entry"], fact)
+            return snapshot
+
+        state = await mark(0, 0.001, 15)
         [hop] = [action for action in state["commands"] if action["name"] == "add_hop"]
-        self.assertEqual(hop_indices(hop), ["1"])
-        self.assertEqual([row["recipe_addition_index"] for row in hop["timing"]], [1])
+        self.assertEqual(hop_indices(hop), ["1", "2"])
+        self.assertEqual(
+            [row["recipe_addition_index"] for row in hop["timing"]], [1, 2]
+        )
         [offered] = [
             action
             for action in await historical("boil", boil_at)
             if action["name"] == "add_hop"
         ]
-        self.assertEqual(hop_indices(offered), ["1"])
+        self.assertEqual(hop_indices(offered), ["1", "2"])
 
         first = state["journal"][-1]["entries"][-1]["entry"]
         self.assertEqual(first["amount"], {"value": 15, "unit": "g"})
@@ -1030,7 +1075,7 @@ class BrewWebSocketTest(WebSocketTestCase):
             values={"recipe_addition_index": "0"},
         )
         self.assertFalse(repeated["success"])
-        state = await execute("add_hop", recipe_addition_index="1")
+        state = await mark(1, 0.002, 23)
         second = state["journal"][-1]["entries"][-1]["entry"]
         state = (
             await command(
@@ -1038,7 +1083,7 @@ class BrewWebSocketTest(WebSocketTestCase):
             )
         )["result"]["state"]
         revision = state["revision"]
-        self.assertEqual(state["additions"], prepared)
+        self.assertEqual(state["additions"], active_positions)
         self.assertEqual(state["journal"][-1]["entries"][-1]["entry"], second)
         state = await execute("add_hop", recipe_addition_index="0")
         replacement = state["journal"][-1]["entries"][-1]["entry"]
@@ -1061,7 +1106,7 @@ class BrewWebSocketTest(WebSocketTestCase):
         ]
         self.assertEqual(edited["amount"], {"value": 12, "unit": "g"})
         self.assertEqual(edited["occurred_at"], boil_at)
-        self.assertEqual(state["additions"], prepared)
+        self.assertEqual(state["additions"], active_positions)
 
         storage = self.hass.data[STORAGE]
 
@@ -1122,7 +1167,7 @@ class BrewWebSocketTest(WebSocketTestCase):
         )
         self.assertEqual(corrected["form"]["data"]["amount"], 9)
         self.assertEqual(reopened["revision"], revision)
-        self.assertEqual(reopened["additions"], prepared)
+        self.assertEqual(reopened["additions"], active_positions)
         persisted = await storage.async_run(lambda store: store.read("batch", batch_id))
         self.assertEqual(
             persisted.payload["brew"]["recipe"], legacy.payload["brew"]["recipe"]
@@ -1503,6 +1548,7 @@ class BrewWebSocketTest(WebSocketTestCase):
         self.assertEqual(await read(), remaining)
 
     async def test_chiller_exit_warning_depends_on_main_chiller(self) -> None:
+        self.original["boil"] = {"boil_time": {"value": 5, "unit": "min"}}
         recipe_id = await self._import_plannable_recipe()
         for cooling in (
             {"use_prechiller": True},
@@ -1557,6 +1603,14 @@ class BrewWebSocketTest(WebSocketTestCase):
                     "insert_chiller" in commands["finish_boil"]["skipped_actions"],
                     immersion,
                 )
+
+                if immersion:
+                    self.assertEqual(
+                        state["chiller_schedule"],
+                        {"elapsed_seconds": 0, "due_at": state["stage_started_at"]},
+                    )
+                else:
+                    self.assertNotIn("chiller_schedule", state)
 
                 for action in ("finish_boil", "prepare_fermenter", "finish_cooling"):
                     response = await self._execute_brew(

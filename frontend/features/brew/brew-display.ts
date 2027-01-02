@@ -124,7 +124,9 @@ export function brewDisplay(
 
   function command(stage: string, name: string, amount?: string) {
     if (name === "add_gravity_ingredient")
-      return requiredLabel("brew.journal.types.gravity_ingredient_added.title", name);
+      return stage === "boil"
+        ? (i18n.t("brew.messages.add_extract") ?? name)
+        : requiredLabel("brew.journal.types.gravity_ingredient_added.title", name);
     const values = { amount: amount ?? "" };
     if (name === "add_sparge_water" && !amount)
       return i18n.t("brew.actions.add_sparge_water") ?? name;
@@ -196,17 +198,16 @@ export function brewDisplay(
             ({ value }) => value === String(row.recipe_addition_index),
           )
         : undefined;
-    let relative: string | undefined;
-    if (row.timing) {
-      const { offset, relative_to } = row.timing;
-      const direction = offset.value === 0 ? "at" : offset.value < 0 ? "before" : "after";
-      const condition = `${direction}_${relative_to}`;
-      const duration = offsetDuration(Math.abs(offset.value), secondsPerUnit[offset.unit]);
-      relative = requiredLabel(`process.timing.${condition}`, `${condition} · ${duration}`, {
-        duration,
-      });
-    }
-    return [option?.label, relative].filter(Boolean).join(" · ");
+    return [option?.label, relativeTiming(row.timing)].filter(Boolean).join(" · ");
+  }
+
+  function relativeTiming(timing: BrewAction["timing"][number]["timing"] | undefined) {
+    if (!timing) return undefined;
+    const { offset, relative_to } = timing;
+    const direction = offset.value === 0 ? "at" : offset.value < 0 ? "before" : "after";
+    const condition = `${direction}_${relative_to}`;
+    const duration = offsetDuration(Math.abs(offset.value), secondsPerUnit[offset.unit]);
+    return requiredLabel(`process.timing.${condition}`, `${condition} · ${duration}`, { duration });
   }
 
   function offsetDuration(value: number, unitSeconds: number) {
@@ -270,6 +271,21 @@ export function brewDisplay(
           label: `${label} ${format.number(second, "sec", "source")} ${programSecondUnit}`,
         }
       : { compact: minute, label };
+  }
+
+  function boilSchedule(elapsed: number | null, due: string | null | undefined) {
+    if (elapsed === null) return undefined;
+    const offset = programTime(elapsed).label;
+    const clock = due && Number.isFinite(Date.parse(due)) ? plannedTime.format(new Date(due)) : "";
+    return {
+      text: [offset, clock].filter(Boolean).join(" · "),
+      accessible: [
+        i18n.t("brew.messages.boil_planned_offset", { offset }),
+        clock && i18n.t("brew.messages.boil_planned_clock", { clock }),
+      ]
+        .filter(Boolean)
+        .join(" · "),
+    };
   }
 
   type ManualAddition = NonNullable<BrewState["manual_additions"]>[number];
@@ -382,6 +398,8 @@ export function brewDisplay(
       `${clockHours.format(Math.floor(elapsed / 3600))}:${clockMinutes.format(Math.floor(elapsed / 60) % 60)}`,
     duration,
     programTime,
+    boilSchedule,
+    relativeTiming,
     programMinuteUnit,
     additionCondition,
     additionAmount: (addition: NonNullable<BrewState["additions"]>[number]) =>
