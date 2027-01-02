@@ -1475,6 +1475,7 @@ watch(
         await restoreDeletionFocus(trigger, () => attempt === entrySequence && !page.value);
     }
   },
+  { flush: "post" },
 );
 const detailsHeading = useTemplateRef<HTMLElement>("detailsHeading");
 const sessionMenu = useTemplateRef<InstanceType<typeof MoreActions>>("sessionMenu");

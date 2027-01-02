@@ -1008,11 +1008,9 @@ module.exports = {
     assert.equal(await stage.count(), 0);
     await card.locator(".navigation ha-button").first().click();
     await stage.waitFor();
-    assert.equal(
-      await editor
-        .getByRole("button", { name: more, exact: true })
-        .evaluate((node) => node.matches(":focus-within")),
-      true,
+    await page.waitForFunction(
+      (node) => node.matches(":focus-within"),
+      await editor.getByRole("button", { name: more, exact: true }).elementHandle(),
     );
     await fact("pressure_reading", [
       [pressure, "0"],
