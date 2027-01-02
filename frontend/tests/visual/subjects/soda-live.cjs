@@ -418,6 +418,7 @@ async function main() {
       await card
         .getByRole("button", { name: ru ? "Детали партии" : "Batch details", exact: true })
         .click();
+      assert.equal((await ha({ type: "fixture/carbonation/legacy", batch_id })).success, true);
       await card.locator("#batch-tab-carbonation").click();
       await card
         .getByRole("button", { name: ru ? "Новый сеанс" : "New session", exact: true })
@@ -447,9 +448,11 @@ async function main() {
         })
         .waitFor();
       const carbonated = await send("carbonation/get", { batch_id });
-      assert.equal(carbonated.batch.carbonations.length, 1);
-      assert.equal(carbonated.batch.carbonations[0].method, "forced");
-      const [session] = carbonated.batch.carbonations;
+      assert.equal(carbonated.batch.carbonations.length, 2);
+      const [old, session] = carbonated.batch.carbonations;
+      assert.equal(old.id, "legacy");
+      assert.equal(session.method, "forced");
+      assert.equal(carbonated.forced_processes.legacy.stage, undefined);
       assert.equal(session.volume_l, 4.8);
       assert.equal(carbonated.forced_processes[session.id].stage, "connecting");
       assert.equal(calls.filter((type) => type === "brewery/carbonation/execute").length, 1);
@@ -478,7 +481,7 @@ async function main() {
       await finish.waitFor({ state: "hidden" });
 
       const completed = await send("carbonation/get", { batch_id });
-      const [closed] = completed.batch.carbonations;
+      const [, closed] = completed.batch.carbonations;
       assert.deepEqual(closed.final_measurements, { pressure_bar: 1, temperature_c: 4 });
       assert.equal(closed.process_execution.entries.at(-1).stage, "completed");
       assert.equal(
@@ -487,15 +490,16 @@ async function main() {
       );
       assert.equal(completed.final_estimates_vols[session.id], undefined);
 
-      assert.equal((await ha({ type: "fixture/carbonation/legacy", batch_id })).success, true);
-      await openFixture();
+      await card.locator("#batch-tab-overview").click();
+      await card.locator('#batch-tab-overview[tabindex="0"]').waitFor();
       await card.locator("#batch-tab-carbonation").click();
-      await card.getByText("Legacy keg", { exact: true }).click();
+      const legacyRow = card.locator('[data-session-id="legacy"]');
+      await legacyRow.click();
       await button("Продолжить с постоянной подачей", "Resume with continuous supply").click();
       await button("Проверка", "Checking").click();
       await finish.waitFor();
       const resumed = await send("carbonation/get", { batch_id });
-      const [, legacy] = resumed.batch.carbonations;
+      const [legacy] = resumed.batch.carbonations;
       assert.equal(legacy.started_at, "2026-12-27T12:00:00Z");
       assert.deepEqual(legacy.facts, [
         {
