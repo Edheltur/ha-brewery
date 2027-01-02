@@ -14,50 +14,47 @@ const headings = [
   ["Охмеление", "Hopping", "mdi:hops", "rgb(142, 198, 120)", "rgb(57, 115, 50)"],
 ];
 
-async function checkIcon(page, icon, name, color) {
-  await page.waitForFunction(
-    (node) => Boolean(node.shadowRoot?.querySelector("ha-svg-icon")?.path),
-    await icon.elementHandle(),
+async function measureHeading(page, label, icon) {
+  const snapshot = await page.waitForFunction(
+    ({ label, icon }) => {
+      if (!icon.shadowRoot?.querySelector("ha-svg-icon")?.path) return false;
+
+      const text = [...label.childNodes].find(
+        (child) => child.nodeType === Node.TEXT_NODE && child.textContent.trim(),
+      );
+      const range = document.createRange();
+      range.setStart(text, text.textContent.search(/\S/));
+      range.setEnd(text, text.textContent.trimEnd().length);
+
+      const { left, right } = range.getBoundingClientRect();
+      const bounds = icon.getBoundingClientRect();
+      return {
+        label: { left, right },
+        icon: {
+          name: icon.icon,
+          hidden: icon.getAttribute("aria-hidden"),
+          tabIndex: icon.tabIndex,
+          width: bounds.width,
+          height: bounds.height,
+          right: bounds.right,
+          color: getComputedStyle(icon).color,
+          token: icon.style.getPropertyValue("--technology-icon-color"),
+        },
+      };
+    },
+    { label: await label.elementHandle(), icon: await icon.elementHandle() },
   );
-  const actual = await icon.evaluate((node) => {
-    const { width, height, right } = node.getBoundingClientRect();
-    const color = getComputedStyle(node).color;
-    return {
-      name: node.icon,
-      hidden: node.getAttribute("aria-hidden"),
-      tabIndex: node.tabIndex,
-      width,
-      height,
-      right,
-      color,
-    };
-  });
+  return snapshot.jsonValue();
+}
+
+function checkIcon(actual, name, color) {
   assert.equal(actual.name, name);
   assert.equal(actual.hidden, "true");
   assert.equal(actual.tabIndex, -1);
   assert.equal(actual.width, 24);
   assert.equal(actual.height, 24);
   if (color) assert.equal(actual.color, color);
-  else {
-    assert.equal(
-      await icon.evaluate((node) => node.style.getPropertyValue("--technology-icon-color")),
-      "var(--secondary-text-color)",
-    );
-  }
-  return actual.right;
-}
-
-async function labelBounds(heading) {
-  return heading.evaluate((node) => {
-    const text = [...node.childNodes].find(
-      (child) => child.nodeType === Node.TEXT_NODE && child.textContent.trim(),
-    );
-    const range = document.createRange();
-    range.setStart(text, text.textContent.search(/\S/));
-    range.setEnd(text, text.textContent.trimEnd().length);
-    const { left, right } = range.getBoundingClientRect();
-    return { left, right };
-  });
+  else assert.equal(actual.token, "var(--secondary-text-color)");
 }
 
 module.exports = async function technologyHeadings(page, url, { width, language, size, extract }) {
@@ -86,11 +83,11 @@ module.exports = async function technologyHeadings(page, url, { width, language,
   assert.equal(await card.evaluate((node) => node.getBoundingClientRect().width), width);
   const checkHeading = async ([russian, english, mdi, dark, light]) => {
     const title = panel.getByRole("heading", { name: ru ? russian : english, exact: true });
-    const right = await checkIcon(page, title.locator("ha-icon"), mdi, ru ? dark : light);
-    const bounds = await labelBounds(title);
-    assert.ok(Math.abs(bounds.left - right - 8) <= 1, english);
+    const { icon, label } = await measureHeading(page, title, title.locator("ha-icon"));
+    checkIcon(icon, mdi, ru ? dark : light);
+    assert.ok(Math.abs(label.left - icon.right - 8) <= 1, english);
     const action = title.locator("xpath=..").locator("> ha-icon-button:visible").first();
-    if (await action.count()) assert.ok(bounds.right <= (await action.boundingBox()).x, english);
+    if (await action.count()) assert.ok(label.right <= (await action.boundingBox()).x, english);
   };
   if (extract) {
     await checkHeading(["Приготовление сусла", "Wort preparation", "mdi:beaker-outline"]);
@@ -108,9 +105,10 @@ module.exports = async function technologyHeadings(page, url, { width, language,
     exact: true,
   });
   const icon = tasks.locator('ha-icon[slot="leading-icon"]');
-  const iconRight = await checkIcon(page, icon, "mdi:clipboard-list-outline");
-  const label = await labelBounds(summary.locator(".header"));
-  assert.ok(Math.abs(label.left - iconRight - 8) <= 1);
+  const measured = await measureHeading(page, summary.locator(".header"), icon);
+  checkIcon(measured.icon, "mdi:clipboard-list-outline");
+  const { label } = measured;
+  assert.ok(Math.abs(label.left - measured.icon.right - 8) <= 1);
   assert.ok(label.right <= (await summary.locator(".summary-icon").boundingBox()).x);
   const expanded = (value) =>
     page.waitForFunction(({ node, value }) => node.getAttribute("aria-expanded") === value, {
