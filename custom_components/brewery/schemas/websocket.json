@@ -3155,6 +3155,7 @@
       "properties": {
         "session": {"$ref": "batch.json#/properties/carbonations/items"},
         "entry_id": {"type": "string", "minLength": 1},
+        "actual_mass_g": {"type": "number", "minimum": 0},
         "from_entry_id": {"type": "string", "minLength": 1},
         "note": {"type": "string"},
         "supply": {"enum": ["unknown", "connected", "disconnected"]},
@@ -3170,6 +3171,7 @@
     "CarbonationResult": {
       "type": "object",
       "properties": {
+        "priming_processes": {"$ref": "#/$defs/CarbonationResult/properties/forced_processes"},
         "spunding_processes": {"$ref": "#/$defs/CarbonationResult/properties/forced_processes"},
         "forced_processes": {
           "type": "object",

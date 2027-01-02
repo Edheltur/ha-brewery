@@ -1,6 +1,7 @@
 """Pinned carbonation execution and its read model."""
 
 # ruff: noqa: TID252
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Literal, cast
@@ -55,6 +56,7 @@ class Effect:
     fact: CarbonationFact | None = None
     final_fact: CarbonationFact | None = None
     completed: bool = False
+    primer_mass_g: float | None = None
 
 
 def _connect(
@@ -111,17 +113,44 @@ def _set_spunding(
     return Effect(fact=fact)
 
 
-TRANSITION_HANDLERS = {"connect": _connect, "charge": _charge, "finish": _finish}
-SPUNDING_HANDLERS = {"set_spunding": _set_spunding, "finish": _finish}
+def _confirm_primer(
+    _state: StageState, _context: Context, payload: Payload, _at: datetime
+) -> Effect:
+    return Effect(primer_mass_g=cast("float | None", payload.get("actual_mass_g")))
+
+
+type TransitionHandlers = dict[
+    str, Callable[[StageState, Context, Payload, datetime], Effect]
+]
+
+TRANSITION_HANDLERS: TransitionHandlers = {
+    "connect": _connect,
+    "charge": _charge,
+    "finish": _finish,
+}
+PRIMING_HANDLERS: TransitionHandlers = {
+    "confirm_primer": _confirm_primer,
+    "finish": _finish,
+}
+SPUNDING_HANDLERS: TransitionHandlers = {
+    "set_spunding": _set_spunding,
+    "finish": _finish,
+}
+
+_HANDLERS = {
+    "forced": TRANSITION_HANDLERS,
+    "spunding": SPUNDING_HANDLERS,
+    "priming": PRIMING_HANDLERS,
+}
 
 
 def _executor(
-    process: Process, *, spunding: bool
+    process: Process, method: str
 ) -> ProcessExecutor[Context, Payload, Effect]:
     return ProcessExecutor(
         process,
         {},
-        transition_handlers=SPUNDING_HANDLERS if spunding else TRANSITION_HANDLERS,
+        transition_handlers=_HANDLERS[method],
     )
 
 
@@ -239,16 +268,21 @@ def supply_observations(session: CarbonationSession) -> list[SupplyObservation]:
 
 def projection(session: CarbonationSession, at: datetime) -> dict[str, object] | None:
     """Project transition names and warnings for a session, including legacy adoption."""
-    if session["method"] not in {"forced", "spunding"} or "started_at" not in session:
+    if "started_at" not in session:
         return None
-    spunding = session["method"] == "spunding"
+    method = session["method"]
+    if method == "priming" and "priming" not in session:
+        return None
     if "process_execution" not in session:
         if "ended_at" in session:
             return None
-        if spunding:
+        if method != "forced":
             return {
                 "commands": [
-                    {"name": "adopt_spunding", "stages": list(_SPUNDING_STAGES)}
+                    {
+                        "name": f"adopt_{method}",
+                        "stages": list(_adoption_stages(method)),
+                    }
                 ]
             }
         return {
@@ -271,7 +305,7 @@ def projection(session: CarbonationSession, at: datetime) -> dict[str, object] |
         "commands": [
             {"name": item.name, "skipped_actions": list(item.skipped_actions)}
             for item in _commands(
-                _executor(session["process_execution"]["process"], spunding=spunding),
+                _executor(session["process_execution"]["process"], method),
                 state,
                 context,
                 at,
@@ -283,12 +317,14 @@ def projection(session: CarbonationSession, at: datetime) -> dict[str, object] |
 _SPUNDING_STAGES = ("setting_spunding", "spunding", "checking")
 
 
-def _adoption_stages(mode: Mode | None) -> tuple[str, ...]:
-    if mode is None:
+def _adoption_stages(family: str) -> tuple[str, ...]:
+    if family == "priming":
+        return ("adding_primer", "conditioning", "checking")
+    if family == "spunding":
         return _SPUNDING_STAGES
     return (
         ("connecting", "saturating", "checking")
-        if mode == "continuous"
+        if family == "continuous"
         else ("charging", "resting", "checking")
     )
 
@@ -323,27 +359,27 @@ def initialize(
     prefix = "adopt" if legacy else "start"
     if payload.keys() - {"entry_id", "stage" if legacy else "session"}:
         raise ValueError("Unexpected carbonation initialization parameters")
-    spunding = session["method"] == "spunding"
-    modes = ("spunding",) if spunding else ("continuous", "periodic")
+    method = session["method"]
+    modes = ("continuous", "periodic") if method == "forced" else (method,)
     if command not in {f"{prefix}_{name}" for name in modes}:
         raise ValueError("Expected an explicit carbonation start or adoption command")
     mode: Mode | None = None
-    if not spunding:
+    if method == "forced":
         mode = "continuous" if command.endswith("_continuous") else "periodic"
-    executor = _executor(process, spunding=spunding)
+    executor = _executor(process, method)
     context = Context(mode)
     initial = executor.initial_state(at)
     entered = executor.execute(
         initial,
         context,
-        f"start_{mode or 'spunding'}",
+        f"start_{mode or method}",
         {},
         occurred_at=at,
         facts=context.guards(),
     ).state.stage
     if legacy:
         stage = payload.get("stage")
-        if not isinstance(stage, str) or stage not in _adoption_stages(mode):
+        if not isinstance(stage, str) or stage not in _adoption_stages(mode or method):
             raise ValueError("Choose the current stage of the existing session")
         entered = stage
     session["process_execution"] = {
@@ -388,19 +424,25 @@ def apply(
         "switch_continuous": {"supply"},
         "switch_periodic": {"supply"},
     }.get(command, set())
-    spunding = session["method"] == "spunding"
+    method = session["method"]
     execution = session["process_execution"]
-    if spunding:
-        valid_key = {
-            "confirm_spunding": {"pressure_bar"},
-            "finish": {"note"},
-        }.get(command, set())
+    if method != "forced":
         if payload.get("from_entry_id") != execution["entries"][-1]["id"]:
-            raise ValueError("The spunding stage entry changed")
+            raise ValueError(f"The {method} stage entry changed")
+        if method == "priming":
+            valid_key = {
+                "confirm_primer": {"actual_mass_g"},
+                "finish": {"note"},
+            }.get(command, set())
+        else:
+            valid_key = {
+                "confirm_spunding": {"pressure_bar"},
+                "finish": {"note"},
+            }.get(command, set())
         valid_key = valid_key | {"from_entry_id"}
     if payload.keys() - (valid_key | {"entry_id"}):
         raise ValueError("Unexpected carbonation transition parameters")
-    executor = _executor(execution["process"], spunding=spunding)
+    executor = _executor(execution["process"], method)
     state, context = _current(session, at)
     offered = next(
         (
@@ -427,6 +469,20 @@ def apply(
         result.state, command, payload, mode, list(offered.skipped_actions)
     )
     execution["entries"].append(new_entry)
+    _record_transition_effect(
+        session, new_entry, context, payload, result.action_result, at
+    )
+
+
+def _record_transition_effect(
+    session: CarbonationSession,
+    new_entry: CarbonationStageEntry,
+    context: Context,
+    payload: Payload,
+    effect: Effect | None,
+    at: datetime,
+) -> None:
+    command = new_entry["command"]
     if command.startswith("switch_"):
         supply = payload.get("supply", "unknown")
         if supply not in ("unknown", "connected", "disconnected"):
@@ -438,9 +494,10 @@ def apply(
         new_entry["supply"] = "disconnected"
     if command == "continue_spunding" and context.measurement is not None:
         new_entry["check_fact"] = context.measurement.copy()
-    effect = result.action_result
     if effect is None:
         return
+    if effect.primer_mass_g is not None:
+        session["priming"]["actual_mass_g"] = effect.primer_mass_g
     if effect.fact is not None:
         session.setdefault("facts", []).append(effect.fact)
         new_entry["effect_fact"] = effect.fact.copy()
@@ -592,22 +649,74 @@ def _validate_entry_supply(entry: CarbonationStageEntry) -> None:
         raise ValueError("Invalid supply observation for carbonation command")
 
 
-def validate_history(session: CarbonationSession) -> None:
-    """Validate the pinned journal independently of the current packaged graph."""
-    pinned = session.get("process_execution")
-    if pinned is None:
-        return
-    if session["method"] not in {"forced", "spunding"} or "started_at" not in session:
-        raise ValueError("A carbonation process requires an actual session")
-    spunding = session["method"] == "spunding"
-    executor = _executor(pinned["process"], spunding=spunding)
-    first, *rest = pinned["entries"]
-    state = StageState(first["stage"], datetime.fromisoformat(first["at"]))
-    mode = first.get("mode")
-    if spunding != (mode is None):
-        raise ValueError("Invalid carbonation mode for this method")
-    family = mode or "spunding"
-    context = Context(mode)
+_PRIMING_TRANSITIONS = {
+    ("preparing", "start_priming"): ("adding_primer", None),
+    ("adding_primer", "confirm_primer"): ("conditioning", "confirm_primer"),
+    ("conditioning", "check"): ("checking", None),
+    ("checking", "continue_conditioning"): ("conditioning", None),
+    ("checking", "finish"): ("completed", "finish"),
+}
+
+
+def _validate_priming_session(session: CarbonationSession) -> None:
+    if (
+        "priming" not in session
+        or session.keys() & {"facts", "spunding_assignments", "temperature_assignments"}
+        or session.get("final_measurements", {}).keys() - {"note"}
+        or ("final_measurements" in session and "ended_at" not in session)
+    ):
+        raise ValueError("Invalid priming process evidence")
+
+    pinned = session["process_execution"]
+    first = pinned["entries"][0]
+    if first["command"] == "start_priming" and (
+        first["stage"] != "adding_primer"
+        or (len(pinned["entries"]) == 1 and "actual_mass_g" in session["priming"])
+    ):
+        raise ValueError("Primer mass requires a confirmed addition")
+
+    process = pinned["process"]
+    if process["initial_stage"] != "preparing" or process.get("common_commands"):
+        raise ValueError("Invalid priming process graph")
+    for stage in process["stages"]:
+        for command in stage.get("commands", ()):
+            if _PRIMING_TRANSITIONS.get((stage["name"], command["name"])) != (
+                command.get("to"),
+                command.get("handler"),
+            ):
+                raise ValueError("Invalid priming process graph")
+
+
+def _validate_priming_transition(
+    entry: CarbonationStageEntry, previous: CarbonationStageEntry
+) -> None:
+    if entry["skipped"] or entry.keys() & {
+        "effect_fact",
+        "check_fact",
+        "final_fact",
+        "supply",
+    }:
+        raise ValueError("Invalid priming transition evidence")
+    transition = _PRIMING_TRANSITIONS.get((previous["stage"], entry["command"]))
+    if transition is None or transition[0] != entry["stage"]:
+        raise ValueError("Invalid priming transition")
+
+
+def _validate_pressure_transition(
+    entry: CarbonationStageEntry, previous: CarbonationStageEntry
+) -> None:
+    _validate_transition_evidence(entry, previous)
+    _validate_entry_supply(entry)
+
+
+def _validate_first_entry(
+    executor: ProcessExecutor[Context, Payload, Effect],
+    first: CarbonationStageEntry,
+    state: StageState,
+    context: Context,
+    family: str,
+    started_at: str,
+) -> None:
     initial = executor.initial_state(state.entered_at)
     if first["command"] == f"start_{family}":
         initial_commands = _commands(executor, initial, context, state.entered_at)
@@ -617,10 +726,10 @@ def validate_history(session: CarbonationSession) -> None:
         ):
             raise ValueError("Invalid first carbonation entry")
     elif first["command"] != f"adopt_{family}" or state.stage not in _adoption_stages(
-        mode
+        family
     ):
         raise ValueError("Invalid first carbonation entry")
-    if state.entered_at < datetime.fromisoformat(session["started_at"]):
+    if state.entered_at < datetime.fromisoformat(started_at):
         raise ValueError("The process cannot predate the session")
     if first["skipped"] or first.keys() & {
         "effect_fact",
@@ -631,9 +740,37 @@ def validate_history(session: CarbonationSession) -> None:
         raise ValueError(
             "The first carbonation entry cannot contain transition evidence"
         )
+
+
+def validate_history(session: CarbonationSession) -> None:
+    """Validate the pinned journal independently of the current packaged graph."""
+    pinned = session.get("process_execution")
+    if pinned is None:
+        return
+    if "started_at" not in session:
+        raise ValueError("A carbonation process requires an actual session")
+    method = session["method"]
+    if method == "priming":
+        _validate_priming_session(session)
+    executor = _executor(pinned["process"], method)
+    first, *rest = pinned["entries"]
+    state = StageState(first["stage"], datetime.fromisoformat(first["at"]))
+    mode = first.get("mode")
+    if (method == "forced") != (mode is not None):
+        raise ValueError("Invalid carbonation mode for this method")
+    family = mode or method
+    context = Context(mode)
+    _validate_first_entry(
+        executor, first, state, context, family, session["started_at"]
+    )
     ids = {first["id"]}
     previous = first
     checks = {first["id"]} if state.stage == "checking" else set()
+    validate_evidence = (
+        _validate_priming_transition
+        if method == "priming"
+        else _validate_pressure_transition
+    )
     for entry in rest:
         at = datetime.fromisoformat(entry["at"])
         offered = next(
@@ -653,8 +790,7 @@ def validate_history(session: CarbonationSession) -> None:
             or entry.get("mode") != _target_mode(context.mode, entry["command"])
         ):
             raise ValueError("Invalid carbonation transition history")
-        _validate_transition_evidence(entry, previous)
-        _validate_entry_supply(entry)
+        validate_evidence(entry, previous)
         previous = entry
         ids.add(entry["id"])
         state = StageState(entry["stage"], at)

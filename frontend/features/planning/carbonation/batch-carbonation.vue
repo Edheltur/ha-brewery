@@ -22,6 +22,7 @@ import BreweryForm from "../../../shared/forms/brewery-form.vue";
 import type { FormDefinition, FormValues } from "../../../shared/forms/models.jsonschema";
 import { formControl } from "../../../shared/forms/field-control";
 import { parseDecimal } from "../../../shared/forms/form-values";
+import BottleDose from "./bottle-dose.vue";
 import DecimalInput from "../../../shared/forms/decimal-input.vue";
 import {
   actionFocusAvailable,
@@ -80,6 +81,7 @@ const processInputs = ref({
   after: "",
   temperature: "",
   fraction: "",
+  mass: "",
   note: "",
 });
 const startModeOptions = ["continuous", "periodic"] as const;
@@ -337,6 +339,21 @@ const primingDraft = ref({
   pressure: "",
   actualMass: "",
 });
+const bottleVolume = ref("");
+watch([() => props.batchId, method, selected], () => (bottleVolume.value = ""));
+const bottleLabels = computed(() => ({
+  label: t("priming_bottle_volume"),
+  doseLabel: t("priming_bottle_dose"),
+  oversize: t("priming_bottle_oversize"),
+  invalid: t("forced_invalid_field"),
+  small: t("priming_bottle_small"),
+  volumeUnit: volumeUnit.value,
+  massUnit: i18n.value.t("units.mass.g"),
+  formatter: createRegionalNumberFormatter(language.value, numberFormat.value, {
+    maximumFractionDigits: 2,
+    useGrouping: false,
+  }),
+}));
 const primingPreview = shallowRef<PrimingResult>();
 const primingPreviewFailed = ref(false);
 const manualResidual = computed(
@@ -1280,8 +1297,15 @@ const activeProcess = computed(() => {
   const processes = spunding.value
     ? snapshot.value?.spunding_processes
     : snapshot.value?.forced_processes;
-  return processes?.[id];
+  return session.value?.method === "priming"
+    ? snapshot.value?.priming_processes?.[id]
+    : processes?.[id];
 });
+const primerAddedAt = computed(
+  () =>
+    session.value?.process_execution?.entries.find(({ command }) => command === "confirm_primer")
+      ?.at,
+);
 const spundingActive = computed(
   () => spunding.value && !!session.value?.process_execution && !session.value?.ended_at,
 );
@@ -1724,6 +1748,16 @@ function enter(
   fact.value = undefined;
   error.value = undefined;
 }
+const processActions = useTemplateRef<HTMLElement>("processActions");
+function cancelProcess() {
+  const confirmPrimer = processCommand.value === "confirm_primer";
+  processIntent.value = undefined;
+  if (confirmPrimer)
+    void nextTick(() => {
+      processActions.value?.querySelector<HTMLElement>("[data-primer-confirm]")?.focus();
+    });
+}
+
 function offerProcess(command: string) {
   const revision = snapshot.value?.revision;
   const offered = activeProcess.value?.commands.find(({ name }) => name === command);
@@ -1750,13 +1784,19 @@ function offerProcess(command: string) {
     after: "",
     temperature: "",
     fraction: "",
+    mass: "",
     note: "",
   };
   if (
     !command.startsWith("adopt_") &&
     !command.startsWith("switch_") &&
-    !["connect", "charge", "finish_early", "confirm_spunding"].includes(command) &&
-    !(command === "finish" && (soda.value || spunding.value)) &&
+    !["connect", "charge", "finish_early", "confirm_spunding", "confirm_primer"].includes(
+      command,
+    ) &&
+    !(
+      command === "finish" &&
+      (soda.value || spunding.value || session.value?.method === "priming")
+    ) &&
     !processWarning.value
   )
     submitProcess();
@@ -1791,10 +1831,16 @@ function submitProcess(stage?: string) {
             ? { supply: forcedSupply.value }
             : command.startsWith("finish") && soda.value
               ? { co2_fraction: numeric(values.fraction) }
-              : command === "finish" && spunding.value
+              : command === "finish" && (spunding.value || row.method === "priming")
                 ? { note: values.note || undefined }
                 : {};
-    if (spunding.value && intent.entry) payload.from_entry_id = intent.entry;
+    if (command === "confirm_primer") {
+      const mass = numeric(values.mass);
+      if (mass !== undefined && mass < 0) throw new Error("Invalid priming mass");
+      payload.actual_mass_g = mass;
+    }
+    if ((spunding.value || row.method === "priming") && intent.entry)
+      payload.from_entry_id = intent.entry;
     void mutate(row.id, undefined, undefined, {
       command,
       payload,
@@ -2039,7 +2085,15 @@ function submit(dates: FormValues) {
             priming,
           };
       candidate.final_measurements = ended && values.note ? { note: values.note } : undefined;
-      void mutate(id, candidate);
+      if (!old && !ended && snapshot.value?.priming_processes) {
+        void mutate(id, candidate, undefined, {
+          command: "start_priming",
+          payload: { session: candidate },
+          confirm_skips: false,
+        });
+      } else {
+        void mutate(id, candidate);
+      }
       return;
     }
     const at = mode === "equipment" ? now() : started;
@@ -2518,7 +2572,7 @@ function editorAvailable(kind: SessionEditor) {
     case "finish":
       return (
         !row.process_execution &&
-        !(row.method === "spunding" && activeProcess.value) &&
+        !((row.method === "spunding" || row.method === "priming") && activeProcess.value) &&
         (live.value || Boolean(row.priming && !row.ended_at))
       );
     case "edit":
@@ -2527,7 +2581,7 @@ function editorAvailable(kind: SessionEditor) {
     case "forced_actual":
       return row.method === "forced";
     case "priming_mass":
-      return Boolean(row.priming);
+      return Boolean(row.priming) && activeProcess.value?.stage !== "adding_primer";
   }
 }
 
@@ -3092,6 +3146,28 @@ function acknowledgeInterrupted() {
                 </p>
               </template>
             </MetricCard>
+            <BottleDose
+              v-if="
+                activeProcess?.stage === 'adding_primer' &&
+                session.priming.fermentation !== 'unfinished' &&
+                session.priming.calculation?.mass_g !== undefined &&
+                session.volume_l !== undefined &&
+                session.volume_l > 0
+              "
+              v-model="bottleVolume"
+              v-bind="bottleLabels"
+              :mass="session.priming.calculation.mass_g"
+              :portion="session.volume_l"
+            />
+            <MetricCard
+              v-if="
+                session.started_at && (activeProcess?.stage !== 'adding_primer' || primerAddedAt)
+              "
+              :label="t('priming_since_addition')"
+              :value="duration(primerAddedAt, session.ended_at)"
+            >
+              <template v-if="primerAddedAt" #hint>{{ formatTime(primerAddedAt) }}</template>
+            </MetricCard>
             <MetricCard :label="t('priming_added')">
               {{
                 session.priming.actual_mass_g === undefined
@@ -3100,7 +3176,7 @@ function acknowledgeInterrupted() {
                       mass: quantities.number(session.priming.actual_mass_g, "g", "primingDetails"),
                     })
               }}
-              <template v-if="session.started_at" #hint>
+              <template v-if="editorAvailable('priming_mass')" #hint>
                 <ha-button
                   class="brewery-button-wrap brewery-button-wrap-roomy"
                   @click="enter('priming_mass')"
@@ -3183,17 +3259,25 @@ function acknowledgeInterrupted() {
             {{ t("equipment") }}
           </ha-button>
         </section>
-        <section v-if="activeProcess && !session.ended_at">
+        <section v-if="activeProcess && !session.ended_at" ref="processActions">
           <p v-if="activeProcess.stage">
-            {{ t(`process_${activeProcess.stage}`) }} · {{ duration(activeProcess.entered_at) }}
+            {{ t(`process_${activeProcess.stage}`) }}
+            <template v-if="session.method !== 'priming'">
+              · {{ duration(activeProcess.entered_at) }}</template
+            >
           </p>
           <div v-if="!processCommand" class="actions">
             <ha-button
               v-for="command in activeProcess.commands"
               class="brewery-button-wrap brewery-button-wrap-roomy"
               :key="command.name"
+              v-bind="{ 'data-primer-confirm': command.name === 'confirm_primer' ? '' : undefined }"
               :disabled.prop="blocked"
-              :appearance.attr="command.name === 'continue_spunding' ? 'outlined' : undefined"
+              :appearance.attr="
+                ['continue_spunding', 'continue_conditioning'].includes(command.name)
+                  ? 'outlined'
+                  : undefined
+              "
               @click="offerProcess(command.name)"
               >{{ t(`process_${command.name}`) }}</ha-button
             >
@@ -3271,8 +3355,18 @@ function acknowledgeInterrupted() {
                 :disabled="blocked"
                 @input="processInputs.fraction = $event"
               />
+              <DecimalInput
+                v-if="processCommand === 'confirm_primer'"
+                restore-focus
+                appearance="material"
+                :label="t('priming_added')"
+                :unit="bottleLabels.massUnit"
+                :value="processInputs.mass"
+                :disabled="blocked"
+                @input="processInputs.mass = $event"
+              />
               <ha-textarea
-                v-if="spunding && processCommand === 'finish'"
+                v-if="(spunding || session.method === 'priming') && processCommand === 'finish'"
                 :label.prop="t('note')"
                 :value.prop="processInputs.note"
                 :disabled.prop="blocked"
@@ -3289,9 +3383,7 @@ function acknowledgeInterrupted() {
                 {{ t(`process_${processCommand}`) }}
               </ha-button>
             </template>
-            <ha-button :disabled.prop="blocked" @click="processIntent = undefined">{{
-              t("cancel")
-            }}</ha-button>
+            <ha-button :disabled.prop="blocked" @click="cancelProcess">{{ t("cancel") }}</ha-button>
           </template>
         </section>
         <BatchActionRow>
@@ -3836,6 +3928,18 @@ function acknowledgeInterrupted() {
                 · {{ formatNumber(previewRequest.volume_l, "l") }} {{ volumeUnit }}</template
               >
             </p>
+            <BottleDose
+              v-if="
+                primingDraft.fermentation !== 'unfinished' &&
+                primingPreview?.mass_g !== undefined &&
+                previewRequest?.volume_l !== undefined &&
+                previewRequest.volume_l > 0
+              "
+              v-model="bottleVolume"
+              v-bind="bottleLabels"
+              :mass="primingPreview.mass_g"
+              :portion="previewRequest.volume_l"
+            />
             <p v-if="primingPreviewFailed" role="status">{{ t("calculation_failed") }}</p>
             <p
               v-if="

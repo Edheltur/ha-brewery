@@ -27,6 +27,7 @@ CATALOG_SCHEMAS = {
         for name in ("all_grain", "boil", "heat", "mix", "soda")
     },
     "processes/carbonation/forced.json": "process.json",
+    "processes/carbonation/priming.json": "process.json",
     "processes/carbonation/spunding.json": "process.json",
     "hops.json": "hops.json",
 }

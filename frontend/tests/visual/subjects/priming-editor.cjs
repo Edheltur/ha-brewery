@@ -112,23 +112,66 @@ module.exports = {
         { type: "brewery/carbonation/priming_preview", ...expected },
       );
       await editor.locator("form [role=status]").getByText(less, { exact: false }).waitFor();
+      const bottle = editor.getByRole("textbox", {
+        name: await label("priming_bottle_volume"),
+        exact: true,
+      });
+      const localCalls = await page.evaluate(() => calls.length);
+      const preset = editor.getByRole("button", { name: ru ? "0,45 л" : "0.45 L", exact: true });
+      assert.equal(await bottle.inputValue(), "");
+      await preset.click();
+      assert.equal(await bottle.inputValue(), ru ? "0,45" : "0.45");
+      const dose = editor.locator(".bottle [aria-live=polite]");
+      await dose.getByText(await label("priming_bottle_small"), { exact: false }).waitFor();
+      await bottle.fill(ru ? "16,1" : "16.1");
+      await dose.getByText(await label("priming_bottle_oversize"), { exact: true }).waitFor();
+      await bottle.fill("");
+      await dose.getByText(await label("priming_bottle_oversize"), { exact: true }).waitFor({
+        state: "hidden",
+      });
+      const bottleLayout = await editor.locator(".bottle").evaluate((node) => ({
+        focus: node.matches(":focus-within"),
+        fits: node.scrollWidth <= node.clientWidth + 1,
+      }));
+      assert.deepEqual(bottleLayout, { focus: true, fits: true });
+      assert.equal(await page.evaluate(() => calls.length), localCalls);
       const save = await action("start");
       const size = await save.boundingBox();
       assert.ok(size.width >= 24 && size.height >= 24);
       await save.click();
       await editor.locator("form").waitFor({ state: "hidden" });
       await (await metric("priming_added", await label("unknown"))).waitFor();
-      await (await action("priming_add_mass")).click();
-      const amount = editor.getByLabel(await label("priming_added"), { exact: true });
-      await amount.fill("0");
-      await (await action("save")).click();
+      await (await action("process_confirm_primer")).click();
+      const confirmation = editor.getByRole("textbox", {
+        name: await label("priming_added"),
+        exact: true,
+      });
+      await confirmation.and(editor.locator(":focus")).waitFor();
+      assert.ok(await confirmation.evaluate((node) => node.getRootNode().activeElement === node));
+      await confirmation.fill("17");
+      assert.ok(await confirmation.evaluate((node) => node.getRootNode().activeElement === node));
+      await (await action("cancel")).click();
+      await confirmation.waitFor({ state: "hidden" });
+      assert.ok(
+        await (
+          await action("process_confirm_primer")
+        ).evaluate((node) => node.getRootNode().activeElement === node),
+      );
+      assert.equal(await page.evaluate(() => fixture.carbonationWrites.length), 1);
+      await (await action("process_confirm_primer")).click();
+      assert.equal(await confirmation.inputValue(), "");
+      await confirmation.fill("0");
+      await (await action("process_confirm_primer")).click();
       await (await metric("priming_added", ru ? "0 г" : "0 g")).waitFor();
-      await (await action("priming_correct_mass")).click();
-      assert.equal(await amount.inputValue(), "0");
-      await amount.fill("123.456789");
-      await (await action("save")).click();
-      await (await metric("priming_added", ru ? "123,5 г" : "123.5 g")).waitFor();
-      const sessionId = await page.evaluate(() => fixture.carbonationWrites[0].session.id);
+      await (await action("process_check")).click();
+      await (await action("process_continue_conditioning")).click();
+      await (await action("process_check")).click();
+      await (await action("process_finish")).click();
+      const note = editor.getByRole("textbox", { name: await label("note"), exact: true });
+      await note.fill("Ready");
+      await (await action("process_finish")).click();
+      await editor.getByText("Ready", { exact: true }).waitFor();
+      const sessionId = await page.evaluate(() => fixture.carbonationWrites[0].session_id);
       const readsBefore = await page.evaluate(
         () =>
           calls.filter(
@@ -151,33 +194,52 @@ module.exports = {
         )) > readsBefore,
       );
       await (await action("priming_correct_mass")).click();
+      const amount = editor.getByLabel(await label("priming_added"), { exact: true });
+      assert.equal(await amount.inputValue(), "0");
+      await amount.fill("123.456789");
+      await (await action("save")).click();
+      await (await metric("priming_added", ru ? "123,5 г" : "123.5 g")).waitFor();
+      await (await action("priming_correct_mass")).click();
       assert.equal(await amount.inputValue(), "123.456789");
       await (await action("cancel")).click();
       const writes = await page.evaluate(() => fixture.carbonationWrites);
+      const [start, confirm, ...tail] = writes;
+      const correction = tail.pop();
+      const transitions = [start, confirm, ...tail];
       assert.deepEqual(
         writes.map(({ expected_revision }) => expected_revision),
-        [5, 6, 7],
+        [5, 6, 7, 8, 9, 10, 11],
       );
-      const calculation = {
-        model: "priming-v1",
-        residual_vols: 0.002,
-        factor: 4.433123,
-        mass_g: 0.6,
-        limited_estimate: true,
-      };
       assert.deepEqual(
-        writes.map(({ session: { started_at, volume_l, target_vols, priming } }) => ({
-          started_at,
-          volume_l,
-          target_vols,
-          priming,
-        })),
-        [
-          expected,
-          { ...expected, priming: { ...expected.priming, calculation, actual_mass_g: 0 } },
-          { ...expected, priming: { ...expected.priming, calculation, actual_mass_g: 123.456789 } },
-        ],
+        transitions.map(({ command }) => command),
+        ["start_priming", "confirm_primer", "check", "continue_conditioning", "check", "finish"],
       );
+      for (const [index, request] of transitions.entries()) {
+        assert.equal(request.type, "brewery/carbonation/execute");
+        assert.equal(request.session_id, sessionId);
+        assert.equal(request.confirm_skips, false);
+        assert.ok(request.payload.entry_id);
+        assert.equal(request.payload.from_entry_id, transitions[index - 1]?.payload.entry_id);
+      }
+      const { id, method, ...settings } = start.payload.session;
+      assert.equal(id, sessionId);
+      assert.equal(method, "priming");
+      assert.deepEqual(settings, expected);
+      assert.equal(confirm.payload.actual_mass_g, 0);
+      assert.equal(tail.at(-1).payload.note, "Ready");
+      assert.equal(correction.type, "brewery/carbonation/save");
+      const saved = correction.session;
+      assert.equal(saved.priming.actual_mass_g, 123.456789);
+      assert.equal(saved.priming.calculation.mass_g, 0.6);
+      assert.deepEqual(saved.final_measurements, { note: "Ready" });
+      assert.deepEqual(
+        saved.process_execution.entries.map(({ id }) => id),
+        transitions.map(({ payload }) => payload.entry_id),
+      );
+      assert.equal(saved.process_execution.entries[1].at, "2026-10-25T02:06:00.000Z");
+      assert.equal(saved.ended_at, "2026-10-25T02:10:00.000Z");
+      for (const key of ["facts", "spunding_assignments", "temperature_assignments"])
+        assert.equal(saved[key], undefined);
       const basis = editor.locator("ha-expansion-panel").filter({ hasText: "priming-v1" });
       await basis.getByRole("button", { name: await label("priming_basis"), exact: true }).click();
       const evidenceTime = await page.evaluate(

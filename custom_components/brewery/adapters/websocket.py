@@ -2391,7 +2391,7 @@ async def _async_carbonation(
                     )
                     is not None
                 }
-                for method in ("forced", "spunding")
+                for method in ("forced", "spunding", "priming")
             },
             "supply_observations": {
                 row["id"]: observations[-1].project()

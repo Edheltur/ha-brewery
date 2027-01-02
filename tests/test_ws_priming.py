@@ -1,10 +1,16 @@
 """Priming through registered HA WebSocket commands and batch storage."""
 
+from copy import deepcopy
+from datetime import UTC, datetime, timedelta
+from unittest.mock import patch
+
 from brew_fixtures import completed_brew_batch, tempered_volume_at
 from ws_support import WebSocketTestCase
 
 from custom_components.brewery.adapters.websocket import STORAGE
+from custom_components.brewery.documents.carbonation_sessions import CarbonationSessions
 from custom_components.brewery.documents.catalog_projection import batch_summary
+from custom_components.brewery.documents.schema_loader import DocumentLoader
 
 STARTED = "2026-12-26T14:00:00+00:00"
 EVIDENCE = "2026-12-26T12:00:00+00:00"
@@ -114,7 +120,13 @@ class PrimingWebSocketTest(WebSocketTestCase):
         transfer["volume"] = tempered_volume_at(30, 20)
         legacy = {"id": "legacy", "method": "priming"}
         forced = {"id": "forced", "method": "forced", "started_at": STARTED}
-        batch["carbonations"] = [legacy, forced]
+        legacy_active = {
+            "id": "legacy-active",
+            "method": "priming",
+            "started_at": STARTED,
+            "priming": {**ATMOSPHERIC, "actual_mass_g": 10},
+        }
+        batch["carbonations"] = [legacy, forced, legacy_active]
 
         def insert(store):
             with store.transaction():
@@ -139,9 +151,51 @@ class PrimingWebSocketTest(WebSocketTestCase):
                 expected_revision=revision,
             )
 
+        at = datetime.fromisoformat(STARTED).astimezone(UTC)
+        original_execute = CarbonationSessions.execute
+
+        def execute_with_clock(sessions, *args, **kwargs):
+            return original_execute(sessions, *args, **{**kwargs, "clock": lambda: at})
+
+        self.enterContext(
+            patch.object(CarbonationSessions, "execute", execute_with_clock)
+        )
+
+        async def execute(snapshot, session_id, command, entry_id, **payload):
+            nonlocal at
+            at += timedelta(minutes=5)
+            row = snapshot["priming_processes"].get(session_id, {})
+            if "stage" in row:
+                session = next(
+                    item
+                    for item in snapshot["batch"]["carbonations"]
+                    if item["id"] == session_id
+                )
+                payload.setdefault(
+                    "from_entry_id", session["process_execution"]["entries"][-1]["id"]
+                )
+            return await self._command(
+                "execute",
+                namespace="carbonation",
+                batch_id=batch["id"],
+                session_id=session_id,
+                expected_revision=snapshot["revision"],
+                command=command,
+                confirm_skips=False,
+                payload={"entry_id": entry_id, **payload},
+            )
+
+        async def transition(snapshot, session_id, command, expected_stage, **payload):
+            reply = await execute(snapshot, session_id, command, command, **payload)
+            self.assertTrue(reply["success"], reply)
+            result = reply["result"]
+            self.assertEqual(
+                result["priming_processes"][session_id]["stage"], expected_stage
+            )
+            return result
+
         snapshot = await read()
         self.assertAlmostEqual(snapshot["transferred_volume_l"], 30)
-        revision = snapshot["revision"]
         portion = {
             "id": "A",
             "method": "priming",
@@ -155,75 +209,197 @@ class PrimingWebSocketTest(WebSocketTestCase):
             **portion,
             "priming": {**ATMOSPHERIC, "source_at": "2026-12-26T15:00:00Z"},
         }
-        self.assertEqual(
-            (await save(future, revision))["error"]["code"], "invalid_carbonation"
+        for failure in (
+            await save(portion, snapshot["revision"]),
+            await execute(snapshot, "A", "start_priming", "too-late", session=future),
+        ):
+            self.assertEqual(failure["error"]["code"], "invalid_carbonation")
+        self.assertEqual(await read(), snapshot)
+
+        started = await transition(
+            snapshot, "A", "start_priming", "adding_primer", session=portion
         )
-        saved = await save(portion, revision)
-        self.assertTrue(saved["success"], saved)
-        # Re-read with a new connection as after a lost acknowledgment.
         self.client = self._connect(admin=True)
-        snapshot = await read()
-        first = snapshot["batch"]["carbonations"][-1]
+        self.assertEqual(await read(), started)
+        first = started["batch"]["carbonations"][-1]
+        loader = DocumentLoader()
+        for invalid, message in (
+            (
+                {**first, "priming": {**first["priming"], "actual_mass_g": 60}},
+                "Primer mass requires a confirmed addition",
+            ),
+            (
+                {**first, "final_measurements": {"note": "Ready"}},
+                "Invalid priming process evidence",
+            ),
+        ):
+            with self.assertRaisesRegex(ValueError, message):
+                loader.batch_payload({**started["batch"], "carbonations": [invalid]})
         calculation = first["priming"]["calculation"]
         self.assertEqual(calculation, await self.preview(ATMOSPHERIC))
+        self.assertNotIn("actual_mass_g", first["priming"])
+        bad = await save(
+            {**first, "priming": {**first["priming"], "actual_mass_g": 15}},
+            started["revision"],
+        )
+        self.assertEqual(bad["error"]["code"], "invalid_carbonation")
+        wrong = await execute(
+            started, "A", "confirm_primer", "wrong", from_entry_id="wrong"
+        )
+        self.assertEqual(wrong["error"]["code"], "invalid_carbonation")
+        self.assertEqual(await read(), started)
+
+        second = {**portion, "id": "B", "priming": {**ATMOSPHERIC, "source": "unknown"}}
+        second["priming"].pop("source_at")
+        both = await transition(
+            started, "B", "start_priming", "adding_primer", session=second
+        )
+        added = await transition(
+            both, "A", "confirm_primer", "conditioning", actual_mass_g=0
+        )
+        added_entry = added["batch"]["carbonations"][-2]["process_execution"][
+            "entries"
+        ][-1]
+        self.assertEqual(added_entry["at"], at.isoformat())
         self.assertEqual(
-            (await save(portion, revision))["error"]["code"], "revision_conflict"
+            added["batch"]["carbonations"][-2]["priming"]["actual_mass_g"], 0
         )
-        revision = snapshot["revision"]
-        second = await save({**portion, "id": "B"}, revision)
-        self.assertTrue(second["success"], second)
-        other = second["result"]["batch"]["carbonations"][-1]
-        second = await save(
-            {**other, "ended_at": STARTED}, second["result"]["revision"]
+        self.assertEqual(
+            (await execute(both, "A", "confirm_primer", "stale"))["error"]["code"],
+            "revision_conflict",
         )
-        self.assertTrue(second["success"], second)
-        revision = second["result"]["revision"]
-        first["priming"]["actual_mass_g"] = 60
-        added = await save(first, revision)
-        self.assertTrue(added["success"], added)
-        finished = await save(
-            {**first, "ended_at": STARTED}, added["result"]["revision"]
+        self.assertEqual(await read(), added)
+
+        repeated = await execute(
+            added, "A", "confirm_primer", "repeat", actual_mass_g=82
         )
-        self.assertTrue(finished["success"], finished)
-        snapshot = await read()
-        first = snapshot["batch"]["carbonations"][2]
-        self.assertEqual(first["priming"]["actual_mass_g"], 60)
-        first["priming"]["actual_mass_g"] = 61
-        corrected = await save(first, snapshot["revision"])
+        self.assertEqual(repeated["error"]["code"], "invalid_carbonation")
+        self.assertEqual(await read(), added)
+        active = added["batch"]["carbonations"][-2]
+        correction = await save(
+            {**active, "priming": {**active["priming"], "actual_mass_g": 59}},
+            added["revision"],
+        )
+        self.assertTrue(correction["success"], correction)
+        added = correction["result"]
+        self.assertEqual(
+            added["batch"]["carbonations"][-2]["process_execution"],
+            active["process_execution"],
+        )
+        self.assertEqual(
+            added["batch"]["carbonations"][-2]["priming"]["actual_mass_g"], 59
+        )
+
+        checking = await transition(added, "A", "check", "checking")
+        resumed = await transition(
+            checking, "A", "continue_conditioning", "conditioning"
+        )
+        checked = await execute(resumed, "A", "check", "check-again")
+        self.assertTrue(checked["success"], checked)
+        completed = await transition(
+            checked["result"], "A", "finish", "completed", note="Ready"
+        )
+        first = completed["batch"]["carbonations"][-2]
+        self.assertEqual(first["ended_at"], at.isoformat())
+        self.assertEqual(first["final_measurements"], {"note": "Ready"})
+        self.assertEqual(
+            [entry["command"] for entry in first["process_execution"]["entries"]],
+            [
+                "start_priming",
+                "confirm_primer",
+                "check",
+                "continue_conditioning",
+                "check",
+                "finish",
+            ],
+        )
+        self.assertEqual(first["process_execution"]["entries"][1], added_entry)
+        self.assertNotEqual(first["ended_at"], added_entry["at"])
+        forged = deepcopy(first)
+        execution = forged["process_execution"]
+        checking_stage = next(
+            stage
+            for stage in execution["process"]["stages"]
+            if stage["name"] == "checking"
+        )
+        checking_stage["commands"].append(
+            {"name": "return_to_primer", "to": "adding_primer"}
+        )
+        entries = execution["entries"]
+        entries[3:3] = [
+            {
+                **entries[3],
+                "id": "forged-return",
+                "command": "return_to_primer",
+                "stage": "adding_primer",
+            },
+            {**entries[3], "id": "forged-confirm", "command": "confirm_primer"},
+            {
+                **entries[3],
+                "id": "forged-check",
+                "command": "check",
+                "stage": "checking",
+            },
+        ]
+        with self.assertRaisesRegex(ValueError, "Invalid priming process graph"):
+            loader.batch_payload({**completed["batch"], "carbonations": [forged]})
+        corrected = await save(
+            {**first, "priming": {**first["priming"], "actual_mass_g": 61}},
+            completed["revision"],
+        )
         self.assertTrue(corrected["success"], corrected)
         snapshot = await read()
-        old, existing_forced, first, second = snapshot["batch"]["carbonations"]
-        self.assertEqual((old, existing_forced), (legacy, forced))
-        self.assertEqual(first["priming"]["actual_mass_g"], 61)
-        self.assertEqual(first["priming"]["calculation"], calculation)
-        self.assertEqual(second["priming"]["calculation"], calculation)
-        self.assertNotIn("actual_mass_g", second["priming"])
-        self.assertNotIn("facts", first)
-        attempted = await save({**first, "volume_l": 27}, snapshot["revision"])
-        self.assertEqual(attempted["error"]["code"], "invalid_carbonation")
+        persisted = snapshot["batch"]["carbonations"][-2]
+        self.assertEqual(
+            persisted, {**first, "priming": {**first["priming"], "actual_mass_g": 61}}
+        )
+        self.assertEqual(persisted["priming"]["calculation"], calculation)
+        self.assertNotIn("facts", persisted)
+        self.assertEqual(loader.batch_payload(snapshot["batch"]), snapshot["batch"])
 
-        zero_portion = {
+        snapshot = await transition(snapshot, "B", "confirm_primer", "conditioning")
+        second = snapshot["batch"]["carbonations"][-1]
+        self.assertNotIn("mass_g", second["priming"]["calculation"])
+        self.assertNotIn("actual_mass_g", second["priming"])
+        self.assertEqual(snapshot["batch"]["carbonations"][-2], persisted)
+        self.assertEqual(
+            snapshot["batch"]["carbonations"][:3], [legacy, forced, legacy_active]
+        )
+        adopted = await transition(
+            snapshot,
+            "legacy-active",
+            "adopt_priming",
+            "conditioning",
+            stage="conditioning",
+        )
+        old = adopted["batch"]["carbonations"][2]
+        self.assertEqual(old["priming"], legacy_active["priming"])
+        self.assertEqual(
+            [entry["command"] for entry in old["process_execution"]["entries"]],
+            ["adopt_priming"],
+        )
+        self.assertEqual(await read(), adopted)
+        self.assertEqual(loader.batch_payload(adopted["batch"]), adopted["batch"])
+
+        historical = {
             **portion,
-            "id": "C",
+            "id": "historical",
+            "ended_at": STARTED,
             "priming": {
                 "primer": "dextrose_monohydrate",
                 "fermentation": "finished",
                 "source": "manual_measurement",
                 "residual_vols": 2.5,
-                "source_at": "2026-12-26T14:00:17Z",
+                "source_at": STARTED,
             },
         }
-        late = await save(zero_portion, snapshot["revision"])
-        self.assertEqual(late["error"]["code"], "invalid_carbonation")
-        self.assertEqual((await read())["revision"], snapshot["revision"])
-
-        zero_portion["priming"]["source_at"] = STARTED
-        estimate = await self.preview(zero_portion["priming"])
-        self.assertEqual(estimate["reason"], "target_exceeded")
-        self.assertEqual(estimate["mass_g"], 0)
-        saved = await save(zero_portion, snapshot["revision"])
-        self.assertTrue(saved["success"], saved)
-        self.client = self._connect(admin=True)
-        persisted = (await read())["batch"]["carbonations"][-1]
-        self.assertEqual(persisted["id"], "C")
-        self.assertEqual(persisted["priming"]["calculation"], estimate)
+        reply = await save(historical, adopted["revision"])
+        self.assertTrue(reply["success"], reply)
+        snapshot = await read()
+        loaded = snapshot["batch"]["carbonations"][-1]
+        self.assertEqual(
+            loaded["priming"]["calculation"], await self.preview(historical["priming"])
+        )
+        self.assertEqual(loaded["priming"]["calculation"]["mass_g"], 0)
+        self.assertNotIn("process_execution", loaded)
+        self.assertNotIn("historical", snapshot["priming_processes"])

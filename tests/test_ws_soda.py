@@ -961,6 +961,20 @@ class SodaWebSocketTest(WebSocketTestCase):
                 if message is not None:
                     self.assertEqual(invalid["error"]["code"], "invalid_carbonation")
                     self.assertEqual(invalid["error"]["message"], message)
+                if candidate["method"] == "priming":
+                    refused = await self._command(
+                        "execute",
+                        namespace="carbonation",
+                        batch_id=batch_id,
+                        session_id=candidate["id"],
+                        expected_revision=expected,
+                        command="start_priming",
+                        payload={"session": candidate},
+                        confirm_skips=False,
+                    )
+                    self.assertFalse(refused["success"], refused)
+                    self.assertEqual(refused["error"]["code"], "invalid_carbonation")
+                    self.assertEqual(refused["error"]["message"], forbidden)
                 read = await self._command(
                     "get", namespace="carbonation", batch_id=batch_id
                 )

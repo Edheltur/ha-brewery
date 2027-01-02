@@ -14,6 +14,14 @@ const precisionPrimingResult = {
   mass_g: 0.6,
   limited_estimate: true,
 };
+const primingSteps = [
+  ["start_priming", "adding_primer", "confirm_primer"],
+  ["confirm_primer", "conditioning", "check"],
+  ["check", "checking", "continue_conditioning", "finish"],
+  ["continue_conditioning", "conditioning", "check"],
+  ["check", "checking", "continue_conditioning", "finish"],
+  ["finish", "completed"],
+];
 const createBatches = (primingPrecision) =>
   new Map(
     ["batch-1", "batch-2"].map((id, index) => {
@@ -65,6 +73,25 @@ function snapshot(id, carbonationBatches, recipe) {
   );
   return structuredClone({
     revision,
+    ...(primingPrecision && {
+      priming_processes: Object.fromEntries(
+        carbonations.flatMap((row) => {
+          const entries = row.process_execution?.entries;
+          if (!entries || row.method !== "priming") return [];
+          const { stage, at } = entries.at(-1);
+          return [
+            [
+              row.id,
+              {
+                stage,
+                entered_at: at,
+                commands: primingSteps[entries.length - 1].slice(2).map((name) => ({ name })),
+              },
+            ],
+          ];
+        }),
+      ),
+    }),
     batch: { id, brew: { recipe }, carbonations },
     transferred_volume_l: 30,
     devices: [
@@ -319,6 +346,39 @@ export const carbonationHandlers = {
       failNextRead = true;
     }
     return {};
+  },
+  "brewery/carbonation/execute"(request) {
+    if (!primingPrecision) throw Error(request.type);
+    const msg = JSON.parse(JSON.stringify(request));
+    const batch = carbonationBatches.get(msg.batch_id);
+    if (msg.expected_revision !== batch.revision) throw { code: "revision_conflict" };
+    const { entry_id, from_entry_id, session, actual_mass_g, note } = msg.payload;
+    let row = batch.carbonations.find(({ id }) => id === msg.session_id);
+    const entries = row?.process_execution?.entries ?? [];
+    const [command, stage] = primingSteps[entries.length] ?? [];
+    if (!entry_id || msg.command !== command || from_entry_id !== entries.at(-1)?.id)
+      throw { code: "invalid_carbonation" };
+    if (!row) {
+      if (!session || session.id !== msg.session_id || !matchesPrecisionPriming(session))
+        throw { code: "invalid_carbonation" };
+      row = {
+        ...session,
+        priming: { ...session.priming, calculation: precisionPrimingResult },
+        process_execution: { process: { initial_stage: "preparing", stages: [] }, entries },
+      };
+      batch.carbonations.push(row);
+    }
+    const at = new Date(Date.parse(row.started_at) + entries.length * 60000).toISOString();
+    entries.push({ id: entry_id, command, stage, at, skipped: [] });
+    if (command === "confirm_primer" && actual_mass_g !== undefined)
+      row.priming.actual_mass_g = actual_mass_g;
+    if (command === "finish") {
+      row.ended_at = at;
+      row.final_measurements = { note };
+    }
+    carbonationWrites.push(msg);
+    batch.revision++;
+    return carbonationSnapshot(msg.batch_id);
   },
   async "brewery/carbonation/save"(msg) {
     if (!carbonationActions) throw Error(msg.type);

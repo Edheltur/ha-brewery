@@ -1,6 +1,7 @@
 """Validate process transitions, commands and context bindings."""
 
 from custom_components.brewery.documents.carbonation_process import (
+    PRIMING_HANDLERS,
     SPUNDING_HANDLERS,
     TRANSITION_HANDLERS,
     Context,
@@ -132,9 +133,11 @@ def check_hint(hint, context, location):
 
 def check_process_bindings(process, context, *, carbonation=None):
     """Check boolean bindings and executable handlers for this process family."""
-    handlers = {"forced": TRANSITION_HANDLERS, "spunding": SPUNDING_HANDLERS}.get(
-        carbonation, {}
-    )
+    handlers = {
+        "forced": TRANSITION_HANDLERS,
+        "spunding": SPUNDING_HANDLERS,
+        "priming": PRIMING_HANDLERS,
+    }.get(carbonation, {})
     if carbonation:
         context = {
             "properties": {

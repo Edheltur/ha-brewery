@@ -1,0 +1,25 @@
+{
+  "initial_stage": "preparing",
+  "stages": [
+    {
+      "name": "preparing",
+      "commands": [{"name": "start_priming", "to": "adding_primer"}]
+    },
+    {
+      "name": "adding_primer",
+      "commands": [{"name": "confirm_primer", "to": "conditioning", "handler": "confirm_primer"}]
+    },
+    {
+      "name": "conditioning",
+      "commands": [{"name": "check", "to": "checking"}]
+    },
+    {
+      "name": "checking",
+      "commands": [
+        {"name": "continue_conditioning", "to": "conditioning"},
+        {"name": "finish", "to": "completed", "handler": "finish"}
+      ]
+    },
+    {"name": "completed"}
+  ]
+}

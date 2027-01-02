@@ -193,6 +193,8 @@ def check_locale_links(catalogs, locale, language, *, historical_processes=()):
         required = (
             {"adopt_spunding"}
             if name == "processes/carbonation/spunding.json"
+            else {"adopt_priming"}
+            if name == "processes/carbonation/priming.json"
             else {"adopt_continuous", "adopt_periodic"}
         )
         for stage in process["stages"]:

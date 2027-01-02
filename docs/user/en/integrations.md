@@ -116,4 +116,8 @@ Choose **Priming** in the carbonation editor of a completed batch. Use the trans
 
 The dose is shown for the entered portion when there is enough evidence. Unknown fermentation status makes the estimate conditional. When fermentation is still in progress or the primer is **Other**, you can record the actual mass manually. In the active or completed session, use **Record added mass** or **Correct added mass** to update the fact. The calculation and its inputs remain available in the session details. Finish manually with an optional note. The calculation assumes complete fermentation of the primer and covers only dissolved CO₂.
 
+With a valid calculation, enter the amount of beer poured into one bottle or pick 0.33, 0.45, 0.5, 0.75 or 1 L. The estimate appears during preparation and primer addition. The volume stays in the current view. Use scales suited to the displayed dose.
+
+Start the session and choose **Confirm primer addition** after adding the primer. Enter the total mass if known. This confirmation starts the conditioning timer. Open **Check** to assess the result and choose **Continue conditioning** or **Finish** with an optional note. You can enter or correct the total mass later, including after finishing. The saved calculation, stage and addition time are preserved. When resuming an existing active session, choose its current stage. If the addition time is unknown, it stays unknown.
+
 Before saving, the editor shows the residual CO₂ and its source. Changing the source clears its evidence fields, while keeping the portion volume and target. Use evidence from no later than the session start. If the evidence is unavailable, choose **Unknown** to record the session manually.

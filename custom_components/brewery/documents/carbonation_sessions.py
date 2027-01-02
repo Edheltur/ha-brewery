@@ -339,6 +339,12 @@ class CarbonationSessions:
                     & candidate.keys()
                 ):
                     raise ValueError("Invalid new carbonation session")
+                if candidate[
+                    "method"
+                ] == "priming" and "actual_mass_g" in candidate.get("priming", {}):
+                    raise ValueError(
+                        "Confirm primer addition before recording its mass"
+                    )
                 candidate.setdefault("started_at", at.isoformat())
                 if any("stage_entry_id" in row for row in candidate.get("facts", ())):
                     raise ValueError("A new session has no historical process entries")
@@ -420,6 +426,7 @@ class CarbonationSessions:
                 and "ended_at" not in candidate
             ):
                 raise ValueError("A completed session must remain completed")
+            basis = self._eligible_basis(batch, candidate)
             if not executing:
                 self._preserve_process(previous, candidate)
             self._prepare_candidate(
@@ -429,6 +436,7 @@ class CarbonationSessions:
                 available_valves,
                 available_sensors,
                 forced_co2_inputs,
+                basis=basis,
             )
             if previous is None:
                 sessions.append(candidate)
@@ -452,15 +460,31 @@ class CarbonationSessions:
                 raise ValueError("The process owns the session timeline")
             if "ended_at" not in candidate and "final_measurements" in candidate:
                 raise ValueError("An active process has no final measurements")
+            if (
+                previous["method"] == "priming"
+                and original_process["entries"][-1]["stage"] == "adding_primer"
+                and candidate.get("priming", {}).get("actual_mass_g")
+                != previous.get("priming", {}).get("actual_mass_g")
+            ):
+                raise ValueError("Confirm primer addition before recording its mass")
             carbonation_process.bind_facts(previous, candidate)
         elif any("stage_entry_id" in row for row in candidate.get("facts", ())):
             raise ValueError("A legacy fact has no process entry")
         if (
             previous is None
-            and candidate["method"] in {"forced", "spunding"}
+            and candidate["method"] in {"forced", "spunding", "priming"}
             and "ended_at" not in candidate
         ):
             raise ValueError("Start the carbonation process through execute")
+
+    @staticmethod
+    def _eligible_basis(batch: Batch, candidate: CarbonationSession) -> str:
+        basis = water_carbonation_basis(batch)
+        if basis != "beer" and (
+            candidate["method"] != "forced" or "fermentation_anchor_id" in candidate
+        ):
+            raise ValueError("Mineral water supports only forced carbonation")
+        return basis
 
     def _prepare_candidate(
         self,
@@ -470,12 +494,9 @@ class CarbonationSessions:
         available_valves: set[str] | None,
         available_sensors: set[str] | None,
         forced_co2_inputs: ForcedCO2RequestInputs | None,
+        *,
+        basis: str,
     ) -> None:
-        basis = water_carbonation_basis(batch)
-        if basis != "beer" and (
-            candidate["method"] != "forced" or "fermentation_anchor_id" in candidate
-        ):
-            raise ValueError("Mineral water supports only forced carbonation")
         if (basis == "beer" or candidate["method"] != "forced") and (
             "initial_co2_fraction" in candidate
             or "target_co2_fraction" in candidate
