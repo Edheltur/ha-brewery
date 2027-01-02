@@ -5,6 +5,8 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
 from brew_fixtures import completed_brew_batch
+from homeassistant.auth.const import GROUP_ID_READ_ONLY
+from homeassistant.auth.models import Group
 from ws_support import WebSocketTestCase
 
 from custom_components.brewery.adapters.websocket import STORAGE
@@ -160,6 +162,32 @@ class ForcedProcessTest(WebSocketTestCase):
                     final["at"] = entries[0]["at"]
                 with self.assertRaises(ValueError):
                     packaged_loader().batch_payload(candidate)
+
+    async def test_read_only_client_can_read_but_cannot_save_or_execute(self):
+        initial = await self.read()
+        self.client = self._connect(admin=False)
+        self.client.user.groups = [Group("Read-only", {}, id=GROUP_ID_READ_ONLY)]
+        self.assertEqual(await self.read(), initial)
+
+        with patch.object(self.hass.config_entries, "async_entries") as entries:
+            denied_save = await self.save(initial, self.legacy)
+            denied_execute = await self.execute(
+                initial,
+                "start_continuous",
+                {"session": {"id": "portion", "method": "forced"}},
+            )
+            entries.assert_not_called()
+
+        for reply in (denied_save, denied_execute):
+            self.assertFalse(reply["success"])
+            self.assertEqual(
+                reply["error"],
+                {
+                    "code": "unauthorized",
+                    "message": "Batch changes require write access",
+                },
+            )
+        self.assertEqual(await self.read(), initial)
 
     async def test_continuous_entry_identity_warn_and_atomic_finish(self):
         initial = await self.read()
@@ -521,7 +549,7 @@ class ForcedProcessTest(WebSocketTestCase):
             ],
         }
         with patch(
-            "custom_components.brewery.adapters.websocket._spunding_devices",
+            "custom_components.brewery.adapters.websocket_carbonation._spunding_devices",
             return_value={"valve": {"id": "valve", "name": "Valve"}},
         ):
             saved = await self.save(state, candidate)
