@@ -281,6 +281,14 @@ if (params.has("carbonationMetrics")) {
 if (params.has("carbonationNavigation")) {
   const rows = carbonationBatches.get("batch-1").carbonations;
   rows[1] = { ...structuredClone(rows[0]), id: rows[1].id, spunding_assignments: [] };
+  rows[1].facts = [
+    {
+      id: "legacy-pressure",
+      kind: "pressure_reading",
+      at: "2026-10-25T01:45:00Z",
+      pressure_bar: 0.42,
+    },
+  ];
 }
 if (scene?.id === "priming-saved") {
   const { default: savedPriming } = await import("../gallery/priming-saved.json", {

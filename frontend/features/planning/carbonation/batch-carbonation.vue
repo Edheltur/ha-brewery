@@ -1257,14 +1257,15 @@ function factContext(item: Fact) {
 function factMenuLabel(item: Fact) {
   return `${i18n.value.t("brew.messages.more_actions")} · ${factContext(item)}`;
 }
-let journalTrigger: { sessionId: string; factId: string } | undefined;
+let journalTrigger: { sessionId: string; factId: string; factKind: FactKind } | undefined;
+let journalReturnPosition: CarbonationPosition | undefined;
 function journalAction(action: string, trigger: HTMLElement, item: Fact) {
   if (action !== "edit") {
     confirmSessionDeletion(trigger, item);
     return;
   }
   if (!selected.value) return;
-  journalTrigger = { sessionId: selected.value, factId: item.id };
+  journalTrigger = { sessionId: selected.value, factId: item.id, factKind: item.kind };
   enterFact(item.kind, item);
 }
 
@@ -1415,6 +1416,7 @@ watch(
   () => {
     detailsSession.value = undefined;
     journalTrigger = undefined;
+    journalReturnPosition = undefined;
   },
   { flush: "sync" },
 );
@@ -1820,7 +1822,12 @@ watch(
         } else void restoreDeletionFocus(trigger, isCurrent);
       }
     } else if (id && !mode && !reading && (previousMode || previousReading)) {
-      if (previousReading?.id === journalTrigger?.factId && journalTrigger?.sessionId === id)
+      if (
+        !props.navigation &&
+        previousReading?.id === journalTrigger?.factId &&
+        previousReading?.kind === journalTrigger?.factKind &&
+        journalTrigger?.sessionId === id
+      )
         void restoreJournalFocus(id);
       else sessionHeading.value?.focus({ preventScroll: true });
     } else if (
@@ -2926,7 +2933,10 @@ async function restorePosition(position = props.navigation?.position, verify = f
   }
   const editor = position?.editor;
   if (!editor) {
-    if (row && journalTrigger?.sessionId === row.id) void restoreJournalFocus(row.id);
+    if (row && position === journalReturnPosition) {
+      journalReturnPosition = undefined;
+      void restoreJournalFocus(row.id);
+    }
     return;
   }
   if (editor.kind === "method" || editor.kind === "mode") {
@@ -2977,6 +2987,17 @@ watch(
   [() => props.navigation?.position, connectionGeneration],
   ([position, generation], [previousPosition, previousGeneration]) => {
     if (position !== previousPosition || previousGeneration === undefined) {
+      const previousEditor = previousPosition?.editor;
+      journalReturnPosition =
+        position &&
+        !position.editor &&
+        position.sessionId === journalTrigger?.sessionId &&
+        previousPosition?.sessionId === position.sessionId &&
+        previousEditor?.kind === "fact" &&
+        previousEditor.factId === journalTrigger?.factId &&
+        previousEditor.factKind === journalTrigger?.factKind
+          ? position
+          : undefined;
       void restorePosition(position);
     } else if (position && routeRead.value && connectionOnline.value) {
       void restorePosition(position);

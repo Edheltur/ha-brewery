@@ -638,6 +638,76 @@ module.exports.carbonation = async (page, url, language, historyEnabled) => {
     await rows.nth(1).click();
     await panel.locator("h4").first().waitFor();
     const stable = await marker();
+    const journal = panel.getByRole("button", {
+      name: `${await label("history")} (1)`,
+      exact: true,
+    });
+    const factRow = panel.locator('[id="carbonation-fact-legacy-pressure"]');
+    const factMenu = factRow.locator('ha-icon-button[slot="trigger"]');
+    const editReading = async () => {
+      await journal.click();
+      await factMenu.click();
+      await factRow
+        .locator("ha-dropdown-item")
+        .getByText(await label("edit_reading"), { exact: true })
+        .click();
+      await form.waitFor();
+    };
+    const focusedFact = async () => {
+      await waitKey(stable.key);
+      await page.waitForFunction(
+        (node) => node.matches(":focus-within"),
+        await factMenu.elementHandle(),
+      );
+    };
+    await editReading();
+    await (await button("cancel", form)).click();
+    await focusedFact();
+    await journal.click();
+    await factMenu.waitFor({ state: "hidden" });
+    for (const [kind, labelKey] of [
+      ["edit", "edit"],
+      ["forced_mass", "forced_balance"],
+      ["forced_actual", "forced_edit_actual"],
+    ]) {
+      if (kind === "edit") await sessionAction(labelKey);
+      else await (await button(labelKey)).click();
+      const cancel = await button("cancel");
+      await cancel.waitFor();
+      const ordinary = await marker();
+      assert.deepEqual(await position(ordinary.key), {
+        sessionId: "second-a",
+        editor: { kind },
+      });
+      if (kind === "forced_mass") await page.goBack();
+      else await cancel.click();
+      await waitKey(stable.key);
+      await page.waitForFunction(
+        (node) => node.matches(":focus"),
+        await panel.locator("h4").elementHandle(),
+      );
+      assert.equal(await journal.getAttribute("aria-expanded"), "false");
+      assert.equal(await factMenu.isVisible(), false);
+    }
+    await editReading();
+    const factEditor = await marker();
+    assert.deepEqual(await position(factEditor.key), {
+      sessionId: "second-a",
+      editor: { kind: "fact", factId: "legacy-pressure", factKind: "pressure_reading" },
+    });
+    await page.goBack();
+    await focusedFact();
+    const readsBeforeFact = await page.evaluate(() => fixture.carbonationReads.length);
+    await page.evaluate(() => fixture.holdNextCarbonationRead());
+    await page.goForward();
+    await waitKey(factEditor.key);
+    await page.waitForFunction((count) => fixture.carbonationReads.length > count, readsBeforeFact);
+    await page.evaluate(() => fixture.reconnect());
+    await form.waitFor();
+    await page.evaluate(() => fixture.releaseCarbonationRead());
+    await page.goBack();
+    await focusedFact();
+    assert.deepEqual(await creationCommands(), [write]);
     await sessionAction("delete");
     await page.waitForFunction(() => history.state?.dialog === "brewery-delete-dialog");
     await page.evaluate(() => history.back());
