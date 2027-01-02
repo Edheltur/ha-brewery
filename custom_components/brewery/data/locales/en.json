@@ -1684,6 +1684,7 @@
     "open_charts": "Open charts",
     "open_journal": "Open journal",
     "journal_empty": "This session has no entries yet.",
+    "chart_pressure": "Pressure",
     "chart_temperature": "Temperature",
     "chart_values": "Values",
     "final_pressure_value": "Final gauge pressure",

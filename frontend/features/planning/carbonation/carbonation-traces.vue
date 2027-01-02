@@ -818,7 +818,9 @@ renderTrace(gravityHost, () => gravitySeries.value, "sg");
         :aria-pressed="selectedQuantity === key"
         @click="selectQuantity(key)"
         >{{
-          key === "gravity_history" ? "SG" : t(key === "telemetry" ? "chart_temperature" : key)
+          key === "gravity_history"
+            ? "SG"
+            : t(key === "telemetry" ? "chart_temperature" : "chart_pressure")
         }}</ha-button
       >
     </div>

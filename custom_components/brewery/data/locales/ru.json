@@ -1684,6 +1684,7 @@
     "open_charts": "Открыть графики",
     "open_journal": "Открыть журнал",
     "journal_empty": "В сеансе пока нет записей.",
+    "chart_pressure": "Давление",
     "chart_temperature": "Температура",
     "chart_values": "Значения",
     "final_pressure_value": "Итоговое избыточное давление",

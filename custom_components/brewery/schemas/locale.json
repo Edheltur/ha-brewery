@@ -1117,6 +1117,7 @@
         "open_charts",
         "open_journal",
         "journal_empty",
+        "chart_pressure",
         "chart_temperature",
         "chart_values",
         "final_pressure_value",
@@ -1205,7 +1206,7 @@
         "before",
         "after"
       ],
-      "maxProperties": 286
+      "maxProperties": 287
     },
     "batch": {
       "type": "object",
