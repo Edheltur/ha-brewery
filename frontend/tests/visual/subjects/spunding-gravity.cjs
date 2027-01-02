@@ -799,7 +799,7 @@ module.exports = {
             exact: true,
           }),
         })
-        .locator("dd");
+        .locator("dd:not(.hint)");
     const field = async (key) => editor.getByLabel(await label(key), { exact: true });
     const chooseAnchor = async (value) => {
       const selector = editor.locator(".fields > ha-selector").first().locator("ha-select");
@@ -1002,11 +1002,11 @@ module.exports = {
     await actions(more);
     await editor
       .locator("ha-dropdown-item")
-      .getByText(await label("work_details"), { exact: true })
+      .getByText(await label("open_charts"), { exact: true })
       .click();
-    await editor.getByRole("heading", { name: await label("work_details") }).waitFor();
+    await editor.getByRole("heading", { name: await label("charts"), exact: true }).waitFor();
     assert.equal(await stage.count(), 0);
-    await click("work_back");
+    await card.locator(".navigation ha-button").first().click();
     await stage.waitFor();
     assert.equal(
       await editor
@@ -1193,7 +1193,7 @@ module.exports = {
       await page.goForward();
       await page.waitForFunction((before) => spundingRun.readbacks.length > before, readsBefore);
       assert.equal(
-        await editor.getByRole("heading", { name: await label("work_details") }).count(),
+        await editor.getByRole("heading", { name: await label("history"), exact: true }).count(),
         0,
       );
       await page.evaluate(() => fixture.reconnect());

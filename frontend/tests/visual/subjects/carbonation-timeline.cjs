@@ -439,6 +439,11 @@ module.exports = async function timeline(page, url, width, language, name, profi
   await pressure.screenshot({ path: path.join(dir, `${width}-${language}-${name}.png`) });
 
   if (name === "session") {
+    // The standalone chart page can fit in the viewport when the values are collapsed.
+    // Open the existing values and start the gesture with room to scroll.
+    await editor.locator("ha-expansion-panel.chart-values").getByRole("button").click();
+    await editor.locator(".chart-values li").first().waitFor();
+    await page.evaluate(() => scrollTo(0, 0));
     const box = await pressure.boundingBox();
     const before = await page.evaluate(() => scrollY);
     const cdp = await page.context().newCDPSession(page);
@@ -447,7 +452,7 @@ module.exports = async function timeline(page, url, width, language, name, profi
         type,
         touchPoints: type === "touchEnd" ? [] : [{ x: box.x + box.width / 2, y }],
       });
-    const y = box.y + box.height * 0.8;
+    const y = Math.min(box.y + box.height * 0.8, (await page.evaluate(() => innerHeight)) - 10);
     await touch("touchStart", y);
     for (let distance = 20; distance <= 120; distance += 20) {
       await touch("touchMove", y - distance);

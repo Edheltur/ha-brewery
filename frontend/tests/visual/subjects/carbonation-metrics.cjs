@@ -322,7 +322,6 @@ module.exports = async function carbonationMetrics(page, url, width, language, d
     await panel.locator('.more-actions ha-icon-button[slot="trigger"]').click();
     await panel.getByText(await label(key), { exact: true }).click();
   };
-  const history = panel.locator(".journal").filter({ has: panel.locator(".equipment-interval") });
   const firstProbe = "sensor.north_cellar_conditioning_station_beer_temperature";
   const nextProbe = "sensor.second_long_conditioning_station_beer_temperature";
   const advance = (minute) => page.clock.setFixedTime(new Date(`2026-10-25T02:${minute}:00Z`));
@@ -399,7 +398,7 @@ module.exports = async function carbonationMetrics(page, url, width, language, d
     readback.batch.carbonations.find(({ id }) => id === "active-spunding"),
     completed,
   );
-  const intervals = history.locator(".equipment-interval");
+  const intervals = panel.locator(".equipment-interval");
   assert.equal(await intervals.count(), 3);
   assert.deepEqual(
     (

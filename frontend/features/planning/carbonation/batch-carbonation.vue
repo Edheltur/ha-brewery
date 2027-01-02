@@ -3220,7 +3220,8 @@ async function restorePosition(position = props.navigation?.position, verify = f
       (item) => item.id === editor.factId && item.kind === editor.factKind,
     );
     if (
-      row?.method === "priming" ||
+      !row?.started_at ||
+      row.method === "priming" ||
       (editor.factId ? !previous : !live.value || !factKinds.value.includes(editor.factKind))
     )
       props.navigation?.back();
@@ -4209,9 +4210,12 @@ function acknowledgeInterrupted() {
                 >{{ t("forced_edit_actual") }}</ha-dropdown-item
               >
               <template v-if="workingStage">
-                <ha-dropdown-item value="details" :disabled="blocked">{{
-                  t("work_details")
-                }}</ha-dropdown-item>
+                <ha-dropdown-item
+                  v-if="session.method !== 'spunding'"
+                  value="details"
+                  :disabled="blocked"
+                  >{{ t("work_details") }}</ha-dropdown-item
+                >
                 <ha-dropdown-item
                   v-if="editorAvailable('priming_mass')"
                   value="priming_mass"
@@ -4235,6 +4239,18 @@ function acknowledgeInterrupted() {
               <ha-dropdown-item v-if="editorAvailable('edit')" value="edit" :disabled="blocked">{{
                 t("edit")
               }}</ha-dropdown-item>
+              <ha-dropdown-item
+                v-if="session.ended_at && editorAvailable('priming_mass')"
+                value="priming_mass"
+                :disabled="blocked"
+                >{{
+                  t(
+                    session.priming?.actual_mass_g === undefined
+                      ? "priming_add_mass"
+                      : "priming_correct_mass",
+                  )
+                }}</ha-dropdown-item
+              >
               <ha-dropdown-item
                 v-if="editorAvailable('priming_note')"
                 value="priming_note"
@@ -5207,6 +5223,7 @@ function acknowledgeInterrupted() {
                 </template>
               </div>
               <MoreActions
+                v-if="session.started_at"
                 :label="factMenuLabel(item)"
                 :disabled="blocked"
                 @select="(action, trigger) => journalAction(action, trigger, item)"
