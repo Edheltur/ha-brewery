@@ -440,16 +440,18 @@ module.exports = async function timeline(page, url, width, language, name, profi
 
   if (name === "session") {
     // Make the shorter chart page scrollable and start inside the plotted area.
-    await page.setViewportSize({ ...page.viewportSize(), height: 420 });
+    await page.setViewportSize({ ...page.viewportSize(), height: 360 });
     const panel = editor.locator("ha-expansion-panel.chart-values");
     await panel.getByRole("button").click();
     await panel.locator("li").first().waitFor();
     await panel.evaluate((node) =>
       Promise.allSettled(node.shadowRoot.getAnimations().map((animation) => animation.finished)),
     );
-    await pressure.evaluate((node) =>
-      scrollTo({ top: scrollY + node.getBoundingClientRect().top - 100, behavior: "instant" }),
-    );
+    await pressure.evaluate((node) => {
+      const room = document.scrollingElement.scrollHeight - innerHeight;
+      const desired = scrollY + node.getBoundingClientRect().top - 100;
+      scrollTo({ top: Math.max(0, Math.min(desired, room - 80)), behavior: "instant" });
+    });
     const box = await pressure.locator(".apexcharts-inner").boundingBox();
     assert.ok(box?.width && box.height);
     const before = await page.evaluate(() => ({
@@ -463,7 +465,8 @@ module.exports = async function timeline(page, url, width, language, name, profi
         type,
         touchPoints: type === "touchEnd" ? [] : [{ x: box.x + box.width / 2, y }],
       });
-    const y = box.y + box.height / 2;
+    const y = Math.min(box.y + box.height / 2, (await page.evaluate(() => innerHeight)) - 16);
+    assert.ok(y > box.y && y > 120, JSON.stringify({ box, y }));
     await touch("touchStart", y);
     for (let distance = 20; distance <= 120; distance += 20) {
       await touch("touchMove", y - distance);
