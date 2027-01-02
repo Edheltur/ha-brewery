@@ -779,7 +779,7 @@ const triggerSelector = 'ha-icon-button[slot="trigger"]';
 const order = {
   brew: ["note", "report", "journal", "hr", "cancel"],
   recipe: ["reimport", "export", "hr", "delete"],
-  planned: ["export", "reschedule", "hr", "delete"],
+  planned: ["export", "hr", "delete"],
   active: ["export"],
   completed: ["export", "create", "hr", "delete"],
   cancelled: ["export", "hr", "delete"],
@@ -1060,10 +1060,8 @@ async function directed(page) {
   console.log("PASS directed keyboard export");
 
   await openMenu(page, planned.menu, "Enter");
-  for (const value of ["reschedule", "delete"]) {
-    await page.keyboard.press("ArrowDown");
-    await activeItem(planned.menu, value);
-  }
+  await page.keyboard.press("ArrowDown");
+  await activeItem(planned.menu, "delete");
   await page.keyboard.press("Enter");
   const deletion = page.locator("brewery-delete-dialog");
   await deletion.locator('[slot="secondaryAction"]').getByRole("button").press("Enter");

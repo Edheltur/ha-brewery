@@ -2508,22 +2508,23 @@ it.each(["active", "completed", "cancelled"] as const)(
       config: { time_zone: "UTC" },
       connection,
     };
-    card.hass = { ...client, user: { is_admin: false } };
+    card.hass = client;
     const root = card.shadowRoot!;
-    const dateSummary = () => root.querySelector<HTMLTimeElement>(".batch-calendar time");
+    const dateSummary = () => root.querySelector<HTMLTimeElement>(".brew-heading time");
     const action = () =>
-      [...root.querySelectorAll<HTMLButtonElement>("ha-dropdown-item")].find(
-        (button) => button.textContent?.trim() === "Reschedule",
-      );
+      root.querySelector<HTMLElement>('.brew-heading ha-icon-button[label="Reschedule"]') ??
+      undefined;
     const row = () => root.querySelector<HTMLElement>(".batches ha-list-item-button");
     await waitForUi(() => expect(row()).toBeTruthy());
     row()!.click();
+    await waitForUi(() => expect(root.getElementById("batch-tab-technology")).toBeTruthy());
+    root.getElementById("batch-tab-technology")!.click();
     await waitForUi(() => expect(dateSummary()?.dateTime).toBe(planned_at));
     expect(action()).toBeUndefined();
 
     card.hass = { ...client, user: { is_admin: true } };
     await waitForUi(() => expect(action()).toBeTruthy());
-    selectMenuItem(action()!);
+    action()!.click();
     await waitForUi(() => expect(root.querySelector("form")).toBeTruthy());
     const staleForm = root.querySelector("form")!;
 
@@ -2532,8 +2533,16 @@ it.each(["active", "completed", "cancelled"] as const)(
     connection.dispatchEvent(new Event("ready"));
 
     await waitForUi(() => {
-      expect(root.querySelector<HTMLTimeElement>(".historical-date time")?.dateTime).toBe(
-        planned_at,
+      const heading = root.querySelector(".brew-heading");
+      expect(heading?.querySelector("ha-icon")?.getAttribute("icon")).toBe(
+        {
+          active: "mdi:timer-outline",
+          completed: "mdi:check-circle-outline",
+          cancelled: "mdi:cancel",
+        }[status],
+      );
+      expect(heading?.querySelector("time")?.dateTime).toBe(
+        status === "cancelled" ? "" : planned_at,
       );
       expect(root.querySelector("form")).toBeNull();
       expect(action()).toBeUndefined();
@@ -2545,7 +2554,7 @@ it.each(["active", "completed", "cancelled"] as const)(
   },
 );
 
-it.each(["start", "user unavailable", "late rejection", "late success"] as const)(
+it.each(["start", "user unavailable", "late rejection", "late success", "lost ACK"] as const)(
   "does not reuse the reschedule editor after %s",
   async (scenario) => {
     const batch_id = "batch-reschedule";
@@ -2612,8 +2621,8 @@ it.each(["start", "user unavailable", "late rejection", "late success"] as const
     const root = card.shadowRoot!;
     const row = () => root.querySelector<HTMLElement>(".batches ha-list-item-button");
     const button = (label: string) =>
-      [...root.querySelectorAll<HTMLButtonElement>("button, ha-button, ha-dropdown-item")].find(
-        (item) => item.textContent?.trim() === label,
+      [...root.querySelectorAll<HTMLButtonElement>("button, ha-button, ha-icon-button")].find(
+        (item) => (item.getAttribute("label") ?? item.textContent?.trim()) === label,
       );
     const reads = () => callWS.mock.calls.filter(([{ type }]) => type === "brewery/batches/get");
     const moves = () =>
@@ -2622,13 +2631,15 @@ it.each(["start", "user unavailable", "late rejection", "late success"] as const
         .filter(({ type }) => type === "brewery/batches/reschedule");
     const expectSummary = (date: string) => {
       expect(root.querySelector("form")).toBeNull();
-      expect(root.querySelector<HTMLTimeElement>(".batch-calendar time")?.dateTime).toBe(date);
+      expect(root.querySelector<HTMLTimeElement>(".brew-heading time")?.dateTime).toBe(date);
     };
 
     await waitForUi(() => expect(row()).toBeTruthy());
     row()!.click();
+    await waitForUi(() => expect(root.getElementById("batch-tab-technology")).toBeTruthy());
+    root.getElementById("batch-tab-technology")!.click();
     await waitForUi(() => expect(button("Reschedule")?.disabled).toBe(false));
-    selectMenuItem(button("Reschedule")!);
+    button("Reschedule")!.click();
     const input = () => root.querySelector<HTMLInputElement>('input[id$="-planned_at"]');
     await waitForUi(() => expect(input()).toBeTruthy());
     input()!.value = changed.slice(0, 16);
@@ -2656,7 +2667,28 @@ it.each(["start", "user unavailable", "late rejection", "late success"] as const
       expect(reads()).toHaveLength(1);
     }
 
-    if (scenario === "start") {
+    if (scenario === "lost ACK") {
+      const pencil = root.querySelector<HTMLElement>(".brew-heading ha-icon-button")!;
+      const volume = root.querySelector<HTMLElement>(".edit-trigger")!;
+      expect(volume).toHaveProperty("disabled", true);
+      volume.dispatchEvent(new Event("click"));
+      expect(input()!.value).toBe(changed.slice(0, 16));
+      planned_at = changed;
+      revision = 2;
+      pending.reject(new Error("Connection lost"));
+      await waitForUi(() => expect(button("Retry")).toBeTruthy());
+      pencil.dispatchEvent(new Event("click"));
+      volume.dispatchEvent(new Event("click"));
+      submit();
+      expect(moves()).toEqual(expectedRequests);
+      expect(reads()).toHaveLength(1);
+      expect(input()!.value).toBe(changed.slice(0, 16));
+      connection.dispatchEvent(new Event("disconnected"));
+      connection.dispatchEvent(new Event("ready"));
+      await waitForUi(() => expectSummary(changed));
+      expect(reads()).toHaveLength(2);
+      expect(volume).toHaveProperty("disabled", false);
+    } else if (scenario === "start") {
       started = true;
       revision = 2;
       pending.reject({ code: "planning_conflict" });
@@ -3407,6 +3439,15 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   enter("sparge_water_reserve_volume", "2,5");
   await nextTick();
   const savedEditor = input("mash_water_volume").closest("form");
+  const datePencil = button("Reschedule")!;
+  expect(datePencil).toHaveProperty("disabled", true);
+  const callsBeforeBlockedDate = callWS.mock.calls.length;
+  datePencil.dispatchEvent(new Event("click"));
+  await nextTick();
+  expect(input("mash_water_volume").closest("form")).toBe(savedEditor);
+  expect(input("sparge_water_reserve_volume").value).toBe("2,5");
+  expect(input("planned_at")).toBeNull();
+  expect(callWS.mock.calls).toHaveLength(callsBeforeBlockedDate);
   const callsBeforeTabs = callWS.mock.calls.length;
   root.getElementById("batch-tab-overview")!.click();
   await nextTick();
@@ -3432,15 +3473,31 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   });
 
   await click("Reschedule");
+  datePencil.tabIndex = 0;
   await click("Cancel");
+  expect(root.activeElement === datePencil).toBe(true);
   expect(root.querySelector("time")?.dateTime).toBe("2026-12-09T12:00:42Z");
   expect(callWS.mock.calls.filter(([{ type }]) => type === "brewery/batches/reschedule")).toEqual(
     [],
   );
   await click("Reschedule");
   checkDateField();
-  expect(root.querySelectorAll("#batch-panel-overview form input")).toHaveLength(1);
+  expect(root.querySelectorAll("#batch-panel-overview form input")).toHaveLength(0);
+  expect(
+    root.querySelectorAll("#batch-panel-technology form input[id$='-planned_at']"),
+  ).toHaveLength(1);
   enter("planned_at", "2026-12-10T12:15");
+  await nextTick();
+  const dateEditor = input("planned_at").closest("form");
+  const callsBeforeBlockedVolumes = callWS.mock.calls.length;
+  const waterPencil = button("Edit water preparation")!;
+  expect(waterPencil).toHaveProperty("disabled", true);
+  waterPencil.dispatchEvent(new Event("click"));
+  await nextTick();
+  expect(input("planned_at").closest("form")).toBe(dateEditor);
+  expect(input("planned_at").value).toBe("2026-12-10T12:15");
+  expect(input("mash_water_volume")).toBeNull();
+  expect(callWS.mock.calls).toHaveLength(callsBeforeBlockedVolumes);
   await confirm();
   const move = {
     type: "brewery/batches/reschedule",
@@ -3458,6 +3515,7 @@ it("plans a batch and requires a fresh accepted plan after a stale start", async
   await confirm();
   await waitForUi(() => expect(root.querySelector("time")?.dateTime).toBe(move.planned_at));
   expect(moves()).toEqual([move, { ...move, expected_revision: 3 }]);
+  expect(root.activeElement === datePencil).toBe(true);
   await calculateAndAccept("Edit water preparation", true);
   expect(callWS).toHaveBeenCalledWith({
     type: "brewery/batches/set_water_volumes",
@@ -4726,7 +4784,12 @@ it("shows only the current saved plan's resolved style through recipe reimports"
     revision: 1,
     recipe_name: "Dry stout",
   };
-  const supported = { edition: 2021, code: "18A", name: "Blonde Ale" };
+  const supported = {
+    edition: 2021,
+    code: "18A",
+    name: "Blonde Ale",
+    official_url: "https://www.bjcp.org/style/2021/18/18A/",
+  };
   const style = { name: "Blonde Ale", style_guide: "BJCP", category_number: 18, style_letter: "A" };
   const replies = [
     { ...batch, recipe_revision: 10, scaling_outdated: true, bjcp_style: supported },
@@ -4767,12 +4830,10 @@ it("shows only the current saved plan's resolved style through recipe reimports"
   card.hass = { language: "ru", connection, callWS: callWS as HomeAssistant["callWS"] };
   const root = card.shadowRoot!;
   const row = () => root.querySelector<HTMLElement>(".batches ha-list-item-button");
-  const heading = () => root.querySelector(".batch-style, .recipe-style");
+  const heading = () => root.querySelector(".batch-subtitle");
   await waitForUi(() => expect(row()).toBeTruthy());
   row()!.click();
-  await waitForUi(() =>
-    expect(heading()?.textContent).toMatch(/Блонд-эль \(Blonde Ale\).*BJCP 18A/s),
-  );
+  await waitForUi(() => expect(heading()?.textContent).toMatch(/Блонд-эль\s*·\s*BJCP 18A/));
   const refresh = () => {
     connection.dispatchEvent(new Event("disconnected"));
     connection.dispatchEvent(new Event("ready"));
@@ -4780,12 +4841,15 @@ it("shows only the current saved plan's resolved style through recipe reimports"
   refresh();
   await waitForUi(() => {
     expect(read).toHaveBeenCalledTimes(2);
-    expect(heading()).toBeNull();
+    expect(heading()?.textContent?.trim()).toBe("Напиток");
   });
   refresh();
   await waitForUi(() => {
-    expect(heading()?.textContent).toMatch(/Блонд-эль \(Original recipe name\).*BJCP 18A/s);
-    expect(heading()?.textContent).not.toContain("Blonde Ale");
+    expect(heading()?.textContent).toMatch(/Блонд-эль\s*·\s*BJCP 18A/);
+    expect(heading()?.textContent).not.toMatch(/Blonde Ale|Original recipe name/);
+    const link = heading()?.querySelector("a");
+    expect(link?.getAttribute("href")).toBe(supported.official_url);
+    expect(link?.textContent?.trim()).toBe("BJCP 18A");
   });
   expect(callWS.mock.calls.map(([{ type }]) => type)).toEqual([
     "brewery/recipes/list",
@@ -4794,6 +4858,92 @@ it("shows only the current saved plan's resolved style through recipe reimports"
     "brewery/batches/get",
     "brewery/batches/get",
   ]);
+});
+
+it.each([
+  { language: "ru", additions: [], glass: "tumbler", label: "Вода" },
+  { language: "en", additions: [{ name: "Apple juice" }], glass: "highball", label: "Schorle" },
+  { language: "ru", additions: undefined, glass: "unknown", label: "Напиток" },
+] as const)("keeps the drink label independent of carbonation for $label", async (scenario) => {
+  const planned_at = "2026-12-19T20:17:42Z";
+  const batch_id = "batch-soda";
+  const effective_recipe = {
+    ...stout.recipe,
+    beerjson: {
+      ...stout.recipe.beerjson,
+      type: "soda",
+      style: undefined,
+      ingredients: { fermentable_additions: scenario.additions },
+    },
+  };
+  let carbonated = false;
+  const callWS = vi.fn(async ({ type }: { type: string }) => {
+    switch (type) {
+      case "brewery/recipes/list":
+        return [];
+      case "brewery/batches/list":
+        return [
+          {
+            batch_id,
+            recipe_id: stout.recipe.id,
+            recipe_name: "Test",
+            planned_at,
+            status: "planned",
+            revision: 1,
+          },
+        ];
+      case "brewery/batches/get":
+        return {
+          batch: { id: batch_id, brew: { planned_at, recipe_id: stout.recipe.id } },
+          effective_recipe,
+          revision: 1,
+          glass: scenario.glass,
+          carbonated,
+        };
+      default:
+        throw new Error(type);
+    }
+  });
+  const connection = Object.assign(new EventTarget(), {
+    connected: true,
+    subscribeMessage: async () => async () => {},
+  });
+  const card = mountCatalog(callWS as HomeAssistant["callWS"]);
+  card.hass = {
+    language: scenario.language,
+    connection,
+    callWS: callWS as HomeAssistant["callWS"],
+  };
+  const root = card.shadowRoot!;
+  const heading = () => root.querySelector(".recipe-heading:has(.batch-subtitle)");
+  const row = () => root.querySelector<HTMLElement>(".batches ha-list-item-button");
+  await waitForUi(() => expect(row()).toBeTruthy());
+  row()!.click();
+  await waitForUi(() =>
+    expect(heading()?.querySelector(".batch-subtitle")?.textContent?.trim()).toBe(scenario.label),
+  );
+  const outline = heading()?.querySelector("svg > path")?.getAttribute("d");
+  expect(outline).toBe(
+    {
+      tumbler: "M4 10H36L31 43H9Z",
+      highball: "M9 3H31L27 43Q20 45 13 43Z",
+      unknown: "M5 3H35L30 43Q20 46 10 43Z",
+    }[scenario.glass],
+  );
+  expect(heading()?.querySelectorAll("circle")).toHaveLength(0);
+  carbonated = true;
+  connection.dispatchEvent(new Event("disconnected"));
+  connection.dispatchEvent(new Event("ready"));
+  await waitForUi(() => {
+    expect(callWS.mock.calls.filter(([{ type }]) => type === "brewery/batches/get")).toHaveLength(
+      2,
+    );
+    expect(heading()?.querySelectorAll("circle")).toHaveLength(
+      scenario.glass === "unknown" ? 0 : 3,
+    );
+    expect(heading()?.querySelector(".batch-subtitle")?.textContent?.trim()).toBe(scenario.label);
+    expect(heading()?.querySelector("svg > path")?.getAttribute("d")).toBe(outline);
+  });
 });
 
 it("shows a scaled nonmetric ingredient beside the exact original in the comparison", async () => {

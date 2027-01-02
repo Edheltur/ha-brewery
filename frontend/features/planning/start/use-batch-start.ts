@@ -72,6 +72,7 @@ export function useBatchStart({
     const current = batch.value;
     const useRecipeHops = startDraft.value?.useRecipeHops === true;
     if (
+      entry.value !== "start" ||
       !current ||
       current.recipe_revision === undefined ||
       reloadRequired.value ||

@@ -12,6 +12,7 @@ type Patch = { type: "brewery/batches/patch_grain" } & Omit<
 export function useGrainEditor(
   batch: Readonly<Ref<Batch | undefined>>,
   submit: (command?: Patch) => void,
+  blocked: () => boolean,
 ) {
   type GrainDraft = Pick<
     Commands["brewery/batches/preview_grain"]["request"],
@@ -34,6 +35,7 @@ export function useGrainEditor(
   });
 
   function changeGrain(draft: GrainDraft, valid: boolean) {
+    if (blocked()) return;
     if (!grainEdited.value || !valid || grainFinishing.value) return;
     const changes: GrainChanges = {};
     if (draft.milling_indices !== undefined) changes.milling_indices = draft.milling_indices;
@@ -52,6 +54,7 @@ export function useGrainEditor(
   }
 
   function editGrainDraft(input: GrainInput) {
+    if (blocked()) return;
     savedGrainInput.value = input;
     grainEdited.value = true;
     submit();

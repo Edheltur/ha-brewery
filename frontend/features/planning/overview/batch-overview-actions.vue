@@ -17,7 +17,6 @@ defineProps<{
   running: boolean;
   exportPending: boolean;
   menuDisabled: boolean;
-  canReschedule: boolean;
   canDelete: boolean;
   dialogReady: boolean;
   selectMoreAction: ReturnType<typeof useBatchOverview>["selectMoreAction"];
@@ -69,9 +68,6 @@ const { hass, i18n, opening } = useRecipeScreenUi();
             </ha-dropdown-item>
             <ha-dropdown-item v-if="canCreate" value="create" :disabled="menuDisabled">{{
               i18n.t("ui.export.create")
-            }}</ha-dropdown-item>
-            <ha-dropdown-item v-if="canReschedule" value="reschedule" :disabled="menuDisabled">{{
-              i18n.t("ui.planning.reschedule")
             }}</ha-dropdown-item>
             <template v-if="canDelete && hass?.user?.is_admin" #danger>
               <ha-dropdown-item

@@ -2,7 +2,9 @@
 
 # Batch planning
 
-The batch opens on **Overview**, where you can open a recipe created from the batch. The Overview menu shows available actions for BeerJSON export, recipe creation, rescheduling and deletion. **Ingredients** contains the batch composition. Use **Brewing** for preparation tasks, readiness checks and starting or reopening the brew. Use **Fermentation** to check each recorded fermenter and continue its Home Assistant setup. Open the **Carbonation** tab for sessions in a completed batch. On a phone, scroll the tab strip to the right.
+The batch opens on **Overview**, where you can open a recipe created from the batch. The Overview menu shows available actions for BeerJSON export, recipe creation and deletion. **Ingredients** contains the batch composition. Use **Brewing** for preparation tasks, readiness checks and starting or reopening the brew. Use **Fermentation** to check each recorded fermenter and continue its Home Assistant setup. Open the **Carbonation** tab for sessions in a completed batch. On a phone, scroll the tab strip to the right.
+
+The batch heading shows its name and style or beverage type. **Brewing** shows the scheduled time before the brew starts and the recorded times after it starts. To reschedule a planned brew, select the pencil beside its date. Finish any open technology edits before changing the date.
 
 ![Batch navigation with Brewing selected](images/batch-tabs.png)
 

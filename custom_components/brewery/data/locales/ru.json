@@ -2149,6 +2149,24 @@
         "technology": "Варка",
         "ingredients": "Состав"
       },
+      "heading_beer": "Пиво",
+      "heading_mead": "Медовуха",
+      "heading_water": "Вода",
+      "heading_schorle": "Шорле",
+      "heading_beverage": "Напиток",
+      "heading_started_at": "Начало: {date}",
+      "brew_states": {
+        "planned": "Варка запланирована",
+        "active": "Варка начата",
+        "completed": "Варка завершена",
+        "cancelled": "Варка отменена"
+      },
+      "preparation_states": {
+        "planned": "Подготовка запланирована",
+        "active": "Подготовка начата",
+        "completed": "Подготовка завершена",
+        "cancelled": "Подготовка отменена"
+      },
       "batch_states": {
         "planned": "Запланирована",
         "active": "Идёт варка",

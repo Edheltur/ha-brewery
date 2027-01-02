@@ -93,3 +93,20 @@ it("keeps local event labels at minute precision at midnight and during DST over
 it("projects an absolute timestamp into Home Assistant wall time", () => {
   expect(zonedWallTime("2026-12-26T07:00:00Z", "Asia/Yekaterinburg")).toBe("2026-12-26T12:00:00");
 });
+
+it("formats brewing ranges by the Home Assistant day, including New Year", () => {
+  const local = {
+    language: "ru",
+    locale: { time_format: "24" as const },
+    config: { time_zone: "Asia/Yekaterinburg" },
+  };
+  const now = new Date("2027-01-02T00:00:00Z");
+  const range = (start: string, end: string) =>
+    formatDateTime(start, local, now, undefined, "default", end);
+  const overnight = range("2026-12-31T18:28:25Z", "2026-12-31T21:11:35Z");
+  expect(overnight).toMatch(/31 декабря 2026.*23:28.*1 января 2027.*02:11/);
+  const sameDay = range("2026-12-31T21:28:25Z", "2027-01-01T04:11:35Z");
+  expect(sameDay).toMatch(/1 января.*02:28.*09:11/);
+  expect(sameDay?.match(/января/g)).toHaveLength(1);
+  expect(sameDay).not.toMatch(/02:28:25|09:11:35/);
+});

@@ -2149,6 +2149,24 @@
         "technology": "Brewing",
         "ingredients": "Ingredients"
       },
+      "heading_beer": "Beer",
+      "heading_mead": "Mead",
+      "heading_water": "Water",
+      "heading_schorle": "Schorle",
+      "heading_beverage": "Beverage",
+      "heading_started_at": "Started: {date}",
+      "brew_states": {
+        "planned": "Brew scheduled",
+        "active": "Brew started",
+        "completed": "Brew completed",
+        "cancelled": "Brew cancelled"
+      },
+      "preparation_states": {
+        "planned": "Preparation scheduled",
+        "active": "Preparation started",
+        "completed": "Preparation completed",
+        "cancelled": "Preparation cancelled"
+      },
       "batch_states": {
         "planned": "Planned",
         "active": "In progress",

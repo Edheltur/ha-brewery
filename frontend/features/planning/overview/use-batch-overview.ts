@@ -12,7 +12,7 @@ import { isFermentationAnchor, hasFermentation } from "../../fermentation/fermen
 import type RecipeExportActions from "../../recipe/recipe-export-actions.vue";
 import type { BatchTab } from "../batch-tabs";
 import type { useBatchSession } from "../session/use-batch-session";
-import { batchDate, isTerminalStage } from "./batch-calendar";
+import { isTerminalStage } from "./batch-calendar";
 import type BatchPreparation from "./batch-preparation.vue";
 
 export type ExportLease = (batchId: string) => {
@@ -29,7 +29,6 @@ export function useBatchOverview({
   pending,
   busy,
   tab,
-  editDate,
   catalog,
 }: {
   session: ReturnType<typeof useBatchSession>;
@@ -39,7 +38,6 @@ export function useBatchOverview({
   pending: () => boolean;
   busy: () => boolean;
   tab: () => BatchTab;
-  editDate: () => void;
   catalog: (uncertain?: boolean) => void;
 }) {
   const { hass, i18n } = useRecipeScreenUi();
@@ -161,14 +159,13 @@ export function useBatchOverview({
     );
   }
 
-  const displayDate = computed(() => {
+  const brewDates = computed(() => {
     const current = batch.value?.batch.brew;
-    return batchDate({
-      status: batchState.value,
+    return {
       planned_at: current?.planned_at,
       started_at: current && "started_at" in current ? current.started_at : undefined,
       ended_at: terminal.value?.occurred_at,
-    });
+    };
   });
   function selectMoreAction(
     action: string,
@@ -183,9 +180,6 @@ export function useBatchOverview({
         break;
       case "create":
         openCreation();
-        break;
-      case "reschedule":
-        editDate();
         break;
       case "delete":
         askDelete(trigger);
@@ -229,7 +223,7 @@ export function useBatchOverview({
     deletePending,
     uncertain,
     leaveAfterMissing,
-    displayDate,
+    brewDates,
     selectMoreAction,
     setExporter,
   };

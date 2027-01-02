@@ -28,6 +28,7 @@ export function formatDateTime(
   now = new Date(),
   timeZone = hass.config?.time_zone ?? "UTC",
   style: "default" | "compact" | "time" = "default",
+  rangeEnd?: string,
 ): string | undefined {
   const instant = new Date(timestamp);
   if (!Number.isFinite(instant.getTime())) return undefined;
@@ -39,16 +40,27 @@ export function formatDateTime(
 
   const hourCycle = resolveHourCycle(hass.locale?.time_format);
 
-  return new Intl.DateTimeFormat(hass.language, {
+  const end = rangeEnd ? new Date(rangeEnd) : undefined;
+  const differentDay = end !== undefined && day(instant) !== day(end);
+  const differentYear =
+    differentDay && calendar.format(instant).slice(0, 4) !== calendar.format(end).slice(0, 4);
+  const formatter = new Intl.DateTimeFormat(hass.language, {
     timeZone,
-    weekday: style === "default" && nearby ? "long" : undefined,
-    year: style === "compact" || (style === "default" && !nearby) ? "numeric" : undefined,
+    weekday: style === "default" && nearby && !differentDay ? "long" : undefined,
+    year:
+      style === "compact" || (style === "default" && (!nearby || differentYear))
+        ? "numeric"
+        : undefined,
     month: style === "time" ? undefined : style === "compact" ? "short" : "long",
     day: style === "time" ? undefined : "numeric",
     hour: hourCycle === "h23" ? "2-digit" : "numeric",
     minute: "2-digit",
     hourCycle,
-  }).format(instant);
+  });
+  if (!end) return formatter.format(instant);
+  return differentDay || end < instant
+    ? `${formatter.format(instant)} — ${formatter.format(end)}`
+    : formatter.formatRange(instant, end);
 }
 
 export function createEventTimeFormatter(language: string, timeZone: string) {

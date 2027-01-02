@@ -13,6 +13,7 @@ export function useCoolingEditor(
   batch: Readonly<Ref<Batch | undefined>>,
   i18n: ReturnType<typeof useI18n>,
   submit: (command: Patch) => void,
+  blocked: () => boolean,
 ) {
   const coolingFormView = shallowRef<InstanceType<typeof BreweryForm>>();
   const coolingChoice = ref<FormValues[string]>();
@@ -36,6 +37,7 @@ export function useCoolingEditor(
   });
 
   function changeCooling(name: string, values: FormValues) {
+    if (blocked()) return;
     const desired = coolingFields(values);
     const changes = coolingChanges.value;
     const field = name === "chiller_type" ? "chiller_type" : "use_prechiller";

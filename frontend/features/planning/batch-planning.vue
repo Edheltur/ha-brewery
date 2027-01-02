@@ -20,7 +20,7 @@ import { useBatchCreation } from "./creation/use-batch-creation";
 import { useGrainEditor } from "./technology/grain/use-grain-editor";
 import { coolingNames, useCoolingEditor } from "./technology/cooling/use-cooling-editor";
 import { mashPhNames, useMashPhEditor } from "./technology/mash-ph/use-mash-ph-editor";
-import { useTechnologyWrites } from "./technology/use-technology-writes";
+import { definiteWaterRejections, useTechnologyWrites } from "./technology/use-technology-writes";
 import { useWaterPlanning } from "./technology/water/use-water-planning";
 import { isTerminalStage } from "./overview/batch-calendar";
 import { useBatchOverview, type ExportLease } from "./overview/use-batch-overview";
@@ -40,8 +40,9 @@ import BatchTechnology from "./technology/batch-technology.vue";
 import { useWaterVolumeEditor } from "./technology/water/use-water-volume-editor";
 import BatchWaterPlan from "./technology/water/batch-water-plan.vue";
 import BatchIngredients from "./batch-ingredients.vue";
-import BatchCalendar from "./overview/batch-calendar.vue";
-import { bjcpStyleWithOriginal } from "../../shared/localization/localization";
+import BatchBrewHeading from "./batch-brew-heading.vue";
+import { pencilIcon } from "../../shared/components/pencil-icon";
+import { translateBjcpStyle } from "../../shared/localization/localization";
 import type { PlanningDraft, PlanningDrafts } from "./session/planning-draft";
 
 import { recipeMetrics, colorDescription } from "../recipe/recipe-heading";
@@ -50,18 +51,18 @@ import DecimalInput from "../../shared/forms/decimal-input.vue";
 import { decimalFormatter, parseDecimal } from "../../shared/forms/form-values";
 import { useHaComponents } from "../../shared/ha/ha-components";
 import BreweryForm from "../../shared/forms/brewery-form.vue";
+import { formControl } from "../../shared/forms/field-control";
 import { useBatchStart } from "./start/use-batch-start";
 import StartBrewForm from "./start/start-brew-form.vue";
 import type { StartBrewDraft, StartBrewSession } from "./start/start-brew-draft";
 import type { FormDefinition, FormValues } from "../../shared/forms/models.jsonschema";
 import { createQuantityFormatter } from "../../shared/formatting/quantity-format";
-import { callBreweryWS, type HomeAssistant } from "../../websocket/home-assistant";
+import { callBreweryWS, wsErrorCode, type HomeAssistant } from "../../websocket/home-assistant";
 import type { Commands } from "../../websocket/models.jsonschema";
 import ContextMessage from "../../shared/components/context-message.vue";
 import { planningTimestamp } from "./planning-date";
 import { batchTabs as tabs, type BatchTab } from "./batch-tabs";
 import type { BatchCreation } from "./creation/batch-creation";
-import RecipeIngredients from "../recipe/recipe-ingredients.vue";
 import BatchPreparation from "./overview/batch-preparation.vue";
 import type { PreparationSession } from "./overview/preparation-draft";
 import { createShoppingDraft, type ShoppingSession } from "../recipe/shopping-draft";
@@ -130,6 +131,15 @@ const session = useBatchSession({
   keepReloadRequired: () => Boolean(hopWrite.value),
   acceptBatchRead: (result, client) => hopEditor.value?.acceptBatchRead(result, client) ?? true,
   afterBatchRead(result) {
+    if (dateReadback.value) {
+      const expected = dateReadback.value;
+      dateReadback.value = undefined;
+      if (
+        entry.value === "date" &&
+        Date.parse(result.batch.brew.planned_at) === Date.parse(expected)
+      )
+        closeDate();
+    }
     if (entry.value === "volumes" && !result.edit_form) {
       clearDraft();
       entry.value = undefined;
@@ -270,6 +280,7 @@ function clearDraft() {
   props.drafts?.save(props.recipeId, id);
 }
 function editVolumes() {
+  if (dateBlocksTechnology.value || entry.value || pending.value || reloadRequired.value) return;
   animateSection("volumes");
   entry.value = "volumes";
   saveDraft({});
@@ -278,17 +289,32 @@ const grainHeading = shallowRef<HTMLElement>();
 function grainHeadingElement(element: HTMLElement | null) {
   grainHeading.value = element ?? undefined;
 }
-const grainEditor = useGrainEditor(batch, (command) => setTechnologyIntent("grain", command));
-const coolingEditor = useCoolingEditor(batch, i18n, (command) =>
-  setTechnologyIntent("cooling", command),
+const grainEditor = useGrainEditor(
+  batch,
+  (command) => setTechnologyIntent("grain", command),
+  () => dateBlocksTechnology.value,
 );
-const mashPhEditor = useMashPhEditor(batch, hass, i18n, reloadRequired, (command) =>
-  setTechnologyIntent("mash_ph", command),
+const coolingEditor = useCoolingEditor(
+  batch,
+  i18n,
+  (command) => setTechnologyIntent("cooling", command),
+  () => dateBlocksTechnology.value,
+);
+const mashPhEditor = useMashPhEditor(
+  batch,
+  hass,
+  i18n,
+  reloadRequired,
+  (command) => setTechnologyIntent("mash_ph", command),
+  () => dateBlocksTechnology.value,
 );
 const { grainEdited, grainOutdated, resetGrain } = grainEditor;
 const { coolingFormView, coolingChanges, savedCooling, resetCooling } = coolingEditor;
 const { mashPhDraft, savedMashPh, saveMashPh, resetMashPh } = mashPhEditor;
 const technologyEditable = computed(() => !!batch.value?.edit_form && !!hass.value?.user);
+const dateBlocksTechnology = computed(() => entry.value === "date" || Boolean(dateReadback.value));
+const dateReadback = ref<string>();
+const technologyPending = computed(() => pending.value || dateBlocksTechnology.value);
 const {
   technologyIntents,
   technologyFlight,
@@ -382,7 +408,7 @@ const {
   deletePending,
   uncertain,
   leaveAfterMissing,
-  displayDate,
+  brewDates,
   selectMoreAction,
   setExporter,
 } = useBatchOverview({
@@ -393,9 +419,6 @@ const {
   pending: () => pending.value,
   busy: () => busy.value,
   tab: () => tab.value,
-  editDate() {
-    if (dateForm.value) entry.value = "date";
-  },
   catalog: (uncertain) => emit("catalog", uncertain),
 });
 watch(
@@ -436,7 +459,11 @@ defineExpose({
       : undefined,
   ),
   pending: computed(
-    () => pending.value || technologyBlocked() || carbonation.value?.navigationBlocked,
+    () =>
+      pending.value ||
+      Boolean(dateReadback.value) ||
+      technologyBlocked() ||
+      carbonation.value?.navigationBlocked,
   ),
 });
 const tablist = useTemplateRef<HTMLElement>("tablist");
@@ -467,7 +494,8 @@ watch(
 function selectTab(name: string) {
   const item = tabs.find((entry) => entry === name);
   if (!item || item === tab.value || carbonation.value?.navigationBlocked) return;
-  if (tab.value === "technology" && mashPhDraft.value) saveMashPh(mashPhDraft.value);
+  if (tab.value === "technology" && mashPhDraft.value && !dateBlocksTechnology.value)
+    saveMashPh(mashPhDraft.value);
   tab.value = item;
 }
 
@@ -498,6 +526,7 @@ const startDiagnosticReasons = computed(() =>
 );
 const canStart = computed(
   () =>
+    !dateBlocksTechnology.value &&
     status.value !== undefined &&
     !batch.value?.scaling_outdated &&
     !startDiagnosticReasons.value.length &&
@@ -539,19 +568,100 @@ const formatter = computed(() =>
 
 const dateForm = computed<FormDefinition | undefined>(() => {
   const base = batch.value?.edit_form;
-  if (!hass.value?.user || !base) return undefined;
+  if (batchState.value !== "planned" || !hass.value?.user || !base) return undefined;
   const field = base.schema.find(({ name }) => name === "planned_at");
   return field ? { data: base.data, schema: [field] } : undefined;
 });
 
+const dateTrigger = useTemplateRef<HTMLElement>("dateTrigger");
+const returnDateFocus = ref(false);
+function closeDate() {
+  entry.value = undefined;
+  returnDateFocus.value = true;
+}
+
+watch(
+  [pending, running, returnDateFocus],
+  async ([busy, reading, restore]) => {
+    if (busy || reading || !restore) return;
+    returnDateFocus.value = false;
+    if (tab.value !== "technology" || !attached()) return;
+    const trigger = dateTrigger.value;
+    if (!trigger || !dateAvailable()) {
+      focusBatchTab();
+      return;
+    }
+    const target = (await formControl(trigger)) ?? trigger;
+    if (trigger === dateTrigger.value && !entry.value && dateAvailable())
+      target.focus({ preventScroll: true });
+  },
+  { flush: "post" },
+);
+
 watch(dateForm, (form) => {
-  if (!form && entry.value === "date") entry.value = undefined;
+  if (!form && entry.value === "date") closeDate();
 });
+
+function dateAvailable() {
+  return (
+    !!dateForm.value &&
+    tab.value === "technology" &&
+    onlineContext.value &&
+    !menuDisabled.value &&
+    !dateReadback.value &&
+    !technologyBlocked() &&
+    !waterDirty.value &&
+    !activeScale.value &&
+    !mineralizationPending.value &&
+    !processDirty.value
+  );
+}
+
+const dateEditor = useTemplateRef<InstanceType<typeof BreweryForm>>("dateEditor");
+async function editDate() {
+  if (entry.value || !dateAvailable()) return;
+  entry.value = "date";
+  await nextTick();
+  const form = dateEditor.value?.$el;
+  if (entry.value === "date" && tab.value === "technology" && form instanceof HTMLFormElement)
+    form.querySelector("input")?.focus({ preventScroll: true });
+}
+
+function cancelDate() {
+  if (entry.value === "date" && !pending.value && !dateReadback.value) closeDate();
+}
 
 const savedRecipe = computed(() => {
   const brew = batch.value?.batch.brew;
   return batch.value?.effective_recipe ?? (brew && "recipe" in brew ? brew.recipe : undefined);
 });
+const batchStyle = computed(() => {
+  const style = batch.value?.bjcp_style;
+  const recipe = savedRecipe.value?.beerjson;
+  if (style) return translateBjcpStyle(i18n.value, style);
+  if (recipe?.style?.name) return recipe.style.name;
+  if (recipe?.type === "soda") {
+    const additions = recipe.ingredients?.fermentable_additions;
+    if (Array.isArray(additions))
+      return i18n.value.t(
+        additions.length ? "ui.planning.heading_schorle" : "ui.planning.heading_water",
+      );
+  }
+  if (recipe?.type === "mead") return i18n.value.t("ui.planning.heading_mead");
+  if (recipe?.type === "all grain" || recipe?.type === "extract" || recipe?.type === "partial mash")
+    return i18n.value.t("ui.planning.heading_beer");
+  return i18n.value.t("ui.planning.heading_beverage");
+});
+const styleCode = computed(() => {
+  const recognized = batch.value?.bjcp_style;
+  if (recognized) return recognized.code;
+  const style = savedRecipe.value?.beerjson.style;
+  const letter = style?.style_letter?.trim();
+  if (style && /\bbjcp\b/i.test(style.style_guide) && style.category_number != null && letter)
+    return `${style.category_number}${letter.toUpperCase()}`;
+  return undefined;
+});
+const styleUrl = computed(() => batch.value?.bjcp_style?.official_url);
 const sodaPlanning = computed(() => savedRecipe.value?.beerjson.type === "soda");
 const applicableTabs = computed(() =>
   sodaPlanning.value ? tabs.filter((item) => item !== "fermentation") : tabs,
@@ -579,8 +689,21 @@ const { state: processControl } = useHaComponents(
   () => processEditor.value,
 );
 const processDisabled = computed(
-  () => !technologyEditable.value || pending.value || reloadRequired.value,
+  () => !technologyEditable.value || technologyPending.value || reloadRequired.value,
 );
+const processDirty = computed(() => {
+  if (!nonGrainPlanning.value || authorBoil.value) return false;
+  const current = batch.value;
+  const saved = current?.batch.clarifications?.process;
+  const valid = saved?.recipe_revision === current?.recipe_revision ? saved : undefined;
+  return (
+    processMode.value !== (current?.process_selection?.mode ?? "mix") ||
+    durationSeconds.value !== valid?.duration_seconds ||
+    temperatureC.value !== valid?.temperature_c ||
+    (processDuration.value !== "" && durationSeconds.value === undefined) ||
+    (processTemperature.value !== "" && temperatureC.value === undefined)
+  );
+});
 
 function chooseProcessMode(value: string) {
   if (processDisabled.value) return;
@@ -611,6 +734,7 @@ const hasProcessParameters = computed(
 function saveProcess(liquidBaseConfirmed = false) {
   const current = batch.value;
   if (
+    processDisabled.value ||
     !current ||
     current.recipe_revision === undefined ||
     !nonGrainPlanning.value ||
@@ -653,7 +777,7 @@ const waterEditor = useWaterVolumeEditor({
   formatter,
   saveDraft,
   animateSection,
-  blocked: () => pending.value || Boolean(uncertainCreate.value),
+  blocked: () => technologyPending.value || Boolean(uncertainCreate.value),
   uncertainCreation: () => Boolean(uncertainCreate.value),
   outsideWaterForm: (name) =>
     coolingNames.has(name) || mashPhNames.has(name) || name === "planned_at",
@@ -697,6 +821,7 @@ const creationMetrics = computed(() => {
 
 async function cancelForm() {
   const group = entry.value;
+  if (dateBlocksTechnology.value) return;
   if (group === "volumes") animateSection(group);
   const closeWater = planningVolumes.value;
   if (!id || closeWater) clearDraft();
@@ -824,29 +949,40 @@ const saveWaterVolumes = useWaterPlanning({
   },
 });
 
-function submit(values: FormValues) {
-  if (planningVolumes.value) saveWaterVolumes(values);
-  else reschedule(values);
+function submitVolumes(values: FormValues) {
+  if (!dateBlocksTechnology.value && planningVolumes.value) saveWaterVolumes(values);
 }
 
 function reschedule(values: FormValues) {
+  const current = batch.value;
+  if (!current || entry.value !== "date" || !dateAvailable()) return;
   void run(async (client) => {
-    if (!client.user || reloadRequired.value) return;
     const epoch = session.connectionEpoch;
-    const current = batch.value;
-    if (current && entry.value === "date") {
-      if (!dateForm.value) return;
-      const planned_at = date(values, client);
-      if (!planned_at) return;
+    const planned_at = date(values, client);
+    if (!planned_at) return;
+    try {
       await callBreweryWS(client, {
         type: "brewery/batches/reschedule",
         ...revision(current),
         planned_at,
       });
+    } catch (error) {
+      const code = wsErrorCode(error);
+      if (
+        !session.disposed &&
+        (epoch !== session.connectionEpoch ||
+          typeof code !== "string" ||
+          !definiteWaterRejections.has(code))
+      ) {
+        dateReadback.value = planned_at;
+        reloadRequired.value = true;
+      }
+      throw error;
     }
-    entry.value = undefined;
-    quote.value = undefined;
-    if (!session.disposed && epoch === session.connectionEpoch) await read(client);
+    if (session.disposed) return;
+    dateReadback.value = planned_at;
+    if (epoch !== session.connectionEpoch) return;
+    await read(client);
   });
 }
 
@@ -903,8 +1039,19 @@ watch(technologyEditable, (editable) => {
         :glass="batch.glass"
         :carbonated="batch.carbonated"
         :color="savedRecipe?.beerjson.color_estimate"
-        ><h2 ref="batchHeading" tabindex="-1">{{ recipeName }}</h2></RecipeHeading
       >
+        <h2 ref="batchHeading" tabindex="-1">{{ recipeName }}</h2>
+        <div class="batch-subtitle">
+          {{ batchStyle
+          }}<template v-if="styleCode">
+            ·
+            <a v-if="styleUrl" :href="styleUrl" target="_blank" rel="noopener noreferrer"
+              >BJCP {{ styleCode }}</a
+            >
+            <template v-else>BJCP {{ styleCode }}</template>
+          </template>
+        </div>
+      </RecipeHeading>
     </template>
     <ha-alert v-if="uncertain" alert-type="error" role="alert">
       {{ i18n.t("ui.deletion.uncertain") }}
@@ -925,33 +1072,6 @@ watch(technologyEditable, (editable) => {
       {{ i18n.t("ui.actions.retry") }}
     </ha-button>
     <template v-if="batch">
-      <RecipeIngredients
-        v-if="savedRecipe && hass"
-        part="style"
-        :recipe="savedRecipe.beerjson"
-        :bjcp-style="batch.bjcp_style"
-        :original-style-name="savedRecipe.beerjson.style?.name"
-        :language="hass.language"
-        :number-format="hass.locale?.number_format"
-        :i18n="i18n"
-      />
-      <p v-else-if="batch.bjcp_style" class="batch-style">
-        {{
-          bjcpStyleWithOriginal(
-            i18n,
-            batch.bjcp_style,
-            batch.bjcp_style.family === "mead" ? savedRecipe?.beerjson.style?.name : undefined,
-          )
-        }}
-        · BJCP {{ batch.bjcp_style.code }}
-      </p>
-      <BatchCalendar
-        :date="displayDate"
-        :status="i18n.t(`ui.planning.batch_states.${batchState}`)"
-        :unavailable="i18n.t('ui.states.no_data')"
-        :hass="hass"
-        :time-zone="batchTimeZone"
-      />
       <ha-tab-group
         ref="tablist"
         class="batch-tabs"
@@ -1023,21 +1143,9 @@ watch(technologyEditable, (editable) => {
         :soda="sodaPlanning"
         :batch="batch"
         :saved-recipe="savedRecipe"
-        :terminal="isTerminalStage(batchState)"
-        :batch-time-zone="batchTimeZone"
         :reload-required="reloadRequired"
         :focus-heading="focusBatchHeading"
       >
-        <BreweryForm
-          v-if="entry === 'date' && dateForm && hass"
-          :definition="dateForm"
-          :hass="hass"
-          :i18n="i18n"
-          :pending="pending"
-          :confirm-disabled="reloadRequired"
-          @confirm="submit"
-          @cancel="cancelForm"
-        />
         <BatchOverviewActions
           :batch="batch"
           :entry="entry"
@@ -1055,7 +1163,6 @@ watch(technologyEditable, (editable) => {
           :running="running"
           :export-pending="exportPending"
           :menu-disabled="menuDisabled"
-          :can-reschedule="Boolean(dateForm)"
           :can-delete="canDelete"
           :dialog-ready="dialog === 'ready'"
           :select-more-action="selectMoreAction"
@@ -1071,8 +1178,8 @@ watch(technologyEditable, (editable) => {
         :mash-ph-editor="mashPhEditor"
         :cooling-editor="coolingEditor"
         :grain-heading="grainHeadingElement"
-        :editable="technologyEditable"
-        :pending="pending"
+        :editable="technologyEditable && !dateBlocksTechnology"
+        :pending="technologyPending"
         :reload-required="reloadRequired"
         :reload-delegated="Boolean(hopEditor?.unresolved)"
         :review="technologyReview"
@@ -1086,6 +1193,34 @@ watch(technologyEditable, (editable) => {
           })
         "
       >
+        <BatchBrewHeading
+          :state="batchState"
+          :dates="brewDates"
+          :preparation="sodaPlanning || savedRecipe?.beerjson.type === 'mead'"
+          :hass="hass"
+          :time-zone="batchTimeZone"
+        >
+          <ha-icon-button
+            v-if="dateForm"
+            ref="dateTrigger"
+            :path="pencilIcon"
+            :label="i18n.t('ui.planning.reschedule')"
+            :title="i18n.t('ui.planning.reschedule')"
+            :disabled.prop="Boolean(entry) || !dateAvailable()"
+            @click="editDate"
+          />
+        </BatchBrewHeading>
+        <BreweryForm
+          v-if="entry === 'date' && dateForm && hass"
+          ref="dateEditor"
+          :definition="dateForm"
+          :hass="hass"
+          :i18n="i18n"
+          :pending="pending || Boolean(dateReadback)"
+          :confirm-disabled="!dateAvailable()"
+          @confirm="reschedule"
+          @cancel="cancelDate"
+        />
         <section v-if="nonGrainPlanning" class="process-settings">
           <h3 class="technology-heading">
             <TechnologyHeadingIcon kind="process" />
@@ -1096,7 +1231,7 @@ watch(technologyEditable, (editable) => {
             <ha-button
               v-if="batch.process_selection?.status === 'confirmation_required'"
               type="button"
-              :disabled="!technologyEditable || pending || reloadRequired"
+              :disabled="!technologyEditable || technologyPending || reloadRequired"
               @click="saveProcess()"
             >
               {{ i18n.t("ui.planning.process_confirm") }}
@@ -1159,7 +1294,7 @@ watch(technologyEditable, (editable) => {
             type="button"
             :disabled="
               !technologyEditable ||
-              pending ||
+              technologyPending ||
               reloadRequired ||
               (!authorBoil && (processControl !== 'ready' || !hasProcessParameters))
             "
@@ -1180,7 +1315,7 @@ watch(technologyEditable, (editable) => {
           :formatter="formatter"
           :restored="restored"
           :has-drafts="Boolean(drafts)"
-          :pending="pending"
+          :pending="technologyPending"
           :reload-required="reloadRequired"
           :uncertain-create="Boolean(uncertainCreate)"
           :technology-editable="technologyEditable"
@@ -1190,7 +1325,7 @@ watch(technologyEditable, (editable) => {
           @draft-change="saveDraft({ form: $event })"
           @draft-focus="saveDraftFocus"
           @editor-change="markWaterDraftEdited"
-          @confirm="submit"
+          @confirm="submitVolumes"
           @cancel="cancelForm"
           @retry-technology="retryTechnology"
         />
@@ -1199,8 +1334,8 @@ watch(technologyEditable, (editable) => {
             ref="hopEditor"
             :batch="batch"
             :session="session"
-            :editable="technologyEditable"
-            :pending="pending"
+            :editable="technologyEditable && !dateBlocksTechnology"
+            :pending="technologyPending"
             :hop-write="hopWriteRef"
             :recovery-target="tab !== 'technology' ? hopRecoverySlot : undefined"
             @focus-recovery-return="focusBatchTab"
@@ -1468,10 +1603,8 @@ watch(technologyEditable, (editable) => {
   overflow-wrap: normal;
 }
 
-.batch-style {
-  margin-block-start: 0;
-}
-.batch-style {
+.batch-subtitle {
+  color: var(--secondary-text-color);
   overflow-wrap: anywhere;
 }
 

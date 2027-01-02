@@ -34,6 +34,7 @@ export function useMashPhEditor(
   i18n: ReturnType<typeof useI18n>,
   reloadRequired: Readonly<Ref<boolean>>,
   submit: (command?: Patch) => void,
+  blocked: () => boolean,
 ) {
   const mashPhFormView = shallowRef<InstanceType<typeof BreweryForm>>();
   const mashPhDraft = shallowRef<FormValues>();
@@ -119,6 +120,7 @@ export function useMashPhEditor(
   });
 
   function restoreMashPh() {
+    if (blocked()) return;
     const defaults = mashPhDefaults.value;
     if (!defaults || !canRestoreMashPh.value) return;
     const values = { mash_ph_lower: defaults.lower, mash_ph_upper: defaults.upper };
@@ -127,6 +129,7 @@ export function useMashPhEditor(
   }
 
   function changeMashPh(_name: string, values: FormValues) {
+    if (blocked()) return;
     phCommitted.value = false;
     mashPhDraft.value = values;
     submit();
@@ -150,6 +153,7 @@ export function useMashPhEditor(
   }
 
   function saveMashPh(values: FormValues) {
+    if (blocked()) return;
     phCommitted.value = true;
     mashPhDraft.value = values;
     const target = mashPhTarget(values);
