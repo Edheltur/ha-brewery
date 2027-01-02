@@ -73,17 +73,6 @@ jobs:
         env:
           BREW_PLAYWRIGHT: ${{ runner.temp }}/visual-browser/node_modules/playwright
         run: bash frontend/tests/visual/ci.sh --setup
-      - name: Measure BREW-0399 page slots
-        if: steps.plan.outputs.run == 'true' && github.event.pull_request.head.ref == 'brew-0399'
-        env:
-          BREW_PLAYWRIGHT: ${{ runner.temp }}/visual-browser/node_modules/playwright
-        run: |
-          export BREW_CHROMIUM=$(command -v google-chrome)
-          "$BREW_CHROMIUM" --version
-          export BREW_HA_FRONTEND=$(python -c 'from pathlib import Path; import hass_frontend; print(Path(hass_frontend.__file__).parent)')
-          export BREW_VISUAL_NODE_MODULES="$PWD/node_modules"
-          python frontend/tests/visual/benchmark-pages.py dist/visual-comparison/page-slots \
-            571bb94f7a2925602dc0617ce66d14f845da209e technology-headings buttons sparge recipe
       - uses: actions/upload-artifact@v7
         if: always()
         with:

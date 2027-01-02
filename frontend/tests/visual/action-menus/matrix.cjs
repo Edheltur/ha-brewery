@@ -971,7 +971,728 @@ async function directed(page) {
   await page.setViewportSize({ width: 344, height: 900 });
   for (const [mode, options, expected, primaries] of [
     ["recipe", { viewer: "" }, ["export"], 0],
-  …7808 tokens truncated…ments .warning span[aria-hidden=true], .measurements .reading-amount, .measurements .readings dd > span + span",
+    ["planned", { viewer: "" }, ["export"], 0],
+    ["completed", { viewer: "" }, ["export"], 0],
+    ["cancelled", { viewer: "" }, ["export"], 0],
+    ["brew", { viewer: "" }, ["report", "journal"], 0],
+    ["brew", { noCancel: "" }, ["note", "report", "journal"], 1],
+  ]) {
+    const { menu } = await openSurface(page, mode, options);
+    const trigger = menu.locator(triggerSelector);
+    const original = await trigger.elementHandle();
+    await triggerGeometry(menu, primaries);
+    await openMenu(page, menu, "Enter");
+    await menuOrder(menu, expected);
+    await page.keyboard.press("Escape");
+    await originalFocus(page, original);
+    console.log("PASS directed menu", mode, options);
+  }
+
+  for (const [viewportWidth, cardWidth, zoom] of [
+    [320, 296, 100],
+    [360, 336, 200],
+    [344, 320, 100],
+    [344, 320, 200],
+    [384, 360, 100],
+    [384, 360, 200],
+  ]) {
+    await page.setViewportSize({ width: viewportWidth, height: 900 });
+    const { card, menu } = await openSurface(page, "planned", zoom === 200 ? { large: "" } : {});
+    const trigger = menu.locator(triggerSelector);
+    const original = await trigger.elementHandle();
+    await openMenu(page, menu, "Enter");
+    const item = menu.locator("ha-dropdown-item").first();
+    const width = (await card.boundingBox()).width;
+    const font = await item.evaluate((element) =>
+      parseFloat(getComputedStyle(element.shadowRoot.querySelector('[part="label"]')).fontSize),
+    );
+    assert.equal(width, cardWidth);
+    assert.equal(font, (16 * zoom) / 100);
+    console.log("PASS dimensions", width, zoom, font);
+    await page.keyboard.press("Escape");
+    await originalFocus(page, original);
+  }
+
+  // Force the large-font menu to scroll while keeping a real HA popup and key handlers.
+  await page.setViewportSize({ width: 344, height: 230 });
+  const { menu } = await openSurface(page, "brew", { large: "" });
+  const trigger = menu.locator(triggerSelector);
+  const original = await trigger.elementHandle();
+  await openMenu(page, menu, "Enter");
+  await menuOrder(menu, order.brew);
+  let scrolled = false;
+  for (const value of ["note", "report", "journal", "cancel"]) {
+    if (value !== "note") await page.keyboard.press("ArrowDown");
+    scrolled = (await activeItem(menu, value)) || scrolled;
+  }
+  assert.ok(scrolled, "The constrained popup must exercise vertical scrolling");
+  await page.keyboard.press("ArrowUp");
+  await activeItem(menu, "journal");
+  await page.keyboard.press("ArrowDown");
+  await activeItem(menu, "cancel");
+  await page.keyboard.press("Enter");
+  const dialog = page.locator("brewery-transition-dialog");
+  await dialog.locator('[slot="secondaryAction"]').getByRole("button").press("Enter");
+  await dialog.waitFor({ state: "detached" });
+  await originalFocus(page, original);
+  assert.equal(
+    await page.evaluate(() => calls.filter(({ type }) => type === "brewery/brews/execute").length),
+    0,
+  );
+  console.log("PASS directed scroll and cancel brew");
+
+  await page.setViewportSize({ width: 344, height: 900 });
+  const planned = await openSurface(page, "planned");
+  const plannedTrigger = planned.menu.locator(triggerSelector);
+  const plannedOriginal = await plannedTrigger.elementHandle();
+  await openMenu(page, planned.menu, "Space");
+  await activeItem(planned.menu, "export");
+  const download = page.waitForEvent("download");
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => typeof accept === "function");
+  await page.evaluate(() => accept());
+  assert.equal((await download).suggestedFilename(), "Dry stout — 2026-10-25.json");
+  await originalFocus(page, plannedOriginal);
+  assert.deepEqual(
+    await page.evaluate(() => calls.filter(({ type }) => type.endsWith("/export"))),
+    [{ type: "brewery/batches/export", batch_id: "batch-1" }],
+  );
+  console.log("PASS directed keyboard export");
+
+  await openMenu(page, planned.menu, "Enter");
+  await page.keyboard.press("ArrowDown");
+  await activeItem(planned.menu, "delete");
+  await page.keyboard.press("Enter");
+  const deletion = page.locator("brewery-delete-dialog");
+  await deletion.locator('[slot="secondaryAction"]').getByRole("button").press("Enter");
+  await deletion.waitFor({ state: "detached" });
+  await originalFocus(page, plannedOriginal);
+  assert.equal(
+    await page.evaluate(() => calls.filter(({ type }) => type === "brewery/batches/delete").length),
+    0,
+  );
+  console.log("PASS directed cancel batch deletion");
+
+  for (const [mode, width, lang, message, warning] of [
+    [
+      "cancelled",
+      320,
+      "ru",
+      "журнал и измерения",
+      "связать созданное устройство с удалённой партией",
+    ],
+    ["cancelled", 360, "en", "journal and measurements", "cannot be linked to the deleted batch"],
+    [
+      "completed",
+      320,
+      "ru",
+      "Удалить завершённую партию",
+      "связать созданное устройство с удалённой партией",
+    ],
+    ["completed", 360, "en", "Delete the completed", "cannot be linked to the deleted batch"],
+  ]) {
+    await page.setViewportSize({ width, height: 900 });
+    const { menu } = await openSurface(page, mode, {
+      lang,
+      large: "",
+      preparedFermentation: "",
+    });
+    await triggerGeometry(menu, 0);
+    const original = await menu.locator(triggerSelector).elementHandle();
+    await openMenu(page, menu, "Enter");
+    await menuOrder(menu, order[mode]);
+    for (const value of order[mode].filter((value) => value !== "hr").slice(1)) {
+      await page.keyboard.press("ArrowDown");
+      await activeItem(menu, value);
+    }
+    await page.keyboard.press("Enter");
+    await deletion.getByText(message, { exact: false }).waitFor();
+    await deletion.getByText(warning, { exact: false }).waitFor();
+    await deletion.locator('[slot="secondaryAction"]').getByRole("button").press("Enter");
+    await deletion.waitFor({ state: "detached" });
+    await originalFocus(page, original);
+    assert.equal(
+      await page.evaluate(
+        () => calls.filter(({ type }) => type === "brewery/batches/delete").length,
+      ),
+      0,
+    );
+    console.log("PASS directed cancel batch deletion", mode, width, lang);
+  }
+}
+
+async function additionGeometry(row) {
+  return row.evaluate((button) => {
+    const rect = button.getBoundingClientRect();
+    const indicator = button.shadowRoot.querySelector('[part~="control"]').getBoundingClientRect();
+    const lines = [
+      ...button.querySelectorAll(".addition-name, .addition-amount, .addition-detail"),
+    ].flatMap((element) => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      return [...range.getClientRects()];
+    });
+    return {
+      size: [rect.width, rect.height],
+      indicator: [
+        indicator.left - rect.left,
+        indicator.top - rect.top,
+        indicator.width,
+        indicator.height,
+      ],
+      fits:
+        rect.left >= 0 &&
+        rect.right <= innerWidth + 1 &&
+        button.scrollWidth <= button.clientWidth + 1 &&
+        lines.every(
+          (line) =>
+            line.left >= rect.left - 1 &&
+            line.right <= indicator.left + 1 &&
+            line.top >= rect.top - 1 &&
+            line.bottom <= rect.bottom + 1,
+        ),
+    };
+  });
+}
+
+async function amountGeometry(row) {
+  return row.locator(".addition-amount").evaluate((amount) => {
+    const walker = document.createTreeWalker(amount, NodeFilter.SHOW_TEXT);
+    const glyphs = [];
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const range = document.createRange();
+      for (let index = 0; index < node.length; index++) {
+        range.setStart(node, index);
+        range.setEnd(node, index + 1);
+        const box = range.getBoundingClientRect();
+        if (box.width) glyphs.push(box.top);
+      }
+    }
+    return {
+      lines: new Set(glyphs).size,
+      unitAttached: glyphs.at(-1) === glyphs.at(-3),
+      font: parseFloat(getComputedStyle(amount).fontSize),
+      nameFont: parseFloat(getComputedStyle(amount.previousElementSibling).fontSize),
+    };
+  });
+}
+
+async function plannedAdditions(page, lang, width, dark, large, fixtureUrl = url) {
+  await page.setViewportSize({ width, height: 900 });
+  const { card } = await openSurface(
+    page,
+    "brew",
+    {
+      lang,
+      visualEvidence: "",
+      ...(dark && { dark: "" }),
+      ...(large && { large: "" }),
+    },
+    fixtureUrl,
+  );
+  const rows = card.locator("ha-checkbox.operation.compact");
+  await card.locator(".transitions").waitFor();
+  const checkRows = async (count) => {
+    await rows.nth(count - 1).waitFor();
+    assert.equal(await rows.count(), count);
+    for (const row of await rows.all()) {
+      const geometry = await additionGeometry(row);
+      assert.ok(geometry.fits && geometry.size[1] >= 44, JSON.stringify(geometry));
+    }
+  };
+  const setStage = (stage) => page.evaluate((name) => window.fixture.setAdditions(name), stage);
+  const revision = await setStage("boil");
+  await checkRows(5);
+  const ru = lang === "ru";
+  const amounts = rows.locator(".addition-amount");
+  const grams = ru ? "г" : "g";
+  const longAmount = `${ru ? "123 456 789 012 345,6" : "123,456,789,012,345.6"} ${grams}`;
+  assert.deepEqual(
+    (await amounts.allTextContents()).map((value) => value.replace(/\s+/g, " ")),
+    [
+      `22${ru ? "," : "."}5 ${grams}`,
+      `15 ${grams}`,
+      `35 ${grams}`,
+      ru ? "1 шт." : "1 pcs",
+      longAmount,
+    ],
+  );
+  assert.ok(
+    (await rows.nth(4).getAttribute("aria-label")).replace(/\s+/g, " ").includes(longAmount),
+  );
+  for (const short of (await rows.all()).slice(0, 3)) {
+    assert.equal((await amountGeometry(short)).lines, 1);
+  }
+  const longGeometry = await amountGeometry(rows.nth(4));
+  assert.equal(longGeometry.font, longGeometry.nameFont);
+  assert.ok(longGeometry.font >= (large ? 24 : 12));
+  assert.ok(longGeometry.unitAttached);
+  if (large && width <= 360) assert.ok(longGeometry.lines > 1, JSON.stringify(longGeometry));
+  const primary = card.locator(primarySelector);
+  const primaryWidth = await primary.evaluate((button) => {
+    const { width } = button.getBoundingClientRect();
+    return { width, parent: button.parentElement.clientWidth };
+  });
+  assert.ok(Math.abs(primaryWidth.width - primaryWidth.parent) <= 1);
+  const planned = ru
+    ? ["15 мин · 04:15", "45 мин · 04:45", "70 мин · 05:10", "70 мин 30 с · 05:10"]
+    : ["15 min · 04:15 AM", "45 min · 04:45 AM", "70 min · 05:10 AM", "70 min 30 sec · 05:10 AM"];
+  const detail = (row) => row.locator(".addition-detail").innerText();
+  const checkPlanned = async () =>
+    assert.deepEqual(
+      (await rows.locator(".addition-detail").allTextContents())
+        .slice(0, 4)
+        .map((value) => value.replace(/\s+/g, " ").trim()),
+      planned,
+    );
+  await checkPlanned();
+  assert.equal(
+    await detail(rows.nth(4)),
+    await page.evaluate(() => window.fixture.message("process.timing.incomplete")),
+  );
+  assert.deepEqual(
+    await rows
+      .locator(".addition-name")
+      .allTextContents()
+      .then((names) => names.slice(1, 3)),
+    ["2. Cascade", "3. Cascade"],
+  );
+  const row = rows.nth(2);
+  assert.match(await row.getAttribute("aria-label"), /3\. Cascade.*35/);
+  assert.equal(await row.getByRole("checkbox").isChecked(), false);
+  await row.focus();
+  const original = await row.elementHandle();
+  const before = await additionGeometry(row);
+  const longBefore = await additionGeometry(rows.nth(4));
+  const mutations = () =>
+    page.evaluate(() =>
+      window.calls.filter(({ type }) =>
+        ["brewery/brews/execute", "brewery/brews/delete_entry"].includes(type),
+      ),
+    );
+  await page.keyboard.press("Space");
+  await row.locator("ha-spinner").waitFor();
+  await page.keyboard.press("Enter");
+  assert.deepEqual(await additionGeometry(row), before);
+  assert.deepEqual(await additionGeometry(rows.nth(4)), longBefore);
+  assert.equal((await primary.boundingBox()).width, primaryWidth.width);
+  const [request, ...duplicates] = await mutations();
+  assert.equal(duplicates.length, 0);
+  assert.equal(request.action, "add_hop");
+  assert.equal(request.expected_revision, revision);
+  assert.deepEqual(request.values, { recipe_addition_index: "4" });
+  await page.evaluate(() => window.fixture.refuse());
+  await row.locator("ha-spinner").waitFor({ state: "detached" });
+  await originalFocus(page, original);
+  assert.equal(await row.getByRole("checkbox").isChecked(), false);
+  await page.evaluate(() => window.fixture.advanceBrew(76 * 60));
+  await page.keyboard.press("Enter");
+  await row.locator("ha-spinner").waitFor();
+  await page.evaluate(() => window.fixture.settle());
+  await row.locator("ha-spinner").waitFor({ state: "detached" });
+  assert.equal(await row.getByRole("checkbox").isChecked(), true);
+  assert.equal(await rows.nth(1).getByRole("checkbox").isChecked(), false);
+  await checkPlanned();
+  const subscriptions = () =>
+    window.calls.filter(({ type }) => type === "brewery/brews/subscribe").length;
+  const beforeReconnect = await page.evaluate(subscriptions);
+  await page.evaluate(() => window.fixture.reconnect({}));
+  await page.waitForFunction(
+    (before) =>
+      window.calls.filter(({ type }) => type === "brewery/brews/subscribe").length === before + 1,
+    beforeReconnect,
+  );
+  await row.getByRole("checkbox", { checked: true }).waitFor();
+  await checkPlanned();
+  await row.focus();
+  await page.keyboard.press("Enter");
+  await row.locator("ha-spinner").waitFor();
+  assert.equal((await mutations()).at(-1).entry_id, "addition-1");
+  await page.evaluate(() => window.fixture.settle());
+  await row.locator("ha-spinner").waitFor({ state: "detached" });
+  await originalFocus(page, original);
+  assert.deepEqual(await additionGeometry(row), before);
+  assert.equal(await row.getByRole("checkbox").isChecked(), false);
+  await checkPlanned();
+  assert.deepEqual(await mutations(), [
+    request,
+    request,
+    {
+      type: "brewery/brews/delete_entry",
+      batch_id: request.batch_id,
+      expected_revision: revision + 1,
+      entry_id: "addition-1",
+    },
+  ]);
+  const longRow = rows.nth(4);
+  await longRow.focus();
+  const longButton = await longRow.elementHandle();
+  await page.keyboard.press("Enter");
+  await longRow.locator("ha-spinner").waitFor();
+  await page.keyboard.press("Enter");
+  assert.deepEqual(await additionGeometry(longRow), longBefore);
+  assert.deepEqual(await amountGeometry(longRow), longGeometry);
+  const longWrites = await mutations();
+  assert.equal(longWrites.length, 4);
+  assert.deepEqual(longWrites.at(-1).values, { recipe_addition_index: "5" });
+  await page.evaluate(() => window.fixture.refuse());
+  await longRow.locator("ha-spinner").waitFor({ state: "detached" });
+  await originalFocus(page, longButton);
+  assert.deepEqual(await additionGeometry(longRow), longBefore);
+  await setStage("mashing");
+  await checkRows(3);
+  assert.match(await detail(rows.nth(1)), /2/);
+  await setStage("cooling");
+  await checkRows(2);
+  assert.match(await detail(rows.first()), /80/);
+  await setStage("transfer");
+  await checkRows(1);
+  assert.equal(await rows.locator(".addition-amount, .addition-detail").count(), 0);
+  assert.doesNotMatch(await rows.locator(".addition-name").innerText(), /\d/);
+  await page.evaluate(() => window.fixture.setAdditions("transfer", true));
+  await rows.locator(".addition-detail").waitFor();
+  await checkRows(1);
+  assert.equal(await rows.first().getByRole("checkbox").isChecked(), true);
+  assert.equal(await rows.locator(".addition-name").innerText(), "US-05");
+  assert.equal(await rows.locator(".addition-amount").count(), 0);
+  assert.match(await detail(rows.first()), /04:07|4:07/);
+  console.log("PASS additions", lang, width, dark ? "dark" : "light", large ? "200%" : "100%");
+}
+
+async function readOnlyAdditions(page, fixtureUrl = url) {
+  await page.setViewportSize({ width: 360, height: 900 });
+  const { card } = await openSurface(page, "brew", { viewer: "" }, fixtureUrl);
+  await card.locator(".transition-actions").waitFor();
+  await page.evaluate(() => {
+    window.fixture.setAdditions("boil");
+    window.fixture.setBrewViewer(true);
+  });
+  const row = card
+    .locator("ha-checkbox.operation")
+    .filter({ has: page.getByRole("checkbox", { name: /3\. Cascade/ }) });
+  await row.and(card.locator('ha-checkbox[aria-disabled="true"]')).waitFor();
+  assert.equal(await row.getAttribute("aria-disabled"), "true");
+  await row.focus();
+  await page.keyboard.press("Enter");
+  await row.dispatchEvent("click");
+  assert.equal(
+    await page.evaluate(
+      () => window.calls.filter(({ type }) => type === "brewery/brews/execute").length,
+    ),
+    0,
+  );
+  console.log("PASS additions viewer");
+}
+
+async function checkBlocker(button, messages, disabled, rows) {
+  const native = button.locator('button[part~="base"]');
+  const expected = messages.length ? messages.join(". ") : null;
+  await native.evaluate(async (control, expected) => {
+    const limit = performance.now() + 4000;
+    while (control.getAttribute("aria-description") !== expected && performance.now() < limit)
+      await new Promise(requestAnimationFrame);
+  }, expected);
+  assert.equal(await native.getAttribute("aria-description"), expected);
+  assert.equal(await native.evaluate((control) => control.disabled), disabled);
+  assert.deepEqual(
+    (await rows.locator("span[aria-hidden=true]").allTextContents()).map((value) => value.trim()),
+    messages,
+  );
+  return native;
+}
+
+async function blockerGeometry(rows) {
+  assert.ok((await rows.count()) > 0);
+  assert.ok(
+    await rows.first().evaluate((element) => getComputedStyle(element).fontSize === "28px"),
+  );
+  const results = await rows.evaluateAll((elements) =>
+    elements.map((row) => {
+      const visible = row.querySelector("span[aria-hidden=true]");
+      const range = new Range();
+      range.selectNodeContents(visible);
+      const boxes = [...range.getClientRects()];
+      const style = getComputedStyle(row);
+      const rgb = (color) => color.match(/\d+/g).slice(0, 3).map(Number);
+      const luminance = (color) =>
+        rgb(color)
+          .map((channel) => channel / 255)
+          .map((channel) =>
+            channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4,
+          )
+          .reduce((sum, channel, index) => sum + channel * [0.2126, 0.7152, 0.0722][index], 0);
+      const canvas = document.createElement("canvas").getContext("2d");
+      canvas.fillStyle = style.getPropertyValue("--card-background-color").trim();
+      const background = canvas.fillStyle
+        .slice(1)
+        .match(/../g)
+        .map((channel) => parseInt(channel, 16));
+      const levels = [luminance(style.color), luminance(background.join(","))].sort(
+        (a, b) => a - b,
+      );
+      return {
+        lines: boxes.length,
+        fits: boxes.every((box) => box.left >= 0 && box.right <= innerWidth + 1),
+        contrast: (levels[1] + 0.05) / (levels[0] + 0.05),
+        extraFocus: row.querySelector("button, a, input, [tabindex]") !== null,
+        role: row.getAttribute("role"),
+      };
+    }),
+  );
+  assert.ok(
+    results.some(({ lines }) => lines > 1),
+    JSON.stringify(results),
+  );
+  assert.ok(
+    results.every(
+      ({ fits, contrast, extraFocus, role }) =>
+        fits && contrast >= 4.5 && !extraFocus && role === null,
+    ),
+    JSON.stringify(results),
+  );
+}
+
+async function checkBlockerTransitions(page, dark) {
+  const options = { blockers: "", large: "", ...(dark && { dark: "" }) };
+  const requests = () => page.evaluate(() => calls.slice());
+  const message = (key) => page.evaluate((key) => window.fixture.message(key), key);
+  const admin = (allowed) => page.evaluate((allowed) => fixture.setAdmin(allowed), allowed);
+  const { card: catalog } = await openSurface(page, "planned", options);
+  await catalog.locator("#batch-tab-technology").click();
+  await catalog.getByRole("button", { name: "Start brew", exact: true }).click();
+  const confirm = catalog.locator("form ha-button.confirm");
+  const startRows = catalog.locator("form .message.warning");
+  const checkStart = (messages, disabled) => checkBlocker(confirm, messages, disabled, startRows);
+  await checkStart([], false);
+  const initialReads = (await requests()).length;
+  async function startSnapshot(projection, fail = false) {
+    await page.evaluate(
+      ({ projection, fail }) => {
+        fixture.setStartProjection(projection);
+        fixture.reconnect({ fail });
+      },
+      { projection, fail },
+    );
+  }
+  const scaling = await message("ui.planning.scaling_outdated");
+  const water = await message("ui.planning.mineralization_missing");
+  const multiple = { scaling_outdated: true, water_plan_status: "required" };
+  const waterOnly = { water_plan_status: "required" };
+  await startSnapshot(multiple);
+  const blockedStart = await checkStart([scaling, water], true);
+  await blockerGeometry(startRows);
+  await blockedStart.evaluate((control) => control.click());
+  await startSnapshot(waterOnly);
+  await checkStart([water], true);
+  await startSnapshot({});
+  await checkStart([], false);
+  await startSnapshot(multiple);
+  await checkStart([scaling, water], true);
+  await startSnapshot({}, true);
+  const retry = catalog.getByRole("button", { name: "Retry", exact: true });
+  await retry.waitFor();
+  await checkStart([scaling, water], true);
+  await retry.click();
+  const start = await checkStart([], false);
+  const read = { type: "brewery/batches/get", batch_id: "batch-1" };
+  const grain = {
+    type: "brewery/batches/preview_grain",
+    recipe_id: "stout",
+    expected_recipe_revision: 1,
+    recipe_scale: 1,
+  };
+  assert.deepEqual((await requests()).slice(initialReads), [
+    read,
+    grain,
+    read,
+    grain,
+    read,
+    grain,
+    read,
+    grain,
+    read,
+    read,
+    grain,
+  ]);
+  await start.click();
+  await page.waitForFunction(() => calls.some(({ type }) => type === "brewery/batches/start"));
+  await admin(false);
+  await confirm.waitFor({ state: "detached" });
+  await admin(true);
+  await catalog.getByRole("button", { name: "Start brew", exact: true }).waitFor();
+  assert.deepEqual(
+    (await requests()).filter(({ type }) => type === "brewery/batches/start"),
+    [
+      {
+        type: "brewery/batches/start",
+        batch_id: "batch-1",
+        expected_revision: 5,
+        expected_recipe_revision: 1,
+        instruments: [],
+      },
+    ],
+  );
+
+  const { card } = await openSurface(page, "brew", options);
+  const transition = card.locator(primarySelector).first();
+  const transitionRows = card.locator(
+    ".transition .message.warning, .transfer-operation .message.warning",
+  );
+  const checkTransition = (messages, disabled) =>
+    checkBlocker(transition, messages, disabled, transitionRows);
+  const begin = (codes, deliver) =>
+    page.evaluate(({ codes, deliver }) => fixture.setBlockers(codes, deliver), { codes, deliver });
+  const codes = ["record_transfer", "record_transfer_yeast"];
+  const descriptions = await Promise.all(
+    codes.map((code) => message(`brew.blocking.transfer_${code}`)),
+  );
+  const missingTransfer = descriptions.slice(0, 1);
+  const before = (await requests()).length;
+  await begin(codes);
+  const blockedTransition = await checkTransition(missingTransfer, true);
+  await blockedTransition.evaluate((control) => control.click());
+  await begin(codes.slice(-1));
+  await checkTransition(descriptions.slice(-1), true);
+  await blockerGeometry(transitionRows);
+  await begin([]);
+  await checkTransition([], false);
+  await begin(codes);
+  await checkTransition(missingTransfer, true);
+  await admin(false);
+  await transition.waitFor({ state: "detached" });
+  await admin(true);
+  await checkTransition(missingTransfer, true);
+  const revision = await begin([], false);
+  await page.evaluate(() => fixture.reconnect({ fail: true }));
+  const reload = card.getByRole("button", { name: "Reload", exact: true });
+  await reload.waitFor();
+  await checkTransition(missingTransfer, true);
+  await reload.click();
+  await checkTransition([], false);
+  await admin(false);
+  await transition.waitFor({ state: "detached" });
+  await admin(true);
+  const next = await checkTransition([], false);
+  const subscription = { type: "brewery/brews/subscribe", batch_id: "batch-1" };
+  assert.deepEqual((await requests()).slice(before), [subscription, subscription]);
+  await next.click();
+  const dialog = page.locator("brewery-transition-dialog");
+  const skipped = await page.evaluate(() => fixture.label("transfer", "measure_residual"));
+  await dialog.getByText(skipped, { exact: true }).waitFor();
+  await dialog.locator('[slot="secondaryAction"]').getByRole("button").press("Enter");
+  await dialog.waitFor({ state: "detached" });
+  assert.deepEqual((await requests()).slice(before), [
+    subscription,
+    subscription,
+    {
+      type: "brewery/brews/execute",
+      action: "finish_brew",
+      batch_id: "batch-1",
+      expected_revision: revision,
+    },
+  ]);
+  console.log("PASS start and transition blockers, simulated WS", dark ? "dark" : "light");
+}
+
+async function transferTextBounds(subjects) {
+  assert.ok(await subjects.count());
+  for (const text of await subjects.all()) {
+    await text.scrollIntoViewIfNeeded();
+    const geometry = await text.evaluate((element) => {
+      const area = element.getBoundingClientRect();
+      const range = new Range();
+      range.selectNodeContents(element);
+      const lines = [...range.getClientRects()];
+      const clipping =
+        element
+          .closest(".metric-card, .transfer-operation, .measurements li")
+          ?.getBoundingClientRect() ?? area;
+      return {
+        label: element.textContent.trim(),
+        font: getComputedStyle(element).fontSize,
+        fits:
+          lines.length > 0 &&
+          lines.every(
+            (line) =>
+              line.width > 0 &&
+              line.height > 0 &&
+              line.left >= Math.max(0, clipping.left) - 1 &&
+              line.right <= Math.min(innerWidth, clipping.right) + 1 &&
+              line.top >= Math.max(0, area.top, clipping.top) - 2 &&
+              line.bottom <= Math.min(innerHeight, area.bottom, clipping.bottom) + 2,
+          ),
+      };
+    });
+    assert.ok(
+      geometry.label && geometry.fits && geometry.font === "28px",
+      JSON.stringify(geometry),
+    );
+  }
+}
+
+async function transferCards(page, width, lang, dark, fixtureUrl = url) {
+  await page.setViewportSize({ width, height: 900 });
+  const { card } = await openSurface(
+    page,
+    "brew",
+    {
+      lang,
+      blockers: "",
+      ...(dark && { dark: "" }),
+    },
+    fixtureUrl,
+  );
+  await card.evaluate((element) => element.style.setProperty("--ha-font-size-s", "28px"));
+  const phase = (value) => page.evaluate((value) => fixture.setTransferCards(value), value);
+  const summary = card.locator(".transfer-summary");
+  const values = summary.locator(".metric-card dd:first-of-type");
+  const rows = card.locator(".transfer-operation");
+  const transition = card.locator(primarySelector).first();
+  const reason = (code) =>
+    page.evaluate((code) => fixture.message(`brew.blocking.transfer_${code}`), code);
+
+  await phase("empty");
+  await checkBlocker(
+    transition,
+    [await reason("record_transfer")],
+    true,
+    card.locator(".transition .message.warning"),
+  );
+  assert.equal(await rows.count(), 0);
+  assert.deepEqual(await values.allTextContents(), ["—", "—"]);
+  const addLabel = lang === "ru" ? "Добавить перелив" : "Add transfer";
+  const add = card.locator("ha-button").filter({ hasText: addLabel });
+  await add.locator('button[part~="base"]').waitFor();
+  await add.scrollIntoViewIfNeeded();
+  assert.equal((await geometry(add, addLabel)).font, 28);
+
+  await phase("one");
+  await rows.first().waitFor();
+  assert.equal(await rows.count(), 1);
+  assert.match(await values.nth(1).innerText(), /^0\D/);
+  assert.match(
+    await rows.first().locator(".fermentation-action").innerText(),
+    lang === "ru" ? /нет данных/i : /no data/i,
+  );
+  assert.equal(await card.locator(".measurements .metric-card").count(), 1);
+  const pitch = rows.first().locator("ha-checkbox");
+  assert.equal(await pitch.getByRole("checkbox").isChecked(), true);
+  await pitch.scrollIntoViewIfNeeded();
+  assert.ok((await additionGeometry(pitch)).fits);
+
+  await phase("partial");
+  await rows.nth(1).waitFor();
+  assert.deepEqual(await values.allTextContents(), ["—", "—"]);
+  assert.equal(await rows.nth(1).locator(".metric-card dd").last().innerText(), "—");
+  const warnings = rows.locator('[data-code="record_transfer_yeast"]');
+  await checkBlocker(transition, [await reason("record_transfer_yeast")], true, warnings);
+  assert.equal(await rows.first().locator('[data-code="record_transfer_yeast"]').count(), 0);
+  assert.match(await card.locator(".measurements .readings").innerText(), /1[.,]055/);
+  assert.equal(await card.locator(".measurements .warning").count(), 2);
+  await transferTextBounds(warnings.locator("span[aria-hidden=true]"));
+  await transferTextBounds(
+    card.locator(
+      ".measurements .warning span[aria-hidden=true], .measurements .reading-amount, .measurements .readings dd > span + span",
     ),
   );
 

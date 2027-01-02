@@ -7,6 +7,18 @@ require(technology);
 require(evidence);
 require.cache[technology].exports = (page) => page.check();
 require.cache[evidence].exports.observeResponses = (page) => async () => page.id;
+const buttons = require.resolve("./action-menus/button-styles.cjs");
+require(buttons);
+require.cache[buttons].exports = async (_url, profile, withPage) => {
+  assert.equal(profile.size, 14);
+  const previous = await withPage({}, (page) => page.check().then(() => page.id));
+  profile.size = 28;
+  await withPage({}, async (page) => {
+    assert.equal(profile.size, 28);
+    assert.ok(page.id > previous);
+    await page.check();
+  });
+};
 const { behavior } = require("./behavior.cjs");
 
 const card = { manifest: { sha: "candidate" }, url: "http://localhost/" };
@@ -49,7 +61,7 @@ function browserHarness(idle) {
   };
 }
 
-test("technology profiles keep plan order with two active contexts", async () => {
+test("mixed plan keeps profile order with one or two active contexts", async () => {
   try {
     for (const slots of [1, 2]) {
       process.env.BREW_BEHAVIOR_PAGES = String(slots);
@@ -58,9 +70,9 @@ test("technology profiles keep plan order with two active contexts", async () =>
         if (slots === 2 && id === 0) return later.promise;
         if (id === 1) setImmediate(later.resolve);
       });
-      const expected = [0, 1, 2, 3, 4, 5];
+      const expected = [0, 1, 2, 3, 4, 5, 6, 7];
       assert.deepEqual(
-        await behavior(harness.browser, card, {}, ["technology-headings"]),
+        await behavior(harness.browser, card, {}, ["technology-headings", "buttons"]),
         expected,
       );
       assert.deepEqual(harness.started, expected);
