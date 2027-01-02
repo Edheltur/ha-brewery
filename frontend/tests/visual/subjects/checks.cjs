@@ -426,7 +426,8 @@ module.exports = async function runSubject(name, scenarios, url, withPage) {
               await state.card.evaluate((node) => node.getBoundingClientRect().width),
               width,
             );
-            await state.check();
+            // The mead workflow checks its final editor inside open(), including for visual comparisons.
+            if (name !== "mead-planning") await state.check();
             await state.save?.();
             console.log(name, width, language, "20px passed");
           },
