@@ -14,6 +14,7 @@ import {
   numericEditors,
   brew,
   batchStatus,
+  date,
   regionalClock,
   timeZone,
   primingVisual,
@@ -216,6 +217,20 @@ connection.subscribeMessage = async (cb, msg) => {
     subscribeBrew(cb, msg.batch_id);
     return async () => {};
   }
+  if (msg.type === "brewery/brews/subscribe_active" && params.has("brewHeaderList")) {
+    cb({
+      brews: [
+        {
+          batch_id: "batch-1",
+          recipe_id: "stout",
+          recipe_name: params.get("brewHeaderList"),
+          started_at: date,
+        },
+        { batch_id: "batch-2", recipe_id: "stout", recipe_name: "Other stout", started_at: date },
+      ],
+    });
+    return async () => {};
+  }
   // These fixture projections are static and deliberately emit no subscription events.
   if (
     msg.type === "brewery/catalog/subscribe" ||
@@ -270,7 +285,12 @@ const callWS = async (msg) => {
 };
 if (startHop !== null) window.fixture.request = callWS;
 const cardType =
-  scene?.card ?? (params.has("managePassports") ? "brewery-hop-packages-card" : "brewery-card");
+  scene?.card ??
+  (params.has("managePassports")
+    ? "brewery-hop-packages-card"
+    : params.has("brewHeaderList")
+      ? "brewery-current-brew-card"
+      : "brewery-card");
 const initialRecipe = params.get("pocRecipe");
 const initialSession = params.get("initialCarbonation");
 const initialOverview = params.has("initialCarbonationOverview");

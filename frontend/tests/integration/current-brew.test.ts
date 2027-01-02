@@ -1,7 +1,9 @@
 // @vitest-environment happy-dom
 import { waitForUi } from "../wait-for-ui";
 import { expect, it, onTestFinished, vi } from "vitest";
-import { nextTick } from "vue";
+import { createApp, nextTick } from "vue";
+import Card from "../../app/brewery-card.vue";
+import { createCardNavigation } from "../../app/navigation/card-navigation";
 import { sessionKey } from "../../app/navigation/navigation-session";
 import type { ActiveBrewEvent } from "../../websocket/models.jsonschema";
 import { installBreweryCardFixture, type CardElement } from "../fixtures/brewery-card";
@@ -15,30 +17,112 @@ function currentRows(card: CardElement) {
   return card.shadowRoot!.querySelectorAll<HTMLElement>(".current-brews ha-list-item-button");
 }
 
+it("shows the title and notes when the brew is the only navigation entry", async () => {
+  const title = "QA-R5-A · Кармелита";
+  const note = "Check the kettle.";
+  const state = brewSnapshot({
+    recipe_notes: {
+      scale: "original",
+      groups: [{ key: "general", notes: [{ kind: "notes", text: note }] }],
+    },
+  });
+  const entries = [
+    {
+      key: 0,
+      screen: { name: "brew" as const, batchId: state.batch_id, recipeName: title },
+    },
+  ];
+  const navigation = createCardNavigation({ entries, cursor: 0, nextKey: 1 });
+  const callWS = vi.fn(async () => state);
+  const root = document.createElement("div");
+  document.body.append(root);
+  const app = createApp(Card, {
+    hass: { language: "en", callWS },
+    navigation,
+    back: navigation.back,
+  });
+  app.mount(root);
+  onTestFinished(() => {
+    app.unmount();
+    root.remove();
+  });
+
+  const heading = await waitForUi(() => {
+    const header = root.querySelector(".adaptive-header > .heading")!;
+    expect(header?.querySelector("h2")?.textContent).toBe(title);
+    expect(header?.querySelectorAll("ha-icon-button")).toHaveLength(1);
+    return header;
+  });
+  expect(root.querySelector(".navigation")).toBeNull();
+  const trigger = heading.querySelector<HTMLElement>("ha-icon-button")!;
+  expect(heading.firstElementChild?.localName).toBe("h2");
+  expect(heading.lastElementChild).toBe(trigger);
+  expect(trigger.getAttribute("label")).toBe("Recipe notes");
+  const reference = document.getElementById(trigger.getAttribute("aria-controls")!)!;
+  expect(reference.hidden).toBe(true);
+  trigger.focus();
+  trigger.click();
+  await nextTick();
+  expect(reference.hidden).toBe(false);
+  expect(reference.textContent).toContain(note);
+  trigger.click();
+  await nextTick();
+  expect(reference.hidden).toBe(true);
+  expect(document.activeElement).toBe(trigger);
+  expect(navigation.state.get()).toMatchObject({ entries, canBack: false });
+  expect(callWS.mock.calls).toEqual([[{ type: "brewery/brews/get", batch_id: state.batch_id }]]);
+});
+
 it("opens a newly started sole brew from the live empty state", async () => {
   expect(window.customCards).toContainEqual(
     expect.objectContaining({ type: "brewery-current-brew-card" }),
   );
-  const fixture = currentFixture([brewSnapshot()], []);
-  const card = fixture.mount();
-  await waitForUi(() => expect(card.shadowRoot!.textContent).toContain("No active brews"));
-  fixture.publish([currentBatch("batch-1")]);
-  await waitForUi(() =>
-    expect(card.shadowRoot!.querySelector(".stage h3")?.textContent).toBe("Lautering and sparging"),
+  const a = currentBatch("batch-1");
+  const b = currentBatch("batch-2");
+  const fixture = currentFixture(
+    [brewSnapshot(), brewSnapshot({ batch_id: b.batch_id, stage: "pre_boil" })],
+    [],
   );
+  const card = fixture.mount();
+  const root = card.shadowRoot!;
+  const heading = () => root.querySelector(".navigation h2")?.textContent;
+  const stage = () => root.querySelector(".stage h3")?.textContent;
+  const get = (batch_id: string) => [{ type: "brewery/brews/get", batch_id }];
+  await waitForUi(() => expect(root.textContent).toContain("No active brews"));
+  fixture.publish([a]);
+  await waitForUi(() => expect(stage()).toBe("Lautering and sparging"));
   await waitForUi(() => expect(fixture.lists.size).toBe(0));
-  fixture.publish([currentBatch("batch-1"), currentBatch("batch-2")]);
+
+  fixture.publish([a, b]);
   await nextTick();
-  expect(card.shadowRoot!.querySelector(".stage h3")?.textContent).toBe("Lautering and sparging");
+  expect(heading()).toBe(a.recipe_name);
+  expect(stage()).toBe("Lautering and sparging");
+  expect(fixture.callWS.mock.calls).toEqual([get(a.batch_id)]);
   currentButton(card, "Brews")!.click();
-  await waitForUi(() => expect(currentRows(card)).toHaveLength(2));
-  fixture.publish([currentBatch("batch-2")]);
+  const rows = await waitForUi(() => {
+    const rows = [...currentRows(card)];
+    expect(rows.map((row) => row.querySelector('[slot="headline"]')?.textContent)).toEqual([
+      a.recipe_name,
+      b.recipe_name,
+    ]);
+    return rows;
+  });
+  rows[1]!.click();
+  await waitForUi(() => expect(stage()).toBe("Pre-boil"));
+  expect(heading()).toBe(b.recipe_name);
+  expect(fixture.callWS.mock.calls).toEqual([get(a.batch_id), get(b.batch_id)]);
+
+  fixture.publish([b]);
+  currentButton(card, "Brews")!.click();
   await waitForUi(() => expect(currentRows(card)).toHaveLength(1));
+  await nextTick();
+  expect(currentRows(card)[0]!.querySelector('[slot="headline"]')?.textContent).toBe(b.recipe_name);
+  expect(stage()).toBeUndefined();
+  expect(fixture.callWS.mock.calls).toEqual([get(a.batch_id), get(b.batch_id)]);
   fixture.publish([]);
-  await waitForUi(() => expect(card.shadowRoot!.textContent).toContain("No active brews"));
+  await waitForUi(() => expect(root.textContent).toContain("No active brews"));
   expect(currentButton(card, "Refresh")).toBeUndefined();
   expect(fixture.lists.size).toBe(1);
-  expect(fixture.callWS.mock.calls).toEqual([[{ type: "brewery/brews/get", batch_id: "batch-1" }]]);
 });
 
 it("retains the completed report and returns to an empty selection", async () => {

@@ -300,3 +300,186 @@ async function closeAndCheck(page, header, close, position) {
   await close.waitFor({ state: "hidden" });
   assert.ok(Math.abs((await header.boundingBox()).y - position.y) < 4);
 }
+
+module.exports.activeBrewHeader = async (page, url, lang) => {
+  const ru = lang === "ru";
+  const title = ru ? "Варочный день" : "Brew day";
+  const notesName = ru ? "Примечания рецепта" : "Recipe notes";
+  const backName = ru ? "Вернуться к партии" : "Return to batch";
+  await page.goto(
+    new URL(`?scene=brew-preparation&lang=${lang}&width=360&theme=${ru ? "dark" : "light"}`, url)
+      .href,
+  );
+  const card = page.locator("brewery-card");
+  const header = card.locator(".adaptive-header > .navigation");
+  const heading = header.getByRole("heading", { name: title, exact: true });
+  const notes = header.getByRole("button", { name: notesName });
+  const back = header.getByRole("button", { name: backName });
+  await notes.waitFor();
+  assert.equal(await notes.count(), 1);
+  assert.equal(await heading.innerText(), title);
+  const original = await back.elementHandle();
+  await back.focus();
+
+  const setWidth = (width, size) =>
+    card.evaluate(
+      (node, { width, size }) => {
+        node.style.width = width + "px";
+        node.style.setProperty("--ha-font-size-m", size + "px");
+      },
+      { width, size },
+    );
+  const labelHidden = () =>
+    back.evaluate(
+      (el) =>
+        getComputedStyle(el.getRootNode().querySelector('[part~="label"]')).display === "none",
+    );
+
+  for (const [width, size, viewport] of [
+    [360, 14, 384],
+    [760, 14, 784],
+    [320, 28, 344],
+    [760, 28, 784],
+  ]) {
+    await page.setViewportSize({ width: viewport, height: 900 });
+    await setWidth(width, size);
+    assert.equal(
+      await back.evaluate((el, original) => el === original && el.matches(":focus"), original),
+      true,
+    );
+    await assertHeaderGeometry(header, heading, notes, back);
+    assert.equal(await labelHidden(), width < 440);
+  }
+
+  if (ru) {
+    // Change the query container under a fixed, wider viewport. Measure its actual content box.
+    for (const width of [439, 440, 441, 439]) {
+      const actual = await header.evaluate((row, width) => {
+        const container = row.parentElement;
+        container.style.boxSizing = "content-box";
+        container.style.inlineSize = width + "px";
+        const css = getComputedStyle(container);
+        return container.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
+      }, width);
+      assert.equal(actual, width);
+      assert.equal(await labelHidden(), width < 440);
+    }
+    await page.setViewportSize({ width: 900, height: 900 });
+    assert.equal(await labelHidden(), true);
+    await header.evaluate((row) => {
+      row.parentElement.style.removeProperty("box-sizing");
+      row.parentElement.style.removeProperty("inline-size");
+    });
+  }
+
+  await setWidth(360, 14);
+  await page.setViewportSize({ width: 384, height: 900 });
+  await page.keyboard.press("Tab");
+  const originalNotes = await notes.elementHandle();
+  const notesFocused = () =>
+    notes.evaluate((el, original) => el === original && el.matches(":focus"), originalNotes);
+  assert.equal(await notesFocused(), true);
+  if (ru) {
+    await page.setViewportSize({ width: 784, height: 900 });
+    await setWidth(760, 14);
+    assert.equal(await notesFocused(), true);
+    await setWidth(360, 14);
+    await page.setViewportSize({ width: 384, height: 900 });
+    assert.equal(await notesFocused(), true);
+    await page.keyboard.press("Enter");
+  } else await notes.tap();
+  assert.equal(await notes.getAttribute("aria-expanded"), "true");
+  if (ru) assert.equal(await notesFocused(), true);
+  await page.keyboard.press("Enter");
+  assert.equal(await notes.getAttribute("aria-expanded"), "false");
+  assert.equal(await notesFocused(), true);
+
+  if (ru) {
+    await card.getByRole("button", { name: "Засыпь готова", exact: true }).click();
+    await card
+      .getByRole("button", { name: "Подтвердить готовность · Засыпь готова", exact: true })
+      .click();
+    await page.waitForFunction(() => typeof window.fixture.settle === "function");
+    await back.and(page.locator(":disabled")).waitFor();
+    await back.evaluate((button) => button.click());
+    assert.equal(await heading.innerText(), title);
+    assert.equal(
+      await page.evaluate(
+        () => calls.filter(({ type }) => type === "brewery/brews/execute").length,
+      ),
+      1,
+    );
+    await page.evaluate(() => window.fixture.settle());
+    await back.and(page.locator(":enabled")).waitFor();
+  }
+  await back.press("Enter");
+  await header.waitFor({ state: "detached" });
+  assert.equal(await card.locator(".adaptive-header").count(), 0);
+
+  const longTitle = "QA-R5-A · Кармелита " + "Кармелита".repeat(12);
+  const query = new URLSearchParams({
+    brew: "",
+    ordinaryCard: "",
+    brewHeaderList: longTitle,
+    lang,
+  });
+  if (ru) query.set("brewHeaderNotes", "long");
+  await page.setViewportSize({ width: 344, height: 900 });
+  await page.goto(new URL("?" + query, url).href);
+  const active = page.locator("brewery-current-brew-card");
+  const entry = active.getByRole("button", { name: new RegExp(longTitle) });
+  await entry.click();
+  const activeHeader = active.locator(".adaptive-header > .navigation");
+  const longHeading = activeHeader.getByRole("heading", { name: longTitle, exact: true });
+  const activeBack = activeHeader.getByRole("button", {
+    name: ru ? "Вернуться к списку активных варок" : "Return to the list of active brews",
+  });
+  const activeNotes = activeHeader.getByRole("button", { name: notesName });
+  await longHeading.waitFor();
+  if (ru) {
+    await active.evaluate((node) => node.style.setProperty("--ha-font-size-m", "28px"));
+    await activeNotes.waitFor();
+    await assertHeaderGeometry(activeHeader, longHeading, activeNotes, activeBack);
+    const text = await longHeading.evaluate((el) => {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const box = el.getBoundingClientRect();
+      const lines = [...range.getClientRects()];
+      return {
+        size: getComputedStyle(el).fontSize,
+        wraps: lines.length > 1,
+        fits: lines.every(
+          ({ left, right, top, bottom }) =>
+            left >= box.left - 1 &&
+            right <= box.right + 1 &&
+            top >= box.top - 1 &&
+            bottom <= box.bottom + 1,
+        ),
+      };
+    });
+    assert.deepEqual(text, { size: "28px", wraps: true, fits: true });
+    await activeNotes.press("Enter");
+    const finish = active.getByRole("button", { name: "Закончить чтение", exact: true });
+    await finish.focus();
+    assert.equal(await finish.evaluate((el) => el.matches(":focus")), true);
+    await page.keyboard.press("Enter");
+    await finish.waitFor({ state: "detached" });
+    assert.equal(await activeNotes.getAttribute("aria-expanded"), "false");
+    assert.equal(await activeNotes.evaluate((el) => el.matches(":focus")), true);
+  } else assert.equal(await activeNotes.count(), 0);
+  await activeBack.click();
+  await entry.waitFor();
+};
+
+async function assertHeaderGeometry(header, heading, notes, back) {
+  const [left, middle, right, row] = await Promise.all(
+    [back, heading, notes, header].map((element) => element.boundingBox()),
+  );
+  for (const button of [left, right]) {
+    assert.ok(button.width >= 44 && button.height >= 44, JSON.stringify(button));
+    assert.ok(Math.abs(button.y + button.height / 2 - (row.y + row.height / 2)) <= 1);
+  }
+  assert.ok(left.x + left.width <= middle.x && middle.x + middle.width <= right.x);
+  assert.ok(Math.abs(right.x + right.width - row.x - row.width) <= 1);
+  assert.equal(await header.evaluate((el) => el.scrollWidth <= el.clientWidth), true);
+}

@@ -16,6 +16,7 @@ const props = defineProps<{
   canBack?: boolean;
   backDisabled?: boolean;
   navigationTitle?: string;
+  adaptiveHeader?: boolean;
   blockActions?: boolean;
   retainContent?: boolean;
   requires?: readonly HaComponentGroup[];
@@ -57,6 +58,7 @@ const showLoader = useDelayedPending(() => initial.value);
     class="card"
     :class="{
       initial,
+      'adaptive-header': adaptiveHeader,
       'center-content': centerContent && !initial,
       'brew-scroll-ready': !initial && components === 'ready' && scrollReady !== false,
     }"
@@ -138,6 +140,41 @@ const showLoader = useDelayedPending(() => initial.value);
   align-items: center;
   gap: var(--ha-space-1, 4px) var(--ha-space-2, 8px);
 }
+.adaptive-header {
+  container: recipe-header / inline-size;
+}
+.adaptive-header > :is(.navigation, .heading) {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--ha-space-2, 8px);
+}
+.adaptive-header > :is(.navigation, .heading) > h2 {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.adaptive-header > .navigation > ha-button {
+  flex: none;
+  --ha-button-height: 44px;
+}
+.adaptive-header > .navigation > ha-button::part(base) {
+  min-inline-size: 44px;
+}
+
+@container recipe-header (inline-size < 440px) {
+  .navigation > ha-button::part(base) {
+    inline-size: 44px;
+    padding-inline: 0;
+  }
+  .navigation > ha-button > ha-icon {
+    margin-inline-end: 0;
+  }
+
+  .navigation > ha-button::part(label) {
+    display: none;
+  }
+}
+
 h2,
 .heading :slotted(h2) {
   min-width: 0;

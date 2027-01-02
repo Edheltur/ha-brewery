@@ -180,6 +180,14 @@ let state = measurementStates?.[measurementStage] ?? snapshot("lautering");
 if (params.has("brewPreparation")) {
   state = { ...snapshot("preparation"), stage_program: preparationProgram };
 }
+if (params.has("brewHeaderNotes")) {
+  const note = "Check the kettle.";
+  const text = params.get("brewHeaderNotes") === "long" ? Array(32).fill(note).join("\n\n") : note;
+  state.recipe_notes = {
+    scale: "original",
+    groups: [{ key: "general", notes: [{ kind: "notes", text }] }],
+  };
+}
 if (params.has("mashHeating")) {
   const { stage, stage_program } = activeMetrics.mashHeating;
   state = { ...snapshot(stage), stage_program };

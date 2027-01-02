@@ -94,6 +94,7 @@ async function mutate(request: BrewRequest, isCurrent?: () => boolean) {
           ? undefined
           : (recipeName ?? i18n.t('brew.title'))
     "
+    :adaptive-header="!journal"
     :can-back="canBack"
     :back-disabled="pending"
     :navigation-title="journal ? undefined : (recipeName ?? i18n.t('brew.title'))"
@@ -113,6 +114,7 @@ async function mutate(request: BrewRequest, isCurrent?: () => boolean) {
           state.stage !== 'completed' &&
           state.stage !== 'cancelled'
         "
+        class="reference-trigger"
         area="reference"
         :controls="notesId"
         :label="i18n.t('ui.recipe_notes.title')"
@@ -146,3 +148,10 @@ async function mutate(request: BrewRequest, isCurrent?: () => boolean) {
     </template>
   </RecipeScreen>
 </template>
+
+<style scoped>
+:where(ha-icon-button).reference-trigger {
+  flex: none;
+  --ha-icon-button-size: 44px;
+}
+</style>
