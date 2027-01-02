@@ -641,13 +641,11 @@ const batchStyle = computed(() => {
   const recipe = savedRecipe.value?.beerjson;
   if (style) return translateBjcpStyle(i18n.value, style);
   if (recipe?.style?.name) return recipe.style.name;
-  if (recipe?.type === "soda") {
-    const glass = batch.value?.glass;
-    if (glass === "highball") return i18n.value.t("ui.planning.heading_schorle");
-    if (glass === "tumbler") return i18n.value.t("ui.planning.heading_water");
-    return i18n.value.t("ui.planning.heading_beverage");
-  }
-  if (recipe?.type === "mead") return i18n.value.t("ui.planning.heading_mead");
+  const glass = batch.value?.glass;
+  if (glass === "highball") return i18n.value.t("ui.planning.heading_schorle");
+  if (glass === "tumbler") return i18n.value.t("ui.planning.heading_water");
+  if (glass === "mead_glass" || recipe?.type === "mead")
+    return i18n.value.t("ui.planning.heading_mead");
   if (recipe?.type === "all grain" || recipe?.type === "extract" || recipe?.type === "partial mash")
     return i18n.value.t("ui.planning.heading_beer");
   return i18n.value.t("ui.planning.heading_beverage");

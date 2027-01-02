@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import recipeSchema from "../../../custom_components/brewery/schemas/recipe.json";
 import schorle from "../../../tests/fixtures/apple-schorle.beerjson.json";
 import { PassportSubscription } from "../fixtures/passport-subscription";
 import { waitForUi } from "../wait-for-ui";
@@ -5139,12 +5140,18 @@ it.each([
   // Match the stored legacy soda with a grain fermentable from the v11 projection test.
   const beerjson =
     scenario.glass === "unknown"
-      ? { ...stout.recipe.beerjson, name: "Legacy soda", type: "soda", carbonation: 2.5 }
+      ? {
+          ...recipeSchema.examples[0]!.beerjson,
+          name: "Legacy soda",
+          type: "soda",
+          carbonation: 2.5,
+        }
       : scenario.glass === "tumbler"
         ? { ...source, name: "Water", ingredients: { fermentable_additions: [] } }
         : source;
   const effective_recipe = { ...stout.recipe, beerjson };
   let carbonated = false;
+  let recipeAvailable = true;
   const callWS = vi.fn(async ({ type }: { type: string }) => {
     switch (type) {
       case "brewery/recipes/list":
@@ -5163,7 +5170,7 @@ it.each([
       case "brewery/batches/get":
         return {
           batch: { id: batch_id, brew: { planned_at, recipe_id: stout.recipe.id } },
-          effective_recipe,
+          ...(recipeAvailable && { effective_recipe }),
           revision: 1,
           glass: scenario.glass,
           carbonated,
@@ -5208,6 +5215,16 @@ it.each([
     );
     expect(heading()?.querySelectorAll("circle")).toHaveLength(
       scenario.glass === "unknown" ? 0 : 3,
+    );
+    expect(heading()?.querySelector(".batch-subtitle")?.textContent?.trim()).toBe(scenario.label);
+    expect(heading()?.querySelector("svg > path")?.getAttribute("d")).toBe(outline);
+  });
+  recipeAvailable = false;
+  connection.dispatchEvent(new Event("disconnected"));
+  connection.dispatchEvent(new Event("ready"));
+  await waitForUi(() => {
+    expect(callWS.mock.calls.filter(([{ type }]) => type === "brewery/batches/get")).toHaveLength(
+      3,
     );
     expect(heading()?.querySelector(".batch-subtitle")?.textContent?.trim()).toBe(scenario.label);
     expect(heading()?.querySelector("svg > path")?.getAttribute("d")).toBe(outline);
