@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from math import isfinite
 from sys import float_info
-from typing import TYPE_CHECKING, Literal, cast
+from typing import TYPE_CHECKING, Literal
 from uuid import uuid4
 
 from jsonschema import FormatChecker  # type: ignore[import-untyped]
@@ -324,7 +324,9 @@ class CarbonationSessions:
                 raw = payload.get("session")
                 if not isinstance(raw, dict):
                     raise ValueError("A new forced process requires session settings")
-                candidate = deepcopy(cast("CarbonationSession", raw))
+                candidate = self._loader.batch_payload(
+                    {**batch, "carbonations": [raw]}
+                )["carbonations"][0]
                 if (
                     candidate.get("id") != session_id
                     or {

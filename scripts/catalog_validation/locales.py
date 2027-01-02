@@ -187,6 +187,30 @@ def check_locale_links(catalogs, locale, language, *, historical_processes=()):
         locale["process"],
         f"{location}.process",
     )
+    for name, process in catalogs.items():
+        if not name.startswith("processes/carbonation/"):
+            continue
+        required = {"adopt_continuous", "adopt_periodic"}
+        for stage in process["stages"]:
+            # Preparation/start and pressure confirmation are operational keys.
+            if stage["name"] == process["initial_stage"]:
+                continue
+            required.add(stage["name"])
+            required.update(
+                command["name"]
+                for command in stage.get("commands", [])
+                if "to" in command
+            )
+        required.update(
+            command["name"]
+            for command in process.get("common_commands", [])
+            if "to" in command
+        )
+        for key in sorted(
+            {f"process_{key}" for key in required}
+            - locale.get("carbonation", {}).keys()
+        ):
+            yield f"{location}.carbonation: missing key {key!r}"
     yield from check_bjcp_locale(
         catalogs["bjcp-2021.json"], locale.get("bjcp"), language, f"{location}.bjcp"
     )

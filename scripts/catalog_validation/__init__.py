@@ -163,13 +163,20 @@ def main(package: Path = PACKAGE) -> int:
         for filename, schema in schemas.items():
             if schema != "process.json":
                 continue
+            if not filename.startswith(
+                ("processes/brewing/", "processes/carbonation/")
+            ):
+                errors.append(f"{filename}: unknown process family")
+                continue
             process = catalogs[filename]
             errors.extend(
                 f"{filename}: {error}"
                 for error in (
                     *check_process_links(process),
                     *check_process_bindings(
-                        process, validators["brew_context.json"].schema
+                        process,
+                        validators["brew_context.json"].schema,
+                        carbonation=filename.startswith("processes/carbonation/"),
                     ),
                 )
             )

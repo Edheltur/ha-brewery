@@ -453,6 +453,68 @@ async function main() {
       assert.equal(session.volume_l, 4.8);
       assert.equal(carbonated.forced_processes[session.id].stage, "connecting");
       assert.equal(calls.filter((type) => type === "brewery/carbonation/execute").length, 1);
+      const button = (ruLabel, enLabel) =>
+        card.getByRole("button", { name: ru ? ruLabel : enLabel, exact: true });
+      const connect = button("Подтвердить подключение", "Confirm connection");
+      await connect.click();
+      await connect.click();
+      await button("Перейти к проверке", "Check carbonation").click();
+      const finish = button("Завершить", "Finish");
+      await finish.click();
+      const warning = card.getByText(
+        ru ? /Для текущей проверки нет замера/ : /There is no pressure reading for this check/,
+      );
+      await warning.waitFor();
+      await button("Отмена", "Cancel").click();
+      await warning.waitFor({ state: "hidden" });
+      await button("Замер давления", "Pressure reading").click();
+      const reading = card.locator("form");
+      await reading.getByLabel(ru ? /^Избыточное давление/ : /^Gauge pressure/).fill("1");
+      await reading.getByLabel(ru ? /^Температура/ : /^(Beer |Water )?temperature/i).fill("4");
+      await button("Сохранить", "Save").click();
+      await finish.click();
+      await warning.waitFor({ state: "hidden" });
+      await finish.click();
+      await finish.waitFor({ state: "hidden" });
+
+      const completed = await send("carbonation/get", { batch_id });
+      const [closed] = completed.batch.carbonations;
+      assert.deepEqual(closed.final_measurements, { pressure_bar: 1, temperature_c: 4 });
+      assert.equal(closed.process_execution.entries.at(-1).stage, "completed");
+      assert.equal(
+        completed.final_estimate_reasons[session.id],
+        schorle ? "unqualified_juice" : "unqualified_water",
+      );
+      assert.equal(completed.final_estimates_vols[session.id], undefined);
+
+      assert.equal((await ha({ type: "fixture/carbonation/legacy", batch_id })).success, true);
+      await openFixture();
+      await card.locator("#batch-tab-carbonation").click();
+      await card.getByText("Legacy keg", { exact: true }).click();
+      await button("Продолжить с постоянной подачей", "Resume with continuous supply").click();
+      await button("Проверка", "Checking").click();
+      await finish.waitFor();
+      const resumed = await send("carbonation/get", { batch_id });
+      const [, legacy] = resumed.batch.carbonations;
+      assert.equal(legacy.started_at, "2026-12-27T12:00:00Z");
+      assert.deepEqual(legacy.facts, [
+        {
+          id: "legacy-pressure",
+          kind: "pressure_reading",
+          at: "2026-12-27T12:01:00Z",
+          pressure_bar: 0.8,
+        },
+      ]);
+      assert.deepEqual(
+        legacy.process_execution.entries.map(({ command, stage }) => [command, stage]),
+        [["adopt_continuous", "checking"]],
+      );
+      assert.deepEqual(
+        resumed.forced_processes.legacy.commands.find(({ name }) => name === "finish")
+          .skipped_actions,
+        ["check_pressure"],
+      );
+      assert.equal(calls.filter((type) => type === "brewery/carbonation/execute").length, 5);
       assert.equal(
         await card.evaluate((node) => Math.round(node.getBoundingClientRect().width)),
         width,

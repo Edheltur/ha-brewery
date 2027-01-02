@@ -3210,6 +3210,19 @@
         },
         "final_estimate_reasons": {"type": "object", "additionalProperties": {"enum": ["unqualified_water", "unqualified_juice", "unknown_gas", "outside_model"]}},
         "final_estimates_vols": {"type": "object", "additionalProperties": {"type": "number"}},
+        "supply_observations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "state": {"enum": ["unknown", "connected", "disconnected"]},
+              "at": {"type": "string"},
+              "pressure_bar": {"type": "number"}
+            },
+            "required": ["state", "at"],
+            "additionalProperties": false
+          }
+        },
         "regulator_intervals": {
           "type": "object",
           "additionalProperties": {

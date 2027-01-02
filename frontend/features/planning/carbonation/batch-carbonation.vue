@@ -64,7 +64,14 @@ import type {
 type Result = Commands["brewery/carbonation/get"]["result"];
 type ProcessPayload = Commands["brewery/carbonation/execute"]["request"]["payload"];
 const forcedMode = ref<"continuous" | "periodic">("continuous");
-const forcedCommand = ref<string>();
+const forcedIntent = shallowRef<{
+  command: string;
+  revision: number;
+  entry?: string;
+  stages?: string[];
+  confirmSkips: boolean;
+}>();
+const forcedCommand = computed(() => forcedIntent.value?.command);
 const supplyOptions = ["unknown", "connected", "disconnected"] as const;
 const forcedSupply = ref<(typeof supplyOptions)[number]>("unknown");
 const processInputs = ref({ pressure: "", before: "", after: "", temperature: "", fraction: "" });
@@ -412,13 +419,9 @@ const regulator = computed(() =>
     (row) => row.kind === "regulator_setting" || row.kind === "regulator_disconnected",
   ),
 );
-const chargeDisconnection = computed(() => {
-  const charge = session.value?.process_execution?.entries.findLast(
-    ({ command }) => command === "charge",
-  );
-  return charge && (!regulator.value || Date.parse(charge.at) > Date.parse(regulator.value.at))
-    ? charge.at
-    : undefined;
+const supply = computed(() => {
+  const id = session.value?.id;
+  return id === undefined ? undefined : snapshot.value?.supply_observations?.[id];
 });
 const spundingSetting = computed(() =>
   latest.value.find(
@@ -1261,18 +1264,8 @@ const forcedProcess = computed(() => {
   const id = session.value?.id;
   return id === undefined ? undefined : snapshot.value?.forced_processes?.[id];
 });
-const offeredTransition = computed(() =>
-  forcedProcess.value?.commands.find(({ name }) => name === forcedCommand.value),
-);
-const processWarning = computed(() =>
-  offeredTransition.value?.skipped_actions?.includes("check_pressure"),
-);
-watch(
-  () => [props.batchId, session.value?.id],
-  () => {
-    forcedCommand.value = undefined;
-  },
-);
+const processWarning = computed(() => forcedIntent.value?.confirmSkips);
+const stageEntry = computed(() => session.value?.process_execution?.entries.at(-1)?.id);
 let unconfirmed: { id: string; candidate?: Session; factId?: string; entryId?: string } | undefined;
 function stableJson(value: unknown): string {
   return JSON.stringify(value, (key, item: unknown) => {
@@ -1308,6 +1301,22 @@ function listReadIsStale(id: string, receipt: NonNullable<typeof listRead>) {
 const listInvalidation = shallowRef<symbol | undefined>(Symbol());
 const connectionOnline = ref(true);
 const connectionGeneration = ref(0);
+
+watch(
+  [
+    () => props.batchId,
+    () => props.visible,
+    () => session.value?.id,
+    stageEntry,
+    () => snapshot.value?.revision,
+    parentRevisionFloor,
+    connectionGeneration,
+  ],
+  () => {
+    forcedIntent.value = undefined;
+  },
+  { flush: "sync" },
+);
 
 function invalidateList(scopeChanged = false) {
   listInvalidation.value = Symbol();
@@ -1687,7 +1696,24 @@ function enter(
   error.value = undefined;
 }
 function offerForced(command: string) {
-  forcedCommand.value = command;
+  const revision = snapshot.value?.revision;
+  const offered = forcedProcess.value?.commands.find(({ name }) => name === command);
+  if (
+    !offered ||
+    revision === undefined ||
+    revision < parentRevisionFloor.value ||
+    !connectionOnline.value ||
+    listInvalidation.value ||
+    blocked.value
+  )
+    return;
+  forcedIntent.value = {
+    command,
+    revision,
+    entry: stageEntry.value,
+    stages: offered.stages,
+    confirmSkips: offered.skipped_actions?.includes("check_pressure") ?? false,
+  };
   forcedSupply.value = "unknown";
   processInputs.value = { pressure: "", before: "", after: "", temperature: "", fraction: "" };
   if (
@@ -1701,8 +1727,18 @@ function offerForced(command: string) {
 }
 function submitForced(stage?: string) {
   const row = session.value;
-  const command = forcedCommand.value;
-  if (!row || !command) return;
+  const intent = forcedIntent.value;
+  if (
+    !row ||
+    !intent ||
+    intent.entry !== stageEntry.value ||
+    intent.revision !== snapshot.value?.revision ||
+    intent.revision < parentRevisionFloor.value ||
+    !connectionOnline.value ||
+    blocked.value
+  )
+    return;
+  const { command } = intent;
   try {
     const values = processInputs.value;
     const payload: ProcessPayload = stage
@@ -1723,7 +1759,8 @@ function submitForced(stage?: string) {
     void mutate(row.id, undefined, undefined, {
       command,
       payload,
-      confirm_skips: processWarning.value ?? false,
+      confirm_skips: intent.confirmSkips,
+      expected_revision: intent.revision,
     });
   } catch {
     error.value = "invalid";
@@ -1753,6 +1790,7 @@ function editAssignmentTime(assignment: Assignment, field: AssignmentDate, event
 }
 function closeForm(confirmed = false) {
   if (!confirmed && (pending.value || (uncertain.value && !reviewedConflict.value))) return;
+  forcedIntent.value = undefined;
   invalidateForcedPreview();
   unconfirmed = undefined;
   uncertain.value = false;
@@ -1821,7 +1859,12 @@ async function mutate(
   id: string,
   candidate?: Session,
   inputs?: ForcedInputs,
-  transition?: { command: string; payload: ProcessPayload; confirm_skips: boolean },
+  transition?: {
+    command: string;
+    payload: ProcessPayload;
+    confirm_skips: boolean;
+    expected_revision?: number;
+  },
   newFactId?: string,
 ) {
   if (!hass.value || !snapshot.value || blocked.value || pendingReadback.value?.id === id) return;
@@ -1830,9 +1873,12 @@ async function mutate(
   error.value = undefined;
   const batchId = props.batchId;
   const epoch = viewEpoch;
+  const generation = connectionGeneration.value;
   const writeSequence = ++readSequence;
   const entryId = transition ? crypto.randomUUID() : undefined;
-  unconfirmed = transition ? { id, entryId } : { id, candidate, factId: newFactId };
+  const receipt = transition ? { id, entryId } : { id, candidate, factId: newFactId };
+  unconfirmed = receipt;
+  const isCurrent = () => epoch === viewEpoch && (!transition || unconfirmed === receipt);
   try {
     const target = {
       batch_id: batchId,
@@ -1852,15 +1898,25 @@ async function mutate(
           ...(candidate === undefined ? {} : { session: candidate }),
           ...(inputs === undefined ? {} : { forced_co2_inputs: inputs }),
         });
-    if (epoch !== viewEpoch) return;
+    if (!isCurrent()) return;
+    if (
+      transition &&
+      (generation !== connectionGeneration.value ||
+        result.revision < Math.max(parentRevisionFloor.value, snapshot.value?.revision ?? -1))
+    ) {
+      uncertain.value = true;
+      error.value = "conflict";
+      forcedIntent.value = undefined;
+      return;
+    }
     snapshot.value = result;
     if (writeSequence === readSequence) listInvalidation.value = undefined;
     listRead = undefined;
     unconfirmed = undefined;
-    forcedCommand.value = undefined;
+    forcedIntent.value = undefined;
     confirmPosition(candidate === undefined && !transition ? undefined : id);
   } catch (failure) {
-    if (epoch !== viewEpoch) return;
+    if (!isCurrent()) return;
     const code = wsErrorCode(failure);
     error.value =
       code === "confirmation_required"
@@ -1876,7 +1932,7 @@ async function mutate(
       error.value === "conflict" ||
       (error.value === "failed" && code !== "unauthorized" && code !== "batch_not_found");
   } finally {
-    if (epoch === viewEpoch) {
+    if (isCurrent()) {
       pending.value = false;
       if (!uncertain.value) props.navigation?.markWrite(false);
     }
@@ -2423,6 +2479,11 @@ function editorAvailable(kind: SessionEditor) {
 }
 
 async function restorePosition(position = props.navigation?.position, verify = false) {
+  if (pending.value && unconfirmed?.entryId) {
+    if (position?.sessionId === selected.value) return;
+    pending.value = false;
+    props.navigation?.markWrite(false);
+  }
   const attempt = ++entrySequence;
   const generation = connectionGeneration.value;
   reviewedSnapshot.value = undefined;
@@ -2837,17 +2898,26 @@ function acknowledgeInterrupted() {
             </MetricCard>
             <MetricCard v-if="!spunding" :label="t('co2_supply')">
               <template
-                v-if="chargeDisconnection || regulator?.kind === 'regulator_disconnected'"
+                v-if="
+                  supply
+                    ? supply.state === 'disconnected'
+                    : regulator?.kind === 'regulator_disconnected'
+                "
                 >{{ t("regulator_disconnected") }}</template
               >
+              <template v-else-if="supply">{{
+                supply.pressure_bar === undefined
+                  ? t(supply.state === "connected" ? "process_connected" : "unknown")
+                  : formatNumber(supply.pressure_bar, "bar") + " " + pressureUnit
+              }}</template>
               <template v-else>{{
                 regulator?.pressure_bar === undefined
                   ? t("unknown")
                   : formatNumber(regulator?.pressure_bar, "bar") + " " + pressureUnit
               }}</template>
               <template #hint>
-                <p v-if="chargeDisconnection || regulator">
-                  {{ formatTime(chargeDisconnection ?? regulator?.at) }}
+                <p v-if="supply || regulator">
+                  {{ formatTime(supply?.at ?? regulator?.at) }}
                 </p>
                 <p>{{ t("last_co2") }} · {{ lastCo2 ? duration(lastCo2.at) : t("unknown") }}</p>
                 <div class="actions">
@@ -3068,7 +3138,7 @@ function acknowledgeInterrupted() {
             <template v-if="forcedCommand.startsWith('adopt_')">
               <p>{{ t("process_current_stage") }}</p>
               <ha-button
-                v-for="stage in offeredTransition?.stages"
+                v-for="stage in forcedIntent?.stages"
                 :key="stage"
                 :disabled.prop="blocked"
                 @click="submitForced(stage)"
@@ -3130,7 +3200,7 @@ function acknowledgeInterrupted() {
                 {{ t(`process_${forcedCommand}`) }}
               </ha-button>
             </template>
-            <ha-button :disabled.prop="blocked" @click="forcedCommand = undefined">{{
+            <ha-button :disabled.prop="blocked" @click="forcedIntent = undefined">{{
               t("cancel")
             }}</ha-button>
           </template>

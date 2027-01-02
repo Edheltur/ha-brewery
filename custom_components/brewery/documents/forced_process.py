@@ -9,7 +9,11 @@ from uuid import uuid4
 from ..domain.efsm import AvailableTransition, ProcessExecutor, StageState
 
 if TYPE_CHECKING:
-    from ..models.generated.batch import CarbonationFact, CarbonationSession
+    from ..models.generated.batch import (
+        CarbonationFact,
+        CarbonationSession,
+        CarbonationStageEntry,
+    )
     from ..models.generated.process import Process
 
 type Mode = Literal["continuous", "periodic"]
@@ -88,15 +92,14 @@ def _finish(
     return Effect(final_fact=context.measurement, completed=True)
 
 
+TRANSITION_HANDLERS = {"connect": _connect, "charge": _charge, "finish": _finish}
+
+
 def _executor(process: Process) -> ProcessExecutor[Context, Payload, Effect]:
     return ProcessExecutor(
         process,
         {},
-        transition_handlers={
-            "connect": _connect,
-            "charge": _charge,
-            "finish": _finish,
-        },
+        transition_handlers=TRANSITION_HANDLERS,
     )
 
 
@@ -134,6 +137,63 @@ def _commands(
         )
         if isinstance(command, AvailableTransition)
     )
+
+
+type SupplyState = Literal["unknown", "connected", "disconnected"]
+
+
+@dataclass(frozen=True)
+class SupplyObservation:
+    """An observed supply state and its known setting, if any."""
+
+    at: datetime
+    state: SupplyState
+    pressure_bar: float | None = None
+
+    def project(self) -> dict[str, object]:
+        """Keep unknown states and unavailable pressures distinct."""
+        return {
+            "at": self.at.isoformat(),
+            "state": self.state,
+            **(
+                {"pressure_bar": self.pressure_bar}
+                if self.pressure_bar is not None
+                else {}
+            ),
+        }
+
+
+def supply_observations(session: CarbonationSession) -> list[SupplyObservation]:
+    """Order explicit supply evidence, using journal order for equal-time transitions."""
+    execution = session.get("process_execution")
+    entries = execution["entries"] if execution is not None else ()
+    facts = {fact["id"]: fact for fact in session.get("facts", ())}
+    transitions: list[SupplyObservation] = []
+    for entry in entries:
+        if "supply" not in entry:
+            continue
+        at = datetime.fromisoformat(entry["at"])
+        pressure = None
+        if entry["command"] == "connect" and "effect_fact" in entry:
+            fact = facts.get(entry["effect_fact"]["id"])
+            if (
+                fact
+                and fact["kind"] == "regulator_setting"
+                and datetime.fromisoformat(fact["at"]) == at
+            ):
+                pressure = fact.get("pressure_bar")
+                del facts[fact["id"]]
+        transitions.append(SupplyObservation(at, entry["supply"], pressure))
+    manual = [
+        SupplyObservation(
+            datetime.fromisoformat(fact["at"]),
+            "connected" if fact["kind"] == "regulator_setting" else "disconnected",
+            fact.get("pressure_bar"),
+        )
+        for fact in facts.values()
+        if fact["kind"] in {"regulator_setting", "regulator_disconnected"}
+    ]
+    return sorted([*manual, *transitions], key=lambda observation: observation.at)
 
 
 def projection(session: CarbonationSession, at: datetime) -> dict[str, object] | None:
@@ -366,6 +426,76 @@ def bind_live_reading(
             fact["stage_entry_id"] = entry["id"]
 
 
+def _validate_transition_evidence(
+    entry: CarbonationStageEntry, previous: CarbonationStageEntry
+) -> None:
+    command = entry["command"]
+    at = datetime.fromisoformat(entry["at"])
+    effect = entry.get("effect_fact")
+    expected = {"connect": "regulator_setting", "charge": "co2_added"}.get(command)
+    if effect is not None:
+        allowed = (
+            {"pressure_bar"}
+            if command == "connect"
+            else {
+                "pressure_before_bar",
+                "pressure_after_bar",
+                "temperature_c",
+            }
+        )
+        if (
+            effect["kind"] != expected
+            or datetime.fromisoformat(effect["at"]) != at
+            or effect.keys() - ({"id", "kind", "at"} | allowed)
+            or (command == "connect" and "pressure_bar" not in effect)
+        ):
+            raise ValueError("Invalid carbonation transition effect")
+    elif command == "charge":
+        raise ValueError("A charge transition requires its recorded effect")
+
+    final = entry.get("final_fact")
+    if final is not None and (
+        command != "finish"
+        or entry["stage"] != "completed"
+        or previous["stage"] != "checking"
+        or entry["skipped"]
+        or final["kind"] != "pressure_reading"
+        or "pressure_bar" not in final
+        or final.keys() & {"pressure_before_bar", "pressure_after_bar", "sg_20_20"}
+        or not _valid_final_temperature(final)
+        or final.get("stage_entry_id") != previous["id"]
+        or not datetime.fromisoformat(previous["at"])
+        <= datetime.fromisoformat(final["at"])
+        <= at
+    ):
+        raise ValueError("Invalid carbonation final pressure evidence")
+    if command == "finish" and final is None and entry["skipped"] != ["check_pressure"]:
+        raise ValueError(
+            "A finished check requires pressure evidence or confirmed skip"
+        )
+
+
+def _valid_final_temperature(fact: CarbonationFact) -> bool:
+    if "temperature_at" not in fact:
+        return True
+    return {
+        "temperature_assignment_id",
+        "temperature_c",
+    } <= fact.keys() and datetime.fromisoformat(
+        fact["temperature_at"]
+    ) <= datetime.fromisoformat(fact["at"])
+
+
+def _validate_entry_supply(entry: CarbonationStageEntry) -> None:
+    command = entry["command"]
+    supply = entry.get("supply")
+    if command in {"switch_continuous", "switch_periodic"}:
+        if supply is None:
+            raise ValueError("A mode switch requires a supply observation")
+    elif supply != {"connect": "connected", "charge": "disconnected"}.get(command):
+        raise ValueError("Invalid supply observation for carbonation command")
+
+
 def validate_history(session: CarbonationSession) -> None:
     """Validate the pinned journal independently of the current packaged graph."""
     pinned = session.get("process_execution")
@@ -392,7 +522,12 @@ def validate_history(session: CarbonationSession) -> None:
         raise ValueError("Invalid first carbonation entry")
     if state.entered_at < datetime.fromisoformat(session["started_at"]):
         raise ValueError("The process cannot predate the session")
+    if first["skipped"] or first.keys() & {"effect_fact", "final_fact", "supply"}:
+        raise ValueError(
+            "The first carbonation entry cannot contain transition evidence"
+        )
     ids = {first["id"]}
+    previous = first
     checks = {first["id"]} if state.stage == "checking" else set()
     for entry in rest:
         at = datetime.fromisoformat(entry["at"])
@@ -409,15 +544,19 @@ def validate_history(session: CarbonationSession) -> None:
             or at < state.entered_at
             or offered is None
             or offered.to != entry["stage"]
-            or set(entry["skipped"]) - set(offered.skipped_actions)
+            or entry["skipped"] not in ([], list(offered.skipped_actions))
             or entry["mode"] != _target_mode(context.mode, entry["command"])
         ):
             raise ValueError("Invalid carbonation transition history")
+        _validate_transition_evidence(entry, previous)
+        _validate_entry_supply(entry)
+        previous = entry
         ids.add(entry["id"])
         state = StageState(entry["stage"], at)
         context = Context(entry["mode"])
         if state.stage == "checking":
             checks.add(entry["id"])
+    _commands(executor, state, context, state.entered_at)
     end = session.get("ended_at")
     if (state.stage == "completed") != (end is not None) or (
         end is not None and datetime.fromisoformat(end) != state.entered_at

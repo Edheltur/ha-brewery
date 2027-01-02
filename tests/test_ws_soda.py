@@ -388,7 +388,6 @@ class SodaWebSocketTest(WebSocketTestCase):
         for invalid in (
             {**row, "method": "spunding"},
             {**row, "method": "priming"},
-            {**row, "fermentation_anchor_id": "fermentation"},
         ):
             rejected = await self._command(
                 "save",
@@ -399,6 +398,28 @@ class SodaWebSocketTest(WebSocketTestCase):
                 session=invalid,
             )
             self.assertFalse(rejected["success"], rejected)
+        rejected_anchor = await self._command(
+            "execute",
+            namespace="carbonation",
+            batch_id=batch_id,
+            session_id="water",
+            expected_revision=revision,
+            command="start_continuous",
+            confirm_skips=False,
+            payload={"session": {**row, "fermentation_anchor_id": "fermentation"}},
+        )
+        self.assertEqual(
+            rejected_anchor["error"],
+            {
+                "code": "invalid_carbonation",
+                "message": "Mineral water supports only forced carbonation",
+            },
+        )
+        unchanged = await self._command(
+            "get", namespace="carbonation", batch_id=batch_id
+        )
+        self.assertEqual(unchanged["result"]["revision"], revision)
+        self.assertFalse(unchanged["result"]["batch"].get("carbonations"))
         started = await self._forced_command(
             batch_id,
             "water",
@@ -435,6 +456,15 @@ class SodaWebSocketTest(WebSocketTestCase):
             ]["calculation"]
             self.assertEqual(result["reason"], "unqualified_water")
             self.assertNotIn("required_g", result)
+            connected = await self._forced_command(
+                batch_id, "water", rejected_estimate["result"]["revision"], "connect"
+            )
+            finished = await self._forced_command(
+                batch_id, "water", connected["revision"], "finish_early"
+            )
+            (unknown_final,) = finished["batch"]["carbonations"]
+            self.assertNotIn("co2_fraction", unknown_final["final_measurements"])
+
         else:
             self.assertIn("required_g", preview["result"])
         if qualified:

@@ -154,7 +154,7 @@ if TYPE_CHECKING:
     from homeassistant.helpers.typing import VolDictType
 
     from ..domain.storage.sqlite import DocumentStore
-    from ..models.generated.batch import Batch, CarbonationSession, HopCorrection
+    from ..models.generated.batch import Batch, HopCorrection
     from ..models.generated.beer_glassware import BeerGlass
     from ..models.generated.bjcp import BjcpCatalog
     from ..models.generated.hop_plan import HopPlanPackage
@@ -2216,19 +2216,6 @@ def _spunding_devices(hass: HomeAssistant) -> dict[str, dict[str, Any]]:
     return devices
 
 
-def _regulator_settings(session: CarbonationSession) -> Iterator[RegulatorSetting]:
-    for fact in session.get("facts", ()):
-        if fact["kind"] in {"regulator_setting", "regulator_disconnected"}:
-            yield RegulatorSetting(
-                datetime.fromisoformat(fact["at"]), fact.get("pressure_bar")
-            )
-    execution = session.get("process_execution")
-    if execution is not None:
-        for entry in execution["entries"]:
-            if entry["command"] == "charge":
-                yield RegulatorSetting(datetime.fromisoformat(entry["at"]), None)
-
-
 def _regulator_intervals(batch: Batch) -> dict[str, list[dict[str, object]]]:
     now = datetime.now(UTC)
     return {
@@ -2239,7 +2226,10 @@ def _regulator_intervals(batch: Batch) -> dict[str, list[dict[str, object]]]:
                 "pressure_bar": interval.pressure_bar,
             }
             for interval in regulator_segments(
-                _regulator_settings(session),
+                (
+                    RegulatorSetting(item.at, item.pressure_bar)
+                    for item in forced_process.supply_observations(session)
+                ),
                 until=datetime.fromisoformat(session["ended_at"])
                 if "ended_at" in session
                 else now,
@@ -2394,6 +2384,11 @@ async def _async_carbonation(
                 for row in document.payload.get("carbonations", ())
                 if (projected := forced_process.projection(row, datetime.now(UTC)))
                 is not None
+            },
+            "supply_observations": {
+                row["id"]: observations[-1].project()
+                for row in document.payload.get("carbonations", ())
+                if (observations := forced_process.supply_observations(row))
             },
             "regulator_intervals": _regulator_intervals(document.payload),
             "final_estimates_vols": estimates,

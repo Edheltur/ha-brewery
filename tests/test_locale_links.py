@@ -85,7 +85,7 @@ class LocaleLinksTest(unittest.TestCase):
         )
 
     def test_additional_process_requires_its_own_stage_keys(self) -> None:
-        self.catalogs["processes/test.json"] = {
+        self.catalogs["processes/brewing/test.json"] = {
             "stages": [{"name": "alternative"}],
         }
         for language in ("en", "ru"):
@@ -185,7 +185,7 @@ class LocaleCatalogTest(unittest.TestCase):
                 "extract_water_profiles.json",
                 *(
                     path.relative_to(DATA).as_posix()
-                    for path in sorted((DATA / "processes" / "brewing").glob("*.json"))
+                    for path in sorted((DATA / "processes").glob("*/*.json"))
                 ),
                 "bjcp-2021.json",
             )
@@ -215,6 +215,26 @@ class LocaleCatalogTest(unittest.TestCase):
                     f"{language}.json" in e and "culture_additions" in e for e in errors
                 )
             )
+
+    def test_nested_carbonation_graph_requires_ru_and_en_command_labels(self):
+        self.catalogs["processes/carbonation/additional.json"] = {
+            "initial_stage": "preparing",
+            "stages": [
+                {"name": "preparing"},
+                {
+                    "name": "checking",
+                    "commands": [{"name": "extra_check", "to": "completed"}],
+                },
+                {"name": "completed"},
+            ],
+        }
+        self.assertEqual(
+            self.errors(),
+            [
+                "data/locales/en.json.carbonation: missing key 'process_extra_check'",
+                "data/locales/ru.json.carbonation: missing key 'process_extra_check'",
+            ],
+        )
 
     def test_extra_language(self) -> None:
         self.write("de", self.en)

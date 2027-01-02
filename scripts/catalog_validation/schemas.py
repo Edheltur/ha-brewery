@@ -22,8 +22,11 @@ CATALOG_SCHEMAS = {
     "extract_water_profiles.json": "water_profiles.json",
     "salts.json": "salts.json",
     "instruments.json": "instruments.json",
-    "processes/brewing/all_grain.json": "process.json",
-    "processes/brewing/soda.json": "process.json",
+    **{
+        f"processes/brewing/{name}.json": "process.json"
+        for name in ("all_grain", "boil", "heat", "mix", "soda")
+    },
+    "processes/carbonation/forced.json": "process.json",
     "hops.json": "hops.json",
 }
 
