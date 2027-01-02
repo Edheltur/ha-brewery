@@ -396,14 +396,18 @@ const dateDefinition = shallowRef<FormDefinition>();
 const editedSpunding = ref<Assignment[]>([]);
 const editedTemperature = ref<Assignment[]>([]);
 
-const factKinds = computed<FactKind[]>(() => [
-  "pressure_reading",
-  "temperature_reading",
-  ...(spunding.value
-    ? (["gravity_reading"] as const)
-    : (["regulator_setting", "regulator_disconnected", "co2_added"] as const)),
-  "spunding_setting",
-]);
+const factKinds = computed<FactKind[]>(() =>
+  session.value?.method === "priming"
+    ? []
+    : [
+        "pressure_reading",
+        "temperature_reading",
+        ...(spunding.value
+          ? (["gravity_reading"] as const)
+          : (["regulator_setting", "regulator_disconnected", "co2_added"] as const)),
+        "spunding_setting",
+      ],
+);
 
 const fact = ref<{
   id: string;
@@ -711,6 +715,16 @@ const forcedPartial = computed(() => {
 const forcedSnapshotMismatch = computed(() => {
   const saved = session.value?.forced_co2;
   return saved && !matchesForcedBasis(saved.inputs);
+});
+const forcedMassWarnings = computed(() => {
+  const calculation = session.value?.forced_co2?.calculation;
+  const reason = calculation?.reason;
+  return [
+    forcedSnapshotMismatch.value &&
+      t(soda.value ? "forced_water_basis_mismatch" : "forced_basis_mismatch"),
+    reason && t(reason.startsWith("unqualified_") ? reason : "forced_" + reason),
+    calculation?.limited_estimate && t("forced_limited"),
+  ].filter((warning): warning is string => Boolean(warning));
 });
 const forcedComparison = computed(() => {
   const estimate =
@@ -1243,11 +1257,15 @@ function factContext(item: Fact) {
 function factMenuLabel(item: Fact) {
   return `${i18n.value.t("brew.messages.more_actions")} · ${factContext(item)}`;
 }
-let journalTrigger: { id: string; node: HTMLElement } | undefined;
+let journalTrigger: { sessionId: string; factId: string } | undefined;
 function journalAction(action: string, trigger: HTMLElement, item: Fact) {
-  journalTrigger = { id: item.id, node: trigger };
-  if (action === "edit") enterFact(item.kind, item);
-  else confirmSessionDeletion(trigger, item);
+  if (action !== "edit") {
+    confirmSessionDeletion(trigger, item);
+    return;
+  }
+  if (!selected.value) return;
+  journalTrigger = { sessionId: selected.value, factId: item.id };
+  enterFact(item.kind, item);
 }
 
 function haUpdated(at: string, compact = false) {
@@ -1379,24 +1397,89 @@ const processUnavailable = computed(
 const listNumber = (value: number) =>
   createRegionalNumberFormatter(language.value, numberFormat.value, {}).format(value);
 const chargeCount = computed(() => latest.value.filter(({ kind }) => kind === "co2_added").length);
-const showDetails = ref(false);
+const detailsSession = ref<string>();
+const showDetails = computed(() =>
+  Boolean(workingStage.value && selected.value === detailsSession.value),
+);
 const detailsVisible = computed(() => !workingStage.value || (showDetails.value && !fact.value));
 const detailsHeading = useTemplateRef<HTMLElement>("detailsHeading");
-let detailsTrigger: HTMLElement | undefined;
-watch([() => session.value?.id, workingStage], () => (showDetails.value = false));
-function toggleDetails(visible: boolean, trigger?: HTMLElement) {
-  showDetails.value = visible;
-  if (visible) detailsTrigger = trigger;
-  void nextTick(() => {
-    const target = visible ? detailsHeading.value : detailsTrigger;
-    if (target?.isConnected) target.focus({ preventScroll: true });
-  });
+const sessionMenu = useTemplateRef<InstanceType<typeof MoreActions>>("sessionMenu");
+const journalPanel = useTemplateRef<
+  HTMLElementTagNameMap["ha-expansion-panel"] & {
+    updateComplete?: Promise<unknown>;
+  }
+>("journalPanel");
+
+watch(
+  () => props.batchId,
+  () => {
+    detailsSession.value = undefined;
+    journalTrigger = undefined;
+  },
+  { flush: "sync" },
+);
+watch(
+  () => props.navigation?.position,
+  (position) => {
+    if (!props.navigation) return;
+    if (position?.sessionId !== detailsSession.value) detailsSession.value = undefined;
+    if (position?.sessionId !== journalTrigger?.sessionId) journalTrigger = undefined;
+  },
+  { flush: "sync" },
+);
+watch(selected, (id) => {
+  if (props.navigation || id === detailsSession.value) return;
+  detailsSession.value = undefined;
+  if (id !== journalTrigger?.sessionId) journalTrigger = undefined;
+});
+
+async function toggleDetails(visible: boolean) {
+  const id = selected.value;
+  if (!id) return;
+  detailsSession.value = visible ? id : undefined;
+  journalTrigger = undefined;
+  await nextTick();
+  if (!props.visible || selected.value !== id || showDetails.value !== visible) return;
+  if (visible) detailsHeading.value?.focus({ preventScroll: true });
+  else {
+    const trigger = (sessionMenu.value?.$el as HTMLElement | undefined)?.querySelector<HTMLElement>(
+      '[slot="trigger"]',
+    );
+    if (trigger)
+      await restoreDeletionFocus(trigger, () => selected.value === id && !showDetails.value);
+  }
+}
+
+async function restoreJournalFocus(id: string) {
+  const origin = journalTrigger;
+  if (!origin || origin.sessionId !== id) return false;
+  const attempt = entrySequence;
+  const current = () =>
+    props.visible &&
+    entrySequence === attempt &&
+    journalTrigger === origin &&
+    selected.value === id &&
+    !props.navigation?.position?.editor &&
+    !form.value &&
+    !fact.value &&
+    detailsVisible.value;
+  await nextTick();
+  const panel = journalPanel.value;
+  if (!panel || !current()) return false;
+  const trigger = panel.querySelector<HTMLElement>(
+    `#carbonation-fact-${CSS.escape(origin.factId)} [slot="trigger"]`,
+  );
+  if (!trigger) return false;
+  panel.expanded = true;
+  await panel.updateComplete;
+  await restoreDeletionFocus(trigger, current);
+  return true;
 }
 
 function selectSessionAction(action: string, trigger: HTMLElement) {
   switch (action) {
     case "details":
-      return toggleDetails(true, trigger);
+      return toggleDetails(true);
     case "edit":
     case "equipment":
     case "priming_mass":
@@ -1737,16 +1820,9 @@ watch(
         } else void restoreDeletionFocus(trigger, isCurrent);
       }
     } else if (id && !mode && !reading && (previousMode || previousReading)) {
-      const trigger = journalTrigger;
-      journalTrigger = undefined;
-      if (previousReading?.id === trigger?.id && trigger?.node.isConnected) {
-        void restoreDeletionFocus(
-          trigger.node,
-          () => props.visible && selected.value === id && !form.value && !fact.value,
-        );
-      } else {
-        sessionHeading.value?.focus({ preventScroll: true });
-      }
+      if (previousReading?.id === journalTrigger?.factId && journalTrigger?.sessionId === id)
+        void restoreJournalFocus(id);
+      else sessionHeading.value?.focus({ preventScroll: true });
     } else if (
       (!previousId && id) ||
       (!previousMode && (mode === "forced_mass" || mode === "forced_actual")) ||
@@ -2349,6 +2425,7 @@ function submit(dates: FormValues) {
   }
 }
 function enterFact(kind: FactKind, previous?: Fact, routed = false) {
+  if (session.value?.method === "priming") return;
   if (props.navigation && !routed && selected.value) {
     openPosition({
       sessionId: selected.value,
@@ -2848,7 +2925,10 @@ async function restorePosition(position = props.navigation?.position, verify = f
     return;
   }
   const editor = position?.editor;
-  if (!editor) return;
+  if (!editor) {
+    if (row && journalTrigger?.sessionId === row.id) void restoreJournalFocus(row.id);
+    return;
+  }
   if (editor.kind === "method" || editor.kind === "mode") {
     registrationStep.value = editor.kind;
     const returningChoice =
@@ -2880,7 +2960,10 @@ async function restorePosition(position = props.navigation?.position, verify = f
     const previous = row?.facts?.find(
       (item) => item.id === editor.factId && item.kind === editor.factKind,
     );
-    if (editor.factId ? !previous : !live.value || !factKinds.value.includes(editor.factKind))
+    if (
+      row?.method === "priming" ||
+      (editor.factId ? !previous : !live.value || !factKinds.value.includes(editor.factKind))
+    )
       props.navigation?.back();
     else enterFact(editor.factKind, previous, true);
   } else if (!editorAvailable(editor.kind)) {
@@ -3127,18 +3210,18 @@ function acknowledgeInterrupted() {
           }}</ha-button>
         </div>
         <MetricGrid
-          v-show="!workingStage || !showDetails"
+          v-if="!showDetails || session.method === 'forced'"
           class="session-metrics"
-          :class="{ 'working-metrics': workingStage }"
+          :class="{ 'working-metrics': workingStage && !showDetails }"
         >
-          <MetricCard :label="fieldLabel('target')">
+          <MetricCard v-if="!showDetails" :label="fieldLabel('target')">
             {{
               session.target_vols === undefined
                 ? t("unknown")
                 : formatNumber(session.target_vols, "vols") + " vols"
             }}
           </MetricCard>
-          <template v-if="detailRecommendation">
+          <template v-if="detailRecommendation && !showDetails">
             <MetricCard :label="t('recommendation')">
               {{
                 pressureCalculation?.recommended_pressure_bar === undefined
@@ -3163,6 +3246,14 @@ function acknowledgeInterrupted() {
                   {{ t("water_gas_fraction") }} · {{ session.target_co2_fraction }}
                 </p>
                 <p v-if="recommendationHint">{{ recommendationHint }}</p>
+                <p
+                  v-for="reason in workingStage
+                    ? forcedMassWarnings.filter((warning) => warning !== recommendationHint)
+                    : []"
+                  :key="reason"
+                >
+                  {{ reason }}
+                </p>
                 <p v-if="spunding">{{ t("spunding_equilibrium") }}</p>
                 <p
                   v-if="
@@ -3208,6 +3299,9 @@ function acknowledgeInterrupted() {
                     )
                   }}
                   {{ pressureUnit }}
+                  <template v-if="workingStage && lastPressure.temperature_c !== undefined">
+                    · {{ formatNumber(lastPressure.temperature_c, "C") }} °C
+                  </template>
                 </p>
                 <ha-button
                   class="brewery-button-wrap brewery-button-wrap-roomy"
@@ -3362,6 +3456,7 @@ function acknowledgeInterrupted() {
           </template>
           <template
             v-if="
+              !showDetails &&
               workingStage &&
               activeProcess?.mode === 'periodic' &&
               ['resting', 'checking'].includes(workingStage)
@@ -3389,29 +3484,19 @@ function acknowledgeInterrupted() {
               }}
             </MetricCard>
           </template>
-          <template v-if="!workingStage && session.method === 'forced' && session.started_at">
+          <template
+            v-if="
+              session.method === 'forced' && session.started_at && (!workingStage || showDetails)
+            "
+          >
             <MetricCard
               :label="t(forcedPartial === undefined ? 'forced_required' : 'forced_liquid')"
             >
               {{ forcedGrams(session.forced_co2?.calculation.required_g ?? forcedPartial) }}
               <template #hint>
-                <p v-if="forcedSnapshotMismatch">
-                  {{ t(soda ? "forced_water_basis_mismatch" : "forced_basis_mismatch") }}
-                </p>
-                <p v-if="session.forced_co2?.calculation.reason">
-                  {{
-                    t(
-                      session.forced_co2.calculation.reason.startsWith("unqualified_")
-                        ? session.forced_co2.calculation.reason
-                        : "forced_" + session.forced_co2.calculation.reason,
-                    )
-                  }}
-                </p>
-                <p v-if="session.forced_co2?.calculation.limited_estimate">
-                  {{ t("forced_limited") }}
-                </p>
+                <p v-for="reason in forcedMassWarnings" :key="reason">{{ reason }}</p>
                 <ha-button
-                  v-if="editorAvailable('forced_mass')"
+                  v-if="!workingStage && editorAvailable('forced_mass')"
                   class="brewery-button-wrap brewery-button-wrap-roomy"
                   :disabled.prop="blocked"
                   @click="enterForced('forced_mass')"
@@ -3424,7 +3509,7 @@ function acknowledgeInterrupted() {
               :label="fieldLabel('forced_actual')"
               :value="forcedGrams(session.forced_actual_mass_g)"
             >
-              <template v-if="editorAvailable('forced_actual')" #hint>
+              <template v-if="!workingStage && editorAvailable('forced_actual')" #hint>
                 <ha-button
                   class="brewery-button-wrap brewery-button-wrap-roomy"
                   :disabled.prop="blocked"
@@ -3455,6 +3540,9 @@ function acknowledgeInterrupted() {
               <template #hint>
                 <p v-if="session.priming.calculation?.reason">
                   {{ t("priming_" + session.priming.calculation.reason) }}
+                </p>
+                <p v-if="workingStage && session.priming.calculation?.limited_estimate">
+                  {{ t("priming_limited") }}
                 </p>
                 <p v-if="session.priming.fermentation === 'unknown'">
                   {{ t("priming_fermentation_unknown") }}
@@ -3512,6 +3600,16 @@ function acknowledgeInterrupted() {
 
         <div v-if="session.priming && (!workingStage || showDetails)" class="equipment-summary">
           <p v-if="!workingStage">{{ t("priming_primer") }} · {{ t(session.priming.primer) }}</p>
+          <MetricGrid v-if="workingStage" class="session-metrics">
+            <MetricCard
+              :label="t('priming_residual')"
+              :value="
+                session.priming.calculation?.residual_vols === undefined
+                  ? t('unknown')
+                  : formatNumber(session.priming.calculation.residual_vols, 'vols') + ' vols'
+              "
+            />
+          </MetricGrid>
           <ha-expansion-panel :header="t('priming_basis')">
             <p>{{ t(session.priming.source) }} · {{ formatTime(session.priming.source_at) }}</p>
             <p v-if="session.priming.temperature_c !== undefined">
@@ -3741,7 +3839,7 @@ function acknowledgeInterrupted() {
             </ha-button>
           </template>
           <template #more>
-            <MoreActions :disabled="blocked" @select="selectSessionAction">
+            <MoreActions ref="sessionMenu" :disabled="blocked" @select="selectSessionAction">
               <template v-if="workingStage">
                 <ha-dropdown-item value="details" :disabled="blocked">{{
                   t("work_details")
@@ -4642,6 +4740,7 @@ function acknowledgeInterrupted() {
       />
       <ha-expansion-panel
         v-if="detailsVisible && latest.length"
+        ref="journalPanel"
         :header="`${t('history')} (${latest.length})`"
       >
         <p v-if="journalDate">{{ journalDate }}</p>

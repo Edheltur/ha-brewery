@@ -1,4 +1,5 @@
 const assert = require("node:assert/strict");
+const checkWorkLayout = require("./carbonation-work-layout.cjs");
 
 async function visibleSelection(page, tab, width, focused = false) {
   await page.waitForFunction(
@@ -604,6 +605,32 @@ module.exports.carbonation = async (page, url, language, historyEnabled) => {
   assert.equal(await page.evaluate(() => fixture.carbonationReads.length), reads + 1);
   assert.deepEqual(await creationCommands(), [write]);
   assert.deepEqual(await position(firstStep.key), { sessionId: id });
+
+  // Change only the directed snapshot after both start/recovery paths have been verified.
+  await page.evaluate((id) => {
+    fixture.setForcedWorkGeometry(id);
+    fixture.reconnect();
+  }, id);
+  const scope = panel.locator("fieldset.carbonation");
+  const transitions = scope.locator(".transitions ha-button");
+  await transitions.nth(2).waitFor();
+  assert.deepEqual(
+    await transitions.allTextContents().then((items) => items.map((item) => item.trim())),
+    await Promise.all(
+      ["process_finish", "process_continue_rest", "process_repeat_charge"].map(label),
+    ),
+  );
+  assert.deepEqual(
+    await transitions.evaluateAll((items) => items.map((node) => node.getAttribute("appearance"))),
+    ["filled", "outlined", "outlined"],
+  );
+  await checkWorkLayout(scope, viewport.width - 24, [
+    ".working-metrics dt",
+    ".working-metrics dd",
+    ".transitions ha-button",
+  ]);
+  assert.deepEqual(await creationCommands(), [write]);
+  await page.evaluate(() => fixture.setForcedWorkGeometry(undefined));
 
   if (language === "en") {
     await back.click();

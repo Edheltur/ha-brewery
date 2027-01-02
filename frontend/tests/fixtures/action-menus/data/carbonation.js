@@ -66,12 +66,13 @@ const createBatches = (primingPrecision) =>
     }),
   );
 let externallyOccupiedValve;
+let forcedWorkGeometryId;
 function snapshot(id, carbonationBatches, recipe) {
   const { revision, carbonations } = carbonationBatches.get(id);
   const own = carbonations.find((row) =>
     row.spunding_assignments?.some((entry) => entry.source_id === "own" && !entry.ended_at),
   );
-  return structuredClone({
+  const result = structuredClone({
     revision,
     ...(primingPrecision && {
       priming_processes: Object.fromEntries(
@@ -131,6 +132,33 @@ function snapshot(id, carbonationBatches, recipe) {
       },
     ],
   });
+  const row = result.batch.carbonations.find(({ id }) => id === forcedWorkGeometryId);
+  if (result.forced_processes && row?.process_execution) {
+    const at = row.started_at;
+    row.process_execution.entries.push({
+      id: "geometry-check",
+      stage: "checking",
+      command: "check",
+      mode: "periodic",
+      at,
+      skipped: [],
+    });
+    row.target_vols = 2.4;
+    row.facts.push({
+      id: "geometry-p",
+      kind: "pressure_reading",
+      pressure_bar: 0,
+      temperature_c: 4,
+      at,
+    });
+    result.forced_processes[row.id] = {
+      stage: "checking",
+      mode: "periodic",
+      entered_at: at,
+      commands: ["continue_rest", "repeat_charge", "finish"].map((name) => ({ name })),
+    };
+  }
+  return result;
 }
 
 const primingPrecision = params.has("primingPrecision");
@@ -280,6 +308,9 @@ export const carbonationControls = {
   },
   refuseNextPressureReadback() {
     refusePressureReadback = true;
+  },
+  setForcedWorkGeometry(id) {
+    forcedWorkGeometryId = id;
   },
   forcedStartReadback: () => forcedStartReadback,
   nextForcedStartReadback(kind) {

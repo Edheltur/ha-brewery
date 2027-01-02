@@ -394,7 +394,7 @@ function mount(
   };
 }
 
-function selectFactAction(entry: Element, value: "edit" | "delete") {
+function selectFactAction(entry: Element, value: "edit" | "delete" | "details") {
   const dropdown = entry.querySelector("ha-dropdown");
   expect(dropdown).toBeTruthy();
   dropdown!.dispatchEvent(new CustomEvent("wa-select", { detail: { item: { value } } }));
@@ -3670,7 +3670,12 @@ it("starts and confirms a pinned priming portion through the offered stages", as
   const ui = mount([]);
   const original = ui.callWS.getMockImplementation()!;
   const at = () => new Date(Date.UTC(2026, 11, 27, 14, step)).toISOString();
-  const calculation = { model: "priming-v1", mass_g: 103.5880437 } as const;
+  const calculation = {
+    model: "priming-v1",
+    mass_g: 103.5880437,
+    residual_vols: 0,
+    limited_estimate: true,
+  } as const;
   const outcomes = [
     ["start_priming", "adding_primer", "confirm_primer"],
     ["confirm_primer", "conditioning", "check"],
@@ -3784,14 +3789,44 @@ it("starts and confirms a pinned priming portion through the offered stages", as
     if (command === "confirm_primer") throw new Error("ACK lost after primer addition");
     return structuredClone(read());
   });
+  function primingScreen(stage: string, value: string, menu: string[], transitions: string[]) {
+    expect(ui.root.querySelector(".working-stage h5")?.textContent?.trim()).toBe(stage);
+    expect(
+      [...ui.root.querySelectorAll(".working-metrics dt")].map((node) => node.textContent?.trim()),
+    ).toEqual([
+      "Target",
+      "Primer",
+      "Calculated dose",
+      ...(stage === "Primer addition" ? [] : ["Time since addition"]),
+      "Added",
+    ]);
+    expect(metricValue(ui.root, "Added")).toBe(value);
+    expect(ui.root.querySelectorAll(".working-stage ~ section ha-list-item-button")).toHaveLength(
+      0,
+    );
+    expect(
+      [...ui.root.querySelectorAll(".more-actions ha-dropdown-item")].map((node) =>
+        node.getAttribute("value"),
+      ),
+    ).toEqual(menu);
+    expect(
+      [...ui.root.querySelectorAll(".transitions ha-button")].map((node) =>
+        node.textContent?.trim(),
+      ),
+    ).toEqual(transitions);
+  }
   await ui.click(/^New session$/);
   await selectPriming(ui, "method", "priming");
   ui.input(/^Volume/, "15");
   ui.input(/^Target/, "2.4");
   await ui.click(/^Start$/);
   await vi.waitFor(() => expect(ui.root.textContent).toContain("Primer addition"));
-  expect(ui.button(/^Record added mass$/)).toBeUndefined();
-  expect(ui.button(/^Finish$/)).toBeUndefined();
+  primingScreen("Primer addition", "Unknown", ["details"], ["Confirm primer addition"]);
+  expect(ui.root.textContent).toContain("limited validation");
+  selectFactAction(ui.root.querySelector(".more-actions")!, "details");
+  await nextTick();
+  expect(metricValue(ui.root, "Residual CO₂")).toBe("0 vols");
+  await ui.click(/^Back to stage$/);
   await ui.click(/^0.45 L$/);
   expect(ui.root.textContent).toContain("Per bottle · 3.1 g");
   await ui.click(/^Confirm primer addition$/);
@@ -3823,6 +3858,7 @@ it("starts and confirms a pinned priming portion through the offered stages", as
   await ui.click(/^Confirm primer addition$/);
   await ui.click(/^Read saved session$/);
   await vi.waitFor(() => expect(metricValue(ui.root, "Added")).toBe("0 g"));
+  primingScreen("Conditioning", "0 g", ["details", "priming_mass"], ["Check carbonation"]);
   const addition = row!.process_execution!.entries[1]!;
   expect(addition.at).toBe("2026-12-27T14:02:00.000Z");
   const confirms = ui.callWS.mock.calls
@@ -3832,6 +3868,12 @@ it("starts and confirms a pinned priming portion through the offered stages", as
   expect(confirms[0]?.payload?.entry_id).toBe(addition.id);
   expect(ui.root.textContent).not.toContain("Per bottle");
   await ui.click(/^Check carbonation$/);
+  primingScreen(
+    "Checking",
+    "0 g",
+    ["details", "priming_mass"],
+    ["Finish", "Continue conditioning"],
+  );
   const lastResult = ui.callWS.mock.results.at(-1)?.value;
   await expect(lastResult).resolves.toMatchObject({ revision: 5 });
   await ui.click(/^Continue conditioning$/);
@@ -3894,7 +3936,7 @@ it.each([
 ] as const)(
   "lays out the offered forced commands at %s in %s mode",
   async (stage, mode, commands, transitions, operations) => {
-    const entered = new Date(Date.now() - 13.5 * 60_000).toISOString();
+    let entered = new Date(Date.now() - 13.5 * 60_000).toISOString();
     const previousCharge = new Date(Date.now() - 126 * 60_000).toISOString();
     const process_execution: NonNullable<Row["process_execution"]> = {
       process: { initial_stage: stage, stages: [{ name: stage }] },
@@ -3902,33 +3944,45 @@ it.each([
     };
     const saved: Row = {
       ...row,
+      started_at: new Date(Date.now() - 210.5 * 60_000).toISOString(),
       process_execution,
       facts: [
         { id: "charge", kind: "co2_added", at: previousCharge },
         {
           id: "pressure",
+          at: entered,
           kind: "pressure_reading",
           pressure_bar: 0,
           temperature_c: 4,
-          at: entered,
+        },
+        {
+          id: "temperature",
+          kind: "temperature_reading",
+          at: new Date(Date.parse(entered) + 60_000).toISOString(),
+          temperature_c: 12,
         },
       ],
     };
-    const ui = mount();
+    const ui = mount([]);
     ui.rows.set("B", [saved]);
     ui.viewId.value = "B";
     const read = ui.callWS.getMockImplementation()!;
     ui.callWS.mockImplementation(async (request) => {
+      if (request.type === "brewery/carbonation/execute") throw { code: "unauthorized" };
       const result = await read(request);
       if (request.type !== "brewery/carbonation/get") return result;
       return {
         ...(result as object),
+        batch: { id: "B", carbonations: [structuredClone(saved)] },
         forced_processes: {
           [row.id]: {
             stage,
             mode,
             entered_at: entered,
-            commands: commands.map((name) => ({ name })),
+            commands: commands.map((name) => ({
+              name,
+              skipped_actions: name === "continue_rest" ? ["check_pressure"] : [],
+            })),
           },
         },
       };
@@ -3937,6 +3991,18 @@ it.each([
       Array.from(ui.root.querySelectorAll(selector), (node) => node.textContent?.trim());
     await ui.click(/^A$/);
     await vi.waitFor(() => expect(textOf(".working-stage span")).toEqual(["13 min"]));
+    expect(textOf(".working-metrics dt")).toEqual([
+      "Target",
+      "Equilibrium gauge pressure",
+      ...(stage === "connecting" ? [] : ["Latest gauge pressure reading"]),
+      "Beer temperature",
+      ...(stage === "resting" ? [] : ["CO₂ supply"]),
+      ...(mode === "periodic" && (stage === "resting" || stage === "checking")
+        ? ["Time since last CO₂ addition", "CO₂ charges"]
+        : []),
+    ]);
+    expect(metricValue(ui.root, "Beer temperature")).toBe("12 °C");
+    expect(metricValue(ui.root, "Equilibrium gauge pressure")).toBe("1.23 bar");
     expect(textOf(".transitions ha-button")).toEqual(transitions);
     expect(textOf(".carbonation ha-list-item-button [slot=headline]")).toEqual(operations);
     expect(
@@ -3952,10 +4018,155 @@ it.each([
       mode === "periodic" && (stage === "resting" || stage === "checking") ? "1" : undefined,
     );
     expect(ui.root.querySelectorAll("ha-expansion-panel")).toHaveLength(0);
+    if (stage === "checking") {
+      expect(
+        metric(ui.root, "Latest gauge pressure reading")?.textContent?.replace(/\s+/g, " "),
+      ).toContain("Deviation at the measured temperature · -0.35 bar · 4 °C");
+      expect(
+        metric(ui.root, "Equilibrium gauge pressure")?.textContent?.replace(/\s+/g, " "),
+      ).toContain("Beer temperature · 12 °C");
+    }
     expect(
       ui.callWS.mock.calls.some(
         ([{ type }]) => type.endsWith("/execute") || type.endsWith("/save"),
       ),
     ).toBe(false);
+    if (stage === "checking" && mode === "periodic" && transitions.length) {
+      const connection = Object.assign(new EventTarget(), {
+        connected: true,
+        subscribeMessage: async () => async () => {},
+      });
+      ui.client.value = { ...ui.client.value, connection };
+      await vi.waitFor(() =>
+        expect(
+          ui.callWS.mock.calls.filter(([{ type }]) => type.endsWith("/get")).length,
+        ).toBeGreaterThan(1),
+      );
+      await nextTick();
+      const sessionHeading = ui.root.querySelector("h4")?.textContent;
+      const total = ui.root.querySelector(".session-status")?.textContent;
+      const chargeAge = metricValue(ui.root, "Time since last CO₂ addition");
+      connection.connected = false;
+      connection.dispatchEvent(new Event("disconnected"));
+      entered = new Date(Date.now() - 3.5 * 60_000).toISOString();
+      process_execution.entries.push({
+        id: "return-check",
+        stage,
+        at: entered,
+        mode,
+        command: "check",
+        skipped: [],
+      });
+      connection.connected = true;
+      connection.dispatchEvent(new Event("ready"));
+      await vi.waitFor(() => expect(textOf(".working-stage span")).toEqual(["3 min"]));
+      expect(ui.root.querySelector("h4")?.textContent).toBe(sessionHeading);
+      expect(ui.root.querySelector(".session-status")?.textContent).toBe(total);
+      expect(metricValue(ui.root, "Time since last CO₂ addition")).toBe(chargeAge);
+      await ui.click(/^Continue resting$/);
+      expect(ui.root.querySelector('[role="alert"]')?.textContent).toContain("no pressure reading");
+      expect(ui.callWS.mock.calls.filter(([{ type }]) => type.endsWith("/execute"))).toHaveLength(
+        0,
+      );
+      await ui.click(/^Continue resting$/);
+      await vi.waitFor(() =>
+        expect(ui.root.querySelector('[role="alert"]')?.textContent).toContain("Could not confirm"),
+      );
+      expect(
+        ui.callWS.mock.calls
+          .filter(([{ type }]) => type.endsWith("/execute"))
+          .map(([request]) => request),
+      ).toEqual([
+        expect.objectContaining({
+          batch_id: "B",
+          session_id: row.id,
+          command: "continue_rest",
+          confirm_skips: true,
+        }),
+      ]);
+      expect(textOf(".working-stage span")).toEqual(["3 min"]);
+      expect(ui.writes()).toHaveLength(0);
+    }
+  },
+);
+
+it.each([
+  [
+    false,
+    { required_g: 0, limited_estimate: true },
+    0,
+    "Theoretical external CO₂",
+    "0 g",
+    "limited applicability",
+  ],
+  [
+    true,
+    { liquid_delta_g: 0, reason: "unknown_headspace" },
+    undefined,
+    "Change in dissolved CO₂",
+    "0 g",
+    "Incomplete gas-phase data",
+  ],
+  [
+    true,
+    { reason: "unqualified_juice" },
+    0,
+    "Theoretical external CO₂",
+    "Unknown",
+    "CO₂ estimates are unavailable for mixtures with juice",
+  ],
+] as const)(
+  "preserves read-only active CO₂ balance (soda=%s, result %j)",
+  async (soda, calculation, actual, label, value, reason) => {
+    const saved: Row = {
+      ...row,
+      forced_actual_mass_g: actual,
+      forced_co2: {
+        inputs: atmosphericInputs,
+        calculation: { model: "forced-co2-v1", limited_estimate: false, ...calculation },
+      },
+      process_execution: {
+        process: { initial_stage: "connecting", stages: [{ name: "connecting" }] },
+        entries: [
+          {
+            id: "pinned",
+            stage: "connecting",
+            at: started,
+            command: "start_continuous",
+            skipped: [],
+          },
+        ],
+      },
+    };
+    const ui = mount([], [], undefined, undefined, 30, undefined, soda);
+    ui.rows.set("B", [saved]);
+    ui.viewId.value = "B";
+    const read = ui.callWS.getMockImplementation()!;
+    ui.callWS.mockImplementation(async (request) => {
+      const result = await read(request);
+      if (request.type !== "brewery/carbonation/get") return result;
+      return {
+        ...(result as object),
+        forced_processes: {
+          [row.id]: { stage: "connecting", mode: "continuous", entered_at: started, commands: [] },
+        },
+      };
+    });
+    await ui.click(/^A$/);
+    await vi.waitFor(() => expect(ui.root.textContent).toContain(reason));
+    expect(metricValue(ui.root, label)).toBeUndefined();
+    selectFactAction(ui.root.querySelector(".more-actions")!, "details");
+    await nextTick();
+    expect(metricValue(ui.root, label)).toBe(value);
+    expect(metricValue(ui.root, "Actual total supplied CO₂")).toBe(
+      actual === undefined ? "Unknown" : "0 g",
+    );
+    expect(metric(ui.root, label)?.textContent).toContain(reason);
+    expect(metric(ui.root, label)?.textContent).toMatch(/different initial (beer|water) volume/);
+    expect(ui.button(/^CO₂ mass balance$/)).toBeUndefined();
+    expect(ui.button(/^Record actual mass$/)).toBeUndefined();
+    await ui.click(/^Back to stage$/);
+    expect(metricValue(ui.root, label)).toBeUndefined();
+    expect(ui.writes()).toHaveLength(0);
   },
 );

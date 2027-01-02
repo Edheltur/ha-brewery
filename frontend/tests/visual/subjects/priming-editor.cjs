@@ -1,4 +1,5 @@
 const assert = require("node:assert/strict");
+const checkWorkLayout = require("./carbonation-work-layout.cjs");
 
 module.exports = {
   async open(page, url, language, dark, enlarged = false) {
@@ -168,6 +169,21 @@ module.exports = {
       await page.goForward();
       await (await metric("priming_added", await label("unknown"))).waitFor();
       assert.equal(await page.evaluate(() => fixture.carbonationWrites.length), 1);
+      const width = page.viewportSize().width - 24;
+      if ([320, 360].includes(width)) {
+        const preset = editor.getByRole("button", { name: ru ? "0,45 л" : "0.45 L", exact: true });
+        await preset.click();
+        const workDose = editor.locator(".working-metrics .bottle [aria-live=polite]");
+        await workDose.getByText(await label("priming_bottle_small"), { exact: false }).waitFor();
+        await checkWorkLayout(editor, width, [
+          ".working-metrics dt",
+          ".working-metrics dd",
+          ".working-metrics .bottle ha-button",
+          ".working-metrics .bottle ha-input",
+          ".working-metrics .bottle [aria-live=polite]",
+          ".transitions ha-button",
+        ]);
+      }
       await (await action("process_confirm_primer")).click();
       const confirmation = editor.getByRole("textbox", {
         name: await label("priming_added"),
