@@ -320,9 +320,20 @@ it("keeps Overview readings scoped across live roles, navigation, denial and rep
   await waitForUi(() =>
     expect(view.root.querySelector(".report .fermentation-row")?.textContent).toContain("4.1"),
   );
+  const batchReads = () =>
+    view.callWS.mock.calls.filter(([r]) => r.type === "brewery/batches/get").length;
+  const beforeBack = batchReads();
+  const returning = view.holdBatch();
   await view.back();
+  await waitForUi(() => expect(batchReads()).toBe(beforeBack + 1));
+  expect(view.metrics()).toBeNull();
+  expect(view.count()).toBe(1);
+  returning.resolve();
   await view.tab("overview");
-  await view.settle();
+  await waitForUi(() => {
+    expect(view.readings()).toEqual(["1.060 SG", "1.037 SG"]);
+    expect(view.values()[2]).toBe("4.1 %");
+  });
   expect(view.count()).toBe(1);
   await view.pick("Tank (3)");
 
@@ -390,6 +401,72 @@ it("keeps Overview readings scoped across live roles, navigation, denial and rep
   view.ready();
   await waitForUi(() => expect(view.values().slice(0, 3)).toEqual(["—", "—", "—"]));
   expect(view.count()).toBe(12);
+  view.noWrites();
+}, 20000);
+
+it("discards the report lookup when the returning batch confirms empty or changed anchors", async () => {
+  const view = setup();
+  view.project({ journal: [a] });
+  await view.openBatch();
+  await waitForUi(() => {
+    expect(view.readings()).toEqual(["1.060 SG", "1.037 SG"]);
+    expect(view.values()[2]).toBe("4.1 %");
+  });
+  expect(view.count()).toBe(1);
+
+  await view.tab("fermentation");
+  await waitForUi(() =>
+    expect(view.root.querySelector(".fermentation-row")?.textContent).toContain("4.1"),
+  );
+  const old = view.holdLookup();
+  view.ready();
+  await waitForUi(() => expect(view.count()).toBe(2));
+  await view.tab("technology");
+  await view.openReport();
+  await waitForUi(() =>
+    expect(view.root.querySelector(".report .fermentation-row")?.textContent).toContain("4.1"),
+  );
+
+  const batchReads = () =>
+    view.callWS.mock.calls.filter(([r]) => r.type === "brewery/batches/get").length;
+  const beforeBack = batchReads();
+  const empty = view.holdBatch();
+  await view.back();
+  await waitForUi(() => expect(batchReads()).toBe(beforeBack + 1));
+  expect(view.metrics()).toBeNull();
+  expect(view.count()).toBe(2);
+  view.project({ journal: [] });
+  empty.resolve();
+  await view.tab("overview");
+  await waitForUi(() => expect(view.values().slice(0, 3)).toEqual(["—", "—", "—"]));
+  expect(view.toggle()).toBeNull();
+  old.resolve({ batches: [observation("a")] });
+  await view.settle();
+  expect(view.values().slice(0, 3)).toEqual(["—", "—", "—"]);
+  expect(view.toggle()).toBeNull();
+  const beforeEmptyRefresh = batchReads();
+  view.ready();
+  await waitForUi(() => expect(batchReads()).toBe(beforeEmptyRefresh + 1));
+  await view.settle();
+  expect(view.count()).toBe(2);
+  await view.tab("fermentation");
+  await view.settle();
+  expect(view.root.querySelectorAll(".fermentation-row")).toHaveLength(0);
+  expect(view.count()).toBe(2);
+
+  const rebound = view.holdLookup();
+  view.project({ journal: [{ ...a, fermentation_batch_id: "other" }] });
+  view.ready();
+  await waitForUi(() => expect(view.count()).toBe(3));
+  await view.tab("overview");
+  expect(view.toggle()?.getAttribute("active")).toBe("portion:a");
+  expect(view.values().slice(0, 3)).toEqual(["—", "—", "—"]);
+  rebound.resolve({ batches: [observation("other")] });
+  await waitForUi(() => {
+    expect(view.readings()).toEqual(["1.095 SG", "1.054 SG"]);
+    expect(view.values()[2]).toBe("7.4 %");
+  });
+  expect(view.count()).toBe(3);
   view.noWrites();
 }, 20000);
 
