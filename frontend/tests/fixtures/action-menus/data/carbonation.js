@@ -92,7 +92,7 @@ function snapshot(id, carbonationBatches, recipe) {
         }),
       ),
     }),
-    ...(params.has("carbonationNavigation") && {
+    ...(params.has("forcedStartReceipts") && {
       forced_processes: Object.fromEntries(
         carbonations.flatMap((row) => {
           const entry = row.process_execution?.entries.at(-1);
@@ -391,13 +391,13 @@ export const carbonationHandlers = {
     return {};
   },
   async "brewery/carbonation/execute"(request) {
-    if (!primingPrecision && !params.has("carbonationNavigation")) throw Error(request.type);
+    if (!primingPrecision && !params.has("forcedStartReceipts")) throw Error(request.type);
     const msg = JSON.parse(JSON.stringify(request));
     const batch = carbonationBatches.get(msg.batch_id);
     if (msg.expected_revision !== batch.revision) throw { code: "revision_conflict" };
     const { entry_id, from_entry_id, session, actual_mass_g, note } = msg.payload;
     let row = batch.carbonations.find(({ id }) => id === msg.session_id);
-    if (params.has("carbonationNavigation")) {
+    if (params.has("forcedStartReceipts")) {
       const stage = { start_continuous: "connecting", start_periodic: "charging" }[msg.command];
       if (
         !stage ||

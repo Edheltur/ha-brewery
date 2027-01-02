@@ -301,6 +301,7 @@ module.exports.carbonation = async (page, url, language, historyEnabled) => {
     primingVisual: "",
     carbonationActions: "",
     carbonationNavigation: "",
+    forcedStartReceipts: "",
     ...(!historyEnabled && { carbonationHistoryOff: "" }),
   });
   await page.goto(new URL("?" + query, url).href);
