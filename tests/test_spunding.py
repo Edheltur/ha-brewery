@@ -624,7 +624,11 @@ class SpundingTest(_SpundingTestCase):
                     valve.subentry_id, first_id, dt_util.utcnow().isoformat()
                 )
                 if change != "free_to_equal":
-                    await save(batch_a, first_id, active)
+                    # Keep coverage of native races for pre-EFSM active sessions.
+                    existing = (await read(batch_a))["batch"].get("carbonations", [])
+                    await self._complete_for_carbonation(
+                        batch_a, legacy_sessions=[*existing, active]
+                    )
                 barrier = ThreadEvent()
                 entered = {kind: Event() for kind in ("setpoint", "reading")}
                 loop = get_running_loop()
@@ -672,11 +676,21 @@ class SpundingTest(_SpundingTestCase):
                                 cutoff = (submitted - timedelta(seconds=1)).isoformat()
                             elif change in {"delete", "free_to_equal"}:
                                 cutoff = submitted.isoformat()
-                            await save(
-                                batch_b,
-                                second_id,
-                                assigned(valve.subentry_id, second_id, cutoff),
+                            saved = await self._command(
+                                "execute",
+                                namespace="carbonation",
+                                batch_id=batch_b,
+                                session_id=second_id,
+                                expected_revision=(await read(batch_b))["revision"],
+                                command="start_continuous",
+                                confirm_skips=False,
+                                payload={
+                                    "session": assigned(
+                                        valve.subentry_id, second_id, cutoff
+                                    )
+                                },
                             )
+                            self.assertTrue(saved["success"], saved)
                         self.assertEqual(float(self.hass.states.get(number).state), 1)
                         self.assertEqual(float(self.hass.states.get(sensor).state), 1.5)
                     finally:
@@ -717,10 +731,11 @@ class SpundingTest(_SpundingTestCase):
         storage = self.entry.runtime_data
         boundary = dt_util.parse_datetime("2026-12-26T07:00:00Z")
         self.assertIsNotNone(boundary)
+        earlier_start = "2026-12-26T06:59:59Z"
         active = {
             "id": "session",
             "method": "forced",
-            "started_at": boundary.isoformat(),
+            "started_at": earlier_start,
             "spunding_assignments": [
                 {
                     "id": "assignment",
@@ -740,8 +755,20 @@ class SpundingTest(_SpundingTestCase):
                 )
             )
 
+        async def start(index):
+            return await storage.async_run(
+                lambda store: CarbonationSessions(store, DocumentLoader()).execute(
+                    ids[index],
+                    active["id"],
+                    "start_continuous",
+                    {"session": active},
+                    expected_revision=revisions[index],
+                    clock=dt_util.utcnow,
+                )
+            )
+
         outcomes = await gather(
-            *(save(index, deepcopy(active)) for index in range(2)),
+            *(start(index) for index in range(2)),
             return_exceptions=True,
         )
         self.assertEqual(
@@ -773,9 +800,7 @@ class SpundingTest(_SpundingTestCase):
         saved = await save(loser, historical)
         revisions[loser] = saved.revision
         revisions[winner] = outcomes[winner].revision
-        overlapping = deepcopy(active)
-        earlier_start = "2026-12-26T06:59:59Z"
-        overlapping["started_at"] = earlier_start
+        overlapping = deepcopy(outcomes[winner].payload["carbonations"][0])
         overlapping["spunding_assignments"][0]["started_at"] = earlier_start
         with self.assertRaises(AssignmentConflict):
             await save(winner, overlapping)
@@ -824,11 +849,15 @@ class SpundingTest(_SpundingTestCase):
                 }
             ],
         }
-        live = (
-            await command(
-                "save", session_id="live", session=active, expected_revision=revision
-            )
-        )["result"]
+        start = await command(
+            "execute",
+            session_id="live",
+            command="start_continuous",
+            payload={"session": active},
+            expected_revision=revision,
+            confirm_skips=False,
+        )
+        self.assertTrue(start["success"], start)
         await self.set_pressure(number, 2)
         live = (await command("get"))["result"]
         active = live["batch"]["carbonations"][-1]
