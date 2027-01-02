@@ -368,6 +368,7 @@ function recoverTechnology() {
 }
 
 function leavePlanning() {
+  if (dateReadback.value) return;
   if (tab.value === "technology" && hopEditor.value?.back()) return;
   if (technologyBlocked() || (tab.value !== "technology" && waterDirty.value)) {
     recoverTechnology();
@@ -641,11 +642,10 @@ const batchStyle = computed(() => {
   if (style) return translateBjcpStyle(i18n.value, style);
   if (recipe?.style?.name) return recipe.style.name;
   if (recipe?.type === "soda") {
-    const additions = recipe.ingredients?.fermentable_additions;
-    if (Array.isArray(additions))
-      return i18n.value.t(
-        additions.length ? "ui.planning.heading_schorle" : "ui.planning.heading_water",
-      );
+    const glass = batch.value?.glass;
+    if (glass === "highball") return i18n.value.t("ui.planning.heading_schorle");
+    if (glass === "tumbler") return i18n.value.t("ui.planning.heading_water");
+    return i18n.value.t("ui.planning.heading_beverage");
   }
   if (recipe?.type === "mead") return i18n.value.t("ui.planning.heading_mead");
   if (recipe?.type === "all grain" || recipe?.type === "extract" || recipe?.type === "partial mash")
@@ -754,15 +754,26 @@ function saveProcess(liquidBaseConfirmed = false) {
   void run(async (client) => {
     if (!client.user || reloadRequired.value) return;
     const epoch = session.connectionEpoch;
-    await callBreweryWS(client, {
-      type: "brewery/batches/confirm_process",
-      ...revision(current),
-      expected_recipe_revision,
-      mode,
-      ...(confirmedJuice ? { liquid_base_confirmed: true } : {}),
-      ...(duration_seconds === undefined ? {} : { duration_seconds }),
-      ...(temperature_c === undefined ? {} : { temperature_c }),
-    });
+    try {
+      await callBreweryWS(client, {
+        type: "brewery/batches/confirm_process",
+        ...revision(current),
+        expected_recipe_revision,
+        mode,
+        ...(confirmedJuice ? { liquid_base_confirmed: true } : {}),
+        ...(duration_seconds === undefined ? {} : { duration_seconds }),
+        ...(temperature_c === undefined ? {} : { temperature_c }),
+      });
+    } catch (error) {
+      const code = wsErrorCode(error);
+      if (
+        !session.disposed &&
+        epoch === session.connectionEpoch &&
+        (typeof code !== "string" || !definiteWaterRejections.has(code))
+      )
+        reloadRequired.value = true;
+      throw error;
+    }
     if (!session.disposed && epoch === session.connectionEpoch) await read(client);
   });
 }
@@ -1031,7 +1042,7 @@ watch(technologyEditable, (editable) => {
     :block-actions="deletePending"
     :failure="deleteFailure ?? (reason && !failure?.message ? undefined : failure)"
     :can-back="canBack"
-    :back-disabled="pending"
+    :back-disabled="pending || Boolean(dateReadback)"
     @back="leavePlanning"
   >
     <template v-if="batch && recipeName" #heading>

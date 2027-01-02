@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import schorle from "../../../tests/fixtures/apple-schorle.beerjson.json";
 import { PassportSubscription } from "../fixtures/passport-subscription";
 import { waitForUi } from "../wait-for-ui";
 import { expect, it, onTestFinished, vi } from "vitest";
@@ -2443,9 +2444,16 @@ async function checkHopPlan(scenario: (typeof hopPlanScenarios)[number]) {
   }
 }
 
-it.each(["active", "completed", "cancelled"] as const)(
-  "closes an open reschedule editor when the refreshed batch is %s",
-  async (status) => {
+it.each([
+  ["en", "active", "2026-12-11T21:16:18Z", undefined],
+  ["ru", "active", undefined, undefined],
+  ["ru", "completed", "2026-12-11T21:16:18Z", "2026-12-11T23:42:50Z"],
+  ["en", "completed", "2026-12-11T21:16:18Z", undefined],
+  ["en", "cancelled", "2026-12-11T21:16:18Z", "2026-12-11T23:42:50Z"],
+  ["ru", "cancelled", undefined, "2026-12-11T23:42:50Z"],
+] as const)(
+  "closes an open reschedule editor and renders %s %s facts",
+  async (language, status, started_at, ended_at) => {
     const planned_at = "2026-12-10T12:15:00Z";
     const planned = {
       batch_id: "batch-reschedule",
@@ -2469,12 +2477,11 @@ it.each(["active", "completed", "cancelled"] as const)(
                   id: planned.batch_id,
                   brew: {
                     planned_at,
-                    started_at: planned_at,
+                    started_at,
                     recipe: stout.recipe,
-                    journal:
-                      status === "cancelled"
-                        ? [{ type: "transition", to: "cancelled", occurred_at: planned_at }]
-                        : [],
+                    journal: ended_at
+                      ? [{ type: "transition", to: status, occurred_at: ended_at }]
+                      : [],
                   },
                 },
                 revision: 2,
@@ -2503,17 +2510,17 @@ it.each(["active", "completed", "cancelled"] as const)(
     });
     const card = mountCatalog(callWS as HomeAssistant["callWS"]);
     const client = {
-      language: "en",
+      language,
+      locale: { number_format: "language", time_format: "24" as const },
       callWS: callWS as HomeAssistant["callWS"],
-      config: { time_zone: "UTC" },
+      config: { time_zone: "Europe/Riga" },
       connection,
     };
     card.hass = client;
     const root = card.shadowRoot!;
     const dateSummary = () => root.querySelector<HTMLTimeElement>(".brew-heading time");
     const action = () =>
-      root.querySelector<HTMLElement>('.brew-heading ha-icon-button[label="Reschedule"]') ??
-      undefined;
+      root.querySelector<HTMLElement>(".brew-heading ha-icon-button") ?? undefined;
     const row = () => root.querySelector<HTMLElement>(".batches ha-list-item-button");
     await waitForUi(() => expect(row()).toBeTruthy());
     row()!.click();
@@ -2541,9 +2548,26 @@ it.each(["active", "completed", "cancelled"] as const)(
           cancelled: "mdi:cancel",
         }[status],
       );
-      expect(heading?.querySelector("time")?.dateTime).toBe(
-        status === "cancelled" ? "" : planned_at,
-      );
+      const label = {
+        en: { active: "Brew started", completed: "Brew completed", cancelled: "Brew cancelled" },
+        ru: { active: "Варка начата", completed: "Варка завершена", cancelled: "Варка отменена" },
+      }[language][status];
+      expect(heading?.querySelector(".brew-heading-text > div")?.textContent?.trim()).toBe(label);
+      const time = dateSummary();
+      const clocks = time?.textContent?.match(/\d{2}:\d{2}/g);
+      if (started_at || ended_at) {
+        expect(clocks).toEqual([...(started_at ? ["23:16"] : []), ...(ended_at ? ["01:42"] : [])]);
+        expect(time?.dateTime).toBe(started_at && ended_at ? "" : (started_at ?? ended_at));
+        if (started_at && ended_at)
+          expect(time?.textContent).toMatch(
+            language === "ru" ? /11 декабря.*12 декабря/ : /December 11.*December 12/,
+          );
+        if (started_at && status === "completed" && !ended_at)
+          expect(time?.textContent).toMatch(/^Started:/);
+      } else {
+        expect(time).toBeNull();
+        expect(heading?.querySelector(".unknown-time")?.textContent?.trim()).toBe("Нет данных");
+      }
       expect(root.querySelector("form")).toBeNull();
       expect(action()).toBeUndefined();
     });
@@ -2554,7 +2578,19 @@ it.each(["active", "completed", "cancelled"] as const)(
   },
 );
 
-it.each(["start", "user unavailable", "late rejection", "late success", "lost ACK"] as const)(
+const dateRecoveryScenarios = [
+  "start",
+  "user unavailable",
+  "late rejection",
+  "late success",
+  "lost ACK",
+  "unmatched date",
+  "late ACK after reconnect",
+  "Back from date",
+  "process ACK",
+] as const;
+
+it.each(dateRecoveryScenarios)(
   "does not reuse the reschedule editor after %s",
   async (scenario) => {
     const batch_id = "batch-reschedule";
@@ -2564,6 +2600,9 @@ it.each(["start", "user unavailable", "late rejection", "late success", "lost AC
     let revision = 1;
     let started = false;
     const pending = Promise.withResolvers<unknown>();
+    let processConfirmed = false;
+    const processRead = Promise.withResolvers<void>();
+    const writes = vi.fn();
     const callWS = vi.fn(async (request: { type: string }) => {
       switch (request.type) {
         case "brewery/recipes/list":
@@ -2580,6 +2619,7 @@ it.each(["start", "user unavailable", "late rejection", "late success", "lost AC
             },
           ];
         case "brewery/batches/get":
+          if (processConfirmed) await processRead.promise;
           return {
             batch: {
               id: batch_id,
@@ -2588,6 +2628,21 @@ it.each(["start", "user unavailable", "late rejection", "late success", "lost AC
                 : { planned_at, recipe_id: "stout" },
             },
             revision,
+            ...(scenario === "process ACK" && {
+              recipe_revision: 10,
+              effective_recipe: {
+                ...stout.recipe,
+                beerjson: {
+                  ...stout.recipe.beerjson,
+                  type: "extract",
+                  boil: { boil_time: { value: 60, unit: "min" } },
+                },
+              },
+              process_selection: {
+                mode: "boil",
+                status: processConfirmed ? "ready" : "confirmation_required",
+              },
+            }),
             ...(started
               ? {}
               : {
@@ -2597,7 +2652,14 @@ it.each(["start", "user unavailable", "late rejection", "late success", "lost AC
                   },
                 }),
           };
+        case "brewery/batches/confirm_process":
+          writes(request);
+          return pending.promise;
         case "brewery/batches/reschedule":
+          if (scenario === "unmatched date" && revision === 2) {
+            planned_at = changed;
+            return { revision: ++revision };
+          }
           return pending.promise;
         default:
           throw new Error(request.type);
@@ -2647,6 +2709,76 @@ it.each(["start", "user unavailable", "late rejection", "late success", "lost AC
     await nextTick();
     const form = root.querySelector("form")!;
     const submit = () => form.dispatchEvent(new Event("submit", { cancelable: true }));
+    const back = root.querySelector<HTMLButtonElement>(".navigation > ha-button")!;
+    expect(back).toBeTruthy();
+    if (scenario === "Back from date") {
+      const calls = callWS.mock.calls.length;
+      back.click();
+      await waitForUi(() => expect(row()).toBeTruthy());
+      expect(input()).toBeNull();
+      expect(callWS.mock.calls.slice(calls).map(([{ type }]) => type)).toEqual([
+        "brewery/recipes/list",
+        "brewery/batches/list",
+      ]);
+      return;
+    }
+    if (scenario === "process ACK") {
+      const pencil = button("Reschedule")!;
+      const process = root.querySelector<HTMLButtonElement>(".process-settings > ha-button")!;
+      expect(process.disabled).toBe(true);
+      expect(root.activeElement === input()).toBe(true);
+      const baseline = callWS.mock.calls.length;
+      process.dispatchEvent(new Event("click"));
+      await nextTick();
+      expect(root.activeElement === input()).toBe(true);
+      expect(input()!.value).toBe(changed.slice(0, 16));
+      expect(callWS.mock.calls).toHaveLength(baseline);
+      button("Cancel")!.click();
+      await waitForUi(() => expect(process.disabled).toBe(false));
+      process.tabIndex = 0;
+      process.focus();
+      process.click();
+      await waitForUi(() => expect(pencil.disabled).toBe(true));
+      const submitted = {
+        type: "brewery/batches/confirm_process",
+        batch_id,
+        expected_revision: 1,
+        expected_recipe_revision: 10,
+        mode: "boil",
+      };
+      expect(writes.mock.calls).toEqual([[submitted]]);
+      const blocked = callWS.mock.calls.length;
+      pencil.dispatchEvent(new Event("click"));
+      submit();
+      expect(callWS.mock.calls).toHaveLength(blocked);
+      expect(root.activeElement === process).toBe(true);
+      pending.reject(new Error("ACK timed out"));
+      const retry = () =>
+        [...root.querySelectorAll<HTMLElement>("ha-card > ha-button")].find(
+          (node) => node.textContent?.trim() === "Retry",
+        );
+      await waitForUi(() => expect(retry()).toBeTruthy());
+      pencil.dispatchEvent(new Event("click"));
+      submit();
+      expect(input()).toBeNull();
+      expect(pencil.disabled).toBe(true);
+      expect(callWS.mock.calls).toHaveLength(blocked);
+      processConfirmed = true;
+      revision = 2;
+      retry()!.click();
+      await waitForUi(() => expect(reads()).toHaveLength(2));
+      expect(pencil.disabled).toBe(true);
+      pencil.dispatchEvent(new Event("click"));
+      expect(input()).toBeNull();
+      processRead.resolve();
+      await waitForUi(() => expect(pencil.disabled).toBe(false));
+      expect(reads()).toHaveLength(2);
+      expect(writes.mock.calls).toEqual([[submitted]]);
+      expect(moves()).toEqual([]);
+      pencil.click();
+      await waitForUi(() => expect(input()).toBeTruthy());
+      return;
+    }
     const expectedRequests =
       scenario === "user unavailable"
         ? []
@@ -2667,24 +2799,66 @@ it.each(["start", "user unavailable", "late rejection", "late success", "lost AC
       expect(reads()).toHaveLength(1);
     }
 
-    if (scenario === "lost ACK") {
+    if (scenario === "late ACK after reconnect") {
+      planned_at = changed;
+      revision = 2;
+      connection.dispatchEvent(new Event("disconnected"));
+      connection.dispatchEvent(new Event("ready"));
+      await nextTick();
+      expect(reads()).toHaveLength(1);
+      expect(back.disabled).toBe(true);
+      pending.resolve({ revision });
+      await waitForUi(() => expectSummary(changed));
+      expect(reads()).toHaveLength(2);
+    } else if (scenario === "lost ACK" || scenario === "unmatched date") {
       const pencil = root.querySelector<HTMLElement>(".brew-heading ha-icon-button")!;
       const volume = root.querySelector<HTMLElement>(".edit-trigger")!;
       expect(volume).toHaveProperty("disabled", true);
       volume.dispatchEvent(new Event("click"));
       expect(input()!.value).toBe(changed.slice(0, 16));
-      planned_at = changed;
+      if (scenario === "lost ACK") planned_at = changed;
       revision = 2;
       pending.reject(new Error("Connection lost"));
       await waitForUi(() => expect(button("Retry")).toBeTruthy());
+      expect(back.disabled).toBe(true);
+      input()!.focus();
+      back.dispatchEvent(new Event("click"));
       pencil.dispatchEvent(new Event("click"));
       volume.dispatchEvent(new Event("click"));
       submit();
+      expect(root.activeElement === input()).toBe(true);
       expect(moves()).toEqual(expectedRequests);
       expect(reads()).toHaveLength(1);
       expect(input()!.value).toBe(changed.slice(0, 16));
       connection.dispatchEvent(new Event("disconnected"));
       connection.dispatchEvent(new Event("ready"));
+      if (scenario === "unmatched date") {
+        await waitForUi(() =>
+          expect(form.querySelector(".confirm")).toHaveProperty("disabled", false),
+        );
+        expect(reads()).toHaveLength(2);
+        expect(input()!.value).toBe(changed.slice(0, 16));
+        const count = callWS.mock.calls.length;
+        button("Cancel")!.click();
+        await waitForUi(() => expectSummary(original));
+        expect(root.activeElement === pencil).toBe(true);
+        expect(callWS.mock.calls).toHaveLength(count);
+        pencil.click();
+        await waitForUi(() => expect(input()).toBeTruthy());
+        input()!.value = changed.slice(0, 16);
+        input()!.dispatchEvent(new Event("input"));
+        await nextTick();
+        input()!
+          .closest("form")!
+          .dispatchEvent(new Event("submit", { cancelable: true }));
+        await waitForUi(() => expectSummary(changed));
+        expect(moves()).toEqual([
+          ...expectedRequests,
+          { ...expectedRequests[0], expected_revision: 2 },
+        ]);
+        expect(reads()).toHaveLength(3);
+        return;
+      }
       await waitForUi(() => expectSummary(changed));
       expect(reads()).toHaveLength(2);
       expect(volume).toHaveProperty("disabled", false);
@@ -4827,6 +5001,51 @@ it("shows only the current saved plan's resolved style through recipe reimports"
         beerjson: { ...stout.recipe.beerjson, style: { ...style, name: "Original recipe name" } },
       },
     },
+    {
+      ...batch,
+      recipe_revision: 13,
+      bjcp_style: {
+        edition: 2026,
+        family: "mead",
+        name: "Dry Mead",
+        name_ru: "Сухая медовуха",
+        code: "M1A",
+        official_url: "https://www.bjcp.org/style/2026/M1/M1A/",
+      },
+      effective_recipe: {
+        ...stout.recipe,
+        beerjson: {
+          ...stout.recipe.beerjson,
+          type: "mead",
+          style: { ...style, name: "Мёд с пасеки" },
+        },
+      },
+    },
+    {
+      ...batch,
+      recipe_revision: 14,
+      effective_recipe: {
+        ...stout.recipe,
+        beerjson: { ...stout.recipe.beerjson, style: { ...style, name: "Авторский стиль" } },
+      },
+    },
+    {
+      ...batch,
+      recipe_revision: 15,
+      effective_recipe: {
+        ...stout.recipe,
+        beerjson: {
+          ...stout.recipe.beerjson,
+          style: {
+            ...style,
+            name: "Авторский стиль",
+            style_guide: "Local",
+            category_number: undefined,
+            style_letter: undefined,
+          },
+        },
+      },
+    },
   ];
   const read = vi.fn(() => replies.shift());
   const callWS = vi.fn(async ({ type }: { type: string }) => {
@@ -4874,9 +5093,32 @@ it("shows only the current saved plan's resolved style through recipe reimports"
     expect(link?.getAttribute("href")).toBe(supported.official_url);
     expect(link?.textContent?.trim()).toBe("BJCP 18A");
   });
+  refresh();
+  const assertMead = (name: string) => {
+    expect(heading()?.textContent?.trim().replace(/\s+/g, " ")).toBe(name + " · BJCP M1A");
+    expect(heading()?.querySelector("a")?.getAttribute("href")).toBe(
+      "https://www.bjcp.org/style/2026/M1/M1A/",
+    );
+  };
+  await waitForUi(() => assertMead("Сухая медовуха"));
+  card.hass = { language: "en", connection, callWS: callWS as HomeAssistant["callWS"] };
+  await waitForUi(() => assertMead("Dry Mead"));
+  refresh();
+  await waitForUi(() => {
+    expect(heading()?.textContent?.trim().replace(/\s+/g, " ")).toBe("Авторский стиль · BJCP 18A");
+    expect(heading()?.querySelector("a")).toBeNull();
+  });
+  refresh();
+  await waitForUi(() => {
+    expect(heading()?.textContent?.trim()).toBe("Авторский стиль");
+    expect(heading()?.querySelector("a")).toBeNull();
+  });
   expect(callWS.mock.calls.map(([{ type }]) => type)).toEqual([
     "brewery/recipes/list",
     "brewery/batches/list",
+    "brewery/batches/get",
+    "brewery/batches/get",
+    "brewery/batches/get",
     "brewery/batches/get",
     "brewery/batches/get",
     "brewery/batches/get",
@@ -4884,21 +5126,24 @@ it("shows only the current saved plan's resolved style through recipe reimports"
 });
 
 it.each([
-  { language: "ru", additions: [], glass: "tumbler", label: "Вода" },
-  { language: "en", additions: [{ name: "Apple juice" }], glass: "highball", label: "Schorle" },
-  { language: "ru", additions: undefined, glass: "unknown", label: "Напиток" },
+  { language: "ru", glass: "tumbler", label: "Вода" },
+  { language: "en", glass: "tumbler", label: "Water" },
+  { language: "ru", glass: "highball", label: "Шорле" },
+  { language: "en", glass: "highball", label: "Schorle" },
+  { language: "ru", glass: "unknown", label: "Напиток" },
+  { language: "en", glass: "unknown", label: "Beverage" },
 ] as const)("keeps the drink label independent of carbonation for $label", async (scenario) => {
   const planned_at = "2026-12-19T20:17:42Z";
   const batch_id = "batch-soda";
-  const effective_recipe = {
-    ...stout.recipe,
-    beerjson: {
-      ...stout.recipe.beerjson,
-      type: "soda",
-      style: undefined,
-      ingredients: { fermentable_additions: scenario.additions },
-    },
-  };
+  const source = schorle.beerjson.recipes[0]!;
+  // Match the stored legacy soda with a grain fermentable from the v11 projection test.
+  const beerjson =
+    scenario.glass === "unknown"
+      ? { ...stout.recipe.beerjson, name: "Legacy soda", type: "soda", carbonation: 2.5 }
+      : scenario.glass === "tumbler"
+        ? { ...source, name: "Water", ingredients: { fermentable_additions: [] } }
+        : source;
+  const effective_recipe = { ...stout.recipe, beerjson };
   let carbonated = false;
   const callWS = vi.fn(async ({ type }: { type: string }) => {
     switch (type) {

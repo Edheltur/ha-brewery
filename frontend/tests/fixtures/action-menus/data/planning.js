@@ -318,6 +318,28 @@ export const planningHandlers = {
         ],
       }),
       recipe_name: recipe.beerjson.name,
+      ...(batchShopping && {
+        effective_recipe: {
+          ...recipe,
+          beerjson: {
+            ...recipe.beerjson,
+            name: window.fixture.longBatchHeading
+              ? "QA-R5-A · Кармелита " + "ДлинноеНазвание".repeat(4)
+              : "QA-R5-A · Кармелита",
+          },
+        },
+        bjcp_style: {
+          edition: 2021,
+          code: "16A",
+          name: window.fixture.longBatchHeading
+            ? "Sweet Stout " + "LongStyle".repeat(7)
+            : "Sweet Stout",
+          name_ru: window.fixture.longBatchHeading
+            ? "Сладкий стаут " + "ДлинныйСтиль".repeat(7)
+            : "Сладкий стаут",
+          official_url: "https://www.bjcp.org/style/2021/16/16A/",
+        },
+      }),
       completed_brew: batchStatus === "completed",
       ...(notesBeforeStart &&
         !params.has("notesUnavailable") && {
@@ -325,7 +347,7 @@ export const planningHandlers = {
         }),
       ...(batchStatus === "planned" && {
         ...(notesMode && { effective_recipe: scaledNotesRecipe }),
-        ...(!notesMode && numericEditors && { effective_recipe: recipe }),
+        ...(!notesMode && numericEditors && !batchShopping && { effective_recipe: recipe }),
         ...preparationFields(),
         edit_form: {
           schema: [

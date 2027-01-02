@@ -159,6 +159,78 @@ async function preparationLayout(page, card, openBatch) {
   for (const frame of rendered) assert.deepEqual(frame, baseline);
 }
 
+async function headingLayout(page, card, width, language) {
+  const title = card.locator(".recipe-heading h2");
+  const link = card.locator(".batch-subtitle a");
+  const measure = () =>
+    card.evaluate((host) => {
+      const root = host.shadowRoot;
+      const heading = root.querySelector(".recipe-heading");
+      const title = heading.querySelector("h2");
+      const subtitle = heading.querySelector(".batch-subtitle");
+      const tabs = root.querySelector(".batch-tabs");
+      const strip = tabs.shadowRoot.querySelector(".nav").getBoundingClientRect();
+      const selected = tabs.querySelector("[aria-selected=true]").getBoundingClientRect();
+      const bounds = heading.getBoundingClientRect();
+      const fits = (node) => {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        return [...range.getClientRects()].every(
+          (r) =>
+            r.left >= bounds.left - 1 &&
+            r.right <= bounds.right + 1 &&
+            r.top >= bounds.top - 1 &&
+            r.bottom <= bounds.bottom + 1,
+        );
+      };
+      return {
+        gap: tabs.getBoundingClientRect().top - bounds.top,
+        font: parseFloat(getComputedStyle(title).fontSize),
+        fits: fits(title) && fits(subtitle),
+        visibleTab: selected.left >= strip.left - 1 && selected.right <= strip.right + 1,
+        overflow: document.documentElement.scrollWidth > innerWidth,
+      };
+    });
+  const setFont = (size) =>
+    card.evaluate((host, size) => {
+      host.style.fontSize = size + "px";
+      host.style.setProperty("--ha-font-size-m", size + "px");
+    }, size);
+  assert.equal((await title.textContent()).trim(), "QA-R5-A · Кармелита");
+  assert.equal(await link.getAttribute("href"), "https://www.bjcp.org/style/2021/16/16A/");
+  assert.match(
+    await card.locator(".batch-subtitle").textContent(),
+    language === "ru" ? /Сладкий стаут\s*·\s*BJCP 16A/ : /Sweet Stout\s*·\s*BJCP 16A/,
+  );
+  await link.focus();
+  assert.equal(await link.evaluate((node) => node.matches(":focus")), true);
+  await setFont(14);
+  // Same QA-R5-A fixture at 14px measured 126px on master da85ea82.
+  const baseline = 126;
+  assert.ok((await measure()).gap <= baseline - 30);
+  await setFont(28);
+
+  await page.evaluate(() => {
+    fixture.longBatchHeading = true;
+    fixture.refreshPreparationWithIce(false);
+  });
+  await page.waitForFunction(() => typeof fixture.releasePreparationRead === "function");
+  await page.evaluate(() => fixture.releasePreparationRead());
+  await card.getByRole("heading", { name: /QA-R5-A.*ДлинноеНазвание/ }).waitFor();
+  await card.locator("#batch-tab-technology").click();
+  for (const cardWidth of [width, 760]) {
+    await page.setViewportSize({ width: cardWidth + 24, height: 900 });
+    await page.waitForFunction(
+      (node) => node.getBoundingClientRect().width === innerWidth - 24,
+      await card.elementHandle(),
+    );
+    const geometry = await measure();
+    assert.equal(geometry.font, 28);
+    assert.ok(geometry.fits && geometry.visibleTab && !geometry.overflow, JSON.stringify(geometry));
+  }
+  await page.setViewportSize({ width: width + 24, height: 900 });
+}
+
 async function preparation(page, card) {
   await card.locator("#batch-tab-technology").click();
   const tab = card.locator("#batch-panel-technology");
@@ -190,11 +262,12 @@ module.exports = async function batchShopping(page, url, width, language) {
     size: "28",
     lang: language,
   });
+  if ((width === 320) === (language === "en")) params.set("dark", "");
   await page.goto(new URL("?" + params, url).href);
   const card = page.locator("brewery-card");
   assert.equal(await card.evaluate((node) => node.getBoundingClientRect().width), width);
   await preparationLayout(page, card, () => card.locator(".batches ha-list-item-button").click());
-  await card.locator("#batch-tab-technology").click();
+  await headingLayout(page, card, width, language);
   const brew = card.locator(".brew-heading");
   const pencil = brew.locator("ha-icon-button");
   await pencil.getByRole("button").click();
