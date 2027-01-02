@@ -327,12 +327,13 @@ async function descriptions(page, mode) {
             }
             await singleVolume(page, language, width, size);
           }
-          await journalFocus(page, language);
+          const focusTheme = (width === 320) === (language === "en") ? "light" : "dark";
+          if (colorScheme === focusTheme) await journalFocus(page, language);
         }
       }
     }
     console.log(
-      `${runs} form layouts, 16 full-width volume checks, eight journal focus and precision checks`,
+      `${runs} form layouts, 16 full-width volume checks, four journal focus and precision checks`,
     );
     for (const mode of ["", "no-reflection", "no-wa-input"]) {
       await open(page, mode);

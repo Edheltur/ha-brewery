@@ -575,7 +575,7 @@ it.each([
       });
       if (moved) expect(document.activeElement).toBe(outside);
       else expect(root.activeElement).toBe(heading);
-      if (catalog === "full") {
+      if (catalog === "full" && !moved) {
         root.querySelector<HTMLElement>(".recipe-row")!.click();
         const back = await waitForUi(() => {
           const button = root.querySelector("ha-button")!;

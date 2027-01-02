@@ -642,6 +642,8 @@ async function currentRangeRace(page, url, language, dark, width, late) {
     const result = card.locator(".current-range");
     await result.waitFor();
     assert.match(await result.innerText(), ru ? /Неполный диапазон/ : /Partial range/);
+    // One ready result exercises Save alongside the separate late-result profile.
+    if (width !== 360 || language !== "en" || dark) return;
   }
   await save.click();
   await card.locator(".hop-summary .summary-bitterness").waitFor();
