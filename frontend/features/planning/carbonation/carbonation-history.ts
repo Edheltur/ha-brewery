@@ -2,6 +2,14 @@ import type { HomeAssistant } from "../../../websocket/home-assistant";
 import type { Commands } from "../../../websocket/models.jsonschema";
 
 type Session = NonNullable<Commands["brewery/carbonation/save"]["request"]["session"]>;
+export type FinalQuantity = "pressure_bar" | "temperature_c";
+
+export function correctedFinalValue(session: Session, key: FinalQuantity) {
+  const execution = session.process_execution;
+  const value = session.final_measurements?.[key];
+  if (execution && value !== execution.entries.at(-1)?.final_fact?.[key]) return value;
+}
+
 type Interval = NonNullable<Session["temperature_assignments"]>[number];
 type HistoryState = {
   state?: string;

@@ -167,10 +167,13 @@ const carbonationRoute = computed<CarbonationNavigation | undefined>(() => {
         !position?.sessionId &&
         ((previousStep === "method" && (nextStep === "mode" || nextStep === "new")) ||
           (previousStep === "mode" && nextStep === "new"));
+      const nestedEditor =
+        (previousStep === "journal" && target.editor?.kind === "fact" && target.editor.factId) ||
+        (previousStep === "equipment_history" && nextStep === "equipment");
       if (
         navigation.state.get().screen !== page ||
         !inView() ||
-        (position?.editor && !registrationStep) ||
+        (position?.editor && !registrationStep && !nestedEditor) ||
         (position?.sessionId
           ? target.sessionId !== position.sessionId || !target.editor
           : Boolean(target.sessionId && target.editor))

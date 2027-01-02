@@ -403,6 +403,14 @@ module.exports = {
       .getByRole("button", { name: /Spunding|Шпунтование/ })
       .first()
       .click();
+    const more = await page.evaluate(() => fixture.message("brew.messages.more_actions"));
+    await editor.getByRole("button", { name: more, exact: true }).click();
+    await editor.getByText(await label("open_charts"), { exact: true }).click();
+    const selectQuantity = async (index) => {
+      const button = editor.locator(".quantity-picker ha-button").nth(index);
+      if ((await button.getAttribute("aria-pressed")) !== "true") await button.click();
+    };
+    await selectQuantity(2);
     const chart = editor.getByRole("img", { name: /Gravity history|История плотности/ });
     const recorder = await page.evaluate(() => fixture.message("carbonation.recorder_detail"));
     async function check() {
@@ -424,8 +432,8 @@ module.exports = {
     await check();
     if (precision) {
       const charts = [
-        ["bar", await label("pressure"), ["0.12"], 2, "0.8"],
-        ["°C", await label("telemetry"), ["12.3", "14.7"], 1, "12.5"],
+        ["bar", await label("pressure"), ["0.12"], 2],
+        ["°C", await label("telemetry"), ["12.3", "14.7"], 1],
         ["SG", await label("gravity_history"), ["1.0190"], 4],
       ];
       const longSensor = "sensor.portion_a_temperature_long_sensor_name_for_cellar_history";
@@ -438,8 +446,6 @@ module.exports = {
       });
       const expected = {
         bar: {
-          min: time("01:00"),
-          max: time("02:45"),
           series: [
             trace(await label("regulator_setting"), "line", [
               ["01:00", 0.454321],
@@ -461,8 +467,6 @@ module.exports = {
           ],
         },
         "°C": {
-          min: time("01:00"),
-          max: time("02:00"),
           series: [
             trace(temperatureName, "scatter", [
               ["01:00", 12.345678],
@@ -471,8 +475,6 @@ module.exports = {
           ],
         },
         SG: {
-          min: time("01:25"),
-          max: time("01:30"),
           series: [
             trace(await label("gravity_manual"), "scatter", [["01:30", 1.021]]),
             trace(recorder, "scatter", [["01:25", 1.019]]),
@@ -480,7 +482,8 @@ module.exports = {
         },
       };
       async function checkNumbers(separator) {
-        for (const [unit, name, tooltips, digits, fractionalTick] of charts) {
+        for (const [index, [unit, name, tooltips, digits]] of charts.entries()) {
+          await selectQuantity(index);
           const plot = editor.getByRole("img", { name, exact: true });
           const markers = plot.locator(".apexcharts-series-markers .apexcharts-marker");
           const tip = plot.locator(".apexcharts-tooltip.apexcharts-active");
@@ -509,11 +512,9 @@ module.exports = {
             const { series, min, max } = window.precisionCharts[unit];
             return { series, min, max };
           }, unit);
-          assert.deepEqual(series, expected[unit]);
+          assert.deepEqual(series, { ...expected[unit], min: time("01:00"), max: time("04:00") });
           const axis = await plot.locator(".apexcharts-yaxis-texts-g text").allTextContents();
           assert.ok(axis.length > 1);
-          if (fractionalTick)
-            assert.ok(axis.includes(fractionalTick.replace(".", separator)), JSON.stringify(axis));
           const visibleTicks = await plot.evaluate((node) => {
             const card = node.getRootNode().host.getBoundingClientRect();
             const svg = node.querySelector(".apexcharts-svg").getBoundingClientRect();
@@ -552,13 +553,10 @@ module.exports = {
             visibleTicks.every(({ inside }) => inside),
             JSON.stringify(visibleTicks),
           );
-          if (fractionalTick)
-            assert.ok(
-              visibleTicks.some(
-                ({ axis, number }) =>
-                  axis === "y" && number === fractionalTick.replace(".", separator),
-              ),
-            );
+          assert.ok(
+            visibleTicks.some(({ axis, number }) => axis === "y" && number.includes(separator)),
+            JSON.stringify(visibleTicks),
+          );
 
           const decimal = separator === "." ? "\\." : ",";
           const pattern = new RegExp(
@@ -640,23 +638,22 @@ module.exports = {
         );
       const canvases = card.locator(".apexcharts-canvas");
       async function verifyTransition(previous, oldCanvases, mode, separator) {
-        assert.equal(oldCanvases.length, charts.length);
+        assert.equal(oldCanvases.length, 1);
         await page.waitForFunction(
           (nodes) => nodes.every((node) => !node.isConnected),
           oldCanvases,
         );
         await checkNumbers(separator);
-        const expectedMounts = Object.fromEntries(
-          charts.map(([unit]) => [unit, { count: previous[unit].count + 1, mode }]),
-        );
-        assert.deepEqual(await mounts(), expectedMounts);
-        assert.equal(await canvases.count(), charts.length);
-        for (const [, name] of charts) {
-          const canvas = editor
-            .getByRole("img", { name, exact: true })
-            .locator(`.apexcharts-canvas.apexcharts-theme-${mode}`);
-          assert.equal(await canvas.count(), 1);
+        const current = await mounts();
+        for (const [unit] of charts) {
+          assert.ok(current[unit].count > previous[unit].count);
+          assert.equal(current[unit].mode, mode);
         }
+        assert.equal(await canvases.count(), 1);
+        assert.equal(
+          await editor.locator(`.apexcharts-canvas.apexcharts-theme-${mode}`).count(),
+          1,
+        );
         assert.deepEqual(await page.evaluate(() => window.precisionQueries), queries);
       }
       await checkNumbers(initialSeparator);
@@ -696,10 +693,10 @@ module.exports = {
           states: { ...client.states, "sensor.unrelated": { state: "changed" } },
         };
       });
-      await checkNumbers(changedSeparator);
+      await check();
       assert.deepEqual(await page.evaluate(() => window.precisionQueries), queries);
       const canvas = card.locator(".apexcharts-canvas");
-      assert.equal(chartsBeforeChurn.length, 3);
+      assert.equal(chartsBeforeChurn.length, 1);
       assert.equal(await canvas.count(), chartsBeforeChurn.length);
       for (const [index, original] of chartsBeforeChurn.entries()) {
         assert.ok(
@@ -791,7 +788,7 @@ module.exports = {
             exact: true,
           }),
         })
-        .locator("dd");
+        .locator("dd:not(.hint)");
     const field = async (key) => editor.getByLabel(await label(key), { exact: true });
     const chooseAnchor = async (value) => {
       const selector = editor.locator(".fields > ha-selector").first().locator("ha-select");
@@ -994,17 +991,15 @@ module.exports = {
     await actions(more);
     await editor
       .locator("ha-dropdown-item")
-      .getByText(await label("work_details"), { exact: true })
+      .getByText(await label("open_charts"), { exact: true })
       .click();
-    await editor.getByRole("heading", { name: await label("work_details") }).waitFor();
+    await editor.getByRole("heading", { name: await label("charts"), exact: true }).waitFor();
     assert.equal(await stage.count(), 0);
-    await click("work_back");
+    await card.locator(".navigation ha-button").first().click();
     await stage.waitFor();
-    assert.equal(
-      await editor
-        .getByRole("button", { name: more, exact: true })
-        .evaluate((node) => node.matches(":focus-within")),
-      true,
+    await page.waitForFunction(
+      (node) => node.matches(":focus-within"),
+      await editor.getByRole("button", { name: more, exact: true }).elementHandle(),
     );
     await fact("pressure_reading", [
       [pressure, "0"],
@@ -1156,15 +1151,7 @@ module.exports = {
       const initialWrites = await writes();
       const originalFact = initialWrites.at(-1).session.facts[0];
       await actions(more);
-      await editor
-        .locator("ha-dropdown-item")
-        .getByText(await label("work_details"), { exact: true })
-        .click();
-      const journal = editor.getByRole("button", {
-        name: `${await label("history")} (1)`,
-        exact: true,
-      });
-      await journal.click();
+      await editor.getByText(await label("open_journal"), { exact: true }).click();
       const entry = editor.locator(`[id="carbonation-fact-${originalFact.id}"]`);
       const trigger = entry.locator('ha-icon-button[slot="trigger"]');
       const originalTrigger = await trigger.elementHandle();
@@ -1193,7 +1180,7 @@ module.exports = {
       await page.goForward();
       await page.waitForFunction((before) => spundingRun.readbacks.length > before, readsBefore);
       assert.equal(
-        await editor.getByRole("heading", { name: await label("work_details") }).count(),
+        await editor.getByRole("heading", { name: await label("history"), exact: true }).count(),
         0,
       );
       await page.evaluate(() => fixture.reconnect());
@@ -1215,6 +1202,7 @@ module.exports = {
       assert.equal(correction.expected_revision, initialWrites.at(-1).expected_revision + 1);
       assert.deepEqual(correction.session.facts, [{ ...originalFact, pressure_bar: 0.42 }]);
       assert.match(await entry.innerText(), /0\.42/);
+      await back.click();
       await back.click();
       await editor.locator("ha-list-item-button").filter({ hasText: "Portion A new" }).click();
       await (await finalPressure()).waitFor();

@@ -74,14 +74,13 @@ module.exports = {
     const own = choices.filter({ hasText: "Own valve" });
     const free = choices.filter({ hasText: "Free valve" });
     const dialog = page.locator("brewery-delete-dialog");
-    const journal = editor.locator("ha-expansion-panel").filter({
-      has: page.locator(".journal-entry"),
-    });
-    const journalRow = (id) => journal.locator(`[id="carbonation-fact-${id}"]`);
-    const openJournal = async (count) =>
-      journal
-        .getByRole("button", { name: `${await label("history")} (${count})`, exact: true })
-        .click();
+    const journal = editor.locator("ul.journal");
+    const journalRow = (id) => editor.locator(`[id="carbonation-fact-${id}"]`);
+    const openJournal = async (count) => {
+      await sessionAction("open_journal");
+      await editor.getByRole("heading", { name: await label("history"), exact: true }).waitFor();
+      assert.equal(await editor.locator(".journal-entry").count(), count);
+    };
     async function factAction(id, key, kind = "pressure_reading") {
       const row = journalRow(id);
       const name = await row.locator("ha-icon-button").evaluate((node) => node.label);
@@ -218,7 +217,9 @@ module.exports = {
       );
     }
     await catalogBatch("a");
+    await sessionAction("equipment_group");
     const summary = editor.locator("p").filter({ hasText: "Own valve" });
+    await summary.waitFor();
     assert.equal(await summary.count(), 1);
     assert.ok(
       await summary.evaluate((node, size) => {
@@ -231,6 +232,7 @@ module.exports = {
         );
       }, fontSize),
     );
+    await card.locator(".navigation ha-button").first().click();
     await card.locator(".navigation ha-button").first().click();
     await row("second-a").click();
     await card.locator(".navigation ha-button").first().click();
@@ -373,6 +375,7 @@ module.exports = {
     await page.waitForFunction(() =>
       document.querySelector("brewery-card").shadowRoot.activeElement?.matches("h4[tabindex='-1']"),
     );
+    await card.locator(".navigation ha-button").first().click();
     await deletePrompt("delete", "escape");
     await deletePrompt("delete", "cancel");
     assert.equal((await writes()).length, 7);
@@ -578,10 +581,12 @@ module.exports = {
         pressure_after_bar: 0,
       });
       assert.equal(new Date(correction.facts.at(-1).at).toISOString(), "2026-10-24T02:30:24.000Z");
+      await card.locator(".navigation ha-button").first().click();
       await click("co2_added");
       await (await pressureField("pressure_before")).fill("0,8");
       await (await pressureField("pressure_after")).fill("1,2");
       await save(gasWrite.expected_revision + 2, "co2_added");
+      await openJournal(2);
       const times = line.locator("time");
       assert.equal(await times.count(), 2);
       assert.equal(new Set(await times.allTextContents()).size, 2);

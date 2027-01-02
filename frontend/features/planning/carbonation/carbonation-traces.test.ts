@@ -135,6 +135,11 @@ const detailed = {
 const raw = { [entity]: [{ lu: Date.parse(at) / 1000, s: "1.019" }] };
 const bucket = { start: Date.parse(start), end: Date.parse(start) + 3600000, mean: 1.024 };
 
+async function quantity(root: HTMLElement, index: number) {
+  root.querySelectorAll<HTMLElement>(".quantity-picker ha-button")[index]!.click();
+  await settleChart();
+}
+
 function mountGravity(independentContext = false, keepMounted = false) {
   draw.mockClear();
   const batch = {
@@ -194,6 +199,9 @@ function mountGravity(independentContext = false, keepMounted = false) {
       return () =>
         keepMounted || visible.value
           ? h(CarbonationTraces, {
+              onVnodeMounted: () => {
+                void quantity(root, 2);
+              },
               visible: visible.value,
               session: session.value,
               regulator: [],
@@ -392,7 +400,11 @@ it.each(["user", "session", "reconnect"] as const)(
     await vi.waitFor(() => expect(ui.calls(history)).toHaveLength(1));
     if (change === "user")
       ui.client.value = { ...ui.client.value, user: { id: "second", is_admin: false } };
-    if (change === "session") ui.session.value = { ...ui.session.value, id: "next" };
+    if (change === "session") {
+      ui.session.value = { ...ui.session.value, id: "next" };
+      await nextTick();
+      await quantity(ui.root, 2);
+    }
     if (change === "reconnect") {
       ui.connection.connected = false;
       ui.connection.dispatchEvent(new Event("disconnected"));
@@ -598,12 +610,10 @@ it("shares the session interval and plots edited finals independently of late hi
   const trace = (x: string, y: number) =>
     expect.objectContaining({ data: [{ x: Date.parse(x), y }] });
 
-  await vi.waitFor(() => {
-    expect(
-      draw.mock.calls.map(([{ yaxis }]) => (Array.isArray(yaxis) ? undefined : yaxis?.title?.text)),
-    ).toEqual(expect.arrayContaining(["bar", "°C"]));
-  });
-  expect(chart("°C")?.xaxis).toMatchObject(range(ended));
+  await vi.waitFor(() => expect(chart("bar")).toBeDefined());
+  await quantity(root, 1);
+  expect(root.querySelectorAll('[role="img"]')).toHaveLength(1);
+  await vi.waitFor(() => expect(chart("°C")?.xaxis).toMatchObject(range(ended)));
   expect(chart("bar")).toMatchObject({
     chart: { zoom: { enabled: false }, selection: { enabled: false } },
     xaxis: { ...range(ended), type: "numeric", tickAmount: 2 },
@@ -648,7 +658,7 @@ it("shares the session interval and plots edited finals independently of late hi
   };
   await vi.waitFor(() => expect(chart("°C")?.xaxis).toMatchObject(range(corrected)));
   expect(root.querySelectorAll('[role="img"]')).toHaveLength(1);
-  await vi.waitFor(() => expect(root.textContent).toContain("Замер давления · 0,8 бар"));
+  expect(root.textContent).not.toContain("Замер давления · 0,8 бар");
   expect(chart("°C")?.series).toContainEqual(trace(corrected, 5));
 
   callWS.mockClear();
@@ -682,6 +692,9 @@ it("shares the session interval and plots edited finals independently of late hi
       { id: "t-2", kind: "temperature_reading", at: gas, temperature_c: 20 },
     ],
   };
+  await nextTick();
+  await quantity(root, 1);
+  await quantity(root, 2);
   await vi.waitFor(() => expect(chart("SG")?.xaxis).toMatchObject({ min: Date.parse(started) }));
   const end = chart("SG")?.xaxis?.max ?? 0;
   expect(end).toBeGreaterThanOrEqual(opened);
@@ -755,13 +768,15 @@ it("keeps a shared interval on display redraws and late calculations", async () 
     root.remove();
   });
   async function check(end: number) {
-    await vi.waitFor(() => {
-      const charts = draw.mock.calls.slice(-3).map(([chart]) => chart);
-      expect(
-        charts.map(({ yaxis }) => (Array.isArray(yaxis) ? undefined : yaxis?.title?.text)),
-      ).toEqual(expect.arrayContaining(["bar", "°C", "SG"]));
-      for (const chart of charts) expect(chart.xaxis).toMatchObject({ min: started, max: end });
-    });
+    for (const [index, unit] of ["bar", "°C", "SG"].entries()) {
+      await quantity(root, index);
+      await vi.waitFor(() => {
+        const chart = draw.mock.lastCall?.[0];
+        expect(chart?.yaxis).toMatchObject({ title: { text: unit } });
+        expect(chart?.xaxis).toMatchObject({ min: started, max: end });
+        expect(root.querySelectorAll('[role="img"]')).toHaveLength(1);
+      });
+    }
   }
   const snapshot = clock;
   await check(snapshot);
@@ -888,8 +903,9 @@ it.each(["visible sample", "reconnect", "replacement"])(
       await settleChart();
       expect(requests(history).at(-1)?.end_time).toBe(new Date(clock).toISOString());
       expect(requests(calculate).at(-1)?.temperatures_c).toEqual([7]);
-      expect(root.textContent).toMatch(/Recorded states.*7 °C/);
       expect(root.textContent).toMatch(/0\.7 bar/);
+      await quantity(root, 1);
+      expect(root.textContent).toMatch(/Recorded states.*7 °C/);
       expect(draw).not.toHaveBeenCalled();
       visible.value = false;
       await settleChart();
@@ -943,8 +959,9 @@ it.each(["visible sample", "reconnect", "replacement"])(
     expect(requests(calculate).at(-1)?.temperatures_c).toEqual([8]);
     held.resolve({ [sensor]: [{ lu: (started + step) / 1000, s: "7" }] });
     await settleChart();
-    expect(root.textContent).toMatch(/Recorded states.*8 °C/);
     expect(root.textContent).toMatch(/0\.8 bar/);
+    await quantity(root, 1);
+    expect(root.textContent).toMatch(/Recorded states.*8 °C/);
     expect(root.textContent).not.toMatch(/Recorded states.*7 °C/);
     expect(draw).not.toHaveBeenCalled();
     expect(requests(history)).toHaveLength(3);
@@ -1019,6 +1036,9 @@ it("keeps an unknown sensor update and its estimate separate from the history th
     expect(root.textContent).toContain(
       "Pressure estimate from saved temperature at event time (HA update time unknown) · 1.2 bar",
     );
+  });
+  await quantity(root, 1);
+  await vi.waitFor(() => {
     expect(root.textContent).toContain("Manual beer temperature · 6 °C");
     expect(root.textContent).toContain("Cellar probe · HA update · 9 °C");
     expect(root.textContent).toContain(
@@ -1044,13 +1064,18 @@ it("keeps an unknown sensor update and its estimate separate from the history th
     draw.mock.calls.findLast(
       ([{ yaxis }]) => !Array.isArray(yaxis) && yaxis?.title?.text === unit,
     )?.[0];
+  await quantity(root, 0);
   await vi.waitFor(() => {
-    expect(plots()).toHaveLength(2);
+    expect(plots()).toHaveLength(1);
     expect(last("bar")?.series).toContainEqual({
       name: "Pressure estimate from saved temperature at event time (HA update time unknown)",
       type: "scatter",
       data: [{ x: Date.parse(later), y: 1.2 }],
     });
+  });
+  await quantity(root, 1);
+  await vi.waitFor(() => {
+    expect(plots()).toHaveLength(1);
     expect(last("°C")?.series).toContainEqual({
       name: "Cellar probe · Saved temperature at event time (HA update time unknown)",
       type: "scatter",
@@ -1090,4 +1115,115 @@ it("ties the SG freshness warning to usable Recorder data independently of tempe
   expect([ui.calls(history).length, ui.calls(stats).length, ui.calls(lookup).length]).toEqual(
     reads,
   );
+});
+
+it("uses the pinned check time for a single zero pressure and keeps its snapshot after corrections", async () => {
+  draw.mockClear();
+  const snapshotEnd = "2026-12-29T14:32:00Z";
+  const reading = { id: "p", kind: "pressure_reading" as const, at, pressure_bar: 0 };
+  const entry = {
+    id: "end",
+    stage: "completed",
+    at: snapshotEnd,
+    command: "finish",
+    skipped: [],
+    final_fact: reading,
+  };
+  const session = shallowRef<Session>({
+    id: "portion",
+    method: "forced",
+    started_at: start,
+    ended_at: snapshotEnd,
+    process_execution: {
+      process: {} as NonNullable<Session["process_execution"]>["process"],
+      entries: [entry],
+    },
+    facts: [reading],
+    final_measurements: { pressure_bar: 0 },
+  });
+  const root = document.body.appendChild(document.createElement("main"));
+  const app = createApp({
+    setup() {
+      provideRecipeScreenUi(
+        () =>
+          ({
+            language: "en",
+            config: { time_zone: "UTC" },
+            callWS: async () => ({}),
+          }) as HomeAssistant,
+      );
+      return () => h(CarbonationTraces, { session: session.value, regulator: [] });
+    },
+  });
+  app.mount(root);
+  onTestFinished(() => {
+    app.unmount();
+    root.remove();
+  });
+  const values = () =>
+    [...root.querySelectorAll(".chart-values li")].map((row) => ({
+      label: row.textContent?.trim(),
+      at: row.querySelector("time")?.dateTime,
+    }));
+  const final = {
+    label: expect.stringMatching(/(?:Final gauge pressure|final_pressure_value) · 0 /),
+    at: new Date(at).toISOString(),
+  };
+  await settleChart();
+  expect(values()).toEqual([final]);
+  expect(draw).not.toHaveBeenCalled();
+  session.value = { ...session.value, final_measurements: { pressure_bar: 0.7, temperature_c: 6 } };
+  await nextTick();
+  const correction = () => root.querySelector(".corrected-final");
+  expect(values()).toEqual([final]);
+  expect(correction()?.textContent).toMatch(
+    /(?:Corrected final value|corrected_final_value) · 0[.,]7 /,
+  );
+  expect(correction()?.querySelector("time")).toBeNull();
+  expect(draw).not.toHaveBeenCalled();
+
+  await quantity(root, 1);
+  expect(values()).toEqual([]);
+  expect(correction()?.textContent).toMatch(/ · 6 °C/);
+  expect(correction()?.querySelector("time")).toBeNull();
+
+  const sensorReading = {
+    ...reading,
+    temperature_c: 4,
+    temperature_assignment_id: "beer",
+    temperature_at: start,
+  };
+  session.value = {
+    ...session.value,
+    process_execution: {
+      ...session.value.process_execution!,
+      entries: [{ ...entry, final_fact: sensorReading }],
+    },
+    facts: [sensorReading],
+    temperature_assignments: [{ id: "beer", source_id: "sensor.beer", started_at: start }],
+  };
+  await nextTick();
+  expect(values()).toEqual([
+    {
+      label: expect.stringMatching(/ · 4 °C .*sensor\.beer/s),
+      at: new Date(start).toISOString(),
+    },
+  ]);
+  expect(correction()?.textContent).toMatch(/ · 6 °C/);
+  expect(correction()?.textContent).not.toContain("sensor.beer");
+  expect(correction()?.querySelector("time")).toBeNull();
+  expect(draw).not.toHaveBeenCalled();
+
+  await quantity(root, 0);
+  session.value = { ...session.value, facts: [{ ...reading, pressure_bar: 1 }] };
+  await nextTick();
+  expect(values()).toEqual([
+    { label: expect.stringMatching(/(?:Pressure reading|pressure_reading) · 1 /), at: final.at },
+    final,
+  ]);
+  expect(draw).not.toHaveBeenCalled();
+  session.value = { ...session.value, facts: [] };
+  await nextTick();
+  expect(values()).toEqual([final]);
+  expect(draw).not.toHaveBeenCalled();
 });

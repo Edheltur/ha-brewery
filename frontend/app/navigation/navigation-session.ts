@@ -20,6 +20,7 @@ import type { HistoryBinding } from "./navigation-history";
 import {
   processFormCommands,
   sessionEditors,
+  sessionPages,
   type CarbonationPosition,
 } from "../../features/planning/carbonation/carbonation-navigation";
 
@@ -49,7 +50,7 @@ function safeCarbonation(value: unknown): CarbonationPosition | undefined {
   }
   const { sessionId } = position;
   if (position.editor === undefined) return { sessionId };
-  const kind = sessionEditors.find((kind) => kind === editor?.kind);
+  const kind = [...sessionEditors, ...sessionPages].find((kind) => kind === editor?.kind);
   if (kind) return { sessionId, editor: { kind } };
   const command = processFormCommands.find((command) => command === editor?.command);
   if (editor?.kind === "transition" && command && id(editor.entryId))
@@ -241,7 +242,16 @@ function decodeStack(
       (nested.carbonation.sessionId && nested.carbonation.editor
         ? previousNested?.planningKey !== nested.planningKey ||
           previousNested.carbonation.sessionId !== nested.carbonation.sessionId ||
-          previousNested.carbonation.editor !== undefined
+          (previousNested.carbonation.editor !== undefined &&
+            !(
+              previousNested.carbonation.editor.kind === "journal" &&
+              nested.carbonation.editor.kind === "fact" &&
+              nested.carbonation.editor.factId
+            ) &&
+            !(
+              previousNested.carbonation.editor.kind === "equipment_history" &&
+              nested.carbonation.editor.kind === "equipment"
+            ))
         : root !== offset - 1 &&
           !(
             !nested.carbonation.sessionId &&

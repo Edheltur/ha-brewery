@@ -404,10 +404,18 @@ function mount(
   };
 }
 
-function selectFactAction(entry: Element, value: "edit" | "delete" | "details" | "priming_note") {
+function selectFactAction(
+  entry: Element,
+  value: "edit" | "delete" | "details" | "priming_note" | "journal" | "equipment_history",
+) {
   const dropdown = entry.querySelector("ha-dropdown");
   expect(dropdown).toBeTruthy();
   dropdown!.dispatchEvent(new CustomEvent("wa-select", { detail: { item: { value } } }));
+}
+
+async function openJournal(ui: ReturnType<typeof mount>) {
+  selectFactAction(ui.root.querySelector(".more-actions")!, "journal");
+  await nextTick();
 }
 
 it("waits for HA controls, reports registration failure and recovers on late definition", async () => {
@@ -1180,11 +1188,13 @@ it("shows regional pressure, temperature and gravity in the completed spunding s
   ui.client.value = { ...ui.client.value, locale: { number_format: "decimal_comma" } };
   await ui.click(/^A$/);
   const scope = ui.root.querySelector("fieldset.carbonation")!;
-  const history = () =>
-    [...scope.querySelectorAll("ha-expansion-panel li")].map((item) => item.textContent);
+  const history = () => [...scope.querySelectorAll(".journal li")].map((item) => item.textContent);
   await vi.waitFor(() => {
     expect(metricValue(scope, "Final gauge pressure")).toBe("0,12 bar");
     expect(metricValue(scope, "Final beer temperature")).toBe("12,3 °C");
+  });
+  await openJournal(ui);
+  await vi.waitFor(() => {
     expect(history()).toEqual(
       expect.arrayContaining([
         expect.stringContaining("0,12 bar"),
@@ -1195,6 +1205,7 @@ it("shows regional pressure, temperature and gravity in the completed spunding s
   });
   ui.client.value = { ...ui.client.value, locale: { number_format: "comma_decimal" } };
   await vi.waitFor(() => expect(history().join(" ")).toContain("1.0210"));
+  await ui.click(/^Back$/);
   expect(metricValue(scope, "Final gauge pressure")).toBe("0.12 bar");
   expect(ui.writes()).toHaveLength(0);
   expect(ui.rows.get("A")).toEqual([entry]);
@@ -1724,7 +1735,9 @@ it.each([
       pressure_bar: 0.7,
       spunding_assignment_id: "assignment-b",
     });
+    await openJournal(ui);
     expect(ui.root.querySelector("li")?.textContent).toContain("Valve");
+    await ui.click(/^Back$/);
     await ui.click(new RegExp(`^${label}$`));
     await toggle("Record through Home Assistant", false);
     await toggle("Record now", false);
@@ -1754,6 +1767,7 @@ it.each([
       expect(saved).toMatchObject({ kind, pressure_bar: 0.8 });
       expect(saved?.spunding_assignment_id).toBe(assignment);
       expect(Date.parse(saved!.at)).toBe(Date.parse(`${time}+05:00`));
+      await openJournal(ui);
       const entry = [...ui.root.querySelectorAll("li")].find(
         (item) => Date.parse(item.querySelector("time")?.dateTime ?? "") === Date.parse(saved!.at),
       );
@@ -1776,6 +1790,7 @@ it.each([
         ...saved,
         pressure_bar: 0.9,
       });
+      await ui.click(/^Back$/);
     }
     expect(ui.writes()).toHaveLength(1 + 2 * readings.length);
   },
@@ -2162,7 +2177,10 @@ it("selects only the designated fermentation and never treats cached SG as a new
   await vi.waitFor(() =>
     expect(ui.root.textContent).toContain("Physical sample freshness unknown"),
   );
+  selectFactAction(ui.root.querySelector(".more-actions")!, "equipment_history");
+  await nextTick();
   expect(ui.root.textContent).toContain("Fermentation of this portion · Portion A");
+  await ui.click(/^Back$/);
   expect(ui.root.textContent).not.toContain("1.011");
   expect(ui.root.textContent).toContain("sensor.a_sg");
   const readsBeforeRename = ui.callWS.mock.calls.length;
@@ -2304,9 +2322,11 @@ it("uses the current assignment interval for temperature and clears obsolete pre
   await ui.click(/^Save$/);
   await vi.waitFor(() => expect(ui.root.textContent).toContain("0.49 bar"));
   publish("20", started, "sensor.other_beer");
+  selectFactAction(ui.root.querySelector(".more-actions")!, "equipment_history");
   await ui.click(/^Change equipment$/);
   await selectPriming(ui, "beer-temperature-sensor", "sensor.other_beer");
   await ui.click(/^Save$/);
+  await ui.click(/^Back$/);
   await vi.waitFor(() => expect(ui.root.textContent).toContain("1.23 bar"));
   expect(ui.rows.get("A")![0]?.temperature_assignments?.at(-1)?.source_id).toBe(
     "sensor.other_beer",
@@ -2382,10 +2402,12 @@ it.each(["forced", "spunding"] as const)(
         temperature_assignment_id: "A",
         temperature_at: date("14:20"),
       });
+      await openJournal(ui);
       const pressureEntry = ui.root.querySelector("li");
       expect(pressureEntry?.textContent).toMatch(/20 °C · Keg probe +· Updated in HA at 2:20 PM/);
       expect(pressureEntry?.textContent).not.toContain("sensor.a");
       expect(pressureEntry?.querySelector("time")?.dateTime).toMatch(/09:30:00/);
+      await ui.click(/^Back$/);
       const assertCurrent = async () => {
         await vi.waitFor(() =>
           expect(metricValue(ui.root, "Equilibrium gauge pressure")).toBe("0.35 bar"),
@@ -2430,7 +2452,9 @@ it.each(["forced", "spunding"] as const)(
         expect(ui.root.textContent).not.toMatch(
           /Equilibrium gauge pressure|Latest gauge pressure reading|Deviation at the measured temperature|Above the declared/,
         );
+        await openJournal(ui);
         expect(ui.root.querySelector("li")?.textContent).toContain("Pressure reading");
+        await ui.click(/^Back$/);
       };
       await assertClosed();
       await ui.click(/^All sessions$/);
@@ -2472,13 +2496,17 @@ it("recomputes the manual temperature after correcting time and deleting a fact"
     [...ui.root.querySelectorAll(".journal-entry")].find((item) =>
       item.textContent?.includes("20 °C"),
     );
+  await openJournal(ui);
   selectFactAction(correction()!, "edit");
   await nextTick();
   ui.input(/^Time of action$/, "2026-12-26T14:04");
   await ui.click(/^Save$/);
+  await ui.click(/^Back$/);
   await vi.waitFor(() => expect(summary()).toMatch(/Beer temperature20 °C Manual reading/));
+  await openJournal(ui);
   selectFactAction(correction()!, "delete");
   await ui.click(/^Confirm entry deletion$/);
+  await ui.click(/^Back$/);
   await vi.waitFor(() => expect(summary()).toMatch(/Beer temperature4 °C Manual reading/));
 });
 
@@ -2590,11 +2618,13 @@ it.each(["before opening", "during the opening read", "with a changed assignment
         `Deviation at the measured temperature · ${deviation} bar`,
       );
     });
+    await openJournal(ui);
     expect(
       [...ui.root.querySelectorAll("li")].some((item) =>
         item.textContent?.includes(`${newest} bar`),
       ),
     ).toBe(true);
+    await ui.click(/^Back$/);
     expect(readCount()).toBe(expectedReads);
     publish(1.1, 12);
     await vi.waitFor(() =>
@@ -2834,7 +2864,7 @@ it.each([undefined, "valve-assignment"])(
       started_at: "2026-12-26T09:15:00Z",
       ended_at: "2026-12-26T09:31:00Z",
       target_vols: 1.9,
-      final_measurements: { pressure_bar: 0.6, temperature_c: 4 },
+      final_measurements: { pressure_bar: 0.6, temperature_c: 6 },
       spunding_assignments: [
         {
           id: "valve-assignment",
@@ -2874,6 +2904,19 @@ it.each([undefined, "valve-assignment"])(
         },
       ],
     };
+    entry.process_execution = {
+      process: {} as NonNullable<Row["process_execution"]>["process"],
+      entries: [
+        {
+          id: "finish",
+          stage: "completed",
+          at: entry.ended_at!,
+          command: "finish",
+          skipped: [],
+          final_fact: entry.facts![0]!,
+        },
+      ],
+    };
     const ui = mount([entry]);
     ui.client.value = {
       ...ui.client.value,
@@ -2881,15 +2924,24 @@ it.each([undefined, "valve-assignment"])(
     };
     await ui.click(/^A$/);
     const event = (index: number) =>
-      ui.root.querySelectorAll(".journal-content")[index]!.textContent!.replace(/\s+/g, " ").trim();
+      ui.root
+        .querySelectorAll('[id^="carbonation-fact-"] .journal-content')
+        [index]!.textContent!.replace(/\s+/g, " ")
+        .trim();
     await vi.waitFor(() => expect(ui.root.textContent).toContain("16 min"));
     expect(metricValue(ui.root, "Target")).toBe("1,9 vols");
     expect(metricValue(ui.root, "Final gauge pressure")).toBe("0,6 bar");
+    const finalTemperature = metric(ui.root, "Final beer temperature");
+    expect(metricValue(ui.root, "Final beer temperature")).toBe("6 °C");
+    expect(finalTemperature?.querySelector(".hint")?.textContent?.trim()).toBe(
+      "Corrected final value",
+    );
+    await openJournal(ui);
     expect(event(0)).toMatch(/^CO₂ added14:30 · 0,8 → 1,2 bar/);
     expect(event(1)).toMatch(/^CO₂ added14:27$/);
     expect(event(2)).toContain("after 0,6 bar");
     expect(event(3)).toContain("before 0 bar");
-    const entryMenu = ui.root.querySelectorAll(".journal-entry")[4]!;
+    const entryMenu = ui.root.querySelector("#carbonation-fact-reading")!;
     expect(entryMenu.querySelector("ha-icon-button")?.getAttribute("label")).toMatch(
       /Pressure reading.*14:24/,
     );
@@ -2933,11 +2985,13 @@ it.each([
       locale: { time_format: "24", number_format: "language" },
     };
     await ui.click(/^A$/);
+    await openJournal(ui);
     const times = [...ui.root.querySelectorAll("li time")].map((node) => node.textContent);
     expect(times.map((time) => time?.replace(/, (?=\d{2}:)/, " "))).toEqual([
       label.replace(/, (?=\d{2}:)/, " "),
       "Dec 31, 2026 23:59",
     ]);
+    await ui.click(/^Back$/);
     await vi.waitFor(() => expect(ui.root.textContent).toContain(duration));
   },
 );
@@ -3058,13 +3112,17 @@ it("projects equal-time regulator facts and updates the setting after correcting
     [...ui.root.querySelectorAll(".journal-entry")].find((item) =>
       item.textContent?.includes("Regulator setting"),
     )!;
+  await openJournal(ui);
   selectFactAction(settingEntry(), "edit");
   await nextTick();
   ui.input(/^Time of action$/, "2026-12-26T12:02");
   await ui.click(/^Save$/);
+  await ui.click(/^Back$/);
   await vi.waitFor(() => expect(value()).toBe("0 bar"));
+  await openJournal(ui);
   selectFactAction(settingEntry(), "delete");
   await ui.click(/^Confirm entry deletion$/);
+  await ui.click(/^Back$/);
   await vi.waitFor(() => expect(value()).toBe("Regulator disconnected"));
 });
 
@@ -3851,7 +3909,7 @@ it("starts and confirms a pinned priming portion through the offered stages", as
   ui.input(/^Target/, "2.4");
   await ui.click(/^Start$/);
   await vi.waitFor(() => expect(ui.root.textContent).toContain("Primer addition"));
-  primingScreen("Primer addition", "Unknown", ["details"], ["Confirm primer addition"]);
+  primingScreen("Primer addition", "Unknown", ["journal", "details"], ["Confirm primer addition"]);
   expect(ui.root.textContent).toContain("limited validation");
   selectFactAction(ui.root.querySelector(".more-actions")!, "details");
   await nextTick();
@@ -3888,7 +3946,12 @@ it("starts and confirms a pinned priming portion through the offered stages", as
   await ui.click(/^Confirm primer addition$/);
   await ui.click(/^Read saved session$/);
   await vi.waitFor(() => expect(metricValue(ui.root, "Added")).toBe("0 g"));
-  primingScreen("Conditioning", "0 g", ["details", "priming_mass"], ["Check carbonation"]);
+  primingScreen(
+    "Conditioning",
+    "0 g",
+    ["journal", "details", "priming_mass"],
+    ["Check carbonation"],
+  );
   const addition = row!.process_execution!.entries[1]!;
   expect(addition.at).toBe("2026-12-27T14:02:00.000Z");
   const confirms = ui.callWS.mock.calls
@@ -3901,7 +3964,7 @@ it("starts and confirms a pinned priming portion through the offered stages", as
   primingScreen(
     "Checking",
     "0 g",
-    ["details", "priming_mass"],
+    ["journal", "details", "priming_mass"],
     ["Finish", "Continue conditioning"],
   );
   const lastResult = ui.callWS.mock.results.at(-1)?.value;
@@ -3912,6 +3975,18 @@ it("starts and confirms a pinned priming portion through the offered stages", as
   await vi.waitFor(() => expect(ui.button(/^Finish$/)).toBeUndefined());
   expect(ui.root.querySelector("brewery-transition-dialog")).toBeNull();
   expect(ui.button(/^Finish$/)).toBeUndefined();
+  await openJournal(ui);
+  expect(
+    [...ui.root.querySelectorAll(".journal-entry strong")].map((node) => node.textContent?.trim()),
+  ).toEqual([
+    "Completed",
+    "Checking",
+    "Conditioning",
+    "Checking",
+    "Conditioning",
+    "Primer addition",
+  ]);
+  expect(ui.root.querySelector(".journal-entry ha-dropdown")).toBeNull();
   expect(step).toBe(6);
   expect(ui.writes()).toHaveLength(0);
 });

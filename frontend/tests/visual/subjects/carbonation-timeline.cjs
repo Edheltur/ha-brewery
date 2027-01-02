@@ -165,33 +165,49 @@ module.exports = async function timeline(page, url, width, language, name, profi
   await card.locator(".batches ha-list-item-button").first().click();
   await card.locator("#batch-tab-carbonation").click();
   const editor = card.locator("fieldset.carbonation");
-  // The catalog fixture has no session summary. Opening and cancelling the
-  // editor loads the authoritative session list through the normal entry point.
-  for (const key of ["new", "cancel"]) {
-    const label = await page.evaluate((key) => fixture.message("carbonation." + key), key);
-    await editor.getByRole("button", { name: label, exact: true }).click();
-  }
+  const label = (key) => page.evaluate((key) => fixture.message(`carbonation.${key}`), key);
+  const more = await page.evaluate(() => fixture.message("brew.messages.more_actions"));
+  const back = card.locator(".navigation ha-button").first();
+  // Load the authoritative session list by opening and leaving the method picker.
+  await editor.getByRole("button", { name: await label("new"), exact: true }).click();
+  await editor.locator("[data-choice]").first().waitFor();
+  await back.click();
+  const openPage = async (key) => {
+    await editor.getByRole("button", { name: more, exact: true }).click();
+    await editor.getByText(await label(key), { exact: true }).click();
+  };
+  const quantity = async (index) => {
+    const button = editor.locator(".quantity-picker ha-button").nth(index);
+    if ((await button.getAttribute("aria-pressed")) !== "true") await button.click();
+  };
   if (profile) {
     await editor.getByRole("button", { name: /Sparse cellar/ }).click();
+    await openPage("open_charts");
     await editor
       .locator(".chart-values")
       .filter({ hasText: /1[.,]2/ })
       .waitFor();
     assert.equal(await editor.locator('div[role="img"][aria-label]').count(), 0);
+    await quantity(1);
     assert.equal(await editor.locator(".chart-values").filter({ hasText: /12 °C/ }).count(), 1);
-    await card.locator(".navigation ha-button").first().click();
+    await back.click();
+    await back.click();
   }
   await editor.locator('[data-session-id="timeline"]').click();
-  const pressure = editor.locator('div[role="img"][aria-label]').nth(0);
-  const temperature = editor.locator('div[role="img"][aria-label]').nth(1);
+  await openPage("open_charts");
+  const pressure = editor.getByRole("img", { name: await label("pressure"), exact: true });
+  const temperature = editor.getByRole("img", { name: await label("telemetry"), exact: true });
   const axis = (plot) => plot.locator(".apexcharts-xaxis-texts-g text");
-  await axis(temperature).last().waitFor();
+  await axis(pressure).last().waitFor();
   assert.equal(await card.evaluate((node) => node.getBoundingClientRect().width), width);
   const pressureTicks = await axis(pressure).allTextContents();
   assert.equal(pressureTicks.length, 3);
   assert.equal(new Set(pressureTicks).size, 3);
   assert.ok(pressureTicks.every(Boolean));
+  await quantity(1);
+  await axis(temperature).last().waitFor();
   assert.deepEqual(await axis(temperature).allTextContents(), pressureTicks);
+  assert.equal(await pressure.count(), 0);
   const expectedClock =
     name === "seconds"
       ? ["14:15:00", "14:15:15", "14:15:30"]
@@ -201,7 +217,9 @@ module.exports = async function timeline(page, url, width, language, name, profi
   for (const [index, clock] of expectedClock.entries()) {
     assert.ok(pressureTicks[index].includes(clock), JSON.stringify(pressureTicks));
   }
-  for (const plot of [pressure, temperature]) {
+  for (const [index, plot] of [pressure, temperature].entries()) {
+    await quantity(index);
+    await axis(plot).last().waitFor();
     const labels = await axis(plot).evaluateAll((nodes) =>
       nodes.map((node) => {
         const { left, right, top, bottom } = node.getBoundingClientRect();
@@ -245,6 +263,8 @@ module.exports = async function timeline(page, url, width, language, name, profi
       assert.equal(series.type, "scatter");
       assert.deepEqual(series.data, [{ x: eventTime, y }]);
       const plot = unit === "bar" ? pressure : temperature;
+      await quantity(unit === "bar" ? 0 : 1);
+      await axis(plot).last().waitFor();
       const legend = plot.locator(".apexcharts-legend-text").filter({ hasText: series.name });
       assert.ok(
         await legend.evaluate((node) => {
@@ -276,7 +296,7 @@ module.exports = async function timeline(page, url, width, language, name, profi
         /history_during_period|statistics_during_period|carbonation\/calculate/.test(type),
       ),
     );
-    const label = (key) => page.evaluate((key) => fixture.message(`carbonation.${key}`), key);
+    await quantity(0);
     const values = editor.locator("ha-expansion-panel.chart-values").first();
     assert.equal(await values.locator("li").count(), 0);
     await values
@@ -289,22 +309,11 @@ module.exports = async function timeline(page, url, width, language, name, profi
       .locator("li")
       .filter({ hasText: await label("recommendation_event_time") })
       .waitFor();
-    const journal = editor.getByRole("button", {
-      name: `${await label("history")} (6)`,
-      exact: true,
-    });
-    const assignments = editor.getByRole("button", {
-      name: await label("equipment_history"),
-      exact: true,
-    });
-    const navigation = () =>
-      page.evaluate(() => ({ state: history.state, length: history.length }));
-    const historyBefore = await navigation();
-    await journal.click();
-    await assignments.click();
-    assert.deepEqual(await navigation(), historyBefore);
+    await back.click();
+    await openPage("open_journal");
+    await editor.getByRole("heading", { name: await label("history"), exact: true }).waitFor();
     const rows = editor.locator(".journal-entry, .equipment-interval");
-    assert.equal(await rows.count(), 8);
+    assert.equal(await rows.count(), 6);
     assert.ok(
       await rows.evaluateAll((nodes) =>
         nodes.every((node) => {
@@ -343,14 +352,6 @@ module.exports = async function timeline(page, url, width, language, name, profi
       }),
     );
     await duplicateMenu.press("Escape");
-    assert.match(
-      await editor.locator(".equipment-interval").first().innerText(),
-      /reserve beer temperature/,
-    );
-    assert.match(
-      await editor.locator(".equipment-interval").last().innerText(),
-      /cellar beer temperature/,
-    );
     const confirmationTexts = [];
     const confirmLabel = await label("confirm_delete_fact");
     for (const index of [0, 1]) {
@@ -377,6 +378,19 @@ module.exports = async function timeline(page, url, width, language, name, profi
       await confirmation.waitFor({ state: "detached" });
     }
     assert.equal(new Set(confirmationTexts).size, 2);
+    await back.click();
+    await openPage("equipment_group");
+    await editor.locator(".equipment-interval").first().waitFor();
+    assert.equal(await editor.locator(".equipment-interval").count(), 2);
+    assert.match(
+      await editor.locator(".equipment-interval").first().innerText(),
+      /reserve beer temperature/,
+    );
+    assert.match(
+      await editor.locator(".equipment-interval").last().innerText(),
+      /cellar beer temperature/,
+    );
+
     assert.deepEqual(
       await page.evaluate(() =>
         window.timelineCalls.filter((type) =>
@@ -401,6 +415,7 @@ module.exports = async function timeline(page, url, width, language, name, profi
   assert.deepEqual(config["°C"].series.at(-1).data, [{ x: end, y: 4 }]);
   assert.equal(config["°C"].series[0].data[0].y, 20);
   assert.equal(config.bar.marks[0].x, started + Math.floor((duration * 15) / 16));
+  await quantity(0);
   await pressure.locator(".apexcharts-xaxis-annotation-label").waitFor();
   await pressure.scrollIntoViewIfNeeded();
   await page.evaluate(
@@ -424,22 +439,41 @@ module.exports = async function timeline(page, url, width, language, name, profi
   await pressure.screenshot({ path: path.join(dir, `${width}-${language}-${name}.png`) });
 
   if (name === "session") {
-    const box = await pressure.boundingBox();
-    const before = await page.evaluate(() => scrollY);
+    // Make the shorter chart page scrollable and start inside the plotted area.
+    await page.setViewportSize({ ...page.viewportSize(), height: 360 });
+    const panel = editor.locator("ha-expansion-panel.chart-values");
+    await panel.getByRole("button").click();
+    await panel.locator("li").first().waitFor();
+    await panel.evaluate((node) =>
+      Promise.allSettled(node.shadowRoot.getAnimations().map((animation) => animation.finished)),
+    );
+    await pressure.evaluate((node) => {
+      const room = document.scrollingElement.scrollHeight - innerHeight;
+      const desired = scrollY + node.getBoundingClientRect().top - 100;
+      scrollTo({ top: Math.max(0, Math.min(desired, room - 80)), behavior: "instant" });
+    });
+    const box = await pressure.locator(".apexcharts-inner").boundingBox();
+    assert.ok(box?.width && box.height);
+    const before = await page.evaluate(() => ({
+      scroll: scrollY,
+      remaining: document.scrollingElement.scrollHeight - innerHeight - scrollY,
+    }));
+    assert.ok(before.remaining >= 40, JSON.stringify(before));
     const cdp = await page.context().newCDPSession(page);
     const touch = (type, y) =>
       cdp.send("Input.dispatchTouchEvent", {
         type,
         touchPoints: type === "touchEnd" ? [] : [{ x: box.x + box.width / 2, y }],
       });
-    const y = box.y + box.height * 0.8;
+    const y = Math.min(box.y + box.height / 2, (await page.evaluate(() => innerHeight)) - 16);
+    assert.ok(y > box.y && y > 120, JSON.stringify({ box, y }));
     await touch("touchStart", y);
     for (let distance = 20; distance <= 120; distance += 20) {
       await touch("touchMove", y - distance);
       await page.waitForTimeout(20);
     }
     await touch("touchEnd");
-    await page.waitForFunction((scroll) => scrollY > scroll + 30, before);
+    await page.waitForFunction((scroll) => scrollY > scroll + 30, before.scroll);
     await cdp.detach();
     assert.deepEqual(await axis(pressure).allTextContents(), pressureTicks);
     assert.equal(

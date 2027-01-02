@@ -638,14 +638,12 @@ module.exports.carbonation = async (page, url, language, historyEnabled) => {
     await rows.nth(1).click();
     await panel.locator("h4").first().waitFor();
     const stable = await marker();
-    const journal = panel.getByRole("button", {
-      name: `${await label("history")} (1)`,
-      exact: true,
-    });
+    await sessionAction("open_journal");
+    await panel.getByRole("heading", { name: await label("history"), exact: true }).waitFor();
+    let journalPosition = await marker();
     const factRow = panel.locator('[id="carbonation-fact-legacy-pressure"]');
     const factMenu = factRow.locator('ha-icon-button[slot="trigger"]');
     const editReading = async () => {
-      await journal.click();
       await factMenu.click();
       await factRow
         .locator("ha-dropdown-item")
@@ -654,7 +652,7 @@ module.exports.carbonation = async (page, url, language, historyEnabled) => {
       await form.waitFor();
     };
     const focusedFact = async () => {
-      await waitKey(stable.key);
+      await waitKey(journalPosition.key);
       await page.waitForFunction(
         (node) => node.matches(":focus-within"),
         await factMenu.elementHandle(),
@@ -663,7 +661,8 @@ module.exports.carbonation = async (page, url, language, historyEnabled) => {
     await editReading();
     await (await button("cancel", form)).click();
     await focusedFact();
-    await journal.click();
+    await back.click();
+    await waitKey(stable.key);
     await factMenu.waitFor({ state: "hidden" });
     for (const [kind, labelKey] of [
       ["edit", "edit"],
@@ -686,9 +685,10 @@ module.exports.carbonation = async (page, url, language, historyEnabled) => {
         (node) => node.matches(":focus"),
         await panel.locator("h4").elementHandle(),
       );
-      assert.equal(await journal.getAttribute("aria-expanded"), "false");
       assert.equal(await factMenu.isVisible(), false);
     }
+    await sessionAction("open_journal");
+    journalPosition = await marker();
     await editReading();
     const factEditor = await marker();
     assert.deepEqual(await position(factEditor.key), {
@@ -708,6 +708,8 @@ module.exports.carbonation = async (page, url, language, historyEnabled) => {
     await page.goBack();
     await focusedFact();
     assert.deepEqual(await creationCommands(), [write]);
+    await back.click();
+    await waitKey(stable.key);
     await sessionAction("delete");
     await page.waitForFunction(() => history.state?.dialog === "brewery-delete-dialog");
     await page.evaluate(() => history.back());
