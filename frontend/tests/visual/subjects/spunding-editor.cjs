@@ -26,7 +26,7 @@ module.exports = {
     await temperature.fill("20");
 
     async function check() {
-      await editor.getByText(language === "ru" ? /1,87 bar/ : /1\.87 bar/).waitFor();
+      await editor.getByText(language === "ru" ? /1,87 бар/ : /1\.87 bar/).waitFor();
       assert.equal(await temperature.inputValue(), "20");
       assert.equal(await editor.getByText(/FG|SG/).count(), 0);
       assert.ok(await editor.evaluate((node) => node.scrollWidth <= node.clientWidth + 1));
