@@ -2864,7 +2864,7 @@ it.each([undefined, "valve-assignment"])(
       started_at: "2026-12-26T09:15:00Z",
       ended_at: "2026-12-26T09:31:00Z",
       target_vols: 1.9,
-      final_measurements: { pressure_bar: 0.6, temperature_c: 4 },
+      final_measurements: { pressure_bar: 0.6, temperature_c: 6 },
       spunding_assignments: [
         {
           id: "valve-assignment",
@@ -2904,6 +2904,19 @@ it.each([undefined, "valve-assignment"])(
         },
       ],
     };
+    entry.process_execution = {
+      process: {} as NonNullable<Row["process_execution"]>["process"],
+      entries: [
+        {
+          id: "finish",
+          stage: "completed",
+          at: entry.ended_at!,
+          command: "finish",
+          skipped: [],
+          final_fact: entry.facts![0]!,
+        },
+      ],
+    };
     const ui = mount([entry]);
     ui.client.value = {
       ...ui.client.value,
@@ -2911,16 +2924,24 @@ it.each([undefined, "valve-assignment"])(
     };
     await ui.click(/^A$/);
     const event = (index: number) =>
-      ui.root.querySelectorAll(".journal-content")[index]!.textContent!.replace(/\s+/g, " ").trim();
+      ui.root
+        .querySelectorAll('[id^="carbonation-fact-"] .journal-content')
+        [index]!.textContent!.replace(/\s+/g, " ")
+        .trim();
     await vi.waitFor(() => expect(ui.root.textContent).toContain("16 min"));
     expect(metricValue(ui.root, "Target")).toBe("1,9 vols");
     expect(metricValue(ui.root, "Final gauge pressure")).toBe("0,6 bar");
+    const finalTemperature = metric(ui.root, "Final beer temperature");
+    expect(metricValue(ui.root, "Final beer temperature")).toBe("6 °C");
+    expect(finalTemperature?.querySelector(".hint")?.textContent?.trim()).toBe(
+      "Corrected final value",
+    );
     await openJournal(ui);
     expect(event(0)).toMatch(/^CO₂ added14:30 · 0,8 → 1,2 bar/);
     expect(event(1)).toMatch(/^CO₂ added14:27$/);
     expect(event(2)).toContain("after 0,6 bar");
     expect(event(3)).toContain("before 0 bar");
-    const entryMenu = ui.root.querySelectorAll(".journal-entry")[4]!;
+    const entryMenu = ui.root.querySelector("#carbonation-fact-reading")!;
     expect(entryMenu.querySelector("ha-icon-button")?.getAttribute("label")).toMatch(
       /Pressure reading.*14:24/,
     );

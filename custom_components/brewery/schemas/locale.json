@@ -1120,6 +1120,7 @@
         "chart_pressure",
         "chart_temperature",
         "chart_values",
+        "corrected_final_value",
         "final_pressure_value",
         "final_temperature_value",
         "temperature_ha_time",
@@ -1206,7 +1207,7 @@
         "before",
         "after"
       ],
-      "maxProperties": 287
+      "maxProperties": 288
     },
     "batch": {
       "type": "object",

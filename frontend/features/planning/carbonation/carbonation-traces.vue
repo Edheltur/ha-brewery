@@ -13,6 +13,8 @@ import {
 } from "../../fermentation/fermentation-data";
 import {
   assignedTemperature,
+  correctedFinalValue,
+  type FinalQuantity,
   gravityWindow,
   recordedGravity,
   type Point,
@@ -247,15 +249,20 @@ const temperatures = shallowRef<
 >([]);
 const finalFact = computed(() => props.session.process_execution?.entries.at(-1)?.final_fact);
 
-function isFinalSource(fact: NonNullable<Session["facts"]>[number]) {
+function isFinalSource(fact: NonNullable<Session["facts"]>[number], key: FinalQuantity) {
   const pinned = finalFact.value;
-  return (
-    pinned?.id === fact.id &&
-    Object.keys({ ...fact, ...pinned }).every((key) => {
-      const field = key as keyof typeof fact;
-      return fact[field] === pinned[field];
-    })
-  );
+  if (
+    !pinned ||
+    pinned.id !== fact.id ||
+    pinned.kind !== fact.kind ||
+    pinned.at !== fact.at ||
+    pinned[key] !== fact[key]
+  )
+    return false;
+  return key === "pressure_bar"
+    ? pinned.spunding_assignment_id === fact.spunding_assignment_id
+    : pinned.temperature_at === fact.temperature_at &&
+        pinned.temperature_assignment_id === fact.temperature_assignment_id;
 }
 
 const savedTemperatures = computed<SavedTemperature[]>(() =>
@@ -269,8 +276,7 @@ const savedTemperatures = computed<SavedTemperature[]>(() =>
         x: Date.parse(fact.temperature_at ?? fact.at),
         y: fact.temperature_c,
         at: fact.at,
-        finalSource:
-          props.session.final_measurements?.temperature_c !== undefined && isFinalSource(fact),
+        finalSource: isFinalSource(fact, "temperature_c"),
         source: assignment?.source_id ?? fact.temperature_assignment_id,
         eventTime: Boolean(fact.temperature_assignment_id && !fact.temperature_at),
       },
@@ -305,14 +311,14 @@ const savedTemperatureSeries = computed(() => {
   }
   return [...groups.values()];
 });
-function finalTrace(key: "pressure_bar" | "temperature_c", label: string): Trace {
-  const value = props.session.final_measurements?.[key];
+function finalTrace(key: FinalQuantity, label: string): Trace {
   const pinned = finalFact.value;
+  const value = props.session.process_execution
+    ? pinned?.[key]
+    : props.session.final_measurements?.[key];
   const at = pinned && (key === "temperature_c" ? (pinned.temperature_at ?? pinned.at) : pinned.at);
   const eventTime =
-    (!at && Boolean(props.session.process_execution)) ||
-    (key === "temperature_c" &&
-      Boolean(pinned?.temperature_assignment_id && !pinned.temperature_at));
+    key === "temperature_c" && Boolean(pinned?.temperature_assignment_id && !pinned.temperature_at);
   const source =
     key === "pressure_bar"
       ? pressureSource(pinned?.spunding_assignment_id)
@@ -464,7 +470,7 @@ const pressure = computed<Trace[]>(() => {
       data: facts.flatMap((fact) =>
         fact.kind === "pressure_reading" &&
         fact.pressure_bar !== undefined &&
-        !(isFinalSource(fact) && props.session.final_measurements?.pressure_bar !== undefined)
+        !isFinalSource(fact, "pressure_bar")
           ? [
               {
                 x: Date.parse(fact.at),
@@ -618,6 +624,8 @@ const summaries = computed(() => [
       ]
     : []),
 ]);
+const correctedPressure = computed(() => correctedFinalValue(props.session, "pressure_bar"));
+const correctedTemperature = computed(() => correctedFinalValue(props.session, "temperature_c"));
 const selectedSummary = computed(() =>
   summaries.value.find(({ key }) => key === selectedQuantity.value),
 );
@@ -825,6 +833,10 @@ renderTrace(gravityHost, () => gravitySeries.value, "sg");
       >
     </div>
     <template v-if="selectedQuantity === 'pressure'">
+      <p v-if="correctedPressure !== undefined" class="corrected-final">
+        {{ t("corrected_final_value") }} ·
+        {{ quantities.number(correctedPressure, "bar", "carbonation") }} {{ t("unit_bar") }}
+      </p>
       <div v-if="pressureChart" ref="pressureHost" :aria-label="t('pressure')" role="img"></div>
       <ul v-if="!pressureChart && (additions.length || disconnections.length)">
         <li v-for="(addition, index) in additions" :key="index">
@@ -846,6 +858,10 @@ renderTrace(gravityHost, () => gravitySeries.value, "sg");
       </p>
     </template>
     <template v-else-if="selectedQuantity === 'telemetry'">
+      <p v-if="correctedTemperature !== undefined" class="corrected-final">
+        {{ t("corrected_final_value") }} ·
+        {{ quantities.number(correctedTemperature, "C", "carbonation") }} °C
+      </p>
       <div
         v-if="temperatureChart"
         ref="temperatureHost"

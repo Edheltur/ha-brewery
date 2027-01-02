@@ -1687,6 +1687,7 @@
     "chart_pressure": "Pressure",
     "chart_temperature": "Temperature",
     "chart_values": "Values",
+    "corrected_final_value": "Corrected final value",
     "final_pressure_value": "Final gauge pressure",
     "final_temperature_value": "Final beer temperature",
     "temperature_ha_time": "HA update",

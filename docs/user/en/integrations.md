@@ -84,7 +84,7 @@ You can change the valve or beer-temperature sensor during the session. The temp
 
 For a current reading, the form shows the assigned sensor’s latest available temperature and reading time. You can enter the temperature manually. For a historical reading, enter the time in HA’s time zone and add the temperature if known. For a new manual pressure reading or setpoint, the form shows the valve assigned at the entered time. When editing an interval, enter an unambiguous date and time in the HA time zone. A blank, nonexistent, or ambiguous new time blocks saving. After a revision conflict, read the saved session and reopen the form before making changes again. Older sessions without a start time are available to view and explicitly delete.
 
-On **Charts**, switch between pressure and temperature, or select SG for spunding. The time range stays the same as you switch.
+On **Charts**, switch between pressure and temperature, or select SG for spunding. The time range stays the same as you switch. Explicit corrections to final pressure or temperature are shown separately, without the original measurement time or source.
 
 Choose **Open journal**. All three methods show recorded stage transitions. Forced carbonation and spunding also show recorded facts. Going back from a fact editor or saving a correction returns to that journal. In the entry’s **More actions** menu, select **Correct reading** or **Correct entry**. **Delete entry** and **Delete session** open distinct confirmations. The journal uses the HA time zone and shows a shared date for same-day entries. For entries across several days, each event shows its own date. For a CO₂ addition, the journal shows any known gauge pressures before and after the addition.
 

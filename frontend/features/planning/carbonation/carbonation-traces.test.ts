@@ -1145,7 +1145,12 @@ it("uses the pinned check time for a single zero pressure and keeps its snapshot
   const app = createApp({
     setup() {
       provideRecipeScreenUi(
-        () => ({ language: "en", config: { time_zone: "UTC" } }) as HomeAssistant,
+        () =>
+          ({
+            language: "en",
+            config: { time_zone: "UTC" },
+            callWS: async () => ({}),
+          }) as HomeAssistant,
       );
       return () => h(CarbonationTraces, { session: session.value, regulator: [] });
     },
@@ -1167,6 +1172,49 @@ it("uses the pinned check time for a single zero pressure and keeps its snapshot
   await settleChart();
   expect(values()).toEqual([final]);
   expect(draw).not.toHaveBeenCalled();
+  session.value = { ...session.value, final_measurements: { pressure_bar: 0.7, temperature_c: 6 } };
+  await nextTick();
+  const correction = () => root.querySelector(".corrected-final");
+  expect(values()).toEqual([final]);
+  expect(correction()?.textContent).toMatch(
+    /(?:Corrected final value|corrected_final_value) · 0[.,]7 /,
+  );
+  expect(correction()?.querySelector("time")).toBeNull();
+  expect(draw).not.toHaveBeenCalled();
+
+  await quantity(root, 1);
+  expect(values()).toEqual([]);
+  expect(correction()?.textContent).toMatch(/ · 6 °C/);
+  expect(correction()?.querySelector("time")).toBeNull();
+
+  const sensorReading = {
+    ...reading,
+    temperature_c: 4,
+    temperature_assignment_id: "beer",
+    temperature_at: start,
+  };
+  session.value = {
+    ...session.value,
+    process_execution: {
+      ...session.value.process_execution!,
+      entries: [{ ...entry, final_fact: sensorReading }],
+    },
+    facts: [sensorReading],
+    temperature_assignments: [{ id: "beer", source_id: "sensor.beer", started_at: start }],
+  };
+  await nextTick();
+  expect(values()).toEqual([
+    {
+      label: expect.stringMatching(/ · 4 °C .*sensor\.beer/s),
+      at: new Date(start).toISOString(),
+    },
+  ]);
+  expect(correction()?.textContent).toMatch(/ · 6 °C/);
+  expect(correction()?.textContent).not.toContain("sensor.beer");
+  expect(correction()?.querySelector("time")).toBeNull();
+  expect(draw).not.toHaveBeenCalled();
+
+  await quantity(root, 0);
   session.value = { ...session.value, facts: [{ ...reading, pressure_bar: 1 }] };
   await nextTick();
   expect(values()).toEqual([

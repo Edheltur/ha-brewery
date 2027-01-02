@@ -60,7 +60,7 @@ import {
 } from "../../fermentation/fermentation-data";
 import { planningTimestamp } from "../planning-date";
 import CarbonationTraces from "./carbonation-traces.vue";
-import { degreesC } from "./carbonation-history";
+import { correctedFinalValue, degreesC } from "./carbonation-history";
 
 import { missingBatchRoute } from "../../brew/card-navigation-context";
 import {
@@ -3770,7 +3770,7 @@ function acknowledgeInterrupted() {
             <MetricCard
               v-if="soda && session.final_measurements?.co2_fraction !== undefined"
               :label="t('water_final_gas_fraction')"
-              :value="String(session.final_measurements.co2_fraction)"
+              :value="forcedBasisNumber.format(session.final_measurements.co2_fraction)"
             />
             <MetricCard
               v-if="
@@ -3787,7 +3787,15 @@ function acknowledgeInterrupted() {
                     " " +
                     pressureUnit
               }}
-              <template #hint v-if="pinnedFinalFact">
+              <template #hint v-if="correctedFinalValue(session, 'pressure_bar') !== undefined">
+                {{ t("corrected_final_value") }}
+              </template>
+              <template
+                #hint
+                v-else-if="
+                  pinnedFinalFact && session.final_measurements?.pressure_bar !== undefined
+                "
+              >
                 <time :datetime="pinnedFinalFact.at">{{ formatTime(pinnedFinalFact.at) }}</time>
                 <span
                   v-for="assignment in factAssignments(pinnedFinalFact).filter(
@@ -3805,7 +3813,16 @@ function acknowledgeInterrupted() {
                   ? t("unknown")
                   : formatNumber(session.final_measurements?.temperature_c, "C") + " °C"
               }}
-              <template #hint v-if="pinnedFinalFact?.temperature_c !== undefined">
+              <template #hint v-if="correctedFinalValue(session, 'temperature_c') !== undefined">
+                {{ t("corrected_final_value") }}
+              </template>
+              <template
+                #hint
+                v-else-if="
+                  pinnedFinalFact?.temperature_c !== undefined &&
+                  session.final_measurements?.temperature_c !== undefined
+                "
+              >
                 <template v-if="pinnedFinalFact.temperature_assignment_id">
                   <span
                     v-for="assignment in factAssignments(pinnedFinalFact).filter(

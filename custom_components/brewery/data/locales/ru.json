@@ -1687,6 +1687,7 @@
     "chart_pressure": "Давление",
     "chart_temperature": "Температура",
     "chart_values": "Значения",
+    "corrected_final_value": "Исправленный итог",
     "final_pressure_value": "Итоговое избыточное давление",
     "final_temperature_value": "Итоговая температура пива",
     "temperature_ha_time": "Обновление HA",
