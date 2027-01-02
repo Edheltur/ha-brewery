@@ -9,6 +9,8 @@ from unittest.mock import AsyncMock
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
+from custom_components.brewery.adapters.websocket import STORAGE
+from custom_components.brewery.documents.catalog_projection import batch_summary
 from tests.test_ws_soda import SodaWebSocketTest
 
 
@@ -22,6 +24,38 @@ async def main():
     await er.async_load(test.hass, load_empty=True)
 
     async def request(message):
+        if message["type"] == "fixture/carbonation/legacy":
+
+            def seed(store):
+                with store.transaction():
+                    stored = store.read("batch", message["batch_id"])
+                    batch = stored.payload
+                    batch.setdefault("carbonations", []).append(
+                        {
+                            "id": "legacy",
+                            "method": "forced",
+                            "destination": "Legacy keg",
+                            "started_at": "2026-12-27T12:00:00Z",
+                            "facts": [
+                                {
+                                    "id": "legacy-pressure",
+                                    "kind": "pressure_reading",
+                                    "at": "2026-12-27T12:01:00Z",
+                                    "pressure_bar": 0.8,
+                                }
+                            ],
+                        }
+                    )
+                    store.replace(
+                        "batch",
+                        batch["id"],
+                        batch,
+                        summary=batch_summary(batch),
+                        expected_revision=stored.revision,
+                    )
+
+            await test.hass.data[STORAGE].async_run(seed)
+            return {"success": True}
         _, namespace, action = message.pop("type").split("/")
         return await test._command(action, namespace=namespace, **message)
 

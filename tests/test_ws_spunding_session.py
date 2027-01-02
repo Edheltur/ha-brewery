@@ -189,8 +189,16 @@ class SpundingSessionTest(WebSocketTestCase):
             "started_at": finished,
             "target_vols": 2.4,
         }
-        saved = await save(forced, saved["result"]["revision"])
+        saved = await command(
+            "execute",
+            session_id=forced["id"],
+            command="start_continuous",
+            payload={"session": forced},
+            expected_revision=saved["result"]["revision"],
+            confirm_skips=False,
+        )
         self.assertTrue(saved["success"], saved)
+        forced = saved["result"]["batch"]["carbonations"][-1]
         self.assertTrue(await brewery.async_unload_entry(self.hass, self.entry))
         self.assertTrue(await brewery.async_setup_entry(self.hass, self.entry))
         self.client = self._connect(admin=True)

@@ -8,7 +8,7 @@ on:
       - '!frontend/**/*.md'
       - 'package*.json'
       - 'custom_components/brewery/data/locales/**'
-      - 'custom_components/brewery/data/process.json'
+      - 'custom_components/brewery/data/processes/**'
   workflow_dispatch:
     inputs:
       base:

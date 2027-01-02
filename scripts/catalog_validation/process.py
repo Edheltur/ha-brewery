@@ -1,5 +1,10 @@
 """Validate process transitions, commands and context bindings."""
 
+from custom_components.brewery.documents.forced_process import (
+    TRANSITION_HANDLERS,
+    Context,
+)
+
 
 def reachable(initial, edges):
     """Return all nodes reachable from the initial node."""
@@ -124,18 +129,31 @@ def check_hint(hint, context, location):
             yield f"{location}.args.{argument}: invalid value reference {pointer!r}"
 
 
-def check_process_bindings(process, context):
-    """Check applicability and hint bindings using the BrewContext schema."""
+def check_process_bindings(process, context, *, carbonation=False):
+    """Check boolean bindings and executable handlers for this process family."""
+    handlers = TRANSITION_HANDLERS if carbonation else {}
+    if carbonation:
+        context = {
+            "properties": {
+                key: {"type": "boolean"} for key in Context("continuous").guards()
+            }
+        }
     for stage in process["stages"]:
         for action in stage_commands(process, stage):
             location = f"process.json: {stage['name']}.{action['name']}"
-            if "applicable_when" in action:
-                pointer = action["applicable_when"]
-                field = context_field(context, pointer) or {}
-                if field.get("type") != "boolean":
-                    yield (
-                        f"{location}.applicable_when: "
-                        f"reference {pointer!r} is not boolean"
-                    )
+            for binding in ("applicable_when", "guard"):
+                if binding in action:
+                    pointer = action[binding]
+                    field = context_field(context, pointer) or {}
+                    if field.get("type") != "boolean":
+                        yield f"{location}.{binding}: reference {pointer!r} is not boolean"
+            if "handler" in action and action["handler"] not in handlers:
+                yield f"{location}.handler: unregistered transition handler {action['handler']!r}"
+            if (
+                carbonation
+                and "type" in action
+                and action["type"] != "confirm_operation"
+            ):
+                yield f"{location}: unsupported carbonation action {action['type']!r}"
             for index, hint in enumerate(action.get("hints", [])):
                 yield from check_hint(hint, context, f"{location}.hints[{index}]")

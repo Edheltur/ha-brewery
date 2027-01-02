@@ -393,7 +393,10 @@ class HopCalculationWebSocketTest(WebSocketTestCase):
             before = store.read("batch", batch_id)
             batch = deepcopy(before.payload)
             directory = (
-                Path(websocket.__file__).resolve().parents[1] / "data" / "processes"
+                Path(websocket.__file__).resolve().parents[1]
+                / "data"
+                / "processes"
+                / "brewing"
             )
             process = json.loads((directory / "boil.json").read_text())
             process["initial_stage"] = "boil"

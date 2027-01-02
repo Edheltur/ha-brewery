@@ -136,6 +136,73 @@
               "spunding"
             ]
           },
+          "process_execution": {
+            "title": "CarbonationProcessExecution",
+            "type": "object",
+            "properties": {
+              "process": {
+                "$ref": "process.json"
+              },
+              "entries": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "title": "CarbonationStageEntry",
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "stage": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "mode": {
+                      "enum": [
+                        "continuous",
+                        "periodic"
+                      ]
+                    },
+                    "command": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "skipped": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "supply": {"enum": ["unknown", "connected", "disconnected"]},
+                    "effect_fact": {"$ref": "#/properties/carbonations/items/properties/facts/items"},
+                    "final_fact": {
+                      "$ref": "#/properties/carbonations/items/properties/facts/items"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "stage",
+                    "at",
+                    "mode",
+                    "command",
+                    "skipped"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "process",
+              "entries"
+            ],
+            "additionalProperties": false
+          },
           "started_at": {
             "type": "string",
             "format": "date-time"
@@ -245,6 +312,7 @@
               "title": "CarbonationFact",
               "type": "object",
               "properties": {
+                "stage_entry_id": {"type": "string", "minLength": 1},
                 "id": {
                   "type": "string",
                   "minLength": 1

@@ -461,9 +461,16 @@ def _refresh_recipe_summaries(
         )
 
 
+def _enable_carbonation_processes(
+    _connection: sqlite3.Connection, _validate_document: DocumentValidator | None
+) -> None:
+    """The new optional session fields require no changes to existing rows."""
+
+
 _FIRST_SUPPORTED_VERSION = 11
 
 _MIGRATIONS: dict[int, _Migration] = {
     _FIRST_SUPPORTED_VERSION: _initialize,
     12: _refresh_recipe_summaries,
+    13: _enable_carbonation_processes,
 }

@@ -1169,9 +1169,9 @@ class BatchPlanningTest(unittest.TestCase):
         self.assertEqual(brew["planned_at"], _PLANNED_AT)
         self.assertEqual(brew["journal"], [])
         process = self.loader.process(
-            (SCHEMAS.parent / "data" / "processes" / "all_grain.json").read_text(
-                encoding="utf-8"
-            )
+            (
+                SCHEMAS.parent / "data" / "processes" / "brewing" / "all_grain.json"
+            ).read_text(encoding="utf-8")
         )
         self.assertEqual(brew["process"], process)
         cooling = next(
@@ -2298,7 +2298,11 @@ class BatchPlanningTest(unittest.TestCase):
                     "journal": [],
                     "process": self.loader.process(
                         (
-                            SCHEMAS.parent / "data" / "processes" / "all_grain.json"
+                            SCHEMAS.parent
+                            / "data"
+                            / "processes"
+                            / "brewing"
+                            / "all_grain.json"
                         ).read_text(encoding="utf-8")
                     ),
                 },

@@ -28,7 +28,7 @@ class MeasurementWebSocketTest(WebSocketTestCase):
             instruments=("hydrometer_sg_20c", "ph818")
         )
         batch_id = started["batch"]["id"]
-        path = DATA / "processes" / f"{route}.json"
+        path = DATA / "processes" / "brewing" / f"{route}.json"
 
         def pin(store: DocumentStore) -> StoredDocument:
             with store.transaction():
@@ -601,7 +601,7 @@ class MeasurementWebSocketTest(WebSocketTestCase):
             instruments=("hydrometer_sg_20c", "refractometer_brix_atc_32")
         )
         batch_id = started["batch"]["id"]
-        path = DATA / "processes" / "mix.json"
+        path = DATA / "processes" / "brewing" / "mix.json"
 
         def pin(store: DocumentStore) -> StoredDocument:
             with store.transaction():

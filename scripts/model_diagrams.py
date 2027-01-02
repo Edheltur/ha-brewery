@@ -258,7 +258,7 @@ def main() -> None:
     )
     data = SCHEMAS.parent / "data"
     process = json.loads(
-        (data / "processes" / "all_grain.json").read_text(encoding="utf-8")
+        (data / "processes" / "brewing" / "all_grain.json").read_text(encoding="utf-8")
     )
     locale = json.loads((data / "locales" / "ru.json").read_text(encoding="utf-8"))
     sections.append(

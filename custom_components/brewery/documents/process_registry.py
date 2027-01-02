@@ -20,11 +20,11 @@ if TYPE_CHECKING:
 
 _DIRECTORY = Path(__file__).resolve().parents[1] / "data" / "processes"
 _CONFIGURATIONS: dict[ProcessMode, Path] = {
-    "all_grain": _DIRECTORY / "all_grain.json",
-    "boil": _DIRECTORY / "boil.json",
-    "heat": _DIRECTORY / "heat.json",
-    "mix": _DIRECTORY / "mix.json",
-    "soda": _DIRECTORY / "soda.json",
+    "all_grain": _DIRECTORY / "brewing" / "all_grain.json",
+    "boil": _DIRECTORY / "brewing" / "boil.json",
+    "heat": _DIRECTORY / "brewing" / "heat.json",
+    "mix": _DIRECTORY / "brewing" / "mix.json",
+    "soda": _DIRECTORY / "brewing" / "soda.json",
 }
 _START_TYPES = frozenset({"all grain", "extract", "mead", "soda"})
 _NON_GRAIN: frozenset[ProcessMode] = frozenset({"boil", "heat", "mix"})
@@ -46,6 +46,13 @@ class ProcessSelectionError(ValueError):
 def supports_start(recipe_type: object) -> bool:
     """Whether this recipe family has a complete product workflow."""
     return isinstance(recipe_type, str) and recipe_type in _START_TYPES
+
+
+def load_forced_process(loader: DocumentLoader) -> Process:
+    """Load a fresh forced-carbonation graph for a new session entry."""
+    return loader.process(
+        (_DIRECTORY / "carbonation" / "forced.json").read_text(encoding="utf-8")
+    )
 
 
 def load_process_configuration(

@@ -25,7 +25,7 @@
 
 | Модель | Данные | Схема | Пример ключа в `data/locales/` |
 | --- | --- | --- | --- |
-| Процесс | `data/processes/all_grain.json` | `schemas/process.json` | `process.stages.preparation.commands.weigh_grain.title` |
+| Процесс | `data/processes/brewing/all_grain.json` | `schemas/process.json` | `process.stages.preparation.commands.weigh_grain.title` |
 | Соль | `data/salts.json` | `schemas/salts.json` | `salts.calcium_chloride_dihydrate.title` |
 | Профиль воды | `data/water_profiles.json` | `schemas/water_profiles.json` | `water_profiles.balanced_amber.title` |
 | Стиль BJCP | `data/bjcp-2021.json` | `schemas/bjcp.json` | `bjcp.styles.2021.1a.american_light_lager.title` |

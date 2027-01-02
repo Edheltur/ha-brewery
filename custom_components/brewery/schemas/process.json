@@ -556,7 +556,9 @@
         },
         "to": {
           "$ref": "name.json"
-        }
+        },
+        "guard": {"$ref": "#/$defs/data_ref"},
+        "handler": {"$ref": "name.json"}
       },
       "required": [
         "name",

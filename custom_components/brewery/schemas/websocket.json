@@ -1278,6 +1278,27 @@
           "required": ["request", "result"],
           "additionalProperties": false
         },
+        "brewery/carbonation/execute": {
+          "type": "object",
+          "properties": {
+            "request": {
+              "type": "object",
+              "properties": {
+                "batch_id": {"type": "string"},
+                "session_id": {"type": "string"},
+                "expected_revision": {"type": "integer"},
+                "command": {"type": "string"},
+                "payload": {"$ref": "#/$defs/CarbonationExecutePayload"},
+                "confirm_skips": {"type": "boolean"}
+              },
+              "required": ["batch_id", "session_id", "expected_revision", "command", "payload", "confirm_skips"],
+              "additionalProperties": false
+            },
+            "result": {"$ref": "#/$defs/CarbonationResult"}
+          },
+          "required": ["request", "result"],
+          "additionalProperties": false
+        },
         "brewery/carbonation/save": {
           "type": "object",
           "properties": {
@@ -2717,6 +2738,7 @@
         "brewery/batches/start",
         "brewery/carbonation/get",
         "brewery/carbonation/save",
+        "brewery/carbonation/execute",
         "brewery/carbonation/calculate",
         "brewery/carbonation/priming_preview",
         "brewery/carbonation/forced_co2_preview",
@@ -3128,9 +3150,50 @@
       ],
       "additionalProperties": false
     },
+    "CarbonationExecutePayload": {
+      "type": "object",
+      "properties": {
+        "session": {"$ref": "batch.json#/properties/carbonations/items"},
+        "entry_id": {"type": "string", "minLength": 1},
+        "supply": {"enum": ["unknown", "connected", "disconnected"]},
+        "stage": {"type": "string"},
+        "pressure_bar": {"type": "number", "minimum": 0},
+        "pressure_before_bar": {"type": "number", "minimum": 0},
+        "pressure_after_bar": {"type": "number", "minimum": 0},
+        "temperature_c": {"type": "number"},
+        "co2_fraction": {"type": "number", "minimum": 0, "maximum": 1}
+      },
+      "additionalProperties": false
+    },
     "CarbonationResult": {
       "type": "object",
       "properties": {
+        "forced_processes": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "stage": {"type": "string"},
+              "mode": {"enum": ["continuous", "periodic"]},
+              "entered_at": {"type": "string"},
+              "commands": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {"type": "string"},
+                    "stages": {"type": "array", "items": {"type": "string"}},
+                    "skipped_actions": {"type": "array", "items": {"type": "string"}}
+                  },
+                  "required": ["name"],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": ["commands"],
+            "additionalProperties": false
+          }
+        },
         "batch": {"$ref": "batch.json"},
         "revision": {"type": "integer"},
         "transferred_volume_l": {"type": "number"},
@@ -3147,6 +3210,19 @@
         },
         "final_estimate_reasons": {"type": "object", "additionalProperties": {"enum": ["unqualified_water", "unqualified_juice", "unknown_gas", "outside_model"]}},
         "final_estimates_vols": {"type": "object", "additionalProperties": {"type": "number"}},
+        "supply_observations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "state": {"enum": ["unknown", "connected", "disconnected"]},
+              "at": {"type": "string"},
+              "pressure_bar": {"type": "number"}
+            },
+            "required": ["state", "at"],
+            "additionalProperties": false
+          }
+        },
         "regulator_intervals": {
           "type": "object",
           "additionalProperties": {

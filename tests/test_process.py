@@ -1,7 +1,13 @@
 """Check bundled process contracts and their documented graph."""
 
+import io
+import json
 import unittest
+from contextlib import redirect_stderr
 from copy import deepcopy
+from pathlib import Path
+from shutil import copytree
+from tempfile import TemporaryDirectory
 
 from schema_support import stock_example, stock_validators
 
@@ -15,6 +21,7 @@ from custom_components.brewery.domain.efsm.addition_timing import (
     recipe_action_time_plan,
     stage_duration,
 )
+from scripts.catalog_validation import main as validate_catalogs
 from scripts.catalog_validation.process import (
     check_process_bindings,
     check_process_links,
@@ -95,11 +102,49 @@ class ProcessTest(unittest.TestCase):
             ],
         }
 
+    def test_nested_catalog_discovery_rejects_bad_family_bindings_and_missing_graph(
+        self,
+    ):
+        with TemporaryDirectory() as temporary:
+            package = Path(temporary) / "brewery"
+            copytree(DATA, package / "data")
+            copytree(SCHEMAS, package / "schemas")
+            for family, graph in (("brewing", "all_grain"), ("carbonation", "forced")):
+                with self.subTest(family=family):
+                    path = package / "data" / "processes" / family / f"{graph}.json"
+                    original = path.read_text()
+                    process = json.loads(original)
+                    transition = next(
+                        command
+                        for command in process["stages"][0]["commands"]
+                        if "to" in command
+                    )
+                    transition.update(
+                        guard="/unknown_boolean", handler="not_registered"
+                    )
+                    nested = path.with_name("bad.json")
+                    nested.write_text(json.dumps(process))
+                    errors = io.StringIO()
+                    with redirect_stderr(errors):
+                        self.assertEqual(validate_catalogs(package), 1)
+                    self.assertIn(f"processes/{family}/bad.json", errors.getvalue())
+                    self.assertIn("unknown_boolean", errors.getvalue())
+                    self.assertIn("not_registered", errors.getvalue())
+                    nested.unlink()
+                    path.unlink()
+                    errors = io.StringIO()
+                    with redirect_stderr(errors):
+                        self.assertEqual(validate_catalogs(package), 1)
+                    self.assertIn(f"processes/{family}/{graph}.json", errors.getvalue())
+                    path.write_text(original)
+
     def test_documented_process_diagram(self) -> None:
         doc = (ROOT / "docs" / "ha-brewery.md").read_text(encoding="utf-8")
         locale = read_json(DATA / "locales" / "ru.json")
         self.assertIn(
-            process_diagram(read_json(DATA / "processes" / "all_grain.json"), locale),
+            process_diagram(
+                read_json(DATA / "processes" / "brewing" / "all_grain.json"), locale
+            ),
             doc,
         )
 
@@ -317,7 +362,7 @@ class ProcessTest(unittest.TestCase):
             ("mix", ()),
         ):
             with self.subTest(mode=mode):
-                process = read_json(DATA / "processes" / f"{mode}.json")
+                process = read_json(DATA / "processes" / "brewing" / f"{mode}.json")
                 self.validators["process.json"].validate(process)
                 self.assertEqual(list(check_process_links(process)), [])
                 stages = {stage["name"]: stage for stage in process["stages"]}

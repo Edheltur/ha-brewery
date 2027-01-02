@@ -1068,7 +1068,9 @@ class ExportReportWebSocketTest(WebSocketTestCase):
         batch = completed_brew_batch()
         batch_id = batch["id"] = f"zero-{reserve}-{complete}"
         brew = batch["brew"]
-        brew["process"] = json.loads((DATA / "processes" / "mix.json").read_text())
+        brew["process"] = json.loads(
+            (DATA / "processes" / "brewing" / "mix.json").read_text()
+        )
         beer = brew["recipe"]["beerjson"]
         beer["type"] = "extract"
         ions = dict.fromkeys(

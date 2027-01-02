@@ -1,14 +1,20 @@
 """Test the brewery document store with temporary SQLite databases."""
 
+import json
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, closing
+from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Barrier
 from unittest import TestCase
 from unittest.mock import patch
 
+from brew_fixtures import completed_brew_batch
+
+from custom_components.brewery.documents.carbonation_sessions import CarbonationSessions
+from custom_components.brewery.documents.schema_loader import packaged_loader
 from custom_components.brewery.domain.storage import sqlite
 from custom_components.brewery.domain.storage.sqlite import (
     DocumentStore,
@@ -40,7 +46,7 @@ class TestDocumentStore(TestCase):
 
         with closing(sqlite3.connect(self.path)) as connection:
             self.assertEqual(
-                connection.execute("PRAGMA user_version").fetchone(), (12,)
+                connection.execute("PRAGMA user_version").fetchone(), (13,)
             )
 
     def test_only_one_command_can_update_the_same_revision(self) -> None:
@@ -330,19 +336,112 @@ class TestDocumentStore(TestCase):
                 ):
                     store.read("recipe", document_id)
 
+    def test_v12_backup_preserves_legacy_carbonation_bytes(self) -> None:
+        batch = completed_brew_batch()
+        batch["id"] = "legacy"
+        active = {
+            "id": "active",
+            "method": "forced",
+            "target_vols": 0,
+            "started_at": "2026-12-27T00:00:00Z",
+            "temperature_assignments": [
+                {
+                    "id": "probe",
+                    "source_id": "sensor.beer",
+                    "started_at": "2026-12-27T00:00:00Z",
+                },
+            ],
+            "facts": [
+                {
+                    "id": "temperature",
+                    "kind": "temperature_reading",
+                    "temperature_c": 4,
+                    "at": "2026-12-27T01:00:00Z",
+                    "temperature_assignment_id": "probe",
+                },
+            ],
+        }
+        completed = {
+            **active,
+            "id": "done",
+            "ended_at": "2026-12-27T02:00:00Z",
+            "final_measurements": {"pressure_bar": 0, "temperature_c": 4},
+            "temperature_assignments": [
+                {
+                    **active["temperature_assignments"][0],
+                    "ended_at": "2026-12-27T02:00:00Z",
+                },
+            ],
+        }
+        batch["carbonations"] = [
+            {"id": "legacy", "method": "forced", "target_vols": 0},
+            active,
+            completed,
+        ]
+        legacy = json.dumps(batch, indent=1)
+        with open_document_store(self.path):
+            pass
+        with closing(sqlite3.connect(self.path, autocommit=True)) as connection:
+            connection.execute("PRAGMA user_version = 12")
+            connection.execute(
+                "INSERT INTO documents VALUES ('batch', 'legacy', ?, '{}', 7)",
+                (legacy,),
+            )
+
+        def validate(kind, payload):
+            self.assertEqual(kind, "batch")
+            self.assertEqual(packaged_loader().batch(payload), batch)
+
+        with open_document_store(self.path, validate_document=validate) as migrated:
+            self.assertEqual(migrated.read("batch", "legacy"), StoredDocument(batch, 7))
+
+        for path, version in (
+            (self.path, 13),
+            (self.path.with_suffix(".sqlite3.v12.bak"), 12),
+        ):
+            with closing(sqlite3.connect(path)) as connection:
+                self.assertEqual(
+                    connection.execute("PRAGMA user_version").fetchone(), (version,)
+                )
+                self.assertEqual(
+                    connection.execute(
+                        "SELECT payload, summary, revision FROM documents"
+                    ).fetchone(),
+                    (legacy, "{}", 7),
+                )
+
+        with open_document_store(self.path) as migrated:
+            adopted = CarbonationSessions(migrated, packaged_loader()).execute(
+                "legacy",
+                "active",
+                "adopt_continuous",
+                {"stage": "checking"},
+                expected_revision=7,
+                clock=lambda: datetime(2026, 12, 28, tzinfo=UTC),
+            )
+        with open_document_store(self.path) as reopened:
+            self.assertEqual(reopened.read("batch", "legacy"), adopted)
+            self.assertEqual(
+                packaged_loader().batch_payload(adopted.payload), adopted.payload
+            )
+            self.assertEqual(adopted.payload["carbonations"][2], completed)
+            pinned = adopted.payload["carbonations"][1]
+            self.assertEqual({key: pinned[key] for key in active}, active)
+            self.assertEqual(len(pinned["process_execution"]["entries"]), 1)
+
     def test_rejects_newer_format(self) -> None:
         with closing(sqlite3.connect(self.path, autocommit=True)) as connection:
-            connection.execute("PRAGMA user_version = 13")
+            connection.execute("PRAGMA user_version = 14")
 
         with (
-            self.assertRaisesRegex(StorageFormatError, "version 13"),
+            self.assertRaisesRegex(StorageFormatError, "version 14"),
             open_document_store(self.path),
         ):
             self.fail("Opened an unsupported format")
 
         with closing(sqlite3.connect(self.path)) as connection:
             self.assertEqual(
-                connection.execute("PRAGMA user_version").fetchone(), (13,)
+                connection.execute("PRAGMA user_version").fetchone(), (14,)
             )
             self.assertIsNone(
                 connection.execute("SELECT 1 FROM sqlite_schema LIMIT 1").fetchone()
