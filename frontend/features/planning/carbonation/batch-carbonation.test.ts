@@ -1550,15 +1550,54 @@ it("keeps otherwise identical portions addressable in the list, header and mass 
   await vi.waitFor(() =>
     expect(ui.callWS).toHaveBeenCalledWith({ type: "brewery/carbonation/get", batch_id: "A" }),
   );
-  ui.rows.set("B", [{ ...portion, id: "unique-hidden", destination: "Unique portion" }]);
+  const forced = { ...row, method: "forced" } as const;
+  const recentEntry = new Date(Date.now() - 3.5 * 60_000).toISOString();
+  const olderEntry = new Date(Date.now() - 17.5 * 60_000).toISOString();
+  const read = ui.callWS.getMockImplementation()!;
+  ui.callWS.mockImplementation((request) => {
+    const result = read(request);
+    if (request.type !== "brewery/carbonation/get" || request.batch_id !== "B") return result;
+    return result.then((snapshot) => ({
+      ...(snapshot as object),
+      forced_processes: {
+        continuous: {
+          mode: "continuous",
+          stage: "checking",
+          entered_at: recentEntry,
+          commands: [],
+        },
+        periodic: { mode: "periodic", stage: "resting", entered_at: olderEntry, commands: [] },
+        legacy: { commands: [] },
+      },
+    }));
+  });
+  ui.rows.set("B", [
+    { ...portion, id: "unique-hidden", destination: "Unique portion" },
+    {
+      ...forced,
+      id: "continuous",
+      destination: "Continuous",
+      facts: [{ id: "old-charge", kind: "co2_added", at: started, pressure_after_bar: 1.2 }],
+    },
+    { ...forced, id: "periodic", destination: "Periodic" },
+    { id: "legacy", method: "forced", ended_at: started },
+  ]);
   ui.viewId.value = "B";
   await vi.waitFor(() =>
     expect(ui.callWS).toHaveBeenCalledWith(
       expect.objectContaining({ type: "brewery/carbonation/get", batch_id: "B" }),
     ),
   );
-  expect(headlines()).toEqual([expect.stringContaining("Unique portion")]);
-  expect(headlines()[0]).not.toContain("unique-hidden");
+  expect(headlines()).toEqual(["Unique portion", "Continuous", "Periodic", "Forced carbonation"]);
+  const summary = (id: string) =>
+    ui.root.querySelector(`[data-session-id="${id}"] [slot="supporting-text"]`)?.textContent;
+  expect(summary("continuous")).toContain("Continuous supply");
+  expect(summary("continuous")).toContain("Checking · 3 min");
+  expect(summary("periodic")).toContain("Periodic supply");
+  expect(summary("periodic")).toContain("Resting · 17 min");
+  expect(summary("legacy")).toContain(
+    `Start unknown · Ended · ${formatDateTime(started, ui.client.value)}`,
+  );
   ui.rows.get("A")!.reverse();
   const reversed = [...originalOrder].reverse();
   const readCount = ui.callWS.mock.calls.length;
@@ -2344,7 +2383,11 @@ it.each(["forced", "spunding"] as const)(
       };
       await assertClosed();
       await ui.click(/^All sessions$/);
-      expect(ui.root.textContent).toContain("Estimate assuming equilibrium · 2.2 vols");
+      const summary = ui.root.querySelector('[data-session-id] [slot="supporting-text"]');
+      expect(summary?.textContent).toContain(
+        `Completed · Ended · ${formatDateTime(ui.rows.get("A")![0].ended_at!, ui.client.value)}`,
+      );
+      expect(summary?.textContent).not.toContain("Estimate assuming equilibrium");
       await ui.click(/^A$/);
       await assertClosed();
       expect(count("calculate")).toBe(before);

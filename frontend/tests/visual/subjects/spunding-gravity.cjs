@@ -381,7 +381,12 @@ module.exports = {
     }, precision);
     const { editor, label } = await openEditor();
     await editor.getByRole("button", { name: await label("new"), exact: true }).click();
+    await editor
+      .locator('ha-list-item-button [slot="headline"]')
+      .getByText(await label("spunding_method"), { exact: true })
+      .click();
     await editor.getByRole("button", { name: await label("cancel"), exact: true }).click();
+    await page.locator("brewery-card .navigation ha-button").first().click();
     await editor
       .getByRole("button", { name: /Spunding|Шпунтование/ })
       .first()
@@ -778,7 +783,10 @@ module.exports = {
     );
     await click("new");
     await page.evaluate(() => registerPrimingControls());
-    await choose("method", "spunding");
+    await editor
+      .locator('ha-list-item-button [slot="headline"]')
+      .getByText(await label("spunding_method"), { exact: true })
+      .click();
     await choose("fermentation-anchor", "anchor-a");
     const equipment = editor.locator("form ha-expansion-panel").last();
     await equipment.evaluate((node) => (node.expanded = true));

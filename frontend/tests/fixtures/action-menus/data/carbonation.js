@@ -123,6 +123,7 @@ if (failNextRead) sessionStorage.removeItem("fail-carbonation-on-reload");
 let heldRead;
 let releaseRead;
 let loseNextPressureAck = false;
+let loseNextStartAck = false;
 let refusePressureReadback = false;
 const pressureWrites = [];
 const carbonationBatches = createBatches(primingPrecision);
@@ -258,6 +259,9 @@ export const carbonationControls = {
   refuseNextPressureReadback() {
     refusePressureReadback = true;
   },
+  loseNextCarbonationStartAck() {
+    loseNextStartAck = true;
+  },
   loseNextPressureAck() {
     loseNextPressureAck = true;
   },
@@ -378,6 +382,10 @@ export const carbonationHandlers = {
     }
     carbonationWrites.push(msg);
     batch.revision++;
+    if (command === "start_priming" && loseNextStartAck) {
+      loseNextStartAck = false;
+      throw { code: "connection_lost" };
+    }
     return carbonationSnapshot(msg.batch_id);
   },
   async "brewery/carbonation/save"(msg) {

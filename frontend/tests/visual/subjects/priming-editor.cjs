@@ -17,20 +17,28 @@ module.exports = {
     const editor = card.locator("fieldset.carbonation");
     const messages = await page.evaluate(() =>
       Object.fromEntries(
-        ["new", "priming_source_at", "priming_effective_temperature"].map((key) => [
+        ["new", "priming", "priming_source_at", "priming_effective_temperature"].map((key) => [
           key,
           fixture.message(`carbonation.${key}`),
         ]),
       ),
     );
     await editor.getByRole("button", { name: messages.new, exact: true }).click();
+    const method = editor.locator("ha-list-item-button").filter({
+      has: page.locator('[slot="headline"]').getByText(messages.priming, { exact: true }),
+    });
+    assert.equal(
+      await method.locator("ha-icon[slot=start]").evaluate((node) => node.icon),
+      "mdi:bottle-soda-classic-outline",
+    );
+    await method.click();
     await editor.locator("form").waitFor();
     await page.evaluate(() => registerPrimingControls());
 
     async function choose(name, value) {
       const selector = editor
         .locator(".fields > ha-selector")
-        .nth(["method", "primer", "fermentation", "source"].indexOf(name));
+        .nth(["primer", "fermentation", "source"].indexOf(name));
       const control = selector.locator("ha-select");
       await control.locator("ha-picker-field").getByRole("button").click();
       const label = await control.evaluate(
@@ -41,7 +49,6 @@ module.exports = {
       await item.click();
       await item.waitFor({ state: "hidden" });
     }
-    await choose("method", "priming");
     await choose("primer", "dextrose_monohydrate");
     await choose("source", "atmospheric");
     await editor.getByLabel(language === "ru" ? "Объём" : "Volume", { exact: true }).fill("15");
@@ -117,10 +124,17 @@ module.exports = {
         exact: true,
       });
       const localCalls = await page.evaluate(() => calls.length);
-      const preset = editor.getByRole("button", { name: ru ? "0,45 л" : "0.45 L", exact: true });
       assert.equal(await bottle.inputValue(), "");
-      await preset.click();
-      assert.equal(await bottle.inputValue(), ru ? "0,45" : "0.45");
+      for (const preset of ["0.33", "0.5", "0.75", "1", "0.45"]) {
+        const value = ru ? preset.replace(".", ",") : preset;
+        await editor
+          .getByRole("button", {
+            name: `${value} ${ru ? "л" : "L"}`,
+            exact: true,
+          })
+          .click();
+        assert.equal(await bottle.inputValue(), value);
+      }
       const dose = editor.locator(".bottle [aria-live=polite]");
       await dose.getByText(await label("priming_bottle_small"), { exact: false }).waitFor();
       await bottle.fill(ru ? "16,1" : "16.1");
@@ -138,9 +152,22 @@ module.exports = {
       const save = await action("start");
       const size = await save.boundingBox();
       assert.ok(size.width >= 24 && size.height >= 24);
+      if (ru) await page.evaluate(() => fixture.loseNextCarbonationStartAck());
       await save.click();
+      if (ru) {
+        const retry = card.getByRole("button", { name: await label("retry"), exact: true });
+        await retry.waitFor();
+        assert.ok(await save.isDisabled());
+        await retry.click();
+      }
       await editor.locator("form").waitFor({ state: "hidden" });
       await (await metric("priming_added", await label("unknown"))).waitFor();
+      const startedId = await page.evaluate(() => fixture.carbonationWrites[0].session_id);
+      await page.goBack();
+      await editor.locator(`[data-session-id="${startedId}"]`).waitFor();
+      await page.goForward();
+      await (await metric("priming_added", await label("unknown"))).waitFor();
+      assert.equal(await page.evaluate(() => fixture.carbonationWrites.length), 1);
       await (await action("process_confirm_primer")).click();
       const confirmation = editor.getByRole("textbox", {
         name: await label("priming_added"),

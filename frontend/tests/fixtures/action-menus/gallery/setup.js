@@ -36,6 +36,10 @@ export async function setupScene(card, setup) {
   if (setup === "new-session") {
     const start = await control(card, 'fieldset.carbonation ha-button[variant="brand"]');
     start.click();
+    const forced = await control(card, 'fieldset.carbonation [data-choice="forced"]');
+    forced.click();
+    const continuous = await control(card, 'fieldset.carbonation [data-choice="continuous"]');
+    continuous.click();
     await control(card, "fieldset.carbonation form");
   }
   if (setup === "hop-editor" || setup === "hop-search") {
