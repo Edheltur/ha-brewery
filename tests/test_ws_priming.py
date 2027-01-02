@@ -1,5 +1,6 @@
 """Priming through registered HA WebSocket commands and batch storage."""
 
+from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
@@ -9,6 +10,7 @@ from ws_support import WebSocketTestCase
 from custom_components.brewery.adapters.websocket import STORAGE
 from custom_components.brewery.documents.carbonation_sessions import CarbonationSessions
 from custom_components.brewery.documents.catalog_projection import batch_summary
+from custom_components.brewery.documents.schema_loader import DocumentLoader
 
 STARTED = "2026-12-26T14:00:00+00:00"
 EVIDENCE = "2026-12-26T12:00:00+00:00"
@@ -220,6 +222,19 @@ class PrimingWebSocketTest(WebSocketTestCase):
         self.client = self._connect(admin=True)
         self.assertEqual(await read(), started)
         first = started["batch"]["carbonations"][-1]
+        loader = DocumentLoader()
+        for invalid, message in (
+            (
+                {**first, "priming": {**first["priming"], "actual_mass_g": 60}},
+                "Primer mass requires a confirmed addition",
+            ),
+            (
+                {**first, "final_measurements": {"note": "Ready"}},
+                "Invalid priming process evidence",
+            ),
+        ):
+            with self.assertRaisesRegex(ValueError, message):
+                loader.batch_payload({**started["batch"], "carbonations": [invalid]})
         calculation = first["priming"]["calculation"]
         self.assertEqual(calculation, await self.preview(ATMOSPHERIC))
         self.assertNotIn("actual_mass_g", first["priming"])
@@ -255,6 +270,26 @@ class PrimingWebSocketTest(WebSocketTestCase):
         )
         self.assertEqual(await read(), added)
 
+        repeated = await execute(
+            added, "A", "confirm_primer", "repeat", actual_mass_g=82
+        )
+        self.assertEqual(repeated["error"]["code"], "invalid_carbonation")
+        self.assertEqual(await read(), added)
+        active = added["batch"]["carbonations"][-2]
+        correction = await save(
+            {**active, "priming": {**active["priming"], "actual_mass_g": 59}},
+            added["revision"],
+        )
+        self.assertTrue(correction["success"], correction)
+        added = correction["result"]
+        self.assertEqual(
+            added["batch"]["carbonations"][-2]["process_execution"],
+            active["process_execution"],
+        )
+        self.assertEqual(
+            added["batch"]["carbonations"][-2]["priming"]["actual_mass_g"], 59
+        )
+
         checking = await transition(added, "A", "check", "checking")
         resumed = await transition(
             checking, "A", "continue_conditioning", "conditioning"
@@ -279,6 +314,35 @@ class PrimingWebSocketTest(WebSocketTestCase):
             ],
         )
         self.assertEqual(first["process_execution"]["entries"][1], added_entry)
+        self.assertNotEqual(first["ended_at"], added_entry["at"])
+        forged = deepcopy(first)
+        execution = forged["process_execution"]
+        checking_stage = next(
+            stage
+            for stage in execution["process"]["stages"]
+            if stage["name"] == "checking"
+        )
+        checking_stage["commands"].append(
+            {"name": "return_to_primer", "to": "adding_primer"}
+        )
+        entries = execution["entries"]
+        entries[3:3] = [
+            {
+                **entries[3],
+                "id": "forged-return",
+                "command": "return_to_primer",
+                "stage": "adding_primer",
+            },
+            {**entries[3], "id": "forged-confirm", "command": "confirm_primer"},
+            {
+                **entries[3],
+                "id": "forged-check",
+                "command": "check",
+                "stage": "checking",
+            },
+        ]
+        with self.assertRaisesRegex(ValueError, "Invalid priming process graph"):
+            loader.batch_payload({**completed["batch"], "carbonations": [forged]})
         corrected = await save(
             {**first, "priming": {**first["priming"], "actual_mass_g": 61}},
             completed["revision"],
@@ -291,6 +355,7 @@ class PrimingWebSocketTest(WebSocketTestCase):
         )
         self.assertEqual(persisted["priming"]["calculation"], calculation)
         self.assertNotIn("facts", persisted)
+        self.assertEqual(loader.batch_payload(snapshot["batch"]), snapshot["batch"])
 
         snapshot = await transition(snapshot, "B", "confirm_primer", "conditioning")
         second = snapshot["batch"]["carbonations"][-1]
@@ -314,6 +379,7 @@ class PrimingWebSocketTest(WebSocketTestCase):
             ["adopt_priming"],
         )
         self.assertEqual(await read(), adopted)
+        self.assertEqual(loader.batch_payload(adopted["batch"]), adopted["batch"])
 
         historical = {
             **portion,

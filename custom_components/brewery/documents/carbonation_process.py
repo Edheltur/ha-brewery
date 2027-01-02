@@ -649,13 +649,42 @@ def _validate_entry_supply(entry: CarbonationStageEntry) -> None:
         raise ValueError("Invalid supply observation for carbonation command")
 
 
+_PRIMING_TRANSITIONS = {
+    ("preparing", "start_priming"): ("adding_primer", None),
+    ("adding_primer", "confirm_primer"): ("conditioning", "confirm_primer"),
+    ("conditioning", "check"): ("checking", None),
+    ("checking", "continue_conditioning"): ("conditioning", None),
+    ("checking", "finish"): ("completed", "finish"),
+}
+
+
 def _validate_priming_session(session: CarbonationSession) -> None:
     if (
         "priming" not in session
         or session.keys() & {"facts", "spunding_assignments", "temperature_assignments"}
         or session.get("final_measurements", {}).keys() - {"note"}
+        or ("final_measurements" in session and "ended_at" not in session)
     ):
         raise ValueError("Invalid priming process evidence")
+
+    pinned = session["process_execution"]
+    first = pinned["entries"][0]
+    if first["command"] == "start_priming" and (
+        first["stage"] != "adding_primer"
+        or (len(pinned["entries"]) == 1 and "actual_mass_g" in session["priming"])
+    ):
+        raise ValueError("Primer mass requires a confirmed addition")
+
+    process = pinned["process"]
+    if process["initial_stage"] != "preparing" or process.get("common_commands"):
+        raise ValueError("Invalid priming process graph")
+    for stage in process["stages"]:
+        for command in stage.get("commands", ()):
+            if _PRIMING_TRANSITIONS.get((stage["name"], command["name"])) != (
+                command.get("to"),
+                command.get("handler"),
+            ):
+                raise ValueError("Invalid priming process graph")
 
 
 def _validate_priming_transition(
@@ -668,10 +697,9 @@ def _validate_priming_transition(
         "supply",
     }:
         raise ValueError("Invalid priming transition evidence")
-    if entry["command"] == "confirm_primer" and (
-        previous["stage"] != "adding_primer" or entry["stage"] != "conditioning"
-    ):
-        raise ValueError("Invalid primer addition transition")
+    transition = _PRIMING_TRANSITIONS.get((previous["stage"], entry["command"]))
+    if transition is None or transition[0] != entry["stage"]:
+        raise ValueError("Invalid priming transition")
 
 
 def _validate_pressure_transition(

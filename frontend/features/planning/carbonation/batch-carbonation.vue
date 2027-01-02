@@ -1748,6 +1748,16 @@ function enter(
   fact.value = undefined;
   error.value = undefined;
 }
+const processActions = useTemplateRef<HTMLElement>("processActions");
+function cancelProcess() {
+  const confirmPrimer = processCommand.value === "confirm_primer";
+  processIntent.value = undefined;
+  if (confirmPrimer)
+    void nextTick(() => {
+      processActions.value?.querySelector<HTMLElement>("[data-primer-confirm]")?.focus();
+    });
+}
+
 function offerProcess(command: string) {
   const revision = snapshot.value?.revision;
   const offered = activeProcess.value?.commands.find(({ name }) => name === command);
@@ -3249,7 +3259,7 @@ function acknowledgeInterrupted() {
             {{ t("equipment") }}
           </ha-button>
         </section>
-        <section v-if="activeProcess && !session.ended_at">
+        <section v-if="activeProcess && !session.ended_at" ref="processActions">
           <p v-if="activeProcess.stage">
             {{ t(`process_${activeProcess.stage}`) }}
             <template v-if="session.method !== 'priming'">
@@ -3261,6 +3271,7 @@ function acknowledgeInterrupted() {
               v-for="command in activeProcess.commands"
               class="brewery-button-wrap brewery-button-wrap-roomy"
               :key="command.name"
+              v-bind="{ 'data-primer-confirm': command.name === 'confirm_primer' ? '' : undefined }"
               :disabled.prop="blocked"
               :appearance.attr="
                 ['continue_spunding', 'continue_conditioning'].includes(command.name)
@@ -3346,6 +3357,7 @@ function acknowledgeInterrupted() {
               />
               <DecimalInput
                 v-if="processCommand === 'confirm_primer'"
+                restore-focus
                 appearance="material"
                 :label="t('priming_added')"
                 :unit="bottleLabels.massUnit"
@@ -3371,9 +3383,7 @@ function acknowledgeInterrupted() {
                 {{ t(`process_${processCommand}`) }}
               </ha-button>
             </template>
-            <ha-button :disabled.prop="blocked" @click="processIntent = undefined">{{
-              t("cancel")
-            }}</ha-button>
+            <ha-button :disabled.prop="blocked" @click="cancelProcess">{{ t("cancel") }}</ha-button>
           </template>
         </section>
         <BatchActionRow>
