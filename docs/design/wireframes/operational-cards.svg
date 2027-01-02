@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1136" height="470" viewBox="0 0 1136 470" role="img" aria-labelledby="title desc">
+  <title id="title">В работе и ингредиенты — общая композиция корневых карточек</title>
+  <desc id="desc">Три иллюстративных состояния шириной 360: список активных процессов, подтверждённая пустота в Panel, ингредиенты с паспортом хмеля и пустой секцией солода с отключённой кнопкой добавления. Примерные размеры, цвета и данные; поведение определяют гайдлайн и BREW-0397.</desc>
+  <style>
+    text{font-family:Roboto,Noto Sans,DejaVu Sans,sans-serif;font-size:14px;fill:#222}
+    .h{font-size:18px;font-weight:700}.m{font-size:12px;fill:#666}.b{font-weight:600}
+    .rule{stroke:#ddd}.link{fill:#007c9e;font-weight:600}.disabled{fill:#999;font-weight:600}
+    .icon{fill:none;stroke:#666;stroke-width:1.7;stroke-linejoin:round;stroke-linecap:round}
+  </style>
+  <defs>
+    <path id="chevron" d="m0 0 5 6-5 6" class="icon"/>
+    <g id="checks" class="icon"><path d="m0 4 3 3 5-6m-8 14 3 3 5-6m-8 14 3 3 5-6M13 4h18M13 15h18M13 26h18"/></g>
+    <g id="pot" class="icon"><rect x="3" y="8" width="23" height="17" rx="3"/><path d="M0 10h3m23 0h3M2 5h25M11 2h7M7 28h15"/></g>
+    <g id="cylinder" class="icon"><rect x="6" y="6" width="16" height="24" rx="6"/><path d="M12 6V1h5v5M10 1h9"/></g>
+    <g id="gauge" class="icon"><circle cx="14" cy="14" r="12"/><path d="M14 14l6-7M5 14h2m14 0h2M14 5v2M14 26v4"/></g>
+    <g id="bottle" class="icon"><path d="M11 1h7v10l4 7v11H7V18l4-7V1Zm0 3h7M7 21h15"/></g>
+    <g id="hops" fill="#70805d"><path d="M14 1C7 6 9 11 14 13c5-2 7-7 0-12ZM5 9q-2 9 8 13Q13 13 5 9Zm18 0q2 9-8 13q0-9 8-13ZM7 20q0 7 7 11q0-7-7-11Zm14 0q0 7-7 11q0-7 7-11Z"/></g>
+    <g id="barley" class="icon"><path d="M14 31V1M14 10Q5 10 5 3q9 0 9 7Zm0 0q9 0 9-7-9 0-9 7Zm0 10Q5 20 5 13q9 0 9 7Zm0 0q9 0 9-7-9 0-9 7Zm0 9Q5 29 5 22q9 0 9 7Zm0 0q9 0 9-7-9 0-9 7Z"/></g>
+  </defs>
+  <rect width="1136" height="470" fill="#fafafa"/>
+  <text x="16" y="23" class="m">В работе · несколько процессов</text>
+  <text x="392" y="23" class="m">В работе · подтверждённая пустота в Panel</text>
+  <text x="768" y="23" class="m">Ингредиенты · солод ещё недоступен</text>
+  <g transform="translate(8 34)">
+    <rect width="360" height="400" rx="12" fill="#fff" stroke="#ddd"/>
+    <text x="16" y="31" class="h">В работе</text>
+    <text x="16" y="69" class="h">Варка · 1</text>
+    <use href="#pot" x="18" y="89"/><text x="60" y="101" class="b">Завтрак Декабриста</text><text x="60" y="120" class="m">Затирание · Пауза 67 °C</text><use href="#chevron" x="334" y="100"/>
+    <path d="M16 142H344" class="rule"/>
+    <text x="16" y="174" class="h">Карбонизация · 3</text>
+    <use href="#cylinder" x="18" y="193"/><text x="60" y="205" class="b">Кармелита</text><text x="60" y="224" class="m">Кег № 1 · Принудительная · Проверка</text><use href="#chevron" x="334" y="204"/>
+    <use href="#gauge" x="18" y="248"/><text x="60" y="260" class="b">Кармелита</text><text x="60" y="279" class="m">Кег № 2 · Шпунтование · Настройка</text><use href="#chevron" x="334" y="259"/>
+    <use href="#bottle" x="18" y="303"/><text x="60" y="315" class="b">Мёд с пасеки</text><text x="60" y="334" class="m">Бутылки · Прайминг · Выдержка</text><use href="#chevron" x="334" y="314"/>
+  </g>
+  <g transform="translate(384 34)">
+    <rect width="360" height="400" rx="12" fill="#fff" stroke="#ddd"/>
+    <g transform="translate(156 141) scale(1.5)"><use href="#checks"/></g>
+    <text x="180" y="214" class="h" text-anchor="middle">Нет активных процессов</text>
+    <text x="180" y="238" class="m" text-anchor="middle">Начните варку или карбонизацию в каталоге</text>
+  </g>
+  <g transform="translate(760 34)">
+    <rect width="360" height="400" rx="12" fill="#fff" stroke="#ddd"/>
+    <text x="16" y="36" class="h">Хмель</text><rect x="233" y="13" width="111" height="32" rx="16" fill="#fff" stroke="#007c9e"/>
+    <text x="288" y="34" text-anchor="middle" class="link">＋ Добавить</text>
+    <use href="#hops" x="18" y="65"/><text x="60" y="77" class="b">East Kent Goldings</text><text x="60" y="96" class="m">AA 5,5 % · Великобритания</text><use href="#chevron" x="334" y="76"/>
+    <path d="M16 121H344" class="rule"/>
+    <text x="16" y="155" class="h">Солод</text><rect x="233" y="132" width="111" height="32" rx="16" fill="#f5f5f5" stroke="#ddd"/>
+    <text x="288" y="153" text-anchor="middle" class="disabled">＋ Добавить</text>
+    <g transform="translate(159 197) scale(1.5)"><use href="#barley"/></g>
+    <text x="180" y="270" class="b" text-anchor="middle">Нет записей о солоде</text>
+  </g>
+  <text x="16" y="455" class="m">Композиция условна. Права, загрузка, ошибки, Back и поведение disabled — по тексту BREW-0397.</text>
+</svg>
