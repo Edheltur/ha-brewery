@@ -210,9 +210,15 @@ module.exports = {
       await (await action("process_continue_conditioning")).click();
       await (await action("process_check")).click();
       await (await action("process_finish")).click();
+      const menu = editor.locator(".more-actions");
+      await menu.locator("ha-icon-button").click();
+      await menu
+        .locator("ha-dropdown-item")
+        .getByText(await label("note"), { exact: true })
+        .click();
       const note = editor.getByRole("textbox", { name: await label("note"), exact: true });
       await note.fill("Ready");
-      await (await action("process_finish")).click();
+      await (await action("save")).click();
       await editor.getByText("Ready", { exact: true }).waitFor();
       const sessionId = await page.evaluate(() => fixture.carbonationWrites[0].session_id);
       const readsBefore = await page.evaluate(
@@ -248,10 +254,11 @@ module.exports = {
       const writes = await page.evaluate(() => fixture.carbonationWrites);
       const [start, confirm, ...tail] = writes;
       const correction = tail.pop();
+      const noteEdit = tail.pop();
       const transitions = [start, confirm, ...tail];
       assert.deepEqual(
         writes.map(({ expected_revision }) => expected_revision),
-        [5, 6, 7, 8, 9, 10, 11],
+        [5, 6, 7, 8, 9, 10, 11, 12],
       );
       assert.deepEqual(
         transitions.map(({ command }) => command),
@@ -269,7 +276,10 @@ module.exports = {
       assert.equal(method, "priming");
       assert.deepEqual(settings, expected);
       assert.equal(confirm.payload.actual_mass_g, 0);
-      assert.equal(tail.at(-1).payload.note, "Ready");
+      assert.equal(tail.at(-1).payload.note, undefined);
+      assert.equal(noteEdit.type, "brewery/carbonation/save");
+      assert.deepEqual(noteEdit.session.final_measurements, { note: "Ready" });
+      assert.equal(noteEdit.session.priming.actual_mass_g, 0);
       assert.equal(correction.type, "brewery/carbonation/save");
       const saved = correction.session;
       assert.equal(saved.priming.actual_mass_g, 123.456789);

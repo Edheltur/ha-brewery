@@ -274,6 +274,19 @@ class ForcedProcessTest(WebSocketTestCase):
             self.portion(measured)["facts"][-1]["stage_entry_id"], entry["id"]
         )
         self.availability(measured, "continue_saturation", "switch_periodic", "finish")
+        removed = await self.save(measured, portion)
+        self.assertTrue(removed["success"], removed)
+        self.availability(
+            removed["result"],
+            "continue_saturation",
+            "switch_periodic",
+            "finish",
+            warn=True,
+        )
+        await self.warn(
+            removed["result"], "continue_saturation", "switch_periodic", "finish"
+        )
+        measured = await self.add_facts(removed["result"], first)
         self.assertEqual(
             (await self.execute(checking, "continue_saturation", confirm=True))[
                 "error"
@@ -402,8 +415,21 @@ class ForcedProcessTest(WebSocketTestCase):
             "started_at": self.legacy["started_at"],
         }
         state = await self.step(legacy, "start_periodic", {"session": row})
+        refused = await self.execute(
+            state, "charge", {"from_entry_id": "obsolete", "supply": "disconnected"}
+        )
+        self.assertEqual(refused["error"]["code"], "invalid_carbonation")
+        unchanged = await self.read()
+        self.assertEqual(unchanged["revision"], state["revision"])
+        self.assertEqual(unchanged["batch"], state["batch"])
         state = await self.step(
-            state, "charge", {"pressure_before_bar": 0, "pressure_after_bar": 1.1}
+            state,
+            "charge",
+            {
+                "pressure_before_bar": 0,
+                "pressure_after_bar": 1.1,
+                "supply": "disconnected",
+            },
         )
         state = await self.step(state, "check")
         self.availability(
@@ -446,6 +472,9 @@ class ForcedProcessTest(WebSocketTestCase):
             datetime.fromisoformat(charged[1]["at"])
             - datetime.fromisoformat(charged[0]["at"]),
             timedelta(minutes=45),
+        )
+        self.assertEqual(
+            [row["supply"] for row in charged], ["disconnected", "unknown"]
         )
         self.assertNotIn("pressure_after_bar", portion["facts"][1])
         self.assertEqual(
