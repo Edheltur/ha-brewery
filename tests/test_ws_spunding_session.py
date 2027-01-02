@@ -40,7 +40,18 @@ class SpundingSessionTest(WebSocketTestCase):
         cooled = (before + timedelta(minutes=2)).isoformat()
         finished = (before + timedelta(minutes=4)).isoformat()
         legacy = {"id": "legacy", "method": "spunding"}
-        batch["carbonations"] = [legacy]
+        batch["carbonations"] = [
+            legacy,
+            {
+                "id": "portion-A",
+                "method": "spunding",
+                "started_at": started,
+                "target_vols": 2.4,
+                "volume_l": 15,
+                "fermentation_anchor_id": transfer["id"],
+                "facts": [],
+            },
+        ]
 
         def insert(store):
             with store.transaction():
@@ -206,3 +217,209 @@ class SpundingSessionTest(WebSocketTestCase):
         self.assertEqual(
             recovered["result"]["batch"]["carbonations"], [legacy, spunding, forced]
         )
+
+    async def test_spunding_check_evidence_is_local_to_each_entry(self):
+        self.hass.config_entries.async_entries = lambda _domain: []
+        batch = completed_brew_batch()
+        batch["carbonations"] = [
+            {
+                "id": "legacy-active",
+                "method": "spunding",
+                "started_at": (datetime.now(UTC) - timedelta(minutes=5)).isoformat(),
+                "facts": [],
+            }
+        ]
+        await self.hass.data[STORAGE].async_run(
+            lambda store: store.insert(
+                "batch", batch["id"], batch, summary=batch_summary(batch)
+            )
+        )
+
+        async def command(name, **values):
+            return await self._command(
+                name, namespace="carbonation", batch_id=batch["id"], **values
+            )
+
+        snapshot = (await command("get"))["result"]
+        legacy = snapshot["batch"]["carbonations"][0]
+        self.assertEqual(
+            snapshot["spunding_processes"]["legacy-active"]["commands"],
+            [
+                {
+                    "name": "adopt_spunding",
+                    "stages": ["setting_spunding", "spunding", "checking"],
+                }
+            ],
+        )
+
+        async def execute(name, entry, payload=None, *, confirm=False, error=None):
+            nonlocal snapshot
+            parameters = {
+                "session_id": "portion",
+                "command": name,
+                "payload": {"entry_id": entry, **(payload or {})},
+                "expected_revision": snapshot["revision"],
+                "confirm_skips": confirm,
+            }
+            reply = await command("execute", **parameters)
+            if error is not None:
+                self.assertEqual(reply["error"]["code"], error, reply)
+                self.assertEqual((await command("get"))["result"], snapshot)
+                return
+            self.assertTrue(reply["success"], reply)
+            snapshot = reply["result"]
+            self.assertEqual(snapshot["batch"]["carbonations"][0], legacy)
+
+        await execute(
+            "start_spunding",
+            "setup",
+            {
+                "session": {
+                    "id": "portion",
+                    "method": "spunding",
+                    "target_vols": 2.4,
+                }
+            },
+        )
+        self.assertEqual(
+            snapshot["spunding_processes"]["portion"]["commands"],
+            [{"name": "confirm_spunding", "skipped_actions": []}],
+        )
+        await execute(
+            "confirm_spunding", "holding", {"from_entry_id": "setup", "pressure_bar": 0}
+        )
+        portion = snapshot["batch"]["carbonations"][1]
+        setting = portion["facts"][0]
+        self.assertEqual(
+            (setting["kind"], setting["pressure_bar"]), ("spunding_setting", 0)
+        )
+        holding = portion["process_execution"]["entries"][-1]
+        self.assertEqual(holding["effect_fact"], setting)
+        self.assertEqual(holding["at"], setting["at"])
+
+        await execute("check", "check-1", {"from_entry_id": "holding"})
+        skips = [
+            {"name": name, "skipped_actions": ["check_pressure"]}
+            for name in ("continue_spunding", "finish")
+        ]
+        self.assertEqual(snapshot["spunding_processes"]["portion"]["commands"], skips)
+        for name in ("continue_spunding", "finish"):
+            await execute(
+                name,
+                "rejected",
+                {"from_entry_id": "check-1"},
+                error="confirmation_required",
+            )
+        await execute(
+            "continue_spunding", "holding-2", {"from_entry_id": "check-1"}, confirm=True
+        )
+        await execute("check", "check-2", {"from_entry_id": "holding-2"})
+        await execute(
+            "finish",
+            "rejected",
+            {"from_entry_id": "check-1"},
+            confirm=True,
+            error="invalid_carbonation",
+        )
+
+        portion = snapshot["batch"]["carbonations"][1]
+        reading = {
+            "id": "current-gauge",
+            "kind": "pressure_reading",
+            "at": portion["process_execution"]["entries"][-1]["at"],
+            "pressure_bar": 0,
+            "temperature_c": 4,
+        }
+        saved = await command(
+            "save",
+            session_id="portion",
+            expected_revision=snapshot["revision"],
+            session={**portion, "facts": [setting, reading]},
+        )
+        self.assertTrue(saved["success"], saved)
+        snapshot = saved["result"]
+        self.assertEqual(
+            snapshot["spunding_processes"]["portion"]["commands"],
+            [
+                {"name": name, "skipped_actions": []}
+                for name in ("continue_spunding", "finish")
+            ],
+        )
+        await execute("continue_spunding", "holding-3", {"from_entry_id": "check-2"})
+        continued = snapshot["batch"]["carbonations"][1]["process_execution"][
+            "entries"
+        ][-1]
+        self.assertEqual(
+            continued["check_fact"], {**reading, "stage_entry_id": "check-2"}
+        )
+        await execute("check", "check-3", {"from_entry_id": "holding-3"})
+        self.assertEqual(snapshot["spunding_processes"]["portion"]["commands"], skips)
+
+        portion = snapshot["batch"]["carbonations"][1]
+        final = {
+            **reading,
+            "id": "final-gauge",
+            "at": portion["process_execution"]["entries"][-1]["at"],
+        }
+        saved = await command(
+            "save",
+            session_id="portion",
+            expected_revision=snapshot["revision"],
+            session={**portion, "facts": [*portion["facts"], final]},
+        )
+        self.assertTrue(saved["success"], saved)
+        snapshot = saved["result"]
+        await execute(
+            "finish", "done", {"from_entry_id": "check-3", "note": "Recorded"}
+        )
+        portion = snapshot["batch"]["carbonations"][1]
+        self.assertEqual(
+            portion["final_measurements"],
+            {"note": "Recorded", "pressure_bar": 0, "temperature_c": 4},
+        )
+        terminal = portion["process_execution"]["entries"][-1]
+        self.assertEqual(terminal["final_fact"], {**final, "stage_entry_id": "check-3"})
+        self.assertEqual(terminal["at"], portion["ended_at"])
+        self.assertEqual((await command("get"))["result"], snapshot)
+        saved = await command(
+            "save",
+            session_id="portion",
+            expected_revision=snapshot["revision"],
+            session={**portion, "facts": [setting]},
+        )
+        self.assertTrue(saved["success"], saved)
+        self.assertEqual(
+            (await command("get"))["result"]["batch"]["carbonations"][1][
+                "process_execution"
+            ],
+            portion["process_execution"],
+        )
+
+        adopted = await command(
+            "execute",
+            session_id=legacy["id"],
+            command="adopt_spunding",
+            payload={"stage": "checking", "entry_id": "resumed"},
+            confirm_skips=False,
+            expected_revision=saved["result"]["revision"],
+        )
+        self.assertTrue(adopted["success"], adopted)
+        snapshot = adopted["result"]
+        resumed = snapshot["batch"]["carbonations"][0]
+        self.assertEqual(resumed["facts"], [])
+        self.assertEqual(len(resumed["process_execution"]["entries"]), 1)
+        self.assertEqual(
+            snapshot["spunding_processes"][legacy["id"]]["commands"], skips
+        )
+        finished = await command(
+            "execute",
+            session_id=legacy["id"],
+            command="finish",
+            payload={"from_entry_id": "resumed"},
+            confirm_skips=True,
+            expected_revision=snapshot["revision"],
+        )
+        self.assertTrue(finished["success"], finished)
+        closed = finished["result"]["batch"]["carbonations"][0]
+        self.assertEqual(closed["final_measurements"], {})
+        self.assertNotIn("final_fact", closed["process_execution"]["entries"][-1])

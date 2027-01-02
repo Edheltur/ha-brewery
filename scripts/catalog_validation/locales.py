@@ -190,7 +190,11 @@ def check_locale_links(catalogs, locale, language, *, historical_processes=()):
     for name, process in catalogs.items():
         if not name.startswith("processes/carbonation/"):
             continue
-        required = {"adopt_continuous", "adopt_periodic"}
+        required = (
+            {"adopt_spunding"}
+            if name == "processes/carbonation/spunding.json"
+            else {"adopt_continuous", "adopt_periodic"}
+        )
         for stage in process["stages"]:
             # Preparation/start and pressure confirmation are operational keys.
             if stage["name"] == process["initial_stage"]:

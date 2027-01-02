@@ -176,7 +176,11 @@ def main(package: Path = PACKAGE) -> int:
                     *check_process_bindings(
                         process,
                         validators["brew_context.json"].schema,
-                        carbonation=filename.startswith("processes/carbonation/"),
+                        carbonation=(
+                            Path(filename).stem
+                            if filename.startswith("processes/carbonation/")
+                            else None
+                        ),
                     ),
                 )
             )

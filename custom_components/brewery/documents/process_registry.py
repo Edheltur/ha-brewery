@@ -48,10 +48,12 @@ def supports_start(recipe_type: object) -> bool:
     return isinstance(recipe_type, str) and recipe_type in _START_TYPES
 
 
-def load_forced_process(loader: DocumentLoader) -> Process:
-    """Load a fresh forced-carbonation graph for a new session entry."""
+def load_carbonation_process(loader: DocumentLoader, method: str) -> Process:
+    """Load the graph for an enabled carbonation method."""
+    if method not in {"forced", "spunding"}:
+        raise ValueError("This carbonation method has no process")
     return loader.process(
-        (_DIRECTORY / "carbonation" / "forced.json").read_text(encoding="utf-8")
+        (_DIRECTORY / "carbonation" / f"{method}.json").read_text(encoding="utf-8")
     )
 
 

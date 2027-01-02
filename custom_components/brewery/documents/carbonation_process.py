@@ -1,4 +1,4 @@
-"""Pinned forced-carbonation execution and its read model."""
+"""Pinned carbonation execution and its read model."""
 
 # ruff: noqa: TID252
 from dataclasses import dataclass
@@ -24,11 +24,14 @@ type Payload = dict[str, object]
 class Context:
     """Live carbonation data for a single entry in a session."""
 
-    mode: Mode
+    mode: Mode | None
     measurement: CarbonationFact | None = None
+    valve_id: str | None = None
 
     def guards(self) -> dict[str, object]:
         """Resolve the mutually exclusive mode guards."""
+        if self.mode is None:
+            return {}
         return {
             "continuous": self.mode == "continuous",
             "periodic": self.mode == "periodic",
@@ -92,20 +95,42 @@ def _finish(
     return Effect(final_fact=context.measurement, completed=True)
 
 
+def _set_spunding(
+    _state: StageState, context: Context, payload: Payload, at: datetime
+) -> Effect:
+    if "pressure_bar" not in payload:
+        return Effect()
+    fact: CarbonationFact = {
+        "id": uuid4().hex,
+        "kind": "spunding_setting",
+        "at": at.isoformat(),
+        "pressure_bar": cast("float", payload["pressure_bar"]),
+    }
+    if context.valve_id is not None:
+        fact["spunding_assignment_id"] = context.valve_id
+    return Effect(fact=fact)
+
+
 TRANSITION_HANDLERS = {"connect": _connect, "charge": _charge, "finish": _finish}
+SPUNDING_HANDLERS = {"set_spunding": _set_spunding, "finish": _finish}
 
 
-def _executor(process: Process) -> ProcessExecutor[Context, Payload, Effect]:
+def _executor(
+    process: Process, *, spunding: bool
+) -> ProcessExecutor[Context, Payload, Effect]:
     return ProcessExecutor(
         process,
         {},
-        transition_handlers=TRANSITION_HANDLERS,
+        transition_handlers=SPUNDING_HANDLERS if spunding else TRANSITION_HANDLERS,
     )
 
 
-def _current(session: CarbonationSession) -> tuple[StageState, Context]:
+def _current(
+    session: CarbonationSession, observed_at: datetime
+) -> tuple[StageState, Context]:
     entry = session["process_execution"]["entries"][-1]
     at = datetime.fromisoformat(entry["at"])
+    spunding = session["method"] == "spunding"
     measurement = max(
         (
             fact
@@ -113,11 +138,27 @@ def _current(session: CarbonationSession) -> tuple[StageState, Context]:
             if fact["kind"] == "pressure_reading"
             and fact.get("stage_entry_id") == entry["id"]
             and datetime.fromisoformat(fact["at"]) >= at
+            and (not spunding or datetime.fromisoformat(fact["at"]) <= observed_at)
         ),
         key=lambda fact: datetime.fromisoformat(fact["at"]),
         default=None,
     )
-    return StageState(entry["stage"], at), Context(entry["mode"], measurement)
+    valve_id = (
+        next(
+            (
+                valve["id"]
+                for valve in session.get("spunding_assignments", ())
+                if "ended_at" not in valve
+                and datetime.fromisoformat(valve["started_at"]) <= observed_at
+            ),
+            None,
+        )
+        if spunding
+        else None
+    )
+    return StageState(entry["stage"], at), Context(
+        entry.get("mode"), measurement, valve_id
+    )
 
 
 def _commands(
@@ -198,11 +239,18 @@ def supply_observations(session: CarbonationSession) -> list[SupplyObservation]:
 
 def projection(session: CarbonationSession, at: datetime) -> dict[str, object] | None:
     """Project transition names and warnings for a session, including legacy adoption."""
-    if session["method"] != "forced" or "started_at" not in session:
+    if session["method"] not in {"forced", "spunding"} or "started_at" not in session:
         return None
+    spunding = session["method"] == "spunding"
     if "process_execution" not in session:
         if "ended_at" in session:
             return None
+        if spunding:
+            return {
+                "commands": [
+                    {"name": "adopt_spunding", "stages": list(_SPUNDING_STAGES)}
+                ]
+            }
         return {
             "commands": [
                 {
@@ -215,21 +263,29 @@ def projection(session: CarbonationSession, at: datetime) -> dict[str, object] |
                 },
             ]
         }
-    state, context = _current(session)
+    state, context = _current(session, at)
     return {
         "stage": state.stage,
-        "mode": context.mode,
+        **({"mode": context.mode} if context.mode is not None else {}),
         "entered_at": state.entered_at.isoformat(),
         "commands": [
             {"name": item.name, "skipped_actions": list(item.skipped_actions)}
             for item in _commands(
-                _executor(session["process_execution"]["process"]), state, context, at
+                _executor(session["process_execution"]["process"], spunding=spunding),
+                state,
+                context,
+                at,
             )
         ],
     }
 
 
-def _adoption_stages(mode: Mode) -> tuple[str, ...]:
+_SPUNDING_STAGES = ("setting_spunding", "spunding", "checking")
+
+
+def _adoption_stages(mode: Mode | None) -> tuple[str, ...]:
+    if mode is None:
+        return _SPUNDING_STAGES
     return (
         ("connecting", "saturating", "checking")
         if mode == "continuous"
@@ -237,7 +293,7 @@ def _adoption_stages(mode: Mode) -> tuple[str, ...]:
     )
 
 
-def _target_mode(mode: Mode, command: str) -> Mode:
+def _target_mode(mode: Mode | None, command: str) -> Mode | None:
     if command.startswith("switch_continuous"):
         return "continuous"
     if command.startswith("switch_periodic"):
@@ -266,15 +322,24 @@ def initialize(
     """Make an initial, explicitly confirmed entry with no synthetic past."""
     prefix = "adopt" if legacy else "start"
     if payload.keys() - {"entry_id", "stage" if legacy else "session"}:
-        raise ValueError("Unexpected forced session initialization parameters")
-    if command not in {f"{prefix}_continuous", f"{prefix}_periodic"}:
-        raise ValueError("Expected an explicit forced carbonation mode")
-    mode: Mode = "continuous" if command.endswith("_continuous") else "periodic"
-    executor = _executor(process)
+        raise ValueError("Unexpected carbonation initialization parameters")
+    spunding = session["method"] == "spunding"
+    modes = ("spunding",) if spunding else ("continuous", "periodic")
+    if command not in {f"{prefix}_{name}" for name in modes}:
+        raise ValueError("Expected an explicit carbonation start or adoption command")
+    mode: Mode | None = None
+    if not spunding:
+        mode = "continuous" if command.endswith("_continuous") else "periodic"
+    executor = _executor(process, spunding=spunding)
     context = Context(mode)
     initial = executor.initial_state(at)
     entered = executor.execute(
-        initial, context, f"start_{mode}", {}, occurred_at=at, facts=context.guards()
+        initial,
+        context,
+        f"start_{mode or 'spunding'}",
+        {},
+        occurred_at=at,
+        facts=context.guards(),
     ).state.stage
     if legacy:
         stage = payload.get("stage")
@@ -283,17 +348,27 @@ def initialize(
         entered = stage
     session["process_execution"] = {
         "process": process,
-        "entries": [
-            {
-                "id": _entry_id(payload),
-                "stage": entered,
-                "at": at.isoformat(),
-                "mode": mode,
-                "command": command,
-                "skipped": [],
-            }
-        ],
+        "entries": [_entry(StageState(entered, at), command, payload, mode, [])],
     }
+
+
+def _entry(
+    state: StageState,
+    command: str,
+    payload: Payload,
+    mode: Mode | None,
+    skipped: list[str],
+) -> CarbonationStageEntry:
+    entry: CarbonationStageEntry = {
+        "id": _entry_id(payload),
+        "stage": state.stage,
+        "at": state.entered_at.isoformat(),
+        "command": command,
+        "skipped": skipped,
+    }
+    if mode is not None:
+        entry["mode"] = mode
+    return entry
 
 
 def apply(
@@ -313,11 +388,20 @@ def apply(
         "switch_continuous": {"supply"},
         "switch_periodic": {"supply"},
     }.get(command, set())
+    spunding = session["method"] == "spunding"
+    execution = session["process_execution"]
+    if spunding:
+        valid_key = {
+            "confirm_spunding": {"pressure_bar"},
+            "finish": {"note"},
+        }.get(command, set())
+        if payload.get("from_entry_id") != execution["entries"][-1]["id"]:
+            raise ValueError("The spunding stage entry changed")
+        valid_key = valid_key | {"from_entry_id"}
     if payload.keys() - (valid_key | {"entry_id"}):
         raise ValueError("Unexpected carbonation transition parameters")
-    execution = session["process_execution"]
-    executor = _executor(execution["process"])
-    state, context = _current(session)
+    executor = _executor(execution["process"], spunding=spunding)
+    state, context = _current(session, at)
     offered = next(
         (
             item
@@ -327,7 +411,7 @@ def apply(
         None,
     )
     if offered is None or at < state.entered_at:
-        raise ValueError("The forced carbonation command is unavailable")
+        raise ValueError("The carbonation command is unavailable")
     result = executor.execute(
         state,
         context,
@@ -339,17 +423,10 @@ def apply(
         confirm_skips=confirm_skips,
     )
     mode = _target_mode(context.mode, command)
-    execution["entries"].append(
-        {
-            "id": _entry_id(payload),
-            "stage": result.state.stage,
-            "at": at.isoformat(),
-            "mode": mode,
-            "command": command,
-            "skipped": list(offered.skipped_actions),
-        }
+    new_entry = _entry(
+        result.state, command, payload, mode, list(offered.skipped_actions)
     )
-    new_entry = execution["entries"][-1]
+    execution["entries"].append(new_entry)
     if command.startswith("switch_"):
         supply = payload.get("supply", "unknown")
         if supply not in ("unknown", "connected", "disconnected"):
@@ -359,6 +436,8 @@ def apply(
         new_entry["supply"] = "connected"
     elif command == "charge":
         new_entry["supply"] = "disconnected"
+    if command == "continue_spunding" and context.measurement is not None:
+        new_entry["check_fact"] = context.measurement.copy()
     effect = result.action_result
     if effect is None:
         return
@@ -394,6 +473,8 @@ def _complete(
             final["temperature_c"] = measurement["temperature_c"]
     if "co2_fraction" in payload:
         final["co2_fraction"] = cast("float", payload["co2_fraction"])
+    if "note" in payload:
+        final["note"] = cast("str", payload["note"])
     session["final_measurements"] = final
 
 
@@ -432,11 +513,17 @@ def _validate_transition_evidence(
     command = entry["command"]
     at = datetime.fromisoformat(entry["at"])
     effect = entry.get("effect_fact")
-    expected = {"connect": "regulator_setting", "charge": "co2_added"}.get(command)
+    expected = {
+        "connect": "regulator_setting",
+        "charge": "co2_added",
+        "confirm_spunding": "spunding_setting",
+    }.get(command)
     if effect is not None:
         allowed = (
             {"pressure_bar"}
             if command == "connect"
+            else {"pressure_bar", "spunding_assignment_id"}
+            if command == "confirm_spunding"
             else {
                 "pressure_before_bar",
                 "pressure_after_bar",
@@ -447,32 +534,41 @@ def _validate_transition_evidence(
             effect["kind"] != expected
             or datetime.fromisoformat(effect["at"]) != at
             or effect.keys() - ({"id", "kind", "at"} | allowed)
-            or (command == "connect" and "pressure_bar" not in effect)
+            or (
+                command in {"connect", "confirm_spunding"}
+                and "pressure_bar" not in effect
+            )
         ):
             raise ValueError("Invalid carbonation transition effect")
     elif command == "charge":
         raise ValueError("A charge transition requires its recorded effect")
 
     final = entry.get("final_fact")
-    if final is not None and (
-        command != "finish"
-        or entry["stage"] != "completed"
-        or previous["stage"] != "checking"
+    check = entry.get("check_fact")
+    if final is not None and (command != "finish" or entry["stage"] != "completed"):
+        raise ValueError("Invalid carbonation final pressure evidence")
+    if check is not None and (command != "continue_spunding" or "mode" in entry):
+        raise ValueError("Invalid spunding continuation evidence")
+    reading = final if final is not None else check
+    if reading is not None and (
+        previous["stage"] != "checking"
         or entry["skipped"]
-        or final["kind"] != "pressure_reading"
-        or "pressure_bar" not in final
-        or final.keys() & {"pressure_before_bar", "pressure_after_bar", "sg_20_20"}
-        or not _valid_final_temperature(final)
-        or final.get("stage_entry_id") != previous["id"]
+        or reading["kind"] != "pressure_reading"
+        or "pressure_bar" not in reading
+        or reading.keys() & {"pressure_before_bar", "pressure_after_bar", "sg_20_20"}
+        or not _valid_final_temperature(reading)
+        or reading.get("stage_entry_id") != previous["id"]
         or not datetime.fromisoformat(previous["at"])
-        <= datetime.fromisoformat(final["at"])
+        <= datetime.fromisoformat(reading["at"])
         <= at
     ):
-        raise ValueError("Invalid carbonation final pressure evidence")
-    if command == "finish" and final is None and entry["skipped"] != ["check_pressure"]:
-        raise ValueError(
-            "A finished check requires pressure evidence or confirmed skip"
-        )
+        raise ValueError("Invalid carbonation check evidence")
+    if (
+        command in {"finish", "continue_spunding"}
+        and reading is None
+        and entry["skipped"] != ["check_pressure"]
+    ):
+        raise ValueError("Leaving a check requires pressure evidence or confirmed skip")
 
 
 def _valid_final_temperature(fact: CarbonationFact) -> bool:
@@ -501,28 +597,37 @@ def validate_history(session: CarbonationSession) -> None:
     pinned = session.get("process_execution")
     if pinned is None:
         return
-    if session["method"] != "forced" or "started_at" not in session:
-        raise ValueError("A forced process requires an actual forced session")
-    executor = _executor(pinned["process"])
+    if session["method"] not in {"forced", "spunding"} or "started_at" not in session:
+        raise ValueError("A carbonation process requires an actual session")
+    spunding = session["method"] == "spunding"
+    executor = _executor(pinned["process"], spunding=spunding)
     first, *rest = pinned["entries"]
     state = StageState(first["stage"], datetime.fromisoformat(first["at"]))
-    mode = first["mode"]
+    mode = first.get("mode")
+    if spunding != (mode is None):
+        raise ValueError("Invalid carbonation mode for this method")
+    family = mode or "spunding"
     context = Context(mode)
     initial = executor.initial_state(state.entered_at)
-    if first["command"] == f"start_{mode}":
+    if first["command"] == f"start_{family}":
         initial_commands = _commands(executor, initial, context, state.entered_at)
         if not any(
             item.name == first["command"] and item.to == state.stage
             for item in initial_commands
         ):
             raise ValueError("Invalid first carbonation entry")
-    elif first["command"] != f"adopt_{mode}" or state.stage not in _adoption_stages(
+    elif first["command"] != f"adopt_{family}" or state.stage not in _adoption_stages(
         mode
     ):
         raise ValueError("Invalid first carbonation entry")
     if state.entered_at < datetime.fromisoformat(session["started_at"]):
         raise ValueError("The process cannot predate the session")
-    if first["skipped"] or first.keys() & {"effect_fact", "final_fact", "supply"}:
+    if first["skipped"] or first.keys() & {
+        "effect_fact",
+        "check_fact",
+        "final_fact",
+        "supply",
+    }:
         raise ValueError(
             "The first carbonation entry cannot contain transition evidence"
         )
@@ -545,7 +650,7 @@ def validate_history(session: CarbonationSession) -> None:
             or offered is None
             or offered.to != entry["stage"]
             or entry["skipped"] not in ([], list(offered.skipped_actions))
-            or entry["mode"] != _target_mode(context.mode, entry["command"])
+            or entry.get("mode") != _target_mode(context.mode, entry["command"])
         ):
             raise ValueError("Invalid carbonation transition history")
         _validate_transition_evidence(entry, previous)
@@ -553,7 +658,7 @@ def validate_history(session: CarbonationSession) -> None:
         previous = entry
         ids.add(entry["id"])
         state = StageState(entry["stage"], at)
-        context = Context(entry["mode"])
+        context = Context(entry.get("mode"))
         if state.stage == "checking":
             checks.add(entry["id"])
     _commands(executor, state, context, state.entered_at)

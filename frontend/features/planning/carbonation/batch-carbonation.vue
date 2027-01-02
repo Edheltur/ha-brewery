@@ -64,17 +64,24 @@ import type {
 type Result = Commands["brewery/carbonation/get"]["result"];
 type ProcessPayload = Commands["brewery/carbonation/execute"]["request"]["payload"];
 const forcedMode = ref<"continuous" | "periodic">("continuous");
-const forcedIntent = shallowRef<{
+const processIntent = shallowRef<{
   command: string;
   revision: number;
   entry?: string;
   stages?: string[];
   confirmSkips: boolean;
 }>();
-const forcedCommand = computed(() => forcedIntent.value?.command);
+const processCommand = computed(() => processIntent.value?.command);
 const supplyOptions = ["unknown", "connected", "disconnected"] as const;
 const forcedSupply = ref<(typeof supplyOptions)[number]>("unknown");
-const processInputs = ref({ pressure: "", before: "", after: "", temperature: "", fraction: "" });
+const processInputs = ref({
+  pressure: "",
+  before: "",
+  after: "",
+  temperature: "",
+  fraction: "",
+  note: "",
+});
 const startModeOptions = ["continuous", "periodic"] as const;
 type Session = NonNullable<Commands["brewery/carbonation/save"]["request"]["session"]>;
 type Priming = NonNullable<Session["priming"]>;
@@ -140,7 +147,7 @@ const { state: components } = useHaComponents(
   () => registrationHost.value,
 );
 const { state: methodControls } = useHaComponents(
-  () => (newForm.value || forcedCommand.value?.startsWith("switch_") ? ["select"] : []),
+  () => (newForm.value || processCommand.value?.startsWith("switch_") ? ["select"] : []),
   () => hass.value,
 );
 const snapshot = shallowRef<Result>();
@@ -406,7 +413,14 @@ const latest = computed(() =>
   (session.value?.facts ?? []).toReversed().sort((a, b) => Date.parse(b.at) - Date.parse(a.at)),
 );
 const lastGravity = computed(() => latest.value.find((row) => row.kind === "gravity_reading"));
-const lastPressure = computed(() => latest.value.find((row) => row.kind === "pressure_reading"));
+const lastPressure = computed(() => {
+  const reading = latest.value.filter((row) => row.kind === "pressure_reading");
+  const check = session.value?.process_execution?.entries.at(-1);
+  if (!spunding.value || check?.stage !== "checking") return reading[0];
+  return reading.find(
+    (row) => row.stage_entry_id === check.id && Date.parse(row.at) >= Date.parse(check.at),
+  );
+});
 const lastCo2 = computed(() => latest.value.find((row) => row.kind === "co2_added"));
 const currentValve = computed(() =>
   session.value?.spunding_assignments?.find((row) => !row.ended_at),
@@ -1260,11 +1274,25 @@ function newSessionId() {
   return id;
 }
 
-const forcedProcess = computed(() => {
+const activeProcess = computed(() => {
   const id = session.value?.id;
-  return id === undefined ? undefined : snapshot.value?.forced_processes?.[id];
+  if (id === undefined) return undefined;
+  const processes = spunding.value
+    ? snapshot.value?.spunding_processes
+    : snapshot.value?.forced_processes;
+  return processes?.[id];
 });
-const processWarning = computed(() => forcedIntent.value?.confirmSkips);
+const spundingActive = computed(
+  () => spunding.value && !!session.value?.process_execution && !session.value?.ended_at,
+);
+const spundingWorking = computed(() => activeProcess.value?.stage === "spunding");
+const spundingChecking = computed(() => activeProcess.value?.stage === "checking");
+const spundingExtraFacts = computed<FactKind[]>(() => [
+  "temperature_reading",
+  ...(!spundingWorking.value ? (["gravity_reading", "spunding_setting"] as const) : []),
+  ...(!spundingWorking.value && !spundingChecking.value ? (["pressure_reading"] as const) : []),
+]);
+const processWarning = computed(() => processIntent.value?.confirmSkips);
 const stageEntry = computed(() => session.value?.process_execution?.entries.at(-1)?.id);
 let unconfirmed: { id: string; candidate?: Session; factId?: string; entryId?: string } | undefined;
 function stableJson(value: unknown): string {
@@ -1313,7 +1341,7 @@ watch(
     connectionGeneration,
   ],
   () => {
-    forcedIntent.value = undefined;
+    processIntent.value = undefined;
   },
   { flush: "sync" },
 );
@@ -1695,9 +1723,9 @@ function enter(
   fact.value = undefined;
   error.value = undefined;
 }
-function offerForced(command: string) {
+function offerProcess(command: string) {
   const revision = snapshot.value?.revision;
-  const offered = forcedProcess.value?.commands.find(({ name }) => name === command);
+  const offered = activeProcess.value?.commands.find(({ name }) => name === command);
   if (
     !offered ||
     revision === undefined ||
@@ -1707,7 +1735,7 @@ function offerForced(command: string) {
     blocked.value
   )
     return;
-  forcedIntent.value = {
+  processIntent.value = {
     command,
     revision,
     entry: stageEntry.value,
@@ -1715,19 +1743,26 @@ function offerForced(command: string) {
     confirmSkips: offered.skipped_actions?.includes("check_pressure") ?? false,
   };
   forcedSupply.value = "unknown";
-  processInputs.value = { pressure: "", before: "", after: "", temperature: "", fraction: "" };
+  processInputs.value = {
+    pressure: "",
+    before: "",
+    after: "",
+    temperature: "",
+    fraction: "",
+    note: "",
+  };
   if (
     !command.startsWith("adopt_") &&
     !command.startsWith("switch_") &&
-    !["connect", "charge", "finish_early"].includes(command) &&
-    !(command === "finish" && soda.value) &&
+    !["connect", "charge", "finish_early", "confirm_spunding"].includes(command) &&
+    !(command === "finish" && (soda.value || spunding.value)) &&
     !processWarning.value
   )
-    submitForced();
+    submitProcess();
 }
-function submitForced(stage?: string) {
+function submitProcess(stage?: string) {
   const row = session.value;
-  const intent = forcedIntent.value;
+  const intent = processIntent.value;
   if (
     !row ||
     !intent ||
@@ -1743,7 +1778,7 @@ function submitForced(stage?: string) {
     const values = processInputs.value;
     const payload: ProcessPayload = stage
       ? { stage }
-      : command === "connect"
+      : ["connect", "confirm_spunding"].includes(command)
         ? { pressure_bar: numeric(values.pressure) }
         : command === "charge"
           ? {
@@ -1755,7 +1790,10 @@ function submitForced(stage?: string) {
             ? { supply: forcedSupply.value }
             : command.startsWith("finish") && soda.value
               ? { co2_fraction: numeric(values.fraction) }
-              : {};
+              : command === "finish" && spunding.value
+                ? { note: values.note || undefined }
+                : {};
+    if (spunding.value && intent.entry) payload.from_entry_id = intent.entry;
     void mutate(row.id, undefined, undefined, {
       command,
       payload,
@@ -1790,7 +1828,7 @@ function editAssignmentTime(assignment: Assignment, field: AssignmentDate, event
 }
 function closeForm(confirmed = false) {
   if (!confirmed && (pending.value || (uncertain.value && !reviewedConflict.value))) return;
-  forcedIntent.value = undefined;
+  processIntent.value = undefined;
   invalidateForcedPreview();
   unconfirmed = undefined;
   uncertain.value = false;
@@ -1906,14 +1944,14 @@ async function mutate(
     ) {
       uncertain.value = true;
       error.value = "conflict";
-      forcedIntent.value = undefined;
+      processIntent.value = undefined;
       return;
     }
     snapshot.value = result;
     if (writeSequence === readSequence) listInvalidation.value = undefined;
     listRead = undefined;
     unconfirmed = undefined;
-    forcedIntent.value = undefined;
+    processIntent.value = undefined;
     confirmPosition(candidate === undefined && !transition ? undefined : id);
   } catch (failure) {
     if (!isCurrent()) return;
@@ -2047,9 +2085,15 @@ function submit(dates: FormValues) {
       temperature_assignments: sensorRows,
       final_measurements: ended ? measurements : undefined,
     };
-    if (!old && !ended && candidate.method === "forced" && snapshot.value?.forced_processes) {
+    const startCommand =
+      candidate.method === "spunding" && snapshot.value?.spunding_processes
+        ? "start_spunding"
+        : candidate.method === "forced" && snapshot.value?.forced_processes
+          ? `start_${forcedMode.value}`
+          : undefined;
+    if (!old && !ended && startCommand) {
       void mutate(candidate.id, candidate, undefined, {
-        command: `start_${forcedMode.value}`,
+        command: startCommand,
         payload: { session: candidate },
         confirm_skips: false,
       });
@@ -2791,6 +2835,9 @@ function acknowledgeInterrupted() {
                 <p v-if="lastPressure">
                   {{ formatTime(lastPressure.at) }} ·
                   {{ lastPressureSource ?? t("manual_temperature_source") }}
+                  <template v-if="spundingChecking && lastPressure.temperature_c !== undefined">
+                    · {{ formatNumber(lastPressure.temperature_c, "C") }} °C
+                  </template>
                 </p>
                 <p
                   v-if="
@@ -2810,6 +2857,7 @@ function acknowledgeInterrupted() {
                 <ha-button
                   class="brewery-button-wrap brewery-button-wrap-roomy"
                   :disabled.prop="blocked"
+                  v-if="!spundingActive || spundingWorking || spundingChecking"
                   @click="enterFact('pressure_reading')"
                   >{{ t("pressure_reading") }}</ha-button
                 >
@@ -2841,6 +2889,7 @@ function acknowledgeInterrupted() {
                 <ha-button
                   class="brewery-button-wrap brewery-button-wrap-roomy"
                   :disabled.prop="blocked"
+                  v-if="!spundingActive"
                   @click="enterFact('temperature_reading')"
                   >{{ t("temperature_reading") }}</ha-button
                 >
@@ -2868,6 +2917,7 @@ function acknowledgeInterrupted() {
                 <ha-button
                   class="brewery-button-wrap brewery-button-wrap-roomy"
                   :disabled.prop="blocked"
+                  v-if="!spundingActive || spundingWorking"
                   @click="enterFact('gravity_reading')"
                   >{{ t("gravity_reading") }}</ha-button
                 >
@@ -2891,6 +2941,7 @@ function acknowledgeInterrupted() {
                 <ha-button
                   class="brewery-button-wrap brewery-button-wrap-roomy"
                   :disabled.prop="blocked"
+                  v-if="!spundingActive || spundingWorking"
                   @click="enterFact('spunding_setting')"
                   >{{ t("spunding_setting") }}</ha-button
                 >
@@ -3120,38 +3171,39 @@ function acknowledgeInterrupted() {
             {{ t("equipment") }}
           </ha-button>
         </section>
-        <section v-if="forcedProcess && !session.ended_at">
-          <p v-if="forcedProcess.stage">
-            {{ t(`process_${forcedProcess.stage}`) }} · {{ duration(forcedProcess.entered_at) }}
+        <section v-if="activeProcess && !session.ended_at">
+          <p v-if="activeProcess.stage">
+            {{ t(`process_${activeProcess.stage}`) }} · {{ duration(activeProcess.entered_at) }}
           </p>
-          <div v-if="!forcedCommand" class="actions">
+          <div v-if="!processCommand" class="actions">
             <ha-button
-              v-for="command in forcedProcess.commands"
+              v-for="command in activeProcess.commands"
               class="brewery-button-wrap brewery-button-wrap-roomy"
               :key="command.name"
               :disabled.prop="blocked"
-              @click="offerForced(command.name)"
+              :appearance.attr="command.name === 'continue_spunding' ? 'outlined' : undefined"
+              @click="offerProcess(command.name)"
               >{{ t(`process_${command.name}`) }}</ha-button
             >
           </div>
           <template v-else>
             <p v-if="processWarning" role="alert">{{ t("process_warning") }}</p>
-            <template v-if="forcedCommand.startsWith('adopt_')">
+            <template v-if="processCommand.startsWith('adopt_')">
               <p>{{ t("process_current_stage") }}</p>
               <div class="actions">
                 <ha-button
-                  v-for="stage in forcedIntent?.stages"
+                  v-for="stage in processIntent?.stages"
                   class="brewery-button-wrap brewery-button-wrap-roomy"
                   :key="stage"
                   :disabled.prop="blocked"
-                  @click="submitForced(stage)"
+                  @click="submitProcess(stage)"
                   >{{ t(`process_${stage}`) }}</ha-button
                 >
               </div>
             </template>
             <template v-else>
               <ha-selector
-                v-if="hass && forcedCommand.startsWith('switch_')"
+                v-if="hass && processCommand.startsWith('switch_')"
                 name="forced-supply"
                 :label.prop="t('process_supply')"
                 :hass.prop="hass"
@@ -3174,14 +3226,20 @@ function acknowledgeInterrupted() {
                 "
               />
               <DecimalInput
-                v-if="forcedCommand === 'connect'"
+                v-if="processCommand === 'connect' || processCommand === 'confirm_spunding'"
                 appearance="material"
-                :label="t('regulator_setting')"
+                :label="
+                  t(
+                    processCommand === 'confirm_spunding'
+                      ? 'spunding_setting'
+                      : 'regulator_setting',
+                  )
+                "
                 :value="processInputs.pressure"
                 :disabled="blocked"
                 @input="processInputs.pressure = $event"
               />
-              <template v-if="forcedCommand === 'charge'">
+              <template v-if="processCommand === 'charge'">
                 <DecimalInput
                   v-for="field in ['before', 'after', 'temperature'] as const"
                   :key="field"
@@ -3193,22 +3251,32 @@ function acknowledgeInterrupted() {
                 />
               </template>
               <DecimalInput
-                v-if="soda && forcedCommand.startsWith('finish')"
+                v-if="soda && processCommand.startsWith('finish')"
                 appearance="material"
                 :label="t('water_gas_fraction')"
                 :value="processInputs.fraction"
                 :disabled="blocked"
                 @input="processInputs.fraction = $event"
               />
+              <ha-textarea
+                v-if="spunding && processCommand === 'finish'"
+                :label.prop="t('note')"
+                :value.prop="processInputs.note"
+                :disabled.prop="blocked"
+                @input="processInputs.note = ($event.currentTarget as HTMLTextAreaElement).value"
+              />
               <ha-button
                 class="brewery-button-wrap brewery-button-wrap-roomy"
+                :appearance.attr="
+                  spunding && processCommand === 'continue_spunding' ? 'outlined' : undefined
+                "
                 :disabled.prop="blocked"
-                @click="submitForced()"
+                @click="submitProcess()"
               >
-                {{ t(`process_${forcedCommand}`) }}
+                {{ t(`process_${processCommand}`) }}
               </ha-button>
             </template>
-            <ha-button :disabled.prop="blocked" @click="forcedIntent = undefined">{{
+            <ha-button :disabled.prop="blocked" @click="processIntent = undefined">{{
               t("cancel")
             }}</ha-button>
           </template>
@@ -3216,7 +3284,11 @@ function acknowledgeInterrupted() {
         <BatchActionRow>
           <template #primary>
             <ha-button
-              v-if="editorAvailable('finish') && !session.process_execution"
+              v-if="
+                editorAvailable('finish') &&
+                !session.process_execution &&
+                !(spunding && activeProcess)
+              "
               class="brewery-button-wrap brewery-button-wrap-roomy"
               appearance="filled"
               variant="brand"
@@ -3231,12 +3303,28 @@ function acknowledgeInterrupted() {
               :disabled="blocked"
               @select="
                 (action, trigger) =>
-                  action === 'edit' ? enter('edit') : confirmSessionDeletion(trigger)
+                  action === 'edit'
+                    ? enter('edit')
+                    : action === 'temperature_reading' ||
+                        action === 'pressure_reading' ||
+                        action === 'gravity_reading' ||
+                        action === 'spunding_setting'
+                      ? enterFact(action)
+                      : confirmSessionDeletion(trigger)
               "
             >
               <ha-dropdown-item v-if="editorAvailable('edit')" value="edit" :disabled="blocked">{{
                 t("edit")
               }}</ha-dropdown-item>
+              <template v-if="spundingActive">
+                <ha-dropdown-item
+                  v-for="kind in spundingExtraFacts"
+                  :key="kind"
+                  :value="kind"
+                  :disabled="blocked"
+                  >{{ t(kind) }}</ha-dropdown-item
+                >
+              </template>
               <template #danger>
                 <ha-dropdown-item
                   v-if="!session.process_execution || session.ended_at"

@@ -98,7 +98,9 @@ In a completed batch, open the **Carbonation** tab and start a **Spunding** sess
 
 For gravity context, select the linked fermentation of this portion explicitly. The current ha-fermentation SG feed cannot establish when the Pill physically took a sample, even if HA has reported a fresh timestamp. The card shows the linked SG with its source and a freshness warning. The value is read-only. Record a manual SG 20/20 and its measurement time when a suitable reading is unavailable. Use an already normalized value. The editor performs no optical correction and gives no SG or FG threshold for closing the valve.
 
-Keep the same session through cooling and record beer temperature, measured pressure and valve setting as separate facts. Finish the session manually with optional final measurements and a note. If you then top up with bottled CO₂, start a separate **Forced carbonation** session.
+Confirm the valve setup to start spunding. Use a setting already recorded for the current assignment, enter a new one, or confirm setup with the setting left unknown. Keep the same session through cooling and record beer temperature, measured pressure and valve setting as separate facts.
+
+Open **Checking** and record the pressure and its measurement temperature when available. From Checking, you can continue spunding or finish with an optional note. Both actions ask for confirmation if the current check has no pressure reading. Finishing saves the applicable reading as the result. Skipping leaves the final pressure and temperature unknown. For an older active session, select its current stage explicitly. If you then top up with bottled CO₂, start a separate **Forced carbonation** session.
 
 When starting a new session, select the active fermentation for that portion to suggest its beer temperature sensor. You can choose a different sensor or clear the selection. Home Assistant timestamps for cached readings do not establish when the physical sample was taken.
 
