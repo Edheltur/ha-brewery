@@ -3124,26 +3124,30 @@ function acknowledgeInterrupted() {
           <p v-if="forcedProcess.stage">
             {{ t(`process_${forcedProcess.stage}`) }} · {{ duration(forcedProcess.entered_at) }}
           </p>
-          <template v-if="!forcedCommand">
+          <div v-if="!forcedCommand" class="actions">
             <ha-button
               v-for="command in forcedProcess.commands"
+              class="brewery-button-wrap brewery-button-wrap-roomy"
               :key="command.name"
               :disabled.prop="blocked"
               @click="offerForced(command.name)"
               >{{ t(`process_${command.name}`) }}</ha-button
             >
-          </template>
+          </div>
           <template v-else>
             <p v-if="processWarning" role="alert">{{ t("process_warning") }}</p>
             <template v-if="forcedCommand.startsWith('adopt_')">
               <p>{{ t("process_current_stage") }}</p>
-              <ha-button
-                v-for="stage in forcedIntent?.stages"
-                :key="stage"
-                :disabled.prop="blocked"
-                @click="submitForced(stage)"
-                >{{ t(`process_${stage}`) }}</ha-button
-              >
+              <div class="actions">
+                <ha-button
+                  v-for="stage in forcedIntent?.stages"
+                  class="brewery-button-wrap brewery-button-wrap-roomy"
+                  :key="stage"
+                  :disabled.prop="blocked"
+                  @click="submitForced(stage)"
+                  >{{ t(`process_${stage}`) }}</ha-button
+                >
+              </div>
             </template>
             <template v-else>
               <ha-selector
@@ -3196,7 +3200,11 @@ function acknowledgeInterrupted() {
                 :disabled="blocked"
                 @input="processInputs.fraction = $event"
               />
-              <ha-button :disabled.prop="blocked" @click="submitForced()">
+              <ha-button
+                class="brewery-button-wrap brewery-button-wrap-roomy"
+                :disabled.prop="blocked"
+                @click="submitForced()"
+              >
                 {{ t(`process_${forcedCommand}`) }}
               </ha-button>
             </template>
