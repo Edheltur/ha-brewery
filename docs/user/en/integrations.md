@@ -104,7 +104,7 @@ For gravity context, select the linked fermentation of this portion explicitly. 
 
 Confirm the valve setup to start spunding. Use a setting already recorded for the current assignment, record a new one manually, or confirm setup with the setting left unknown. Use **Record through Home Assistant** to update the valve entity. Keep the same session through cooling and record beer temperature, measured pressure and valve setting as separate facts.
 
-In **Checking**, record the pressure and its measurement temperature when available. **Finish** completes the session directly. Continuing, repeating a charge, or finishing without a pressure reading for this visit to Checking prompts for confirmation. A reading of 0 bar counts. Completion keeps the latest eligible reading’s time and source and uses its temperature when available. Add a note after finishing.
+In **Checking**, record the pressure and its measurement temperature when available. **Finish** completes the session directly. Continuing spunding or finishing without a pressure reading for this visit to Checking prompts for confirmation. A reading of 0 bar counts. Completion keeps the latest eligible reading’s time and source and uses its temperature when available. Add a note after finishing. To resume a legacy session, explicitly select its current stage. If you then top up with bottled CO₂, start a separate **Forced carbonation** session.
 
 When starting a new session, select the active fermentation for that portion to suggest its beer temperature sensor. You can choose a different sensor or clear the selection. Home Assistant timestamps for cached readings do not establish when the physical sample was taken.
 

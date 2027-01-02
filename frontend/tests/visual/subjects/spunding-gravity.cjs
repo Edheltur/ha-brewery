@@ -835,6 +835,23 @@ module.exports = {
           return false;
         }),
       );
+      if (value === "0") {
+        await control.and(page.locator("input:focus")).waitFor();
+        const beforeCancel = await writes();
+        await control.fill("-1");
+        await click("process_confirm_spunding");
+        await control.and(page.locator('input[aria-invalid="true"]:focus')).waitFor();
+        assert.deepEqual(await writes(), beforeCancel);
+        await click("cancel");
+        const trigger = await button("process_confirm_spunding");
+        await trigger.and(page.locator(":focus-within")).waitFor();
+        await trigger.press("Enter");
+        await control.waitFor();
+        await page.evaluate(() => history.back());
+        await trigger.and(page.locator(":focus-within")).waitFor();
+        assert.deepEqual(await writes(), beforeCancel);
+        await click("process_confirm_spunding");
+      }
       if (value !== undefined) await control.fill(value);
       await click("process_confirm_spunding");
       await (await button("process_check")).waitFor();

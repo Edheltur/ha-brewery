@@ -2036,17 +2036,37 @@ function enter(
   error.value = undefined;
 }
 const transitions = useTemplateRef<HTMLElement>("transitions");
+function restoreTransitionFocus(command: string, entry?: string) {
+  const id = selected.value;
+  const isCurrent = () =>
+    props.visible &&
+    selected.value === id &&
+    stageEntry.value === entry &&
+    !props.navigation?.position?.editor &&
+    !processIntent.value &&
+    !blocked.value;
+  void nextTick(() => {
+    if (!isCurrent()) return;
+    const trigger =
+      transitions.value?.querySelector<HTMLElement>(`[data-transition="${CSS.escape(command)}"]`) ??
+      (supplementaryCommands.has(command)
+        ? (sessionMenu.value?.$el as HTMLElement | undefined)?.querySelector<HTMLElement>(
+            '[slot="trigger"]',
+          )
+        : undefined);
+    if (trigger) void restoreDeletionFocus(trigger, isCurrent);
+  });
+}
+
 function cancelProcess() {
   if (props.navigation?.position?.editor?.kind === "transition") {
     cancelEditor();
     return;
   }
-  const confirmPrimer = processCommand.value === "confirm_primer";
+  const intent = processIntent.value;
   processIntent.value = undefined;
-  if (confirmPrimer)
-    void nextTick(() => {
-      transitions.value?.querySelector<HTMLElement>("[data-primer-confirm]")?.focus();
-    });
+  if (intent && processFormCommands.some((name) => name === intent.command))
+    restoreTransitionFocus(intent.command, intent.entry);
 }
 
 function offerProcess(command: string, trigger: HTMLElement) {
@@ -2077,6 +2097,12 @@ function offerProcess(command: string, trigger: HTMLElement) {
 function confirmProcess(trigger: HTMLElement) {
   const intent = processIntent.value;
   if (!intent || processWarningDialog) return;
+  const firstError = transitionErrors.value.keys().next().value;
+  if (firstError) {
+    showTransitionErrors.value = true;
+    void focusTransitionError(firstError, intent);
+    return;
+  }
   if (!intent.confirmSkips) {
     submitProcess();
     return;
@@ -2115,6 +2141,7 @@ function prepareProcess(
     stages: offered.stages,
     confirmSkips: offered.skipped_actions?.includes("check_pressure") ?? false,
   };
+  showTransitionErrors.value = false;
   forcedSupply.value = "unknown";
   processInputs.value = {
     pressure: "",
@@ -2138,6 +2165,60 @@ function transitionNumberError(value: string, minimum?: number, maximum?: number
   } catch {
     return t("forced_invalid_field");
   }
+}
+
+type TransitionField = keyof typeof processInputs.value;
+const transitionSurface = useTemplateRef<HTMLElement>("transitionSurface");
+const showTransitionErrors = ref(false);
+const transitionErrors = computed(() => {
+  const command = processCommand.value;
+  const applicable: TransitionField[] =
+    command === "charge"
+      ? ["before", "after", "temperature"]
+      : command === "connect" || command === "confirm_spunding"
+        ? ["pressure"]
+        : command === "confirm_primer"
+          ? ["mass"]
+          : soda.value && (command === "finish" || command === "finish_early")
+            ? ["fraction"]
+            : [];
+  const errors = new Map<TransitionField, string>();
+  for (const field of applicable) {
+    const message = transitionFieldError(field);
+    if (message) errors.set(field, message);
+  }
+  return errors;
+});
+
+function transitionFieldError(field: TransitionField) {
+  const value =
+    field === "fraction" && processCommand.value !== "finish_early"
+      ? finishFraction.value
+      : processInputs.value[field];
+  return transitionNumberError(
+    value,
+    field === "temperature" ? -Infinity : 0,
+    field === "fraction" ? 1 : Infinity,
+  );
+}
+
+async function focusTransitionError(
+  field: TransitionField,
+  intent: NonNullable<typeof processIntent.value>,
+) {
+  await nextTick();
+  const host = transitionSurface.value?.querySelector<HTMLElement>(`[data-draft-focus="${field}"]`);
+  const control = host && (await formControl(host));
+  if (
+    processIntent.value !== intent ||
+    !props.visible ||
+    blocked.value ||
+    !control?.isConnected ||
+    !transitionErrors.value.has(field)
+  )
+    return;
+  control.focus({ preventScroll: true });
+  control.scrollIntoView?.({ block: "nearest", inline: "nearest" });
 }
 
 function submitProcess(stage?: string) {
@@ -3013,12 +3094,10 @@ async function restorePosition(position = props.navigation?.position, verify = f
       journalReturnPosition = undefined;
       void restoreJournalFocus(row.id);
     }
-    if (row && position === transitionReturnPosition) {
-      transitionReturnPosition = undefined;
-      void nextTick(() => {
-        const trigger = transitions.value?.querySelector<HTMLElement>("[data-primer-confirm]");
-        if (trigger) void restoreDeletionFocus(trigger, () => !blocked.value);
-      });
+    if (row && transitionReturn && transitionReturn.position === position) {
+      const { command, entryId } = transitionReturn.editor;
+      transitionReturn = undefined;
+      restoreTransitionFocus(command, entryId);
     }
     return;
   }
@@ -3071,19 +3150,23 @@ async function restorePosition(position = props.navigation?.position, verify = f
     enterForced(editor.kind, true);
   else enter(editor.kind, true);
 }
-let transitionReturnPosition: CarbonationPosition | undefined;
+let transitionReturn:
+  | {
+      position: CarbonationPosition;
+      editor: Extract<NonNullable<CarbonationPosition["editor"]>, { kind: "transition" }>;
+    }
+  | undefined;
 watch(
   [() => props.navigation?.position, connectionGeneration],
   ([position, generation], [previousPosition, previousGeneration]) => {
     if (position !== previousPosition || previousGeneration === undefined) {
       const previousEditor = previousPosition?.editor;
-      transitionReturnPosition =
+      transitionReturn =
         position &&
         !position.editor &&
         position.sessionId === previousPosition?.sessionId &&
-        previousEditor?.kind === "transition" &&
-        previousEditor.command === "confirm_primer"
-          ? position
+        previousEditor?.kind === "transition"
+          ? { position, editor: previousEditor }
           : undefined;
       journalReturnPosition =
         position &&
@@ -3178,6 +3261,7 @@ function acknowledgeInterrupted() {
   >
   <fieldset
     v-if="components === 'ready'"
+    ref="transitionSurface"
     class="carbonation"
     :disabled="blocked || Boolean(selected && pendingReadback?.id === selected)"
   >
@@ -3875,7 +3959,10 @@ function acknowledgeInterrupted() {
                 "
                 :unit="pressureUnit"
                 :value="processInputs.pressure"
-                :deferred-error="transitionNumberError(processInputs.pressure)"
+                restore-focus
+                draft-focus-name="pressure"
+                :deferred-error="transitionFieldError('pressure')"
+                :error="showTransitionErrors ? transitionErrors.get('pressure') : undefined"
                 :disabled="blocked"
                 @input="processInputs.pressure = $event"
               />
@@ -3888,12 +3975,10 @@ function acknowledgeInterrupted() {
                   :unit="field === 'temperature' ? '°C' : pressureUnit"
                   :signed="field === 'temperature'"
                   :value="processInputs[field]"
-                  :deferred-error="
-                    transitionNumberError(
-                      processInputs[field],
-                      field === 'temperature' ? -Infinity : 0,
-                    )
-                  "
+                  :restore-focus="field === 'before'"
+                  :draft-focus-name="field"
+                  :deferred-error="transitionFieldError(field)"
+                  :error="showTransitionErrors ? transitionErrors.get(field) : undefined"
                   :disabled="blocked"
                   @input="processInputs[field] = $event"
                 />
@@ -3903,7 +3988,10 @@ function acknowledgeInterrupted() {
                 appearance="material"
                 :label="t('water_gas_fraction')"
                 :value="processInputs.fraction"
-                :deferred-error="transitionNumberError(processInputs.fraction, 0, 1)"
+                restore-focus
+                draft-focus-name="fraction"
+                :deferred-error="transitionFieldError('fraction')"
+                :error="showTransitionErrors ? transitionErrors.get('fraction') : undefined"
                 :disabled="blocked"
                 @input="processInputs.fraction = $event"
               />
@@ -3914,7 +4002,9 @@ function acknowledgeInterrupted() {
                 :label="t('priming_added')"
                 :unit="bottleLabels.massUnit"
                 :value="processInputs.mass"
-                :deferred-error="transitionNumberError(processInputs.mass)"
+                draft-focus-name="mass"
+                :deferred-error="transitionFieldError('mass')"
+                :error="showTransitionErrors ? transitionErrors.get('mass') : undefined"
                 :disabled="blocked"
                 @input="processInputs.mass = $event"
               />
@@ -3939,7 +4029,9 @@ function acknowledgeInterrupted() {
           appearance="material"
           :label="t('water_final_gas_fraction')"
           :value="finishFraction"
-          :deferred-error="transitionNumberError(finishFraction, 0, 1)"
+          draft-focus-name="fraction"
+          :deferred-error="transitionFieldError('fraction')"
+          :error="showTransitionErrors ? transitionErrors.get('fraction') : undefined"
           :disabled="blocked"
           @input="finishFraction = $event"
         />
@@ -3953,7 +4045,7 @@ function acknowledgeInterrupted() {
                 v-for="{ name } in regularCommands"
                 :key="name"
                 class="brewery-button-wrap brewery-button-wrap-roomy"
-                v-bind="{ 'data-primer-confirm': name === 'confirm_primer' ? '' : undefined }"
+                v-bind="{ 'data-transition': name }"
                 :appearance.attr="
                   name.startsWith('continue_') || name === 'repeat_charge' ? 'outlined' : 'filled'
                 "

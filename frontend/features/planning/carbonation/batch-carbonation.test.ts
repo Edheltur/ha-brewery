@@ -3916,6 +3916,48 @@ it("starts and confirms a pinned priming portion through the offered stages", as
   expect(ui.writes()).toHaveLength(0);
 });
 
+it("rejects an invalid soda fraction before asking to skip the pressure check", async () => {
+  const saved: Row = {
+    ...row,
+    process_execution: {
+      process: { initial_stage: "checking", stages: [{ name: "checking" }] },
+      entries: [{ id: "check", stage: "checking", at: started, command: "check", skipped: [] }],
+    },
+  };
+  const ui = mount([], [], undefined, undefined, 30, undefined, true);
+  ui.rows.set("B", [saved]);
+  const read = ui.callWS.getMockImplementation()!;
+  ui.callWS.mockImplementation(async (request) => {
+    const result = await read(request);
+    if (request.type !== "brewery/carbonation/get") return result;
+    return {
+      ...(result as object),
+      forced_processes: {
+        [saved.id]: {
+          stage: "checking",
+          commands: [{ name: "finish", skipped_actions: ["check_pressure"] }],
+        },
+      },
+    };
+  });
+
+  ui.viewId.value = "B";
+  await ui.click(/^A$/);
+  const fraction = /^Final measured CO₂ fraction/;
+  await vi.waitFor(() => expect(ui.field(fraction)).toBeTruthy());
+  ui.input(fraction, "1.1");
+  await ui.click(/^Finish$/);
+  expect(ui.field(fraction)).toMatchObject({
+    invalid: true,
+    validationMessage: "Invalid value",
+  });
+  expect(ui.root.querySelector("brewery-transition-dialog")).toBeNull();
+  expect(ui.callWS.mock.calls.filter(([{ type }]) => type.endsWith("/execute"))).toHaveLength(0);
+  ui.input(fraction, "0");
+  await ui.click(/^Finish$/);
+  expect(ui.root.querySelector("brewery-transition-dialog")).toBeTruthy();
+});
+
 it.each([
   [
     "connecting",
@@ -4068,6 +4110,16 @@ it.each([
       );
       await ui.click(/^Start resting$/);
       expect(ui.field(/^Pressure before charge/).value).toBe("");
+      ui.input(/^Pressure before charge/, "0");
+      ui.input(/^Pressure before charge/, "-1");
+      await ui.click(/^Start resting$/);
+      expect(ui.field(/^Pressure before charge/)).toMatchObject({
+        invalid: true,
+        validationMessage: "Invalid value",
+      });
+      expect(ui.callWS.mock.calls.filter(([{ type }]) => type.endsWith("/execute"))).toHaveLength(
+        0,
+      );
       ui.input(/^Pressure before charge/, "0");
       ui.input(/^Temperature/, "-1");
       ui.root
