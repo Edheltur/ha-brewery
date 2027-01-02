@@ -25,11 +25,11 @@
     <rect width="360" height="400" rx="12" fill="#fff" stroke="#ddd"/>
     <text x="16" y="31" class="h">В работе</text>
     <text x="16" y="69" class="h">Варка · 1</text>
-    <use href="#pot" x="18" y="89"/><text x="60" y="101" class="b">Кармелита</text><text x="60" y="120" class="m">Затирание · Пауза 67 °C</text><use href="#chevron" x="334" y="100"/>
+    <use href="#pot" x="18" y="89"/><text x="60" y="101" class="b">Завтрак Декабриста</text><text x="60" y="120" class="m">Затирание · Пауза 67 °C</text><use href="#chevron" x="334" y="100"/>
     <path d="M16 142H344" class="rule"/>
     <text x="16" y="174" class="h">Карбонизация · 3</text>
     <use href="#cylinder" x="18" y="193"/><text x="60" y="205" class="b">Кармелита</text><text x="60" y="224" class="m">Кег № 1 · Принудительная · Проверка</text><use href="#chevron" x="334" y="204"/>
-    <use href="#gauge" x="18" y="248"/><text x="60" y="260" class="b">Кармелита</text><text x="60" y="279" class="m">Кег № 2 · Шпунтование · Выдержка</text><use href="#chevron" x="334" y="259"/>
+    <use href="#gauge" x="18" y="248"/><text x="60" y="260" class="b">Кармелита</text><text x="60" y="279" class="m">Кег № 2 · Шпунтование · Настройка</text><use href="#chevron" x="334" y="259"/>
     <use href="#bottle" x="18" y="303"/><text x="60" y="315" class="b">Мёд с пасеки</text><text x="60" y="334" class="m">Бутылки · Прайминг · Выдержка</text><use href="#chevron" x="334" y="314"/>
   </g>
   <g transform="translate(384 34)">
