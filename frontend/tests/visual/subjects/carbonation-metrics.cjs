@@ -343,7 +343,7 @@ module.exports = async function carbonationMetrics(page, url, width, language, d
     return (await lastWrite()).session;
   }
   assert.equal(await equipment.locator("p").count(), 0);
-  assert.equal(await history.count(), 0);
+  assert.equal(await panel.locator(".equipment-interval").count(), 0);
   await advance("10");
   await (await button("equipment")).click();
   const valve = form.locator('ha-select[data-field="valve"]');

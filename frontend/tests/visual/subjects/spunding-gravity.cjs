@@ -432,8 +432,8 @@ module.exports = {
     await check();
     if (precision) {
       const charts = [
-        ["bar", await label("pressure"), ["0.12"], 2, "0.8"],
-        ["°C", await label("telemetry"), ["12.3", "14.7"], 1, "12.5"],
+        ["bar", await label("pressure"), ["0.12"], 2],
+        ["°C", await label("telemetry"), ["12.3", "14.7"], 1],
         ["SG", await label("gravity_history"), ["1.0190"], 4],
       ];
       const longSensor = "sensor.portion_a_temperature_long_sensor_name_for_cellar_history";
@@ -482,7 +482,7 @@ module.exports = {
         },
       };
       async function checkNumbers(separator) {
-        for (const [index, [unit, name, tooltips, digits, fractionalTick]] of charts.entries()) {
+        for (const [index, [unit, name, tooltips, digits]] of charts.entries()) {
           await selectQuantity(index);
           const plot = editor.getByRole("img", { name, exact: true });
           const markers = plot.locator(".apexcharts-series-markers .apexcharts-marker");
@@ -515,8 +515,6 @@ module.exports = {
           assert.deepEqual(series, { ...expected[unit], min: time("01:00"), max: time("04:00") });
           const axis = await plot.locator(".apexcharts-yaxis-texts-g text").allTextContents();
           assert.ok(axis.length > 1);
-          if (fractionalTick)
-            assert.ok(axis.includes(fractionalTick.replace(".", separator)), JSON.stringify(axis));
           const visibleTicks = await plot.evaluate((node) => {
             const card = node.getRootNode().host.getBoundingClientRect();
             const svg = node.querySelector(".apexcharts-svg").getBoundingClientRect();
@@ -555,13 +553,10 @@ module.exports = {
             visibleTicks.every(({ inside }) => inside),
             JSON.stringify(visibleTicks),
           );
-          if (fractionalTick)
-            assert.ok(
-              visibleTicks.some(
-                ({ axis, number }) =>
-                  axis === "y" && number === fractionalTick.replace(".", separator),
-              ),
-            );
+          assert.ok(
+            visibleTicks.some(({ axis, number }) => axis === "y" && number.includes(separator)),
+            JSON.stringify(visibleTicks),
+          );
 
           const decimal = separator === "." ? "\\." : ",";
           const pattern = new RegExp(

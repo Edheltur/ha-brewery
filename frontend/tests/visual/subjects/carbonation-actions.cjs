@@ -217,7 +217,9 @@ module.exports = {
       );
     }
     await catalogBatch("a");
+    await sessionAction("equipment_group");
     const summary = editor.locator("p").filter({ hasText: "Own valve" });
+    await summary.waitFor();
     assert.equal(await summary.count(), 1);
     assert.ok(
       await summary.evaluate((node, size) => {
@@ -230,6 +232,7 @@ module.exports = {
         );
       }, fontSize),
     );
+    await card.locator(".navigation ha-button").first().click();
     await card.locator(".navigation ha-button").first().click();
     await row("second-a").click();
     await card.locator(".navigation ha-button").first().click();
