@@ -729,11 +729,8 @@ module.exports = {
         .locator("dd")
         .first();
     const field = async (key) => editor.getByLabel(await label(key), { exact: true });
-    const choose = async (name, value) => {
-      const selector = editor
-        .locator(".fields > ha-selector")
-        .nth(["method", "fermentation-anchor"].indexOf(name))
-        .locator("ha-select");
+    const chooseAnchor = async (value) => {
+      const selector = editor.locator(".fields > ha-selector").first().locator("ha-select");
       await selector.locator("ha-picker-field").getByRole("button").click();
       const option = await selector.evaluate(
         (node, value) => node.options.find((item) => item.value === value).label,
@@ -787,7 +784,7 @@ module.exports = {
       .locator('ha-list-item-button [slot="headline"]')
       .getByText(await label("spunding_method"), { exact: true })
       .click();
-    await choose("fermentation-anchor", "anchor-a");
+    await chooseAnchor("anchor-a");
     const equipment = editor.locator("form ha-expansion-panel").last();
     await equipment.evaluate((node) => (node.expanded = true));
     const sensor = equipment.locator("ha-selector");
