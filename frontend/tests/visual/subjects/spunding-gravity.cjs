@@ -25,6 +25,12 @@ function installWorkflow(node) {
     continue_spunding: "spunding",
     finish: "completed",
   };
+  let heldRead;
+  window.holdSpundingRead = () => {
+    const gate = Promise.withResolvers();
+    heldRead = gate.promise;
+    window.releaseSpundingRead = gate.resolve;
+  };
   window.spundingRun = { requests, results, readbacks };
   const projection = (row) => {
     const entry = row.process_execution?.entries.at(-1);
@@ -77,7 +83,9 @@ function installWorkflow(node) {
     if (type.endsWith("/get")) {
       const result = workflowSnapshot(batch_id);
       readbacks.push(result);
-      return result;
+      const gate = heldRead;
+      heldRead = undefined;
+      return gate ? gate.then(() => result) : result;
     }
     if (expected_revision !== revision) throw Error("Unexpected spunding revision");
     const index = portions.findIndex((row) => row.id === session_id);
@@ -86,7 +94,11 @@ function installWorkflow(node) {
     const previous = row.process_execution?.entries.at(-1);
     if (type.endsWith("/save")) {
       const fact = { ...session.facts.at(-1) };
-      if (previous?.stage === "checking" && fact.kind === "pressure_reading")
+      if (
+        previous?.stage === "checking" &&
+        fact.kind === "pressure_reading" &&
+        !row.facts.some(({ id }) => id === fact.id)
+      )
         fact.stage_entry_id = previous.id;
       portions[index] = { ...session, facts: [...session.facts.slice(0, -1), fact] };
     } else {
@@ -717,11 +729,54 @@ module.exports = {
   },
   async workflow(page, url, language) {
     page.setDefaultTimeout(9000);
-    const { card, editor, label } = await this.open(page, url, language, false, false, false, true);
+    const dark = language === "ru";
+    const { card, editor, label } = await this.open(page, url, language, dark, false, false, true);
     const button = async (key) =>
       editor.getByRole("button", { name: await label(key), exact: true });
     const text = async (key) => editor.getByText(await label(key), { exact: true });
     const click = async (key) => (await button(key)).click();
+    const screen = async (stage, metrics, operations, transitions) => {
+      const expected = async (keys) =>
+        Promise.all(
+          keys.map(async (key) =>
+            (await label(key)).replace(/, (?:bar|бар|°C|vols|L|л|g|г)$/i, ""),
+          ),
+        );
+      const labels = (selector) =>
+        editor
+          .locator(selector)
+          .allTextContents()
+          .then((items) => items.map((item) => item.trim()));
+      await editor
+        .locator(".working-stage")
+        .getByRole("heading", {
+          name: await label(stage),
+          exact: true,
+        })
+        .waitFor();
+      assert.deepEqual(await labels(".working-metrics dt"), await expected(metrics));
+      assert.deepEqual(
+        await labels("section ha-list-item-button [slot=headline]"),
+        await expected(operations),
+      );
+      assert.deepEqual(await labels(".transitions ha-button"), await expected(transitions));
+    };
+    const equipmentMetrics = [
+      "target",
+      "recommendation",
+      "temperature",
+      "recorded_spunding_setting",
+    ];
+    const readingMetrics = [
+      "target",
+      "recommendation",
+      "last_pressure",
+      "temperature",
+      "gravity_linked",
+      "gravity_manual",
+      "recorded_spunding_setting",
+    ];
+
     const metric = async (key) =>
       editor
         .locator(".metric-card")
@@ -802,16 +857,23 @@ module.exports = {
     const heading = editor.locator("h4");
     assert.match(await heading.innerText(), /Portion A new/);
     await editor
-      .getByText(/1[.,]0192/)
-      .first()
-      .waitFor();
-    await (await text("linked_gravity_freshness_unknown")).first().waitFor();
-    await editor
       .getByText(/12[.,]5\s*°C/)
       .first()
       .waitFor();
 
+    await screen("process_setting_spunding", equipmentMetrics, [], ["process_confirm_spunding"]);
     await confirmSetup("0");
+    await screen(
+      "process_spunding",
+      readingMetrics,
+      ["pressure_reading", "spunding_setting", "gravity_reading"],
+      ["process_check"],
+    );
+    await editor
+      .getByText(/1[.,]0192/)
+      .first()
+      .waitFor();
+    await (await text("linked_gravity_freshness_unknown")).first().waitFor();
     await fact("gravity_reading", [[new RegExp(await label("gravity_manual")), "1.023"]]);
     await editor
       .getByText(/1[.,]0230/)
@@ -829,12 +891,105 @@ module.exports = {
     await fact("temperature_reading", [[temperature, "14"]], true);
     await click("process_check");
     await (await button("process_continue_spunding")).waitFor();
+    await screen(
+      "process_checking",
+      readingMetrics,
+      ["pressure_reading"],
+      ["process_finish", "process_continue_spunding"],
+    );
+    const stage = editor.locator(".working-stage");
+    assert.equal(
+      await stage
+        .getByRole("heading", { name: await label("process_checking"), exact: true })
+        .count(),
+      1,
+    );
+    assert.equal(
+      await stage.locator("ha-icon").evaluate((node) => node.icon),
+      "mdi:clipboard-check-outline",
+    );
+    assert.equal(
+      await editor.locator(".transitions ha-button[appearance=filled]").innerText(),
+      await label("process_finish"),
+    );
+    assert.equal(
+      await editor.locator(".transitions ha-button[appearance=outlined]").innerText(),
+      await label("process_continue_spunding"),
+    );
+    await stage.locator("ha-icon ha-svg-icon").waitFor();
+    const geometry = await editor.evaluate(async (node) => {
+      const card = node.getRootNode().host;
+      const previousFont = card.style.fontSize;
+      const previousToken = card.style.getPropertyValue("--ha-font-size-m");
+      card.style.fontSize = "28px";
+      card.style.setProperty("--ha-font-size-m", "28px");
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      const heading = node.querySelector(".working-stage h5");
+      const button = node.querySelector("section ha-list-item-button");
+      const bounds = node.getBoundingClientRect();
+      const colors = getComputedStyle(heading);
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 1;
+      const context = canvas.getContext("2d");
+      function luminance(color) {
+        context.clearRect(0, 0, 1, 1);
+        context.fillStyle = color;
+        context.fillRect(0, 0, 1, 1);
+        const channels = [...context.getImageData(0, 0, 1, 1).data].slice(0, 3).map((value) => {
+          const s = value / 255;
+          return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+      }
+      const foreground = luminance(colors.color);
+      const background = luminance(colors.getPropertyValue("--card-background-color").trim());
+      const result = {
+        font: parseFloat(colors.fontSize),
+        overflow: node.scrollWidth - node.clientWidth,
+        touchHeight: button.getBoundingClientRect().height,
+        contrast:
+          (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05),
+        fits: [
+          ...node.querySelectorAll(".working-metrics .metric-card, .transitions ha-button"),
+        ].every((item) => {
+          const rect = item.getBoundingClientRect();
+          return rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1;
+        }),
+      };
+      card.style.fontSize = previousFont;
+      card.style.setProperty("--ha-font-size-m", previousToken);
+      return result;
+    });
+    assert.equal(geometry.font, 28);
+    assert.ok(geometry.overflow <= 1 && geometry.fits, JSON.stringify(geometry));
+    assert.ok(geometry.touchHeight >= 44 && geometry.contrast >= 4.5, JSON.stringify(geometry));
+    assert.equal(await editor.locator("ha-expansion-panel").count(), 0);
+    const more = await page.evaluate(() => fixture.message("brew.messages.more_actions"));
+    await actions(more);
+    await editor
+      .locator("ha-dropdown-item")
+      .getByText(await label("work_details"), { exact: true })
+      .click();
+    await editor.getByRole("heading", { name: await label("work_details") }).waitFor();
+    assert.equal(await stage.count(), 0);
+    await click("work_back");
+    await stage.waitFor();
+    assert.equal(
+      await editor
+        .getByRole("button", { name: more, exact: true })
+        .evaluate((node) => node.matches(":focus-within")),
+      true,
+    );
     await fact("pressure_reading", [
       [pressure, "0"],
       [temperature, "4"],
     ]);
     const pressureValue = await metric("last_pressure");
     assert.match((await pressureValue.innerText()).trim(), /^0(?:[.,]0+)?\s*(bar|бар)$/);
+    const measured = await metric("last_pressure");
+    const measuredCard = measured.locator("..");
+    assert.match(await measuredCard.innerText(), /4\s*°C/);
+
     await click("process_continue_spunding");
     await (await button("process_check")).waitFor();
     await click("process_check");
@@ -970,6 +1125,80 @@ module.exports = {
       readbacks.findLast((snapshot) => snapshot.revision === 16),
       results[10],
     );
+    if (language === "en") {
+      // The adopted portion has one fact, so the exact edited record is unambiguous.
+      await fact("pressure_reading", [
+        [pressure, "0"],
+        [temperature, "4"],
+      ]);
+      const initialWrites = await writes();
+      const originalFact = initialWrites.at(-1).session.facts[0];
+      await actions(more);
+      await editor
+        .locator("ha-dropdown-item")
+        .getByText(await label("work_details"), { exact: true })
+        .click();
+      const journal = editor.getByRole("button", {
+        name: `${await label("history")} (1)`,
+        exact: true,
+      });
+      await journal.click();
+      const entry = editor.locator(`[id="carbonation-fact-${originalFact.id}"]`);
+      const trigger = entry.locator('ha-icon-button[slot="trigger"]');
+      const originalTrigger = await trigger.elementHandle();
+      const edit = async () => {
+        await trigger.click();
+        await entry
+          .locator("ha-dropdown-item")
+          .getByText(await label("edit_reading"), { exact: true })
+          .click();
+        await editor.locator("form").waitFor();
+      };
+      const restored = async () => {
+        await trigger.waitFor();
+        await page.waitForFunction(
+          (node) => node.matches(":focus-within"),
+          await trigger.elementHandle(),
+        );
+      };
+      await edit();
+      assert.equal(await originalTrigger.evaluate((node) => node.isConnected), false);
+      await click("cancel");
+      await restored();
+      assert.deepEqual(await writes(), initialWrites);
+      await page.evaluate(() => holdSpundingRead());
+      const readsBefore = await page.evaluate(() => spundingRun.readbacks.length);
+      await page.goForward();
+      await page.waitForFunction((before) => spundingRun.readbacks.length > before, readsBefore);
+      assert.equal(
+        await editor.getByRole("heading", { name: await label("work_details") }).count(),
+        0,
+      );
+      await page.evaluate(() => fixture.reconnect());
+      await editor.locator("form").waitFor();
+      await page.evaluate(() => releaseSpundingRead());
+      assert.equal(await editor.locator("form").getByLabel(pressure).inputValue(), "0");
+      await page.goBack();
+      await restored();
+      assert.deepEqual(await writes(), initialWrites);
+      await edit();
+      await editor.locator("form").getByLabel(pressure).fill("0.42");
+      await click("save");
+      await restored();
+      const corrections = (await writes()).slice(initialWrites.length);
+      assert.equal(corrections.length, 1);
+      const [correction] = corrections;
+      assert.equal(correction.type, "brewery/carbonation/save");
+      assert.equal(correction.session_id, "other");
+      assert.equal(correction.expected_revision, initialWrites.at(-1).expected_revision + 1);
+      assert.deepEqual(correction.session.facts, [{ ...originalFact, pressure_bar: 0.42 }]);
+      assert.match(await entry.innerText(), /0\.42/);
+      await back.click();
+      await editor.locator("ha-list-item-button").filter({ hasText: "Portion A new" }).click();
+      await editor.getByText("final spunding note", { exact: true }).waitFor();
+      assert.equal(await entry.count(), 0);
+      assert.deepEqual((await writes()).slice(initialWrites.length), corrections);
+    }
     console.log("spunding-gravity", language, "EFSM controls and request sequence passed");
   },
   targets: {

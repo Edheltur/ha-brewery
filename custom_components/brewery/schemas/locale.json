@@ -948,6 +948,10 @@
         "process_connecting",
         "process_saturating",
         "process_charging",
+        "work_back",
+        "work_details",
+        "work_waiting",
+        "charge_count",
         "process_resting",
         "process_checking",
         "process_completed",
@@ -1196,7 +1200,7 @@
         "before",
         "after"
       ],
-      "maxProperties": 277
+      "maxProperties": 281
     },
     "batch": {
       "type": "object",
