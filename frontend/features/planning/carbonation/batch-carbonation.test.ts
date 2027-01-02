@@ -3846,3 +3846,116 @@ it("starts and confirms a pinned priming portion through the offered stages", as
   expect(step).toBe(6);
   expect(ui.writes()).toHaveLength(0);
 });
+
+it.each([
+  [
+    "connecting",
+    "continuous",
+    ["connect", "switch_periodic", "finish_early"],
+    ["Confirm connection"],
+    [],
+  ],
+  [
+    "saturating",
+    "continuous",
+    ["check", "finish_early"],
+    ["Check carbonation"],
+    ["Regulator setting", "Temperature reading"],
+  ],
+  [
+    "charging",
+    "periodic",
+    ["charge", "switch_continuous", "finish_early"],
+    ["Confirm charge and disconnection"],
+    ["Regulator setting"],
+  ],
+  [
+    "resting",
+    "periodic",
+    ["check", "finish_early"],
+    ["Check carbonation"],
+    ["Temperature reading"],
+  ],
+  [
+    "checking",
+    "continuous",
+    ["continue_saturation", "finish"],
+    ["Finish", "Continue carbonating"],
+    ["Pressure reading"],
+  ],
+  [
+    "checking",
+    "periodic",
+    ["continue_rest", "repeat_charge", "finish"],
+    ["Finish", "Continue resting", "Charge again"],
+    ["Pressure reading"],
+  ],
+  ["checking", "periodic", [], [], ["Pressure reading"]],
+] as const)(
+  "lays out the offered forced commands at %s in %s mode",
+  async (stage, mode, commands, transitions, operations) => {
+    const entered = new Date(Date.now() - 13.5 * 60_000).toISOString();
+    const previousCharge = new Date(Date.now() - 126 * 60_000).toISOString();
+    const process_execution: NonNullable<Row["process_execution"]> = {
+      process: { initial_stage: stage, stages: [{ name: stage }] },
+      entries: [{ id: "current", stage, at: entered, mode, command: "check", skipped: [] }],
+    };
+    const saved: Row = {
+      ...row,
+      process_execution,
+      facts: [
+        { id: "charge", kind: "co2_added", at: previousCharge },
+        {
+          id: "pressure",
+          kind: "pressure_reading",
+          pressure_bar: 0,
+          temperature_c: 4,
+          at: entered,
+        },
+      ],
+    };
+    const ui = mount();
+    ui.rows.set("B", [saved]);
+    ui.viewId.value = "B";
+    const read = ui.callWS.getMockImplementation()!;
+    ui.callWS.mockImplementation(async (request) => {
+      const result = await read(request);
+      if (request.type !== "brewery/carbonation/get") return result;
+      return {
+        ...(result as object),
+        forced_processes: {
+          [row.id]: {
+            stage,
+            mode,
+            entered_at: entered,
+            commands: commands.map((name) => ({ name })),
+          },
+        },
+      };
+    });
+    const textOf = (selector: string) =>
+      Array.from(ui.root.querySelectorAll(selector), (node) => node.textContent?.trim());
+    await ui.click(/^A$/);
+    await vi.waitFor(() => expect(textOf(".working-stage span")).toEqual(["13 min"]));
+    expect(textOf(".transitions ha-button")).toEqual(transitions);
+    expect(textOf(".carbonation ha-list-item-button [slot=headline]")).toEqual(operations);
+    expect(
+      ui.root.querySelector(".more-actions ha-dropdown-item[value=finish_early]") !== null,
+    ).toBe(commands.some((name) => name === "finish_early"));
+    expect(
+      ui.root.querySelector(".more-actions ha-dropdown-item[value=spunding_setting]"),
+    ).toBeTruthy();
+    expect(metricValue(ui.root, "Latest gauge pressure reading")).toBe(
+      stage === "connecting" ? undefined : "0 bar",
+    );
+    expect(metricValue(ui.root, "CO₂ charges")).toBe(
+      mode === "periodic" && (stage === "resting" || stage === "checking") ? "1" : undefined,
+    );
+    expect(ui.root.querySelectorAll("ha-expansion-panel")).toHaveLength(0);
+    expect(
+      ui.callWS.mock.calls.some(
+        ([{ type }]) => type.endsWith("/execute") || type.endsWith("/save"),
+      ),
+    ).toBe(false);
+  },
+);

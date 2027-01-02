@@ -72,7 +72,7 @@ During preparation, Back returns to the preceding step with the draft. Leaving f
 
 Select a row to open the corresponding session. Expand the calculation basis, history or equipment assignments where available. To delete a session or fact, check the selected record in the Home Assistant confirmation dialog.
 
-Record pressure and temperature directly from their metric cards. The CO₂ supply card shows the last recorded regulator setting or disconnection. The spunding card shows the setpoint recorded for the current assignment, or a manual setpoint recorded without a device. Finish an active session with **Finish**. Session correction and deletion are in **More actions**.
+An active process shows the time since entering the current stage separately from total session duration. Record the readings for that stage using the action rows. The bottom row offers the available transitions. At Checking, choose **Finish** or continue the current process. The bottom **More actions** menu includes equipment, extra readings, and **Session details** with the applicable charts, journal and calculation basis.
 
 Pressure, temperature and, for spunding, SG share the session timeline. Each chart needs numeric values at two distinct, known times or a setpoint over a non-zero interval. Sparse values are shown as text. A saved sensor temperature with an unknown HA update time, and the pressure estimate based on it, do not count toward that threshold. On a chart supported by other data, they appear as labeled markers at the event time. Final values are labeled at the end of the session. Tap a point or open the chart values to see the readings.
 
@@ -90,7 +90,7 @@ Choose **Calculate estimate** and then **Save estimate** to store the inputs and
 
 Use the temporary cylinder picker to compare a full estimate with the last known remaining mass if its initial beer volume and target match the session. The picker is read-only and the age of the physical reading is unknown. Theoretical estimates exclude purging, leaks and CO₂ produced by fermentation.
 
-To record measured consumption, choose **Record actual mass** on the **Actual total supplied CO₂** card. Enter the mass in grams and choose **Save actual mass**. Zero is valid. The existing estimate and journal are retained.
+To record measured consumption, choose **Record actual mass** in the active session’s **More actions** menu or on the completed session’s **Actual total supplied CO₂** card. Enter the mass in grams and choose **Save actual mass**. Zero is valid. The existing estimate and journal are retained.
 
 <a name="spunding-sessions"></a>
 

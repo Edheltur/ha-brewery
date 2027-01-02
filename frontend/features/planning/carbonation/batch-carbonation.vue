@@ -22,6 +22,11 @@ import BreweryForm from "../../../shared/forms/brewery-form.vue";
 import type { FormDefinition, FormValues } from "../../../shared/forms/models.jsonschema";
 import { formControl } from "../../../shared/forms/field-control";
 import { parseDecimal } from "../../../shared/forms/form-values";
+import {
+  carbonationStageAppearance,
+  stageFacts,
+  supplementaryCommands,
+} from "./carbonation-stage-appearance";
 import BottleDose from "./bottle-dose.vue";
 import DecimalInput from "../../../shared/forms/decimal-input.vue";
 import {
@@ -120,7 +125,7 @@ const props = defineProps<{
   parent: { revision: number; sessions?: Session[] };
 }>();
 const missingBatch = inject(missingBatchRoute, undefined);
-const { hass, i18n, language, numberFormat } = useRecipeScreenUi();
+const { hass, i18n, language, numberFormat, dark } = useRecipeScreenUi();
 const quantities = computed(() =>
   createQuantityFormatter(i18n.value, language.value, numberFormat.value),
 );
@@ -1341,18 +1346,88 @@ function processFor(row: Session) {
 }
 const activeProcess = computed(() => session.value && processFor(session.value));
 
+const workingStage = computed(() => {
+  const row = session.value;
+  return row?.started_at && !row.ended_at && row.process_execution
+    ? activeProcess.value?.stage
+    : undefined;
+});
+const stageAppearance = computed(() => carbonationStageAppearance.get(workingStage.value ?? ""));
+const stageFactsShown = computed(() =>
+  stageFacts(workingStage.value ?? "")
+    .map((kind) => factKinds.value.find((available) => available === kind))
+    .filter((kind) => kind !== undefined),
+);
+const regularCommands = computed(() =>
+  (activeProcess.value?.commands ?? [])
+    .filter(({ name }) => !supplementaryCommands.has(name))
+    .sort(({ name: a }, { name: b }) => Number(b === "finish") - Number(a === "finish")),
+);
+const extraCommands = computed(() =>
+  (activeProcess.value?.commands ?? []).filter(({ name }) => supplementaryCommands.has(name)),
+);
+const extraFacts = computed(() =>
+  factKinds.value.filter((kind) => !stageFactsShown.value.includes(kind)),
+);
+const processUnavailable = computed(
+  () =>
+    blocked.value ||
+    !connectionOnline.value ||
+    Boolean(listInvalidation.value) ||
+    (snapshot.value?.revision ?? -1) < parentRevisionFloor.value,
+);
+const listNumber = (value: number) =>
+  createRegionalNumberFormatter(language.value, numberFormat.value, {}).format(value);
+const chargeCount = computed(() => latest.value.filter(({ kind }) => kind === "co2_added").length);
+const showDetails = ref(false);
+const detailsVisible = computed(() => !workingStage.value || (showDetails.value && !fact.value));
+const detailsHeading = useTemplateRef<HTMLElement>("detailsHeading");
+let detailsTrigger: HTMLElement | undefined;
+watch([() => session.value?.id, workingStage], () => (showDetails.value = false));
+function toggleDetails(visible: boolean, trigger?: HTMLElement) {
+  showDetails.value = visible;
+  if (visible) detailsTrigger = trigger;
+  void nextTick(() => {
+    const target = visible ? detailsHeading.value : detailsTrigger;
+    if (target?.isConnected) target.focus({ preventScroll: true });
+  });
+}
+
+function selectSessionAction(action: string, trigger: HTMLElement) {
+  switch (action) {
+    case "details":
+      return toggleDetails(true, trigger);
+    case "edit":
+    case "equipment":
+    case "priming_mass":
+      return enter(action);
+    case "forced_mass":
+    case "forced_actual":
+      return enterForced(action);
+    case "delete":
+      return confirmSessionDeletion(trigger);
+  }
+  if (extraCommands.value.some(({ name }) => name === action)) return offerProcess(action);
+  const kind = factKinds.value.find((kind) => kind === action);
+  if (kind) enterFact(kind);
+}
+
 const listClock = ref<string>();
 watch(
   () =>
     props.visible &&
-    !props.navigation?.position &&
-    sessions.value.some((row) => row.started_at && !row.ended_at && processFor(row)?.entered_at),
+    (Boolean(workingStage.value) ||
+      (!props.navigation?.position &&
+        sessions.value.some(
+          (row) => row.started_at && !row.ended_at && processFor(row)?.entered_at,
+        ))),
   (visible, _, onCleanup) => {
     if (!visible) return;
     listClock.value = now();
     const update = window.setInterval(() => (listClock.value = now()), 60_000);
     onCleanup(() => window.clearInterval(update));
   },
+  { immediate: true },
 );
 
 function listStatus(row: Session) {
@@ -1858,13 +1933,13 @@ function enter(
   fact.value = undefined;
   error.value = undefined;
 }
-const processActions = useTemplateRef<HTMLElement>("processActions");
+const transitions = useTemplateRef<HTMLElement>("transitions");
 function cancelProcess() {
   const confirmPrimer = processCommand.value === "confirm_primer";
   processIntent.value = undefined;
   if (confirmPrimer)
     void nextTick(() => {
-      processActions.value?.querySelector<HTMLElement>("[data-primer-confirm]")?.focus();
+      transitions.value?.querySelector<HTMLElement>("[data-primer-confirm]")?.focus();
     });
 }
 
@@ -2999,8 +3074,24 @@ function acknowledgeInterrupted() {
         <ha-icon slot="start" icon="mdi:arrow-left" aria-hidden="true" />
         {{ t("back") }}
       </ha-button>
-      <h4 ref="sessionHeading" tabindex="-1">{{ identity(session) }}</h4>
-      <p class="session-status">
+      <h4 ref="sessionHeading" tabindex="-1">
+        {{ workingStage ? listTitle(session) + identitySuffix(session) : identity(session) }}
+      </h4>
+      <p v-if="workingStage" class="session-status">
+        {{
+          [
+            session.destination?.trim() && methodLabel(session),
+            session.method === "forced" && forcedModeLabel(session),
+            session.volume_l === undefined
+              ? undefined
+              : formatNumber(session.volume_l, "l") + " " + volumeUnit,
+            t("duration") + " · " + duration(session.started_at, listClock),
+          ]
+            .filter(Boolean)
+            .join(" · ")
+        }}
+      </p>
+      <p v-else class="session-status">
         <ha-icon :icon="statusIcons[statusKey(session)]" aria-hidden="true" />
         {{ status(session) }}
         <template v-if="session.started_at">
@@ -3013,7 +3104,33 @@ function acknowledgeInterrupted() {
       </p>
 
       <template v-if="!form && !fact">
-        <MetricGrid class="session-metrics">
+        <div
+          v-if="workingStage && !showDetails"
+          class="working-stage"
+          :style="{
+            /* ha-lint-disable-next-line ha-colors -- The stage heading uses the technology palette. */
+            color: stageAppearance?.colors[dark ? 1 : 0],
+          }"
+        >
+          <h5>
+            <ha-icon v-if="stageAppearance" :icon="stageAppearance.icon" aria-hidden="true" />
+            {{ t(`process_${workingStage}`) }}
+          </h5>
+          <span v-if="activeProcess?.entered_at">{{
+            duration(activeProcess.entered_at, listClock)
+          }}</span>
+        </div>
+        <div v-if="workingStage && showDetails" class="actions">
+          <h5 ref="detailsHeading" tabindex="-1">{{ t("work_details") }}</h5>
+          <ha-button appearance="plain" @click="toggleDetails(false)">{{
+            t("work_back")
+          }}</ha-button>
+        </div>
+        <MetricGrid
+          v-show="!workingStage || !showDetails"
+          class="session-metrics"
+          :class="{ 'working-metrics': workingStage }"
+        >
           <MetricCard :label="fieldLabel('target')">
             {{
               session.target_vols === undefined
@@ -3025,7 +3142,9 @@ function acknowledgeInterrupted() {
             <MetricCard :label="t('recommendation')">
               {{
                 pressureCalculation?.recommended_pressure_bar === undefined
-                  ? t("unknown")
+                  ? workingStage
+                    ? "—"
+                    : t("unknown")
                   : formatNumber(pressureCalculation?.recommended_pressure_bar, "bar") +
                     " " +
                     pressureUnit
@@ -3057,7 +3176,10 @@ function acknowledgeInterrupted() {
                 </p>
               </template>
             </MetricCard>
-            <MetricCard :label="t('last_pressure')">
+            <MetricCard
+              v-if="!workingStage || !['connecting', 'setting_spunding'].includes(workingStage)"
+              :label="t('last_pressure')"
+            >
               {{
                 lastPressure?.pressure_bar === undefined
                   ? t("unknown")
@@ -3067,12 +3189,13 @@ function acknowledgeInterrupted() {
                 <p v-if="lastPressure">
                   {{ formatTime(lastPressure.at) }} ·
                   {{ lastPressureSource ?? t("manual_temperature_source") }}
-                  <template v-if="spundingChecking && lastPressure.temperature_c !== undefined">
+                  <template v-if="lastPressure.temperature_c !== undefined">
                     · {{ formatNumber(lastPressure.temperature_c, "C") }} °C
                   </template>
                 </p>
                 <p
                   v-if="
+                    (!workingStage || workingStage === 'checking') &&
                     lastPressure?.pressure_bar !== undefined &&
                     measuredCalculation?.recommended_pressure_bar !== undefined
                   "
@@ -3089,7 +3212,7 @@ function acknowledgeInterrupted() {
                 <ha-button
                   class="brewery-button-wrap brewery-button-wrap-roomy"
                   :disabled.prop="blocked"
-                  v-if="!spundingActive || spundingWorking || spundingChecking"
+                  v-if="!workingStage && (!spundingActive || spundingWorking || spundingChecking)"
                   @click="enterFact('pressure_reading')"
                   >{{ t("pressure_reading") }}</ha-button
                 >
@@ -3121,13 +3244,16 @@ function acknowledgeInterrupted() {
                 <ha-button
                   class="brewery-button-wrap brewery-button-wrap-roomy"
                   :disabled.prop="blocked"
-                  v-if="!spundingActive"
+                  v-if="!workingStage && !spundingActive"
                   @click="enterFact('temperature_reading')"
                   >{{ t("temperature_reading") }}</ha-button
                 >
               </template>
             </MetricCard>
-            <MetricCard v-if="spunding" :label="t('gravity_linked')">
+            <MetricCard
+              v-if="spunding && workingStage !== 'setting_spunding'"
+              :label="t('gravity_linked')"
+            >
               {{
                 linkedGravity.sg === undefined
                   ? t("unknown")
@@ -3138,7 +3264,10 @@ function acknowledgeInterrupted() {
                 <p>{{ t(linkedGravity.status) }}</p>
               </template>
             </MetricCard>
-            <MetricCard v-if="spunding" :label="t('gravity_manual')">
+            <MetricCard
+              v-if="spunding && workingStage !== 'setting_spunding'"
+              :label="t('gravity_manual')"
+            >
               {{
                 lastGravity?.sg_20_20 === undefined
                   ? t("unknown")
@@ -3149,13 +3278,16 @@ function acknowledgeInterrupted() {
                 <ha-button
                   class="brewery-button-wrap brewery-button-wrap-roomy"
                   :disabled.prop="blocked"
-                  v-if="!spundingActive || spundingWorking"
+                  v-if="!workingStage && (!spundingActive || spundingWorking)"
                   @click="enterFact('gravity_reading')"
                   >{{ t("gravity_reading") }}</ha-button
                 >
               </template>
             </MetricCard>
-            <MetricCard :label="t('recorded_spunding_setting')">
+            <MetricCard
+              v-if="!workingStage || spunding || currentValve || spundingSetting"
+              :label="t('recorded_spunding_setting')"
+            >
               {{
                 spundingSetting?.pressure_bar === undefined
                   ? t("unknown")
@@ -3173,13 +3305,13 @@ function acknowledgeInterrupted() {
                 <ha-button
                   class="brewery-button-wrap brewery-button-wrap-roomy"
                   :disabled.prop="blocked"
-                  v-if="!spundingActive || spundingWorking"
+                  v-if="!workingStage && (!spundingActive || spundingWorking)"
                   @click="enterFact('spunding_setting')"
                   >{{ t("spunding_setting") }}</ha-button
                 >
               </template>
             </MetricCard>
-            <MetricCard v-if="!spunding" :label="t('co2_supply')">
+            <MetricCard v-if="!spunding && workingStage !== 'resting'" :label="t('co2_supply')">
               <template
                 v-if="
                   supply
@@ -3202,8 +3334,10 @@ function acknowledgeInterrupted() {
                 <p v-if="supply || regulator">
                   {{ formatTime(supply?.at ?? regulator?.at) }}
                 </p>
-                <p>{{ t("last_co2") }} · {{ lastCo2 ? duration(lastCo2.at) : t("unknown") }}</p>
-                <div class="actions">
+                <p v-if="!workingStage">
+                  {{ t("last_co2") }} · {{ lastCo2 ? duration(lastCo2.at) : t("unknown") }}
+                </p>
+                <div v-if="!workingStage" class="actions">
                   <ha-button
                     class="brewery-button-wrap brewery-button-wrap-roomy"
                     :disabled.prop="blocked"
@@ -3226,6 +3360,16 @@ function acknowledgeInterrupted() {
               </template>
             </MetricCard>
           </template>
+          <template
+            v-if="
+              workingStage &&
+              activeProcess?.mode === 'periodic' &&
+              ['resting', 'checking'].includes(workingStage)
+            "
+          >
+            <MetricCard :label="t('last_co2')" :value="duration(lastCo2?.at, listClock)" />
+            <MetricCard :label="t('charge_count')" :value="listNumber(chargeCount)" />
+          </template>
           <template v-if="session.started_at && session.ended_at && session.method !== 'priming'">
             <MetricCard :label="fieldLabel('estimate')" :value="finalEstimateLabel(session)" />
             <MetricCard :label="fieldLabel('final_pressure')">
@@ -3245,7 +3389,7 @@ function acknowledgeInterrupted() {
               }}
             </MetricCard>
           </template>
-          <template v-if="session.method === 'forced' && session.started_at">
+          <template v-if="!workingStage && session.method === 'forced' && session.started_at">
             <MetricCard
               :label="t(forcedPartial === undefined ? 'forced_required' : 'forced_liquid')"
             >
@@ -3292,7 +3436,12 @@ function acknowledgeInterrupted() {
             </MetricCard>
           </template>
           <template v-if="session.priming">
-            <MetricCard :label="t('priming_residual')">
+            <MetricCard
+              v-if="workingStage"
+              :label="t('priming_primer')"
+              :value="t(session.priming.primer)"
+            />
+            <MetricCard v-else :label="t('priming_residual')">
               {{
                 session.priming.calculation?.residual_vols === undefined
                   ? t("unknown")
@@ -3330,7 +3479,7 @@ function acknowledgeInterrupted() {
                 session.started_at && (activeProcess?.stage !== 'adding_primer' || primerAddedAt)
               "
               :label="t('priming_since_addition')"
-              :value="duration(primerAddedAt, session.ended_at)"
+              :value="duration(primerAddedAt, session.ended_at ?? listClock)"
             >
               <template v-if="primerAddedAt" #hint>{{ formatTime(primerAddedAt) }}</template>
             </MetricCard>
@@ -3342,7 +3491,7 @@ function acknowledgeInterrupted() {
                       mass: quantities.number(session.priming.actual_mass_g, "g", "primingDetails"),
                     })
               }}
-              <template v-if="editorAvailable('priming_mass')" #hint>
+              <template v-if="!workingStage && editorAvailable('priming_mass')" #hint>
                 <ha-button
                   class="brewery-button-wrap brewery-button-wrap-roomy"
                   @click="enter('priming_mass')"
@@ -3361,8 +3510,8 @@ function acknowledgeInterrupted() {
           </template>
         </MetricGrid>
 
-        <template v-if="session.priming">
-          <p>{{ t("priming_primer") }} · {{ t(session.priming.primer) }}</p>
+        <div v-if="session.priming && (!workingStage || showDetails)" class="equipment-summary">
+          <p v-if="!workingStage">{{ t("priming_primer") }} · {{ t(session.priming.primer) }}</p>
           <ha-expansion-panel :header="t('priming_basis')">
             <p>{{ t(session.priming.source) }} · {{ formatTime(session.priming.source_at) }}</p>
             <p v-if="session.priming.temperature_c !== undefined">
@@ -3387,11 +3536,16 @@ function acknowledgeInterrupted() {
             </p>
             <p v-if="session.priming.calculation?.limited_estimate">{{ t("priming_limited") }}</p>
           </ha-expansion-panel>
-          <p>{{ t("priming_assumptions") }}</p>
-        </template>
+        </div>
+        <p v-if="session.priming && (!workingStage || !showDetails)">
+          {{ t("priming_assumptions") }}
+        </p>
         <p v-if="session.final_measurements?.note">{{ session.final_measurements.note }}</p>
         <section
           v-if="
+            (!workingStage ||
+              showDetails ||
+              ['connecting', 'setting_spunding'].includes(workingStage)) &&
             session.method !== 'priming' &&
             ((live && (currentValve || currentSensor)) ||
               (spunding && session.fermentation_anchor_id) ||
@@ -3417,7 +3571,7 @@ function acknowledgeInterrupted() {
             }}
           </p>
           <ha-button
-            v-if="editorAvailable('equipment')"
+            v-if="!workingStage && editorAvailable('equipment')"
             class="brewery-button-wrap brewery-button-wrap-roomy"
             @click="enter('equipment')"
             :disabled.prop="blocked"
@@ -3425,29 +3579,33 @@ function acknowledgeInterrupted() {
             {{ t("equipment") }}
           </ha-button>
         </section>
-        <section v-if="activeProcess && !session.ended_at" ref="processActions">
-          <p v-if="activeProcess.stage">
-            {{ t(`process_${activeProcess.stage}`) }}
-            <template v-if="session.method !== 'priming'">
-              · {{ duration(activeProcess.entered_at) }}</template
-            >
-          </p>
-          <div v-if="!processCommand" class="actions">
-            <ha-button
-              v-for="command in activeProcess.commands"
-              class="brewery-button-wrap brewery-button-wrap-roomy"
-              :key="command.name"
-              v-bind="{ 'data-primer-confirm': command.name === 'confirm_primer' ? '' : undefined }"
-              :disabled.prop="blocked"
-              :appearance.attr="
-                ['continue_spunding', 'continue_conditioning'].includes(command.name)
-                  ? 'outlined'
-                  : undefined
-              "
-              @click="offerProcess(command.name)"
-              >{{ t(`process_${command.name}`) }}</ha-button
-            >
-          </div>
+        <section v-if="activeProcess && !session.ended_at && !showDetails">
+          <template v-if="!processCommand">
+            <ha-list-base v-if="workingStage && stageFactsShown.length">
+              <ha-list-item-button
+                v-for="kind in stageFactsShown"
+                :key="kind"
+                :disabled.prop="blocked"
+                @click="enterFact(kind)"
+              >
+                <ha-icon slot="start" :icon="factIcons[kind]" aria-hidden="true" />
+                <span slot="headline">{{ t(kind) }}</span>
+              </ha-list-item-button>
+            </ha-list-base>
+            <p v-if="workingStage && processUnavailable && !blocked" role="status">
+              {{ t("work_waiting") }}
+            </p>
+            <div v-if="!workingStage" class="actions">
+              <ha-button
+                v-for="{ name } in activeProcess.commands"
+                :key="name"
+                class="brewery-button-wrap brewery-button-wrap-roomy"
+                :disabled.prop="blocked"
+                @click="offerProcess(name)"
+                >{{ t(`process_${name}`) }}</ha-button
+              >
+            </div>
+          </template>
           <template v-else>
             <p v-if="processWarning" role="alert">{{ t("process_warning") }}</p>
             <template v-if="processCommand.startsWith('adopt_')">
@@ -3552,10 +3710,27 @@ function acknowledgeInterrupted() {
             <ha-button :disabled.prop="blocked" @click="cancelProcess">{{ t("cancel") }}</ha-button>
           </template>
         </section>
-        <BatchActionRow>
+        <BatchActionRow v-if="!workingStage || !processCommand" v-show="!showDetails">
           <template #primary>
+            <div v-if="workingStage" ref="transitions" class="actions transitions">
+              <ha-button
+                v-for="{ name } in regularCommands"
+                :key="name"
+                class="brewery-button-wrap brewery-button-wrap-roomy"
+                v-bind="{ 'data-primer-confirm': name === 'confirm_primer' ? '' : undefined }"
+                :appearance.attr="
+                  name.startsWith('continue_') || name === 'repeat_charge' ? 'outlined' : 'filled'
+                "
+                :variant.attr="
+                  name.startsWith('continue_') || name === 'repeat_charge' ? undefined : 'brand'
+                "
+                :disabled.prop="processUnavailable"
+                @click="offerProcess(name)"
+                >{{ t(`process_${name}`) }}</ha-button
+              >
+            </div>
             <ha-button
-              v-if="editorAvailable('finish')"
+              v-else-if="editorAvailable('finish')"
               class="brewery-button-wrap brewery-button-wrap-roomy"
               appearance="filled"
               variant="brand"
@@ -3566,39 +3741,63 @@ function acknowledgeInterrupted() {
             </ha-button>
           </template>
           <template #more>
-            <MoreActions
-              :disabled="blocked"
-              @select="
-                (action, trigger) =>
-                  action === 'edit'
-                    ? enter('edit')
-                    : action === 'temperature_reading' ||
-                        action === 'pressure_reading' ||
-                        action === 'gravity_reading' ||
-                        action === 'spunding_setting'
-                      ? enterFact(action)
-                      : confirmSessionDeletion(trigger)
-              "
-            >
+            <MoreActions :disabled="blocked" @select="selectSessionAction">
+              <template v-if="workingStage">
+                <ha-dropdown-item value="details" :disabled="blocked">{{
+                  t("work_details")
+                }}</ha-dropdown-item>
+                <ha-dropdown-item
+                  v-if="editorAvailable('equipment')"
+                  value="equipment"
+                  :disabled="blocked"
+                  >{{ t("equipment") }}</ha-dropdown-item
+                >
+                <ha-dropdown-item
+                  v-if="editorAvailable('forced_mass')"
+                  value="forced_mass"
+                  :disabled="blocked"
+                  >{{ t("forced_balance") }}</ha-dropdown-item
+                >
+                <ha-dropdown-item
+                  v-if="editorAvailable('forced_actual')"
+                  value="forced_actual"
+                  :disabled="blocked"
+                  >{{ t("forced_edit_actual") }}</ha-dropdown-item
+                >
+                <ha-dropdown-item
+                  v-if="editorAvailable('priming_mass')"
+                  value="priming_mass"
+                  :disabled="blocked"
+                  >{{
+                    t(
+                      session.priming?.actual_mass_g === undefined
+                        ? "priming_add_mass"
+                        : "priming_correct_mass",
+                    )
+                  }}</ha-dropdown-item
+                >
+                <ha-dropdown-item
+                  v-for="{ name } in extraCommands"
+                  :key="name"
+                  :value="name"
+                  :disabled="processUnavailable"
+                  >{{ t(`process_${name}`) }}</ha-dropdown-item
+                >
+              </template>
               <ha-dropdown-item v-if="editorAvailable('edit')" value="edit" :disabled="blocked">{{
                 t("edit")
               }}</ha-dropdown-item>
-              <template v-if="spundingActive">
-                <ha-dropdown-item
-                  v-for="kind in spundingExtraFacts"
-                  :key="kind"
-                  :value="kind"
-                  :disabled="blocked"
-                  >{{ t(kind) }}</ha-dropdown-item
-                >
-              </template>
-              <template #danger>
-                <ha-dropdown-item
-                  v-if="!session.process_execution || session.ended_at"
-                  value="delete"
-                  :disabled="blocked"
-                  >{{ t("delete") }}</ha-dropdown-item
-                >
+              <ha-dropdown-item
+                v-for="kind in workingStage ? extraFacts : spundingActive ? spundingExtraFacts : []"
+                :key="kind"
+                :value="kind"
+                :disabled="blocked"
+                >{{ t(kind) }}</ha-dropdown-item
+              >
+              <template v-if="!session.process_execution || session.ended_at" #danger>
+                <ha-dropdown-item value="delete" :disabled="blocked">{{
+                  t("delete")
+                }}</ha-dropdown-item>
               </template>
             </MoreActions>
           </template>
@@ -3607,7 +3806,13 @@ function acknowledgeInterrupted() {
     </template>
 
     <ha-expansion-panel
-      v-if="session?.forced_co2 && session.started_at && !form && !fact"
+      v-if="
+        session?.forced_co2 &&
+        session.started_at &&
+        !form &&
+        !fact &&
+        (!workingStage || showDetails)
+      "
       :header="t('priming_basis')"
     >
       <p>
@@ -4424,7 +4629,7 @@ function acknowledgeInterrupted() {
         </div>
       </form>
       <CarbonationTraces
-        v-if="snapshot"
+        v-if="snapshot && detailsVisible"
         :visible="visible"
         :session="session"
         :suppress-recommendation="Boolean(soda)"
@@ -4435,7 +4640,10 @@ function acknowledgeInterrupted() {
         :recorder="fermentationRecorder"
         :regulator="snapshot?.regulator_intervals?.[session.id] ?? noRegulatorIntervals"
       />
-      <ha-expansion-panel v-if="latest.length" :header="`${t('history')} (${latest.length})`">
+      <ha-expansion-panel
+        v-if="detailsVisible && latest.length"
+        :header="`${t('history')} (${latest.length})`"
+      >
         <p v-if="journalDate">{{ journalDate }}</p>
         <ul class="journal">
           <li
@@ -4515,7 +4723,10 @@ function acknowledgeInterrupted() {
           </li>
         </ul>
       </ha-expansion-panel>
-      <ha-expansion-panel v-if="equipmentHistory.length" :header="t('equipment_history')">
+      <ha-expansion-panel
+        v-if="detailsVisible && equipmentHistory.length"
+        :header="t('equipment_history')"
+      >
         <ul class="journal">
           <li
             v-for="item in equipmentHistory"
@@ -4541,6 +4752,31 @@ function acknowledgeInterrupted() {
 </template>
 
 <style scoped>
+.working-stage {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  column-gap: var(--ha-space-3, 12px);
+  font-variant-numeric: tabular-nums;
+}
+.working-stage h5 {
+  font-size: inherit;
+}
+.working-stage ha-icon {
+  vertical-align: middle;
+}
+.working-metrics {
+  margin-block: 0;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8em), 1fr));
+}
+.working-metrics :deep(.metric-card) {
+  border: 0;
+  padding-inline: 0;
+}
+.transitions {
+  margin: 0;
+}
+
 .equipment-summary,
 .equipment-interval {
   display: grid;

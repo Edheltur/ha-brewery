@@ -717,7 +717,8 @@ module.exports = {
   },
   async workflow(page, url, language) {
     page.setDefaultTimeout(9000);
-    const { card, editor, label } = await this.open(page, url, language, false, false, false, true);
+    const dark = language === "ru";
+    const { card, editor, label } = await this.open(page, url, language, dark, false, false, true);
     const button = async (key) =>
       editor.getByRole("button", { name: await label(key), exact: true });
     const text = async (key) => editor.getByText(await label(key), { exact: true });
@@ -802,16 +803,16 @@ module.exports = {
     const heading = editor.locator("h4");
     assert.match(await heading.innerText(), /Portion A new/);
     await editor
-      .getByText(/1[.,]0192/)
-      .first()
-      .waitFor();
-    await (await text("linked_gravity_freshness_unknown")).first().waitFor();
-    await editor
       .getByText(/12[.,]5\s*°C/)
       .first()
       .waitFor();
 
     await confirmSetup("0");
+    await editor
+      .getByText(/1[.,]0192/)
+      .first()
+      .waitFor();
+    await (await text("linked_gravity_freshness_unknown")).first().waitFor();
     await fact("gravity_reading", [[new RegExp(await label("gravity_manual")), "1.023"]]);
     await editor
       .getByText(/1[.,]0230/)
@@ -829,6 +830,89 @@ module.exports = {
     await fact("temperature_reading", [[temperature, "14"]], true);
     await click("process_check");
     await (await button("process_continue_spunding")).waitFor();
+    const stage = editor.locator(".working-stage");
+    assert.equal(
+      await stage
+        .getByRole("heading", { name: await label("process_checking"), exact: true })
+        .count(),
+      1,
+    );
+    assert.equal(
+      await stage.locator("ha-icon").evaluate((node) => node.icon),
+      "mdi:clipboard-check-outline",
+    );
+    assert.equal(
+      await editor.locator(".transitions ha-button[appearance=filled]").innerText(),
+      await label("process_finish"),
+    );
+    assert.equal(
+      await editor.locator(".transitions ha-button[appearance=outlined]").innerText(),
+      await label("process_continue_spunding"),
+    );
+    await stage.locator("ha-icon ha-svg-icon").waitFor();
+    const geometry = await editor.evaluate(async (node) => {
+      const card = node.getRootNode().host;
+      const previousFont = card.style.fontSize;
+      const previousToken = card.style.getPropertyValue("--ha-font-size-m");
+      card.style.fontSize = "28px";
+      card.style.setProperty("--ha-font-size-m", "28px");
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      const heading = node.querySelector(".working-stage h5");
+      const button = node.querySelector("section ha-list-item-button");
+      const bounds = node.getBoundingClientRect();
+      const colors = getComputedStyle(heading);
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 1;
+      const context = canvas.getContext("2d");
+      function luminance(color) {
+        context.clearRect(0, 0, 1, 1);
+        context.fillStyle = color;
+        context.fillRect(0, 0, 1, 1);
+        const channels = [...context.getImageData(0, 0, 1, 1).data].slice(0, 3).map((value) => {
+          const s = value / 255;
+          return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+      }
+      const foreground = luminance(colors.color);
+      const background = luminance(colors.getPropertyValue("--card-background-color").trim());
+      const result = {
+        font: parseFloat(colors.fontSize),
+        overflow: node.scrollWidth - node.clientWidth,
+        touchHeight: button.getBoundingClientRect().height,
+        contrast:
+          (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05),
+        fits: [
+          ...node.querySelectorAll(".working-metrics .metric-card, .transitions ha-button"),
+        ].every((item) => {
+          const rect = item.getBoundingClientRect();
+          return rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1;
+        }),
+      };
+      card.style.fontSize = previousFont;
+      card.style.setProperty("--ha-font-size-m", previousToken);
+      return result;
+    });
+    assert.equal(geometry.font, 28);
+    assert.ok(geometry.overflow <= 1 && geometry.fits, JSON.stringify(geometry));
+    assert.ok(geometry.touchHeight >= 44 && geometry.contrast >= 4.5, JSON.stringify(geometry));
+    assert.equal(await editor.locator("ha-expansion-panel").count(), 0);
+    const more = await page.evaluate(() => fixture.message("brew.messages.more_actions"));
+    await actions(more);
+    await editor
+      .locator("ha-dropdown-item")
+      .getByText(await label("work_details"), { exact: true })
+      .click();
+    await editor.getByRole("heading", { name: await label("work_details") }).waitFor();
+    assert.equal(await stage.count(), 0);
+    await click("work_back");
+    await stage.waitFor();
+    assert.equal(
+      await editor
+        .getByRole("button", { name: more, exact: true })
+        .evaluate((node) => node.matches(":focus-within")),
+      true,
+    );
     await fact("pressure_reading", [
       [pressure, "0"],
       [temperature, "4"],
