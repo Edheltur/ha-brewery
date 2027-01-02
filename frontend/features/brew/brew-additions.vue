@@ -1,9 +1,9 @@
 <script setup lang="ts">
+import { computed } from "vue";
 import { additionAppearanceKind } from "../recipe/ingredient-appearance";
 import type { BrewState } from "../../websocket/models.jsonschema";
 import type { brewDisplay, BrewAction } from "./brew-display";
 import BrewAdditionRow from "./brew-addition-row.vue";
-import { useRecipeScreenUi } from "../../shared/components/recipe-screen-ui";
 
 type Position = NonNullable<BrewState["additions"]>[number];
 type Fact = BrewState["journal"][number]["entries"][number];
@@ -22,35 +22,42 @@ const props = defineProps<{
 }>();
 defineEmits<{ toggle: [row: Row] }>();
 
-const { i18n } = useRecipeScreenUi();
-
-function condition(position: Position) {
-  const { phase, from_start_seconds: start, to_end_seconds: end } = position;
-  if (position.author_condition || phase !== "boil" || start === null || end === null) {
-    return props.display.additionCondition(position);
-  }
-  const wholeMinutes = start % 60 === 0 && end % 60 === 0;
-  const from = props.display.programTime(start);
-  const to = props.display.programTime(end);
-  const fromStart = wholeMinutes ? from.compact : from.label;
-  const toEnd = wholeMinutes ? `${to.compact} ${props.display.programMinuteUnit}` : to.label;
-  return `${i18n.value.t("brew.preparation.from_start")}: ${fromStart} · ${i18n.value.t("brew.preparation.to_end")}: ${toEnd}`;
-}
+const displayRows = computed(() =>
+  props.rows.map((row) => {
+    const { position } = row;
+    const label = `${position.number}. ${position.name}`;
+    const amount = props.display.additionAmount(position);
+    const schedule =
+      position.phase === "boil" && !position.author_condition
+        ? props.display.boilSchedule(position.from_start_seconds, position.planned_due_at)
+        : undefined;
+    return {
+      row,
+      label,
+      amount,
+      detail: schedule?.text ?? props.display.additionCondition(position),
+      accessibleLabel: schedule
+        ? [label, amount, schedule.accessible].filter(Boolean).join(" · ")
+        : undefined,
+    };
+  }),
+);
 </script>
 
 <template>
   <div class="additions">
     <BrewAdditionRow
-      v-for="row in rows"
+      v-for="{ row, label, amount, detail, accessibleLabel } in displayRows"
       :key="row.key"
-      :label="`${row.position.number}. ${row.position.name}`"
-      :amount="display.additionAmount(row.position)"
+      :label="label"
+      :amount="amount"
       :pressed="Boolean(row.fact)"
       :pending="pending === row.key"
       :disabled="disabled || (row.fact ? !row.fact.can_delete : !row.command)"
       :kind="additionAppearanceKind(row.position)"
       :color="row.position.color"
-      :detail="condition(row.position)"
+      :detail="detail"
+      :accessible-label="accessibleLabel"
       @toggle="$emit('toggle', row)"
     />
   </div>

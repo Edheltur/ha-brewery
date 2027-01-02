@@ -696,6 +696,7 @@
             "null"
           ]
         },
+        "planned_due_at": {"type": "string"},
         "to_end_seconds": {
           "type": [
             "integer",
@@ -759,6 +760,15 @@
       "type": "object",
       "properties": {
         "kettle_cooling": {"type": "boolean"},
+        "chiller_schedule": {
+          "type": "object",
+          "properties": {
+            "elapsed_seconds": {"type": ["integer", "null"]},
+            "due_at": {"type": ["string", "null"]}
+          },
+          "required": ["elapsed_seconds", "due_at"],
+          "additionalProperties": false
+        },
         "hop_refinement": {
           "type": "object",
           "properties": {

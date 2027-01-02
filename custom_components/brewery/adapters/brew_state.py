@@ -17,7 +17,9 @@ from ..domain.density import (
 )
 from ..domain.efsm import AvailableTransition, StageState
 from ..domain.efsm.addition_timing import (
+    boil_times,
     build_action_time_plan,
+    process_boil_time,
     recipe_dose,
     recipe_ingredient,
 )
@@ -39,7 +41,11 @@ from ..domain.efsm.transfer import (
     yeast_names,
 )
 from ..domain.quantities import Volume
-from ..domain.tempered_volumes import REFERENCE_TEMPERATURE_C, TemperedVolume
+from ..domain.tempered_volumes import (
+    REFERENCE_TEMPERATURE_C,
+    TemperedVolume,
+    recalculate_volume_l,
+)
 from .brew_forms import action_form, add_time, edit_form
 from .brew_preparation import addition_rows, manual_addition_rows, stage_program
 from .hop_refinement import CurrentForecast, project_refinement
@@ -243,7 +249,12 @@ def project(
     context = build_brew_context(batch)
     commands = _commands(journal, batch, brew, stage, observed_at, plan, context)
     recipe = brew["recipe"]["beerjson"]
-    additions = addition_rows(brew, plan, stage.stage)
+    additions = addition_rows(brew, plan, stage.stage, entered_at=stage.entered_at)
+    chiller_schedule = (
+        _chiller_schedule(plan, stage)
+        if context["cooling"]["uses_immersion_chiller"]
+        else None
+    )
     manual_rows = manual_addition_rows(brew, plan)
     program = stage_program(batch, brew, stage.stage, plan, context, manual_rows)
     pinned_stage = next(
@@ -378,6 +389,7 @@ def project(
         "commands": commands,
         **({"recipe_notes": notes} if notes is not None else {}),
         "manual_additions": manual_rows,
+        **({"chiller_schedule": chiller_schedule} if chiller_schedule else {}),
         **({"additions": additions} if additions else {}),
         **({"stage_program": program} if program is not None else {}),
         "sparge": None
@@ -404,8 +416,24 @@ def project(
     }
 
 
+def _chiller_schedule(
+    plan: tuple[PlannedActionTime, ...], stage: StageState
+) -> dict[str, object] | None:
+    if stage.stage != "boil":
+        return None
+    for row in plan:
+        if row.stage == stage.stage and row.command == "insert_chiller":
+            due = row.due_at(stage.entered_at)
+            return {
+                "elapsed_seconds": row.elapsed_seconds,
+                "due_at": due.isoformat() if due is not None else None,
+            }
+    return None
+
+
 def _project_boil_correction(view: ActionView, batch: Batch, brew: StartedBrew) -> None:
     parameters = dict(view["parameters"])
+    kettle = dict(cast("Mapping[str, object]", parameters["kettle"]))
     residual = batch.get("clarifications", {}).get("expected_kettle_residual_volume")
     planned_l = None
     if residual is not None:
@@ -419,16 +447,28 @@ def _project_boil_correction(view: ActionView, batch: Batch, brew: StartedBrew) 
         else:
             if isfinite(candidate) and candidate > 0:
                 planned_l = candidate
-                parameters["kettle"] = {
-                    **cast("Mapping[str, object]", parameters["kettle"]),
-                    "planned_volume_l": planned_l,
-                }
+                kettle["planned_volume_l"] = planned_l
+
+    for source, target in (
+        ("volume_l", "volume_at_100_c_l"),
+        ("planned_volume_l", "planned_volume_at_100_c_l"),
+    ):
+        value = kettle.get(source)
+        if isinstance(value, (int, float)) and isfinite(value) and value >= 0:
+            kettle[target] = recalculate_volume_l(value, REFERENCE_TEMPERATURE_C, 100)
+    parameters["kettle"] = kettle
 
     if "boil_down" in parameters:
         offer = cast("Mapping[str, object]", parameters["boil_down"])
         target_l = cast("float", offer["target_l"])
         parameters["boil_down"] = {
             **offer,
+            "target_at_100_c_l": recalculate_volume_l(
+                target_l, REFERENCE_TEMPERATURE_C, 100
+            ),
+            "evaporate_at_100_c_l": recalculate_volume_l(
+                cast("float", offer["evaporate_l"]), REFERENCE_TEMPERATURE_C, 100
+            ),
             "yield_loss_l": planned_l - target_l
             if planned_l is not None and planned_l > target_l
             else None,
@@ -454,10 +494,17 @@ def _commands(
         if "type" in action
     }
     timing: dict[str, list[dict[str, object]]] = {}
+    boil_time = process_boil_time(brew["process"], brew["recipe"]["beerjson"])
     for row in plan:
         if row.stage != stage.stage or row.command is None:
             continue
-        due = row.due_at(stage.entered_at)
+        due = (
+            None
+            if row.addition is not None
+            and row.phase == "boil"
+            and boil_times(row, boil_time)[0] is None
+            else row.due_at(stage.entered_at)
+        )
         timing.setdefault(row.command, []).append(
             {
                 "due_at": due.isoformat() if due is not None else None,

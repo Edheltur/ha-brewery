@@ -1360,6 +1360,14 @@ class MeasurementWebSocketTest(WebSocketTestCase):
                 self.assertAlmostEqual(
                     kettle.get("planned_volume_l", 0), 30.17 * volume_first
                 )
+                self.assertAlmostEqual(
+                    kettle["volume_at_100_c_l"], recalculate_volume_l(32.6, 20, 100)
+                )
+                self.assertEqual("planned_volume_at_100_c_l" in kettle, volume_first)
+                self.assertAlmostEqual(
+                    kettle.get("planned_volume_at_100_c_l", 0),
+                    recalculate_volume_l(30.17 * volume_first, 20, 100),
+                )
                 preview = await self._command(
                     "preview_gravity_raise",
                     namespace="brews",
@@ -1385,6 +1393,7 @@ class MeasurementWebSocketTest(WebSocketTestCase):
                 kettle = expect_no_number(state, "missing_dilution_inputs")
                 self.assertTrue(kettle["density_stale"])
                 self.assertIsNone(kettle["volume_l"])
+                self.assertNotIn("volume_at_100_c_l", kettle)
 
                 volume = {"value": 31.5, "temperature": 100}
                 if volume_first:
@@ -1404,6 +1413,17 @@ class MeasurementWebSocketTest(WebSocketTestCase):
 
                 hint = offer(state)["boil_down"]
                 self.assertIs(hint["hops_added"], volume_first)
+                self.assertAlmostEqual(
+                    offer(state)["kettle"]["volume_at_100_c_l"], 31.5
+                )
+                self.assertAlmostEqual(
+                    hint["target_at_100_c_l"],
+                    recalculate_volume_l(hint["target_l"], 20, 100),
+                )
+                self.assertAlmostEqual(
+                    hint["evaporate_at_100_c_l"],
+                    recalculate_volume_l(hint["evaporate_l"], 20, 100),
+                )
                 self.assertAlmostEqual(hint["target_l"], 23.0601, delta=1e-4)
                 self.assertAlmostEqual(
                     hint["target_l"] + hint["evaporate_l"],
@@ -1877,6 +1897,7 @@ class MeasurementWebSocketTest(WebSocketTestCase):
                         "density_sg": sg,
                         "target_sg": 1.05,
                         "volume_l": 20,
+                        "volume_at_100_c_l": recalculate_volume_l(20, 20, 100),
                         "volume_estimated": False,
                         "density_stale": False,
                     },

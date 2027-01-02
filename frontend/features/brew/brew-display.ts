@@ -124,7 +124,9 @@ export function brewDisplay(
 
   function command(stage: string, name: string, amount?: string) {
     if (name === "add_gravity_ingredient")
-      return requiredLabel("brew.journal.types.gravity_ingredient_added.title", name);
+      return stage === "boil"
+        ? (i18n.t("brew.messages.add_extract") ?? name)
+        : requiredLabel("brew.journal.types.gravity_ingredient_added.title", name);
     const values = { amount: amount ?? "" };
     if (name === "add_sparge_water" && !amount)
       return i18n.t("brew.actions.add_sparge_water") ?? name;
@@ -272,6 +274,21 @@ export function brewDisplay(
       : { compact: minute, label };
   }
 
+  function boilSchedule(elapsed: number | null, due: string | null | undefined) {
+    if (elapsed === null) return undefined;
+    const offset = programTime(elapsed).label;
+    const clock = due && Number.isFinite(Date.parse(due)) ? plannedTime.format(new Date(due)) : "";
+    return {
+      text: [offset, clock].filter(Boolean).join(" · "),
+      accessible: [
+        i18n.t("brew.messages.boil_planned_offset", { offset }),
+        clock && i18n.t("brew.messages.boil_planned_clock", { clock }),
+      ]
+        .filter(Boolean)
+        .join(" · "),
+    };
+  }
+
   type ManualAddition = NonNullable<BrewState["manual_additions"]>[number];
   function authorCondition(timing: ManualAddition["timing"], phase?: ManualAddition["phase"]) {
     const time = quantity(timing.time);
@@ -382,6 +399,7 @@ export function brewDisplay(
       `${clockHours.format(Math.floor(elapsed / 3600))}:${clockMinutes.format(Math.floor(elapsed / 60) % 60)}`,
     duration,
     programTime,
+    boilSchedule,
     programMinuteUnit,
     additionCondition,
     additionAmount: (addition: NonNullable<BrewState["additions"]>[number]) =>

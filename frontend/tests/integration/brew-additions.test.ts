@@ -400,11 +400,9 @@ it("keeps seconds in the reference table and active boil rows with regional form
   await waitForUi(() => {
     const row = fixture.root.querySelector(".additions ha-checkbox.operation");
     expect(normalize(row?.getAttribute("aria-label"))).toContain(
-      "12,5 g · From start: 15 min 1 sec · To end: 59 min 59 sec",
+      "12,5 g · Scheduled 15 min 1 sec after the start of the boil",
     );
-    expect(normalize(row?.querySelector("small")?.textContent)).toBe(
-      "From start: 15 min 1 sec · To end: 59 min 59 sec",
-    );
+    expect(normalize(row?.querySelector("small")?.textContent)).toBe("15 min 1 sec");
   });
 });
 
@@ -791,3 +789,137 @@ it("records direct fermenter preparation without a physical transfer", async () 
     values: { name: "Direct" },
   });
 });
+
+it.each([
+  ["24", "2026-12-07T18:25:00Z", "2026-12-07T19:15:00Z", "20:25", "21:15"],
+  ["12", "2026-12-07T21:25:00Z", "2026-12-07T22:15:00Z", "11:25 PM", "12:15 AM"],
+] as const)(
+  "shows authoritative boil clocks in %s-hour format",
+  async (clock, start, due, first, late) => {
+    const snapshot = preparationSnapshot();
+    const base = snapshot.stage_program!.boil!.additions[0]!;
+    const additions = [
+      {
+        ...base,
+        index: 0,
+        number: 1,
+        name: "Magnum",
+        amount: { value: 20.6, unit: "g" as const },
+        from_start_seconds: 0,
+        to_end_seconds: 3600,
+        planned_due_at: start,
+      },
+      {
+        ...base,
+        index: 1,
+        number: 2,
+        name: "Lactose",
+        kind: "fermentable" as const,
+        command: "add_fermentable",
+        amount: { value: 625, unit: "g" as const },
+        from_start_seconds: 3000,
+        to_end_seconds: 600,
+        planned_due_at: due,
+      },
+      {
+        ...base,
+        index: 2,
+        number: 3,
+        name: "East Kent Golding",
+        amount: { value: 15, unit: "g" as const },
+        from_start_seconds: 3000,
+        to_end_seconds: 600,
+        planned_due_at: due,
+      },
+      {
+        ...base,
+        index: 3,
+        number: 4,
+        name: "Magnum",
+        from_start_seconds: null,
+        to_end_seconds: null,
+        author_condition: {
+          use: "add_to_boil" as const,
+          time: { value: 70, unit: "min" as const },
+        },
+      },
+    ];
+    const chiller = {
+      kind: "action",
+      name: "insert_chiller",
+      action_type: "confirm_operation",
+      parameters: {},
+      form: { schema: [], data: {} },
+      hints: [],
+      timing: [],
+    } satisfies BrewState["commands"][number];
+    const state = brewSnapshot({
+      stage: "boil",
+      stage_started_at: start,
+      time_zone: "Europe/Riga",
+      additions,
+      chiller_schedule: { elapsed_seconds: 3000, due_at: due },
+      commands: [chiller],
+    });
+    const fixture = brewFixture(
+      state,
+      () => {
+        throw new Error("Unexpected write");
+      },
+      "en",
+      "language",
+      clock,
+    );
+    await fixture.open();
+    const details = () =>
+      [...fixture.root.querySelectorAll(".addition-detail")].map((row) =>
+        row.textContent?.trim().replace(/\s+/g, " "),
+      );
+    const check = () => {
+      expect(details()).toEqual([
+        `0 min · ${first}`,
+        `50 min · ${late}`,
+        `50 min · ${late}`,
+        "70 min before the end of the boil · Control the timing manually",
+      ]);
+      const chiller = fixture.button("Install immersion chiller");
+      expect(chiller?.getAttribute("aria-label")?.replace(/\s+/g, " ")).toContain(
+        `Scheduled 50 min after the start of the boil · Scheduled time ${late}`,
+      );
+    };
+    await waitForUi(check);
+    const completed = brewSnapshot({
+      ...state,
+      revision: state.revision + 1,
+      commands: [],
+      journal: [
+        {
+          stage: "boil",
+          entered_at: start,
+          duration_seconds: 5,
+          entries: [
+            {
+              entry: {
+                type: "operation_completed",
+                action: "insert_chiller",
+                stage: "boil",
+                id: "early-chiller",
+                occurred_at: start,
+              },
+              form: { schema: [], data: {} },
+              can_delete: true,
+            },
+          ],
+        },
+      ],
+    });
+    fixture.disconnect();
+    fixture.push(completed, false);
+    await fixture.readyWithoutSnapshot();
+    fixture.push(completed);
+    await waitForUi(() =>
+      expect(fixture.button("Install immersion chiller")).toHaveProperty("checked", true),
+    );
+    check();
+  },
+);

@@ -198,22 +198,28 @@ const kettle = computed(() => {
   if (!values || typeof values !== "object") return undefined;
   const densitySg = "density_sg" in values ? values.density_sg : undefined;
   const targetSg = "target_sg" in values ? values.target_sg : undefined;
-  const volumeL = "volume_l" in values ? values.volume_l : undefined;
+  const hot = topUp.value?.parameters.boil_correction === true;
+  const volumeKey = hot ? "volume_at_100_c_l" : "volume_l";
+  const plannedKey = hot ? "planned_volume_at_100_c_l" : "planned_volume_l";
+  const volume = (key: string) => {
+    const value = (values as Record<string, unknown>)[key];
+    return typeof value === "number"
+      ? (display.value.quantity({ value, unit: "l" }, "measuredVolume") ?? "—")
+      : "—";
+  };
   const sg = (value: unknown) =>
     typeof value === "number" ? display.value.measurement({ value, unit: "sg" }) : "—";
   return {
     density: sg(densitySg),
     densityStale: "density_stale" in values && values.density_stale === true,
     target: sg(targetSg),
-    volume:
-      typeof volumeL === "number"
-        ? display.value.quantity({ value: volumeL, unit: "l" }, "measuredVolume")
-        : "—",
-    planned:
-      "planned_volume_l" in values && typeof values.planned_volume_l === "number"
-        ? display.value.quantity({ value: values.planned_volume_l, unit: "l" }, "measuredVolume")
-        : "—",
-    estimated: "volume_estimated" in values && values.volume_estimated === true,
+    hot,
+    volume: volume(volumeKey),
+    planned: volume(plannedKey),
+    estimated:
+      typeof (values as Record<string, unknown>)[volumeKey] === "number" &&
+      "volume_estimated" in values &&
+      values.volume_estimated === true,
   };
 });
 const boilCorrection = computed<
@@ -226,17 +232,17 @@ const boilCorrection = computed<
   if (
     offer &&
     typeof offer === "object" &&
-    "target_l" in offer &&
-    typeof offer.target_l === "number" &&
-    "evaporate_l" in offer &&
-    typeof offer.evaporate_l === "number"
+    "target_at_100_c_l" in offer &&
+    typeof offer.target_at_100_c_l === "number" &&
+    "evaporate_at_100_c_l" in offer &&
+    typeof offer.evaporate_at_100_c_l === "number"
   ) {
     const liters = (value: number) =>
       display.value.quantity({ value, unit: "l" }, "calculatedWater") ?? "";
     return {
       text: t("brew.messages.boil_down_target", {
-        target: liters(offer.target_l),
-        evaporate: liters(offer.evaporate_l),
+        target: liters(offer.target_at_100_c_l),
+        evaporate: liters(offer.evaporate_at_100_c_l),
       }),
       loss:
         "yield_loss_l" in offer && typeof offer.yield_loss_l === "number"
@@ -304,6 +310,11 @@ const operations = computed(() => {
     const fact = finished.get(name);
     return fact || available.has(name) ? [{ name, command, fact }] : [];
   });
+});
+
+const chillerSchedule = computed(() => {
+  const schedule = props.state.chiller_schedule;
+  return schedule && display.value.boilSchedule(schedule.elapsed_seconds, schedule.due_at);
 });
 
 const readinessGroups = {
@@ -833,6 +844,8 @@ function actionIcon(command: BrewAction) {
       return "mdi:water-plus";
     case "acid_addition":
       return "mdi:eyedropper";
+    case "gravity_ingredient":
+      return props.state.stage === "boil" ? "mdi:package-variant-plus" : undefined;
     case "boil_conditions":
       return "mdi:fire";
   }
@@ -1304,10 +1317,25 @@ const showCommand = useDelayedPending(() => inFlight.value);
       </MetricCard>
       <MetricCard :label="i18n.t('brew.messages.kettle_gravity_target')" :value="kettle.target" />
       <MetricCard
-        :label="i18n.t('brew.messages.kettle_volume')"
+        :label="
+          i18n.t(kettle.hot ? 'brew.messages.hot_kettle_volume' : 'brew.messages.kettle_volume')
+        "
+        :accessible-label="
+          kettle.hot ? i18n.t('brew.messages.hot_kettle_volume_accessible') : undefined
+        "
         :value="(kettle.estimated ? '≈ ' : '') + kettle.volume"
       />
-      <MetricCard :label="i18n.t('brew.messages.kettle_volume_target')" :value="kettle.planned" />
+      <MetricCard
+        :label="
+          i18n.t(
+            kettle.hot ? 'brew.messages.hot_target_volume' : 'brew.messages.kettle_volume_target',
+          )
+        "
+        :accessible-label="
+          kettle.hot ? i18n.t('brew.messages.hot_target_volume_accessible') : undefined
+        "
+        :value="kettle.planned"
+      />
     </MetricGrid>
     <ContextMessage
       v-if="boilCorrection?.text"
@@ -1441,6 +1469,11 @@ const showCommand = useDelayedPending(() => inFlight.value);
         v-for="row in operations"
         :key="row.name"
         :label="display.command(state.stage, row.name)"
+        :accessible-label="
+          row.name === 'insert_chiller' && chillerSchedule
+            ? `${display.command(state.stage, row.name)} · ${chillerSchedule.accessible}`
+            : undefined
+        "
         :pressed="Boolean(row.fact)"
         :pending="inFlight === row.name"
         :disabled="disabled || (row.fact !== undefined && !row.fact.can_delete)"
@@ -1455,8 +1488,13 @@ const showCommand = useDelayedPending(() => inFlight.value);
         >
           {{ display.hint(key, args) }}
         </span>
+        <span v-if="row.name === 'insert_chiller' && chillerSchedule" class="operation-detail">
+          {{ chillerSchedule.text }}
+        </span>
         <span
-          v-for="(rowTiming, index) in row.command?.timing"
+          v-for="(rowTiming, index) in row.name === 'insert_chiller' && chillerSchedule
+            ? []
+            : row.command?.timing"
           :key="'timing-' + index"
           class="operation-detail"
         >

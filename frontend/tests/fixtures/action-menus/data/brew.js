@@ -109,6 +109,7 @@ function additionProjection(stage) {
       phase: stage === "mashing" ? "mash" : stage,
       from_start_seconds: start,
       to_end_seconds: end,
+      ...(stage === "boil" && start !== null && { planned_due_at: afterStart(start) }),
       temperature: null,
       step: null,
       step_offset_seconds: null,
@@ -761,6 +762,40 @@ export const brewControls = {
       }
     }
     if (["boilPending", "boilHalf", "boilClose", "boilDown"].includes(scenario)) {
+      if (scenario === "boilPending") {
+        const at = (hours, minutes) =>
+          new Date(Date.UTC(2026, 9, 25, hours, minutes)).toISOString();
+        const kettleStart = at(20, 25);
+        const due = at(21, 15);
+        next.stage_started_at = kettleStart;
+        next.observed_at = kettleStart;
+        next.time_zone = "UTC";
+        next.chiller_schedule = { elapsed_seconds: 3000, due_at: due };
+        next.additions = [
+          ["hop", "add_hop", 0, "Magnum", 20.6, 0, kettleStart],
+          ["fermentable", "add_fermentable", 0, "Lactose", 625, 3000, due],
+          ["hop", "add_hop", 1, "East Kent Golding", 15, 3000, due],
+        ].map(([kind, command, index, name, value, elapsed, planned_due_at], order) => ({
+          kind,
+          command,
+          index,
+          name,
+          number: order + 1,
+          amount: { value, unit: "g" },
+          phase: "boil",
+          temperature: null,
+          step: null,
+          step_offset_seconds: null,
+          from_start_seconds: elapsed,
+          to_end_seconds: 3600 - elapsed,
+          planned_due_at,
+        }));
+        for (const command of next.commands) {
+          command.timing = next.additions
+            .filter((row) => row.command === command.name)
+            .map((row) => ({ recipe_addition_index: row.index, due_at: row.planned_due_at }));
+        }
+      }
       const topUp = next.commands.find(({ name }) => name === "add_top_up_water");
       Object.assign(topUp.parameters, {
         boil_correction: true,
@@ -772,6 +807,12 @@ export const brewControls = {
           density_stale: scenario === "boilHalf",
           target_sg: 1.072,
           planned_volume_l: 30.17,
+          volume_at_100_c_l:
+            scenario === "boilPending" || scenario === "boilDown"
+              ? 33.955527035205236
+              : 31.50000080865627,
+          planned_volume_at_100_c_l: 31.424486216323377,
+          volume_estimated: scenario === "boilHalf",
         },
         ...(scenario === "boilPending" && { reason: "boil_correction_pending_additions" }),
         ...(scenario === "boilHalf" && {
@@ -780,7 +821,14 @@ export const brewControls = {
         }),
         ...(scenario === "boilClose" && { close_to_target: true }),
         ...(scenario === "boilDown" && {
-          boil_down: { target_l: 29.17, evaporate_l: 3.43, yield_loss_l: 1, hops_added: true },
+          boil_down: {
+            target_l: 29.17,
+            evaporate_l: 3.43,
+            target_at_100_c_l: 30.382905632421377,
+            evaporate_at_100_c_l: 3.5726214027838643,
+            yield_loss_l: 1,
+            hops_added: true,
+          },
         }),
       });
       next.commands.push({
@@ -795,6 +843,7 @@ export const brewControls = {
             {
               name: "name",
               label_key: "brew.journal.fields.ingredient",
+              helper_key: "brew.messages.add_extract_help",
               selector: { text: {} },
             },
             { ...numberField, name: "amount", label_key: "brew.journal.fields.amount" },

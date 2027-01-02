@@ -651,9 +651,9 @@ async function checkActionDetails(page, card, lang, dark) {
   };
   const topUpRow = actionRow(card, topUpLabel);
   for (const [scenario, key, gravity, volume] of [
-    ["boilPending", "boil_correction_pending_additions", "1.055", "32.6"],
-    ["boilHalf", "boil_correction_fresh_gravity", "1.055", "30.2"],
-    ["boilClose", "boil_correction_not_needed", "1.072", "30.2"],
+    ["boilPending", "boil_correction_pending_additions", "1.055", "34"],
+    ["boilHalf", "boil_correction_fresh_gravity", "1.055", "31.5"],
+    ["boilClose", "boil_correction_not_needed", "1.072", "31.5"],
   ]) {
     const expected = await brewMessage(key);
     await page.evaluate((name) => window.fixture.setActionDetails("boil", name), scenario);
@@ -671,26 +671,49 @@ async function checkActionDetails(page, card, lang, dark) {
     assert.deepEqual(values, [
       `${local(gravity)} SG`,
       `${local("1.072")} SG`,
-      `${local(volume)} ${unit}`,
-      `${local("30.2")} ${unit}`,
+      `${scenario === "boilHalf" ? "≈ " : ""}${local(volume)} ${unit}`,
+      `${local("31.4")} ${unit}`,
     ]);
+    if (scenario === "boilPending") {
+      const minute = ru ? "мин" : "min";
+      const firstClock = ru ? "20:25" : "08:25 PM";
+      const lateClock = ru ? "21:15" : "09:15 PM";
+      const timings = card.locator(".additions .addition-detail");
+      const trim = (value) => value.trim().replace(/\s+/g, " ");
+      assert.deepEqual((await timings.allTextContents()).map(trim), [
+        `0 ${minute} · ${firstClock}`,
+        `50 ${minute} · ${lateClock}`,
+        `50 ${minute} · ${lateClock}`,
+      ]);
+      const chiller = card.locator(".operations > ha-checkbox");
+      assert.equal(
+        trim(await chiller.locator(".operation-detail").innerText()),
+        `50 ${minute} · ${lateClock}`,
+      );
+      await transferTextBounds(card.locator(".addition-detail, .operation-detail"));
+    }
     if (scenario === "boilClose") {
       const labels = await kettle.locator("dt").allTextContents();
-      assert.equal(labels.at(-1), await brewMessage("kettle_volume_target"));
+      assert.equal(labels.at(-1), await brewMessage("hot_target_volume"));
       for (const field of await kettle.locator("dt, dd").all()) await assertReadable(field);
     }
   }
 
   await page.evaluate(() => window.fixture.setActionDetails("boil", "boilDown"));
-  await advice.getByText(/29[.,]17/).waitFor();
-  assert.match(await advice.textContent(), /3[.,]43/);
+  await advice.getByText(/30[.,]38/).waitFor();
+  assert.match(await advice.textContent(), /3[.,]57/);
   assert.match(await advice.textContent(), ru ? /потеря выхода.*1\s*л/i : /yield loss.*1\s*L/i);
   assert.equal(await topUpRow.locator(".command-detail").count(), 0);
   assert.ok((await hops.textContent()).includes(await brewMessage("boil_down_hops")));
   for (const message of [advice, hops]) await assertReadable(message.locator("span"));
   assert.equal(await card.locator(".gravity-raise").count(), 0);
-  const manualLabel = await message("brew.journal.types.gravity_ingredient_added.title");
-  const manual = actionRow(card, manualLabel).getByRole("button");
+  const manualLabel = await brewMessage("add_extract");
+  const manualRow = actionRow(card, manualLabel);
+  const manual = manualRow.getByRole("button");
+  const extractIcon = manualRow.locator('ha-icon[slot="start"]');
+  assert.equal(await extractIcon.evaluate((element) => element.icon), "mdi:package-variant-plus");
+  assert.equal(await extractIcon.getAttribute("aria-hidden"), "true");
+  assert.ok((await manual.boundingBox()).height >= 44);
   await manual.press("Enter");
   await card.locator("form input").first().waitFor();
   assert.equal(await card.locator("form input").first().inputValue(), "");

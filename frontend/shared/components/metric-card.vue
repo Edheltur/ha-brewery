@@ -1,10 +1,10 @@
 <script setup lang="ts">
-defineProps<{ label: string | undefined; value?: string }>();
+defineProps<{ label: string | undefined; value?: string; accessibleLabel?: string }>();
 </script>
 
 <template>
   <div class="metric-card">
-    <dt>{{ label }}</dt>
+    <dt :aria-label="accessibleLabel">{{ label }}</dt>
     <dd><slot>{{ value }}</slot></dd>
     <dd v-if="$slots.hint" class="hint"><slot name="hint" /></dd>
   </div>

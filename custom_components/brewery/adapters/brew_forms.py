@@ -346,15 +346,11 @@ def action_form(action: AvailableAction, stage: str) -> FormDefinition:  # noqa:
                 )
             )
         case "gravity_ingredient":
-            form["schema"].extend(
-                (
-                    {
-                        **field("name", {"text": {}}),
-                        "label_key": "brew.journal.fields.ingredient",
-                    },
-                    _number("amount", "g"),
-                )
-            )
+            ingredient = field("name", {"text": {}})
+            ingredient["label_key"] = "brew.journal.fields.ingredient"
+            if stage == "boil":
+                ingredient["helper_key"] = "brew.messages.add_extract_help"
+            form["schema"].extend((ingredient, _number("amount", "g")))
         case "portioned_addition" | "transfer" | "top_up_water":
             _water_action_fields(form, action)
         case "recipe_addition":
