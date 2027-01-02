@@ -144,7 +144,7 @@ function additionProjection(stage) {
         row("hop", 0, 2, "Cascade", 15, "g", 2700, 1800),
         row("hop", 4, 3, "Cascade", 35, "g", 4200, 300),
         row("miscellaneous", 1, 4, "Whirlfloc", 1, "unit", 4230, 270),
-        row("hop", 5, 5, "Unscheduled hop", 12.34567890123456, "g", null, null),
+        row("hop", 5, 5, "Unscheduled hop", 123456789012345.6, "g", null, null),
       ];
     case "mashing":
       return [
@@ -852,6 +852,18 @@ export const brewControls = {
         },
       });
     }
+    if (["boilColdOnly", "boilHotZero"].includes(scenario)) {
+      const topUp = next.commands.find(({ name }) => name === "add_top_up_water");
+      topUp.parameters.boil_correction = true;
+      topUp.parameters.kettle = {
+        volume_l: 32.6,
+        ...(scenario === "boilColdOnly"
+          ? { planned_volume_l: 30, density_stale: true }
+          : { volume_at_100_c_l: 0 }),
+        density_sg: 1.055,
+        volume_estimated: scenario === "boilColdOnly",
+      };
+    }
     if (scenario === "legacyDensityUnavailable") {
       next.commands.push({
         kind: "action",
@@ -1028,7 +1040,8 @@ function deferredMutation(msg) {
                   entry: {
                     id: "addition-1",
                     type: "ingredient_added",
-                    occurred_at: date,
+                    occurred_at: before.observed_at,
+                    amount: row.amount,
                     ingredient_kind: row.kind,
                     recipe_addition_index: row.index,
                   },

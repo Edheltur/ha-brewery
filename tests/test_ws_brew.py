@@ -912,7 +912,7 @@ class BrewWebSocketTest(WebSocketTestCase):
                 {
                     "name": name,
                     "alpha_acid": {"value": 5, "unit": "%"},
-                    "amount": {"value": 15, "unit": "g"},
+                    "amount": {"value": 15 if minutes == 60 else 23, "unit": "g"},
                     "timing": {
                         "use": "add_to_boil",
                         "time": {"value": minutes, "unit": "min"},
@@ -1023,7 +1023,30 @@ class BrewWebSocketTest(WebSocketTestCase):
         )
         self.assertIsNone(hop["timing"][2]["due_at"])
 
-        state = await execute("add_hop", recipe_addition_index="0")
+        async def mark(index: int, elapsed: float, grams: int) -> dict[str, Any]:
+            moment = datetime.fromisoformat(boil_at) + timedelta(seconds=elapsed)
+            with patch(
+                "custom_components.brewery.adapters.brew_commands.datetime",
+                wraps=datetime,
+            ) as clock:
+                clock.now.return_value = moment
+                snapshot = await execute("add_hop", recipe_addition_index=str(index))
+            fact = snapshot["journal"][-1]["entries"][-1]["entry"]
+            self.assertEqual(fact["recipe_addition_index"], index)
+            self.assertEqual(fact["amount"], {"value": grams, "unit": "g"})
+            self.assertEqual(fact["occurred_at"], moment.isoformat())
+            deadline = datetime.fromisoformat(active_positions[index]["planned_due_at"])
+            if index == 0:
+                self.assertGreater(moment, deadline)
+            else:
+                self.assertLess(moment, deadline)
+            self.assertEqual(snapshot["additions"], active_positions)
+            readback = (await command("get"))["result"]
+            self.assertEqual(readback["additions"], active_positions)
+            self.assertEqual(readback["journal"][-1]["entries"][-1]["entry"], fact)
+            return snapshot
+
+        state = await mark(0, 0.001, 15)
         [hop] = [action for action in state["commands"] if action["name"] == "add_hop"]
         self.assertEqual(hop_indices(hop), ["1", "2"])
         self.assertEqual(
@@ -1052,7 +1075,7 @@ class BrewWebSocketTest(WebSocketTestCase):
             values={"recipe_addition_index": "0"},
         )
         self.assertFalse(repeated["success"])
-        state = await execute("add_hop", recipe_addition_index="1")
+        state = await mark(1, 0.002, 23)
         second = state["journal"][-1]["entries"][-1]["entry"]
         state = (
             await command(

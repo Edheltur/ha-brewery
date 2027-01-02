@@ -1762,9 +1762,12 @@ it("previews gravity raise without writing and clears input across portion and r
   expect(previewsAndWrites().slice(4)).toEqual([currentRequest, currentRequest]);
 });
 
-it("offers an empty manual ingredient form without a gravity recommendation", async () => {
+it.each([
+  ["mixing", "Add ingredient for gravity correction"],
+  ["boil", "Add extract"],
+] as const)("records the manual ingredient on %s and reads it back", async (stage, label) => {
   const snapshot = brewSnapshot({
-    stage: "mixing",
+    stage,
     commands: [
       {
         kind: "action",
@@ -1776,6 +1779,7 @@ it("offers an empty manual ingredient form without a gravity recommendation", as
             {
               name: "name",
               label_key: "brew.journal.fields.ingredient",
+              ...(stage === "boil" && { helper_key: "brew.messages.add_extract_help" }),
               selector: { text: {} },
               required: true,
             },
@@ -1793,13 +1797,70 @@ it("offers an empty manual ingredient form without a gravity recommendation", as
       },
     ],
   });
-  const fixture = brewFixture(snapshot, () => undefined);
+  const fact = {
+    type: "gravity_ingredient_added",
+    stage,
+    id: "extract-1",
+    occurred_at: brewObserved,
+    name: "Dextrose",
+    amount: { value: 42, unit: "g" },
+  } as const;
+  const accepted = brewSnapshot({
+    ...snapshot,
+    revision: snapshot.revision + 1,
+    journal: [
+      {
+        stage,
+        entered_at: brewStart,
+        duration_seconds: 10,
+        entries: [{ entry: fact, form: { schema: [], data: {} }, can_delete: true }],
+      },
+    ],
+  });
+  const fixture = brewFixture(snapshot, () => ({ outcome: "applied", state: accepted }));
+  const writes = () =>
+    fixture.callWS.mock.calls.flatMap(([request]) =>
+      request.type === "brewery/brews/execute" ? [request] : [],
+    );
+  const nameControl = () =>
+    [
+      ...fixture.root.querySelectorAll<HTMLElement & { name: string; value?: string }>(
+        "form ha-selector",
+      ),
+    ].find((control) => control.name === "name")!;
+  const enterName = (value: string) =>
+    nameControl().dispatchEvent(new CustomEvent("value-changed", { detail: { value } }));
   await fixture.open();
-  await fixture.click("Add ingredient for gravity correction");
+  await fixture.click(label);
   expect(fixture.input("amount").value).toBe("");
-  expect(
-    fixture.callWS.mock.calls.some(([request]) => request.type === "brewery/brews/execute"),
-  ).toBe(false);
+  if (stage === "boil")
+    expect(nameControl()).toHaveProperty(
+      "helper",
+      "For example, malt extract, sugar, or dextrose.",
+    );
+  enterName("Discarded");
+  fixture.enter("amount", "20");
+  await fixture.click("Cancel");
+  expect(writes()).toEqual([]);
+  await fixture.click(label);
+  expect(nameControl().value ?? "").toBe("");
+  enterName("Dextrose");
+  fixture.enter("amount", "42");
+  await fixture.click("Confirm");
+  expect(writes()).toEqual([
+    {
+      type: "brewery/brews/execute",
+      batch_id: snapshot.batch_id,
+      expected_revision: snapshot.revision,
+      action: "add_gravity_ingredient",
+      values: { name: "Dextrose", amount: 42 },
+    },
+  ]);
+  await fixture.click("Open log");
+  await waitForUi(() =>
+    expect(fixture.root.querySelector(".timeline")?.textContent).toMatch(/Dextrose.*42\s*g/s),
+  );
+  expect(writes()).toHaveLength(1);
 });
 
 it("places offered hop refinement in the order of the pinned parent commands", async () => {
