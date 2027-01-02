@@ -77,26 +77,52 @@ it("opens a newly started sole brew from the live empty state", async () => {
   expect(window.customCards).toContainEqual(
     expect.objectContaining({ type: "brewery-current-brew-card" }),
   );
-  const fixture = currentFixture([brewSnapshot()], []);
-  const card = fixture.mount();
-  await waitForUi(() => expect(card.shadowRoot!.textContent).toContain("No active brews"));
-  fixture.publish([currentBatch("batch-1")]);
-  await waitForUi(() =>
-    expect(card.shadowRoot!.querySelector(".stage h3")?.textContent).toBe("Lautering and sparging"),
+  const a = currentBatch("batch-1");
+  const b = currentBatch("batch-2");
+  const fixture = currentFixture(
+    [brewSnapshot(), brewSnapshot({ batch_id: b.batch_id, stage: "pre_boil" })],
+    [],
   );
+  const card = fixture.mount();
+  const root = card.shadowRoot!;
+  const heading = () => root.querySelector(".navigation h2")?.textContent;
+  const stage = () => root.querySelector(".stage h3")?.textContent;
+  const get = (batch_id: string) => [{ type: "brewery/brews/get", batch_id }];
+  await waitForUi(() => expect(root.textContent).toContain("No active brews"));
+  fixture.publish([a]);
+  await waitForUi(() => expect(stage()).toBe("Lautering and sparging"));
   await waitForUi(() => expect(fixture.lists.size).toBe(0));
-  fixture.publish([currentBatch("batch-1"), currentBatch("batch-2")]);
+
+  fixture.publish([a, b]);
   await nextTick();
-  expect(card.shadowRoot!.querySelector(".stage h3")?.textContent).toBe("Lautering and sparging");
+  expect(heading()).toBe(a.recipe_name);
+  expect(stage()).toBe("Lautering and sparging");
+  expect(fixture.callWS.mock.calls).toEqual([get(a.batch_id)]);
   currentButton(card, "Brews")!.click();
-  await waitForUi(() => expect(currentRows(card)).toHaveLength(2));
-  fixture.publish([currentBatch("batch-2")]);
+  const rows = await waitForUi(() => {
+    const rows = [...currentRows(card)];
+    expect(rows.map((row) => row.querySelector('[slot="headline"]')?.textContent)).toEqual([
+      a.recipe_name,
+      b.recipe_name,
+    ]);
+    return rows;
+  });
+  rows[1]!.click();
+  await waitForUi(() => expect(stage()).toBe("Pre-boil"));
+  expect(heading()).toBe(b.recipe_name);
+  expect(fixture.callWS.mock.calls).toEqual([get(a.batch_id), get(b.batch_id)]);
+
+  fixture.publish([b]);
+  currentButton(card, "Brews")!.click();
   await waitForUi(() => expect(currentRows(card)).toHaveLength(1));
+  await nextTick();
+  expect(currentRows(card)[0]!.querySelector('[slot="headline"]')?.textContent).toBe(b.recipe_name);
+  expect(stage()).toBeUndefined();
+  expect(fixture.callWS.mock.calls).toEqual([get(a.batch_id), get(b.batch_id)]);
   fixture.publish([]);
-  await waitForUi(() => expect(card.shadowRoot!.textContent).toContain("No active brews"));
+  await waitForUi(() => expect(root.textContent).toContain("No active brews"));
   expect(currentButton(card, "Refresh")).toBeUndefined();
   expect(fixture.lists.size).toBe(1);
-  expect(fixture.callWS.mock.calls).toEqual([[{ type: "brewery/brews/get", batch_id: "batch-1" }]]);
 });
 
 it("retains the completed report and returns to an empty selection", async () => {
