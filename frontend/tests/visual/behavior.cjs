@@ -93,7 +93,7 @@ function planChecks(url, names) {
 }
 
 async function behavior(browser, { url, manifest }, inputs, names = []) {
-  const slots = process.env.BREW_BEHAVIOR_PAGES ?? "1";
+  const slots = process.env.BREW_BEHAVIOR_PAGES ?? "2";
   assert.ok(slots === "1" || slots === "2", "BREW_BEHAVIOR_PAGES must be 1 or 2");
   const plan = planChecks(url, names);
   const results = [];
